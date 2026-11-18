@@ -309,7 +309,7 @@ def test_preview_then_pdf_updates_only_the_quantity_check(
             assert "800" in result.json()["changed_checks"][0]["explanation"]
             assert result.json()["changed_checks"][0]["current_status"] == "unresolved"
             assert client.get(base).json() == snapshot
-            data = (ROOT.parent / "frontend/public/demo-reference.pdf").read_bytes()
+            data = (Path(__file__).with_name("fixtures") / "demo-reference.pdf").read_bytes()
 
             def upload(key: str):
                 return client.post(

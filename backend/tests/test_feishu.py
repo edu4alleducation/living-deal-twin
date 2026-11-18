@@ -32,7 +32,7 @@ TENANT = "test-tenant"
 CHAT = "oc_test"
 ACTOR = "ou_test"
 DRAIN_AUTH = {"Authorization": "Bearer mock-job-secret"}
-PDF = (Path(__file__).resolve().parents[2] / "frontend/public/demo-reference.pdf").read_bytes()
+PDF = (Path(__file__).with_name("fixtures") / "demo-reference.pdf").read_bytes()
 
 
 @pytest.fixture
