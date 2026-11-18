@@ -16,6 +16,8 @@ uv run --locked --extra feishu-worker python -m app.integrations.feishu_socket
 
 Run the inbox worker in a separate process. The SDK authenticates the connection using the App ID and App Secret. The test chat and workspace checks apply to SDK events. The long connection can run without a public URL, callback verification token or Encrypt Key. [Feishu long connection guide](https://open.feishu.cn/document/ukTMukTMukTM/uYDNxYjL2QTM24iN0EjN/event-subscription-configure-)
 
+The combined Vercel project runs the SDK receiver and inbox worker in its `feishu` daemon. Set the app, test chat, tenant, workspace, user mappings and database settings in that project's production environment. Use one active receiver for the app when moving between a local process and Vercel. The 1 GiB daemon uses about 17.5 days of Hobby memory quota per month at continuous uptime. [Vercel Daemon limits](https://vercel.com/docs/daemons/limits)
+
 ## Receive events over HTTPS
 
 | Feishu setting | API URL and subscription |

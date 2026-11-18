@@ -14,6 +14,14 @@
       "entrypoint": "app.main:app"
     }
   },
+  "daemons": {
+    "feishu": {
+      "root": "backend/",
+      "entrypoint": "Dockerfile.feishu",
+      "instances": { "hnd1": 1 },
+      "resources": { "requests": { "memory": "1Gi" } }
+    }
+  },
   "rewrites": [
     { "source": "/api/cron/recheck", "destination": { "service": "api" } },
     { "source": "/integrations/feishu/events", "destination": { "service": "api" } },

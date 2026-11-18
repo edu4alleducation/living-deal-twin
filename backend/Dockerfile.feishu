@@ -1,0 +1,13 @@
+FROM ghcr.io/astral-sh/uv:0.12.5 AS uv
+FROM python:3.13-slim
+
+COPY --from=uv /uv /usr/local/bin/uv
+WORKDIR /app
+COPY pyproject.toml uv.lock .python-version ./
+RUN uv sync --locked --no-dev --no-install-project --extra feishu-worker
+
+COPY app ./app
+COPY supabase-prod-ca-2021.crt feishu-daemon.sh ./
+
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+CMD ["bash", "feishu-daemon.sh"]
