@@ -1,0 +1,20 @@
+{
+  "items": [
+    {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "title": "Synthetic P100 enquiry — illustrative German buyer",
+      "revision": 2,
+      "status": "active",
+      "updated_at": "2026-11-18T08:10:00Z",
+      "commercial_stage": "evaluating",
+      "active_jobs": [],
+      "counterparty_name": "Illustrative German Buyer",
+      "recommendation_state": "clarify_and_prepare",
+      "next_action": {
+        "id": "00000000-0000-4000-8000-000000000500",
+        "title": "Supply a matching P100 test report."
+      }
+    }
+  ],
+  "next_cursor": null
+}

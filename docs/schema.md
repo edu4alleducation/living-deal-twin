@@ -1,6 +1,6 @@
 # Shared schema and frontend/backend agreement
 
-Version: 0.2 coordination draft · Updated: 2026-11-18
+Version: 0.4 coordination draft · Updated: 2026-11-18
 
 Reviewed repository baseline: `main` at `5cae6a64c07acfeff5fb66a365d91e93bb187909`, freshly fetched and clean when this draft was prepared.
 
@@ -21,8 +21,8 @@ Agreed product direction:
 - Initial audience: Chinese manufacturers' B2B export teams; the example involves a technical product and an overseas buyer.
 - Feishu is the main creation and update channel. Web supports inspection, corrections, reviews and actions.
 - One team workspace represents one manufacturer for the MVP. Individual Feishu identities are authorised members; no separate password/registration flow.
-- Public judges can enter an isolated synthetic demo without Feishu membership. Team access and demo access are distinct server-authorised modes.
-- Four product views: Twins, Twin detail, Company knowledge, Connections. An entry screen offers demo access and Feishu sign-in.
+- Product access is team-only. Individual Feishu identities are authorised members; local fixture data is an explicitly opt-in development aid, not a second product access mode.
+- Product navigation: Deals/Twins, external Companies and Our company. The top-right user menu opens Workspace settings with Feishu connections and team access. An entry screen starts the intended Feishu sign-in flow. This page organisation reuses existing entities and relationships.
 - Discover and broad lead sourcing are deferred from the main MVP journey. Keep existing infrastructure; do not remove it just because it is deferred.
 - Start with one primary manufacturer, one primary product and one external party per demonstrated deal. Multiple party records remain supported.
 - Demonstrate an enquiry, a requirement change, reuse of existing evidence, one remaining gap, and an evidence-driven reassessment. The old 600/700 fixture is historical synthetic data, not the new business definition.
@@ -90,8 +90,8 @@ Fields below describe the **proposed target**, not migrations already applied. U
 
 | Record | Essential fields | Rules / current difference |
 | --- | --- | --- |
-| `workspaces` | `name`, `primary_company_id?`, `mode: team/demo` | Primary company may be unset during setup. Real team and public demo records cannot be mixed. Primary company and mode are additions to the scaffold. |
-| `users` | Existing `auth_subject`, `display_name?` | Keep internal user IDs; no password field. Provider binding/session mechanics are an open implementation decision. A demo guest is a temporary internal principal, not a Feishu identity. |
+| `workspaces` | `name`, `primary_company_id?`, `mode: team` | Primary company may be unset during setup. MVP workspaces are team workspaces; local fixture data must not become a hosted access mode. Primary company and mode are additions to the scaffold. |
+| `users` | Existing `auth_subject`, `display_name?` | Keep internal user IDs; no password field. Provider binding/session mechanics are an open implementation decision. A local fixture principal is development data, not a Feishu identity or a hosted user. |
 | `memberships` | `user_id`, `role`, `revision`, `disabled_at?` | One membership per workspace/user. Preserve `owner/editor/viewer`; UI may label owner “Admin”. Disabled membership stops future access and mutations. |
 | `feishu_identities` | `connection_id`, `tenant_id`, `feishu_open_id`, `user_id`, `disabled_at?` | Unique provider identity per app connection/tenant/open ID; multiple users can belong to the same team. Never bind by display name or unverified email. Existing plan already calls for identity mapping. |
 | `companies` | Existing `legal_name`, `jurisdiction?`, `description?`; add `knowledge_revision` | Shared profiles, including our manufacturer. Knowledge revision starts at 1. A supplied name is not proof of verified legal identity. Unknown identity stays unresolved. |
@@ -123,7 +123,7 @@ For MVP ingestion, connect intentionally team-shared Feishu resources. The conne
 
 | Record | Essential fields | Rules / current difference |
 | --- | --- | --- |
-| `opportunities` | Existing `source_system`, `external_id`, `title`, `buyer_label?`, `market?`, `deadline_at?`, `source_snapshot_id?`, `status` | Source may be `feishu`, `manual`, `ted` or `synthetic_demo`. Use a stable provider reference, or a server-issued reference for manual inputs. Proposed status vocabulary: `open/closed/unknown`; do not silently map historic free-text values. |
+| `opportunities` | Existing `source_system`, `external_id`, `title`, `buyer_label?`, `market?`, `deadline_at?`, `source_snapshot_id?`, `status` | Source may be `feishu`, `manual`, `ted` or `synthetic_fixture`. Use a stable provider reference, or a server-issued reference for manual inputs. Proposed status vocabulary: `open/closed/unknown`; do not silently map historic free-text values. |
 | `deals` | Existing `opportunity_id?`, `manufacturer_company_id`, `product_id?`, `title`, `revision`, `lifecycle_state`, `created_by`; add `commercial_stage` | Resolve manufacturer from the workspace default; never infer it from an external buyer. Product must belong to that manufacturer. Revision starts at 1. No separate `twins` table. |
 | `deal_parties` | Existing `deal_id`, `company_id`, `role`, `authority_status?` | Unique deal/company/role. Preserve current roles `manufacturer/buyer/counterparty/distributor/supplier/agent/partner`; authority describes mandate/role and is not interchangeable with legal identity or screening. |
 
@@ -182,25 +182,27 @@ A meaningful change to company/product knowledge increments that subject’s `kn
 
 The API target remains a joint-review proposal, separate from currently implemented OpenAPI. Only deal list/detail/evidence GET routes are currently implemented. Existing fields and enums keep their meaning; notably `DealDetail.status` still means active/archived. New commercial-stage/readiness/processing fields are distinct. The API document explicitly identifies extensions, new endpoints and the proposed nullable-deal job response needed for shared knowledge/intake work.
 
-Frontend can build against these clearly labelled target examples while backend implements the reviewed contract. On adoption, represent it in FastAPI and regenerate canonical OpenAPI, TypeScript and fixtures using the existing workflow. Do not hand-edit generated files or introduce a second evaluator. Changes to public shapes require an explicit example and agreement from the other teammate; internal database changes may proceed behind a stable contract.
+Frontend can build against these clearly labelled target examples while backend implements the reviewed contract. Predefined parsing, research and job outputs in local fixture examples remain fixture values with `synthetic` provenance; they are not live provider results. On adoption, represent it in FastAPI and regenerate canonical OpenAPI, TypeScript and fixtures using the existing workflow. Do not hand-edit generated files or introduce a second evaluator. Changes to public shapes require an explicit example and agreement from the other teammate; internal database changes may proceed behind a stable contract.
 
 ## 8. Pages and supported actions
 
 | Route (proposed UI path) | What it contains | Data/actions |
 | --- | --- | --- |
-| `/sign-in` | “Try demo” and “Continue with Feishu”; valid sessions skip it. | Session mode and access result; no password/signup form. |
+| `/sign-in` | Intended Feishu sign-in for an authorised team member; valid sessions skip it. | Team session mode and access result; no password/signup form. |
 | `/twins` | Cases, commercial stage, readiness, next action and meaningful update. | Existing list plus reviewed response additions. Creation entry points point to Feishu; no dedicated create page. |
-| `/twins/[id]` | Overview, requirements/risks, evidence, actions and activity as sections/tabs. | Existing detail/evidence plus approved review, correction, intake, refresh and job interactions. External company details and original passages open in drawers. |
-| `/knowledge` | Our manufacturer, products, extracted facts, shared documents and source/review status. | Focused corrections and evidence intake. No large mandatory profile form. |
-| `/settings/connections` | Feishu status/resources and team access controls for the owner. | Safe connection/member configuration. Other members see appropriate read-only status. |
+| `/twins/[id]` | Overview, requirements/risks, evidence, actions and activity as sections/tabs. | Existing detail/evidence plus approved review, correction, intake, refresh and job interactions. External companies link to their company profile; original passages open in drawers. |
+| `/companies` | External buyers, distributors and partners stored in this workspace. | Search/paginate `GET /companies`; this is saved company knowledge, not Discover. |
+| `/companies/[id]` | External company profile, source-backed knowledge and related deals. | `GET /companies/{id}` and paginated `GET /deals?company_id={id}`, plus existing company documents/claims. |
+| `/knowledge` | Our company: our manufacturer, products, extracted facts, shared documents and source/review status. | Focused corrections and evidence intake. No large mandatory profile form. |
+| `/settings/connections` (Workspace settings via user menu) | Feishu status/resources and team access controls for the owner. | Safe connection/member configuration. Other members see appropriate read-only status. |
 
-Tabs and drawers are not separate product pages. Handle loading, empty, unresolved, access-denied, provider-unavailable, needs-review and stale-revision states in these views. Scenario preview can remain a later supported action; it is not required to introduce another page. Discover, a general companies directory, global task manager and detailed fulfilment pages are deferred.
+Tabs and drawers are not separate product pages. Handle loading, empty, unresolved, access-denied, provider-unavailable, needs-review and stale-revision states in these views. Scenario preview can remain a later supported action; it is not required to introduce another page. Discover/public company discovery, a global task manager and detailed fulfilment pages are deferred. The saved external Companies list is included. Companies link to related deals, while the team-wide Twins list remains available; this adds no new database hierarchy.
 
-## 9. Judge demo and team access
+## 9. Team access and local fixture development
 
-“Try demo” creates a server-authorised guest session limited to an isolated synthetic workspace, preferably one per visitor/session so judges cannot overwrite one another. The exact reset/cleanup mechanism is an open implementation decision. Demo records are labelled synthetic/replay and never contain real company files, real membership or an operative Feishu tenant binding.
+All product sessions are team sessions. The intended hosted entry is Feishu sign-in, with workspace membership and permissions resolved by the backend. The exact session issuer and owner bootstrap remain implementation decisions; this document does not claim that provider integration is complete.
 
-Demo access is a new explicit hosted mode; **do not expose or repurpose the existing local fixture bypass**, which production correctly rejects. Supported demo mutations affect only demo data. Connection/member administration and external messaging are disabled for guests. Real Feishu callbacks resolve only real authorised team bindings. Show the actual bot round trip through the team's test organisation; label any replay used by the web demo. Provider availability and whether a demo action uses live or replay processing must be visible and truthful.
+Local fixture mode is an explicitly opt-in development path for the frontend and contract examples. It uses predefined team-shaped records and `Session.mode: "team"`; fixture parse, research and job results remain labelled as fixture values with `synthetic` provenance. It must not be exposed as a hosted access path or presented as live provider work.
 
 ## 10. Happy-path records and review checks
 
@@ -213,7 +215,7 @@ Use a labelled illustrative pump enquiry; do not imply a verified real buyer or 
 5. An engineer replies to that action/thread with a report. Capture the document version and cited passage; validate model, measurement, unit and test conditions. Material ambiguity enters review. A wrong-model report leaves the gap open.
 6. Supported accepted evidence changes the affected finding; commit action completion, recommendation, revision and activity, then notify. Unrelated findings remain unchanged. The UI shows the exact source and why the result changed.
 
-Review the design against these counterexamples: duplicate callback/upload does not create a duplicate Twin or count a delivery twice; two deals in the same group cannot receive one another's update; an unapproved Feishu user cannot mutate a case; an old web revision cannot overwrite a newer assessment; a revoked source grant cannot leak a cached file; a successful parsing job cannot clear unsupported readiness; a guest cannot reach team data or send external messages.
+Review the design against these counterexamples: duplicate callback/upload does not create a duplicate Twin or count a delivery twice; two deals in the same group cannot receive one another's update; an unapproved Feishu user cannot mutate a case; an old web revision cannot overwrite a newer assessment; a revoked source grant cannot leak a cached file; a successful parsing job cannot clear unsupported readiness; an unauthenticated request cannot reach team data or send external messages.
 
 ## 11. What changes from the existing repository
 
@@ -224,11 +226,11 @@ Review the design against these counterexamples: duplicate callback/upload does 
 | Evidence | Currently requires one `deal_id` | Migrate to shared passages with explicit case links; preserve case authorisation and existing evidence route. |
 | Stage vs readiness vs jobs | Active/archive and recommendation exist | Add commercial stage; implement the already-planned job machinery without conflating states. |
 | Feishu | Mapping and callbacks planned | Implement trusted identity and connection/resource bindings, thread routing, intake and shared service commands. |
-| Demo / website identity | Only opt-in local read-only fixture identity | Implement separate hosted demo sessions and Feishu team identity. No normal signup/password flow. |
-| Pages | One connected scaffold page | Implement the agreed entry and four product views. |
+| Team / local fixture identity | Team session is the product path; local fixture identity is opt-in development data | Keep fixture mode local and clearly marked; implement Feishu team identity. No normal signup/password flow. |
+| Pages | One connected scaffold page | Implement the agreed entry, Twins list/detail, Companies list/profile, Our company and Workspace settings views. |
 | Discovery / historical awards / numeric scenario | In original plan; examples are synthetic | Deferred from the main flow; preserve tooling and clearly label examples. |
 
-Keep the original implementation-plan file unchanged. Its earlier hosted-auth details, Discover-led journey, deal-only documents/claims and old demo narrative do not override this newer product direction. Feishu identity can still be bridged through a suitable session provider; this document does not prohibit Supabase as that provider. Choosing a particular session issuer or workflow runtime still requires an implementation decision; this document does not claim those integrations have been validated.
+Keep the original implementation-plan file unchanged. Its earlier hosted-auth details, Discover-led journey and deal-only documents/claims do not override this newer product direction. Feishu identity can still be bridged through a suitable session provider; this document does not prohibit Supabase as that provider. Choosing a particular session issuer or workflow runtime still requires an implementation decision; this document does not claim those integrations have been validated.
 
 ## 12. Parallel-work agreement and remaining decisions
 
@@ -242,7 +244,7 @@ For a change that affects the other side: propose the exact API request/response
 | Joint review/adoption of the exact API target and typed values in api-contract.md | Frontend + backend | Existing generated contract remains authoritative for live calls; new UI can use the labelled target JSON mocks. |
 | Feishu web authentication/session issuer and initial owner bootstrap | Backend + owner | Keep real access closed until verified; do not use a shared secret login or forge Feishu identity. |
 | Intake/clarification persistence behind the proposed Job API | Backend; frontend reviews user-visible states | Target explicitly permits a null deal during intake; the current generated job model changes only on reviewed adoption. |
-| Public demo session isolation, reset/retention and live/replay budget | Backend + owner, frontend reflects mode | No access to team data, no guest administration/external messaging, and no unlabelled replay. |
+| Feishu team session issuer and local fixture boundary | Backend + owner | Keep hosted access tied to verified team membership; keep local fixture outputs labelled and non-live. |
 | Implementation of specified review/correction/action endpoints and pagination | Backend, frontend verifies the response examples | Use the exact target in api-contract.md; disable or label unimplemented actions. |
 
 These are targeted coordination decisions, not reasons to stop independent work on the existing stable surfaces. This draft becomes the shared implementation baseline only after both teammates review its proposals. Changes remain possible, but their public effects must be explicit.
@@ -253,3 +255,5 @@ Record later agreed changes here so a teammate can see the reason and compatibil
 | --- | --- | --- |
 | 2026-11-18 / 0.1 | Initial Feishu-first schema draft and page/data responsibilities. | Product direction comes from owner discussion; proposed fields and API additions await joint frontend/backend review. No runtime contract changed. |
 | 2026-11-18 / 0.2 | Added the exact frontend API target and typed JSON mocks; made API agreement the first coordination step. | Draft for joint review; published OpenAPI and runtime remain unchanged. |
+| 2026-11-18 / 0.3 | Replaced the proposed separate hosted access path with team-only Feishu sessions; retained local fixture data for development. | `Session.mode` is `team`; the target has no separate hosted session route. Synthetic examples remain non-live. |
+| 2026-11-18 / 0.4 | Separated external Companies from Our company; moved Feishu connections/team access under Workspace settings; added company browsing to the API target. | Documentation/navigation and company/shared-evidence read-API additions only; no entity or relationship change and no migration introduced. Backend adoption remains pending. |

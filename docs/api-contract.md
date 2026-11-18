@@ -1,6 +1,6 @@
 # Frontend ↔ backend API contract
 
-Version 0.1 · 2026-11-18 · **Proposed target for joint frontend/backend review**
+Version 0.2 · 2026-11-18 · **Proposed target for joint frontend/backend review**
 
 This is the immediate coordination document for parallel development. It specifies what each screen requests, exact proposed routes, payloads, responses and errors. [schema.md](schema.md) explains business meanings and persistence; it does not replace this wire contract.
 
@@ -12,30 +12,31 @@ This is the immediate coordination document for parallel development. It specifi
 - All bodies are JSON unless uploading file bytes to a returned upload URL. Unknown request fields are rejected. Response keys defined below are present; `T | null` means explicit null, and `field?` means optional on input only.
 - `UUID`, `DateTime`, `Date` below mean UUID string, UTC ISO timestamp, and `YYYY-MM-DD` string. IDs are opaque. Decimal measurements use decimal strings; integer counts use integers. No money/measurement parsing from explanatory prose.
 - Workspace and actor come from the verified session, never an accepted client-supplied `workspace_id`. Feishu callbacks are separately verified server-to-server requests, not browser login.
-- Team sign-in uses Feishu. Demo entry creates a restricted guest session; it never enables the current local-fixture header in production. Web session credentials are server-managed; safe `Session` data below is what UI consumes. The chosen session provider does not change these JSON models.
+- Team access uses Feishu sign-in. Local fixture mode is an explicitly opt-in development adapter and returns the same team-shaped `Session`; it is not a hosted access path. Web session credentials are server-managed; safe `Session` data below is what UI consumes. The chosen session provider does not change these JSON models.
 - Successful list responses use `{items, next_cursor}`. Target page size is 20, with optional `limit` from 1–100 and an opaque `cursor`. Unknown/expired cursors return `400 invalid_cursor`; don't silently restart the list. Default order: newest meaningful update first, stable ID tie-break.
 - Every business/configuration POST/PATCH has a client-generated `Idempotency-Key`. Same key/body replays its original response; different body gives `409 idempotency_conflict`. Auth/session operations and signed byte uploads are exceptions.
 - Review, correction and action-resolution reasons are nonempty strings. Revisions are echoed from the loaded record, not incremented by the frontend.
-- Browser mutations require the session's CSRF token in `X-CSRF-Token`; same-origin request handling and backend session validation are implementation responsibilities. Signing in and demo-session creation require origin validation; OAuth callback uses verified state.
+- Browser mutations require the session's CSRF token in `X-CSRF-Token`; same-origin request handling and backend session validation are implementation responsibilities. Signing in requires origin validation; OAuth callback uses verified state.
 - Long work returns `202 JobAccepted`; the browser polls `GET /jobs/{id}` every two seconds while queued/running, stops on needs-review/succeeded/failed, pauses when hidden, and refetches on return. After success, refetch the affected records. Never fabricate an assessment locally.
 - A `202` means accepted for processing, not a completed finding/action. Display the previous committed result with pending/freshness state while work runs.
-- Examples are synthetic. UI must display live/replay/synthetic source provenance and the session's demo/team mode.
+- Examples are synthetic documentation fixtures. UI must display their synthetic source provenance and the session's team mode; predefined parse, research and job outputs are not live provider results.
 
 ## 2. What each screen asks for
 
 | Screen / interaction | Read | Write / follow-up |
 | --- | --- | --- |
-| Entry | `GET /session` | `POST /demo/session` or navigate to `GET /auth/feishu/start`; return to original safe relative path. |
+| Entry | `GET /session` | Navigate to `GET /auth/feishu/start`; return to the original safe relative path. |
 | Twins list | `GET /deals` | Filter/paginate; no separate Discover or web creation page required. |
 | Twin detail | `GET /deals/{id}` | `PATCH /deals/{id}` for title/stage/archive; refresh, review or action operations below. |
-| Evidence drawer | `GET /deals/{id}/evidence/{evidence_id}` | If available, request the pinned version's short-lived file URL. |
-| External-company drawer | `GET /companies/{id}` | Relevant corrections go through claim correction/review, not a giant company-edit form. |
+| Evidence drawer | `GET /deals/{id}/evidence/{evidence_id}` in a Twin; subject-scoped `GET /evidence/{id}` for shared company/product facts | If available, request the pinned version's short-lived file URL. |
+| Companies list | `GET /companies` | Search and paginate workspace-owned external company profiles; not public lead discovery. |
+| External-company profile | `GET /companies/{id}`, `GET /deals?company_id={id}`, company-scoped `GET /documents` and `GET /claims` | Open related Twins; relevant corrections go through claim correction/review. |
 | Activity tab | `GET /deals/{id}/activity` | Pagination; detail initially includes the newest 20 events too. |
 | Evidence attachment | Create upload intent → upload bytes → finalise | Poll returned job, refetch Twin/knowledge, surface any proposed claims needing review. |
 | Review / correction | `GET /claims` and proposed requirements in Twin detail | Claim review/correction or requirement review → poll job → refetch. |
 | Resolve / dismiss action | Action's `allowed_commands` | `POST /deals/{id}/actions/{action_id}/resolve`; supplying evidence uses document upload instead of a “mark met” command. |
-| Company knowledge | `GET /knowledge`, `GET /documents`, `GET /claims` | Shared document intake, fact correction/review. Product details are included in knowledge; no product detail route needed for MVP. |
-| Connections / access | `GET /connections`, `GET /members` | Owner selects/removes sources and authorises/disables members. App secrets are configured server-side. |
+| Our company (`/knowledge`) | `GET /knowledge`, `GET /documents`, `GET /claims` | Shared document intake, fact correction/review. Product details are included in knowledge; no product detail route needed for MVP. |
+| Workspace settings (top-right user menu) / Feishu connections and team access | `GET /connections`, `GET /members` | Owner selects/removes sources and authorises/disables members. App secrets are configured server-side. |
 | Any processing operation | `GET /jobs/{id}` | Show errors/review needs and link to the affected Twin or knowledge subject. |
 
 ## 3. Exact target models
@@ -67,7 +68,7 @@ type Session = {
   user: { id: UUID; display_name: string };
   workspace: { id: UUID; name: string; primary_company_id: UUID | null };
   role: Role;
-  mode: "team" | "demo";
+  mode: "team";
   capabilities: Capability[];
   csrf_token: string;
   expires_at: DateTime;
@@ -209,7 +210,9 @@ type Member = {
 
 `CurrentRequirementResponse`, `CurrentFindingResponse`, `CurrentActionResponse`, `CurrentActivityResponse`, `CurrentDealListItem`, `CurrentDealDetail`, `CurrentEvidenceDetail` and `CurrentProvenanceResponse` refer to the components with those names minus the `Current` prefix. Existing `ProvenanceResponse`, `RecommendationResponse`, `OpportunitySummary` and `DealPartyResponse` are unchanged in this target. Current `main_blocker` remains a string; use an empty string when none, not an unreviewed nullability change.
 
-Constraints: revisions/version numbers are integers >=1; counts and `size_bytes` are nonnegative integers, with uploaded files strictly positive; delivery quantity is a positive integer. The initial PDF upload cap is 6,000,000 bytes. `Knowledge.products` and `Connection.resources` are complete lists for the bounded demo/team setup, not silently truncated previews. Case detail contains all current requirements/findings/actions for the demonstrated case; history beyond the first 20 events uses its cursor. Evidence `box` is opaque unless `highlight_verified` is true; do not invent coordinates. `finding.status` expresses the stored evaluation; `freshness` expresses whether it can still be relied on. Pending/stale freshness cannot be rendered as currently ready.
+Constraints: revisions/version numbers are integers >=1; counts and `size_bytes` are nonnegative integers, with uploaded files strictly positive; delivery quantity is a positive integer. The initial PDF upload cap is 6,000,000 bytes. `Knowledge.products` and `Connection.resources` are complete lists for the bounded team setup, not silently truncated previews. Case detail contains all current requirements/findings/actions for the demonstrated case; history beyond the first 20 events uses its cursor. Evidence `box` is opaque unless `highlight_verified` is true; do not invent coordinates. `finding.status` expresses the stored evaluation; `freshness` expresses whether it can still be relied on. Pending/stale freshness cannot be rendered as currently ready.
+
+The predefined parsing, research and job outputs in the local fixture examples are development values, not claims of provider execution. Preserve `provenance: "synthetic"` and do not present these examples as live API responses.
 
 ## 4. Routes: exact requests and responses
 
@@ -220,7 +223,6 @@ Legend: **Extend** = existing GET route with proposed query/response additions; 
 | Method / path | Request | Success | UI behaviour / errors |
 | --- | --- | --- | --- |
 | New `GET /session` | No body/query. | `200 Session` | Missing/expired session: `401 authentication_required`; no workspace access: `403 membership_required`. |
-| New `POST /demo/session` | `{}` | `201 Session`, with server-managed session established. | New isolated synthetic workspace; no real Feishu connection. Demo capabilities exclude connection/member management. |
 | New `GET /auth/feishu/start` | `return_to?: string`, default `/twins`; only same-app relative paths. | `302` to authentication flow; verified callback establishes session and redirects to `return_to`. | Invalid redirect `400 invalid_return_to`. Provider unavailable returns error envelope. Exact provider callback is backend-owned. |
 | New `DELETE /session` | No body. | `204`, session revoked. | Return to entry; repeat logout is harmless. |
 
@@ -228,7 +230,7 @@ Legend: **Extend** = existing GET route with proposed query/response additions; 
 
 | Method / path | Request | Success |
 | --- | --- | --- |
-| Extend `GET /deals` | Query `cursor?`, `limit?`, `q?` (case-insensitive title/counterparty search), `status?: Lifecycle` (default active), `commercial_stage?: Stage`. | `200 Page<DealListItem>` |
+| Extend `GET /deals` | Query `cursor?`, `limit?`, `q?` (case-insensitive title/counterparty search), `status?: Lifecycle` (default active), `commercial_stage?: Stage`, `company_id?: UUID`. | `200 Page<DealListItem>` |
 | Extend `GET /deals/{id}` | UUID path ID. | `200 DealDetail` |
 | New `PATCH /deals/{id}` | `{base_revision: number, title?: string, commercial_stage?: Stage, status?: Lifecycle}`; at least one edited field; nonempty title. | `200 DealDetail` after one committed revision; no-op returns unchanged revision. |
 | Extend `GET /deals/{id}/evidence/{evidence_id}` | UUID path IDs. | `200 Evidence`; evidence must be linked to this case. |
@@ -238,16 +240,26 @@ Legend: **Extend** = existing GET route with proposed query/response additions; 
 | New `POST /deals/{id}/requirements/{requirement_id}/review` | `{base_revision: number, decision: "accept" | "reject", reason: string}`; nonempty reason. | `202 JobAccepted`; only the exact current proposed requirement may be reviewed. |
 | New `POST /deals/{id}/actions/{action_id}/resolve` | `{base_revision: number, command: "acknowledge" | "dismiss", reason: string}`; nonempty reason. | `200 DealDetail` after commit. `acknowledge` is valid only for acknowledgement-mode actions. |
 
+`company_id` restricts results to deals with an explicit company association: the manufacturer or any linked party, not only the primary counterparty. It combines with every other supplied filter using AND and returns each deal once. No filter preserves the team-wide list. An accessible company with no matching deals returns an empty page; a missing or inaccessible company returns `404 not_found` without revealing another workspace's records. The active default still applies; archived deals require `status=archived`. Invalid UUIDs give `422 validation_error`. Cursors are bound to the full filter set; changing filters resets pagination, and a mismatched cursor gives `400 invalid_cursor`.
+
 No `mark_met` endpoint exists. For evidence-mode actions, upload under the deal and supply `action_id` during intake; only successful assessment can complete the action. Dismissal leaves the finding intact. UI hides unavailable commands and backend independently enforces them.
 
 PATCH errors: `409 stale_revision` with `details.current_revision`; `403 operation_forbidden`; `422 validation_error` for an unsupported stage/lifecycle value. All defined commercial stages may be explicitly selected by an authorised editor; this draft introduces no additional hidden transition graph. Moving to won/lost is an explicit authorised instruction, never an automatic interpretation of readiness. Historical/rejected/superseded review target gives `409 review_state_changed`; forbidden action command gives `422 invalid_action_command`.
 
 ### Shared knowledge, facts and documents
 
+Company reads require an active workspace membership and are available to owner/editor/viewer roles. `GET /companies` lists only profiles stored in the current workspace, excluding `Session.workspace.primary_company_id`; it does not search the public web or infer a permanent buyer/distributor role. “Our company” loads that primary company through `GET /knowledge` and `GET /companies/{id}`. With no primary manufacturer, all accessible stored company profiles may be listed and knowledge still reports `setup_required: true`. Search/pagination uses the shared rules; a list with no matches returns `{items: [], next_cursor: null}`.
+
+Shared evidence reads must verify active membership, that the subject belongs to this workspace, and that the evidence is referenced by that subject's stored claims, identifiers or owned documents. A supplied subject ID alone grants nothing; unrelated, missing, inaccessible or revoked-source evidence returns `404 not_found`. Company scope does not automatically include product-owned material; use that product subject explicitly. Revalidate connection/resource grants before returning private passages or file URLs. The existing deal evidence route still requires the case's explicit evidence link. Both routes return the same `Evidence` shape; no fabricated deal is needed for shared knowledge.
+
+`CompanyDetail.linked_deals` remains a convenience preview of at most the newest 20 active, accessible deals, using the same ordering as `GET /deals`. It is not a total or the full history. A company page always loads its deal list through `GET /deals?company_id={id}` for complete filtering and pagination. Company documents and claims use the existing company subject; no duplicate company entity, company-role field or new persistence hierarchy is introduced.
+
 | Method / path | Request | Success |
 | --- | --- | --- |
 | New `GET /knowledge` | No query; primary manufacturer comes from workspace. | `200 Knowledge`; an unset manufacturer gives null, empty products, zero relevant counts and `setup_required: true`. |
-| New `GET /companies/{id}` | UUID path ID. | `200 CompanyDetail` |
+| New `GET /companies` | Optional `q` (case-insensitive legal-name search), `cursor`, `limit`. | `200 Page<CompanySummary>`; excludes the workspace primary manufacturer. |
+| New `GET /companies/{id}` | UUID path ID; manufacturer and external profiles share this route. | `200 CompanyDetail` |
+| New `GET /evidence/{id}` | UUID path ID; required `subject_type: "company" \| "product"`, `subject_id: UUID`. | `200 Evidence`; shared source access without requiring a deal. |
 | New `GET /claims` | Required `subject_type: company/product/deal`, `subject_id: UUID`; optional `status: ReviewState`, `cursor`, `limit`. | `200 Page<Claim>` |
 | New `GET /claims/{id}` | UUID path ID. | `200 Claim`; lets the review UI load the exact claim IDs returned by a job. |
 | New `GET /documents` | Required `subject_type`, `subject_id`; optional `cursor`, `limit`. For a deal include linked shared documents, deduplicated by document ID. | `200 Page<DocumentSummary>` |
@@ -287,23 +299,23 @@ An `action_id` must belong to the supplied deal subject and an open evidence-mod
 | New `POST /members` | `{feishu_open_id: string, role: Role}` | `201 Member`, or `200 Member` if already active with the same role. Backend resolves a verified identity in this connection's tenant; client cannot supply an arbitrary internal user ID. |
 | New `PATCH /members/{id}` | `{base_revision: number, role?: Role, status?: "active" | "disabled"}`; at least one edit. | `200 Member`; concurrent update gives `409 stale_revision`. |
 
-Configuration writes and member endpoints require owner role plus their session capabilities. Demo returns `403 operation_forbidden` for them. A real tenant user not yet resolvable from trusted provider information gives `422 identity_unresolved`; show a useful instruction rather than accepting a fabricated identity. Last active owner cannot be disabled/demoted (`409 last_owner_required`). Role changes to an existing member use PATCH. Initial trusted owner bootstrap and app secrets are backend/operator setup, not a public signup endpoint. Version 0.1 exposes one preconfigured Feishu connection; a self-service multi-organisation install wizard is out of scope.
+Configuration writes and member endpoints require owner role plus their session capabilities. A tenant user not yet resolvable from trusted provider information gives `422 identity_unresolved`; show a useful instruction rather than accepting a fabricated identity. Last active owner cannot be disabled/demoted (`409 last_owner_required`). Role changes to an existing member use PATCH. Initial trusted owner bootstrap and app secrets are backend/operator setup, not a public signup endpoint. Version 0.1 exposes one preconfigured Feishu connection; a self-service multi-organisation install wizard is out of scope.
 
 Connection `revision` advances on a committed resource/configuration change; Member `revision` advances on an access/role change. As with deal/knowledge revisions, display returned values and refetch on a stale update. These additions need corresponding fields in persistence; UI must not invent revision counters.
 
 ## 5. Representative JSON handshakes
 
-### Start a demo
+### Read the current team session
 
-`POST /api/v1/demo/session`, body `{}` → `201` (credential transport is server-managed):
+`GET /api/v1/session` → `200` (credential transport is server-managed):
 
 ```json
 {
-  "user": {"id": "00000000-0000-4000-8000-000000000002", "display_name": "Demo visitor"},
-  "workspace": {"id": "00000000-0000-4000-8000-000000000001", "name": "Synthetic manufacturer demo", "primary_company_id": "00000000-0000-4000-8000-000000000010"},
-  "role": "editor",
-  "mode": "demo",
-  "capabilities": ["deal_write", "evidence_upload", "fact_review", "refresh"],
+  "user": {"id": "00000000-0000-4000-8000-000000010002", "display_name": "Local fixture owner"},
+  "workspace": {"id": "00000000-0000-4000-8000-000000010001", "name": "Local fixture team", "primary_company_id": "00000000-0000-4000-8000-000000000010"},
+  "role": "owner",
+  "mode": "team",
+  "capabilities": ["deal_write", "evidence_upload", "fact_review", "refresh", "connections_manage", "members_manage"],
   "csrf_token": "synthetic-example-not-a-real-token",
   "expires_at": "2026-11-18T12:00:00Z"
 }
@@ -365,8 +377,14 @@ Keep the existing error envelope. Other common responses: `401 authentication_re
 
 The frontend does not call Feishu event/card endpoints. A verified incoming enquiry creates a durable intake/job, asks clarification in its thread if needed, then creates the deal through shared application services. Bot links use `/twins/{deal_id}`; finding/action links add `?finding={id}` or `?action={id}`. The frontend must validate those IDs against the loaded case. An unknown ID does not open a different case's resource.
 
-The [draft JSON examples](api-examples/) provide concrete handshakes for this proposed contract, including consistent pump-case baseline/change/updated responses. These are documentation mocks, separate from the existing generated `contracts/fixtures`; they are not live responses and must be promoted into the canonical generator after joint review. Their index states the exact response model and route for each file. They let frontend build against complete examples today without making the old server appear to support new fields.
+The [draft JSON examples](api-examples/) provide concrete handshakes for this proposed contract, including consistent pump-case baseline/change/updated responses. These are local development documentation mocks, separate from the existing generated `contracts/fixtures`; they are not live responses and must be promoted into the canonical generator after joint review. Their index states the exact response model and route for each file. They let frontend build against complete examples today without making the old server appear to support new fields.
 
-Build in this order: (1) session/demo plus list/detail/evidence; (2) upload/finalise/review/job/refetch; (3) knowledge reuse; (4) connection/member settings. Connect the first slice while later slices remain mocked. Unimplemented operations are disabled or explicitly mocked, never presented as live success. Frontend may build against the reviewed target examples while backend implements those exact shapes; don't wait for the full database design to settle.
+Build in this order: (1) team session plus list/detail/evidence; (2) upload/finalise/review/job/refetch; (3) knowledge reuse; (4) connection/member settings. Connect the first slice while later slices remain mocked. Unimplemented operations are disabled or explicitly mocked, never presented as live success. Frontend may build against the reviewed target examples while backend implements those exact shapes; don't wait for the full database design to settle.
 
 Once reviewed together, backend adds these models to FastAPI and exports the canonical OpenAPI/examples; frontend regenerates TypeScript using the existing workflow. This target deliberately changes the currently contract-only Job shape to allow shared/intake jobs with `deal_id: null`; review and regenerate it explicitly. Do not silently widen published schemas, hand-edit generated files, add a competing evaluator, or introduce CI/mandatory full suites. Database design may evolve behind this contract; a public change requires an explicit example and agreement from the other teammate first.
+
+## 7. Contract change record
+
+| Date / version | Change | Compatibility |
+| --- | --- | --- |
+| 2026-11-18 / 0.2 | Team-only sessions; external Companies list/profile; company-filtered deals; Our company separate from counterparties; Feishu connections and team access under Workspace settings. | Adds proposed `GET /companies`, optional `company_id` on `GET /deals`, and a subject-authorised shared-evidence read route. Existing entity relationships and generated/live contracts are unchanged. Removes the proposed hosted demo session route and demo session mode. Teammate review/adoption remains pending. |

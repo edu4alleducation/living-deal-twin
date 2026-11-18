@@ -1,12 +1,12 @@
 {
   "user": {
     "id": "00000000-0000-4000-8000-000000010002",
-    "display_name": "Illustrative team administrator"
+    "display_name": "Local fixture owner"
   },
   "workspace": {
     "id": "00000000-0000-4000-8000-000000010001",
-    "name": "Illustrative manufacturer test team",
-    "primary_company_id": "00000000-0000-4000-8000-000000010010"
+    "name": "Local fixture team",
+    "primary_company_id": "00000000-0000-4000-8000-000000000010"
   },
   "role": "owner",
   "mode": "team",

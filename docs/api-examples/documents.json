@@ -17,7 +17,7 @@
         "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
         "provenance": {
           "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
-          "source_system": "synthetic_demo",
+          "source_system": "synthetic_fixture",
           "external_id": "illustrative-source-21",
           "source_url": null,
           "published_at": null,
@@ -44,7 +44,7 @@
         "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
         "provenance": {
           "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
-          "source_system": "synthetic_demo",
+          "source_system": "synthetic_fixture",
           "external_id": "illustrative-source-22",
           "source_url": null,
           "published_at": null,
@@ -71,7 +71,7 @@
         "source_snapshot_id": "00000000-0000-4000-8000-000000000024",
         "provenance": {
           "source_snapshot_id": "00000000-0000-4000-8000-000000000024",
-          "source_system": "synthetic_demo",
+          "source_system": "synthetic_fixture",
           "external_id": "illustrative-source-24",
           "source_url": null,
           "published_at": null,

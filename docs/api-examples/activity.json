@@ -11,7 +11,7 @@
         "provenance": "synthetic"
       },
       "actor_kind": "agent",
-      "actor_display_name": "Demo agent (requested by Demo visitor)",
+      "actor_display_name": "Fixture automation (local fixture request)",
       "summary": "Accepted matching test evidence and resolved the product-evidence action. Screening remains unresolved.",
       "changed_finding_ids": [
         "00000000-0000-4000-8000-000000000403"
@@ -31,7 +31,7 @@
         "provenance": "synthetic"
       },
       "actor_kind": "agent",
-      "actor_display_name": "Demo agent (requested by Demo visitor)",
+      "actor_display_name": "Fixture automation (local fixture request)",
       "summary": "Revised buyer requirement adds model-specific test evidence; existing datasheet and manual checks are unchanged.",
       "changed_finding_ids": [
         "00000000-0000-4000-8000-000000000402"
@@ -44,14 +44,14 @@
       "id": "00000000-0000-4000-8000-000000000600",
       "revision": 1,
       "sequence": 1,
-      "kind": "demo.case_created",
+      "kind": "fixture.case_created",
       "actor_id": "00000000-0000-4000-8000-000000000002",
       "occurred_at": "2026-11-18T08:00:00Z",
       "payload": {
         "provenance": "synthetic"
       },
       "actor_kind": "agent",
-      "actor_display_name": "Demo agent (requested by Demo visitor)",
+      "actor_display_name": "Fixture automation (local fixture request)",
       "summary": "Created an illustrative enquiry and reused existing product evidence.",
       "changed_finding_ids": [
         "00000000-0000-4000-8000-000000000400",

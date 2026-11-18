@@ -1,5 +1,5 @@
 {
-  "version": "0.1-draft",
+  "version": "0.2-draft",
   "live": false,
   "examples": {
     "deal-baseline.json": {
@@ -29,12 +29,6 @@
     "deals-empty.json": {
       "response_model": "Page<DealListItem>",
       "request": "GET /api/v1/deals",
-      "provenance": "synthetic",
-      "status": "draft-not-live"
-    },
-    "session-demo.json": {
-      "response_model": "Session",
-      "request": "POST /api/v1/demo/session",
       "provenance": "synthetic",
       "status": "draft-not-live"
     },
@@ -149,6 +143,30 @@
     "error-stale-revision.json": {
       "response_model": "ErrorEnvelope",
       "request": "PATCH /api/v1/deals/10000000-0000-4000-8000-000000000001",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "companies-list.json": {
+      "response_model": "Page<CompanySummary>",
+      "request": "GET /api/v1/companies",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "companies-empty.json": {
+      "response_model": "Page<CompanySummary>",
+      "request": "GET /api/v1/companies?q=no-matching-company",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "company-deals.json": {
+      "response_model": "Page<DealListItem>",
+      "request": "GET /api/v1/deals?company_id=00000000-0000-4000-8000-000000000011",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "shared-product-evidence.json": {
+      "response_model": "Evidence",
+      "request": "GET /api/v1/evidence/00000000-0000-4000-8000-000000000200?subject_type=product&subject_id=00000000-0000-4000-8000-000000000012",
       "provenance": "synthetic",
       "status": "draft-not-live"
     }

@@ -6,7 +6,7 @@
   "updated_at": "2026-11-18T08:00:00Z",
   "opportunity": {
     "id": "00000000-0000-4000-8000-000000000020",
-    "source_system": "synthetic_demo",
+    "source_system": "synthetic_fixture",
     "external_id": "illustrative-p100-enquiry",
     "title": "Illustrative P100 enquiry",
     "buyer_label": "Illustrative German Buyer",
@@ -140,14 +140,14 @@
       "id": "00000000-0000-4000-8000-000000000600",
       "revision": 1,
       "sequence": 1,
-      "kind": "demo.case_created",
+      "kind": "fixture.case_created",
       "actor_id": "00000000-0000-4000-8000-000000000002",
       "occurred_at": "2026-11-18T08:00:00Z",
       "payload": {
         "provenance": "synthetic"
       },
       "actor_kind": "agent",
-      "actor_display_name": "Demo agent (requested by Demo visitor)",
+      "actor_display_name": "Fixture automation (local fixture request)",
       "summary": "Created an illustrative enquiry and reused existing product evidence.",
       "changed_finding_ids": [
         "00000000-0000-4000-8000-000000000400",
@@ -162,7 +162,7 @@
   "provenance": [
     {
       "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
-      "source_system": "synthetic_demo",
+      "source_system": "synthetic_fixture",
       "external_id": "illustrative-source-21",
       "source_url": null,
       "published_at": null,
@@ -171,7 +171,7 @@
     },
     {
       "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
-      "source_system": "synthetic_demo",
+      "source_system": "synthetic_fixture",
       "external_id": "illustrative-source-22",
       "source_url": null,
       "published_at": null,
@@ -180,7 +180,7 @@
     },
     {
       "source_snapshot_id": "00000000-0000-4000-8000-000000000025",
-      "source_system": "synthetic_demo",
+      "source_system": "synthetic_fixture",
       "external_id": "illustrative-source-25",
       "source_url": null,
       "published_at": null,
@@ -229,7 +229,7 @@
         "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
         "provenance": {
           "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
-          "source_system": "synthetic_demo",
+          "source_system": "synthetic_fixture",
           "external_id": "illustrative-source-21",
           "source_url": null,
           "published_at": null,
@@ -256,7 +256,7 @@
         "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
         "provenance": {
           "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
-          "source_system": "synthetic_demo",
+          "source_system": "synthetic_fixture",
           "external_id": "illustrative-source-22",
           "source_url": null,
           "published_at": null,

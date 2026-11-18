@@ -7,7 +7,7 @@
   "locator": "synthetic passage",
   "provenance": {
     "source_snapshot_id": "00000000-0000-4000-8000-000000000023",
-    "source_system": "synthetic_demo",
+    "source_system": "synthetic_fixture",
     "external_id": "illustrative-source-23",
     "source_url": null,
     "published_at": null,
