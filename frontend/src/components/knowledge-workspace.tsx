@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 import { useSession, WorkspaceShell } from "@/components/app-shell";
+import { PageEntrance } from "@/components/page-entrance";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, formatDate, Icon, LoadingBlock, StatusPill } from "@/components/ui";
@@ -112,6 +113,8 @@ function KnowledgeContent() {
   const [knowledge, setKnowledge] = useState<Knowledge | null>(null);
   const [company, setCompany] = useState<CompanyDetail | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
+  const [companySettledFor, setCompanySettledFor] = useState<string | null>(null);
+  const [productDetailsSettledFor, setProductDetailsSettledFor] = useState<string | null>(null);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [loading, setLoading] = useState(true);
@@ -170,6 +173,8 @@ function KnowledgeContent() {
       }
     }).catch((reason: unknown) => {
       if (!cancelled) setCompanyError(apiMessage(reason, "公司详情暂时无法读取，先显示已缓存的概要。"));
+    }).finally(() => {
+      if (!cancelled) setCompanySettledFor(manufacturerId);
     });
     return () => { cancelled = true; };
   }, [manufacturerId, reloadToken]);
@@ -190,7 +195,10 @@ function KnowledgeContent() {
       }).catch((reason: unknown) => {
         if (!cancelled) setDetailsError(apiMessage(reason, "产品资料暂时无法读取，请重试。"));
       }).finally(() => {
-        if (!cancelled) setDetailsLoading(false);
+        if (!cancelled) {
+          setDetailsLoading(false);
+          setProductDetailsSettledFor(selectedProductIdForEffect);
+        }
       });
     }, 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
@@ -361,9 +369,17 @@ function KnowledgeContent() {
 
   const manufacturer = knowledge.manufacturer;
   const registrationPlace = company?.jurisdiction ?? manufacturer.jurisdiction ?? "未提供";
+  const ready = Boolean(
+    selectedProduct &&
+    !loading &&
+    !sessionState.loading &&
+    companySettledFor === manufacturer.id &&
+    productDetailsSettledFor === selectedProduct.id,
+  );
 
   return (
-    <div className={styles.page}>
+    <PageEntrance ready={ready}>
+      <div className={styles.page}>
       {toast || error ? <div className={styles.alertStack}>
         {toast ? <div className={styles.notice}><span className={styles.noticeMessage}><Icon name="check" size={15} />{toast}</span><button type="button" onClick={() => setToast(null)} className={styles.noticeClose}>关闭</button></div> : null}
         {error ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => setReloadToken((value) => value + 1)}><Icon name="refresh" size={13} />刷新</Button></div> : null}
@@ -415,7 +431,8 @@ function KnowledgeContent() {
           <div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={5} /> : detailsError ? <ErrorState message={detailsError} onRetry={reloadDetails} /> : claims.length ? <div className={styles.claimsList}>{claims.map((claim) => <ClaimCard key={claim.id} claim={claim} canReview={canReview} busy={busyAction === claim.id || busyAction === `correct:${claim.id}`} reviewOpen={reviewClaimId === claim.id} correctionOpen={correctionClaimId === claim.id} reviewReason={reviewReason} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(evidenceId) => { void openEvidence(claim, evidenceId); }} onReviewStart={() => { setReviewClaimId(claim.id); setCorrectionClaimId(null); }} onCorrectionStart={() => { setReviewClaimId(null); startCorrection(claim); }} onReviewReason={setReviewReason} onCorrectionDraft={setCorrectionDraft} onReview={(decision) => reviewClaim(claim, decision)} onSubmitCorrection={() => submitCorrection(claim)} onClose={() => { setReviewClaimId(null); setCorrectionClaimId(null); }} />)}</div> : <EmptyState icon="check" title="还没有结构化事实" description="资料解析出可复用事实后，它们会带着来源出现在这里。" />}</div>
         </article>
       </section>
-    </div>
+      </div>
+    </PageEntrance>
   );
 }
 

@@ -7,6 +7,7 @@ import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealListItem, Lifecycle, Stage } from "@/lib/product-api/types";
 import { EmptyState, ErrorState, Icon, LoadingBlock, recommendationLabel, stageLabel } from "@/components/ui";
 
+import { PageEntrance } from "@/components/page-entrance";
 import styles from "./twins-workspace.module.css";
 
 const stageOptions: Array<{ value: Stage | ""; label: string }> = [
@@ -51,7 +52,7 @@ export function TwinsWorkspace() {
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [query, stage, status, reloadToken]);
 
-  return <div className={styles.page}>
+  return <PageEntrance ready={!loading}><div className={styles.page}>
     <section className="signal-page-heading" aria-label="商机工作区">
       <h1>商机分身</h1><p>为每一个商机，构建专属的 Deal Twin</p>
     </section>
@@ -66,7 +67,7 @@ export function TwinsWorkspace() {
       </div>
       <div className={styles.rows}>{loading ? <LoadingBlock lines={5} /> : error ? <ErrorState message={error} onRetry={() => setReloadToken(value => value + 1)} /> : !items.length ? <EmptyState icon="grid" title="还没有匹配的机会" description="换一个搜索词或筛选条件。" /> : items.map(item => <DealCard key={item.id} deal={item} />)}</div>
     </section>
-  </div>;
+  </div></PageEntrance>;
 }
 
 function DealCard({ deal }: { deal: DealListItem }) {

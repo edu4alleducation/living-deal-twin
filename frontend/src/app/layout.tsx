@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import "./globals.css";
+import "./motion.css";
 
 export const metadata: Metadata = {
   title: "商机分身 · Living Deal Twin",

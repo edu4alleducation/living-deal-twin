@@ -1,0 +1,183 @@
+@keyframes motion-heading-entry {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes motion-panel-entry {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes motion-overlay-entry {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes motion-drawer-entry {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes motion-dialog-entry {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes motion-section-entry {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* These collection pages reveal one complete group rather than separate cards. */
+@keyframes motion-page-cohort-entry {
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+.product-theme .motion-page-cohort {
+  animation: motion-page-cohort-entry 240ms cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+.product-theme .motion-page-cohort :is(.signal-panel, .signal-page-heading) {
+  animation: none;
+}
+
+.product-theme .signal-page-heading {
+  animation: motion-heading-entry 220ms cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+.product-theme .signal-panel {
+  animation: motion-panel-entry 200ms ease-out backwards;
+}
+
+.product-theme a.signal-card {
+  transition: border-color .18s, box-shadow .18s, background .18s, transform .18s ease;
+}
+
+.product-theme .product-button,
+.product-theme .signal-button:not(span) {
+  transition: transform 160ms ease, color 160ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.product-theme .signal-nav-item {
+  transition: color 160ms ease, border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.product-theme :is(input:not([type="file"]), select, textarea) {
+  transition: border-color 160ms ease, box-shadow 160ms ease, background-color 160ms ease;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .product-theme a.signal-card:hover {
+    transform: translateY(-2px);
+  }
+
+  .product-theme .product-button:not(:disabled):hover,
+  .product-theme .signal-button:not(span):not(:disabled):hover {
+    transform: translateY(-1px);
+  }
+}
+
+.product-theme a.signal-card:active {
+  transform: scale(.997);
+}
+
+.product-theme .product-button:not(:disabled):active,
+.product-theme .signal-button:not(span):not(:disabled):active {
+  transform: scale(.985);
+}
+
+.motion-menu[data-open] {
+  opacity: 0;
+  transform: translateY(-4px);
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.product-theme .motion-menu[data-open] {
+  transition: opacity 160ms ease, transform 160ms ease, visibility 0s linear 140ms;
+}
+
+.motion-menu[data-open="true"] {
+  opacity: 1;
+  transform: none;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.product-theme .motion-menu[data-open="true"] {
+  transition-delay: 0s;
+}
+
+.product-theme .motion-overlay {
+  animation: motion-overlay-entry 180ms ease-out backwards;
+}
+
+.product-theme .motion-drawer {
+  animation: motion-drawer-entry 200ms cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+.product-theme .motion-dialog {
+  animation: motion-dialog-entry 200ms cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+.product-theme .motion-section {
+  animation: motion-section-entry 220ms cubic-bezier(.22, 1, .36, 1) backwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .product-theme,
+  .product-theme::before,
+  .product-theme::after,
+  .product-theme *,
+  .product-theme *::before,
+  .product-theme *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  .product-theme a.signal-card:is(:hover, :active),
+  .product-theme .product-button:is(:hover, :active),
+  .product-theme .signal-button:not(span):is(:hover, :active),
+  .product-theme .motion-menu[data-open] {
+    transform: none;
+  }
+}

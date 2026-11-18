@@ -27,7 +27,8 @@
 .sectionLink { position: relative; flex-shrink: 0; display: inline-flex; gap: 7px; align-items: center; color: #8ba6a1; font-size: 13px; font-weight: 500; background: none; border: 0; padding: 15px 2px 18px; cursor: pointer; transition: color .2s; }
 .sectionLink:hover { color: #def4ef; }
 .sectionLink[aria-pressed="true"] { color: #42e2cf; }
-.sectionLink[aria-pressed="true"]::after { content: ""; position: absolute; bottom: -1px; left: 0; right: 0; height: 2px; background: #35daca; box-shadow: 0 -3px 15px rgb(28 230 203 / .3); }
+.sectionLink::after { opacity: 0; transform: scaleX(.65); transform-origin: center; transition: opacity 160ms ease, transform 220ms cubic-bezier(.22,1,.36,1); content: ""; position: absolute; bottom: -1px; left: 0; right: 0; height: 2px; background: #35daca; box-shadow: 0 -3px 15px rgb(28 230 203 / .3); }
+.sectionLink[aria-pressed="true"]::after { opacity: 1; transform: scaleX(1); }
 .sectionCount { font-size: 10px; opacity: .55; font-variant-numeric: tabular-nums; }
 .detail { margin: 42px auto 0; max-width: 1120px; scroll-margin-top: 104px; }
 .notice { max-width: 1120px; margin: 26px auto; padding: 14px 0; border-top: 1px solid rgb(72 208 181 / .2); border-bottom: 1px solid rgb(72 208 181 / .2); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; color: #bfe7de; font-size: 13px; }

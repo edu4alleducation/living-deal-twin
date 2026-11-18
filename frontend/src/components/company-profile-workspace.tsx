@@ -636,12 +636,12 @@ function EvidenceDialog({ evidence, onClose }: { evidence: Evidence; onClose: ()
   }, [onClose]);
 
   return (
-    <div className={styles.dialogBackdrop} onMouseDown={onClose}>
+    <div className={`motion-overlay ${styles.dialogBackdrop}`} onMouseDown={onClose}>
       <section
         role="dialog"
         aria-modal="true"
         aria-label="原文与解释"
-        className={`signal-panel ${styles.dialog}`}
+        className={`motion-dialog signal-panel ${styles.dialog}`}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className={styles.dialogHeader}>

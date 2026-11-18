@@ -41,7 +41,7 @@ test('evidence review updates only the dependent finding and survives navigation
   await expect(page.getByText('已接受证据并更新关联判定。',{exact:true})).toBeVisible();
   await page.reload();
   await expect(page.getByText('版本 3',{exact:true})).toBeVisible();
-  await page.screenshot({path:'test-results/mvp-twin.png',fullPage:true});
+  await page.screenshot({ animations: 'disabled',path:'test-results/mvp-twin.png',fullPage:true});
   expect(errors).toEqual([]);
 });
 
@@ -167,7 +167,7 @@ test('the visual Twin opens linked records and remains usable on mobile', async 
   await page.goto(`/twins/${dealId}`);
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '查看要求', exact: true })).toBeVisible();
-  await page.screenshot({ path: 'test-results/twin-visual-desktop.png', fullPage: true });
+  await page.screenshot({ animations: 'disabled', path: 'test-results/twin-visual-desktop.png', fullPage: true });
   await page.getByRole('button', { name: '查看要求', exact: true }).click();
   await expect(page.getByRole('region', { name: '所选商机详情' })).toContainText('P100');
   await page.getByRole('button', { name: '总览', exact: true }).click();
@@ -183,7 +183,7 @@ test('the visual Twin opens linked records and remains usable on mobile', async 
     expect(box!.x+box!.width).toBeLessThanOrEqual(graphBox!.x+graphBox!.width);
   }
   await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
-  await page.screenshot({ path: 'test-results/twin-visual-mobile.png', fullPage: true });
+  await page.screenshot({ animations: 'disabled', path: 'test-results/twin-visual-mobile.png', fullPage: true });
   await page.getByRole('button', { name: '查看证据', exact: true }).click();
   await expect(page.getByRole('region', { name: '所选商机详情' })).toContainText('P100');
 });
@@ -197,7 +197,7 @@ test('workspace pages share glass surfaces and retain readable mobile layouts', 
     const style = getComputedStyle(element);
     return [style.borderRadius, style.borderColor, style.backgroundImage, style.boxShadow, style.backdropFilter];
   });
-  await page.screenshot({ path: 'test-results/workspace-twins-list.png', fullPage: true });
+  await page.screenshot({ animations: 'disabled', path: 'test-results/workspace-twins-list.png', fullPage: true });
   await page.locator('a[href="/companies"]:visible').first().click();
   const profilePath = '/companies/00000000-0000-4000-8000-000000000011';
   await expect(page.locator(`a[href="${profilePath}"]`)).toBeVisible();
@@ -205,10 +205,10 @@ test('workspace pages share glass surfaces and retain readable mobile layouts', 
     const style = getComputedStyle(element);
     return [style.borderRadius, style.borderColor, style.backgroundImage, style.boxShadow, style.backdropFilter];
   })).toEqual(panelTreatment);
-  await page.screenshot({ path: 'test-results/workspace-companies.png', fullPage: true });
+  await page.screenshot({ animations: 'disabled', path: 'test-results/workspace-companies.png', fullPage: true });
   await page.locator(`a[href="${profilePath}"]`).click();
   await expect(page.locator('main')).toContainText('DEMO-DE-001');
-  await page.screenshot({ path: 'test-results/workspace-company-profile.png', fullPage: true });
+  await page.screenshot({ animations: 'disabled', path: 'test-results/workspace-company-profile.png', fullPage: true });
   await page.locator('a[href="/knowledge"]:visible').first().click();
   await expect(page.getByRole('heading', { name: '产品与规格', exact: true })).toBeVisible();
   expect(await page.locator('main .signal-panel').first().evaluate(element => {
@@ -216,7 +216,7 @@ test('workspace pages share glass surfaces and retain readable mobile layouts', 
     return [style.borderRadius, style.borderColor, style.backgroundImage, style.boxShadow, style.backdropFilter];
   })).toEqual(panelTreatment);
   await expect(page.getByRole('button', { name: '打开原文件', exact: true }).first()).toBeVisible();
-  await page.screenshot({ path: 'test-results/workspace-our-company.png', fullPage: true });
+  await page.screenshot({ animations: 'disabled', path: 'test-results/workspace-our-company.png', fullPage: true });
   await page.getByRole('button', { name: /来源\s*1/ }).first().click();
   await expect(page.getByText(/SYNTHETIC DATASHEET: Model P100/)).toBeVisible();
   await page.getByRole('button', { name: '关闭来源证据', exact: true }).click();
@@ -230,7 +230,7 @@ test('workspace pages share glass surfaces and retain readable mobile layouts', 
     await page.goto(path);
     await expect(page.locator('main')).toContainText(text);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
-    await page.screenshot({ path: `test-results/workspace-${file}-mobile.png`, fullPage: true });
+    await page.screenshot({ animations: 'disabled', path: `test-results/workspace-${file}-mobile.png`, fullPage: true });
   }
 });
 
@@ -268,4 +268,89 @@ test('company and product layouts support unrelated industries without custom ar
   await page.getByRole('button', { name: /LINEN-30/ }).click();
   await expect(page.locator('main')).toContainText('当前产品还没有结构化规格。');
   await expect(page.getByRole('heading', { name: 'LINEN-30 资料', exact: true })).toBeVisible();
+});
+
+test('motion keeps navigation responsive and respects reduced-motion preferences', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.goto('/twins');
+  const card = page.locator(`a[href="/twins/${dealId}"]`);
+  await expect(card).toBeVisible();
+  await expect.poll(() => page.locator('main').evaluate(element =>
+    element.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length
+  )).toBe(0);
+  const restingBox = await card.boundingBox();
+  if (!restingBox) throw new Error('Expected visible Twin card');
+  await card.hover();
+  await expect.poll(async () => (await card.boundingBox())?.y ?? Infinity).toBeLessThan(restingBox.y - 1);
+  await page.mouse.down();
+  await expect.poll(async () => (await card.boundingBox())?.width ?? Infinity).toBeLessThan(restingBox.width - 1);
+  await page.mouse.up();
+  await page.waitForURL(`/twins/${dealId}`);
+  await page.goto('/twins');
+  await expect(card).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect.poll(async () => Math.abs(((await card.boundingBox())?.y ?? Infinity) - restingBox.y)).toBeLessThan(.5);
+
+  const menuButton = page.getByRole('button', { name: '用户菜单', exact: true });
+  await menuButton.click();
+  await expect(page.getByRole('menu', { name: '用户菜单', exact: true })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menuButton).toHaveAttribute('aria-expanded', 'false');
+  await expect(menuButton).toBeFocused();
+  await expect(page.getByRole('menu', { name: '用户菜单', exact: true })).toBeHidden();
+  await expect(page.locator('#workspace-user-menu')).toHaveAttribute('inert', '');
+  await page.locator('a[href="/companies"]:visible').first().click();
+  await expect(page.getByRole('heading', { name: '公司', exact: true })).toBeVisible();
+
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(`/twins/${dealId}`);
+  await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
+  expect(await page.locator('.product-theme').evaluate(element =>
+    element.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length
+  )).toBe(0);
+  expect(await page.locator('main').evaluate(element => {
+    const style = getComputedStyle(element);
+    return [style.transform, style.filter];
+  })).toEqual(['none', 'none']);
+  await page.getByRole('button', { name: /^证据\s*\d+$/ }).click();
+  await page.getByRole('button', { name: /查看来源|来源 \d/ }).first().click();
+  await expect(page.getByRole('dialog', { name: '原文与解释', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '关闭证据', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '原文与解释', exact: true })).toBeHidden();
+});
+
+test('collection pages reveal their cards together after the initial requests settle', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  let releaseDocuments!: () => void;
+  let documentsRequested!: () => void;
+  const gate = new Promise<void>(resolve => { releaseDocuments = resolve; });
+  const requested = new Promise<void>(resolve => { documentsRequested = resolve; });
+  await page.route(/\/api\/v1\/documents\?/, async route => {
+    documentsRequested();
+    await gate;
+    await route.fulfill({ status: 503, json: { error: { code: 'provider_unavailable', message: '资料服务暂时不可用。', details: {}, request_id: 'cohort-test' } } });
+  });
+  await page.goto('/knowledge');
+  await requested;
+  await expect(page.getByRole('heading', { name: '华源流体设备', exact: true })).toBeHidden();
+  await expect(page.getByRole('heading', { name: '产品与规格', exact: true })).toBeHidden();
+  releaseDocuments();
+  await expect(page.getByRole('heading', { name: '华源流体设备', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '产品与规格', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'P100 资料', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '可复用事实', exact: true })).toBeVisible();
+  const treatment = await page.locator('.motion-page-cohort').evaluate(element => ({
+    animation: getComputedStyle(element).animationName,
+    panels: [...element.querySelectorAll('.signal-panel')].map(panel => getComputedStyle(panel).animationName),
+  }));
+  expect(treatment.animation).toBe('motion-page-cohort-entry');
+  expect(treatment.panels.length).toBeGreaterThan(2);
+  expect(treatment.panels.every(name => name === 'none')).toBeTruthy();
+  await page.locator('a[href="/companies"]:visible').first().click();
+  const search = page.getByPlaceholder('搜索公司名称');
+  await search.fill('Nordic');
+  await expect(page.getByRole('heading', { name: 'Nordic Flow Partners', exact: true })).toBeVisible();
+  await expect(search).toBeFocused();
+  await page.locator('a[href="/twins"]:visible').first().click();
+  await expect(page.locator(`.motion-page-cohort a[href="/twins/${dealId}"]`)).toBeVisible();
 });

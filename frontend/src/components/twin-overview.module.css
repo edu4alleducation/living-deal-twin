@@ -786,6 +786,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .graphNode:hover { transform: translate(-50%, -50%); }
   .graphAtmosphere,
   .orbitOuter,
   .signalDot,

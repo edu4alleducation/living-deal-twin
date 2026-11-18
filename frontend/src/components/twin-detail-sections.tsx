@@ -103,7 +103,7 @@ export function TwinSection({ section, deal, busyAction, capabilities, onEvidenc
   const canReview = capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
   const canRefresh = capabilities.includes("refresh") && deal.allowed_commands.includes("refresh");
 
-  return <section className={`signal-panel ${styles.section}`} aria-labelledby={`${section}-heading`}>
+  return <section className={`signal-panel motion-section ${styles.section}`} aria-labelledby={`${section}-heading`}>
     <div className={styles.heading}>
       <div className={styles.headingText}>
         <h2 id={`${section}-heading`} className={styles.title}>{copy.title}</h2>

@@ -38,6 +38,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
   const pathname = usePathname();
   const router = useRouter();
   const menuRef = useRef<HTMLDivElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
   const [state, setState] = useState<Omit<SessionState, "retry">>({ session: null, loading: true, error: null, source: null });
@@ -62,7 +63,10 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
   useEffect(() => {
     if (!menuOpen) return;
     function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") setMenuOpen(false);
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        menuButtonRef.current?.focus();
+      }
     }
     function onPointerDown(event: PointerEvent) {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false);
@@ -116,16 +120,16 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
               {showFixtureIndicator ? <span className="rounded-full border border-amber-200/15 bg-amber-300/7 px-2.5 py-1.5 text-[10px] text-amber-100/80" title="本地样例使用预设解析结果，尚未连接真实业务服务">本地样例</span> : null}
               <div className="relative" ref={menuRef}>
               {state.session ? <>
-                <button type="button" className="flex min-h-9 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-teal-200/25 hover:bg-white/[0.07]" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen((open) => !open)}>
+                <button ref={menuButtonRef} type="button" className="flex min-h-9 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-teal-200/25 hover:bg-white/[0.07]" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen((open) => !open)}>
                   <span className="grid size-7 shrink-0 place-items-center rounded-full bg-teal-300/12 text-xs font-semibold text-teal-100">{state.session.user.display_name.slice(0, 1)}</span>
                   <span className="hidden max-w-28 truncate text-xs font-medium text-slate-200 sm:block">{state.session.user.display_name}</span>
                   <span className={`transition ${menuOpen ? "-rotate-90" : "rotate-90"}`}><Icon name="chevron" size={13} /></span>
                 </button>
-                {menuOpen ? <div id="workspace-user-menu" role="menu" aria-label="用户菜单" className="absolute right-0 top-[calc(100%+0.55rem)] w-52 rounded-2xl border border-white/[0.1] bg-[#0b1e20] p-1.5 shadow-[0_22px_60px_rgb(0_0_0_/_0.34)]">
+                <div id="workspace-user-menu" role="menu" aria-label="用户菜单" data-open={menuOpen} aria-hidden={!menuOpen} inert={!menuOpen} className="motion-menu absolute right-0 top-[calc(100%+0.55rem)] w-52 rounded-2xl border border-white/[0.1] bg-[#0b1e20] p-1.5 shadow-[0_22px_60px_rgb(0_0_0_/_0.34)]">
                   <div className="border-b border-white/[0.07] px-3 py-2.5"><p className="truncate text-xs font-semibold text-slate-100">{state.session.user.display_name}</p><p className="mt-1 text-[11px] text-slate-500">{state.session.workspace.name}</p></div>
                   <Link href="/settings" role="menuitem" className="mt-1 flex items-center gap-2 rounded-xl px-3 py-2.5 text-xs text-slate-300 transition hover:bg-white/[0.07] hover:text-teal-50"><Icon name="sliders" size={14} />工作区设置</Link>
                   <button type="button" role="menuitem" onClick={() => void logout()} className="flex w-full items-center gap-2 rounded-xl px-3 py-2.5 text-xs text-slate-400 transition hover:bg-rose-300/10 hover:text-rose-100"><Icon name="logout" size={14} />退出登录</button>
-                </div> : null}
+                </div>
               </> : <Link href="/sign-in" className="rounded-xl border border-white/10 bg-white/[0.035] px-3 py-2 text-xs text-slate-300 transition hover:border-teal-200/25 hover:text-teal-50">登录</Link>}
               </div>
             </div>

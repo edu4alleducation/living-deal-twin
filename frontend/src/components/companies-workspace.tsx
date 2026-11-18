@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { PageEntrance } from "@/components/page-entrance";
 import { WorkspaceShell } from "@/components/app-shell";
 import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
@@ -87,7 +88,7 @@ function CompaniesContent() {
   }
 
   return (
-    <div className={styles.page}>
+    <PageEntrance ready={!loading}><div className={styles.page}>
       <section className={`signal-panel ${styles.panel}`} aria-label="公司列表">
         <div className={styles.searchRow}>
           <label className={styles.searchControl}>
@@ -149,7 +150,7 @@ function CompaniesContent() {
           </div>
         ) : null}
       </section>
-    </div>
+    </div></PageEntrance>
   );
 }
 

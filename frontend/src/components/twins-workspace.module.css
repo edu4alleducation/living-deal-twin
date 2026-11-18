@@ -45,7 +45,7 @@
   .counterparty { font-size: 14px; }
   .arrow { right: 15px; top: 17px; width: 30px; height: 30px; }
   .topLine { gap: 12px; }
-  
+
   .next { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .deal, .arrow { transition: none; } }
