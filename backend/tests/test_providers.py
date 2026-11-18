@@ -1,0 +1,256 @@
+import json
+from datetime import UTC, datetime
+
+import httpx
+from pydantic import SecretStr
+
+from app.config import Settings
+from app.integrations.providers import ProviderClient
+
+
+def providers(handler, **settings):
+    return ProviderClient(
+        httpx.Client(transport=httpx.MockTransport(handler)),
+        Settings(_env_file=None, **settings),
+    )
+
+
+def test_ted_preserves_notice_provenance_and_explicit_deadline():
+    def respond(request):
+        assert request.url.host == "api.ted.europa.eu"
+        assert json.loads(request.content)["query"] == 'FT ~ "flow meter"'
+        return httpx.Response(
+            200,
+            json={
+                "notices": [
+                    {
+                        "publication-number": "123456-2026",
+                        "notice-title": {"eng": "Flow meter supply", "ita": "Misuratori"},
+                        "buyer-name": {"ita": ["Azienda Acqua"]},
+                        "buyer-country": ["ITA"],
+                        "publication-date": "2026-06-02+02:00",
+                        "deadline-receipt-tender-date-lot": ["2040-07-01+02:00"],
+                        "deadline-receipt-tender-time-lot": ["12:30:00+02:00"],
+                        "identifier-lot": ["LOT-0001"],
+                    }
+                ],
+                "timedOut": False,
+            },
+        )
+
+    result = providers(respond).ted("flow meter", 3)
+    assert result.status == "ok"
+    notice = result.items[0]
+    assert notice.title == "Flow meter supply"
+    assert notice.buyer_label == "Azienda Acqua"
+    assert notice.market == "ITA"
+    assert notice.source_url == "https://ted.europa.eu/en/notice/-/detail/123456-2026"
+    assert notice.published_at == datetime(2026, 6, 1, 22, tzinfo=UTC)
+    assert notice.deadline_at == datetime(2040, 7, 1, 10, 30, tzinfo=UTC)
+
+
+def test_ted_timeout_and_malformed_payload_are_not_empty_searches():
+    for payload in ({"notices": [], "timedOut": True}, {"unexpected": []}):
+        result = providers(lambda _: httpx.Response(200, json=payload)).ted("meters", 3)
+        assert result.status == "unavailable"
+
+
+def test_ted_exact_publication_number_search_includes_historical_notices():
+    def respond(request):
+        body = json.loads(request.content)
+        assert body["query"] == "publication-number = 79848-2025"
+        assert body["scope"] == "ALL"
+        return httpx.Response(200, json={"notices": []})
+
+    result = providers(respond).ted("79848-2025", 3)
+    assert result.status == "no_results"
+
+
+def test_ted_does_not_join_unscoped_deadline_parts_from_multiple_lots():
+    notice = {
+        "publication-number": "79848-2025",
+        "notice-title": {"hun": "Mérőeszközök"},
+        "official-language": ["HUN"],
+        "identifier-lot": ["LOT-0001", "LOT-0002"],
+        "deadline-receipt-tender-date-lot": ["2040-07-01+02:00"],
+        "deadline-receipt-tender-time-lot": ["12:30:00+02:00"],
+        "selection-criterion-description-lot": {"hun": ["Műszaki követelmény"]},
+    }
+    result = providers(lambda _: httpx.Response(200, json={"notices": [notice]})).ted(
+        "79848-2025", 1
+    )
+    item = result.items[0]
+    assert item.deadline_at is None
+    assert item.deadline_date is None
+    assert item.metadata["official_languages"] == ["HUN"]
+    assert item.metadata["selection_criterion_excerpts"] == {"hun": ["Műszaki követelmény"]}
+
+
+def test_gleif_name_candidate_carries_lei_and_registration_without_proving_authority():
+    def respond(request):
+        assert request.url.params["filter[fulltext]"] == "Azienda Acqua"
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "5299005D0QVF1YVABV06",
+                        "attributes": {
+                            "entity": {
+                                "legalName": {"name": "Azienda Acqua S.p.A."},
+                                "jurisdiction": "IT",
+                                "registeredAs": "RM/12",
+                                "registeredAt": {"id": "RA000407"},
+                            }
+                        },
+                    }
+                ]
+            },
+        )
+
+    result = providers(respond).gleif("Azienda Acqua", 3)
+    assert result.status == "ok"
+    evidence = result.items[0]
+    assert evidence.source_url == "https://api.gleif.org/api/v1/lei-records/5299005D0QVF1YVABV06"
+    assert "RM/12" in evidence.summary
+    assert "IT" in evidence.summary
+    assert "candidate" in result.message.lower()
+
+
+def test_unconfigured_screening_never_requests_provider_or_reports_clearance():
+    def respond(_):
+        raise AssertionError("Unconfigured screening made an external request")
+
+    result = providers(respond, opensanctions_api_key=None).opensanctions("Azienda Acqua", 3)
+    assert result.status == "not_configured"
+    assert result.items == []
+
+
+def test_screening_distinguishes_candidates_empty_result_and_failed_subquery():
+    def respond(request):
+        assert request.headers["Authorization"] == "ApiKey test-placeholder"
+        assert request.url.path == "/match/sanctions"
+        assert json.loads(request.content)["queries"]["subject"]["properties"] == {
+            "name": ["Azienda Acqua"],
+            "jurisdiction": ["IT"],
+        }
+        return httpx.Response(
+            200,
+            json={
+                "responses": {
+                    "subject": {
+                        "status": 200,
+                        "results": [
+                            {
+                                "id": "test-record-01",
+                                "caption": "Azienda Acqua",
+                                "datasets": ["test_watchlist"],
+                                "properties": {"topics": ["sanction"], "alias": ["A. Acqua"]},
+                                "score": 0.84,
+                                "match": False,
+                            }
+                        ],
+                    }
+                }
+            },
+        )
+
+    config = {"opensanctions_api_key": SecretStr("test-placeholder")}
+    result = providers(respond, **config).opensanctions("Azienda Acqua", 3, "IT")
+    assert result.status == "ok"
+    assert result.items[0].source_url == "https://www.opensanctions.org/entities/test-record-01/"
+    assert "test_watchlist" in result.items[0].summary
+    assert "0.84" in result.items[0].summary
+    assert "A. Acqua" in result.items[0].summary
+    for code, status in [(200, "no_results"), (503, "unavailable")]:
+        response = {"responses": {"subject": {"status": code, "results": []}}}
+        empty = providers(lambda _: httpx.Response(200, json=response), **config)
+        assert empty.opensanctions("Azienda Acqua", 3).status == status
+
+
+def test_screening_accepts_omitted_success_status_in_live_api():
+    payload = {
+        "limit": 1,
+        "responses": {
+            "subject": {
+                "results": [],
+                "total": {"value": 0, "relation": "eq"},
+                "query": {"schema": "Organization", "properties": {"name": ["Example"]}},
+            }
+        },
+    }
+    client = providers(
+        lambda _: httpx.Response(200, json=payload),
+        opensanctions_api_key=SecretStr("test-placeholder"),
+    )
+    assert client.opensanctions("Example", 1).status == "no_results"
+
+
+def test_zhihu_uses_documented_get_contract_and_retains_original_link():
+    def respond(request):
+        assert request.headers["Authorization"] == "Bearer test-placeholder"
+        assert len(request.headers["X-Request-Timestamp"]) == 10
+        assert request.url.path == "/api/v1/content/zhihu_search"
+        assert dict(request.url.params) == {"Query": "出口 水表", "Count": "3"}
+        return httpx.Response(
+            200,
+            json={
+                "Code": 0,
+                "Data": {
+                    "Items": [
+                        {
+                            "ContentID": "123456",
+                            "Title": "出口水表",
+                            "ContentText": "<em>水表</em>行业观察",
+                            "Url": "https://zhuanlan.zhihu.com/p/123456?utm_source=test",
+                            "AuthorName": "作者",
+                            "EditTime": 1710000000,
+                        }
+                    ]
+                },
+            },
+        )
+
+    result = providers(respond, zhihu_access_secret=SecretStr("test-placeholder")).zhihu(
+        "出口 水表", 3
+    )
+    assert result.status == "ok"
+    assert result.items[0].source_url == "https://zhuanlan.zhihu.com/p/123456?utm_source=test"
+    assert result.items[0].quote == "水表行业观察"
+    assert result.items[0].published_at is None  # Provider date may actually be an edit date.
+
+
+def test_zhihu_rag_search_is_confined_to_the_configured_knowledge_base():
+    def respond(request):
+        assert request.url.path == "/api/v1/knowledge/search"
+        assert json.loads(request.content) == {
+            "Query": "Tender references",
+            "KnowledgeBaseIDs": ["123456"],
+            "Limit": 3,
+        }
+        return httpx.Response(
+            200,
+            json={
+                "Code": 0,
+                "Data": {
+                    "Items": [
+                        {
+                            "KnowledgeBaseID": "123456",
+                            "DocName": "Review notes",
+                            "RecallContentID": "doc-01",
+                            "OriginUrl": "https://example.test/internal.pdf?authorization=secret",
+                            "Content": ["First excerpt.", "Second excerpt."],
+                        }
+                    ],
+                },
+            },
+        )
+
+    result = providers(
+        respond, zhihu_access_secret=SecretStr("test-placeholder"), zhihu_knowledge_base_id="123456"
+    ).zhihu_rag("Tender references", 3)
+    assert result.status == "ok"
+    assert result.items[0].quote == "First excerpt."
+    assert result.items[0].external_id == "doc-01"
+    assert result.items[0].source_url is None
+    assert result.items[0].locator == "Knowledge base 123456 · document-level excerpt"

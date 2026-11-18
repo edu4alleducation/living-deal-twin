@@ -4,6 +4,40 @@
  */
 
 export interface paths {
+    "/api/v1/companies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Companies */
+        get: operations["companies_api_v1_companies_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companies/{company_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Company Detail */
+        get: operations["company_detail_api_v1_companies__company_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals": {
         parameters: {
             query?: never;
@@ -14,7 +48,8 @@ export interface paths {
         /** List accessible deal twins */
         get: operations["list_deals_api_v1_deals_get"];
         put?: never;
-        post?: never;
+        /** Create Deal */
+        post: operations["create_deal_api_v1_deals_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -38,6 +73,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Documents */
+        get: operations["list_documents_api_v1_deals__deal_id__documents_get"];
+        put?: never;
+        /** Upload Document */
+        post: operations["upload_document_api_v1_deals__deal_id__documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/documents/{document_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Document */
+        get: operations["download_document_api_v1_deals__deal_id__documents__document_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/documents/{document_id}/proposal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Propose Document Fields */
+        post: operations["propose_document_fields_api_v1_deals__deal_id__documents__document_id__proposal_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/documents/{document_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Document */
+        post: operations["review_document_api_v1_deals__deal_id__documents__document_id__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/evidence/{evidence_id}": {
         parameters: {
             query?: never;
@@ -47,6 +151,142 @@ export interface paths {
         };
         /** Read evidence belonging to a deal twin */
         get: operations["get_evidence_api_v1_deals__deal_id__evidence__evidence_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Refresh Deal */
+        post: operations["refresh_deal_api_v1_deals__deal_id__refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/requirements/quantity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Add Quantity Rule */
+        post: operations["add_quantity_rule_api_v1_deals__deal_id__requirements_quantity_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/research": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Research Deal */
+        post: operations["research_deal_api_v1_deals__deal_id__research_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/scenarios/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Scenario */
+        post: operations["preview_scenario_api_v1_deals__deal_id__scenarios_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Screen Deal */
+        post: operations["screen_deal_api_v1_deals__deal_id__screen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/discover/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Search Discover */
+        post: operations["search_discover_api_v1_discover_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Job Status */
+        get: operations["job_status_api_v1_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/opportunities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Opportunities */
+        get: operations["opportunities_api_v1_opportunities_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -136,10 +376,7 @@ export interface components {
             /** Sequence */
             sequence: number;
         };
-        /**
-         * AdditionalQualifyingReferenceUnitsAssumption
-         * @description Contract-only schema; no mutation route is enabled.
-         */
+        /** AdditionalQualifyingReferenceUnitsAssumption */
         AdditionalQualifyingReferenceUnitsAssumption: {
             /**
              * Type
@@ -149,10 +386,26 @@ export interface components {
             /** Units */
             units: number;
         };
-        /**
-         * ChangedCheck
-         * @description Contract-only schema; no mutation route is enabled.
-         */
+        /** AnalysisSuggestion */
+        AnalysisSuggestion: {
+            /** Evidence Ids */
+            evidence_ids: string[];
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "verify_identity" | "verify_requirement" | "review_market_context";
+            /** Text */
+            text: string;
+        };
+        /** Body_upload_document_api_v1_deals__deal_id__documents_post */
+        Body_upload_document_api_v1_deals__deal_id__documents_post: {
+            /** Base Revision */
+            base_revision: number;
+            /** File */
+            file: string;
+        };
+        /** ChangedCheck */
         ChangedCheck: {
             /** Check Key */
             check_key: string;
@@ -160,6 +413,51 @@ export interface components {
             /** Explanation */
             explanation: string;
             previous_status: components["schemas"]["FindingStatus"];
+        };
+        /** CompanyDetail */
+        CompanyDetail: {
+            /** Deal Ids */
+            deal_ids: string[];
+            /** Description */
+            description: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jurisdiction */
+            jurisdiction: string | null;
+            /** Legal Name */
+            legal_name: string;
+        };
+        /** CompanyList */
+        CompanyList: {
+            /** Items */
+            items: components["schemas"]["CompanySummary"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** CompanySummary */
+        CompanySummary: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jurisdiction */
+            jurisdiction: string | null;
+            /** Legal Name */
+            legal_name: string;
+        };
+        /** CreateDeal */
+        CreateDeal: {
+            lead?: components["schemas"]["ManualLead"] | null;
+            /** Manufacturer Company Id */
+            manufacturer_company_id?: string | null;
+            /** Opportunity Id */
+            opportunity_id?: string | null;
+            /** Product Id */
+            product_id?: string | null;
         };
         /** DealDetail */
         DealDetail: {
@@ -184,6 +482,10 @@ export interface components {
             requirements: components["schemas"]["RequirementResponse"][];
             /** Revision */
             revision: number;
+            /** Source Check Status */
+            source_check_status?: string | null;
+            /** Source Checked At */
+            source_checked_at?: string | null;
             status: components["schemas"]["DealStatus"];
             /** Title */
             title: string;
@@ -232,15 +534,162 @@ export interface components {
             /** Role */
             role: string;
         };
+        /** DealResearchResponse */
+        DealResearchResponse: {
+            analysis?: components["schemas"]["ResearchAnalysis"] | null;
+            /**
+             * Deal Id
+             * Format: uuid
+             */
+            deal_id: string;
+            /** Providers */
+            providers: components["schemas"]["ProviderSection"][];
+            /** Revision */
+            revision: number;
+        };
         /**
          * DealStatus
          * @enum {string}
          */
         DealStatus: "active" | "archived";
-        /**
-         * ErrorBody
-         * @description Contract-only schema; no mutation route is enabled.
-         */
+        /** DiscoverSearchRequest */
+        DiscoverSearchRequest: {
+            /**
+             * Limit
+             * @default 8
+             */
+            limit: number;
+            /** Query */
+            query: string;
+        };
+        /** DiscoverSearchResponse */
+        DiscoverSearchResponse: {
+            /** Items */
+            items?: components["schemas"]["DiscoveredOpportunity"][];
+            /** Message */
+            message: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "no_results" | "not_configured" | "unavailable";
+        };
+        /** DiscoveredOpportunity */
+        DiscoveredOpportunity: {
+            /** Buyer Label */
+            buyer_label?: string | null;
+            /** Deadline At */
+            deadline_at?: string | null;
+            /** Deadline Date */
+            deadline_date?: string | null;
+            /** External Id */
+            external_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Market */
+            market?: string | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Provenance
+             * @constant
+             */
+            provenance: "live";
+            /** Published At */
+            published_at: string | null;
+            /**
+             * Retrieved At
+             * Format: date-time
+             */
+            retrieved_at: string;
+            /** Source System */
+            source_system: string;
+            /** Source Url */
+            source_url: string | null;
+            /** Status */
+            status: string;
+            /** Title */
+            title: string;
+        };
+        /** DocumentList */
+        DocumentList: {
+            /** Items */
+            items: components["schemas"]["DocumentSummary"][];
+        };
+        /** DocumentProposalRequest */
+        DocumentProposalRequest: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Share Excerpt
+             * @constant
+             */
+            share_excerpt: true;
+        };
+        /** DocumentProposalResponse */
+        DocumentProposalResponse: {
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** Message */
+            message: string;
+            /**
+             * Model
+             * @default zhida-fast-1p5
+             */
+            model: string;
+            /** Page Index */
+            page_index: number | null;
+            proposal?: components["schemas"]["PdfReferenceProposal"] | null;
+            /** Status */
+            status: ("ok" | "not_configured" | "unavailable" | "insufficient_evidence") | "no_supported_proposal";
+        };
+        /** DocumentReview */
+        DocumentReview: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "accept" | "reject";
+            /** Reference Id */
+            reference_id?: string | null;
+            /** Units */
+            units?: number | null;
+        };
+        /** DocumentSummary */
+        DocumentSummary: {
+            /** Filename */
+            filename: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Reference Id */
+            reference_id: string | null;
+            /**
+             * Review State
+             * @enum {string}
+             */
+            review_state: "pending" | "accepted" | "rejected";
+            /** Units */
+            units: number | null;
+        };
+        /** ErrorBody */
         ErrorBody: {
             /** Code */
             code: string;
@@ -251,10 +700,7 @@ export interface components {
             /** Request Id */
             request_id: string;
         };
-        /**
-         * ErrorEnvelope
-         * @description Contract-only schema; no mutation route is enabled.
-         */
+        /** ErrorEnvelope */
         ErrorEnvelope: {
             error: components["schemas"]["ErrorBody"];
         };
@@ -321,32 +767,51 @@ export interface components {
          * @enum {string}
          */
         JobState: "queued" | "running" | "needs_review" | "succeeded" | "failed";
-        /**
-         * JobStatus
-         * @description Contract-only schema; no mutation route is enabled.
-         */
+        /** JobStatus */
         JobStatus: {
             /**
              * Deal Id
              * Format: uuid
              */
             deal_id: string;
-            /**
-             * Error
-             * @default null
-             */
-            error: string | null;
+            /** Error */
+            error?: string | null;
             /**
              * Id
              * Format: uuid
              */
             id: string;
-            /**
-             * Result Revision
-             * @default null
-             */
-            result_revision: number | null;
+            /** Result Revision */
+            result_revision?: number | null;
             status: components["schemas"]["JobState"];
+        };
+        /** ManualLead */
+        ManualLead: {
+            /** Counterparty Name */
+            counterparty_name: string;
+            /**
+             * Counterparty Role
+             * @enum {string}
+             */
+            counterparty_role: "buyer" | "distributor" | "partner";
+            /** Market */
+            market: string;
+            /** Source Url */
+            source_url?: string | null;
+            /**
+             * Submission Id
+             * Format: uuid
+             */
+            submission_id: string;
+            /** Title */
+            title: string;
+        };
+        /** OpportunityList */
+        OpportunityList: {
+            /** Items */
+            items: components["schemas"]["OpportunitySummary"][];
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /** OpportunitySummary */
         OpportunitySummary: {
@@ -363,12 +828,29 @@ export interface components {
             id: string;
             /** Market */
             market?: string | null;
+            /** Provenance */
+            provenance?: ("live" | "replay" | "synthetic" | "provided") | null;
+            /** Published At */
+            published_at?: string | null;
+            /** Retrieved At */
+            retrieved_at?: string | null;
             /** Source System */
             source_system: string;
+            /** Source Url */
+            source_url?: string | null;
             /** Status */
             status: string;
             /** Title */
             title: string;
+        };
+        /** PdfReferenceProposal */
+        PdfReferenceProposal: {
+            /** Reference Id */
+            reference_id: string;
+            /** Supporting Quote */
+            supporting_quote: string;
+            /** Units */
+            units: number;
         };
         /** ProvenanceResponse */
         ProvenanceResponse: {
@@ -378,7 +860,7 @@ export interface components {
              * Provenance
              * @enum {string}
              */
-            provenance: "live" | "replay" | "synthetic";
+            provenance: "live" | "replay" | "synthetic" | "provided";
             /** Published At */
             published_at?: string | null;
             /**
@@ -395,6 +877,51 @@ export interface components {
             source_system: string;
             /** Source Url */
             source_url?: string | null;
+        };
+        /** ProviderSection */
+        ProviderSection: {
+            /** Evidence */
+            evidence?: components["schemas"]["ResearchEvidence"][];
+            /** Message */
+            message: string;
+            /**
+             * Provider
+             * @enum {string}
+             */
+            provider: "ted" | "gleif" | "zhihu" | "zhihu_global" | "zhihu_rag" | "opensanctions" | "eping";
+            /**
+             * Retrieved At
+             * Format: date-time
+             */
+            retrieved_at: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "no_results" | "not_configured" | "unavailable";
+        };
+        /** QuantityRuleRequest */
+        QuantityRuleRequest: {
+            /**
+             * Applicability
+             * @enum {string}
+             */
+            applicability: "applicable" | "unresolved";
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Clause Evidence Id
+             * Format: uuid
+             */
+            clause_evidence_id: string;
+            /** Label */
+            label: string;
+            /** Lot Ref */
+            lot_ref?: string | null;
+            /** Scope Note */
+            scope_note: string;
+            /** Threshold Units */
+            threshold_units: number;
         };
         /** RecommendationResponse */
         RecommendationResponse: {
@@ -435,10 +962,89 @@ export interface components {
             /** Type */
             type: string;
         };
-        /**
-         * ScenarioPreview
-         * @description Contract-only schema; no mutation route is enabled.
-         */
+        /** ResearchAnalysis */
+        ResearchAnalysis: {
+            /** Evidence Ids */
+            evidence_ids?: string[];
+            /** Message */
+            message: string;
+            /**
+             * Model
+             * @default zhida-fast-1p5
+             */
+            model: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "not_configured" | "unavailable" | "insufficient_evidence";
+            /** Suggestions */
+            suggestions?: components["schemas"]["AnalysisSuggestion"][];
+            /** Summary */
+            summary?: string | null;
+        };
+        /** ResearchEvidence */
+        ResearchEvidence: {
+            /** Box */
+            box?: {
+                [key: string]: unknown;
+            } | null;
+            /** Document Version Id */
+            document_version_id?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Locator */
+            locator?: string | null;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+            /** Page Index */
+            page_index?: number | null;
+            provenance: components["schemas"]["ProvenanceResponse"];
+            /** Quote */
+            quote?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Title */
+            title: string;
+        };
+        /** ResearchRequest */
+        ResearchRequest: {
+            /**
+             * Analysis Mode
+             * @default fast
+             * @enum {string}
+             */
+            analysis_mode: "fast" | "thinking" | "agent";
+            /** Base Revision */
+            base_revision?: number | null;
+            /**
+             * Limit
+             * @default 5
+             */
+            limit: number;
+            /** Providers */
+            providers?: ("gleif" | "zhihu" | "zhihu_global" | "zhihu_rag" | "eping")[];
+            /** Query */
+            query?: string | null;
+            /**
+             * Synthesize
+             * @default false
+             */
+            synthesize: boolean;
+        };
+        /** RevisionRequest */
+        RevisionRequest: {
+            /** Base Revision */
+            base_revision: number;
+        };
+        /** ScenarioPreview */
         ScenarioPreview: {
             assumption: components["schemas"]["AdditionalQualifyingReferenceUnitsAssumption"];
             /** Base Revision */
@@ -454,14 +1060,23 @@ export interface components {
             /** Unchanged Blockers */
             unchanged_blockers: string[];
         };
-        /**
-         * ScenarioPreviewRequest
-         * @description Contract-only schema; no mutation route is enabled.
-         */
+        /** ScenarioPreviewRequest */
         ScenarioPreviewRequest: {
             assumption: components["schemas"]["AdditionalQualifyingReferenceUnitsAssumption"];
             /** Base Revision */
             base_revision: number;
+        };
+        /** ScreenRequest */
+        ScreenRequest: {
+            /** Base Revision */
+            base_revision?: number | null;
+            /**
+             * Limit
+             * @default 5
+             */
+            limit: number;
+            /** Query */
+            query?: string | null;
         };
         /** TwinListResponse */
         TwinListResponse: {
@@ -470,10 +1085,7 @@ export interface components {
             /** Next Cursor */
             next_cursor?: string | null;
         };
-        /**
-         * UpdatedTwin
-         * @description Contract-only schema; no mutation route is enabled.
-         */
+        /** UpdatedTwin */
         UpdatedTwin: {
             deal: components["schemas"]["DealDetail"];
             /**
@@ -493,6 +1105,128 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    companies_api_v1_companies_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    company_detail_api_v1_companies__company_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyDetail"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_deals_api_v1_deals_get: {
         parameters: {
             query?: {
@@ -516,6 +1250,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TwinListResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_deal_api_v1_deals_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateDeal"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DealDetail"];
                 };
             };
             /** @description Invalid request */
@@ -618,6 +1416,331 @@ export interface operations {
             };
         };
     };
+    list_documents_api_v1_deals__deal_id__documents_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentList"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    upload_document_api_v1_deals__deal_id__documents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_document_api_v1_deals__deal_id__documents_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatedTwin"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    download_document_api_v1_deals__deal_id__documents__document_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    propose_document_fields_api_v1_deals__deal_id__documents__document_id__proposal_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentProposalRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentProposalResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    review_document_api_v1_deals__deal_id__documents__document_id__review_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentReview"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatedTwin"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     get_evidence_api_v1_deals__deal_id__evidence__evidence_id__get: {
         parameters: {
             query?: never;
@@ -641,6 +1764,523 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvidenceDetail"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    refresh_deal_api_v1_deals__deal_id__refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatedTwin"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    add_quantity_rule_api_v1_deals__deal_id__requirements_quantity_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuantityRuleRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdatedTwin"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    research_deal_api_v1_deals__deal_id__research_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DealResearchResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    preview_scenario_api_v1_deals__deal_id__scenarios_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScenarioPreviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScenarioPreview"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    screen_deal_api_v1_deals__deal_id__screen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScreenRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DealResearchResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    search_discover_api_v1_discover_search_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscoverSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DiscoverSearchResponse"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    job_status_api_v1_jobs__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobStatus"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    opportunities_api_v1_opportunities_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpportunityList"];
                 };
             };
             /** @description Invalid request */

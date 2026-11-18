@@ -75,7 +75,11 @@
     "external_id": "synthetic-opportunity-700",
     "id": "00000000-0000-4000-8000-000000000020",
     "market": "synthetic",
+    "provenance": null,
+    "published_at": null,
+    "retrieved_at": null,
     "source_system": "synthetic_demo",
+    "source_url": null,
     "status": "open",
     "title": "Synthetic 700-unit reference opportunity"
   },
@@ -134,6 +138,8 @@
     }
   ],
   "revision": 1,
+  "source_check_status": null,
+  "source_checked_at": null,
   "status": "active",
   "title": "600-unit reference portfolio vs 700-unit opportunity",
   "updated_at": "2026-01-01T12:00:00Z"

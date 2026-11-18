@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
+import httpx
+import jwt
 from fastapi import Depends, Header
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -24,7 +27,7 @@ class Identity:
     auth_subject: str
 
 
-def _parse_uuid(value: str | None, field_name: str) -> uuid.UUID | None:
+def _parse_uuid(value: str | None, _field_name: str) -> uuid.UUID | None:
     if value is None:
         return None
     try:
@@ -40,16 +43,12 @@ def get_identity(
     authorization: str | None = Header(default=None),
     settings: Settings | None = None,
 ) -> Identity:
-    """Resolve local demo identity; production deliberately fails closed.
-
-    A Supabase JWT verifier will replace this branch in a later milestone.  We
-    never treat an arbitrary bearer token or an arbitrary workspace header as
-    proof of access.
-    """
-
+    """Resolve a verified Supabase subject or the isolated local fixture actor."""
     settings = settings or get_settings()
     if authorization:
-        raise APIError(401, "unauthorised", "Authentication required", {})
+        subject = verify_supabase_session(authorization, settings)
+        requested = _parse_uuid(x_workspace_id, "workspace")
+        return identity_for_subject(db, subject, requested)
     if not settings.local_fixture_access or settings.app_env not in {"local", "test"}:
         raise APIError(401, "unauthorised", "Authentication required", {})
     if x_demo_user != "demo":
@@ -71,6 +70,71 @@ def get_identity(
     if membership is None:
         raise APIError(401, "unauthorised", "Authentication required", {})
     return Identity(user.id, membership.workspace_id, membership.role, user.auth_subject)
+
+
+def verify_supabase_session(authorization: str, settings: Settings) -> str:
+    unauthorized = APIError(401, "unauthorised", "Authentication required", {})
+    scheme, _, token = authorization.partition(" ")
+    project = (settings.supabase_url or "").rstrip("/")
+    parsed = urlsplit(project)
+    if (
+        scheme.lower() != "bearer"
+        or not token
+        or len(token) > 8192
+        or parsed.scheme != "https"
+        or not parsed.hostname
+        or not settings.supabase_publishable_key
+    ):
+        raise unauthorized
+    try:
+        claims = jwt.decode(token, options={"verify_signature": False})
+        subject = str(uuid.UUID(claims["sub"]))
+        if claims.get("iss") != f"{project}/auth/v1":
+            raise unauthorized
+        audiences = claims.get("aud")
+        if claims.get("role") != "authenticated" or not (
+            audiences == "authenticated"
+            or (isinstance(audiences, list) and "authenticated" in audiences)
+        ):
+            raise unauthorized
+        response = httpx.get(
+            f"{project}/auth/v1/user",
+            headers={
+                "apikey": settings.supabase_publishable_key,
+                "Authorization": f"Bearer {token}",
+            },
+            timeout=5,
+        )
+        if response.status_code in {400, 401, 403, 404}:
+            raise unauthorized
+        response.raise_for_status()
+        if not isinstance(response.json(), dict) or response.json().get("id") != subject:
+            raise unauthorized
+    except (jwt.PyJWTError, KeyError, TypeError, ValueError) as exc:
+        raise unauthorized from exc
+    except httpx.HTTPError as exc:
+        raise APIError(503, "auth_unavailable", "Sign-in could not be verified", {}) from exc
+    return subject
+
+
+def identity_for_subject(db: Session, subject: str, requested: uuid.UUID | None) -> Identity:
+    user = db.scalar(select(User).where(User.auth_subject == subject))
+    if user is None:
+        raise APIError(
+            403, "workspace_access_required", "Workspace access has not been assigned", {}
+        )
+    query = select(Membership).where(Membership.user_id == user.id)
+    if requested:
+        query = query.where(Membership.workspace_id == requested)
+    memberships = db.scalars(query.order_by(Membership.workspace_id).limit(2)).all()
+    if not memberships:
+        raise APIError(
+            403, "workspace_access_required", "Workspace access has not been assigned", {}
+        )
+    if len(memberships) != 1:
+        raise APIError(409, "workspace_selection_required", "Select a workspace", {})
+    membership = memberships[0]
+    return Identity(user.id, membership.workspace_id, membership.role, subject)
 
 
 def get_current_identity(

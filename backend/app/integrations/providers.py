@@ -1,0 +1,585 @@
+from __future__ import annotations
+
+import hashlib
+import html
+import json
+import re
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time
+from typing import Any, Literal
+from urllib.parse import quote, urlsplit
+
+import httpx
+from pydantic import SecretStr
+
+from app.config import Settings
+
+ProviderName = Literal[
+    "ted", "gleif", "zhihu", "zhihu_global", "zhihu_rag", "opensanctions", "eping"
+]
+ProviderStatus = Literal["ok", "no_results", "not_configured", "unavailable"]
+JsonObject = dict[str, Any]
+
+TED_ENDPOINT = "https://api.ted.europa.eu/v3/notices/search"
+GLEIF_ENDPOINT = "https://api.gleif.org/api/v1/lei-records"
+ZHIHU_ENDPOINT = "https://developer.zhihu.com"
+OPENSANCTIONS_ENDPOINT = "https://api.opensanctions.org/match/sanctions"
+ZHIDA_FAST = "zhida-fast-1p5"
+ZHIDA_THINKING = "zhida-thinking-1p5"
+ZHIDA_AGENT = "zhida-agent"
+
+TED_FIELDS = [
+    "publication-number",
+    "notice-title",
+    "buyer-name",
+    "buyer-country",
+    "place-of-performance-country-proc",
+    "publication-date",
+    "deadline-receipt-tender-date-lot",
+    "deadline-receipt-tender-time-lot",
+    "notice-type",
+    "classification-cpv",
+    "identifier-lot",
+    "procedure-identifier",
+    "official-language",
+    "selection-criterion-description-lot",
+]
+NOTICE_ID = re.compile(r"[0-9]{1,8}-[0-9]{4}")
+LEI = re.compile(r"[A-Z0-9]{20}")
+TED_DAY = re.compile(r"(\d{4}-\d{2}-\d{2})(Z|[+-]\d{2}:\d{2})?")
+
+
+@dataclass(frozen=True)
+class ProviderItem:
+    external_id: str
+    title: str
+    content_sha256: str
+    source_url: str | None
+    published_at: datetime | None = None
+    quote: str | None = None
+    summary: str | None = None
+    locator: str | None = None
+    metadata: JsonObject | None = None
+
+
+@dataclass(frozen=True)
+class TedNotice(ProviderItem):
+    buyer_label: str | None = None
+    market: str | None = None
+    deadline_at: datetime | None = None
+    deadline_date: date | None = None
+
+
+@dataclass(frozen=True)
+class ProviderResult[Item: ProviderItem]:
+    provider: ProviderName
+    status: ProviderStatus
+    message: str
+    retrieved_at: datetime
+    items: list[Item]
+
+
+class UpstreamError(Exception):
+    def __init__(self, message: str = "The provider returned an unexpected response."):
+        self.message = message
+
+
+def payload_hash(value: Any) -> str:
+    return hashlib.sha256(
+        json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+
+
+def _text(value: Any) -> str:
+    return value.replace("\x00", "").strip() if isinstance(value, str) else ""
+
+
+def _plain(value: Any) -> str:
+    return html.unescape(re.sub(r"<[^>]*>", "", _text(value))).strip().replace("\x00", "")
+
+
+def _object(value: Any) -> JsonObject:
+    if not isinstance(value, dict):
+        raise UpstreamError()
+    return value
+
+
+def _array(value: Any) -> list[Any]:
+    if not isinstance(value, list):
+        raise UpstreamError()
+    return value
+
+
+def _texts(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [text for item in value if (text := _text(item))]
+    return [text] if (text := _text(value)) else []
+
+
+def _localized(value: Any) -> list[str]:
+    if not isinstance(value, dict):
+        return _texts(value)
+    if english := _texts(value.get("eng")):
+        return english
+    return next((texts for _, v in sorted(value.items()) if (texts := _texts(v))), [])
+
+
+def _web_url(value: Any) -> str | None:
+    text = _text(value)
+    try:
+        parsed = urlsplit(text)
+        if (
+            parsed.scheme == "https"
+            and parsed.hostname
+            and parsed.username is None
+            and parsed.password is None
+            and not any(ord(char) < 32 for char in text)
+        ):
+            return text
+    except ValueError:
+        pass
+    return None
+
+
+def _secret(secret: SecretStr | None) -> str:
+    return secret.get_secret_value().strip() if secret is not None else ""
+
+
+def _ted_day(value: Any) -> tuple[date | None, str]:
+    match = TED_DAY.fullmatch(_text(value))
+    if not match:
+        return None, ""
+    try:
+        return date.fromisoformat(match[1]), match[2] or ""
+    except ValueError:
+        return None, ""
+
+
+def _ted_timestamp(value: Any) -> datetime | None:
+    day, offset = _ted_day(value)
+    if day is not None:
+        value = f"{day.isoformat()}T00:00:00{offset}"
+    try:
+        parsed = datetime.fromisoformat(_text(value))
+    except ValueError:
+        return None
+    return parsed.astimezone(UTC) if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _ted_deadline(notice: JsonObject) -> tuple[datetime | None, date | None]:
+    if len(set(_texts(notice.get("identifier-lot")))) > 1:
+        return None, None
+    dates = sorted(set(_texts(notice.get("deadline-receipt-tender-date-lot"))))
+    times = sorted(set(_texts(notice.get("deadline-receipt-tender-time-lot"))))
+    if len(dates) != 1:
+        return None, None
+    day, offset = _ted_day(dates[0])
+    if day is not None and len(times) == 1:
+        try:
+            clock = time.fromisoformat(times[0])
+            if clock.tzinfo is None and offset:
+                clock = time.fromisoformat(times[0] + offset)
+            if clock.tzinfo is not None:
+                return datetime.combine(day, clock).astimezone(UTC), day
+        except ValueError:
+            pass
+    return None, day
+
+
+def _ted_notice(notice: JsonObject) -> TedNotice:
+    external_id = _text(notice.get("publication-number"))
+    title = next(iter(_localized(notice.get("notice-title"))), "")
+    if not NOTICE_ID.fullmatch(external_id) or not title:
+        raise UpstreamError()
+    buyers = _localized(notice.get("buyer-name"))
+    markets = _texts(notice.get("place-of-performance-country-proc")) or _texts(
+        notice.get("buyer-country")
+    )
+    deadline, deadline_date = _ted_deadline(notice)
+    languages = list(dict.fromkeys(_texts(notice.get("official-language"))))
+    criteria = _object(notice.get("selection-criterion-description-lot") or {})
+    excerpt_languages = {value.lower() for value in languages} | {"eng"}
+    return TedNotice(
+        external_id=external_id,
+        title=title[:500],
+        content_sha256=payload_hash({field: notice.get(field) for field in TED_FIELDS}),
+        source_url=f"https://ted.europa.eu/en/notice/-/detail/{external_id}",
+        published_at=_ted_timestamp(notice.get("publication-date")),
+        buyer_label=", ".join(dict.fromkeys(buyers))[:255] or None,
+        market=", ".join(dict.fromkeys(markets))[:120] or None,
+        deadline_at=deadline,
+        deadline_date=deadline_date,
+        metadata={
+            "notice_type": _text(notice.get("notice-type")) or None,
+            "cpv_codes": list(dict.fromkeys(_texts(notice.get("classification-cpv")))),
+            "lot_ids": list(dict.fromkeys(_texts(notice.get("identifier-lot")))),
+            "procedure_ids": list(dict.fromkeys(_texts(notice.get("procedure-identifier")))),
+            "official_languages": languages,
+            "selection_criterion_excerpts": {
+                language: [excerpt[:500] for excerpt in _texts(value)[:4]]
+                for language, value in criteria.items()
+                if language in excerpt_languages
+            },
+        },
+    )
+
+
+class ProviderClient:
+    def __init__(self, client: httpx.Client, settings: Settings):
+        self.client = client
+        self.settings = settings
+
+    def _request(self, method: str, url: str, **kwargs: Any) -> JsonObject:
+        try:
+            response = self.client.request(method, url, **kwargs)
+            response.raise_for_status()
+            return _object(response.json())
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status in {401, 403}:
+                raise UpstreamError("The provider denied access.") from None
+            if status in {402, 429}:
+                raise UpstreamError("The provider quota or rate limit was reached.") from None
+            raise UpstreamError("The provider could not complete the request.") from None
+        except httpx.TimeoutException:
+            raise UpstreamError("The provider request timed out.") from None
+        except (httpx.RequestError, ValueError):
+            raise UpstreamError() from None
+
+    def _success[Item: ProviderItem](
+        self, provider: ProviderName, items: list[Item], found: str, empty: str
+    ) -> ProviderResult[Item]:
+        return ProviderResult(
+            provider,
+            "ok" if items else "no_results",
+            found if items else empty,
+            datetime.now(UTC),
+            items,
+        )
+
+    def unavailable(self, provider: ProviderName, error: UpstreamError) -> ProviderResult:
+        return ProviderResult(provider, "unavailable", error.message, datetime.now(UTC), [])
+
+    def unconfigured(self, provider: ProviderName, message: str) -> ProviderResult:
+        return ProviderResult(provider, "not_configured", message, datetime.now(UTC), [])
+
+    def ted(self, query: str, limit: int) -> ProviderResult[TedNotice]:
+        if NOTICE_ID.fullmatch(query):
+            expert_query = f"publication-number = {query}"
+            scope = "ALL"
+        else:
+            expert_query = "FT ~ " + json.dumps(query, ensure_ascii=False)
+            scope = "ACTIVE"
+        try:
+            payload = self._request(
+                "POST",
+                TED_ENDPOINT,
+                json={
+                    "query": expert_query,
+                    "scope": scope,
+                    "page": 1,
+                    "limit": limit,
+                    "fields": TED_FIELDS,
+                    "onlyLatestVersions": scope == "ACTIVE",
+                },
+            )
+            if payload.get("timedOut") is True:
+                raise UpstreamError("TED did not complete the search in time.")
+            records = _array(payload.get("notices"))
+            notices = [_ted_notice(_object(record)) for record in records[:limit]]
+        except UpstreamError as exc:
+            return self.unavailable("ted", exc)
+        return self._success(
+            "ted", notices, "TED returned notices.", "TED returned no notices for this search."
+        )
+
+    def gleif(self, query: str, limit: int) -> ProviderResult[ProviderItem]:
+        try:
+            if LEI.fullmatch(query.upper()):
+                response = self.client.get(f"{GLEIF_ENDPOINT}/{query.upper()}")
+                if response.status_code == 404:
+                    records = []
+                else:
+                    response.raise_for_status()
+                    records = [_object(response.json()).get("data")]
+            else:
+                payload = self._request(
+                    "GET", GLEIF_ENDPOINT, params={"filter[fulltext]": query, "page[size]": limit}
+                )
+                records = _array(payload.get("data"))
+            items = [self._lei_record(_object(record)) for record in records[:limit]]
+        except (httpx.HTTPError, ValueError):
+            return self.unavailable("gleif", UpstreamError("GLEIF could not complete the lookup."))
+        except UpstreamError as exc:
+            return self.unavailable("gleif", exc)
+        return self._success(
+            "gleif",
+            items,
+            "GLEIF returned registry candidates. Confirm the identifier and jurisdiction.",
+            "GLEIF returned no records for this query.",
+        )
+
+    def _lei_record(self, record: JsonObject) -> ProviderItem:
+        attributes = _object(record.get("attributes"))
+        entity = _object(attributes.get("entity"))
+        legal_name = _text(_object(entity.get("legalName")).get("name"))
+        identifier = _text(record.get("id"))
+        if not LEI.fullmatch(identifier) or not legal_name:
+            raise UpstreamError()
+        legal_address = _object(entity.get("legalAddress") or {})
+        address = [
+            *_texts(legal_address.get("addressLines")),
+            *_texts(legal_address.get("city")),
+            *_texts(legal_address.get("postalCode")),
+            *_texts(legal_address.get("country")),
+        ]
+        metadata = {
+            "jurisdiction": _text(entity.get("jurisdiction")),
+            "registry_identifier": _text(entity.get("registeredAs")),
+            "registry_authority": _text(_object(entity.get("registeredAt") or {}).get("id")),
+            "entity_status": _text(entity.get("status")),
+            "lei_status": _text(_object(attributes.get("registration") or {}).get("status")),
+            "legal_address": ", ".join(address),
+        }
+        labels = {
+            "jurisdiction": "Jurisdiction",
+            "registry_identifier": "Registry ID",
+            "registry_authority": "Registry authority",
+            "entity_status": "Entity status",
+            "lei_status": "LEI status",
+            "legal_address": "Legal address",
+        }
+        details = " · ".join(f"{labels[key]} {value}" for key, value in metadata.items() if value)
+        summary = f"Registry candidate · LEI {identifier}"
+        return ProviderItem(
+            external_id=identifier,
+            title=legal_name[:500],
+            content_sha256=payload_hash(record),
+            source_url=f"{GLEIF_ENDPOINT}/{identifier}",
+            summary=f"{summary} · {details}" if details else summary,
+            locator="data.attributes.entity",
+            metadata=metadata,
+        )
+
+    def opensanctions(
+        self, query: str, limit: int, jurisdiction: str | None = None
+    ) -> ProviderResult[ProviderItem]:
+        api_key = _secret(self.settings.opensanctions_api_key)
+        if not api_key:
+            return self.unconfigured("opensanctions", "OpenSanctions screening is unconfigured.")
+        properties = {"name": [query]}
+        if jurisdiction:
+            properties["jurisdiction"] = [jurisdiction]
+        try:
+            payload = self._request(
+                "POST",
+                OPENSANCTIONS_ENDPOINT,
+                params={"limit": limit},
+                json={"queries": {"subject": {"schema": "Organization", "properties": properties}}},
+                headers={"Authorization": f"ApiKey {api_key}"},
+            )
+            response = _object(_object(payload.get("responses")).get("subject"))
+            if response.get("status", 200) != 200:
+                raise UpstreamError("OpenSanctions could not complete the matching query.")
+            items = [
+                self._screen_candidate(_object(record))
+                for record in _array(response.get("results"))[:limit]
+            ]
+        except UpstreamError as exc:
+            return self.unavailable("opensanctions", exc)
+        return self._success(
+            "opensanctions",
+            items,
+            "OpenSanctions returned candidates from its sanctions dataset. "
+            "Verify identity and scope.",
+            "OpenSanctions returned no candidates from its sanctions dataset. "
+            "Screening coverage and clearance remain unverified.",
+        )
+
+    def _screen_candidate(self, record: JsonObject) -> ProviderItem:
+        identifier = _text(record.get("id"))
+        caption = _text(record.get("caption"))
+        if not identifier or not caption:
+            raise UpstreamError()
+        properties = _object(record.get("properties") or {})
+        score = record.get("score")
+        metadata = {
+            "score": score if isinstance(score, (float, int)) else None,
+            "provider_match": record.get("match") is True,
+            "datasets": _texts(record.get("datasets")),
+            "topics": _texts(properties.get("topics")),
+            "aliases": _texts(properties.get("alias"))[:10],
+            "program_ids": _texts(properties.get("programId")),
+        }
+        details = ["Screening candidate"]
+        if metadata["score"] is not None:
+            details.append(f"Score {metadata['score']}")
+        for key, label in (
+            ("datasets", "Datasets"),
+            ("topics", "Topics"),
+            ("aliases", "Aliases"),
+            ("program_ids", "Programmes"),
+        ):
+            if metadata[key]:
+                details.append(f"{label} {', '.join(metadata[key])}")
+        return ProviderItem(
+            external_id=identifier[:255],
+            title=caption[:500],
+            content_sha256=payload_hash(record),
+            source_url=f"https://www.opensanctions.org/entities/{quote(identifier, safe='')}/",
+            summary=" · ".join(details)[:4000],
+            locator=f"responses.subject.results[{identifier}]"[:255],
+            metadata=metadata,
+        )
+
+    def _zhihu_headers(self) -> dict[str, str]:
+        secret = _secret(self.settings.zhihu_access_secret)
+        return {
+            "Authorization": f"Bearer {secret}",
+            "X-Request-Timestamp": str(int(datetime.now(UTC).timestamp())),
+            "Content-Type": "application/json",
+        }
+
+    def zhida_ready(self) -> bool:
+        return bool(_secret(self.settings.zhihu_access_secret))
+
+    def zhida_completion(self, model: str, instructions: str, content: str) -> str:
+        messages = [
+            {"role": "system", "content": instructions},
+            {"role": "user", "content": content},
+        ]
+        if model == ZHIDA_AGENT:
+            messages = [{"role": "user", "content": f"{instructions}\n\nInput data:\n{content}"}]
+        read_timeout = {ZHIDA_FAST: 20.0, ZHIDA_THINKING: 35.0, ZHIDA_AGENT: 45.0}[model]
+        payload = self._request(
+            "POST",
+            ZHIHU_ENDPOINT + "/v1/chat/completions",
+            headers=self._zhihu_headers(),
+            timeout=httpx.Timeout(read_timeout, connect=5.0),
+            json={
+                "model": model,
+                "stream": False,
+                "messages": messages,
+            },
+        )
+        choices = _array(payload.get("choices"))
+        if len(choices) != 1 or _object(choices[0]).get("finish_reason") != "stop":
+            raise UpstreamError("Zhihu Zhida did not complete the analysis.")
+        content = _text(_object(choices[0].get("message")).get("content"))
+        if not content or len(content) > 20_000:
+            raise UpstreamError("Zhihu Zhida did not return a usable analysis.")
+        return content
+
+    def zhihu_data(self, method: str, path: str, **kwargs: Any) -> JsonObject:
+        payload = self._request(
+            method, ZHIHU_ENDPOINT + path, headers=self._zhihu_headers(), **kwargs
+        )
+        code = payload.get("Code")
+        if code == 30001 or code == 30002:
+            raise UpstreamError("Zhihu quota or rate limit was reached.")
+        if code == 20001:
+            raise UpstreamError("Zhihu denied access to this capability.")
+        if code != 0:
+            raise UpstreamError("Zhihu could not complete the request.")
+        return _object(payload.get("Data"))
+
+    def zhihu(
+        self, query: str, limit: int, *, global_search: bool = False
+    ) -> ProviderResult[ProviderItem]:
+        provider = "zhihu_global" if global_search else "zhihu"
+        if not _secret(self.settings.zhihu_access_secret):
+            return self.unconfigured(provider, "Zhihu search is unconfigured.")
+        endpoint = "global_search" if global_search else "zhihu_search"
+        try:
+            data = self.zhihu_data(
+                "GET", f"/api/v1/content/{endpoint}", params={"Query": query, "Count": limit}
+            )
+            items = [
+                self._zhihu_result(_object(record), global_search)
+                for record in _array(data.get("Items"))[:limit]
+            ]
+        except UpstreamError as exc:
+            return self.unavailable(provider, exc)
+        return self._success(
+            provider,
+            items,
+            "Zhihu returned research leads. Verify substantive claims against their sources.",
+            "Zhihu returned no leads for this search.",
+        )
+
+    def _zhihu_result(self, record: JsonObject, global_search: bool) -> ProviderItem:
+        title = _plain(record.get("Title"))
+        source_url = _web_url(record.get("Url"))
+        if not title or not source_url:
+            raise UpstreamError()
+        identifier = _text(record.get("ContentID")) or payload_hash(source_url)
+        author = _plain(record.get("AuthorName"))
+        return ProviderItem(
+            external_id=identifier[:255],
+            title=title[:500],
+            content_sha256=payload_hash(record),
+            source_url=source_url,
+            quote=_plain(record.get("ContentText"))[:1200] or None,
+            summary=f"Zhihu research lead · {author}" if author else "Zhihu research lead",
+            locator="global_search.Data.Items" if global_search else "zhihu_search.Data.Items",
+            metadata={
+                "content_type": _text(record.get("ContentType")),
+                "author": author or None,
+                "provider_timestamp": record.get("EditTime"),
+            },
+        )
+
+    def zhihu_rag(self, query: str, limit: int) -> ProviderResult[ProviderItem]:
+        base_id = _text(self.settings.zhihu_knowledge_base_id)
+        if not _secret(self.settings.zhihu_access_secret) or not re.fullmatch(r"[0-9]+", base_id):
+            return self.unconfigured(
+                "zhihu_rag", "A dedicated Zhihu knowledge base is unconfigured."
+            )
+        try:
+            data = self.zhihu_data(
+                "POST",
+                "/api/v1/knowledge/search",
+                json={"Query": query, "KnowledgeBaseIDs": [base_id], "Limit": limit},
+            )
+            items = [
+                self._rag_result(_object(record), base_id)
+                for record in _array(data.get("Items"))[:limit]
+            ]
+        except UpstreamError as exc:
+            return self.unavailable("zhihu_rag", exc)
+        return self._success(
+            "zhihu_rag",
+            items,
+            "Zhihu returned document-level passages from the assigned knowledge base.",
+            "The assigned Zhihu knowledge base returned no passages.",
+        )
+
+    def _rag_result(self, record: JsonObject, base_id: str) -> ProviderItem:
+        title = _plain(record.get("DocName"))
+        if _text(record.get("KnowledgeBaseID")) != base_id or not title:
+            raise UpstreamError()
+        passages = [text for value in _array(record.get("Content")) if (text := _plain(value))]
+        if not passages:
+            raise UpstreamError()
+        source_url = _web_url(record.get("OriginUrl"))
+        if source_url and urlsplit(source_url).query:
+            source_url = None  # File origins may be temporary, signed download URLs.
+        return ProviderItem(
+            external_id=(_text(record.get("RecallContentID")) or payload_hash(record))[:255],
+            title=title[:500],
+            content_sha256=payload_hash(record),
+            source_url=source_url,
+            quote=passages[0][:1200],
+            summary="Knowledge base research lead · document-level citation",
+            locator=f"Knowledge base {base_id} · document-level excerpt"[:255],
+        )
+
+    def eping(self, query: str, limit: int) -> ProviderResult[ProviderItem]:
+        if _secret(self.settings.wto_eping_subscription_key):
+            return self.unavailable(
+                "eping",
+                UpstreamError("No verified WTO ePing notification operation is configured."),
+            )
+        return self.unconfigured(
+            "eping", "WTO ePing requires an authorised, scoped notification feed."
+        )

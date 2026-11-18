@@ -40,6 +40,7 @@ from app.db.models import (
     SourceSnapshot,
 )
 from app.db.session import get_db
+from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 
 router = APIRouter(prefix="/api/v1", tags=["deals"])
@@ -74,7 +75,7 @@ def _counterparty_name(db: Session, workspace_id: uuid.UUID, deal_id: uuid.UUID)
         .where(
             DealParty.workspace_id == workspace_id,
             DealParty.deal_id == deal_id,
-            DealParty.role.in_(["buyer", "counterparty", "partner"]),
+            DealParty.role.in_(["buyer", "counterparty", "partner", "distributor"]),
         )
         .order_by(DealParty.id)
         .limit(1)
@@ -83,7 +84,7 @@ def _counterparty_name(db: Session, workspace_id: uuid.UUID, deal_id: uuid.UUID)
 
 
 def _provenance(snapshot: SourceSnapshot) -> ProvenanceResponse:
-    if snapshot.provenance not in {"live", "replay", "synthetic"}:
+    if snapshot.provenance not in {"live", "replay", "synthetic", "provided"}:
         raise APIError(500, "invalid_provenance", "Stored provenance is invalid", {})
     provenance = snapshot.provenance
     return ProvenanceResponse(
@@ -131,6 +132,26 @@ def _recommendation(deal: Deal) -> RecommendationResponse:
     )
 
 
+def opportunity_summary(
+    opportunity: Opportunity, snapshot: SourceSnapshot | None
+) -> OpportunitySummary:
+    provenance = _provenance(snapshot) if snapshot else None
+    return OpportunitySummary(
+        id=opportunity.id,
+        source_system=opportunity.source_system,
+        external_id=opportunity.external_id,
+        title=opportunity.title,
+        buyer_label=opportunity.buyer_label,
+        market=opportunity.market,
+        deadline_at=_utc(opportunity.deadline_at) if opportunity.deadline_at else None,
+        status=opportunity.status,
+        source_url=provenance.source_url if provenance else None,
+        provenance=provenance.provenance if provenance else None,
+        published_at=provenance.published_at if provenance else None,
+        retrieved_at=provenance.retrieved_at if provenance else None,
+    )
+
+
 def _detail(db: Session, deal: Deal) -> DealDetail:
     opportunity = (
         db.scalar(
@@ -142,19 +163,13 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         if deal.opportunity_id
         else None
     )
-    opportunity_response = (
-        OpportunitySummary(
-            id=opportunity.id,
-            source_system=opportunity.source_system,
-            external_id=opportunity.external_id,
-            title=opportunity.title,
-            buyer_label=opportunity.buyer_label,
-            market=opportunity.market,
-            deadline_at=_utc(opportunity.deadline_at) if opportunity.deadline_at else None,
-            status=opportunity.status,
-        )
-        if opportunity
+    opportunity_snapshot = (
+        db.get(SourceSnapshot, opportunity.source_snapshot_id)
+        if opportunity and opportunity.source_snapshot_id
         else None
+    )
+    opportunity_response = (
+        opportunity_summary(opportunity, opportunity_snapshot) if opportunity else None
     )
 
     parties = db.scalars(
@@ -241,6 +256,8 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         title=deal.title,
         status=_status(deal.lifecycle_state),
         updated_at=_utc(deal.updated_at),
+        source_checked_at=_utc(deal.source_checked_at) if deal.source_checked_at else None,
+        source_check_status=deal.source_check_status,
         opportunity=opportunity_response,
         parties=[
             {
@@ -405,5 +422,5 @@ def get_evidence(
         locator=evidence.locator,
         provenance=provenance,
         source_url=provenance.source_url,
-        document_version_id=None,
+        document_version_id=evidence.id if db.get(EvidenceDocument, evidence.id) else None,
     )

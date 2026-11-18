@@ -2,7 +2,7 @@
 
 **知己知彼，出海有底**
 
-An evidence-backed overseas opportunity workspace built with Next.js and FastAPI. The frontend MVP includes Twins, shared company/product knowledge and Feishu connection settings. Its explicit local fixture adapter supports frontend development while the backend implements the agreed API; the existing FastAPI bootstrap remains read-only.
+An evidence-backed overseas opportunity workspace built with Next.js and FastAPI. The frontend MVP includes Twins, shared company and product knowledge, and Feishu connection settings. The FastAPI backend supports case creation, PDF evidence, provider research, revision history, and an internal Feishu bot. Run the frontend MVP in fixture mode while it is being connected to the backend.
 
 | Folder | Responsibility |
 | --- | --- |
@@ -26,8 +26,8 @@ Dependencies are locked in `frontend/package-lock.json` and `backend/uv.lock`. U
 Run from the repository root:
 
 ```sh
-cp backend/.env.example backend/.env
-cp frontend/.env.example frontend/.env.local
+cp -n backend/.env.example backend/.env
+cp -n frontend/.env.example frontend/.env.local
 docker compose up -d --wait postgres
 ```
 
@@ -57,7 +57,7 @@ Start Next.js in another:
 ```sh
 cd frontend
 npm ci
-npm run dev -- --hostname 127.0.0.1
+PRODUCT_API_MODE=fixtures npm run dev -- --hostname 127.0.0.1
 ```
 
 Open [the local app](http://127.0.0.1:3000). FastAPI exposes [health](http://127.0.0.1:8000/healthz), [database readiness](http://127.0.0.1:8000/readyz), [the Twin list](http://127.0.0.1:8000/api/v1/deals) and [API documentation](http://127.0.0.1:8000/docs).
@@ -95,15 +95,15 @@ Fixture mode is blocked on Vercel. Its predefined parse, research and job output
 
 ## Local fixture and production boundary
 
-The backend bootstrap remains deliberately local with `APP_ENV=local` and `LOCAL_FIXTURE_ACCESS=true`; it grants access only to the seeded synthetic workspace and rejects that bypass in production. The frontend `PRODUCT_API_MODE=fixtures` setting is likewise development-only. Real product access is an authorised Feishu team session; provider/session integration remains a backend-owned boundary until it is delivered and verified. The local fixture adapter in `frontend/src/lib/product-api/fixtures.ts` is development data; the UI consumes `client.ts`, whose requests use the proposed shared contract. `types.ts` temporarily expresses the proposed wire extensions until backend adoption regenerates canonical types.
+Local FastAPI fixture access requires `APP_ENV=local` and `LOCAL_FIXTURE_ACCESS=true` and applies only to the seeded workspace on an isolated database. The frontend `PRODUCT_API_MODE=fixtures` setting is also development-only. For hosted access, the backend verifies Supabase Auth sessions and workspace membership. The Feishu bot has its own verified chat and user bindings. See the [Feishu runbook](docs/feishu-runbook.md) for bot setup and live checks.
 
-The original plan targets Supabase PostgreSQL, Auth and private Storage. The newer [shared schema draft](docs/schema.md) records Feishu team identity and team-only access; the session-provider choice remains open. Private file downloads, provider calls, mutations, scenario execution, jobs and deployed permissions are **pending**. Do not expose the fixture server publicly or equate a local production frontend build with a production-ready authenticated service.
+The backend supports Supabase PostgreSQL, Auth and private Storage. Hosted deployments use `APP_ENV=production` and `LOCAL_FIXTURE_ACCESS=false`. The current frontend MVP uses the proposed team session and API described in [the schema draft](docs/schema.md).
 
 ## Contract workflow
 
 For parallel frontend/backend work, start with [docs/api-contract.md](docs/api-contract.md): exact proposed routes, requests, responses, errors and [typed JSON mock examples](docs/api-examples/). Use [docs/schema.md](docs/schema.md) for entity meanings, relationships and state invariants. These drafts separate agreed product direction from contract proposals awaiting teammate review; they do not claim new endpoints are implemented. The preserved implementation plan remains historical where newer documents record changed product decisions.
 
-FastAPI public models are the API type source. JSON uses snake_case, stable UUIDs, explicit status enums and one error envelope. The implemented application endpoints are read-only list/detail/evidence routes under `/api/v1`. Preview, revised-case and job JSON files are future contract examples; they do not represent implemented mutation endpoints.
+FastAPI public models are the source for the implemented API in [OpenAPI](contracts/openapi.json). Use it for case, evidence, research and scenario endpoints. The frontend MVP also has a proposed contract for shared knowledge and team management, with separate JSON examples in `docs/api-examples/`.
 
 ```sh
 cd backend
@@ -126,7 +126,7 @@ Backend checks (with the local database running):
 cd backend
 uv run ruff check . ../scripts
 uv run ruff format --check . ../scripts
-uv run pytest
+uv run --locked --extra feishu-worker pytest
 uv run python ../scripts/export_contract.py --check
 ```
 
@@ -155,6 +155,6 @@ Run checks relevant to the change. Use full-stack integration tests when cross-s
 
 Stop the dev servers with Ctrl-C and stop only this project's database with `docker compose stop postgres`. Keep the volume for later work.
 
-Frontend MVP work is on `codex/frontend-mvp`, based on the published shared scaffold and API draft. It preserves the backend and generated contracts. Committing, pushing and merging this branch require the owner's explicit approval. Next integration work replaces the fixture provider with the backend implementation and verifies real Feishu sessions, ingestion and provider results.
+The next integration step is connecting the frontend MVP to the implemented backend API and verifying the team sign-in flow through that frontend.
 
-For Vercel, use separate project roots `frontend/` (Next.js) and `backend/` (FastAPI). Configure hosted database/auth/storage access and run migrations separately before release. No deployment, queue, schedule or provider validation is claimed by this bootstrap.
+For Vercel, use separate project roots `frontend/` (Next.js) and `backend/` (FastAPI). Configure hosted database, authentication and private storage access and run migrations before release. Vercel deployment is pending.

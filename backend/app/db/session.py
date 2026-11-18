@@ -1,7 +1,7 @@
 from collections.abc import Generator
 
 from sqlalchemy import create_engine
-from sqlalchemy.engine import Engine
+from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.config import get_settings
@@ -9,7 +9,19 @@ from app.config import get_settings
 
 def create_db_engine(database_url: str) -> Engine:
     connect_args = {"check_same_thread": False} if database_url.startswith("sqlite") else {}
-    return create_engine(database_url, pool_pre_ping=True, connect_args=connect_args)
+    parsed = make_url(database_url)
+    if parsed.get_backend_name() == "postgresql" and parsed.port == 6543:
+        return create_engine(
+            database_url,
+            hide_parameters=True,
+            pool_pre_ping=True,
+            pool_size=1,
+            max_overflow=0,
+            connect_args={"prepare_threshold": None},
+        )
+    return create_engine(
+        database_url, hide_parameters=True, pool_pre_ping=True, connect_args=connect_args
+    )
 
 
 engine = create_db_engine(get_settings().database_url)

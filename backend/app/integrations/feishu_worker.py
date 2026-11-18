@@ -1,0 +1,53 @@
+"""Poll the durable Feishu inbox outside the callback process."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.config import get_settings
+from app.db.session import SessionLocal
+from app.integrations.feishu import drain_pending
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--once", action="store_true", help="Process one batch and exit")
+    args = parser.parse_args()
+    settings = get_settings()
+    if not all(
+        (
+            settings.feishu_app_id,
+            settings.feishu_app_secret,
+            settings.feishu_tenant_key,
+            settings.feishu_test_chat_id,
+            settings.feishu_workspace_id,
+            settings.feishu_user_bindings,
+        )
+    ):
+        parser.exit(2, "Configure the Feishu app, chat, tenant and user bindings.\n")
+    try:
+        while True:
+            try:
+                with SessionLocal() as session:
+                    result = drain_pending(session, settings)
+            except SQLAlchemyError:
+                print("Feishu worker could not access the database.", flush=True)
+                if args.once:
+                    raise SystemExit(1) from None
+                time.sleep(5)
+                continue
+            if args.once or any(result.values()):
+                print(json.dumps(result), flush=True)
+            if args.once:
+                return
+            time.sleep(2)
+    except KeyboardInterrupt:
+        return
+
+
+if __name__ == "__main__":
+    main()

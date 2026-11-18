@@ -9,8 +9,11 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.operations import router as operations_router
+from app.api.providers import router as providers_router
 from app.api.routes import router
 from app.api.schemas import CONTRACT_ONLY_SCHEMAS, ErrorEnvelope
+from app.api.workflows import router as workflow_router
 from app.db.session import engine
 from app.errors import (
     APIError,
@@ -19,11 +22,14 @@ from app.errors import (
     unhandled_error_handler,
     validation_error_handler,
 )
+from app.integrations.feishu import router as feishu_router
 
 
 def _inject_contract_only_schemas(document: dict[str, Any]) -> None:
     components = document.setdefault("components", {}).setdefault("schemas", {})
     for name, model in CONTRACT_ONLY_SCHEMAS.items():
+        if name in components:
+            continue
         schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
         defs = schema.pop("$defs", {})
         for definition_name, definition in defs.items():
@@ -39,15 +45,15 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title="Living Deal Twin API",
         version="0.1.0",
-        description=(
-            "Read-only local bootstrap for Living Deal Twin. Future scenario, update, and "
-            "job schemas "
-            "are registered as contract-only components; their mutation routes are not enabled yet."
-        ),
+        description="Evidence, scenario previews and case updates for 商机分身.",
         docs_url="/docs",
         redoc_url="/redoc",
     )
     app.include_router(router)
+    app.include_router(workflow_router)
+    app.include_router(providers_router)
+    app.include_router(feishu_router)
+    app.include_router(operations_router)
     app.add_exception_handler(APIError, api_error_handler)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.add_exception_handler(StarletteHTTPException, http_error_handler)
