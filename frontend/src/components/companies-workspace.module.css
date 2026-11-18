@@ -1,0 +1,285 @@
+.page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.panel {
+  padding: 26px 32px 32px;
+}
+
+.searchRow,
+.rule,
+.content,
+.moreError,
+.loadMoreRow {
+  position: relative;
+  z-index: 1;
+}
+
+.searchRow {
+  display: flex;
+  align-items: center;
+  min-height: 4.25rem;
+}
+
+.searchControl {
+  position: relative;
+  display: block;
+  width: min(100%, 29rem);
+}
+
+.searchIcon {
+  position: absolute;
+  top: 50%;
+  left: 1rem;
+  display: inline-flex;
+  color: color-mix(in srgb, var(--teal) 72%, transparent);
+  transform: translateY(-50%);
+}
+
+.searchInput {
+  width: 100%;
+  min-height: 3.2rem;
+  border: 1px solid color-mix(in srgb, var(--teal) 38%, transparent);
+  border-radius: 1rem;
+  outline: none;
+  background: rgb(4 26 29 / 0.68);
+  padding: 0.8rem 1rem 0.8rem 3rem;
+  color: var(--paper);
+  font-size: 0.9rem;
+  box-shadow: inset 0 1px rgb(210 255 248 / 0.035), 0 0 28px rgb(31 202 184 / 0.04);
+  transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.searchInput::placeholder {
+  color: var(--muted);
+}
+
+.searchInput:focus {
+  border-color: var(--teal);
+  background: rgb(4 31 33 / 0.9);
+  box-shadow: 0 0 0 3px rgb(53 225 200 / 0.11), 0 0 38px rgb(31 202 184 / 0.09);
+}
+
+.rule {
+  height: 1px;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--teal) 25%, transparent), rgb(255 255 255 / 0.08) 28%, transparent 100%);
+}
+
+.content {
+  padding-top: 1.35rem;
+}
+
+.loadingState {
+  min-height: 13rem;
+  padding: 2rem 1rem;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 11rem;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 1.2rem 1.3rem 1.25rem;
+  color: var(--paper);
+  transition: transform 160ms ease;
+}
+
+.card:hover,
+.card:focus-visible {
+  transform: translateY(-2px);
+}
+
+.cardTop {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.8rem;
+}
+
+.companyIdentity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 0.85rem;
+}
+
+.companyIcon {
+  width: 3.3rem;
+  height: 3.3rem;
+  color: var(--teal);
+}
+
+.companyHeading {
+  min-width: 0;
+}
+
+.companyHeading h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: var(--paper);
+  font-size: clamp(1rem, 1.35vw, 1.2rem);
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.35;
+}
+
+.countryBadge {
+  display: inline-flex;
+  margin-top: 0.5rem;
+  align-items: center;
+  border: 1px solid color-mix(in srgb, var(--teal) 26%, transparent);
+  border-radius: 999px;
+  background: rgb(44 198 179 / 0.13);
+  padding: 0.25rem 0.62rem;
+  color: color-mix(in srgb, var(--paper) 82%, var(--teal));
+  font-size: 0.67rem;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  line-height: 1;
+}
+
+.cardArrow {
+  display: grid;
+  width: 2.35rem;
+  height: 2.35rem;
+  flex: 0 0 auto;
+  place-items: center;
+  color: color-mix(in srgb, var(--paper) 78%, var(--teal));
+  transition: color 160ms ease, transform 160ms ease;
+}
+
+.card:hover .cardArrow,
+.card:focus-visible .cardArrow {
+  color: var(--paper);
+  transform: translateX(2px);
+}
+
+.description {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  margin: 1rem 0 0;
+  color: color-mix(in srgb, var(--paper) 70%, var(--muted));
+  font-size: 0.84rem;
+  line-height: 1.7;
+}
+
+.moreError {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 1rem;
+  border: 1px solid rgb(246 153 161 / 0.17);
+  border-radius: 0.85rem;
+  background: rgb(242 112 122 / 0.07);
+  padding: 0.7rem 0.9rem;
+  color: rgb(255 208 211 / 0.9);
+  font-size: 0.76rem;
+}
+
+.moreError button {
+  flex: 0 0 auto;
+  color: rgb(255 218 220 / 0.9);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+.loadMoreRow {
+  display: flex;
+  justify-content: center;
+  padding-top: 1.25rem;
+}
+
+.loadMore {
+  display: inline-flex;
+  min-height: 2.4rem;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.95rem;
+  color: var(--paper);
+  font-size: 0.75rem;
+  font-weight: 650;
+}
+
+@media (max-width: 900px) {
+  .grid {
+    gap: 0.85rem;
+  }
+
+  .card {
+    padding-inline: 1.1rem;
+  }
+}
+
+@media (max-width: 720px) {
+  .panel {
+    padding: 1rem;
+  }
+
+  .searchRow {
+    min-height: 4rem;
+  }
+
+  .searchControl {
+    width: 100%;
+  }
+
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .card {
+    min-height: 0;
+  }
+
+  .description {
+    width: 100%;
+    max-width: 34rem;
+  }
+
+  }
+
+@media (max-width: 430px) {
+  .cardTop {
+    gap: 0.45rem;
+  }
+
+  .companyIdentity {
+    gap: 0.7rem;
+  }
+
+  .companyIcon {
+    width: 3rem;
+    height: 3rem;
+  }
+
+  .cardArrow {
+    width: 2.2rem;
+    height: 2.2rem;
+  }
+
+  .description {
+    font-size: 0.8rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .searchInput,
+  .card,
+  .cardArrow {
+    transition: none;
+  }
+}

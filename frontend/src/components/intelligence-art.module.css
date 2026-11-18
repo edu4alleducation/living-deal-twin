@@ -1,0 +1,45 @@
+.atmosphere {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.wave {
+  position: absolute;
+  width: 100%;
+  height: clamp(170px, 25vw, 330px);
+  bottom: 0;
+  fill: none;
+  stroke: rgb(99 245 213 / .13);
+  stroke-width: .7;
+  stroke-dasharray: 1 8;
+  stroke-linecap: round;
+  pointer-events: none;
+  mask-image: linear-gradient(transparent, #000 35%, transparent);
+}
+
+.globe {
+  position: absolute;
+  width: min(76vw, 1080px);
+  aspect-ratio: 1;
+  top: 34px;
+  right: -260px;
+  opacity: .28;
+  mask-image: linear-gradient(#000 8%, rgb(0 0 0 / .75) 27%, transparent 58%);
+  filter: saturate(.85);
+}
+.globe img, .lowerGlobe img { object-fit: contain; }
+.lowerGlobe {
+  position: absolute;
+  width: 1120px;
+  aspect-ratio: 1;
+  left: 50%;
+  top: 670px;
+  transform: translateX(-50%);
+  opacity: .12;
+  mask-image: linear-gradient(#000, transparent 40%);
+}
+@media (max-width: 720px) {
+  .globe { width: 760px; right: -470px; top: 62px; opacity: .18; mask-image: linear-gradient(#000, transparent 76%); }
+  .lowerGlobe { display: none; }
+}

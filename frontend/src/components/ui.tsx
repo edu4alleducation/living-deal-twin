@@ -12,7 +12,7 @@ const toneClasses: Record<Tone, string> = {
 
 export function StatusPill({ children, tone = "muted", dot = false }: { children: ReactNode; tone?: Tone; dot?: boolean }) {
   return (
-    <span className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${toneClasses[tone]}`}>
+    <span data-tone={tone} className={`product-status inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${toneClasses[tone]}`}>
       {dot ? <span className="size-1.5 rounded-full bg-current opacity-80" /> : null}
       {children}
     </span>
@@ -25,7 +25,7 @@ export function Button({ className = "", tone = "default", ...props }: ButtonHTM
     quiet: "border-white/10 bg-white/[0.035] text-slate-200 hover:bg-white/[0.08] hover:border-white/20",
     danger: "border-rose-300/20 bg-rose-300/10 text-rose-100 hover:bg-rose-300/20",
   };
-  return <button className={`inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${tones[tone]} ${className}`} {...props} />;
+  return <button data-tone={tone} className={`product-button inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${tones[tone]} ${className}`} {...props} />;
 }
 
 export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: number; stroke?: number }) {
@@ -37,6 +37,10 @@ export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: n
     case "search": return <svg {...common}><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>;
     case "sliders": return <svg {...common}><path d="M4 6h16M4 12h16M4 18h16" /><circle cx="8" cy="6" r="2" /><circle cx="15" cy="12" r="2" /><circle cx="11" cy="18" r="2" /></svg>;
     case "grid": return <svg {...common}><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg>;
+    case "layers": return <svg {...common}><path d="m12 3 10 5-10 5L2 8zM2 13l10 5 10-5M2 18l10 5 10-5" /></svg>;
+    case "factory": return <svg {...common}><path d="M3 21V11l6-3v5l6-3V3h4l1 18H3ZM2 21h20M7 17v4M11 16v5M16 16v5" /></svg>;
+    case "location": return <svg {...common}><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg>;
+    case "network": return <svg {...common}><circle cx="12" cy="5" r="3" /><circle cx="5" cy="19" r="3" /><circle cx="19" cy="19" r="3" /><path d="M12 8v4M5 16v-4h14v4" /></svg>;
     case "building": return <svg {...common}><path d="M4 21V5a1 1 0 0 1 1-1h11a1 1 0 0 1 1 1v16" /><path d="M2 21h20M8 8h2M13 8h2M8 12h2M13 12h2M8 16h2M13 16h2" /><path d="M9 21v-3h4v3" /></svg>;
     case "link": return <svg {...common}><path d="M10 13a5 5 0 0 0 7.1.1l2-2a5 5 0 0 0-7.1-7.1l-1.1 1.1" /><path d="M14 11a5 5 0 0 0-7.1-.1l-2 2a5 5 0 0 0 7.1 7.1l1.1-1.1" /></svg>;
     case "logout": return <svg {...common}><path d="M10 5H5a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h5" /><path d="m15 8 4 4-4 4M19 12H9" /></svg>;

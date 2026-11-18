@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 
 import { ApiError, getApiSource, productApi } from "@/lib/product-api/client";
 import type { Session } from "@/lib/product-api/types";
+import { WorkspaceAtmosphere } from "@/components/intelligence-art";
 import { Button, Icon, LogoMark } from "@/components/ui";
 
 type SessionState = {
@@ -77,6 +78,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
   const context = useMemo(() => ({ ...state, retry: () => setAttempt((value) => value + 1) }), [state]);
   const activeHref = active ?? pathname;
   const showFixtureIndicator = state.source === "fixtures";
+  const visualWorkspace = matchesPath(pathname, "/twins") || pathname === "/knowledge" || pathname.startsWith("/companies");
 
   async function logout() {
     setMenuOpen(false);
@@ -95,7 +97,8 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
 
   return (
     <SessionContext.Provider value={context}>
-      <div className="app-noise min-h-screen text-slate-100">
+      <div className={`app-noise min-h-screen text-slate-100 ${visualWorkspace ? "product-theme signal-app" : ""}`}>
+        {visualWorkspace && !pathname.startsWith("/twins/") ? <WorkspaceAtmosphere className="signal-backdrop" lowerGlobe={pathname === "/companies"} /> : null}
         <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#071315]/90 backdrop-blur-xl">
           <div className="mx-auto flex min-h-[4.35rem] max-w-[1480px] items-center gap-5 px-5 sm:px-7 lg:px-10">
             <Link href="/twins" className="flex shrink-0 items-center gap-3" aria-label="返回商机分身">
@@ -106,7 +109,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
             <nav className="hidden items-center gap-1 md:flex" aria-label="主导航">
               {navItems.map((item) => {
                 const selected = matchesPath(pathname, item.href) || matchesPath(activeHref, item.href);
-                return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={`group flex items-center gap-2 rounded-xl px-3 py-2 text-xs transition ${selected ? "bg-white/[0.08] text-teal-100" : "text-slate-400 hover:bg-white/[0.045] hover:text-slate-200"}`}><Icon name={item.icon} size={15} stroke={selected ? 1.9 : 1.6} /><span>{item.label}</span></Link>;
+                return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={`group flex items-center gap-2 rounded-xl px-3 py-2 text-xs transition signal-nav-item`}><Icon name={item.icon} size={15} stroke={selected ? 1.9 : 1.6} /><span>{item.label}</span></Link>;
               })}
             </nav>
             <div className="ml-auto flex items-center gap-2">
@@ -116,7 +119,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
                 <button type="button" className="flex min-h-9 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-teal-200/25 hover:bg-white/[0.07]" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen((open) => !open)}>
                   <span className="grid size-7 shrink-0 place-items-center rounded-full bg-teal-300/12 text-xs font-semibold text-teal-100">{state.session.user.display_name.slice(0, 1)}</span>
                   <span className="hidden max-w-28 truncate text-xs font-medium text-slate-200 sm:block">{state.session.user.display_name}</span>
-                  <span className={`transition ${menuOpen ? "rotate-90" : "-rotate-90"}`}><Icon name="chevron" size={13} /></span>
+                  <span className={`transition ${menuOpen ? "-rotate-90" : "rotate-90"}`}><Icon name="chevron" size={13} /></span>
                 </button>
                 {menuOpen ? <div id="workspace-user-menu" role="menu" aria-label="用户菜单" className="absolute right-0 top-[calc(100%+0.55rem)] w-52 rounded-2xl border border-white/[0.1] bg-[#0b1e20] p-1.5 shadow-[0_22px_60px_rgb(0_0_0_/_0.34)]">
                   <div className="border-b border-white/[0.07] px-3 py-2.5"><p className="truncate text-xs font-semibold text-slate-100">{state.session.user.display_name}</p><p className="mt-1 text-[11px] text-slate-500">{state.session.workspace.name}</p></div>
@@ -128,15 +131,15 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
             </div>
           </div>
           <nav className="mx-auto flex max-w-[1480px] gap-1 overflow-x-auto border-t border-white/[0.05] px-5 py-2 md:hidden sm:px-7" aria-label="移动端主导航">
-            {navItems.map((item) => { const selected = matchesPath(pathname, item.href); return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={`flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs ${selected ? "bg-white/[0.08] text-teal-100" : "text-slate-400"}`}><Icon name={item.icon} size={14} />{item.label}</Link>; })}
+            {navItems.map((item) => { const selected = matchesPath(pathname, item.href); return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={`signal-nav-item flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs ${selected ? "bg-white/[0.08] text-teal-100" : "text-slate-400"}`}><Icon name={item.icon} size={14} />{item.label}</Link>; })}
           </nav>
         </header>
 
         {state.error ? <div className="mx-auto max-w-[1480px] px-5 pt-4 sm:px-7 lg:px-10"><div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/15 bg-amber-300/7 px-4 py-3 text-xs text-amber-100"><span className="flex items-center gap-2"><Icon name="warning" size={15} />{state.error}</span><div className="flex items-center gap-2"><Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={context.retry}><Icon name="refresh" size={13} />重试</Button><Link href="/sign-in" className="rounded-lg px-2.5 py-1.5 text-[11px] text-amber-100/80 hover:bg-white/5">查看登录入口</Link></div></div></div> : null}
 
-        <main className="mx-auto max-w-[1480px] px-5 pb-20 pt-7 sm:px-7 lg:px-10 lg:pt-10">
+        <main className="signal-main mx-auto max-w-[1480px] px-5 pb-20 pt-7 sm:px-7 lg:px-10 lg:pt-10">
           {backHref ? <Link href={backHref} className="mb-6 inline-flex items-center gap-1.5 text-xs text-slate-500 transition hover:text-teal-100"><span className="rotate-180"><Icon name="arrow" size={14} /></span>{backLabel ?? "返回"}</Link> : null}
-          {title ? <div className="mb-8 flex flex-wrap items-end justify-between gap-5"><div><h1 className="text-3xl font-semibold tracking-[-0.035em] text-white sm:text-4xl">{title}</h1>{description ? <p className="mt-3 max-w-2xl text-sm leading-7 text-slate-400">{description}</p> : null}</div></div> : null}
+          {title ? <div className="signal-page-heading"><div><h1>{title}</h1>{description ? <p>{description}</p> : null}</div></div> : null}
           {children}
         </main>
       </div>

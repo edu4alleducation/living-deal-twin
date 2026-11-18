@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import type { DealDetail } from '../../src/lib/product-api/types';
+import type { DealDetail, Knowledge } from '../../src/lib/product-api/types';
 const dealId='10000000-0000-4000-8000-000000000001';
 async function snapshot(page:Page):Promise<DealDetail> {
   const response=await page.request.get(`/api/v1/deals/${dealId}`);
@@ -29,6 +29,7 @@ test('evidence review updates only the dependent finding and survives navigation
   await page.getByRole('button',{name:'打开复核',exact:true}).click();
   await page.getByRole('button',{name:'接受并重新评估',exact:true}).click();
   await expect(page.getByText('版本 3',{exact:true})).toBeVisible({timeout:15000});
+  await expect(page.getByRole('heading',{name:'复核提取结果',exact:true})).toHaveCount(0);
   const after=await snapshot(page);
   expect(after.findings.find(f=>f.check_key==='p100_model_test_report')?.status).toBe('met');
   for(const key of ['p100_rated_flow','p100_english_manual','counterparty_screening'])
@@ -62,6 +63,7 @@ test('mobile pages recover from an API error and show empty search and team sett
   await page.getByRole('button', { name: '用户菜单', exact: true }).click();
   await page.getByRole('menuitem', { name: '工作区设置', exact: true }).click();
   await expect(page.locator('main')).toContainText('海外业务协作群');
+  await expect(page.locator('.product-theme')).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
   await page.goto('/sign-in');
   await expect(page.locator('a[href*="/api/v1/auth/feishu/start"]')).toBeVisible();
@@ -158,4 +160,112 @@ test('local logout and re-entry preserve the workspace without claiming Feishu a
   expect(afterSession.csrf_token).not.toBe(beforeSession.csrf_token);
   const invalidRedirect = await page.request.get('/api/v1/auth/feishu/start?return_to=//example.com', { maxRedirects: 0 });
   expect(invalidRedirect.status()).toBe(400);
+});
+
+test('the visual Twin opens linked records and remains usable on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto(`/twins/${dealId}`);
+  await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '查看要求', exact: true })).toBeVisible();
+  await page.screenshot({ path: 'test-results/twin-visual-desktop.png', fullPage: true });
+  await page.getByRole('button', { name: '查看要求', exact: true }).click();
+  await expect(page.getByRole('region', { name: '所选商机详情' })).toContainText('P100');
+  await page.getByRole('button', { name: '总览', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: '查看证据', exact: true }).scrollIntoViewIfNeeded();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
+  const graphBox = await page.getByRole('group', {name:'商机分身关联图',exact:true}).boundingBox();
+  expect(graphBox).not.toBeNull();
+  for (const label of ['查看要求','查看证据','查看风险与判断','查看产品适配判断']) {
+    const box = await page.getByRole('button', {name:label,exact:true}).boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(graphBox!.x);
+    expect(box!.x+box!.width).toBeLessThanOrEqual(graphBox!.x+graphBox!.width);
+  }
+  await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
+  await page.screenshot({ path: 'test-results/twin-visual-mobile.png', fullPage: true });
+  await page.getByRole('button', { name: '查看证据', exact: true }).click();
+  await expect(page.getByRole('region', { name: '所选商机详情' })).toContainText('P100');
+});
+
+test('workspace pages share glass surfaces and retain readable mobile layouts', async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto('/twins');
+  await expect(page.getByRole('heading', { name: '我的商机分身', exact: true })).toBeVisible();
+  await expect(page.locator(`a[href="/twins/${dealId}"]`)).toBeVisible();
+  const panelTreatment = await page.locator('main .signal-panel').first().evaluate(element => {
+    const style = getComputedStyle(element);
+    return [style.borderRadius, style.borderColor, style.backgroundImage, style.boxShadow, style.backdropFilter];
+  });
+  await page.screenshot({ path: 'test-results/workspace-twins-list.png', fullPage: true });
+  await page.locator('a[href="/companies"]:visible').first().click();
+  const profilePath = '/companies/00000000-0000-4000-8000-000000000011';
+  await expect(page.locator(`a[href="${profilePath}"]`)).toBeVisible();
+  expect(await page.locator('main .signal-panel').first().evaluate(element => {
+    const style = getComputedStyle(element);
+    return [style.borderRadius, style.borderColor, style.backgroundImage, style.boxShadow, style.backdropFilter];
+  })).toEqual(panelTreatment);
+  await page.screenshot({ path: 'test-results/workspace-companies.png', fullPage: true });
+  await page.locator(`a[href="${profilePath}"]`).click();
+  await expect(page.locator('main')).toContainText('DEMO-DE-001');
+  await page.screenshot({ path: 'test-results/workspace-company-profile.png', fullPage: true });
+  await page.locator('a[href="/knowledge"]:visible').first().click();
+  await expect(page.getByRole('heading', { name: '产品与规格', exact: true })).toBeVisible();
+  expect(await page.locator('main .signal-panel').first().evaluate(element => {
+    const style = getComputedStyle(element);
+    return [style.borderRadius, style.borderColor, style.backgroundImage, style.boxShadow, style.backdropFilter];
+  })).toEqual(panelTreatment);
+  await expect(page.getByRole('button', { name: '打开原文件', exact: true }).first()).toBeVisible();
+  await page.screenshot({ path: 'test-results/workspace-our-company.png', fullPage: true });
+  await page.getByRole('button', { name: /来源\s*1/ }).first().click();
+  await expect(page.getByText(/SYNTHETIC DATASHEET: Model P100/)).toBeVisible();
+  await page.getByRole('button', { name: '关闭来源证据', exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  for (const [path, text, file] of [
+    ['/twins', 'P100 工业泵 · 德国供货合作', 'twins-list'],
+    ['/companies', 'Nordic Flow Partners', 'companies'],
+    [profilePath, 'DEMO-DE-001', 'company-profile'],
+    ['/knowledge', '产品与规格', 'our-company'],
+  ]) {
+    await page.goto(path);
+    await expect(page.locator('main')).toContainText(text);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
+    await page.screenshot({ path: `test-results/workspace-${file}-mobile.png`, fullPage: true });
+  }
+});
+
+test('company and product layouts support unrelated industries without custom artwork', async ({ page }) => {
+  await page.route('**/api/v1/knowledge', async route => {
+    const response = await route.fetch();
+    const data: Knowledge = await response.json();
+    if (!data.manufacturer || !data.products[0]) throw new Error('Expected local knowledge fixture');
+    data.manufacturer.legal_name = '远航新材料';
+    data.manufacturer.description = '面向海外市场的材料制造商。';
+    const template = data.products[0];
+    data.products = [
+      { ...template, sku: 'FLEX-200', name: '多层隔热膜', attributes: [
+        { name: '厚度', value: '0.8', unit: 'mm' },
+        { name: '幅宽', value: '1200', unit: 'mm' },
+        { name: '卷长', value: '50', unit: 'm' },
+      ] },
+      { ...template, id: '00000000-0000-4000-8000-000000000099', sku: 'LINEN-30', name: '亚麻混纺面料', attributes: [] },
+    ];
+    await route.fulfill({ response, json: data });
+  });
+  await page.route(/\/api\/v1\/(documents|claims)\?/, route => route.fulfill({ json: { items: [], next_cursor: null } }));
+  await page.route('**/api/v1/companies/00000000-0000-4000-8000-000000000010', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), legal_name: '远航新材料', description: '面向海外市场的材料制造商。' } });
+  });
+  await page.goto('/knowledge');
+  await expect(page.getByRole('heading', { name: '远航新材料', exact: true })).toBeVisible();
+  await expect(page.locator('main')).toContainText('0.8 mm');
+  await expect(page.locator('main')).toContainText('1200 mm');
+  await expect(page.locator('main')).toContainText('50 m');
+  await expect(page.locator('main img')).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
+  await page.getByRole('button', { name: /LINEN-30/ }).click();
+  await expect(page.locator('main')).toContainText('当前产品还没有结构化规格。');
+  await expect(page.getByRole('heading', { name: 'LINEN-30 资料', exact: true })).toBeVisible();
 });

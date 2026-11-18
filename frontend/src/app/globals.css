@@ -120,3 +120,144 @@ textarea:focus-visible {
 .animate-soft-pulse {
   animation: soft-pulse 2.2s ease-in-out infinite;
 }
+
+/* Product palette and surfaces. Settings deliberately retains its current theme.
+   Keep layout ancestors free of filters/transforms so fixed dialogs can escape. */
+.product-theme {
+  --ink-950: #041416;
+  --ink-900: #082326;
+  --ink-850: #0b3033;
+  --ink-800: #103e40;
+  --ink-700: #245653;
+  --ink-500: #789e9b;
+  --paper: #ecfaf6;
+  --muted: #a6c8c1;
+  --teal: #63f5d5;
+  --teal-strong: #36dbb6;
+  --amber: #f2cc7b;
+  --rose: #f6a0a8;
+  --surface-radius: 0px;
+  --card-radius: 14px;
+  --surface-border: rgb(74 215 196 / .35);
+  --surface-background: linear-gradient(135deg, rgb(9 42 44 / .5), rgb(3 22 26 / .42));
+  --surface-shadow: inset 0 1px rgb(153 255 232 / .08), inset 0 0 28px rgb(24 197 169 / .025), 0 0 26px rgb(38 222 184 / .05);
+  --card-background: linear-gradient(135deg, rgb(20 83 77 / .12), rgb(4 24 28 / .13));
+  --card-shadow: inset 0 1px rgb(143 255 232 / .07), 0 0 20px rgb(57 222 185 / .04);
+  color: var(--paper);
+}
+.signal-app {
+  position: relative;
+  overflow-x: clip;
+  background: #031517;
+}
+.signal-backdrop { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
+.signal-main { position: relative; min-height: calc(100vh - 70px); }
+.signal-page-heading { position: relative; padding-left: 26px; margin: 2px 0 30px; }
+.signal-page-heading::before { content: ""; position: absolute; left: 4px; top: 4px; width: 3px; height: 56px; border-radius: 5px; background: linear-gradient(var(--teal), var(--teal-strong) 70%, transparent); box-shadow: 0 0 16px rgb(99 245 213 / .5); }
+.signal-page-heading h1 { margin: 0; font-size: clamp(31px, 3.1vw, 43px); line-height: 1.22; letter-spacing: -.04em; font-weight: 650; color: var(--paper); }
+.signal-page-heading p { margin: 12px 0 0; color: var(--muted); font-size: 14px; line-height: 1.8; letter-spacing: .02em; }
+.product-theme .signal-panel {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--surface-radius);
+  background: var(--surface-background);
+  box-shadow: var(--surface-shadow);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  clip-path: polygon(14px 0, calc(100% - 14px) 0, 100% 14px, 100% calc(100% - 14px), calc(100% - 14px) 100%, 14px 100%, 0 calc(100% - 14px), 0 14px);
+}
+/* Thin chamfer strokes and short illuminated edge segments, without a tinted wash. */
+.product-theme .signal-panel::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background:
+    linear-gradient(135deg, transparent 9px, #8affeb 10px 11px, transparent 12px) top left / 28px 28px no-repeat,
+    linear-gradient(-45deg, transparent 9px, #66e8d4 10px 11px, transparent 12px) bottom right / 28px 28px no-repeat,
+    linear-gradient(225deg, transparent 9px, rgb(84 218 203 / .65) 10px 11px, transparent 12px) top right / 28px 28px no-repeat,
+    linear-gradient(45deg, transparent 9px, rgb(84 218 203 / .65) 10px 11px, transparent 12px) bottom left / 28px 28px no-repeat,
+    linear-gradient(90deg, #7ef6e2, transparent) 14px 0 / 90px 1px no-repeat,
+    linear-gradient(270deg, #66e8d4, transparent) calc(100% - 14px) 100% / 72px 1px no-repeat;
+  opacity: .85;
+}
+.product-theme .signal-panel::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 90px 12px at 48px 0, rgb(90 255 221 / .12), transparent), radial-gradient(ellipse 80px 12px at calc(100% - 45px) 100%, rgb(90 255 221 / .09), transparent);
+}
+.product-theme .signal-card,
+.product-theme .signal-inset {
+  min-width: 0;
+  border: 1px solid var(--surface-border);
+  border-radius: var(--card-radius);
+  background: var(--card-background);
+  box-shadow: var(--card-shadow);
+}
+.product-theme a.signal-card { transition: border-color .18s, box-shadow .18s, background .18s; }
+.product-theme a.signal-card:hover,
+.product-theme a.signal-card:focus-visible {
+  border-color: var(--teal);
+  background: linear-gradient(135deg, rgb(33 133 112 / .16), rgb(5 35 36 / .2));
+  box-shadow: inset 0 1px rgb(230 255 247 / .22), 0 0 26px rgb(59 238 194 / .13);
+}
+.signal-section-heading { display: flex; align-items: center; gap: 12px; margin: 0; font-size: 21px; line-height: 1.4; letter-spacing: -.02em; font-weight: 650; color: var(--paper); }
+.signal-section-heading::before { content: ""; width: 4px; height: 23px; flex: 0 0 auto; border-radius: 3px; background: var(--teal); box-shadow: 0 0 15px rgb(99 245 213 / .5); }
+.product-theme .signal-icon { display: grid; flex: 0 0 auto; place-items: center; color: var(--teal); border: 1px solid var(--surface-border); border-radius: var(--card-radius); background: linear-gradient(140deg, rgb(40 167 140 / .14), rgb(8 38 39 / .15)); box-shadow: inset 0 1px rgb(220 255 242 / .16), 0 0 24px rgb(99 245 213 / .08); }
+.product-theme .signal-button,
+.product-theme .product-button {
+  border: 1px solid rgb(126 247 222 / .4);
+  border-radius: 11px;
+  color: var(--paper);
+  background: linear-gradient(145deg, rgb(40 167 140 / .15), rgb(8 38 39 / .25));
+  box-shadow: inset 0 1px rgb(220 255 242 / .14), 0 0 18px rgb(99 245 213 / .045);
+}
+.product-theme .product-button[data-tone="quiet"] { background: rgb(28 81 75 / .22); border-color: rgb(126 247 222 / .2); color: var(--muted); box-shadow: none; }
+.product-theme .product-button[data-tone="danger"] { color: var(--rose); border-color: rgb(246 160 168 / .4); background: rgb(246 160 168 / .1); }
+.product-theme .product-button:not(:disabled):hover,
+.product-theme .signal-button:not(:disabled):hover { border-color: var(--teal); box-shadow: inset 0 1px rgb(220 255 242 / .22), 0 0 20px rgb(99 245 213 / .12); }
+.product-theme .product-status { color: var(--muted); border-color: rgb(166 200 193 / .22); background: rgb(166 200 193 / .08); }
+.product-theme .product-status[data-tone="good"],
+.product-theme .product-status[data-tone="teal"] { color: var(--teal); border-color: rgb(99 245 213 / .28); background: rgb(99 245 213 / .1); }
+.product-theme .product-status[data-tone="warn"] { color: var(--amber); border-color: rgb(242 204 123 / .3); background: rgb(242 204 123 / .1); }
+.product-theme .product-status[data-tone="bad"] { color: var(--rose); border-color: rgb(246 160 168 / .3); background: rgb(246 160 168 / .1); }
+.product-theme :is(input:not([type="file"]), select, textarea) { border-color: rgb(126 247 222 / .25); background-color: rgb(3 27 30 / .65); color: var(--paper); }
+.product-theme :is(input, textarea)::placeholder { color: #82aaa3; }
+.product-theme .text-slate-400 { color: var(--muted); }
+.product-theme .text-slate-500, .product-theme .text-slate-600 { color: #82aaa3; }
+.product-theme .glass-panel { border: 1px solid var(--surface-border); border-radius: var(--surface-radius); background: var(--surface-background); box-shadow: var(--surface-shadow); }
+.product-theme .subtle-panel { border-color: rgb(126 247 222 / .22); border-radius: var(--card-radius); background: var(--card-background); }
+/* Existing navigation treatment for the deferred settings screen. */
+.signal-nav-item { border: 1px solid transparent; color: #a4bcb9; border-radius: 13px; }
+.signal-nav-item:hover { color: #e3fcf5; background: rgb(39 136 123 / .08); }
+.signal-nav-item[aria-current="page"] { color: #e5fff7; border-color: rgb(67 219 193 / .38); background: linear-gradient(170deg, rgb(13 65 63 / .4), rgb(7 40 42 / .8)); box-shadow: inset 0 -4px 15px rgb(22 181 155 / .12), 0 0 18px rgb(8 170 145 / .04); }
+.product-theme .product-drawer { background: var(--ink-900); border-color: var(--surface-border); }
+
+.product-theme .signal-nav-item { border: 1px solid transparent; color: #a6c8c1; border-radius: 11px; }
+.product-theme .signal-nav-item:hover { color: #ecfaf6; background: rgb(99 245 213 / .08); }
+.product-theme .signal-nav-item[aria-current="page"] { color: #ecfaf6; border-color: rgb(126 247 222 / .4); background: linear-gradient(145deg, rgb(79 219 180 / .2), rgb(16 69 62 / .4)); box-shadow: inset 0 1px rgb(220 255 242 / .12), 0 0 20px rgb(99 245 213 / .06); }
+@media (max-width: 640px) {
+  .signal-page-heading { padding-left: 22px; margin-bottom: 25px; }
+  .signal-page-heading::before { left: 0; height: 48px; }
+  .signal-page-heading p { font-size: 13px; }
+  .signal-section-heading { font-size: 19px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .product-theme a.signal-card { transition: none; }
+}
+
+/* Section rails and local glints supply detail rather than opaque card fills. */
+.product-theme .signal-icon {
+  background: radial-gradient(ellipse at 20% 0, rgb(35 180 156 / .17), rgb(5 31 33 / .3));
+  box-shadow: inset 0 1px rgb(156 255 231 / .12), inset 0 0 20px rgb(25 179 151 / .05), 0 0 20px rgb(20 208 166 / .07);
+}
+.product-theme .signal-card { position: relative; }
+.product-theme .signal-card::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(ellipse 55px 2px at 32px 0, rgb(126 255 231 / .5), transparent), radial-gradient(ellipse 65px 2px at calc(100% - 35px) 100%, rgb(75 241 210 / .35), transparent);
+}
+.product-theme .signal-section-heading { position: relative; }
+.product-theme .signal-section-heading::after { content: ""; position: absolute; width: 160px; height: 1px; left: 0; bottom: -13px; background: linear-gradient(90deg, rgb(86 248 219 / .55), transparent); box-shadow: 0 0 9px rgb(58 235 203 / .2); }
