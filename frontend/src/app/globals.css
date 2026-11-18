@@ -150,6 +150,7 @@ textarea:focus-visible {
   overflow-x: clip;
   background: #031517;
 }
+.signal-app.twin-detail-shell { background: #0b0f10; }
 .signal-backdrop { position: absolute; inset: 0; pointer-events: none; z-index: 0; }
 .signal-main { position: relative; min-height: calc(100vh - 70px); }
 .signal-page-heading { position: relative; padding-left: 26px; margin: 2px 0 30px; }

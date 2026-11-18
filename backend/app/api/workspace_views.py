@@ -1,0 +1,297 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Literal
+from uuid import UUID, uuid5
+
+from fastapi import APIRouter, Depends, Query, Response
+from pydantic import Field
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.routes import _utc
+from app.api.schemas import StrictModel
+from app.auth import Identity, get_current_identity
+from app.config import Settings, get_settings
+from app.db.models import Company, Membership, Product, User
+from app.db.session import get_db
+from app.errors import APIError
+from app.integrations.feishu_http import secret_value
+from app.integrations.feishu_models import FeishuInbox
+
+SharedSubject = Literal["company", "product"]
+ClaimStatus = Literal["proposed", "accepted", "rejected", "superseded"]
+ConnectionStatus = Literal["needs_setup", "active", "unavailable", "disabled"]
+
+
+def _private_response(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+
+
+router = APIRouter(prefix="/api/v1", tags=["workspace"], dependencies=[Depends(_private_response)])
+
+
+class KnowledgeCompany(StrictModel):
+    id: UUID
+    legal_name: str
+    jurisdiction: str | None
+    description: str | None
+    knowledge_revision: int = 1
+
+
+class ProductAttribute(StrictModel):
+    name: str
+    value: str
+    unit: str | None
+
+
+class KnowledgeProduct(StrictModel):
+    id: UUID
+    manufacturer_company_id: UUID
+    sku: str
+    name: str
+    knowledge_revision: int = 1
+    attributes: list[ProductAttribute]
+
+
+class KnowledgeView(StrictModel):
+    manufacturer: KnowledgeCompany | None
+    products: list[KnowledgeProduct]
+    document_count: int = 0
+    proposed_claim_count: int = 0
+    setup_required: bool
+
+
+class SharedRecordPage(StrictModel):
+    items: list[dict[str, object]] = Field(default_factory=list, max_length=0)
+    next_cursor: None = None
+
+
+class WorkspaceMember(StrictModel):
+    id: UUID
+    user_id: UUID
+    display_name: str
+    feishu_open_id: str | None = None
+    role: Literal["owner", "editor", "viewer"]
+    status: Literal["active"] = "active"
+    revision: int = 1
+
+
+class WorkspaceMembers(StrictModel):
+    items: list[WorkspaceMember]
+
+
+class WorkspaceResource(StrictModel):
+    id: UUID
+    resource_type: Literal["chat"] = "chat"
+    external_id: str = ""
+    title: str
+    enabled: bool
+    access_status: Literal["unknown"] = "unknown"
+
+
+class WorkspaceConnection(StrictModel):
+    id: UUID
+    provider: Literal["feishu"] = "feishu"
+    tenant_name: str | None = None
+    status: ConnectionStatus
+    revision: int = 1
+    last_success_at: datetime | None = None
+    error_code: str | None = None
+    resources: list[WorkspaceResource] = Field(default_factory=list)
+
+
+class WorkspaceConnections(StrictModel):
+    items: list[WorkspaceConnection]
+
+
+def _product_attributes(values: dict[str, object]) -> list[ProductAttribute]:
+    attributes = []
+    for name, value in sorted(values.items()):
+        unit = None
+        if isinstance(value, dict) and "value" in value and value.keys() <= {"value", "unit"}:
+            declared_unit = value.get("unit")
+            unit = declared_unit if isinstance(declared_unit, str) else None
+            value = value["value"]
+        if value is not None:
+            text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+            attributes.append(ProductAttribute(name=name, value=text, unit=unit))
+    return attributes
+
+
+@router.get("/knowledge", response_model=KnowledgeView)
+def knowledge(
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> KnowledgeView:
+    manufacturer = db.scalar(
+        select(Company).where(
+            Company.workspace_id == identity.workspace_id,
+            Company.is_our_company.is_(True),
+        )
+    )
+    if manufacturer is None:
+        return KnowledgeView(manufacturer=None, products=[], setup_required=True)
+    rows = db.scalars(
+        select(Product)
+        .where(
+            Product.workspace_id == identity.workspace_id,
+            Product.manufacturer_company_id == manufacturer.id,
+        )
+        .order_by(Product.sku, Product.id)
+    )
+    products = [
+        KnowledgeProduct(
+            id=row.id,
+            manufacturer_company_id=row.manufacturer_company_id,
+            sku=row.sku,
+            name=row.name,
+            attributes=_product_attributes(row.attributes_json),
+        )
+        for row in rows
+    ]
+    return KnowledgeView(
+        manufacturer=KnowledgeCompany(
+            id=manufacturer.id,
+            legal_name=manufacturer.legal_name,
+            jurisdiction=manufacturer.jurisdiction,
+            description=manufacturer.description,
+        ),
+        products=products,
+        setup_required=not products,
+    )
+
+
+def _shared_records(
+    db: Session, workspace_id: UUID, subject_type: SharedSubject, subject_id: UUID
+) -> SharedRecordPage:
+    model = Company if subject_type == "company" else Product
+    subject = db.scalar(
+        select(model.id).where(model.id == subject_id, model.workspace_id == workspace_id)
+    )
+    if subject is None:
+        raise APIError(404, "not_found", "Company or product not found")
+    return SharedRecordPage()
+
+
+@router.get(
+    "/claims",
+    response_model=SharedRecordPage,
+    description="Shared claims currently have no persisted workspace records.",
+)
+def shared_claims(
+    subject_type: SharedSubject,
+    subject_id: UUID,
+    _status: ClaimStatus | None = Query(default=None, alias="status"),
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> SharedRecordPage:
+    return _shared_records(db, identity.workspace_id, subject_type, subject_id)
+
+
+@router.get(
+    "/documents",
+    response_model=SharedRecordPage,
+    description="Shared documents currently have no persisted workspace records.",
+)
+def shared_documents(
+    subject_type: SharedSubject,
+    subject_id: UUID,
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> SharedRecordPage:
+    return _shared_records(db, identity.workspace_id, subject_type, subject_id)
+
+
+@router.get("/members", response_model=WorkspaceMembers)
+def members(
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> WorkspaceMembers:
+    if identity.role != "owner":
+        raise APIError(403, "owner_required", "Only workspace owners can read the member list")
+    rows = db.execute(
+        select(Membership.role, User.id, User.display_name)
+        .select_from(Membership)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.workspace_id == identity.workspace_id)
+        .order_by(Membership.created_at, User.id)
+    )
+    return WorkspaceMembers(
+        items=[
+            WorkspaceMember(
+                id=uuid5(identity.workspace_id, f"member:{user_id}"),
+                user_id=user_id,
+                display_name=display_name or "工作区成员",
+                role=role,
+            )
+            for role, user_id, display_name in rows
+        ]
+    )
+
+
+def _delivery_history(
+    db: Session, workspace_id: UUID, settings: Settings
+) -> tuple[datetime | None, datetime | None]:
+    last_success, last_failure = db.execute(
+        select(
+            func.max(FeishuInbox.finished_at).filter(
+                FeishuInbox.last_error.is_(None), FeishuInbox.response.is_not(None)
+            ),
+            func.max(FeishuInbox.finished_at).filter(FeishuInbox.last_error == "delivery_failed"),
+        ).where(
+            FeishuInbox.workspace_id == workspace_id,
+            FeishuInbox.app_id == settings.feishu_app_id,
+            FeishuInbox.tenant_key == settings.feishu_tenant_key,
+            FeishuInbox.chat_id == settings.feishu_test_chat_id,
+        )
+    ).one()
+    return _utc(last_success) if last_success else None, _utc(
+        last_failure
+    ) if last_failure else None
+
+
+@router.get("/connections", response_model=WorkspaceConnections)
+def connections(
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> WorkspaceConnections:
+    workspace_id = identity.workspace_id
+    connection = WorkspaceConnection(
+        id=uuid5(workspace_id, "connection:feishu"),
+        status="needs_setup",
+    )
+    if settings.feishu_workspace_id != workspace_id:
+        return WorkspaceConnections(items=[connection])
+
+    configured = all(
+        (
+            settings.feishu_app_id,
+            secret_value(settings.feishu_app_secret).strip(),
+            secret_value(settings.feishu_verification_token).strip(),
+            settings.feishu_tenant_key,
+            settings.feishu_test_chat_id,
+            settings.feishu_user_bindings,
+        )
+    )
+    if settings.feishu_test_chat_id:
+        connection.resources = [
+            WorkspaceResource(
+                id=uuid5(connection.id, "configured-chat"),
+                title="已配置的团队聊天",
+                enabled=configured,
+            )
+        ]
+    if configured:
+        last_success, last_failure = _delivery_history(db, workspace_id, settings)
+        connection.last_success_at = last_success
+        if last_failure and (last_success is None or last_failure > last_success):
+            connection.status = "unavailable"
+            connection.error_code = "feishu_delivery_failed"
+        elif last_success:
+            connection.status = "active"
+        else:
+            connection.error_code = "feishu_delivery_unverified"
+    return WorkspaceConnections(items=[connection])

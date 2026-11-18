@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from typing import Any, Literal
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 from pydantic import SecretStr
@@ -24,6 +24,8 @@ TED_ENDPOINT = "https://api.ted.europa.eu/v3/notices/search"
 GLEIF_ENDPOINT = "https://api.gleif.org/api/v1/lei-records"
 ZHIHU_ENDPOINT = "https://developer.zhihu.com"
 OPENSANCTIONS_ENDPOINT = "https://api.opensanctions.org/match/sanctions"
+EPING_SEARCH_ENDPOINT = "https://api.wto.org/eping/notifications/search"
+EPING_DOCUMENT_ENDPOINT = "https://eping.wto.org/en/DOL/GetDocument"
 ZHIDA_FAST = "zhida-fast-1p5"
 ZHIDA_THINKING = "zhida-thinking-1p5"
 ZHIDA_AGENT = "zhida-agent"
@@ -155,7 +157,7 @@ def _ted_day(value: Any) -> tuple[date | None, str]:
         return None, ""
 
 
-def _ted_timestamp(value: Any) -> datetime | None:
+def _publication_timestamp(value: Any) -> datetime | None:
     day, offset = _ted_day(value)
     if day is not None:
         value = f"{day.isoformat()}T00:00:00{offset}"
@@ -204,7 +206,7 @@ def _ted_notice(notice: JsonObject) -> TedNotice:
         title=title[:500],
         content_sha256=payload_hash({field: notice.get(field) for field in TED_FIELDS}),
         source_url=f"https://ted.europa.eu/en/notice/-/detail/{external_id}",
-        published_at=_ted_timestamp(notice.get("publication-date")),
+        published_at=_publication_timestamp(notice.get("publication-date")),
         buyer_label=", ".join(dict.fromkeys(buyers))[:255] or None,
         market=", ".join(dict.fromkeys(markets))[:120] or None,
         deadline_at=deadline,
@@ -220,6 +222,55 @@ def _ted_notice(notice: JsonObject) -> TedNotice:
                 for language, value in criteria.items()
                 if language in excerpt_languages
             },
+        },
+    )
+
+
+def _eping_source(notice: JsonObject, identifier: str) -> str | None:
+    path = re.sub(r"\.pdf$", "", _text(notice.get("dolLink")), flags=re.IGNORECASE)
+    path = path.replace("\\", "/")
+    if re.fullmatch(r"[0-9]+", identifier) and re.fullmatch(
+        r"(?:[A-Za-z0-9_-]+/)+[A-Za-z0-9][A-Za-z0-9_.-]*", path
+    ):
+        params = urlencode({"dolLink": path, "notificationId": identifier})
+        return f"{EPING_DOCUMENT_ENDPOINT}?{params}"
+
+    document_url = _web_url(notice.get("notifiedDocumentLink"))
+    if document_url:
+        host = urlsplit(document_url).hostname
+        if host == "wto.org" or (host and host.endswith(".wto.org")):
+            return document_url
+    return None
+
+
+def _eping_notice(notice: JsonObject) -> ProviderItem:
+    identifier = _text(notice.get("id"))
+    symbol = _text(notice.get("documentSymbol"))
+    title = _plain(html.unescape(_text(notice.get("title")))) or symbol
+    if not identifier or len(identifier) > 255 or not title:
+        raise UpstreamError()
+    area = _text(notice.get("area"))
+    notification_type = _text(notice.get("notificationType"))
+    member = _text(notice.get("notifyingMember"))
+    details = ["WTO ePing notification", area, notification_type, member, symbol]
+    return ProviderItem(
+        external_id=identifier,
+        title=title[:500],
+        content_sha256=payload_hash(notice),
+        source_url=_eping_source(notice, identifier),
+        published_at=_publication_timestamp(notice.get("distributionDate")),
+        quote=_plain(html.unescape(_text(notice.get("description"))))[:1200] or None,
+        summary=" · ".join(part for part in details if part)[:1200],
+        locator=f"Notification {symbol or identifier}"[:255],
+        metadata={
+            "document_symbol": symbol or None,
+            "area": area or None,
+            "notification_type": notification_type or None,
+            "notifying_member": member or None,
+            "notifying_member_code": _text(notice.get("notifyingMemberCode")) or None,
+            "products": _plain(html.unescape(_text(notice.get("productsFreeText"))))[:1200] or None,
+            "hs_codes": _text(notice.get("hsCodeText")) or None,
+            "ics_codes": _text(notice.get("icsCodeText")) or None,
         },
     )
 
@@ -444,12 +495,7 @@ class ProviderClient:
         return bool(_secret(self.settings.zhihu_access_secret))
 
     def zhida_completion(self, model: str, instructions: str, content: str) -> str:
-        messages = [
-            {"role": "system", "content": instructions},
-            {"role": "user", "content": content},
-        ]
-        if model == ZHIDA_AGENT:
-            messages = [{"role": "user", "content": f"{instructions}\n\nInput data:\n{content}"}]
+        prompt = f"{instructions}\n\n<input_json>\n{content}\n</input_json>"
         read_timeout = {ZHIDA_FAST: 20.0, ZHIDA_THINKING: 35.0, ZHIDA_AGENT: 45.0}[model]
         payload = self._request(
             "POST",
@@ -459,7 +505,7 @@ class ProviderClient:
             json={
                 "model": model,
                 "stream": False,
-                "messages": messages,
+                "messages": [{"role": "user", "content": prompt}],
             },
         )
         choices = _array(payload.get("choices"))
@@ -575,11 +621,25 @@ class ProviderClient:
         )
 
     def eping(self, query: str, limit: int) -> ProviderResult[ProviderItem]:
-        if _secret(self.settings.wto_eping_subscription_key):
-            return self.unavailable(
-                "eping",
-                UpstreamError("No verified WTO ePing notification operation is configured."),
+        key = _secret(self.settings.wto_eping_subscription_key)
+        if not key:
+            return self.unconfigured("eping", "WTO ePing requires a notification API subscription.")
+        try:
+            payload = self._request(
+                "GET",
+                EPING_SEARCH_ENDPOINT,
+                params={"language": "1", "freeText": query, "page": 1, "pageSize": limit},
+                headers={"Ocp-Apim-Subscription-Key": key},
+                follow_redirects=False,
             )
-        return self.unconfigured(
-            "eping", "WTO ePing requires an authorised, scoped notification feed."
+            items = [
+                _eping_notice(_object(record)) for record in _array(payload.get("items"))[:limit]
+            ]
+        except UpstreamError as exc:
+            return self.unavailable("eping", exc)
+        return self._success(
+            "eping",
+            items,
+            "WTO ePing returned notifications. Confirm applicability with the underlying measure.",
+            "WTO ePing returned no notifications for this search.",
         )

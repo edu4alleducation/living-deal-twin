@@ -3,12 +3,16 @@
     "actions": [
       {
         "action_type": "clarify_and_prepare",
+        "allowed_commands": [],
+        "finding_id": null,
         "id": "00000000-0000-4000-8000-000000000070",
         "state": "open",
         "title": "Clarify clause and lot applicability before treating the numeric comparison as decision-ready"
       },
       {
         "action_type": "screening_review",
+        "allowed_commands": [],
+        "finding_id": null,
         "id": "00000000-0000-4000-8000-000000000071",
         "state": "open",
         "title": "Run screening when an authoritative source is available"
@@ -46,6 +50,8 @@
         "sequence": 2
       }
     ],
+    "commercial_stage": "evaluating",
+    "documents": [],
     "findings": [
       {
         "check_key": "qualifying_reference_units",
@@ -88,6 +94,7 @@
       }
     ],
     "id": "10000000-0000-4000-8000-000000000001",
+    "manufacturer": null,
     "opportunity": {
       "buyer_label": "Synthetic buyer (illustrative)",
       "deadline_at": null,
@@ -118,6 +125,7 @@
         "role": "counterparty"
       }
     ],
+    "product": null,
     "provenance": [
       {
         "external_id": "synthetic-reference-600-vs-700",

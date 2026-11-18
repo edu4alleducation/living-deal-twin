@@ -12,12 +12,20 @@ async function handle(request: Request, context: Context) {
             return Response.json({ error: { code: "configuration_error", message: "Local fixture mode is not available on this deployment.", details: {}, request_id: crypto.randomUUID() } }, { status: 503 });
         return fixtureResponse(request, path);
     }
+    if (path.some((segment) => segment === "." || segment === ".." || /[\\/]/.test(segment))) {
+        return new Response(null, { status: 400 });
+    }
+    if (path[0] === "auth" && path[1] === "local" && (
+        process.env.WEB_LOCAL_SIGN_IN !== "true"
+        || process.env.VERCEL
+        || process.env.NODE_ENV !== "development"
+    )) return new Response(null, { status: 404 });
     try {
         const base = (process.env.API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
         const target = new URL(base + "/api/v1/" + path.map(encodeURIComponent).join("/"));
         target.search = new URL(request.url).search;
         const headers = new Headers();
-        for (const key of ["accept", "content-type", "cookie", "authorization", "origin", "x-csrf-token", "idempotency-key"]) {
+        for (const key of ["accept", "content-type", "cookie", "authorization", "origin", "sec-fetch-site", "x-csrf-token", "idempotency-key"]) {
             const value = request.headers.get(key);
             if (value)
                 headers.set(key, value);
@@ -26,6 +34,8 @@ async function handle(request: Request, context: Context) {
         const output = new Headers(response.headers);
         for (const key of ["content-encoding", "content-length", "transfer-encoding", "connection"])
             output.delete(key);
+        output.delete("set-cookie");
+        for (const cookie of response.headers.getSetCookie()) output.append("Set-Cookie", cookie);
         output.set("Cache-Control", "no-store");
         output.set("X-Data-Source", "backend");
         return new Response(response.body, { status: response.status, headers: output });

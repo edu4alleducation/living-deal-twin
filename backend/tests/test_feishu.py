@@ -78,7 +78,9 @@ def webhooks(tmp_path, monkeypatch):
 
     def fake_upstream(request):
         if request.url.host == "developer.zhihu.com":
-            source_prompt = json.loads(json.loads(request.content)["messages"][-1]["content"])
+            message = json.loads(request.content)["messages"][-1]["content"]
+            _, _, prompt_data = message.partition("\n\n<input_json>\n")
+            source_prompt = json.loads(prompt_data.removesuffix("\n</input_json>"))
             settings.analysis_requests.append(source_prompt)
             answer = {
                 "summary": "材料支持有限的数量比较。",

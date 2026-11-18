@@ -12,15 +12,15 @@ test('evidence review updates only the dependent finding and survives navigation
   await page.locator(`a[href="/twins/${dealId}"]`).click();
   await expect(page.getByRole('heading',{name:'P100 工业泵 · 德国供货合作',exact:true})).toBeVisible();
   const before=await snapshot(page);
-  await page.getByRole('button',{name:/^证据\s*\d+$/}).click();
+  await page.getByRole('button',{name:'查看证据',exact:true}).click();
   await page.getByRole('button',{name:/查看来源|来源 \d/}).first().click();
   await expect(page.getByRole('heading',{name:'原文与解释'})).toBeVisible();
   await expect(page.locator('blockquote')).toContainText('P100');
   await expect(page.getByText('中文解释',{exact:true})).toBeVisible();
   await page.getByRole('button',{name:'关闭证据',exact:true}).click();
-  await page.getByRole('button',{name:/^行动\s*\d+$/}).click();
+  await page.getByRole('button',{name:'查看产品适配判断',exact:true}).click();
   const chooser=page.waitForEvent('filechooser');
-  await page.getByRole('button',{name:'上传 PDF 证据',exact:true}).click();
+  await page.getByRole('button',{name:'补充报告',exact:true}).click();
   await (await chooser).setFiles({name:'P100-test-report.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\n% Local synthetic test report\n%%EOF')});
   await expect(page.getByRole('button',{name:'打开复核',exact:true})).toBeVisible({timeout:15000});
   await page.getByRole('button',{name:'查看来源证据',exact:true}).first().click();
@@ -36,7 +36,8 @@ test('evidence review updates only the dependent finding and survives navigation
     expect(after.findings.find(f=>f.check_key===key)).toEqual(before.findings.find(f=>f.check_key===key));
   expect(after.recommendation.state).toBe('clarify_and_prepare');
   expect(after.actions.find(a=>a.resolution_mode==='evidence')?.state).toBe('completed');
-  await page.getByRole('button',{name:/^活动\s*\d+$/}).click();
+  await page.getByRole('button',{name:'查看 AI 建议',exact:true}).click();
+  await page.getByRole('button',{name:'活动记录',exact:true}).click();
   await expect(page.getByRole('heading',{name:'活动记录',exact:true})).toBeVisible();
   await expect(page.getByText('已接受证据并更新关联判定。',{exact:true})).toBeVisible();
   await page.reload();
@@ -103,8 +104,9 @@ test('companies link to their deals and shared sources without mixing in our man
   await page.getByRole('button', { name: '关闭证据', exact: true }).click();
   await page.locator(`a[href="/twins/${dealId}"]`).click();
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
-  await page.locator(`main a[href="/companies/${companyId}"]`).first().click();
+  await page.getByRole('button', { name: '查看交易方资料', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Müller Industrial GmbH', exact: true })).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
 
   const first = await page.request.get('/api/v1/companies?limit=1');
   expect(first.ok()).toBeTruthy();
@@ -162,30 +164,68 @@ test('local logout and re-entry preserve the workspace without claiming Feishu a
   expect(invalidRedirect.status()).toBe(400);
 });
 
-test('the visual Twin opens linked records and remains usable on mobile', async ({ page }) => {
-  await page.setViewportSize({ width: 1600, height: 1000 });
+test('the Twin shows requirements, company details, and recommendations in one workspace', async ({ page }) => {
+  await page.setViewportSize({ width: 1680, height: 960 });
   await page.goto(`/twins/${dealId}`);
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '查看要求', exact: true })).toBeVisible();
+  const panel = page.getByRole('region', { name: '所选商机详情' });
+  const product = page.getByRole('button', { name: '查看产品适配判断', exact: true });
+  await expect(product).toHaveAttribute('aria-pressed', 'true');
+  await expect(panel.getByRole('heading', { name: '产品要求' })).toBeVisible();
+  await expect(panel.getByText('观测 110 m3/h', { exact: true })).toBeHidden();
   await page.screenshot({ animations: 'disabled', path: 'test-results/twin-visual-desktop.png', fullPage: true });
-  await page.getByRole('button', { name: '查看要求', exact: true }).click();
-  await expect(page.getByRole('region', { name: '所选商机详情' })).toContainText('P100');
-  await page.getByRole('button', { name: '总览', exact: true }).click();
+  await panel.getByText('流量达到 100 m³/h', { exact: true }).click();
+  await expect(panel.getByText('观测 110 m3/h', { exact: true })).toBeVisible();
+
+  await page.getByRole('button', { name: '查看交易方资料', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: 'Müller Industrial GmbH' })).toBeVisible();
+  await expect(panel.getByText('DEMO-DE-001')).toBeVisible();
+  await panel.getByRole('button', { name: '查看来源' }).click();
+  await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
+  await page.getByRole('button', { name: '查看 AI 建议', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: '澄清后准备' })).toBeVisible();
+  await page.getByRole('button', { name: '查看风险与判断', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: '风险与判断' })).toBeVisible();
+
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole('button', { name: '查看证据', exact: true }).scrollIntoViewIfNeeded();
+  await product.click();
+  await expect(panel.getByRole('heading', { name: '产品要求' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
-  const graphBox = await page.getByRole('group', {name:'商机分身关联图',exact:true}).boundingBox();
-  expect(graphBox).not.toBeNull();
-  for (const label of ['查看要求','查看证据','查看风险与判断','查看产品适配判断']) {
-    const box = await page.getByRole('button', {name:label,exact:true}).boundingBox();
-    expect(box).not.toBeNull();
-    expect(box!.x).toBeGreaterThanOrEqual(graphBox!.x);
-    expect(box!.x+box!.width).toBeLessThanOrEqual(graphBox!.x+graphBox!.width);
-  }
   await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
   await page.screenshot({ animations: 'disabled', path: 'test-results/twin-visual-mobile.png', fullPage: true });
   await page.getByRole('button', { name: '查看证据', exact: true }).click();
-  await expect(page.getByRole('region', { name: '所选商机详情' })).toContainText('P100');
+  await expect(panel.getByRole('heading', { name: '证据档案' })).toBeVisible();
+  await expect(panel).toBeInViewport();
+});
+
+test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/twins/${dealId}`);
+  await page.getByRole('button', { name: '查看风险与判断', exact: true }).click();
+  const panel = page.getByRole('region', { name: '风险与判断', exact: true });
+  const finding = panel.getByRole('article').filter({ has: page.getByRole('heading', { name: '流量达到 100 m³/h', exact: true }) });
+  await expect(finding.getByText('已满足', { exact: true })).toBeVisible();
+
+  for (const width of [1280, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    const { sections, fitting } = await finding.evaluate((row) => ({
+      sections: [...row.children].map((child) => {
+        const { top, bottom } = child.getBoundingClientRect();
+        return { top, bottom };
+      }),
+      fitting: row.scrollWidth <= row.clientWidth + 1,
+    }));
+    expect(fitting, `finding width at ${width}px`).toBe(true);
+    expect(sections).toHaveLength(4);
+    for (let index = 1; index < sections.length; index += 1) {
+      expect(sections[index].top, `section ${index} at ${width}px`).toBeGreaterThanOrEqual(sections[index - 1].bottom - 1);
+    }
+  }
+
+  await finding.getByRole('button', { name: '来源 1', exact: true }).click();
+  await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
 });
 
 test('workspace pages share glass surfaces and retain readable mobile layouts', async ({ page }) => {
@@ -312,7 +352,7 @@ test('motion keeps navigation responsive and respects reduced-motion preferences
     const style = getComputedStyle(element);
     return [style.transform, style.filter];
   })).toEqual(['none', 'none']);
-  await page.getByRole('button', { name: /^证据\s*\d+$/ }).click();
+  await page.getByRole('button', { name: '查看证据', exact: true }).click();
   await page.getByRole('button', { name: /查看来源|来源 \d/ }).first().click();
   await expect(page.getByRole('dialog', { name: '原文与解释', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '关闭证据', exact: true }).click();

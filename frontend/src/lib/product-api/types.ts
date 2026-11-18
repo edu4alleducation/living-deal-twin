@@ -148,12 +148,15 @@ export type DocumentSummary = {
     id: UUID;
     title: string;
     subject: Subject;
+    review_state?: "pending" | "accepted" | "rejected";
+    reference_id?: string | null;
+    units?: number | null;
     latest_version: {
         id: UUID;
         version_no: number;
         file_name: string;
         content_type: "application/pdf";
-        size_bytes: number;
+        size_bytes: number | null;
         parse_state: "pending" | "processing" | "ready" | "needs_review" | "failed";
         source_snapshot_id: UUID;
         provenance: CurrentProvenanceResponse;
@@ -179,6 +182,7 @@ export type Job = {
     status: JobState;
     target: JobAccepted["target"];
     deal_id: UUID | null;
+    document_id?: UUID | null;
     result_revision: number | null;
     result_knowledge_revision: number | null;
     affected_deal_ids: UUID[];
@@ -215,7 +219,7 @@ export type Activity = CurrentActivityResponse & {
     changed_finding_ids: UUID[];
     changed_action_ids: UUID[];
 };
-export type DealListItem = CurrentDealListItem & {
+export type DealListItem = Omit<CurrentDealListItem, "next_action"> & {
     commercial_stage: Stage;
     recommendation_state: RecommendationState;
     next_action: {
@@ -224,7 +228,7 @@ export type DealListItem = CurrentDealListItem & {
     } | null;
     active_jobs: JobSummary[];
 };
-export type DealDetail = Omit<CurrentDealDetail, "requirements" | "findings" | "actions" | "activity"> & {
+export type DealDetail = Omit<CurrentDealDetail, "requirements" | "findings" | "actions" | "activity" | "manufacturer" | "product" | "documents"> & {
     commercial_stage: Stage;
     manufacturer: CompanySummary;
     product: ProductSummary | null;
@@ -283,7 +287,7 @@ export type UploadIntent = {
 };
 export type FileAccess = {
     url: string;
-    expires_at: DateTime;
+    expires_at: DateTime | null;
     file_name: string;
     content_type: string;
 };

@@ -37,6 +37,7 @@ export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: n
     case "search": return <svg {...common}><circle cx="10.8" cy="10.8" r="6.8" /><path d="m16 16 5 5" /></svg>;
     case "sliders": return <svg {...common}><path d="M4 6h16M4 12h16M4 18h16" /><circle cx="8" cy="6" r="2" /><circle cx="15" cy="12" r="2" /><circle cx="11" cy="18" r="2" /></svg>;
     case "grid": return <svg {...common}><rect x="4" y="4" width="6" height="6" rx="1" /><rect x="14" y="4" width="6" height="6" rx="1" /><rect x="4" y="14" width="6" height="6" rx="1" /><rect x="14" y="14" width="6" height="6" rx="1" /></svg>;
+    case "target": return <svg {...common}><circle cx="10.5" cy="13.5" r="7" /><circle cx="10.5" cy="13.5" r="2.75" /><path d="m10.5 13.5 8-8M15.5 5.5h3v3M21 3h-3l-2.5 2.5M21 3v3l-2.5 2.5" /></svg>;
     case "layers": return <svg {...common}><path d="m12 3 10 5-10 5L2 8zM2 13l10 5 10-5M2 18l10 5 10-5" /></svg>;
     case "factory": return <svg {...common}><path d="M3 21V11l6-3v5l6-3V3h4l1 18H3ZM2 21h20M7 17v4M11 16v5M16 16v5" /></svg>;
     case "location": return <svg {...common}><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z" /><circle cx="12" cy="10" r="3" /></svg>;

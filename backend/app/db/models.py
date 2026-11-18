@@ -200,6 +200,10 @@ class Deal(Base):
             "'investigate', 'clarify_and_prepare', 'ready_for_next_step', 'deprioritise')",
             name="ck_deals_recommendation_state",
         ),
+        CheckConstraint(
+            "commercial_stage IN ('evaluating', 'preparing_quote', 'negotiating', 'won', 'lost')",
+            name="ck_deals_commercial_stage",
+        ),
         Index("ix_deals_workspace_updated_at", "workspace_id", "updated_at"),
         ForeignKeyConstraint(
             ["workspace_id", "opportunity_id"],
@@ -231,6 +235,9 @@ class Deal(Base):
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     lifecycle_state: Mapped[str] = mapped_column(String(20), nullable=False, default="active")
+    commercial_stage: Mapped[str] = mapped_column(
+        String(24), server_default="evaluating", nullable=False
+    )
     recommendation_state: Mapped[str | None] = mapped_column(String(40))
     recommendation_summary: Mapped[str | None] = mapped_column(Text)
     recommendation_main_blocker: Mapped[str | None] = mapped_column(Text)

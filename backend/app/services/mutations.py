@@ -12,7 +12,10 @@ from sqlalchemy.orm import Session
 
 from app.api.routes import _detail
 from app.api.schemas import (
+    EVIDENCE_ACTION_TYPES,
     ChangedCheck,
+    CommercialStage,
+    DealStatus,
     RecommendationResponse,
     RecommendationState,
     ScenarioPreview,
@@ -49,7 +52,9 @@ def require_editor(identity: Identity) -> None:
         raise APIError(403, "read_only", "An editor is required to change this case", {})
 
 
-def lock_deal(db: Session, identity: Identity, deal_id: uuid.UUID) -> Deal:
+def lock_deal(
+    db: Session, identity: Identity, deal_id: uuid.UUID, *, allow_archived: bool = False
+) -> Deal:
     require_editor(identity)
     deal = db.scalar(
         select(Deal)
@@ -59,7 +64,7 @@ def lock_deal(db: Session, identity: Identity, deal_id: uuid.UUID) -> Deal:
     )
     if deal is None:
         raise APIError(404, "not_found", "Deal not found", {})
-    if deal.lifecycle_state != "active":
+    if not allow_archived and deal.lifecycle_state != "active":
         raise APIError(409, "archived_case", "This case is archived", {})
     return deal
 
@@ -316,6 +321,85 @@ def _record_job(
 
 def _digest(*args: object) -> str:
     return hashlib.sha256(json.dumps(args, separators=(",", ":")).encode()).hexdigest()
+
+
+def edit_deal(
+    db: Session,
+    identity: Identity,
+    deal_id: uuid.UUID,
+    base_revision: int,
+    title: str | None,
+    stage: CommercialStage | None,
+    status: DealStatus | None,
+    *,
+    idempotency_key: str | None,
+) -> UpdatedTwin:
+    deal = lock_deal(db, identity, deal_id, allow_archived=True)
+    digest = _digest(base_revision, title, stage, status)
+    previous = _previous_job(db, deal, identity, "edit", idempotency_key, digest)
+    if previous:
+        return _outcome(db, deal, previous)
+    require_revision(deal, base_revision)
+    changes = {
+        field: value
+        for field, value in {
+            "title": title,
+            "commercial_stage": stage.value if stage else None,
+            "lifecycle_state": status.value if status else None,
+        }.items()
+        if value is not None and getattr(deal, field) != value
+    }
+    for field, value in changes.items():
+        setattr(deal, field, value)
+    if changes:
+        deal.revision += 1
+        deal.updated_at = utc_now()
+        _event(db, deal, identity, "deal.edited", {"changed_fields": list(changes)})
+    return _record_job(db, deal, identity, "edit", idempotency_key, digest, "succeeded")
+
+
+def resolve_action(
+    db: Session,
+    identity: Identity,
+    deal_id: uuid.UUID,
+    action_id: uuid.UUID,
+    base_revision: int,
+    command: str,
+    reason: str,
+    *,
+    idempotency_key: str | None,
+) -> UpdatedTwin:
+    deal = lock_deal(db, identity, deal_id)
+    digest = _digest(str(action_id), base_revision, command, reason)
+    previous = _previous_job(db, deal, identity, "action", idempotency_key, digest)
+    if previous:
+        return _outcome(db, deal, previous)
+    require_revision(deal, base_revision)
+    action = db.scalar(
+        select(Action).where(
+            Action.id == action_id,
+            Action.deal_id == deal.id,
+            Action.workspace_id == deal.workspace_id,
+        )
+    )
+    if action is None:
+        raise APIError(404, "not_found", "Action not found")
+    if action.state != "open" or action.action_type in EVIDENCE_ACTION_TYPES:
+        raise APIError(409, "action_unavailable", "This action does not allow manual resolution")
+    action.state = "completed" if command == "acknowledge" else "dismissed"
+    deal.revision += 1
+    deal.updated_at = utc_now()
+    _event(
+        db,
+        deal,
+        identity,
+        f"action.{action.state}",
+        {
+            "action_id": str(action.id),
+            "reason": reason,
+        },
+    )
+    return _record_job(db, deal, identity, "action", idempotency_key, digest, "succeeded")
 
 
 def accept_pdf(

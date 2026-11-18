@@ -12,6 +12,14 @@ from app.integrations.zhida import AnalysisEvidence, extract_pdf_proposal, synth
 EVIDENCE_ID = UUID("00000000-0000-4000-8000-000000000001")
 
 
+def read_user_prompt(body):
+    assert [message["role"] for message in body["messages"]] == ["user"]
+    instructions, marker, payload = body["messages"][0]["content"].partition("\n\n<input_json>\n")
+    assert marker
+    assert payload.endswith("\n</input_json>")
+    return instructions, json.loads(payload.removesuffix("\n</input_json>"))
+
+
 def test_zhida_maps_model_refs_to_saved_case_evidence():
     def respond(request):
         assert request.url.path == "/v1/chat/completions"
@@ -19,7 +27,9 @@ def test_zhida_maps_model_refs_to_saved_case_evidence():
         body = json.loads(request.content)
         assert body["model"] == "zhida-fast-1p5"
         assert body["stream"] is False
-        data = json.loads(body["messages"][-1]["content"])
+        instructions, data = read_user_prompt(body)
+        assert "Return a JSON object" in instructions
+        assert "source_refs" in instructions
         assert data["sources"][0]["ref"] == "S1"
         assert data["sources"][0]["excerpt"] == "The registry returned an LEI candidate."
         content = {
@@ -55,19 +65,18 @@ def test_zhida_maps_model_refs_to_saved_case_evidence():
     assert result.suggestions[0].evidence_ids == [EVIDENCE_ID]
 
 
-def test_zhida_rejects_analysis_with_invented_evidence_refs():
-    content = {
-        "summary": "An unsupported claim.",
-        "source_refs": ["S4"],
-        "suggestions": [],
-    }
-
+@pytest.mark.parametrize(
+    "content",
+    [
+        json.dumps({"summary": "An unsupported claim.", "source_refs": ["S4"], "suggestions": []}),
+        "The supplied registry contains an LEI. Verify it with the buyer.",
+    ],
+)
+def test_zhida_requires_structured_analysis_with_verified_refs(content):
     def respond(_):
         return httpx.Response(
             200,
-            json={
-                "choices": [{"message": {"content": json.dumps(content)}, "finish_reason": "stop"}]
-            },
+            json={"choices": [{"message": {"content": content}, "finish_reason": "stop"}]},
         )
 
     with httpx.Client(transport=httpx.MockTransport(respond)) as external:
@@ -97,18 +106,19 @@ def test_zhida_requires_actual_evidence_before_sending_request():
 
 
 @pytest.mark.parametrize(
-    ("mode", "model", "roles"),
+    ("mode", "model"),
     [
-        ("thinking", "zhida-thinking-1p5", ["system", "user"]),
-        ("agent", "zhida-agent", ["user"]),
+        ("thinking", "zhida-thinking-1p5"),
+        ("agent", "zhida-agent"),
     ],
 )
-def test_zhida_modes_use_supported_message_shapes_and_still_validate_citations(mode, model, roles):
+def test_zhida_modes_include_output_requirements_in_user_message(mode, model):
     def respond(request):
         body = json.loads(request.content)
         assert body["model"] == model
-        assert [message["role"] for message in body["messages"]] == roles
-        assert '"S1"' in body["messages"][-1]["content"]
+        instructions, inputs = read_user_prompt(body)
+        assert "Return a JSON object" in instructions
+        assert inputs["sources"][0]["ref"] == "S1"
         content = {"summary": "Review the candidate.", "source_refs": ["S7"], "suggestions": []}
         return httpx.Response(
             200,
@@ -138,7 +148,8 @@ def test_pdf_proposal_requires_verbatim_support_for_the_reference_and_quantity()
     def check(units, expected, quote=excerpt[17:]):
         def respond(request):
             body = json.loads(request.content)
-            inputs = json.loads(body["messages"][-1]["content"])
+            instructions, inputs = read_user_prompt(body)
+            assert "supporting_quote" in instructions
             assert inputs == {"excerpt": excerpt}
             content = {
                 "proposal": {

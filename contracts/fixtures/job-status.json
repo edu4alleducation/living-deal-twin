@@ -1,7 +1,9 @@
 {
   "deal_id": "10000000-0000-4000-8000-000000000001",
+  "document_id": null,
   "error": null,
   "id": "00000000-0000-4000-8000-000000000090",
+  "kind": null,
   "result_revision": null,
   "status": "needs_review"
 }

@@ -5,7 +5,7 @@ import uuid
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import Field, HttpUrl, StringConstraints, field_validator, model_validator
 from sqlalchemy import select
@@ -14,7 +14,9 @@ from sqlalchemy.orm import Session
 from app.api.providers import get_provider_client
 from app.api.routes import ERROR_RESPONSES, _detail, _get_deal, opportunity_summary
 from app.api.schemas import (
+    CommercialStage,
     DealDetail,
+    DealStatus,
     JobStatus,
     OpportunitySummary,
     ScenarioPreview,
@@ -49,6 +51,20 @@ router = APIRouter(prefix="/api/v1", tags=["workflow"], responses=ERROR_RESPONSE
 
 class RevisionRequest(StrictModel):
     base_revision: int = Field(ge=1)
+
+
+class DealEdit(RevisionRequest):
+    title: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+        | None
+    ) = None
+    commercial_stage: CommercialStage | None = None
+    status: DealStatus | None = None
+
+
+class ActionResolution(RevisionRequest):
+    command: Literal["acknowledge", "dismiss"]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 
 
 class DocumentReview(RevisionRequest):
@@ -91,9 +107,15 @@ class CompanySummary(StrictModel):
     jurisdiction: str | None
 
 
+class LinkedDeal(StrictModel):
+    id: uuid.UUID
+    title: str
+
+
 class CompanyDetail(CompanySummary):
     description: str | None
     deal_ids: list[uuid.UUID]
+    linked_deals: list[LinkedDeal] = Field(default_factory=list)
 
 
 class CompanyList(StrictModel):
@@ -210,13 +232,15 @@ def opportunities(
 def companies(
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    q: str | None = Query(default=None, max_length=200),
+    limit: int = Query(default=100, ge=1, le=100),
 ) -> CompanyList:
-    rows = db.scalars(
-        select(Company)
-        .where(Company.workspace_id == identity.workspace_id)
-        .order_by(Company.legal_name, Company.id)
-        .limit(100)
+    statement = select(Company).where(
+        Company.workspace_id == identity.workspace_id, Company.is_our_company.is_(False)
     )
+    if q and (term := q.strip()):
+        statement = statement.where(Company.legal_name.icontains(term, autoescape=True))
+    rows = db.scalars(statement.order_by(Company.legal_name, Company.id).limit(limit))
     return CompanyList(
         items=[
             CompanySummary(id=r.id, legal_name=r.legal_name, jurisdiction=r.jurisdiction)
@@ -255,6 +279,14 @@ def company_detail(
         jurisdiction=company.jurisdiction,
         description=company.description,
         deal_ids=list(deal_ids),
+        linked_deals=[
+            LinkedDeal(id=row.id, title=row.title)
+            for row in db.execute(
+                select(Deal.id, Deal.title)
+                .where(Deal.workspace_id == identity.workspace_id, Deal.id.in_(deal_ids))
+                .order_by(Deal.updated_at.desc(), Deal.id)
+            )
+        ],
     )
 
 
@@ -389,6 +421,47 @@ def create_deal(
     outcome = _detail(db, deal)
     db.commit()
     return outcome
+
+
+@router.patch("/deals/{deal_id}", response_model=DealDetail)
+def edit_case(
+    deal_id: uuid.UUID,
+    body: DealEdit,
+    key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> DealDetail:
+    return mutations.edit_deal(
+        db,
+        identity,
+        deal_id,
+        body.base_revision,
+        body.title,
+        body.commercial_stage,
+        body.status,
+        idempotency_key=key,
+    ).deal
+
+
+@router.post("/deals/{deal_id}/actions/{action_id}/resolve", response_model=DealDetail)
+def resolve_case_action(
+    deal_id: uuid.UUID,
+    action_id: uuid.UUID,
+    body: ActionResolution,
+    key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> DealDetail:
+    return mutations.resolve_action(
+        db,
+        identity,
+        deal_id,
+        action_id,
+        body.base_revision,
+        body.command,
+        body.reason,
+        idempotency_key=key,
+    ).deal
 
 
 @router.post("/deals/{deal_id}/scenarios/preview", response_model=ScenarioPreview)
@@ -560,5 +633,10 @@ def job_status(
     if item is None:
         raise APIError(404, "not_found", "Job not found", {})
     return JobStatus(
-        id=item.id, status=item.status, deal_id=item.deal_id, result_revision=item.result_revision
+        id=item.id,
+        status=item.status,
+        deal_id=item.deal_id,
+        result_revision=item.result_revision,
+        document_id=item.related_document_id,
+        kind=item.kind,
     )

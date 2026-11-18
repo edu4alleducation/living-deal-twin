@@ -143,8 +143,8 @@ def test_seeded_read_path_and_request_id(client: TestClient) -> None:
     assert response.status_code == 200
     assert response.headers["X-Request-ID"] == "test-request-1"
     payload = response.json()
-    assert payload["items"]
-    deal_id = payload["items"][0]["id"]
+    deal_id = str(SYNTHETIC_DEAL_ID)
+    assert any(item["id"] == deal_id for item in payload["items"])
 
     detail = client.get(f"/api/v1/deals/{deal_id}")
     assert detail.status_code == 200
@@ -430,3 +430,158 @@ def test_manual_lead_uses_the_same_workspace_workflow(test_database: DatabaseHar
         finally:
             app.dependency_overrides.clear()
             transaction.rollback()
+
+
+def test_browser_session_reads_database_and_rejects_missing_csrf(
+    test_database: DatabaseHarness,
+) -> None:
+    from app.config import get_settings
+    from app.main import create_app
+
+    app = create_app()
+
+    def override_db() -> Generator[Session]:
+        with test_database.factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        app_env="test", local_fixture_access=True, web_base_url="http://testserver"
+    )
+    with TestClient(app, follow_redirects=False) as browser:
+        assert browser.get("/api/v1/session").status_code == 401
+        assert browser.get("/api/v1/auth/local/start").status_code == 303
+        session = browser.get("/api/v1/session")
+        assert session.status_code == 200
+        csrf = session.json()["csrf_token"]
+        assert session.json()["workspace"]["id"] == str(DEMO_WORKSPACE_ID)
+        detail = browser.get(f"/api/v1/deals/{SYNTHETIC_DEAL_ID}")
+        assert detail.status_code == 200
+        assert detail.json()["id"] == str(SYNTHETIC_DEAL_ID)
+        headers = {"Origin": "http://testserver"}
+        assert browser.delete("/api/v1/session", headers=headers).status_code == 403
+        assert (
+            browser.delete("/api/v1/session", headers={**headers, "X-CSRF-Token": csrf}).status_code
+            == 204
+        )
+        assert browser.get("/api/v1/deals").status_code == 401
+
+
+def test_feishu_web_callback_binds_only_an_authorised_account(
+    test_database: DatabaseHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from urllib.parse import parse_qs, urlsplit
+
+    import httpx
+
+    from app.api import web_sessions
+    from app.config import get_settings
+    from app.main import create_app
+
+    app = create_app()
+
+    def override_db() -> Generator[Session]:
+        with test_database.factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    app.dependency_overrides[get_settings] = lambda: Settings(
+        app_env="test",
+        web_base_url="http://testserver",
+        feishu_app_id="cli_test",
+        feishu_app_secret="test-only-secret",
+        feishu_workspace_id=DEMO_WORKSPACE_ID,
+        feishu_user_bindings={"ou_allowed": DEMO_USER_ID},
+    )
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/oauth/token"):
+            import json
+
+            payload = json.loads(request.content)
+            assert payload["code_verifier"]
+            assert payload["redirect_uri"] == "http://testserver/api/v1/auth/feishu/callback"
+            return httpx.Response(200, json={"code": 0, "access_token": payload["code"]})
+        assert request.url.path.endswith("/user_info")
+        open_id = request.headers["Authorization"].split(" ", 1)[1]
+        return httpx.Response(200, json={"code": 0, "data": {"open_id": open_id}})
+
+    monkeypatch.setattr(
+        web_sessions,
+        "open_feishu_http",
+        lambda: httpx.Client(
+            base_url="https://open.feishu.cn", transport=httpx.MockTransport(upstream)
+        ),
+    )
+    with TestClient(app, follow_redirects=False) as browser:
+        assert browser.get("/api/v1/auth/local/start").status_code == 404
+        assert (
+            browser.get(
+                "/api/v1/auth/feishu/start", params={"return_to": "//external.invalid"}
+            ).status_code
+            == 400
+        )
+        start = browser.get("/api/v1/auth/feishu/start", params={"return_to": "/companies"})
+        assert start.status_code == 303
+        query = parse_qs(urlsplit(start.headers["Location"]).query)
+        assert query["code_challenge_method"] == ["S256"]
+        path = "/api/v1/auth/feishu/callback"
+        assert browser.get(path, params={"state": "wrong", "code": "ou_allowed"}).status_code == 401
+        assert (
+            browser.get(path, params={"state": query["state"][0], "code": "ou_unknown"}).status_code
+            == 403
+        )
+        finished = browser.get(path, params={"state": query["state"][0], "code": "ou_allowed"})
+        assert finished.status_code == 303
+        assert finished.headers["Location"] == "/companies"
+        assert browser.get("/api/v1/session").json()["user"]["id"] == str(DEMO_USER_ID)
+
+
+def test_action_resolution_does_not_change_findings(
+    client: TestClient, test_database: DatabaseHarness
+) -> None:
+    from app.db.models import Action
+
+    deal_id = uuid.UUID(
+        client.post(
+            "/api/v1/deals",
+            json={
+                "lead": {
+                    "submission_id": str(uuid.uuid4()),
+                    "title": "Action resolution test",
+                    "market": "DE",
+                    "counterparty_name": "Action test counterparty",
+                    "counterparty_role": "buyer",
+                }
+            },
+        ).json()["id"]
+    )
+    action_id = uuid.uuid4()
+    try:
+        with test_database.factory.begin() as db:
+            db.add(
+                Action(
+                    id=action_id,
+                    deal_id=deal_id,
+                    workspace_id=DEMO_WORKSPACE_ID,
+                    state="open",
+                    title="Confirm buyer identity",
+                    action_type="screening_review",
+                    dedupe_key="confirm-buyer",
+                )
+            )
+        path = f"/api/v1/deals/{deal_id}/actions/{action_id}/resolve"
+        body = {"base_revision": 1, "command": "acknowledge", "reason": "Reviewed the follow-up"}
+        headers = {"Idempotency-Key": "confirm-test-follow-up"}
+        resolved = client.post(path, json=body, headers=headers)
+        assert resolved.status_code == 200
+        assert resolved.json()["revision"] == 2
+        assert resolved.json()["actions"][0]["state"] == "completed"
+        assert resolved.json()["findings"] == []
+        assert client.post(path, json=body, headers=headers).json() == resolved.json()
+        conflict = client.post(path, json={**body, "reason": "Different reason"}, headers=headers)
+        assert conflict.status_code == 409
+    finally:
+        with test_database.factory.begin() as db:
+            deal = db.get(Deal, deal_id)
+            db.delete(deal)

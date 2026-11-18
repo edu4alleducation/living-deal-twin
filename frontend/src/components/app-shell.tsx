@@ -33,8 +33,9 @@ function matchesPath(pathname: string, href: string) {
   return href === "/twins" ? pathname === "/twins" || pathname.startsWith("/twins/") : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export function WorkspaceShell(props: { children: ReactNode; active?: string; eyebrow?: string; title?: string; description?: string; backHref?: string; backLabel?: string }) {
-  const { children, active, title, description, backHref, backLabel } = props;
+export function WorkspaceShell(props: { children: ReactNode; active?: string; eyebrow?: string; title?: string; description?: string; backHref?: string; backLabel?: string; variant?: "twin-detail" }) {
+  const { children, active, title, description, backHref, backLabel, variant } = props;
+  const compactTwin = variant === "twin-detail";
   const pathname = usePathname();
   const router = useRouter();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -49,11 +50,15 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
       if (!cancelled) setState({ session, loading: false, error: null, source: getApiSource() });
     }).catch((error: unknown) => {
       if (cancelled) return;
+      if (error instanceof ApiError && error.status === 401 && getApiSource() === "backend") {
+        router.replace(`/sign-in?return_to=${encodeURIComponent(pathname)}`);
+        return;
+      }
       const message = error instanceof ApiError ? error.message : "登录状态暂时不可用，请重试。";
       setState({ session: null, loading: false, error: message, source: getApiSource() });
     });
     return () => { cancelled = true; };
-  }, [attempt]);
+  }, [attempt, pathname, router]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setMenuOpen(false), 0);
@@ -101,10 +106,10 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
 
   return (
     <SessionContext.Provider value={context}>
-      <div className={`app-noise min-h-screen text-slate-100 ${visualWorkspace ? "product-theme signal-app" : ""}`}>
+      <div className={`app-noise min-h-screen text-slate-100 ${visualWorkspace ? "product-theme signal-app" : ""} ${compactTwin ? "twin-detail-shell" : ""}`}>
         {visualWorkspace && !pathname.startsWith("/twins/") ? <WorkspaceAtmosphere className="signal-backdrop" lowerGlobe={pathname === "/companies"} /> : null}
-        <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#071315]/90 backdrop-blur-xl">
-          <div className="mx-auto flex min-h-[4.35rem] max-w-[1480px] items-center gap-5 px-5 sm:px-7 lg:px-10">
+        <header className={`sticky top-0 z-30 border-b border-white/[0.12] backdrop-blur-xl ${compactTwin ? "bg-[#0b1011]/95" : "bg-[#071315]/90"}`}>
+          <div className={`mx-auto flex min-h-[4.2rem] items-center gap-5 ${compactTwin ? "max-w-[1800px] px-4 sm:px-7 lg:px-[3.2vw]" : "max-w-[1480px] px-5 sm:px-7 lg:px-10"}`}>
             <Link href="/twins" className="flex shrink-0 items-center gap-3" aria-label="返回商机分身">
               <LogoMark />
               <span className="hidden leading-tight sm:block"><span className="block text-sm font-semibold tracking-[0.08em] text-white">商机分身</span><span className="mt-0.5 block text-[10px] tracking-[0.14em] text-slate-500">LIVING DEAL TWIN</span></span>
@@ -141,7 +146,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
 
         {state.error ? <div className="mx-auto max-w-[1480px] px-5 pt-4 sm:px-7 lg:px-10"><div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200/15 bg-amber-300/7 px-4 py-3 text-xs text-amber-100"><span className="flex items-center gap-2"><Icon name="warning" size={15} />{state.error}</span><div className="flex items-center gap-2"><Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={context.retry}><Icon name="refresh" size={13} />重试</Button><Link href="/sign-in" className="rounded-lg px-2.5 py-1.5 text-[11px] text-amber-100/80 hover:bg-white/5">查看登录入口</Link></div></div></div> : null}
 
-        <main className="signal-main mx-auto max-w-[1480px] px-5 pb-20 pt-7 sm:px-7 lg:px-10 lg:pt-10">
+        <main className={`signal-main mx-auto ${compactTwin ? "max-w-[1800px] px-4 pb-14 pt-2 sm:px-7 lg:px-[3.2vw]" : "max-w-[1480px] px-5 pb-20 pt-7 sm:px-7 lg:px-10 lg:pt-10"}`}>
           {backHref ? <Link href={backHref} className="mb-6 inline-flex items-center gap-1.5 text-xs text-slate-500 transition hover:text-teal-100"><span className="rotate-180"><Icon name="arrow" size={14} /></span>{backLabel ?? "返回"}</Link> : null}
           {title ? <div className="signal-page-heading"><div><h1>{title}</h1>{description ? <p>{description}</p> : null}</div></div> : null}
           {children}

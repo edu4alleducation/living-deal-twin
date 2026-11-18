@@ -20,6 +20,14 @@ class DealStatus(StrEnum):
     archived = "archived"
 
 
+class CommercialStage(StrEnum):
+    evaluating = "evaluating"
+    preparing_quote = "preparing_quote"
+    negotiating = "negotiating"
+    won = "won"
+    lost = "lost"
+
+
 class RecommendationState(StrEnum):
     investigate = "investigate"
     clarify_and_prepare = "clarify_and_prepare"
@@ -102,11 +110,18 @@ class FindingResponse(StrictModel):
     evidence_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
+EVIDENCE_ACTION_TYPES = frozenset({"provide_reference", "clarify_and_prepare"})
+
+
 class ActionResponse(StrictModel):
     id: uuid.UUID
     title: str
     action_type: str
     state: ActionState
+    finding_id: uuid.UUID | None = None
+    allowed_commands: list[Literal["supply_evidence", "acknowledge", "dismiss"]] = Field(
+        default_factory=list
+    )
 
 
 class ActivityResponse(StrictModel):
@@ -135,12 +150,40 @@ class RecommendationResponse(StrictModel):
     main_blocker: str
 
 
+class DealCompany(StrictModel):
+    id: uuid.UUID
+    legal_name: str
+    description: str | None
+    jurisdiction: str | None
+
+
+class DealProduct(StrictModel):
+    id: uuid.UUID
+    manufacturer_company_id: uuid.UUID
+    sku: str
+    name: str
+
+
+class DealDocument(StrictModel):
+    id: uuid.UUID
+    filename: str
+    created_at: datetime
+    size_bytes: int | None
+    provenance: ProvenanceResponse
+    review_state: Literal["pending", "accepted", "rejected"]
+    reference_id: str | None
+    units: int | None
+
+
 class DealListItem(StrictModel):
     id: uuid.UUID
     title: str
     revision: int = Field(ge=1)
     status: DealStatus
     counterparty_name: str | None = None
+    commercial_stage: CommercialStage = CommercialStage.evaluating
+    recommendation_state: RecommendationState = RecommendationState.investigate
+    next_action: ActionResponse | None = None
     updated_at: datetime
 
 
@@ -154,6 +197,10 @@ class DealDetail(StrictModel):
     revision: int = Field(ge=1)
     title: str
     status: DealStatus
+    commercial_stage: CommercialStage = CommercialStage.evaluating
+    manufacturer: DealCompany | None = None
+    product: DealProduct | None = None
+    documents: list[DealDocument] = Field(default_factory=list)
     updated_at: datetime
     source_checked_at: datetime | None = None
     source_check_status: str | None = None
@@ -216,6 +263,8 @@ class JobStatus(StrictModel):
     status: JobState
     deal_id: uuid.UUID
     result_revision: int | None = Field(default=None, ge=1)
+    document_id: uuid.UUID | None = None
+    kind: str | None = None
     error: str | None = None
 
 

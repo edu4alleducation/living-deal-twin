@@ -1,0 +1,267 @@
+import { expect, test, type APIResponse, type Response } from "@playwright/test";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+
+const dealId = "10000000-0000-4000-8000-000000000001";
+const companyId = "00000000-0000-4000-8000-000000000011";
+const evidenceId = "00000000-0000-4000-8000-000000000040";
+const dealUrl = `/api/v1/deals/${dealId}`;
+const dealTitle = "600-unit reference portfolio vs 700-unit opportunity";
+const counterparty = "Synthetic Procurement Counterparty (illustrative)";
+const editedTitle = "Reviewed 800-unit reference portfolio";
+const filename = "live-reference-review.pdf";
+
+function expectBackend(response: Response | APIResponse, status = 200) {
+  expect(response.status()).toBe(status);
+  expect(response.headers()["x-data-source"]).toBe("backend");
+}
+
+test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review, and edits", async ({ page }) => {
+  await test.step("sign in through the same-origin backend session route", async () => {
+    const anonymous = await page.request.get("/api/v1/session");
+    expectBackend(anonymous, 401);
+
+    await page.goto("/sign-in");
+    const signIn = page.getByRole("link", { name: "继续本地工作区", exact: true });
+    await expect(signIn).toHaveAttribute("href", "/api/v1/auth/local/start?return_to=/twins");
+    const redirect = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/auth/local/start");
+    await signIn.click();
+    expectBackend(await redirect, 303);
+    await expect(page).toHaveURL(/\/twins$/);
+
+    const session = await page.request.get("/api/v1/session");
+    expectBackend(session);
+    expect(await session.json()).toMatchObject({
+      workspace: { name: "Synthetic demo workspace" },
+      role: "owner",
+    });
+    expect((await page.context().cookies()).some(cookie => cookie.name === "ldt_session" && cookie.httpOnly)).toBe(true);
+  });
+
+  await test.step("read the stored opportunity and open its cited passage", async () => {
+    await page.getByRole("link", { name: new RegExp(dealTitle) }).click();
+    await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
+    await expect(page.getByRole("heading", { name: dealTitle, exact: true })).toBeVisible();
+
+    await page.getByRole("button", { name: "查看证据", exact: true }).click();
+    const evidence = page.waitForResponse(response => new URL(response.url()).pathname === `${dealUrl}/evidence/${evidenceId}`);
+    await page.getByRole("button", { name: /查看来源|来源 \d/ }).first().click();
+    expectBackend(await evidence);
+    const drawer = page.getByRole("dialog", { name: "原文与解释" });
+    await expect(drawer.locator("blockquote")).toContainText("a reference portfolio of 600 units");
+    await drawer.getByRole("button", { name: "关闭证据", exact: true }).click();
+  });
+
+  await test.step("read the counterparty without leaving the Twin", async () => {
+    const company = page.waitForResponse(response => new URL(response.url()).pathname === `/api/v1/companies/${companyId}`);
+    await page.getByRole("button", { name: "查看交易方资料", exact: true }).click();
+    expectBackend(await company);
+    const panel = page.getByRole("region", { name: "所选商机详情" });
+    await expect(panel.getByRole("heading", { name: counterparty, exact: true })).toBeVisible();
+    await expect(panel.getByText("注册地")).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
+  });
+
+  await test.step("read Companies, Knowledge and read-only workspace settings", async () => {
+    await page.getByRole("link", { name: "公司", exact: true }).click();
+    await expect(page).toHaveURL(/\/companies$/);
+    expectBackend(await page.request.get("/api/v1/companies"));
+    const companyLink = page.locator(`main a[href="/companies/${companyId}"]`);
+    await expect(companyLink).toContainText(counterparty);
+    await companyLink.click();
+    await expect(page.getByRole("heading", { name: counterparty, exact: true })).toBeVisible();
+
+    await page.locator('a[href="/knowledge"]:visible').first().click();
+    await expect(page).toHaveURL(/\/knowledge$/);
+    expectBackend(await page.request.get("/api/v1/knowledge"));
+    await expect(page.locator("main")).toContainText("SYNTH-UNIT-700");
+
+    await page.getByRole("button", { name: "用户菜单", exact: true }).click();
+    await page.getByRole("menuitem", { name: "工作区设置", exact: true }).click();
+    expectBackend(await page.request.get("/api/v1/connections"));
+    expectBackend(await page.request.get("/api/v1/members"));
+    await expect(page.getByRole("heading", { name: "飞书连接", exact: true })).toBeVisible();
+    await expect(page.getByText(/Feishu.*待配置/)).toBeVisible();
+    await expect(page.getByLabel("资源 ID", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: "Local demo user", exact: true })).toBeVisible();
+    await expect(page.getByLabel("Local demo user 角色", { exact: true })).toBeDisabled();
+  });
+
+  await test.step("reassess expired evidence and read the persisted revision after reloading", async () => {
+    await page.goto(`/twins/${dealId}`);
+    await expect(page.getByText("版本 1", { exact: true })).toBeVisible();
+    const pendingRefresh = page.waitForResponse(response =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === `${dealUrl}/refresh`,
+    );
+    await page.getByRole("button", { name: "重新评估", exact: true }).click();
+    const refresh = await pendingRefresh;
+    expectBackend(refresh, 200);
+    expect(refresh.request().postDataJSON()).toEqual({ base_revision: 1 });
+    expect(refresh.request().headers()["x-csrf-token"]).toBeTruthy();
+
+    await expect(page.getByText("版本 2", { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByText("版本 2", { exact: true })).toBeVisible();
+    const detail = await page.request.get(dealUrl);
+    expectBackend(detail);
+    expect(await detail.json()).toMatchObject({ id: dealId, revision: 2 });
+  });
+
+  await test.step("upload a PDF, reopen the original, and accept its documented quantity", async () => {
+    const sample = await readFile(path.resolve(__dirname, "../../../backend/tests/fixtures/demo-reference.pdf"));
+    // Keep the sample passages while forcing the normal manual-review path.
+    const pdf = Buffer.concat([sample, Buffer.from("\n% live browser review\n")]);
+    await page.getByRole("button", { name: "查看证据", exact: true }).click();
+    const upload = page.waitForResponse(response =>
+      response.request().method() === "POST" && new URL(response.url()).pathname === `${dealUrl}/documents`,
+    );
+    const chooser = page.waitForEvent("filechooser");
+    await page.getByRole("button", { name: "上传 PDF 证据", exact: true }).click();
+    await (await chooser).setFiles({ name: filename, mimeType: "application/pdf", buffer: pdf });
+    const uploaded = await upload;
+    expectBackend(uploaded);
+    expect(await uploaded.json()).toMatchObject({ result_revision: 3 });
+
+    const document = page.locator("article").filter({ has: page.getByRole("heading", { name: filename, exact: true }) });
+    await expect(document).toContainText("待人工复核");
+    await document.getByRole("button", { name: "查看摘录", exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: "原文与解释" });
+    await expect(drawer.locator("blockquote")).toContainText("Reference ID: DEMO-PLUS-200");
+    await drawer.getByRole("button", { name: "关闭证据", exact: true }).click();
+
+    const pendingDownload = page.waitForEvent("download");
+    await document.getByRole("button", { name: "下载原文件", exact: true }).click();
+    const download = await pendingDownload;
+    expect(download.suggestedFilename()).toBe(filename);
+    expect(await readFile(await download.path())).toEqual(pdf);
+
+    const reviewForm = document.getByRole("form", { name: `复核 ${filename}`, exact: true });
+    await expect(reviewForm).toBeVisible();
+    await reviewForm.getByLabel("业绩编号", { exact: true }).fill("DEMO-PLUS-200");
+    await reviewForm.getByLabel("可计入的数量", { exact: true }).fill("200");
+    const pendingReview = page.waitForResponse(response => {
+      const endpoint = new URL(response.url()).pathname;
+      return response.request().method() === "POST" && endpoint.startsWith(`${dealUrl}/documents/`) && endpoint.endsWith("/review");
+    });
+    await reviewForm.getByRole("button", { name: "采纳文件", exact: true }).click();
+    const review = await pendingReview;
+    expectBackend(review);
+    expect(review.request().postDataJSON()).toEqual({
+      base_revision: 3, decision: "accept", reference_id: "DEMO-PLUS-200", units: 200,
+    });
+    expect(await review.json()).toMatchObject({
+      result_revision: 4,
+      deal: {
+        documents: [{ filename, review_state: "accepted", reference_id: "DEMO-PLUS-200", units: 200 }],
+        findings: expect.arrayContaining([expect.objectContaining({
+          check_key: "qualifying_reference_units", explanation: expect.stringContaining("800 documented units"),
+        })]),
+      },
+    });
+    await expect(document).toContainText("已采纳");
+    await expect(page.getByText("版本 4", { exact: true })).toBeVisible();
+  });
+
+  await test.step("edit the stored opportunity and verify the change after a full reload", async () => {
+    await page.getByRole("button", { name: "编辑", exact: true }).click();
+    await page.getByLabel("机会标题", { exact: true }).fill(editedTitle);
+    const pendingEdit = page.waitForResponse(response =>
+      response.request().method() === "PATCH" && new URL(response.url()).pathname === dealUrl,
+    );
+    await page.getByRole("button", { name: "保存更新", exact: true }).click();
+    expectBackend(await pendingEdit);
+    await expect(page.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
+    await expect(page.getByText("版本 5", { exact: true })).toBeVisible();
+  });
+});
+
+test("protected deep links return after sign-in and logout revokes the backend session", async ({ page }) => {
+  const detailPath = `/twins/${dealId}`;
+  await page.goto(detailPath);
+  await expect(page).toHaveURL(/\/sign-in\?return_to=/);
+  const signIn = page.getByRole("link", { name: "继续本地工作区", exact: true });
+  await expect(signIn).toHaveAttribute("href", `/api/v1/auth/local/start?return_to=${detailPath}`);
+  await signIn.click();
+
+  const edit = page.getByRole("button", { name: "编辑", exact: true });
+  await expect(edit).toBeEnabled();
+  expect(new URL(page.url()).pathname).toBe(detailPath);
+
+  const session = await page.request.get("/api/v1/session");
+  expectBackend(session);
+  const { csrf_token: csrfToken } = await session.json();
+  const before = await page.request.get(dealUrl);
+  expectBackend(before);
+  const { title, revision } = await before.json();
+  await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+
+  const origin = new URL(page.url()).origin;
+  const data = { title: "Rejected edit", base_revision: revision + 1 };
+  const noCsrf = await page.request.patch(dealUrl, { data, headers: { Origin: origin } });
+  expectBackend(noCsrf, 403);
+  expect(await noCsrf.json()).toMatchObject({ error: { code: "csrf_rejected" } });
+  const stale = await page.request.patch(dealUrl, {
+    data,
+    headers: { Origin: origin, "X-CSRF-Token": csrfToken },
+  });
+  expectBackend(stale, 409);
+  expect(await stale.json()).toMatchObject({
+    error: { code: "stale_revision", details: { current_revision: revision } },
+  });
+
+  const cookie = (await page.context().cookies()).find(cookie => cookie.name === "ldt_session");
+  expect(cookie).toBeDefined();
+  await page.getByRole("button", { name: "用户菜单", exact: true }).click();
+  const deletion = page.waitForResponse(response =>
+    response.request().method() === "DELETE" && new URL(response.url()).pathname === "/api/v1/session",
+  );
+  await page.getByRole("menuitem", { name: "退出登录", exact: true }).click();
+  expectBackend(await deletion, 204);
+  await expect(page).toHaveURL(/\/sign-in$/);
+  expectBackend(await page.request.get(dealUrl), 401);
+  expectBackend(await page.request.get("/api/v1/session", {
+    headers: { Cookie: `ldt_session=${cookie!.value}` },
+  }), 401);
+
+  await page.goto(detailPath);
+  await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
+  await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
+  await expect(page.getByText(`版本 ${revision}`, { exact: true })).toBeVisible();
+});
+
+test("a backend outage shows an explicit retry, then recovers the real deal list", async ({ page }) => {
+  const apiPid = Number(process.env.PLAYWRIGHT_LIVE_BACKEND_PID);
+  if (!Number.isSafeInteger(apiPid) || apiPid < 2) {
+    throw new Error("Launch the disposable backend using the live test runner.");
+  }
+  await page.goto("/sign-in");
+  await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
+  const deal = page.locator(`a[href="/twins/${dealId}"]`);
+  await expect(deal).toBeVisible();
+  const search = page.getByPlaceholder("搜索买方、产品或机会");
+  const isSearch = (response: Response) => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/deals" && url.searchParams.get("q") === "portfolio";
+  };
+
+  // Pause only the Uvicorn child started by run.sh. Next sees a real upstream timeout.
+  process.kill(apiPid, "SIGSTOP");
+  try {
+    const failed = page.waitForResponse(isSearch, { timeout: 30000 });
+    await search.fill("portfolio");
+    const response = await failed;
+    expectBackend(response, 503);
+    expect(await response.json()).toMatchObject({ error: { code: "provider_unavailable" } });
+    await expect(page.getByText("暂时无法连接业务服务，请稍后重试。", { exact: true })).toBeVisible();
+    await expect(deal).toHaveCount(0);
+  } finally {
+    process.kill(apiPid, "SIGCONT");
+  }
+
+  const recovered = page.waitForResponse(isSearch);
+  await page.getByRole("button", { name: "重试", exact: true }).click();
+  expectBackend(await recovered);
+  await expect(deal).toBeVisible();
+});

@@ -9,20 +9,10 @@ import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Action, Claim, DealDetail, Evidence, Job, Requirement, Stage, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
-import { TwinOverview } from "@/components/twin-overview";
-import { TwinSection } from "@/components/twin-detail-sections";
+import { CounterpartyPanel, RecommendationPanel } from "@/components/twin-context-panels";
+import { TwinOverview, type TwinPanel } from "@/components/twin-overview";
+import { getTwinOverviewCounts, TwinSection } from "@/components/twin-detail-sections";
 import styles from "./twin-detail-workspace.module.css";
-
-type Tab = "overview" | "requirements" | "risks" | "evidence" | "actions" | "activity";
-
-const tabs: Array<{ id: Tab; label: string; icon: string }> = [
-  { id: "overview", label: "总览", icon: "spark" },
-  { id: "requirements", label: "要求", icon: "quote" },
-  { id: "risks", label: "风险与判断", icon: "warning" },
-  { id: "evidence", label: "证据", icon: "file" },
-  { id: "actions", label: "行动", icon: "arrow" },
-  { id: "activity", label: "活动", icon: "activity" },
-];
 
 function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
@@ -51,16 +41,17 @@ function stageOptions(): Array<{ value: Stage; label: string }> {
 }
 
 export function TwinDetailWorkspace({ dealId }: { dealId: string }) {
-  return <WorkspaceShell active="/twins" backHref="/twins" backLabel="全部商机"><TwinDetailContent dealId={dealId} /></WorkspaceShell>;
+  return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent dealId={dealId} /></WorkspaceShell>;
 }
 
 function TwinDetailContent({ dealId }: { dealId: string }) {
   const sessionState = useSession();
+  const nativeEvidence = sessionState.source === "backend";
   const [deal, setDeal] = useState<DealDetail | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const [tab, setTab] = useState<Tab>("overview");
+  const [panel, setPanel] = useState<TwinPanel>("requirements");
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftStage, setDraftStage] = useState<Stage>("evaluating");
@@ -74,16 +65,23 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
   const [reviewClaimId, setReviewClaimId] = useState<string | null>(null);
   const [reviewReason, setReviewReason] = useState("核对上传报告后，接受这条有来源的事实。");
   const [selectedEvidence, setSelectedEvidence] = useState<Evidence | null>(null);
+  const [companyEvidence, setCompanyEvidence] = useState(false);
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
-  const [uploadActionId, setUploadActionId] = useState<string | null>(null);
+  const [reviewDocumentId, setReviewDocumentId] = useState<string | null>(null);
+  const uploadIntent = useRef<{ actionId?: string } | null>(null);
+  const evidenceRequest = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const detailRef = useRef<HTMLElement>(null);
-  const overviewRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLElement>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
-  const selectSection = useCallback((section: Tab) => {
-    setTab(section);
-    window.requestAnimationFrame(() => reveal(section === "overview" ? overviewRef.current : detailRef.current));
+  const selectSection = useCallback((section: TwinPanel) => {
+    setPanel(section);
+    if (window.matchMedia("(max-width: 960px)").matches) {
+      window.requestAnimationFrame(() => {
+        panelRef.current?.focus({ preventScroll: true });
+        reveal(panelRef.current);
+      });
+    }
   }, []);
 
   useEffect(() => {
@@ -110,8 +108,10 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
       setDraftTitle(result.title);
       setDraftStage(result.commercial_stage);
       setError(null);
+      return result;
     } catch (reason) {
       setError(apiMessage(reason, "Twin 暂时无法读取，请重试。"));
+      return null;
     } finally {
       setLoading(false);
     }
@@ -130,16 +130,17 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
     }
   }, [dealId]);
 
-  const refreshAfterJob = useCallback(async () => {
-    await loadDeal();
+  const refreshAfterJob = useCallback(async (message: string) => {
+    const result = await loadDeal();
     setJob(null);
     setJobMessage(null);
     setReviewClaimId(null);
     setClaims([]);
-    setToast("Twin 已更新，相关判断与行动已重新读取。");
+    if (result) setToast(message);
   }, [loadDeal]);
 
-  const pollJob = useCallback(async (jobId: string) => {
+  const pollJob = useCallback(async (jobId: string, completed = "Twin 已更新，相关判断与行动已重新读取。") => {
+    setJob(null);
     setJobMessage("正在处理最新变化…");
     for (let attempt = 0; attempt < 24; attempt += 1) {
       if (document.hidden) { await new Promise<void>((resolve) => window.setTimeout(resolve, 2000)); attempt -= 1; continue; }
@@ -147,13 +148,24 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
         const next = await productApi.getJob(jobId);
         setJob(next);
         if (next.status === "needs_review") {
+          if (next.document_id || nativeEvidence) {
+            const result = await loadDeal();
+            setJob(null);
+            setJobMessage(null);
+            if (result) {
+              setReviewDocumentId(next.document_id ?? null);
+              selectSection("evidence");
+              setToast("PDF 已上传，请在证据档案中复核。");
+            }
+            return;
+          }
           setJobMessage("解析完成，等待你复核一条提议事实。");
           selectSection("actions");
           await loadClaims();
           return;
         }
         if (next.status === "succeeded") {
-          await refreshAfterJob();
+          await refreshAfterJob(completed);
           return;
         }
         if (next.status === "failed") {
@@ -167,7 +179,7 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 2000));
     }
     setJobMessage("任务仍在后台处理，稍后可以再次打开本 Twin 查看结果。");
-  }, [loadClaims, refreshAfterJob, selectSection]);
+  }, [loadClaims, loadDeal, nativeEvidence, refreshAfterJob, selectSection]);
 
   async function saveEdits() {
     if (!deal || !draftTitle.trim()) return;
@@ -186,7 +198,7 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
   }
 
   async function requestRefresh() {
-    if (!deal) return;
+    if (!deal || busyAction) return;
     setBusyAction("refresh");
     setError(null);
     try {
@@ -245,21 +257,39 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
     }
   }
 
+  function beginUpload(actionId?: string) {
+    if (!deal || busyAction || saving || !sessionState.session?.capabilities.includes("evidence_upload") || !deal.allowed_commands.includes("upload_evidence")) return;
+    uploadIntent.current = { actionId };
+    fileInputRef.current?.click();
+  }
+
   async function onFileSelected(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
+    const intent = uploadIntent.current;
     event.target.value = "";
-    if (!file || !deal || !uploadActionId) return;
-    if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
-      setToast("请上传 PDF 文件，其他格式不会被提交。");
+    uploadIntent.current = null;
+    if (!file || !deal || !intent || busyAction || saving) return;
+    if (file.size === 0 || (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"))) {
+      setToast("请选择有效的 PDF 文件。");
       return;
     }
-    const actionId = uploadActionId;
-    setUploadActionId(null);
-    setBusyAction(actionId);
-    setJobMessage("文件已提交，正在读取内容…");
+    if (nativeEvidence && file.size > 3 * 1024 * 1024) {
+      setToast("请选择 3 MB 以内的 PDF 文件。");
+      return;
+    }
+
+    setBusyAction(intent.actionId ?? "evidence-upload");
+    setError(null);
+    setJob(null);
+    setJobMessage("正在上传 PDF…");
     try {
-      const accepted = await productApi.uploadDocument({ subject: { type: "deal", id: deal.id, base_revision: deal.revision }, file, actionId });
-      await pollJob(accepted.job_id);
+      const accepted = await productApi.uploadDocument({
+        subject: { type: "deal", id: deal.id, base_revision: deal.revision },
+        file,
+        actionId: intent.actionId,
+      });
+      await pollJob(accepted.job_id, nativeEvidence ? "PDF 已上传，处理结果可在证据档案中查看。" : undefined);
+      if (nativeEvidence) selectSection("evidence");
     } catch (reason) {
       setError(apiMessage(reason, "文件上传未能完成。"));
       setJobMessage(null);
@@ -268,24 +298,63 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
     }
   }
 
-  async function openEvidence(evidenceId: string) {
+  async function reviewDocument(documentId: string, decision: "accept" | "reject", referenceId?: string, units?: number) {
+    if (!deal || busyAction || saving || !nativeEvidence ||
+        !sessionState.session?.capabilities.includes("fact_review") || !deal.allowed_commands.includes("review")) return;
+    setError(null);
+    setBusyAction(documentId);
+    try {
+      const accepted = await productApi.reviewDealDocument(deal.id, documentId, deal.revision, decision, referenceId, units);
+      await pollJob(accepted.job_id, decision === "accept" ? "文件已采纳，当前判断已重新读取。" : "文件已拒绝。");
+    } catch (reason) {
+      setError(apiMessage(reason, "文件复核未能提交。"));
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  const closeEvidence = useCallback(() => {
+    evidenceRequest.current += 1;
+    setSelectedEvidence(null);
+    setEvidenceLoading(false);
+    setEvidenceError(null);
+  }, []);
+
+  async function openEvidence(evidenceId: string, companyId?: string) {
     if (!deal) return;
+    const request = ++evidenceRequest.current;
     setEvidenceLoading(true);
     setEvidenceError(null);
+    setCompanyEvidence(Boolean(companyId));
     setSelectedEvidence(null);
     try {
-      setSelectedEvidence(await productApi.getEvidence(deal.id, evidenceId));
+      const evidence = companyId
+        ? await productApi.getSharedEvidence({ type: "company", id: companyId }, evidenceId)
+        : await productApi.getEvidence(deal.id, evidenceId);
+      if (evidenceRequest.current === request) setSelectedEvidence(evidence);
     } catch (reason) {
-      setEvidenceError(apiMessage(reason, "证据详情暂时无法打开。"));
+      if (evidenceRequest.current === request) setEvidenceError(apiMessage(reason, "证据详情暂时无法打开。"));
     } finally {
-      setEvidenceLoading(false);
+      if (evidenceRequest.current === request) setEvidenceLoading(false);
     }
   }
 
   async function openDocument(versionId: string) {
+    if (!deal) return;
     try {
-      const file = await productApi.getFile(versionId);
-      window.open(file.url, "_blank", "noopener,noreferrer");
+        const file = await productApi.getFile(versionId, nativeEvidence ? deal.id : undefined);
+      if (nativeEvidence) {
+        const url = new URL(file.url, window.location.origin);
+        if (url.origin !== window.location.origin) throw new Error("Invalid document location");
+        const link = document.createElement("a");
+        link.href = url.href;
+        link.download = file.file_name;
+        document.body.append(link);
+        link.click();
+        link.remove();
+      } else {
+        window.open(file.url, "_blank", "noopener,noreferrer");
+      }
     } catch (reason) {
       setToast(apiMessage(reason, "文件链接暂时无法生成。"));
     }
@@ -295,30 +364,60 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
   if (error && !deal) return <ErrorState message={error} onRetry={() => { setLoading(true); setReloadToken((value) => value + 1); }} />;
   if (!deal) return <EmptyState icon="grid" title="Twin 不存在或已移除" description="返回 Twins 列表，打开工作区中仍可访问的机会。" action={<Link href="/twins"><Button>返回 Twins</Button></Link>} />;
 
-  const evidenceCount = new Set(deal.findings.flatMap(finding => finding.evidence_ids ?? [])).size;
-
   return <div className={styles.page}>
-    {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
-    <header ref={overviewRef} className={`${styles.heading} motion-section`}>
-      <h1>{deal.title}</h1>
-      <div className={styles.meta}><span>{stageLabel(deal.commercial_stage)}</span><span>版本 {deal.revision}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+    <div className={styles.toolbar}>
+      <Link href="/twins" className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>全部商机</Link>
       <div className={styles.tools}>
-        <button className={styles.tool} disabled={busyAction === "refresh" || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />重新评估</button>
-        <button className={styles.tool} disabled={!deal.allowed_commands.includes("edit") || !sessionState.session?.capabilities.includes("deal_write")} onClick={() => { setDraftTitle(deal.title); setDraftStage(deal.commercial_stage); setEditing(true); }}><Icon name="edit" size={14} />编辑</button>
+        <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />重新评估</button>
+        <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("edit") || !sessionState.session?.capabilities.includes("deal_write")} onClick={() => { setDraftTitle(deal.title); setDraftStage(deal.commercial_stage); setEditing(true); }}><Icon name="edit" size={14} />编辑</button>
       </div>
+    </div>
+    <header className={styles.heading}>
+      <h1>{deal.title}</h1>
+      <div className={styles.meta}><span className={styles.stage}>{stageLabel(deal.commercial_stage)}</span><span>版本 {deal.revision}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
     </header>
-    <TwinOverview deal={deal} onSelect={selectSection} onNextAction={() => selectSection("actions")} />
-    <nav className={styles.sectionNav} aria-label="商机详情">
-      {tabs.map(item => <button key={item.id} type="button" aria-pressed={tab === item.id} onClick={() => selectSection(item.id)} className={styles.sectionLink}>{item.label}{item.id !== "overview" ? <span className={styles.sectionCount}>{item.id === "requirements" ? deal.requirements.length : item.id === "risks" ? deal.findings.length : item.id === "evidence" ? evidenceCount : item.id === "actions" ? deal.actions.length : deal.activity.length}</span> : null}</button>)}
-    </nav>
-    {tab !== "overview" ? <section ref={detailRef} className={styles.detail} aria-label="所选商机详情"><TwinSection key={tab} section={tab} deal={deal} busyAction={busyAction} capabilities={sessionState.session?.capabilities ?? []} onEvidence={openEvidence} onDocument={openDocument} onUpload={actionId => { setUploadActionId(actionId); fileInputRef.current?.click(); }} onResolve={resolveAction} onReviewRequirement={reviewRequirement} onRefresh={requestRefresh} onShowReviews={() => { selectSection("actions"); void loadClaims(); }} /></section> : null}
+    {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
+    <TwinOverview
+      deal={deal}
+      selected={panel}
+      counts={getTwinOverviewCounts(deal)}
+      onSelect={selectSection}
+      panelRef={panelRef}
+    >
+      {panel === "counterparty" ? (
+        <CounterpartyPanel deal={deal} onEvidence={(companyId, evidenceId) => void openEvidence(evidenceId, companyId)} />
+      ) : panel === "recommendation" ? (
+        <RecommendationPanel deal={deal} onActions={() => selectSection("actions")} onActivity={() => selectSection("activity")} />
+      ) : (
+        <TwinSection
+          section={panel}
+          deal={deal}
+          busyAction={busyAction}
+          capabilities={sessionState.session?.capabilities ?? []}
+          nativeEvidence={nativeEvidence}
+          reviewDocumentId={reviewDocumentId}
+          onSelectDocumentReview={setReviewDocumentId}
+          onReviewDocument={reviewDocument}
+          onEvidence={openEvidence}
+          onDocument={openDocument}
+          onUpload={beginUpload}
+          onResolve={resolveAction}
+          onReviewRequirement={reviewRequirement}
+          onShowReviews={() => { selectSection("actions"); void loadClaims(); }}
+        />
+      )}
+      {panel === "actions" && !nativeEvidence && (claims.length > 0 || claimsLoading) ? (
+        <div ref={reviewRef} className={styles.review}>
+          <ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} />
+        </div>
+      ) : null}
+    </TwinOverview>
 
-    {jobMessage ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{jobMessage}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("actions"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
+    {jobMessage ? <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{jobMessage}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{!nativeEvidence && job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("actions"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
 
-    {claims.length > 0 || claimsLoading ? <div ref={reviewRef} className={styles.review}><ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} /></div> : null}
     <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(event) => void onFileSelected(event)} />
     {editing ? <EditPanel title={draftTitle} stage={draftStage} saving={saving} onTitle={setDraftTitle} onStage={setDraftStage} onSave={() => void saveEdits()} onClose={() => setEditing(false)} /> : null}
-    {selectedEvidence || evidenceLoading || evidenceError ? <EvidenceDrawer evidence={selectedEvidence} loading={evidenceLoading} error={evidenceError} onClose={() => { setSelectedEvidence(null); setEvidenceError(null); }} /> : null}
+    {selectedEvidence || evidenceLoading || evidenceError ? <EvidenceDrawer evidence={selectedEvidence} loading={evidenceLoading} error={evidenceError} onClose={closeEvidence} onDocument={nativeEvidence && !companyEvidence ? openDocument : undefined} /> : null}
     {toast ? <div className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border border-teal-200/20 bg-[#0c2728] px-4 py-3 text-xs text-teal-50 shadow-2xl shadow-black/30" role="status"><div className="flex items-start gap-3"><Icon name="check" size={15} /><span>{toast}</span><button className="text-teal-100/50 hover:text-teal-50" onClick={() => setToast(null)} aria-label="关闭提示"><Icon name="close" size={14} /></button></div></div> : null}
   </div>;
 }
@@ -339,6 +438,14 @@ function claimSummary(claim: Claim) {
   return `${claim.value.reference_id} · ${claim.value.quantity}${claim.value.unit}`;
 }
 
-function EvidenceDrawer({ evidence, loading, error, onClose }: { evidence: Evidence | null; loading: boolean; error: string | null; onClose: () => void }) {
-  return <div className="motion-overlay fixed inset-0 z-40 bg-black/45 backdrop-blur-sm" onClick={onClose}><aside role="dialog" aria-modal="true" aria-label="原文与解释" className="motion-drawer product-drawer scrollbar-thin absolute inset-y-0 right-0 w-full max-w-xl overflow-y-auto border-l border-white/10 bg-[#0b1b1d] p-6 shadow-2xl shadow-black/50 sm:p-8" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between gap-4"><h2 className="text-xl font-semibold text-white">原文与解释</h2><button onClick={onClose} className="text-slate-500 hover:text-slate-100" aria-label="关闭证据"><Icon name="close" size={19} /></button></div>{loading ? <div className="mt-10"><LoadingBlock lines={6} /></div> : error ? <div className="mt-8"><ErrorState message={error} /></div> : evidence ? <div className="mt-8 space-y-5"><div className="signal-inset p-5"><div className="flex items-center justify-between gap-3"><span className="text-xs font-semibold text-slate-300">原始摘录</span><StatusPill tone={evidence.highlight_verified ? "good" : "warn"}>{evidence.highlight_verified ? "定位已验证" : "定位待验证"}</StatusPill></div><blockquote className="mt-4 border-l-2 border-teal-300/50 pl-4 text-sm leading-7 text-slate-100">{evidence.quote ?? "原文摘录未提供。"}</blockquote>{evidence.page_index !== null && evidence.page_index !== undefined ? <p className="mt-4 text-[11px] text-slate-600">第 {evidence.page_index + 1} 页 · {evidence.locator ?? "位置未提供"}</p> : null}</div><div className="signal-inset p-5"><p className="text-xs font-semibold text-teal-100/75">中文解释</p><p className="mt-3 text-sm leading-7 text-teal-50/90">{evidence.translation_zh ?? evidence.summary ?? "暂无中文解释，保留原文供复核。"}</p></div></div> : null}</aside></div>;
+function EvidenceDrawer({ evidence, loading, error, onClose, onDocument }: { evidence: Evidence | null; loading: boolean; error: string | null; onClose: () => void; onDocument?: (id: string) => void }) {
+  const versionId = evidence?.document_version_id;
+  useEffect(() => {
+    function dismiss(event: KeyboardEvent) {
+      if (event.key === "Escape") onClose();
+    }
+    window.addEventListener("keydown", dismiss);
+    return () => window.removeEventListener("keydown", dismiss);
+  }, [onClose]);
+  return <div className="motion-overlay fixed inset-0 z-40 bg-black/45 backdrop-blur-sm" onClick={onClose}><aside role="dialog" aria-modal="true" aria-label="原文与解释" className="motion-drawer product-drawer scrollbar-thin absolute inset-y-0 right-0 w-full max-w-xl overflow-y-auto border-l border-white/10 bg-[#0b1b1d] p-6 shadow-2xl shadow-black/50 sm:p-8" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between gap-4"><h2 className="text-xl font-semibold text-white">原文与解释</h2><button onClick={onClose} className="text-slate-500 hover:text-slate-100" aria-label="关闭证据"><Icon name="close" size={19} /></button></div>{loading ? <div className="mt-10"><LoadingBlock lines={6} /></div> : error ? <div className="mt-8"><ErrorState message={error} /></div> : evidence ? <div className="mt-8 space-y-5"><div className="signal-inset p-5"><div className="flex items-center justify-between gap-3"><span className="text-xs font-semibold text-slate-300">原始摘录</span><StatusPill tone={evidence.highlight_verified ? "good" : "warn"}>{evidence.highlight_verified ? "定位已验证" : "定位待验证"}</StatusPill></div><blockquote className="mt-4 border-l-2 border-teal-300/50 pl-4 text-sm leading-7 text-slate-100">{evidence.quote ?? "原文摘录未提供。"}</blockquote>{evidence.page_index !== null && evidence.page_index !== undefined ? <p className="mt-4 text-[11px] text-slate-600">第 {evidence.page_index + 1} 页 · {evidence.locator ?? "位置未提供"}</p> : null}</div><div className="signal-inset p-5"><p className="text-xs font-semibold text-teal-100/75">中文解释</p><p className="mt-3 text-sm leading-7 text-teal-50/90">{evidence.translation_zh ?? evidence.summary ?? "暂无中文解释，保留原文供复核。"}</p></div>{versionId && onDocument ? <Button type="button" tone="quiet" onClick={() => onDocument(versionId)}><Icon name="external" size={14} />下载原文件</Button> : null}</div> : null}</aside></div>;
 }

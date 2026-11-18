@@ -562,7 +562,7 @@ function DocumentRow({
           <StatusPill tone={parseTone(version.parse_state)}>{parseLabel(version.parse_state)}</StatusPill>
         </div>
         <p>
-          {version.file_name} · v{version.version_no} · {Math.max(1, Math.round(version.size_bytes / 1024))} KB
+          {version.file_name} · v{version.version_no}{version.size_bytes === null ? "" : ` · ${Math.max(1, Math.round(version.size_bytes / 1024))} KB`}
         </p>
         <button type="button" onClick={onOpen} disabled={busy} className={styles.documentLink}>
           <Icon name="external" size={12} />

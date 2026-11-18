@@ -13,7 +13,9 @@ from app.api.operations import router as operations_router
 from app.api.providers import router as providers_router
 from app.api.routes import router
 from app.api.schemas import CONTRACT_ONLY_SCHEMAS, ErrorEnvelope
+from app.api.web_sessions import router as web_session_router
 from app.api.workflows import router as workflow_router
+from app.api.workspace_views import router as workspace_views_router
 from app.db.session import engine
 from app.errors import (
     APIError,
@@ -50,7 +52,9 @@ def create_app() -> FastAPI:
         redoc_url="/redoc",
     )
     app.include_router(router)
+    app.include_router(web_session_router)
     app.include_router(workflow_router)
+    app.include_router(workspace_views_router)
     app.include_router(providers_router)
     app.include_router(feishu_router)
     app.include_router(operations_router)

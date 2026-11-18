@@ -4,14 +4,19 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.schemas import (
+    EVIDENCE_ACTION_TYPES,
     ActionResponse,
     ActivityResponse,
+    CommercialStage,
+    DealCompany,
     DealDetail,
+    DealDocument,
     DealListItem,
+    DealProduct,
     DealStatus,
     ErrorEnvelope,
     EvidenceDetail,
@@ -36,6 +41,7 @@ from app.db.models import (
     Finding,
     FindingEvidence,
     Opportunity,
+    Product,
     Requirement,
     SourceSnapshot,
 )
@@ -152,6 +158,24 @@ def opportunity_summary(
     )
 
 
+def _action_response(action: Action, *, active: bool = True) -> ActionResponse:
+    commands = []
+    if active and action.state == "open":
+        commands = (
+            ["supply_evidence"]
+            if action.action_type in EVIDENCE_ACTION_TYPES
+            else ["acknowledge", "dismiss"]
+        )
+    return ActionResponse(
+        id=action.id,
+        title=action.title,
+        action_type=action.action_type,
+        state=action.state,
+        finding_id=action.finding_id,
+        allowed_commands=commands,
+    )
+
+
 def _detail(db: Session, deal: Deal) -> DealDetail:
     opportunity = (
         db.scalar(
@@ -250,11 +274,52 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         else {}
     )
 
+    manufacturer = db.get(Company, deal.manufacturer_company_id)
+    product = db.get(Product, deal.product_id) if deal.product_id else None
+    documents = db.execute(
+        select(EvidenceDocument, func.length(EvidenceDocument.local_bytes), SourceSnapshot)
+        .join(Evidence, Evidence.id == EvidenceDocument.id)
+        .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
+        .where(
+            EvidenceDocument.workspace_id == deal.workspace_id,
+            EvidenceDocument.deal_id == deal.id,
+        )
+        .order_by(EvidenceDocument.created_at.desc(), EvidenceDocument.id)
+    )
+
     return DealDetail(
         id=deal.id,
         revision=deal.revision,
         title=deal.title,
         status=_status(deal.lifecycle_state),
+        commercial_stage=CommercialStage(deal.commercial_stage),
+        manufacturer=DealCompany(
+            id=manufacturer.id,
+            legal_name=manufacturer.legal_name,
+            jurisdiction=manufacturer.jurisdiction,
+            description=manufacturer.description,
+        ),
+        product=DealProduct(
+            id=product.id,
+            manufacturer_company_id=product.manufacturer_company_id,
+            sku=product.sku,
+            name=product.name,
+        )
+        if product
+        else None,
+        documents=[
+            DealDocument(
+                id=document.id,
+                filename=document.filename,
+                created_at=_utc(document.created_at),
+                size_bytes=size,
+                provenance=_provenance(snapshot),
+                review_state=document.review_state,
+                reference_id=document.reference_id,
+                units=document.units,
+            )
+            for document, size, snapshot in documents
+        ],
         updated_at=_utc(deal.updated_at),
         source_checked_at=_utc(deal.source_checked_at) if deal.source_checked_at else None,
         source_check_status=deal.source_check_status,
@@ -300,10 +365,7 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         ],
         recommendation=_recommendation(deal),
         actions=[
-            ActionResponse(
-                id=item.id, title=item.title, action_type=item.action_type, state=item.state
-            )
-            for item in actions
+            _action_response(item, active=deal.lifecycle_state == "active") for item in actions
         ],
         activity=[
             ActivityResponse(
@@ -336,6 +398,10 @@ def list_deals(
     identity: Identity = Depends(get_current_identity),
     cursor: str | None = Query(default=None),
     status: DealStatus | None = Query(default=None),
+    commercial_stage: CommercialStage | None = Query(default=None),
+    company_id: uuid.UUID | None = Query(default=None),
+    q: str | None = Query(default=None, max_length=200),
+    limit: int | None = Query(default=None, ge=1, le=100),
 ) -> TwinListResponse:
     if cursor is not None:
         raise APIError(
@@ -351,7 +417,45 @@ def list_deals(
     )
     if status:
         statement = statement.where(Deal.lifecycle_state == status.value)
-    deals = db.scalars(statement).all()
+    if commercial_stage:
+        statement = statement.where(Deal.commercial_stage == commercial_stage.value)
+    if company_id:
+        statement = statement.where(
+            select(DealParty.id)
+            .where(
+                DealParty.deal_id == Deal.id,
+                DealParty.workspace_id == Deal.workspace_id,
+                DealParty.company_id == company_id,
+            )
+            .exists()
+        )
+    if q and (term := q.strip()):
+        matching_company = (
+            select(DealParty.id)
+            .join(Company, Company.id == DealParty.company_id)
+            .where(
+                DealParty.deal_id == Deal.id,
+                DealParty.workspace_id == Deal.workspace_id,
+                Company.legal_name.icontains(term, autoescape=True),
+            )
+            .exists()
+        )
+        statement = statement.where(
+            or_(Deal.title.icontains(term, autoescape=True), matching_company)
+        )
+    deals = db.scalars(statement.limit(limit) if limit else statement).all()
+    actions = db.scalars(
+        select(Action)
+        .where(
+            Action.workspace_id == identity.workspace_id,
+            Action.deal_id.in_([deal.id for deal in deals]),
+            Action.state == "open",
+        )
+        .order_by(Action.id)
+    )
+    next_actions: dict[uuid.UUID, ActionResponse] = {}
+    for action in actions:
+        next_actions.setdefault(action.deal_id, _action_response(action))
     return TwinListResponse(
         items=[
             DealListItem(
@@ -359,6 +463,9 @@ def list_deals(
                 title=deal.title,
                 revision=deal.revision,
                 status=_status(deal.lifecycle_state),
+                commercial_stage=CommercialStage(deal.commercial_stage),
+                recommendation_state=_recommendation(deal).state,
+                next_action=next_actions.get(deal.id) if deal.lifecycle_state == "active" else None,
                 counterparty_name=_counterparty_name(db, identity.workspace_id, deal.id),
                 updated_at=_utc(deal.updated_at),
             )

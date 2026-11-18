@@ -1,7 +1,11 @@
 "use client";
 
+import { useState } from "react";
+
 import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate } from "@/components/ui";
 import type { Action, Capability, DealDetail, Finding, Requirement } from "@/lib/product-api/types";
+
+import { TwinDocumentReview } from "@/components/twin-document-review";
 
 import styles from "./twin-detail-sections.module.css";
 
@@ -14,15 +18,18 @@ export type TwinSectionProps = {
   capabilities: Capability[];
   onEvidence: (id: string) => void;
   onDocument: (versionId: string) => void;
-  onUpload: (actionId: string) => void;
+  onUpload: (actionId?: string) => void;
+  nativeEvidence: boolean;
+  reviewDocumentId: string | null;
+  onSelectDocumentReview: (id: string | null) => void;
+  onReviewDocument: (id: string, decision: "accept" | "reject", referenceId?: string, units?: number) => void;
   onResolve: (action: Action, command: "acknowledge" | "dismiss") => void;
   onReviewRequirement: (requirement: Requirement, decision: "accept" | "reject") => void;
-  onRefresh: () => void;
   onShowReviews: () => void;
 };
 
 const sectionCopy: Record<TwinSectionName, { title: string }> = {
-  requirements: { title: "要求与标准" },
+  requirements: { title: "产品要求" },
   risks: { title: "风险与判断" },
   evidence: { title: "证据档案" },
   actions: { title: "下一步行动" },
@@ -57,12 +64,6 @@ function applicabilityLabel(value: Requirement["applicability"]) {
   return "不适用";
 }
 
-function applicabilityTone(value: Requirement["applicability"]) {
-  if (value === "applicable") return "good" as const;
-  if (value === "unresolved") return "warn" as const;
-  return "muted" as const;
-}
-
 function reviewLabel(value: Requirement["review_status"]) {
   if (value === "accepted") return "已接受";
   if (value === "proposed") return "待复核";
@@ -86,7 +87,31 @@ function sourceLabel(index: number, total: number) {
 }
 
 function findingForRequirement(deal: DealDetail, requirementId: string) {
-  return deal.findings.find((finding) => finding.requirement_id === requirementId);
+  return deal.findings.find((finding) => finding.is_current && finding.requirement_id === requirementId);
+}
+
+function requirementSupported(requirement: Requirement, finding: Finding | undefined) {
+  return requirement.applicability === "applicable" && requirement.review_status === "accepted" &&
+    finding?.status === "met" && finding.freshness === "current";
+}
+
+function citedEvidenceIds(deal: DealDetail) {
+  return Array.from(new Set([
+    ...deal.findings.flatMap((finding) => finding.evidence_ids ?? []),
+    ...deal.requirements.flatMap((requirement) => requirement.clause_evidence_id ? [requirement.clause_evidence_id] : []),
+  ]));
+}
+
+export function getTwinOverviewCounts(deal: DealDetail) {
+  const pendingRequirements = deal.requirements.filter((requirement) =>
+    requirement.applicability !== "not_applicable" &&
+    requirement.review_status !== "rejected" && requirement.review_status !== "superseded" &&
+    !requirementSupported(requirement, findingForRequirement(deal, requirement.id))
+  ).length;
+  const pendingFindings = deal.findings.filter((finding) => finding.is_current &&
+    finding.status !== "not_applicable" && (finding.status !== "met" || finding.freshness !== "current")
+  ).length;
+  return { pendingRequirements, pendingFindings, sources: citedEvidenceIds(deal).length };
 }
 
 function SourceButton({ id, label = "查看来源", onClick }: { id: string; label?: string; onClick: (id: string) => void }) {
@@ -97,64 +122,127 @@ function EmptySection({ icon, children }: { icon: string; children: string }) {
   return <div className={styles.empty}><Icon name={icon} size={19} /><p>{children}</p></div>;
 }
 
-export function TwinSection({ section, deal, busyAction, capabilities, onEvidence, onDocument, onUpload, onResolve, onReviewRequirement, onRefresh, onShowReviews }: TwinSectionProps) {
+export function TwinSection({
+  section, deal, busyAction, capabilities, onEvidence, onDocument, onUpload, onResolve,
+  onReviewRequirement, onShowReviews, nativeEvidence, reviewDocumentId,
+  onSelectDocumentReview, onReviewDocument,
+}: TwinSectionProps) {
   const copy = sectionCopy[section];
-  const claimsReady = deal.active_jobs.some((job) => job.status === "needs_review");
+  const claimsReady = !nativeEvidence && deal.active_jobs.some((job) => job.status === "needs_review");
+  const canUpload = capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence");
   const canReview = capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
-  const canRefresh = capabilities.includes("refresh") && deal.allowed_commands.includes("refresh");
 
-  return <section className={`signal-panel motion-section ${styles.section}`} aria-labelledby={`${section}-heading`}>
+  return <section className={styles.section} aria-labelledby={`${section}-heading`}>
     <div className={styles.heading}>
       <div className={styles.headingText}>
-        <h2 id={`${section}-heading`} className={styles.title}>{copy.title}</h2>
+        <h2 id={`${section}-heading`} className={styles.title}>
+          <span className={styles.headingIcon}><Icon name={{ requirements: "target", risks: "shield", evidence: "layers", actions: "arrow", activity: "activity" }[section]} size={18} /></span>
+          {copy.title}
+        </h2>
       </div>
-      {section === "risks" && canRefresh ? <button type="button" className={styles.headingAction} onClick={onRefresh}><Icon name="refresh" size={14} />请求重新评估</button> : null}
+      {section === "evidence" && nativeEvidence && canUpload ? <button type="button" className={styles.headingAction} disabled={busyAction !== null} onClick={() => onUpload()}><Icon name="upload" size={14} />上传 PDF 证据</button> : null}
       {section === "actions" && claimsReady && canReview ? <button type="button" className={styles.headingAction} onClick={onShowReviews}><Icon name="shield" size={14} />打开事实复核</button> : null}
     </div>
-    <div className={styles.divider} />
     <div className={styles.content}>
-      {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} /> : null}
+      {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} canUpload={canUpload} /> : null}
       {section === "risks" ? <RisksSection deal={deal} onEvidence={onEvidence} /> : null}
-      {section === "evidence" ? <EvidenceSection deal={deal} onEvidence={onEvidence} onDocument={onDocument} /> : null}
-      {section === "actions" ? <ActionsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onUpload={onUpload} onResolve={onResolve} /> : null}
+      {section === "evidence" ? (
+        <EvidenceSection
+          deal={deal}
+          nativeEvidence={nativeEvidence}
+          canReview={canReview}
+          busyAction={busyAction}
+          reviewDocumentId={reviewDocumentId}
+          onEvidence={onEvidence}
+          onDocument={onDocument}
+          onSelectDocumentReview={onSelectDocumentReview}
+          onReviewDocument={onReviewDocument}
+        />
+      ) : null}
+      {section === "actions" ? <ActionsSection deal={deal} busyAction={busyAction} capabilities={capabilities} nativeEvidence={nativeEvidence} onUpload={onUpload} onResolve={onResolve} /> : null}
       {section === "activity" ? <ActivitySection deal={deal} /> : null}
     </div>
   </section>;
 }
 
-function RequirementsSection({ deal, busyAction, capabilities, onEvidence, onReview }: { deal: DealDetail; busyAction: string | null; capabilities: Capability[]; onEvidence: (id: string) => void; onReview: (requirement: Requirement, decision: "accept" | "reject") => void }) {
+function RequirementsSection({
+  deal, busyAction, capabilities, canUpload, onEvidence, onReview, onUpload,
+}: {
+  deal: DealDetail;
+  busyAction: string | null;
+  capabilities: Capability[];
+  canUpload: boolean;
+  onEvidence: (id: string) => void;
+  onReview: (requirement: Requirement, decision: "accept" | "reject") => void;
+  onUpload: (id: string) => void;
+}) {
+  const [expandedId, setExpandedId] = useState<string | null>(null);
   const canReview = capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
 
-  if (!deal.requirements.length) return <EmptySection icon="quote">还没有结构化要求，识别到要求后会出现在这里。</EmptySection>;
+  if (!deal.requirements.length) return <EmptySection icon="file">还没有结构化要求，识别到要求后会出现在这里。</EmptySection>;
 
-  return <ol className={styles.list}>
-    {deal.requirements.map((requirement, index) => {
+  return <ol className={styles.requirements}>
+    {deal.requirements.map((requirement) => {
       const finding = findingForRequirement(deal, requirement.id);
       const comparison = finding?.comparison;
+      const supported = requirementSupported(requirement, finding);
       const isReviewable = canReview && requirement.review_status === "proposed";
-      return <li key={requirement.id} className={styles.requirementRow}>
-        <span className={styles.index} aria-hidden="true">{String(index + 1).padStart(2, "0")}</span>
-        <div className={styles.rowBody}>
-          <div className={styles.rowHeader}>
-            <div className={styles.rowTitleGroup}>
-              <h3 className={styles.rowTitle}>{requirement.label}</h3>
+      const expanded = expandedId === requirement.id;
+      const uploadAction = canUpload && finding ? deal.actions.find((action) =>
+        action.finding_id === finding.id && action.state === "open" && action.allowed_commands.includes("supply_evidence")
+      ) : undefined;
+      const sources = new Set([...(requirement.clause_evidence_id ? [requirement.clause_evidence_id] : []), ...(finding?.evidence_ids ?? [])]);
+      return (
+        <li key={requirement.id} className={styles.requirement} data-action={Boolean(uploadAction)}>
+          <div className={styles.requirementHead}>
+            <button
+              type="button"
+              className={styles.requirementToggle}
+              aria-expanded={expanded}
+              aria-controls={`requirement-${requirement.id}`}
+              onClick={() => setExpandedId(expanded ? null : requirement.id)}
+            >
+              <span className={styles.requirementIcon}><Icon name={comparison ? "target" : "file"} size={14} /></span>
+              <strong>{requirement.label}</strong>
+              {supported ? <StatusPill tone="good">已有证据支持</StatusPill> : requirement.applicability === "not_applicable" ? (
+                <StatusPill tone="muted">不适用</StatusPill>
+              ) : requirement.review_status !== "accepted" ? (
+                <StatusPill tone={requirement.review_status === "proposed" ? "warn" : "muted"}>{reviewLabel(requirement.review_status)}</StatusPill>
+              ) : requirement.applicability === "unresolved" ? (
+                <StatusPill tone="warn">适用性待确认</StatusPill>
+              ) : finding ? <FindingPill finding={finding} /> : <StatusPill tone="warn">待确认</StatusPill>}
+            </button>
+            {uploadAction ? (
+              <button type="button" className={styles.uploadReport} disabled={busyAction !== null} onClick={() => onUpload(uploadAction.id)}>
+                补充报告 <Icon name="arrow" size={13} />
+              </button>
+            ) : null}
+          </div>
+          <div id={`requirement-${requirement.id}`} hidden={!expanded} className={styles.requirementDetail}>
+            {requirement.jurisdiction ? <p className={styles.metaLine}>辖区 {requirement.jurisdiction}</p> : null}
+            {requirement.applicability !== "applicable" ? <p className={styles.metaLine}>{applicabilityLabel(requirement.applicability)}</p> : null}
+            {comparison ? (
+              <div className={styles.measurement}>
+                <span>观测 {comparison.observed ?? "未提供"}{comparison.unit ? ` ${comparison.unit}` : ""}</span>
+                <span className={styles.measurementDivider}>/</span>
+                <span>要求 {comparison.required}{comparison.unit ? ` ${comparison.unit}` : ""}</span>
+              </div>
+            ) : null}
+            {finding?.explanation ? <p className={styles.explanation}>{finding.explanation}</p> : null}
+            <div className={styles.rowFooter}>
+              {sources.size ? (
+                <div className={styles.sourceList}>{Array.from(sources, (id, index) => <SourceButton key={id} id={id} label={sourceLabel(index, sources.size)} onClick={onEvidence} />)}</div>
+              ) : <span className={styles.mutedNote}>暂未绑定来源</span>}
+              {isReviewable ? (
+                <div className={styles.reviewControls}>
+                  <Button className={styles.reviewButton} disabled={busyAction !== null} onClick={() => onReview(requirement, "accept")}>接受要求</Button>
+                  <Button tone="quiet" className={styles.reviewButton} disabled={busyAction !== null} onClick={() => onReview(requirement, "reject")}>暂不接受</Button>
+                </div>
+              ) : null}
             </div>
-            <div className={styles.statuses}>
-              {requirement.applicability !== "applicable" ? <StatusPill tone={applicabilityTone(requirement.applicability)}>{applicabilityLabel(requirement.applicability)}</StatusPill> : null}
-              {finding ? <FindingPill finding={finding} /> : null}
-            </div>
           </div>
-          <div className={styles.metaLine}>
-            {requirement.jurisdiction ? <span>辖区 {requirement.jurisdiction}</span> : null}
-            {requirement.review_status !== "accepted" ? <span>{reviewLabel(requirement.review_status)}</span> : null}
-          </div>
-          {comparison ? <div className={styles.measurement}><span>观测 {comparison.observed ?? "未提供"}{comparison.unit ? ` ${comparison.unit}` : ""}</span><span className={styles.measurementDivider}>/</span><span>要求 {comparison.required}{comparison.unit ? ` ${comparison.unit}` : ""}</span></div> : null}
-          <div className={styles.rowFooter}>
-            {requirement.clause_evidence_id ? <SourceButton id={requirement.clause_evidence_id} onClick={onEvidence} /> : <span className={styles.mutedNote}>暂未绑定来源</span>}
-            {isReviewable ? <div className={styles.reviewControls}><Button className={styles.reviewButton} disabled={busyAction === requirement.id} onClick={() => onReview(requirement, "accept")}><Icon name="check" size={13} />接受要求</Button><Button tone="quiet" className={styles.reviewButton} disabled={busyAction === requirement.id} onClick={() => onReview(requirement, "reject")}>暂不接受</Button></div> : null}
-          </div>
-        </div>
-      </li>;
+        </li>
+      );
     })}
   </ol>;
 }
@@ -179,18 +267,46 @@ function RisksSection({ deal, onEvidence }: { deal: DealDetail; onEvidence: (id:
   </div>;
 }
 
-function EvidenceSection({ deal, onEvidence, onDocument }: { deal: DealDetail; onEvidence: (id: string) => void; onDocument: (versionId: string) => void }) {
-  const evidenceIds = Array.from(new Set(deal.findings.flatMap((finding) => finding.evidence_ids ?? [])));
+function EvidenceSection({
+  deal, nativeEvidence, canReview, busyAction, reviewDocumentId, onEvidence, onDocument, onSelectDocumentReview, onReviewDocument,
+}: Pick<TwinSectionProps, "deal" | "nativeEvidence" | "busyAction" | "reviewDocumentId" | "onEvidence" | "onDocument" | "onSelectDocumentReview" | "onReviewDocument"> & { canReview: boolean }) {
+  const evidenceIds = citedEvidenceIds(deal);
+  const hasQuantityRule = deal.requirements.some((requirement) => requirement.rule_type === "minimum_quantity");
 
   return <div className={styles.evidenceContent}>
     <div>
       <div className={styles.subheading}><h3>已连接文档</h3><span>{deal.documents.length}</span></div>
       {deal.documents.length ? <div className={styles.list}>{deal.documents.map((document) => {
         const version = document.latest_version;
+        const reviewState = nativeEvidence ? document.review_state : undefined;
+        const pending = reviewState === "pending";
+        const reviewOpen = pending && canReview && reviewDocumentId === document.id;
         return <article key={document.id} className={styles.documentRow}>
           <div className={styles.documentIcon}><Icon name="file" size={17} /></div>
           <div className={styles.rowBody}>
-            <div className={styles.rowHeader}><div className={styles.rowTitleGroup}><h4 className={styles.rowTitle}>{document.title}</h4><p className={styles.fileMeta}>{version.file_name} · v{version.version_no} · {parseStateLabels[version.parse_state] ?? version.parse_state}</p></div><button type="button" className={styles.openButton} onClick={() => onDocument(version.id)}><Icon name="external" size={13} />打开原文件</button></div>
+            <div className={styles.rowHeader}>
+              <div className={styles.rowTitleGroup}>
+                <h4 className={styles.rowTitle}>{document.title}</h4>
+                <p className={styles.fileMeta}>{version.file_name} · v{version.version_no}{reviewState ? null : ` · ${parseStateLabels[version.parse_state] ?? version.parse_state}`}</p>
+              </div>
+              {reviewState ? <StatusPill tone={pending ? "warn" : reviewState === "accepted" ? "good" : "muted"}>
+                {pending ? "待人工复核" : reviewState === "accepted" ? "已采纳" : "已拒绝"}
+              </StatusPill> : null}
+              {nativeEvidence ? null : <button type="button" className={styles.openButton} onClick={() => onDocument(version.id)}><Icon name="external" size={13} />打开原文件</button>}
+            </div>
+            {nativeEvidence ? (
+              <>
+                {document.reference_id && document.units != null ? <p className={styles.fileMeta}>业绩编号 {document.reference_id} · 数量 {document.units.toLocaleString("zh-CN")}</p> : null}
+                <div className={styles.sourceList}>
+                  {reviewState ? <SourceButton id={document.id} label="查看摘录" onClick={onEvidence} /> : null}
+                  <button type="button" className={styles.openButton} onClick={() => onDocument(version.id)}><Icon name="external" size={13} />下载原文件</button>
+                  {pending && canReview && !reviewOpen ? <button type="button" className={styles.openButton} disabled={busyAction !== null} onClick={() => onSelectDocumentReview(document.id)}><Icon name="shield" size={13} />复核文件</button> : null}
+                </div>
+                {reviewOpen ? <TwinDocumentReview title={document.title} busy={busyAction === document.id} disabled={busyAction !== null} hasQuantityRule={hasQuantityRule}
+                  onSubmit={(decision, referenceId, units) => onReviewDocument(document.id, decision, referenceId, units)}
+                  onCancel={() => onSelectDocumentReview(null)} /> : null}
+              </>
+            ) : null}
           </div>
         </article>;
       })}</div> : <EmptySection icon="file">还没有文档，上传相关 PDF 后解析出的证据会进入这里。</EmptySection>}
@@ -202,7 +318,7 @@ function EvidenceSection({ deal, onEvidence, onDocument }: { deal: DealDetail; o
   </div>;
 }
 
-function ActionsSection({ deal, busyAction, capabilities, onUpload, onResolve }: { deal: DealDetail; busyAction: string | null; capabilities: Capability[]; onUpload: (id: string) => void; onResolve: (action: Action, command: "acknowledge" | "dismiss") => void }) {
+function ActionsSection({ deal, busyAction, capabilities, nativeEvidence, onUpload, onResolve }: { deal: DealDetail; busyAction: string | null; capabilities: Capability[]; nativeEvidence: boolean; onUpload: (id: string) => void; onResolve: (action: Action, command: "acknowledge" | "dismiss") => void }) {
   const canUpload = capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence");
   const canResolve = capabilities.includes("deal_write");
   const openActions = deal.actions.filter((action) => action.state === "open");
@@ -218,9 +334,9 @@ function ActionsSection({ deal, busyAction, capabilities, onUpload, onResolve }:
         <div className={`${styles.actionSignal} ${action.resolution_mode === "evidence" ? styles.actionSignalTeal : styles.actionSignalAmber}`}><Icon name={action.resolution_mode === "evidence" ? "upload" : "shield"} size={17} /></div>
         <div className={styles.rowBody}>
           <div className={styles.rowHeader}><div className={styles.rowTitleGroup}><span className={styles.typeLabel}>{action.resolution_mode === "evidence" ? "需要证据" : "需要确认"}</span><h3 className={styles.rowTitle}>{action.title}</h3></div><span className={styles.actionState}>待处理</span></div>
-          <p className={styles.explanation}>{action.resolution_mode === "evidence" ? "上传后会生成一条待复核事实。" : "确认行动不会改变仍待确认的风险。"}</p>
+          <p className={styles.explanation}>{action.resolution_mode === "evidence" ? (nativeEvidence ? "上传后可以在证据页核对原件和摘录。" : "上传后会生成一条待复核事实。") : "确认行动不会改变仍待确认的风险。"}</p>
           <div className={styles.actionControls}>
-            {hasUpload && canUpload ? <button type="button" className={`${styles.actionButton} ${styles.primaryButton}`} disabled={busy} onClick={() => onUpload(action.id)}><Icon name="upload" size={14} />上传 PDF 证据</button> : null}
+            {hasUpload && canUpload ? <button type="button" className={`${styles.actionButton} ${styles.primaryButton}`} disabled={busyAction !== null} onClick={() => onUpload(action.id)}><Icon name="upload" size={14} />上传 PDF 证据</button> : null}
             {hasAcknowledge && canResolve ? <button type="button" className={styles.actionButton} disabled={busy} onClick={() => onResolve(action, "acknowledge")}><Icon name="check" size={14} />确认已处理</button> : null}
             {hasDismiss && canResolve ? <button type="button" className={styles.actionButton} disabled={busy} onClick={() => onResolve(action, "dismiss")}>关闭行动</button> : null}
             {hasUpload && !canUpload ? <span className={styles.permissionNote}>当前工作区没有上传权限</span> : null}

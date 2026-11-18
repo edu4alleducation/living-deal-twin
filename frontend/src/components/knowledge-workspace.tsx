@@ -139,8 +139,9 @@ function KnowledgeContent() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const capabilities = sessionState.session?.capabilities ?? [];
-  const canReview = capabilities.includes("fact_review");
-  const canUpload = capabilities.includes("evidence_upload");
+  const liveReadOnly = sessionState.source === "backend";
+  const canReview = !liveReadOnly && capabilities.includes("fact_review");
+  const canUpload = !liveReadOnly && capabilities.includes("evidence_upload");
   const selectedProduct = useMemo(() => knowledge?.products.find((product) => product.id === selectedProductId) ?? null, [knowledge, selectedProductId]);
 
   const loadKnowledge = useCallback(async () => {
@@ -421,7 +422,7 @@ function KnowledgeContent() {
             <h2 className={`${styles.panelTitle} signal-section-heading`}>{selectedProduct?.sku ? `${selectedProduct.sku} 资料` : "资料"}</h2>
             <div className={styles.panelAction}><input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={onFileSelected} /><Button className="signal-button" onClick={() => fileInputRef.current?.click()} disabled={!selectedProduct || !canUpload || busyAction === "upload"}><Icon name="upload" size={14} />{busyAction === "upload" ? "上传中…" : "上传 PDF"}</Button></div>
           </div>
-          {!canUpload ? <p className={styles.companyError}>当前角色没有上传权限。</p> : null}
+          {!canUpload ? <p className={styles.companyError}>{liveReadOnly ? "共享资料库目前可查看。商机证据可在对应商机中上传。" : "当前角色没有上传权限。"}</p> : null}
           <div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={4} /> : detailsError ? <ErrorState message={detailsError} onRetry={reloadDetails} /> : documents.length ? <div className={styles.documentsList}>{documents.map((document) => <DocumentCard key={document.id} document={document} busy={busyAction === `file:${document.latest_version.id}`} onOpen={() => openDocument(document)} />)}</div> : <EmptyState icon="file" title="还没有产品文档" description="上传 PDF 后，这里会显示可追溯的文档版本。" />}</div>
         </article>
 
@@ -442,7 +443,7 @@ function DocumentCard({ document, busy, onOpen }: { document: DocumentSummary; b
     <div className={`${styles.documentIcon} signal-icon`}><Icon name="file" size={17} /></div>
     <div className={styles.documentBody}>
       <div className={styles.documentTitleRow}><h3 className={styles.documentTitle}>{document.title}</h3><StatusPill tone={parseTone(version.parse_state)}>{parseLabel(version.parse_state)}</StatusPill></div>
-      <p className={styles.documentMeta}>{version.file_name} · v{version.version_no} · {Math.max(1, Math.round(version.size_bytes / 1024))} KB</p>
+      <p className={styles.documentMeta}>{version.file_name} · v{version.version_no}{version.size_bytes === null ? "" : ` · ${Math.max(1, Math.round(version.size_bytes / 1024))} KB`}</p>
       <div className={styles.documentFooter}><span className={styles.documentSource}>{version.provenance.provenance === "synthetic" ? "预设解析结果" : version.provenance.source_system}</span><button type="button" onClick={onOpen} disabled={busy} className={`${styles.documentOpen} signal-button`}><Icon name="external" size={12} />{busy ? "打开中…" : "打开原文件"}</button></div>
     </div>
   </article>;

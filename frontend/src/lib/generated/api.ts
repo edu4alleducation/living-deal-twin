@@ -4,6 +4,77 @@
  */
 
 export interface paths {
+    "/api/v1/auth/feishu/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Feishu Callback */
+        get: operations["feishu_callback_api_v1_auth_feishu_callback_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/feishu/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Feishu Start */
+        get: operations["feishu_start_api_v1_auth_feishu_start_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/local/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Local Start */
+        get: operations["local_start_api_v1_auth_local_start_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shared Claims
+         * @description Shared claims currently have no persisted workspace records.
+         */
+        get: operations["shared_claims_api_v1_claims_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/companies": {
         parameters: {
             query?: never;
@@ -30,6 +101,23 @@ export interface paths {
         };
         /** Company Detail */
         get: operations["company_detail_api_v1_companies__company_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Connections */
+        get: operations["connections_api_v1_connections_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -67,6 +155,24 @@ export interface paths {
         get: operations["get_deal_api_v1_deals__deal_id__get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Edit Case */
+        patch: operations["edit_case_api_v1_deals__deal_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/actions/{action_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resolve Case Action */
+        post: operations["resolve_case_action_api_v1_deals__deal_id__actions__action_id__resolve_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -261,6 +367,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Shared Documents
+         * @description Shared documents currently have no persisted workspace records.
+         */
+        get: operations["shared_documents_api_v1_documents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/jobs/{job_id}": {
         parameters: {
             query?: never;
@@ -270,6 +396,40 @@ export interface paths {
         };
         /** Job Status */
         get: operations["job_status_api_v1_jobs__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Knowledge */
+        get: operations["knowledge_api_v1_knowledge_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Members */
+        get: operations["members_api_v1_members_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -290,6 +450,24 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Current Session */
+        get: operations["current_session_api_v1_session_get"];
+        put?: never;
+        post?: never;
+        /** Logout */
+        delete: operations["logout_api_v1_session_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -333,10 +511,26 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** ActionResolution */
+        ActionResolution: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Command
+             * @enum {string}
+             */
+            command: "acknowledge" | "dismiss";
+            /** Reason */
+            reason: string;
+        };
         /** ActionResponse */
         ActionResponse: {
             /** Action Type */
             action_type: string;
+            /** Allowed Commands */
+            allowed_commands?: ("supply_evidence" | "acknowledge" | "dismiss")[];
+            /** Finding Id */
+            finding_id?: string | null;
             /**
              * Id
              * Format: uuid
@@ -414,6 +608,11 @@ export interface components {
             explanation: string;
             previous_status: components["schemas"]["FindingStatus"];
         };
+        /**
+         * CommercialStage
+         * @enum {string}
+         */
+        CommercialStage: "evaluating" | "preparing_quote" | "negotiating" | "won" | "lost";
         /** CompanyDetail */
         CompanyDetail: {
             /** Deal Ids */
@@ -429,6 +628,8 @@ export interface components {
             jurisdiction: string | null;
             /** Legal Name */
             legal_name: string;
+            /** Linked Deals */
+            linked_deals?: components["schemas"]["LinkedDeal"][];
         };
         /** CompanyList */
         CompanyList: {
@@ -459,12 +660,30 @@ export interface components {
             /** Product Id */
             product_id?: string | null;
         };
+        /** DealCompany */
+        DealCompany: {
+            /** Description */
+            description: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jurisdiction */
+            jurisdiction: string | null;
+            /** Legal Name */
+            legal_name: string;
+        };
         /** DealDetail */
         DealDetail: {
             /** Actions */
             actions: components["schemas"]["ActionResponse"][];
             /** Activity */
             activity: components["schemas"]["ActivityResponse"][];
+            /** @default evaluating */
+            commercial_stage: components["schemas"]["CommercialStage"];
+            /** Documents */
+            documents?: components["schemas"]["DealDocument"][];
             /** Findings */
             findings: components["schemas"]["FindingResponse"][];
             /**
@@ -472,9 +691,11 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            manufacturer?: components["schemas"]["DealCompany"] | null;
             opportunity?: components["schemas"]["OpportunitySummary"] | null;
             /** Parties */
             parties: components["schemas"]["DealPartyResponse"][];
+            product?: components["schemas"]["DealProduct"] | null;
             /** Provenance */
             provenance: components["schemas"]["ProvenanceResponse"][];
             recommendation: components["schemas"]["RecommendationResponse"];
@@ -495,8 +716,46 @@ export interface components {
              */
             updated_at: string;
         };
+        /** DealDocument */
+        DealDocument: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            provenance: components["schemas"]["ProvenanceResponse"];
+            /** Reference Id */
+            reference_id: string | null;
+            /**
+             * Review State
+             * @enum {string}
+             */
+            review_state: "pending" | "accepted" | "rejected";
+            /** Size Bytes */
+            size_bytes: number | null;
+            /** Units */
+            units: number | null;
+        };
+        /** DealEdit */
+        DealEdit: {
+            /** Base Revision */
+            base_revision: number;
+            commercial_stage?: components["schemas"]["CommercialStage"] | null;
+            status?: components["schemas"]["DealStatus"] | null;
+            /** Title */
+            title?: string | null;
+        };
         /** DealListItem */
         DealListItem: {
+            /** @default evaluating */
+            commercial_stage: components["schemas"]["CommercialStage"];
             /** Counterparty Name */
             counterparty_name?: string | null;
             /**
@@ -504,6 +763,9 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            next_action?: components["schemas"]["ActionResponse"] | null;
+            /** @default investigate */
+            recommendation_state: components["schemas"]["RecommendationState"];
             /** Revision */
             revision: number;
             status: components["schemas"]["DealStatus"];
@@ -533,6 +795,23 @@ export interface components {
             id: string;
             /** Role */
             role: string;
+        };
+        /** DealProduct */
+        DealProduct: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Manufacturer Company Id
+             * Format: uuid
+             */
+            manufacturer_company_id: string;
+            /** Name */
+            name: string;
+            /** Sku */
+            sku: string;
         };
         /** DealResearchResponse */
         DealResearchResponse: {
@@ -762,6 +1041,11 @@ export interface components {
          * @enum {string}
          */
         FindingStatus: "met" | "not_met" | "unresolved" | "stale" | "not_applicable";
+        /** HTTPValidationError */
+        HTTPValidationError: {
+            /** Detail */
+            detail?: components["schemas"]["ValidationError"][];
+        };
         /**
          * JobState
          * @enum {string}
@@ -774,6 +1058,8 @@ export interface components {
              * Format: uuid
              */
             deal_id: string;
+            /** Document Id */
+            document_id?: string | null;
             /** Error */
             error?: string | null;
             /**
@@ -781,9 +1067,82 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Kind */
+            kind?: string | null;
             /** Result Revision */
             result_revision?: number | null;
             status: components["schemas"]["JobState"];
+        };
+        /** KnowledgeCompany */
+        KnowledgeCompany: {
+            /** Description */
+            description: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jurisdiction */
+            jurisdiction: string | null;
+            /**
+             * Knowledge Revision
+             * @default 1
+             */
+            knowledge_revision: number;
+            /** Legal Name */
+            legal_name: string;
+        };
+        /** KnowledgeProduct */
+        KnowledgeProduct: {
+            /** Attributes */
+            attributes: components["schemas"]["ProductAttribute"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Knowledge Revision
+             * @default 1
+             */
+            knowledge_revision: number;
+            /**
+             * Manufacturer Company Id
+             * Format: uuid
+             */
+            manufacturer_company_id: string;
+            /** Name */
+            name: string;
+            /** Sku */
+            sku: string;
+        };
+        /** KnowledgeView */
+        KnowledgeView: {
+            /**
+             * Document Count
+             * @default 0
+             */
+            document_count: number;
+            manufacturer: components["schemas"]["KnowledgeCompany"] | null;
+            /** Products */
+            products: components["schemas"]["KnowledgeProduct"][];
+            /**
+             * Proposed Claim Count
+             * @default 0
+             */
+            proposed_claim_count: number;
+            /** Setup Required */
+            setup_required: boolean;
+        };
+        /** LinkedDeal */
+        LinkedDeal: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** ManualLead */
         ManualLead: {
@@ -851,6 +1210,15 @@ export interface components {
             supporting_quote: string;
             /** Units */
             units: number;
+        };
+        /** ProductAttribute */
+        ProductAttribute: {
+            /** Name */
+            name: string;
+            /** Unit */
+            unit: string | null;
+            /** Value */
+            value: string;
         };
         /** ProvenanceResponse */
         ProvenanceResponse: {
@@ -1078,6 +1446,37 @@ export interface components {
             /** Query */
             query?: string | null;
         };
+        /** SessionUser */
+        SessionUser: {
+            /** Display Name */
+            display_name: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
+        /** SessionWorkspace */
+        SessionWorkspace: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Primary Company Id */
+            primary_company_id: string | null;
+        };
+        /** SharedRecordPage */
+        SharedRecordPage: {
+            /** Items */
+            items?: {
+                [key: string]: unknown;
+            }[];
+            /** Next Cursor */
+            next_cursor?: null;
+        };
         /** TwinListResponse */
         TwinListResponse: {
             /** Items */
@@ -1096,6 +1495,148 @@ export interface components {
             /** Result Revision */
             result_revision: number;
         };
+        /** ValidationError */
+        ValidationError: {
+            /** Context */
+            ctx?: Record<string, never>;
+            /** Input */
+            input?: unknown;
+            /** Location */
+            loc: (string | number)[];
+            /** Message */
+            msg: string;
+            /** Error Type */
+            type: string;
+        };
+        /** WebSession */
+        WebSession: {
+            /** Capabilities */
+            capabilities: string[];
+            /** Csrf Token */
+            csrf_token: string;
+            /**
+             * Expires At
+             * Format: date-time
+             */
+            expires_at: string;
+            /**
+             * Mode
+             * @default team
+             * @constant
+             */
+            mode: "team";
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "editor" | "viewer";
+            user: components["schemas"]["SessionUser"];
+            workspace: components["schemas"]["SessionWorkspace"];
+        };
+        /** WorkspaceConnection */
+        WorkspaceConnection: {
+            /** Error Code */
+            error_code?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Last Success At */
+            last_success_at?: string | null;
+            /**
+             * Provider
+             * @default feishu
+             * @constant
+             */
+            provider: "feishu";
+            /** Resources */
+            resources?: components["schemas"]["WorkspaceResource"][];
+            /**
+             * Revision
+             * @default 1
+             */
+            revision: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "needs_setup" | "active" | "unavailable" | "disabled";
+            /** Tenant Name */
+            tenant_name?: string | null;
+        };
+        /** WorkspaceConnections */
+        WorkspaceConnections: {
+            /** Items */
+            items: components["schemas"]["WorkspaceConnection"][];
+        };
+        /** WorkspaceMember */
+        WorkspaceMember: {
+            /** Display Name */
+            display_name: string;
+            /** Feishu Open Id */
+            feishu_open_id?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Revision
+             * @default 1
+             */
+            revision: number;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "owner" | "editor" | "viewer";
+            /**
+             * Status
+             * @default active
+             * @constant
+             */
+            status: "active";
+            /**
+             * User Id
+             * Format: uuid
+             */
+            user_id: string;
+        };
+        /** WorkspaceMembers */
+        WorkspaceMembers: {
+            /** Items */
+            items: components["schemas"]["WorkspaceMember"][];
+        };
+        /** WorkspaceResource */
+        WorkspaceResource: {
+            /**
+             * Access Status
+             * @default unknown
+             * @constant
+             */
+            access_status: "unknown";
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * External Id
+             * @default
+             */
+            external_id: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Resource Type
+             * @default chat
+             * @constant
+             */
+            resource_type: "chat";
+            /** Title */
+            title: string;
+        };
     };
     responses: never;
     parameters: never;
@@ -1105,9 +1646,137 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    feishu_callback_api_v1_auth_feishu_callback_get: {
+        parameters: {
+            query?: {
+                state?: string;
+                code?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    feishu_start_api_v1_auth_feishu_start_get: {
+        parameters: {
+            query?: {
+                return_to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    local_start_api_v1_auth_local_start_get: {
+        parameters: {
+            query?: {
+                return_to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            303: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    shared_claims_api_v1_claims_get: {
+        parameters: {
+            query: {
+                subject_type: "company" | "product";
+                subject_id: string;
+                status?: ("proposed" | "accepted" | "rejected" | "superseded") | null;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedRecordPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     companies_api_v1_companies_get: {
         parameters: {
-            query?: never;
+            query?: {
+                q?: string | null;
+                limit?: number;
+            };
             header?: {
                 "X-Demo-User"?: string | null;
                 "X-Workspace-ID"?: string | null;
@@ -1227,11 +1896,48 @@ export interface operations {
             };
         };
     };
+    connections_api_v1_connections_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceConnections"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_deals_api_v1_deals_get: {
         parameters: {
             query?: {
                 cursor?: string | null;
                 status?: components["schemas"]["DealStatus"] | null;
+                commercial_stage?: components["schemas"]["CommercialStage"] | null;
+                company_id?: string | null;
+                q?: string | null;
+                limit?: number | null;
             };
             header?: {
                 "X-Demo-User"?: string | null;
@@ -1368,6 +2074,141 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DealDetail"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    edit_case_api_v1_deals__deal_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DealEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DealDetail"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    resolve_case_action_api_v1_deals__deal_id__actions__action_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                action_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActionResolution"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -2199,6 +3040,42 @@ export interface operations {
             };
         };
     };
+    shared_documents_api_v1_documents_get: {
+        parameters: {
+            query: {
+                subject_type: "company" | "product";
+                subject_id: string;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedRecordPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     job_status_api_v1_jobs__job_id__get: {
         parameters: {
             query?: never;
@@ -2261,6 +3138,72 @@ export interface operations {
             };
         };
     };
+    knowledge_api_v1_knowledge_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KnowledgeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    members_api_v1_members_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceMembers"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     opportunities_api_v1_opportunities_get: {
         parameters: {
             query?: never;
@@ -2318,6 +3261,44 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
                 };
+            };
+        };
+    };
+    current_session_api_v1_session_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WebSession"];
+                };
+            };
+        };
+    };
+    logout_api_v1_session_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

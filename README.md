@@ -2,7 +2,7 @@
 
 **知己知彼，出海有底**
 
-An evidence-backed overseas opportunity workspace built with Next.js and FastAPI. The frontend MVP includes Twins, shared company and product knowledge, and Feishu connection settings. The FastAPI backend supports case creation, PDF evidence, provider research, revision history, and an internal Feishu bot. Run the frontend MVP in fixture mode while it is being connected to the backend.
+An evidence-backed overseas opportunity workspace built with Next.js and FastAPI. The frontend MVP includes Twins, shared company and product knowledge, and Feishu connection settings. The FastAPI backend supports case creation, PDF evidence, provider research, revision history, and an internal Feishu bot. The web app can run against FastAPI or use an explicit frontend-only fixture mode for design previews.
 
 | Folder | Responsibility |
 | --- | --- |
@@ -57,16 +57,16 @@ Start Next.js in another:
 ```sh
 cd frontend
 npm ci
-PRODUCT_API_MODE=fixtures npm run dev -- --hostname 127.0.0.1
+PRODUCT_API_MODE=backend WEB_LOCAL_SIGN_IN=true npm run dev -- --hostname 127.0.0.1
 ```
 
-Open [the local app](http://127.0.0.1:3000). FastAPI exposes [health](http://127.0.0.1:8000/healthz), [database readiness](http://127.0.0.1:8000/readyz), [the Twin list](http://127.0.0.1:8000/api/v1/deals) and [API documentation](http://127.0.0.1:8000/docs).
+Open [local sign-in](http://127.0.0.1:3000/sign-in) and select **继续本地工作区**. It opens the seeded PostgreSQL workspace. FastAPI exposes [health](http://127.0.0.1:8000/healthz), [database readiness](http://127.0.0.1:8000/readyz), [API documentation](http://127.0.0.1:8000/docs).
 
 The web server uses server-side `API_BASE_URL`; database and provider credentials never belong in browser variables. Both applications can build/start independently; the page shows a recovery state when the API is unavailable and an empty state when no case has been seeded.
 
 ## Frontend MVP usage
 
-The intended MVP is team-only. The entry route is `/sign-in` with the intended Feishu sign-in flow, followed by Twins (`/twins`, `/twins/[id]`), external Companies (`/companies`, `/companies/[id]`) and Our company (`/knowledge`). The top-right user menu opens Workspace settings (`/settings`), which contains Feishu resources and team access; `/settings/connections` redirects there. There are no guest, anonymous or public-demo features.
+The MVP is team-only. The entry route is `/sign-in` with Feishu web sign-in, followed by Twins (`/twins`, `/twins/[id]`), external Companies (`/companies`, `/companies/[id]`) and Our company (`/knowledge`). The top-right user menu opens Workspace settings (`/settings`), which contains Feishu resources and team access; `/settings/connections` redirects there. There are no guest, anonymous or public-demo features.
 
 For explicit local frontend development, set `PRODUCT_API_MODE=fixtures` in `frontend/.env.local`. This selects the local fixture API and keeps the returned session in `mode: "team"`:
 
@@ -95,9 +95,11 @@ Fixture mode is blocked on Vercel. Its predefined parse, research and job output
 
 ## Local fixture and production boundary
 
-Local FastAPI fixture access requires `APP_ENV=local` and `LOCAL_FIXTURE_ACCESS=true` and applies only to the seeded workspace on an isolated database. The frontend `PRODUCT_API_MODE=fixtures` setting is also development-only. For hosted access, the backend verifies Supabase Auth sessions and workspace membership. The Feishu bot has its own verified chat and user bindings. See the [Feishu runbook](docs/feishu-runbook.md) for bot setup and live checks.
+Local FastAPI fixture access requires `APP_ENV=local` and `LOCAL_FIXTURE_ACCESS=true` and applies only to the seeded workspace on an isolated database. The frontend `PRODUCT_API_MODE=fixtures` setting is also development-only. Browser sessions use an HttpOnly cookie, workspace membership, and a CSRF token for writes. The local browser sign-in option requires `APP_ENV=local`, `LOCAL_FIXTURE_ACCESS=true`, loopback PostgreSQL, and `WEB_LOCAL_SIGN_IN=true` on the development frontend. Set `WEB_BASE_URL` to the exact frontend origin, including its port. Supabase bearer authentication remains available for API clients.
 
-The backend supports Supabase PostgreSQL, Auth and private Storage. Hosted deployments use `APP_ENV=production` and `LOCAL_FIXTURE_ACCESS=false`. The current frontend MVP uses the proposed team session and API described in [the schema draft](docs/schema.md).
+For Feishu web sign-in, register `<WEB_BASE_URL>/api/v1/auth/feishu/callback` as a redirect URL in the Feishu app, enable the basic user profile scope (`contact:user.base:readonly`), and set `FEISHU_APP_ID`, `FEISHU_APP_SECRET`, `FEISHU_WORKSPACE_ID` and `FEISHU_USER_BINDINGS` on the backend. Each allowed Feishu Open ID must be bound to an existing member in that workspace. The bot uses its separate chat and user checks. See the [Feishu runbook](docs/feishu-runbook.md).
+
+The backend supports Supabase PostgreSQL, Auth and private Storage. Hosted deployments use `APP_ENV=production` and `LOCAL_FIXTURE_ACCESS=false`. The web app uses the implemented session, deal and company APIs with PostgreSQL. The shared company knowledge and settings screens show persisted or configured data. Shared product document intake and changes to Feishu resources or team members are still fixture-only.
 
 ## Contract workflow
 
@@ -155,6 +157,6 @@ Run checks relevant to the change. Use full-stack integration tests when cross-s
 
 Stop the dev servers with Ctrl-C and stop only this project's database with `docker compose stop postgres`. Keep the volume for later work.
 
-The next integration step is connecting the frontend MVP to the implemented backend API and verifying the team sign-in flow through that frontend.
+The live browser regression runs against its own PostgreSQL cluster and exercises the Next.js proxy with FastAPI. With the PostgreSQL client tools and Playwright Chromium installed, run `bash frontend/tests/live/run.sh` from the repository root.
 
-For Vercel, use separate project roots `frontend/` (Next.js) and `backend/` (FastAPI). Configure hosted database, authentication and private storage access and run migrations before release. Vercel deployment is pending.
+The Vercel frontend and FastAPI service run from separate `frontend/` and `backend/` project roots. The hosted workspace uses Feishu sign-in, a dedicated Supabase validation workspace, and private PDF storage. [Hosted workspace](https://living-deal-twin.vercel.app/sign-in) · [API readiness](https://living-deal-twin-api.vercel.app/readyz)

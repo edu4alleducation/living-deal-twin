@@ -1,4 +1,8 @@
+import type { components } from "@/lib/generated/api";
+import { backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
 import type { Session, Page, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
+type Schemas = components["schemas"];
+
 export class ApiError extends Error {
     constructor(public status: number, public code: string, message: string, public details: Record<string, unknown> = {}) { super(message); this.name = 'ApiError'; }
 }
@@ -6,12 +10,15 @@ let csrfToken = '';
 let sessionPromise: Promise<Session> | null = null;
 let source: 'fixtures' | 'backend' | null = null;
 export function getApiSource() { return source; }
+// Let the web proxy return its structured error after its 20-second upstream timeout.
+const responseTimeoutMs = 25_000;
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     if (path !== '/session' && !csrfToken)
         await productApi.getSession();
     const headers = new Headers(init.headers);
     headers.set('Accept', 'application/json');
-    if (init.body)
+    if (typeof init.body === 'string')
         headers.set('Content-Type', 'application/json');
     if (init.method && !['GET', 'HEAD'].includes(init.method)) {
         if (!csrfToken && path !== '/session')
@@ -21,7 +28,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     }
     let response: Response;
     try {
-        response = await fetch('/api/v1' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+        response = await fetch('/api/v1' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(responseTimeoutMs) });
     }
     catch {
         throw new ApiError(0, 'network_unavailable', '暂时无法连接业务服务，请重试。');
@@ -46,6 +53,11 @@ const id = encodeURIComponent;
 function query(values: Record<string, string | number | undefined>) { const params = new URLSearchParams(); for (const [key, value] of Object.entries(values))
     if (value !== undefined && value !== "")
         params.set(key, String(value)); return params.size ? '?' + params.toString() : ''; }
+async function inBackendMode() {
+    if (!csrfToken) await productApi.getSession();
+    return source === "backend";
+}
+
 export const productApi = {
     getSession(): Promise<Session> {
         if (!sessionPromise)
@@ -59,34 +71,94 @@ export const productApi = {
         company_id?: string;
         cursor?: string;
         limit?: number;
-    } = {}) => request<Page<DealListItem>>('/deals' + query(filters)),
-    getDeal: (dealId: string) => request<DealDetail>('/deals/' + id(dealId)),
-    updateDeal: (dealId: string, body: {
+    } = {}) => {
+        const path = '/deals' + query(filters);
+        return inBackendMode().then(async (live) => {
+            if (!live) return request<Page<DealListItem>>(path);
+            const result = await request<Schemas["TwinListResponse"]>(path);
+            return { items: result.items.map(backendDealListItem), next_cursor: result.next_cursor ?? null };
+        });
+    },
+    async getDeal(dealId: string): Promise<DealDetail> {
+        const path = '/deals/' + id(dealId);
+        return await inBackendMode() ? backendDeal(await request<Schemas["DealDetail"]>(path)) : request<DealDetail>(path);
+    },
+    async updateDeal(dealId: string, body: {
         base_revision: number;
         title?: string;
         commercial_stage?: Stage;
         status?: Lifecycle;
-    }) => request<DealDetail>('/deals/' + id(dealId), json('PATCH', body)),
-    getEvidence: (dealId: string, evidenceId: string) => request<Evidence>(`/deals/${id(dealId)}/evidence/${id(evidenceId)}`),
-    getActivity: (dealId: string) => request<Page<Activity>>(`/deals/${id(dealId)}/activity`),
-    listCompanies: (filters: { q?: string; cursor?: string; limit?: number } = {}) => request<Page<CompanySummary>>('/companies' + query(filters)),
+    }): Promise<DealDetail> {
+        const path = '/deals/' + id(dealId);
+        const init = json('PATCH', body);
+        return await inBackendMode() ? backendDeal(await request<Schemas["DealDetail"]>(path, init)) : request<DealDetail>(path, init);
+    },
+    async getEvidence(dealId: string, evidenceId: string): Promise<Evidence> {
+        const path = `/deals/${id(dealId)}/evidence/${id(evidenceId)}`;
+        if (!await inBackendMode()) return request<Evidence>(path);
+        const result = await request<Schemas["EvidenceDetail"]>(path);
+        return { ...result, language: null, translation_zh: null, highlight_verified: false };
+    },
+    async getActivity(dealId: string): Promise<Page<Activity>> {
+        if (await inBackendMode()) return { items: (await productApi.getDeal(dealId)).activity, next_cursor: null };
+        return request<Page<Activity>>(`/deals/${id(dealId)}/activity`);
+    },
+    async listCompanies(filters: { q?: string; cursor?: string; limit?: number } = {}): Promise<Page<CompanySummary>> {
+        const path = '/companies' + query(filters);
+        if (!await inBackendMode()) return request<Page<CompanySummary>>(path);
+        const result = await request<Schemas["CompanyList"]>(path);
+        return { items: result.items.map(backendCompany), next_cursor: result.next_cursor ?? null };
+    },
     getSharedEvidence: (subject: { type: 'company' | 'product'; id: string }, evidenceId: string) => request<Evidence>('/evidence/' + id(evidenceId) + query({ subject_type: subject.type, subject_id: subject.id })),
-    getCompany: (companyId: string) => request<CompanyDetail>('/companies/' + id(companyId)),
+    async getCompany(companyId: string): Promise<CompanyDetail> {
+        const path = '/companies/' + id(companyId);
+        return await inBackendMode() ? backendCompanyDetail(await request<Schemas["CompanyDetail"]>(path)) : request<CompanyDetail>(path);
+    },
     getKnowledge: () => request<Knowledge>('/knowledge'),
     getClaims: (subject: Subject, status?: ReviewState) => request<Page<Claim>>('/claims' + query({ subject_type: subject.type, subject_id: subject.id, status })),
     getDocuments: (subject: Subject) => request<Page<DocumentSummary>>('/documents' + query({ subject_type: subject.type, subject_id: subject.id })),
-    getJob: (jobId: string) => request<Job>('/jobs/' + id(jobId)),
-    refreshDeal: (dealId: string, revision: number) => request<JobAccepted>(`/deals/${id(dealId)}/refresh`, json('POST', { base_revision: revision })),
+    async getJob(jobId: string): Promise<Job> {
+        const path = '/jobs/' + id(jobId);
+        return await inBackendMode() ? backendJob(await request<Schemas["JobStatus"]>(path)) : request<Job>(path);
+    },
+    async refreshDeal(dealId: string, revision: number): Promise<JobAccepted> {
+        const path = `/deals/${id(dealId)}/refresh`;
+        const init = json('POST', { base_revision: revision });
+        return await inBackendMode() ? backendJobAccepted(await request<Schemas["UpdatedTwin"]>(path, init)) : request<JobAccepted>(path, init);
+    },
+    async reviewDealDocument(dealId: string, documentId: string, revision: number, decision: "accept" | "reject", referenceId?: string, units?: number): Promise<JobAccepted> {
+        const path = `/deals/${id(dealId)}/documents/${id(documentId)}/review`;
+        const result = await request<Schemas["UpdatedTwin"]>(path, json("POST", {
+            base_revision: revision, decision, reference_id: referenceId, units,
+        }));
+        return backendJobAccepted(result);
+    },
     reviewClaim: (claimId: string, subject: VersionedSubject, decision: 'accept' | 'reject', reason: string) => request<JobAccepted>(`/claims/${id(claimId)}/review`, json('POST', { subject, decision, reason })),
     correctClaim: (claimId: string, subject: VersionedSubject, replacement: ClaimValue, evidenceIds: string[], reason: string) => request<Claim>(`/claims/${id(claimId)}/corrections`, json('POST', { subject, replacement, evidence_ids: evidenceIds, reason })),
     reviewRequirement: (dealId: string, requirementId: string, revision: number, decision: 'accept' | 'reject', reason: string) => request<JobAccepted>(`/deals/${id(dealId)}/requirements/${id(requirementId)}/review`, json('POST', { base_revision: revision, decision, reason })),
-    resolveAction: (dealId: string, actionId: string, revision: number, command: 'acknowledge' | 'dismiss', reason: string) => request<DealDetail>(`/deals/${id(dealId)}/actions/${id(actionId)}/resolve`, json('POST', { base_revision: revision, command, reason })),
+    async resolveAction(dealId: string, actionId: string, revision: number, command: "acknowledge" | "dismiss", reason: string): Promise<DealDetail> {
+        const path = `/deals/${id(dealId)}/actions/${id(actionId)}/resolve`;
+        const init = json("POST", { base_revision: revision, command, reason });
+        return await inBackendMode() ? backendDeal(await request<Schemas["DealDetail"]>(path, init)) : request<DealDetail>(path, init);
+    },
     async uploadDocument(input: {
         subject: VersionedSubject;
         file: File;
         actionId?: string;
         documentId?: string;
     }): Promise<JobAccepted> {
+        if (await inBackendMode()) {
+            if (input.subject.type !== "deal") {
+                throw new ApiError(501, "shared_upload_unavailable", "共享资料上传尚未启用。");
+            }
+            const form = new FormData();
+            form.append("file", input.file);
+            form.append("base_revision", String(input.subject.base_revision));
+            const result = await request<Schemas["UpdatedTwin"]>(
+                `/deals/${id(input.subject.id)}/documents`, { method: "POST", body: form },
+            );
+            return backendJobAccepted(result);
+        }
         const intent = await request<UploadIntent>('/documents/upload-intents', json('POST', { subject: input.subject, document_id: input.documentId ?? null, title: input.file.name, file_name: input.file.name, content_type: input.file.type || "application/pdf", size_bytes: input.file.size, action_id: input.actionId ?? null }));
         let response: Response;
         try {
@@ -99,7 +171,12 @@ export const productApi = {
             throw new ApiError(response.status, 'upload_failed', '文件未能上传，请重试。');
         return request<JobAccepted>(`/documents/${id(intent.document_id)}/versions/${id(intent.version_id)}/finalise`, json('POST', { upload_intent_id: intent.upload_intent_id, subject: input.subject }));
     },
-    getFile: (versionId: string) => request<FileAccess>(`/document-versions/${id(versionId)}/file`),
+    async getFile(versionId: string, dealId?: string): Promise<FileAccess> {
+        if (dealId && await inBackendMode()) {
+            return { url: `/api/v1/deals/${id(dealId)}/documents/${id(versionId)}/file`, expires_at: null, file_name: "", content_type: "application/pdf" };
+        }
+        return request<FileAccess>(`/document-versions/${id(versionId)}/file`);
+    },
     getConnections: () => request<{
         items: Connection[];
     }>('/connections'),

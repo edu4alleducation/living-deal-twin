@@ -254,3 +254,80 @@ def test_zhihu_rag_search_is_confined_to_the_configured_knowledge_base():
     assert result.items[0].external_id == "doc-01"
     assert result.items[0].source_url is None
     assert result.items[0].locator == "Knowledge base 123456 · document-level excerpt"
+
+
+def test_eping_maps_notices_and_untitled_addenda_with_official_document_links():
+    def respond(request):
+        assert request.method == "GET"
+        assert request.url.host == "api.wto.org"
+        assert request.url.path == "/eping/notifications/search"
+        assert request.headers["Ocp-Apim-Subscription-Key"] == "test-placeholder"
+        assert dict(request.url.params) == {
+            "language": "1",
+            "freeText": "water meters",
+            "page": "1",
+            "pageSize": "2",
+        }
+        return httpx.Response(
+            200,
+            json={
+                "items": [
+                    {
+                        "id": "12345",
+                        "area": "TBT",
+                        "notificationType": "Regular notification",
+                        "distributionDate": "2026-06-02T00:00:00Z",
+                        "documentSymbol": " G/TBT/N/USA/1234",
+                        "notifyingMember": "United States of America",
+                        "notifyingMemberCode": "C840",
+                        "title": "Sample instrument notice",
+                        "description": "&lt;p&gt;The notice describes a review.&lt;/p&gt;",
+                        "productsFreeText": "Meter instruments",
+                        "dolLink": "G\\TBTN26\\USA1234.pdf",
+                        "notifiedDocumentLink": "",
+                    },
+                    {
+                        "id": "23456",
+                        "area": "TBT",
+                        "notificationType": "Addendum to Regular Notification",
+                        "distributionDate": "2026-09-02T00:00:00Z",
+                        "documentSymbol": " G/TBT/N/USA/1234/Add.1",
+                        "title": None,
+                        "description": None,
+                        "dolLink": "G\\TBTN26\\USA1234A1.pdf",
+                    },
+                ],
+                "currentPage": 1,
+                "pageSize": 2,
+                "totalCount": 2,
+            },
+        )
+
+    result = providers(respond, WTO_API_KEY=SecretStr("test-placeholder")).eping("water meters", 2)
+    assert result.status == "ok"
+    notice, addendum = result.items
+    assert notice.external_id == "12345"
+    assert notice.quote == "The notice describes a review."
+    assert notice.published_at == datetime(2026, 6, 2, tzinfo=UTC)
+    assert notice.source_url == (
+        "https://eping.wto.org/en/DOL/GetDocument?dolLink=G%2FTBTN26%2FUSA1234&notificationId=12345"
+    )
+    assert notice.metadata["notifying_member_code"] == "C840"
+    assert addendum.title == "G/TBT/N/USA/1234/Add.1"
+
+
+def test_eping_distinguishes_missing_credentials_empty_results_and_invalid_response():
+    def fail_if_called(_):
+        raise AssertionError("Unconfigured ePing must avoid external requests")
+
+    assert providers(fail_if_called, WTO_API_KEY=None).eping("test", 1).status == "not_configured"
+    for code, body, expected in [
+        (200, {"items": []}, "no_results"),
+        (200, {"items": None}, "unavailable"),
+        (401, {"message": "Access denied"}, "unavailable"),
+    ]:
+        client = providers(
+            lambda _: httpx.Response(code, json=body),
+            WTO_API_KEY=SecretStr("test-placeholder"),
+        )
+        assert client.eping("test", 1).status == expected

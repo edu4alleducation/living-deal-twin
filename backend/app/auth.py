@@ -6,10 +6,11 @@ from urllib.parse import urlsplit
 
 import httpx
 import jwt
-from fastapi import Depends, Header
+from fastapi import Depends, Header, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.browser_auth import COOKIE, read_browser_session
 from app.config import Settings, get_settings
 from app.db.models import Membership, User
 from app.db.session import get_db
@@ -138,9 +139,17 @@ def identity_for_subject(db: Session, subject: str, requested: uuid.UUID | None)
 
 
 def get_current_identity(
+    request: Request,
     db: Session = Depends(get_db),
     x_demo_user: str | None = Header(default=None, alias="X-Demo-User"),
     x_workspace_id: str | None = Header(default=None, alias="X-Workspace-ID"),
     authorization: str | None = Header(default=None),
+    settings: Settings = Depends(get_settings),
 ) -> Identity:
-    return get_identity(db, x_demo_user, x_workspace_id, authorization)
+    if not authorization and COOKIE in request.cookies:
+        _, membership = read_browser_session(db, request, settings)
+        user = db.get(User, membership.user_id)
+        if user is None:
+            raise APIError(401, "unauthorised", "Authentication required")
+        return Identity(user.id, membership.workspace_id, membership.role, user.auth_subject)
+    return get_identity(db, x_demo_user, x_workspace_id, authorization, settings)
