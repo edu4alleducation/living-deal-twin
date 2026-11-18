@@ -1,0 +1,140 @@
+{
+  "actions": [
+    {
+      "action_type": "clarify_and_prepare",
+      "id": "00000000-0000-4000-8000-000000000070",
+      "state": "open",
+      "title": "Clarify clause and lot applicability before treating the numeric comparison as decision-ready"
+    },
+    {
+      "action_type": "screening_review",
+      "id": "00000000-0000-4000-8000-000000000071",
+      "state": "open",
+      "title": "Run screening when an authoritative source is available"
+    }
+  ],
+  "activity": [
+    {
+      "actor_id": "00000000-0000-4000-8000-000000000002",
+      "id": "00000000-0000-4000-8000-000000000080",
+      "kind": "seeded.synthetic_baseline",
+      "occurred_at": "2026-01-01T12:00:00Z",
+      "payload": {
+        "illustrative_threshold_units": 700,
+        "provenance": "synthetic",
+        "reference_units": 600
+      },
+      "revision": 1,
+      "sequence": 1
+    }
+  ],
+  "findings": [
+    {
+      "check_key": "qualifying_reference_units",
+      "created_revision": 1,
+      "evaluated_at": "2026-01-01T12:00:00Z",
+      "evidence_ids": [
+        "00000000-0000-4000-8000-000000000040"
+      ],
+      "explanation": "Bounded synthetic numeric comparison: 600 units is below an illustrative 700-unit threshold; no tender eligibility determination is made.",
+      "id": "00000000-0000-4000-8000-000000000060",
+      "is_current": true,
+      "kind": "fit",
+      "requirement_id": "00000000-0000-4000-8000-000000000050",
+      "status": "unresolved"
+    },
+    {
+      "check_key": "lot_applicability",
+      "created_revision": 1,
+      "evaluated_at": "2026-01-01T12:00:00Z",
+      "evidence_ids": [],
+      "explanation": "Clause applicability and lot scope are unresolved in the synthetic baseline.",
+      "id": "00000000-0000-4000-8000-000000000061",
+      "is_current": true,
+      "kind": "requirement",
+      "requirement_id": "00000000-0000-4000-8000-000000000051",
+      "status": "unresolved"
+    },
+    {
+      "check_key": "screening_availability",
+      "created_revision": 1,
+      "evaluated_at": "2026-01-01T12:00:00Z",
+      "evidence_ids": [],
+      "explanation": "Screening source unavailable in this synthetic baseline; no screening conclusion is made.",
+      "id": "00000000-0000-4000-8000-000000000062",
+      "is_current": true,
+      "kind": "screening",
+      "requirement_id": null,
+      "status": "unresolved"
+    }
+  ],
+  "id": "10000000-0000-4000-8000-000000000001",
+  "opportunity": {
+    "buyer_label": "Synthetic buyer (illustrative)",
+    "deadline_at": null,
+    "external_id": "synthetic-opportunity-700",
+    "id": "00000000-0000-4000-8000-000000000020",
+    "market": "synthetic",
+    "source_system": "synthetic_demo",
+    "status": "open",
+    "title": "Synthetic 700-unit reference opportunity"
+  },
+  "parties": [
+    {
+      "authority_status": "synthetic",
+      "company_id": "00000000-0000-4000-8000-000000000010",
+      "company_name": "Synthetic Manufacturer (illustrative)",
+      "id": "00000000-0000-4000-8000-000000000030",
+      "role": "manufacturer"
+    },
+    {
+      "authority_status": "synthetic",
+      "company_id": "00000000-0000-4000-8000-000000000011",
+      "company_name": "Synthetic Procurement Counterparty (illustrative)",
+      "id": "00000000-0000-4000-8000-000000000031",
+      "role": "counterparty"
+    }
+  ],
+  "provenance": [
+    {
+      "external_id": "synthetic-reference-600-vs-700",
+      "provenance": "synthetic",
+      "published_at": null,
+      "retrieved_at": "2026-01-01T12:00:00Z",
+      "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
+      "source_system": "synthetic_demo",
+      "source_url": null
+    }
+  ],
+  "recommendation": {
+    "main_blocker": "Clause and lot applicability are unresolved; the 600-versus-700 comparison is illustrative only.",
+    "state": "clarify_and_prepare",
+    "summary": "Clarify clause and lot applicability before treating the numeric comparison as decision-ready."
+  },
+  "requirements": [
+    {
+      "applicability": "unresolved",
+      "clause_evidence_id": "00000000-0000-4000-8000-000000000040",
+      "id": "00000000-0000-4000-8000-000000000050",
+      "jurisdiction": null,
+      "label": "Illustrative numeric comparison: reference portfolio 600 vs 700 units",
+      "lot_ref": null,
+      "rule_type": "minimum_quantity",
+      "type": "qualification"
+    },
+    {
+      "applicability": "unresolved",
+      "clause_evidence_id": null,
+      "id": "00000000-0000-4000-8000-000000000051",
+      "jurisdiction": null,
+      "label": "Clause and lot applicability must be confirmed",
+      "lot_ref": "unresolved",
+      "rule_type": "lot_scope",
+      "type": "qualification"
+    }
+  ],
+  "revision": 1,
+  "status": "active",
+  "title": "600-unit reference portfolio vs 700-unit opportunity",
+  "updated_at": "2026-01-01T12:00:00Z"
+}

@@ -1,0 +1,96 @@
+name: Verify shared scaffold
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: living_deal_twin
+          POSTGRES_PASSWORD: local_only
+          POSTGRES_DB: living_deal_twin
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U living_deal_twin"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 15
+    env:
+      APP_ENV: local
+      LOCAL_FIXTURE_ACCESS: "true"
+      DATABASE_URL: postgresql+psycopg://living_deal_twin:local_only@127.0.0.1:5432/living_deal_twin
+      DATABASE_MIGRATION_URL: postgresql+psycopg://living_deal_twin:local_only@127.0.0.1:5432/living_deal_twin
+      TEST_DATABASE_URL: postgresql+psycopg://living_deal_twin:local_only@127.0.0.1:5432/living_deal_twin_test
+      API_BASE_URL: http://127.0.0.1:8000
+      API_LOCAL_FIXTURE_ACCESS: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.15.1
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: 0.12.7
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv python install 3.13
+      - name: Install locked backend
+        working-directory: backend
+        run: uv sync --locked
+      - name: Create isolated test database
+        run: PGPASSWORD=local_only psql -h 127.0.0.1 -U living_deal_twin -d living_deal_twin -c 'CREATE DATABASE living_deal_twin_test'
+      - name: Migrate and seed twice
+        working-directory: backend
+        run: |
+          uv run alembic upgrade head
+          uv run python -m app.seed
+          uv run python -m app.seed
+          uv run alembic check
+      - name: Backend lint and tests
+        working-directory: backend
+        run: |
+          uv run ruff check . ../scripts
+          uv run ruff format --check . ../scripts
+          uv run pytest
+      - name: Check shared contracts
+        working-directory: backend
+        run: uv run python ../scripts/export_contract.py --check
+      - name: Install locked frontend
+        working-directory: frontend
+        run: npm ci
+      - name: Frontend static checks and build
+        working-directory: frontend
+        run: |
+          npm run check:api
+          npm run lint
+          npm run typecheck
+          npm run build
+      - name: Install browser
+        working-directory: frontend
+        run: npx playwright install --with-deps chromium
+      - name: Start read-only API
+        working-directory: backend
+        run: |
+          uv run uvicorn app.main:app --host 127.0.0.1 --port 8000 > /tmp/deal-twin-api.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:8000/readyz; then exit 0; fi
+            sleep 1
+          done
+          cat /tmp/deal-twin-api.log
+          exit 1
+      - name: Browser API integration
+        working-directory: frontend
+        run: npm run test:e2e

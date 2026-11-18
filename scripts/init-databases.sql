@@ -1,0 +1,1 @@
+CREATE DATABASE living_deal_twin_test OWNER living_deal_twin;

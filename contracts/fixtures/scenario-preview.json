@@ -1,0 +1,25 @@
+{
+  "assumption": {
+    "type": "additional_qualifying_reference_units",
+    "units": 200
+  },
+  "base_revision": 1,
+  "changed_checks": [
+    {
+      "check_key": "qualifying_reference_units",
+      "current_status": "unresolved",
+      "explanation": "Hypothetical contract example: adding 200 units brings the comparison from 600 to 800 against an illustrative 700-unit threshold and improves the numeric comparison. Clause applicability remains unknown, so eligibility remains unresolved.",
+      "previous_status": "unresolved"
+    }
+  ],
+  "deal_id": "10000000-0000-4000-8000-000000000001",
+  "recommendation": {
+    "main_blocker": "Clause and lot applicability are unresolved; the 600-versus-700 comparison is illustrative only.",
+    "state": "clarify_and_prepare",
+    "summary": "Clarify clause and lot applicability before treating the numeric comparison as decision-ready."
+  },
+  "unchanged_blockers": [
+    "lot_applicability",
+    "screening_availability"
+  ]
+}

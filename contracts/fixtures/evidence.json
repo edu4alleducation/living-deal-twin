@@ -1,0 +1,19 @@
+{
+  "box": null,
+  "document_version_id": null,
+  "id": "00000000-0000-4000-8000-000000000040",
+  "locator": "synthetic.reference_portfolio.quantity",
+  "page_index": 0,
+  "provenance": {
+    "external_id": "synthetic-reference-600-vs-700",
+    "provenance": "synthetic",
+    "published_at": null,
+    "retrieved_at": "2026-01-01T12:00:00Z",
+    "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
+    "source_system": "synthetic_demo",
+    "source_url": null
+  },
+  "quote": "Synthetic baseline only: a reference portfolio of 600 units is compared with an illustrative 700-unit threshold; no tender eligibility determination is made.",
+  "source_url": null,
+  "summary": "Synthetic baseline used only to exercise the seeded read path."
+}

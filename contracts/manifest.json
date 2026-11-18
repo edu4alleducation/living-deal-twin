@@ -1,0 +1,34 @@
+{
+  "fixtures": {
+    "error.json": {
+      "schema": "ErrorEnvelope",
+      "source": "backend/app/contracts.py"
+    },
+    "evidence.json": {
+      "schema": "EvidenceDetail",
+      "source": "backend/app/contracts.py"
+    },
+    "job-status.json": {
+      "schema": "JobStatus",
+      "source": "backend/app/contracts.py"
+    },
+    "scenario-preview.json": {
+      "schema": "ScenarioPreview",
+      "source": "backend/app/contracts.py"
+    },
+    "twin-detail.json": {
+      "schema": "DealDetail",
+      "source": "backend/app/contracts.py"
+    },
+    "twin-list.json": {
+      "schema": "TwinListResponse",
+      "source": "backend/app/contracts.py"
+    },
+    "updated-twin.json": {
+      "schema": "UpdatedTwin",
+      "source": "backend/app/contracts.py"
+    }
+  },
+  "openapi": "openapi.json",
+  "version": 1
+}

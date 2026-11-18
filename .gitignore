@@ -28,3 +28,10 @@ __pycache__/
 /outputs/
 /docs/superpowers/plans/2026-11-18-living-deal-twin.md
 /docs/deal-twin/fixtures/reference-case.json
+
+# Local verification output
+.artifacts/
+.uv-cache/
+*.log
+*.db
+*.sqlite*

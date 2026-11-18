@@ -1,0 +1,233 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from enum import StrEnum
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=False)
+
+
+class DealStatus(StrEnum):
+    active = "active"
+    archived = "archived"
+
+
+class RecommendationState(StrEnum):
+    investigate = "investigate"
+    clarify_and_prepare = "clarify_and_prepare"
+    ready_for_next_step = "ready_for_next_step"
+    deprioritise = "deprioritise"
+
+
+class FindingStatus(StrEnum):
+    met = "met"
+    not_met = "not_met"
+    unresolved = "unresolved"
+    stale = "stale"
+    not_applicable = "not_applicable"
+
+
+class RequirementApplicability(StrEnum):
+    applicable = "applicable"
+    unresolved = "unresolved"
+    not_applicable = "not_applicable"
+
+
+class ActionState(StrEnum):
+    open = "open"
+    completed = "completed"
+    dismissed = "dismissed"
+
+
+class JobState(StrEnum):
+    queued = "queued"
+    running = "running"
+    needs_review = "needs_review"
+    succeeded = "succeeded"
+    failed = "failed"
+
+
+class OpportunitySummary(StrictModel):
+    id: uuid.UUID
+    source_system: str
+    external_id: str
+    title: str
+    buyer_label: str | None = None
+    market: str | None = None
+    deadline_at: datetime | None = None
+    status: str
+
+
+class DealPartyResponse(StrictModel):
+    id: uuid.UUID
+    company_id: uuid.UUID
+    company_name: str
+    role: str
+    authority_status: str | None = None
+
+
+class RequirementResponse(StrictModel):
+    id: uuid.UUID
+    type: str
+    label: str
+    applicability: RequirementApplicability
+    jurisdiction: str | None = None
+    lot_ref: str | None = None
+    rule_type: str
+    clause_evidence_id: uuid.UUID | None = None
+
+
+class FindingResponse(StrictModel):
+    id: uuid.UUID
+    requirement_id: uuid.UUID | None = None
+    kind: str
+    check_key: str
+    status: FindingStatus
+    explanation: str
+    evaluated_at: datetime
+    created_revision: int = Field(ge=1)
+    is_current: bool
+    evidence_ids: list[uuid.UUID] = Field(default_factory=list)
+
+
+class ActionResponse(StrictModel):
+    id: uuid.UUID
+    title: str
+    action_type: str
+    state: ActionState
+
+
+class ActivityResponse(StrictModel):
+    id: uuid.UUID
+    revision: int = Field(ge=1)
+    sequence: int = Field(ge=1)
+    kind: str
+    actor_id: uuid.UUID | None = None
+    occurred_at: datetime
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProvenanceResponse(StrictModel):
+    source_snapshot_id: uuid.UUID
+    source_system: str
+    external_id: str | None = None
+    source_url: str | None = None
+    published_at: datetime | None = None
+    retrieved_at: datetime
+    provenance: Literal["live", "replay", "synthetic"]
+
+
+class RecommendationResponse(StrictModel):
+    state: RecommendationState
+    summary: str
+    main_blocker: str
+
+
+class DealListItem(StrictModel):
+    id: uuid.UUID
+    title: str
+    revision: int = Field(ge=1)
+    status: DealStatus
+    counterparty_name: str | None = None
+    updated_at: datetime
+
+
+class TwinListResponse(StrictModel):
+    items: list[DealListItem]
+    next_cursor: str | None = None
+
+
+class DealDetail(StrictModel):
+    id: uuid.UUID
+    revision: int = Field(ge=1)
+    title: str
+    status: DealStatus
+    updated_at: datetime
+    opportunity: OpportunitySummary | None = None
+    parties: list[DealPartyResponse]
+    requirements: list[RequirementResponse]
+    findings: list[FindingResponse]
+    recommendation: RecommendationResponse
+    actions: list[ActionResponse]
+    activity: list[ActivityResponse]
+    provenance: list[ProvenanceResponse]
+
+
+class EvidenceDetail(StrictModel):
+    id: uuid.UUID
+    quote: str | None = None
+    summary: str | None = None
+    page_index: int | None = Field(default=None, ge=0)
+    box: dict[str, Any] | None = None
+    locator: str | None = None
+    provenance: ProvenanceResponse
+    source_url: str | None = None
+    document_version_id: uuid.UUID | None = None
+
+
+class AdditionalQualifyingReferenceUnitsAssumption(StrictModel):
+    type: Literal["additional_qualifying_reference_units"]
+    units: PositiveInt
+
+
+class ScenarioPreviewRequest(StrictModel):
+    base_revision: int = Field(ge=1)
+    assumption: AdditionalQualifyingReferenceUnitsAssumption
+
+
+class ChangedCheck(StrictModel):
+    check_key: str
+    previous_status: FindingStatus
+    current_status: FindingStatus
+    explanation: str
+
+
+class ScenarioPreview(StrictModel):
+    deal_id: uuid.UUID
+    base_revision: int = Field(ge=1)
+    assumption: AdditionalQualifyingReferenceUnitsAssumption
+    changed_checks: list[ChangedCheck]
+    unchanged_blockers: list[str]
+    recommendation: RecommendationResponse
+
+
+class UpdatedTwin(StrictModel):
+    job_id: uuid.UUID
+    result_revision: int = Field(ge=1)
+    deal: DealDetail
+
+
+class JobStatus(StrictModel):
+    id: uuid.UUID
+    status: JobState
+    deal_id: uuid.UUID
+    result_revision: int | None = Field(default=None, ge=1)
+    error: str | None = None
+
+
+class ErrorBody(StrictModel):
+    code: str
+    message: str
+    details: Any = Field(default_factory=dict)
+    request_id: str
+
+
+class ErrorEnvelope(StrictModel):
+    error: ErrorBody
+
+
+CONTRACT_ONLY_SCHEMAS: dict[str, type[BaseModel]] = {
+    "AdditionalQualifyingReferenceUnitsAssumption": AdditionalQualifyingReferenceUnitsAssumption,
+    "ScenarioPreviewRequest": ScenarioPreviewRequest,
+    "ChangedCheck": ChangedCheck,
+    "ScenarioPreview": ScenarioPreview,
+    "UpdatedTwin": UpdatedTwin,
+    "JobStatus": JobStatus,
+    "ErrorBody": ErrorBody,
+    "ErrorEnvelope": ErrorEnvelope,
+}
