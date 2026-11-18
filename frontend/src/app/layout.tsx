@@ -3,13 +3,15 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "商机分身 · Living Deal Twin",
-  description: "知己知彼，出海有底",
+  description: "把每个海外机会整理成可验证、可协作的判断空间。",
 };
 
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <html lang="zh-CN">
-      <body>{children}</body>
+      {/* Extensions such as Grammarly add body attributes before hydration.
+          Tolerate those attributes only; descendants keep hydration checks. */}
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 }

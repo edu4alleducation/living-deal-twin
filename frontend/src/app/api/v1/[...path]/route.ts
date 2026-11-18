@@ -1,0 +1,37 @@
+import { fixtureResponse } from "@/lib/product-api/fixtures";
+export const dynamic = "force-dynamic";
+type Context = {
+    params: Promise<{
+        path: string[];
+    }>;
+};
+async function handle(request: Request, context: Context) {
+    const { path } = await context.params;
+    if (process.env.PRODUCT_API_MODE === "fixtures") {
+        if (process.env.VERCEL)
+            return Response.json({ error: { code: "configuration_error", message: "Local fixture mode is not available on this deployment.", details: {}, request_id: crypto.randomUUID() } }, { status: 503 });
+        return fixtureResponse(request, path);
+    }
+    try {
+        const base = (process.env.API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
+        const target = new URL(base + "/api/v1/" + path.map(encodeURIComponent).join("/"));
+        target.search = new URL(request.url).search;
+        const headers = new Headers();
+        for (const key of ["accept", "content-type", "cookie", "authorization", "origin", "x-csrf-token", "idempotency-key"]) {
+            const value = request.headers.get(key);
+            if (value)
+                headers.set(key, value);
+        }
+        const response = await fetch(target, { method: request.method, headers, body: ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer(), redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(20000) });
+        const output = new Headers(response.headers);
+        for (const key of ["content-encoding", "content-length", "transfer-encoding", "connection"])
+            output.delete(key);
+        output.set("Cache-Control", "no-store");
+        output.set("X-Data-Source", "backend");
+        return new Response(response.body, { status: response.status, headers: output });
+    }
+    catch {
+        return Response.json({ error: { code: "provider_unavailable", message: "暂时无法连接业务服务，请稍后重试。", details: {}, request_id: crypto.randomUUID() } }, { status: 503, headers: { "Cache-Control": "no-store", "X-Data-Source": "backend" } });
+    }
+}
+export { handle as GET, handle as POST, handle as PATCH, handle as PUT, handle as DELETE };

@@ -1,10 +1,12 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:3000";
-const port = new URL(baseURL).port || "3000";
+const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://127.0.0.1:3002";
+const port = new URL(baseURL).port || "3002";
 const serverCommand = process.env.PLAYWRIGHT_SERVER_COMMAND ?? `npm run start -- --hostname 127.0.0.1 --port ${port}`;
 
 const serverEnv = {
+  PRODUCT_API_MODE: process.env.PRODUCT_API_MODE ?? "fixtures",
+  NEXT_TELEMETRY_DISABLED: "1",
   ...(process.env.API_BASE_URL ? { API_BASE_URL: process.env.API_BASE_URL } : {}),
   ...(process.env.API_LOCAL_FIXTURE_ACCESS
     ? { API_LOCAL_FIXTURE_ACCESS: process.env.API_LOCAL_FIXTURE_ACCESS }
@@ -25,7 +27,7 @@ export default defineConfig({
   webServer: {
     command: serverCommand,
     url: baseURL,
-    reuseExistingServer: !process.env.CI,
+    reuseExistingServer: Boolean(process.env.PLAYWRIGHT_BASE_URL),
     timeout: 120_000,
     env: serverEnv,
   },

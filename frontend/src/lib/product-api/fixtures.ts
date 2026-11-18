@@ -1,0 +1,661 @@
+import 'server-only';
+import type { Session, DealDetail, Knowledge, Claim, Connection, Member, Job, VersionedSubject, DocumentSummary, Activity, ClaimValue, CompanyDetail, CompanySummary, Evidence } from './types';
+import changed from '../../../../docs/api-examples/deal-requirement-change.json';
+import updated from '../../../../docs/api-examples/deal-updated.json';
+import knowledge from '../../../../docs/api-examples/knowledge.json';
+import proposed from '../../../../docs/api-examples/claims-proposed.json';
+import e200 from '../../../../docs/api-examples/evidence-200.json';
+import e201 from '../../../../docs/api-examples/evidence-201.json';
+import e202 from '../../../../docs/api-examples/evidence-202.json';
+import e203 from '../../../../docs/api-examples/evidence-203.json';
+import e204 from '../../../../docs/api-examples/evidence-204.json';
+type FixtureJob = {
+    value: Job;
+    polls: number;
+    effect: 'ingest' | 'review' | 'refresh';
+    claimId?: string;
+    accept?: boolean;
+    uploadId?: string;
+};
+type Upload = {
+    id: string;
+    token: string;
+    subject: VersionedSubject;
+    documentId: string;
+    versionId: string;
+    filename: string;
+    bytes?: Uint8Array;
+    size: number;
+    finalised: boolean;
+    expires: number;
+    actionId: string | null;
+};
+type State = {
+    session: Session;
+    deal: DealDetail;
+    knowledge: Knowledge;
+    claims: Claim[];
+    connections: Connection[];
+    members: Member[];
+    jobs: Map<string, FixtureJob>;
+    uploads: Map<string, Upload>;
+    receipts: Map<string, {
+        body: string;
+        status: number;
+        payload: unknown;
+    }>;
+    expires: number;
+    signedOut: boolean;
+    versions:Map<string,DocumentSummary["latest_version"]>;
+    downloads:Map<string,{versionId:string;expires:number}>;
+    claimUploads:Map<string,string>;
+};
+const globalState = globalThis as typeof globalThis & {
+    ldtFixtures?: Map<string, State>;
+    ldtUploads?: Map<string, {
+        state: State;
+        upload: Upload;
+    }>;
+};
+const states: Map<string, State> = globalState.ldtFixtures ??= new Map<string, State>();
+const uploads: Map<string, {
+    state: State;
+    upload: Upload;
+}> = globalState.ldtUploads ??= new Map<string, {
+    state: State;
+    upload: Upload;
+}>();
+const clone = <T,>(value: T): T => structuredClone(value);
+const now = () => new Date().toISOString();
+class FixtureError extends Error {
+    constructor(public status: number, public code: string, message: string, public details: Record<string, unknown> = {}) { super(message); }
+}
+function fail(status: number, code: string, message: string, details: Record<string, unknown> = {}): never { throw new FixtureError(status, code, message, details); }
+function validClaimValue(input:unknown):input is ClaimValue {
+    if(!input||typeof input!=='object')return false;
+    const {kind,value}=input as {kind:string;value:Record<string,unknown>};
+    if(!value||typeof value!=='object')return false;
+    const fields:Record<string,string[]>={legal_identifier:['scheme','identifier'],product_spec:['attribute','value'],test_result:['report_reference','product_model','attribute','value','unit','conditions'],certification:['certificate_reference','scheme','issuer'],delivery_reference:['reference_id','product_id','unit']};
+    if(!fields[kind]||!fields[kind].every(key=>typeof value[key]==='string'))return false;
+    if(kind==='certification'&&(!Array.isArray(value.product_models)||!value.product_models.every(x=>typeof x==='string')))return false;
+    if(kind==='delivery_reference'&&(!Number.isInteger(value.quantity)||Number(value.quantity)<=0))return false;
+    return true;
+}
+const companyEvidence: Evidence = {
+    ...clone(e203), id: '00000000-0000-4000-8000-000000000205',
+    quote: 'SYNTHETIC COMPANY NOTE: Müller Industrial GmbH supplied illustrative reference DEMO-DE-001. This is not a registry verification.',
+    summary: '本地公司资料样例，登记信息尚未向官方来源核实。',
+    translation_zh: '公司资料样例：Müller Industrial GmbH 提供的示例编号为 DEMO-DE-001，此处不代表官方登记核验。',
+    document_version_id: null, locator: '公司资料样例',
+    provenance: { ...e203.provenance, source_snapshot_id: '00000000-0000-4000-8000-000000000026', external_id: 'local-company-note', provenance: 'synthetic' },
+};
+function externalCompanies(state: State): CompanySummary[] {
+    return [
+        { id: state.deal.parties[1].company_id, legal_name: state.deal.parties[1].company_name, jurisdiction: 'DE', description: '德国工业设备采购方。当前正在评估 P100 工业泵供货合作。', knowledge_revision: 1 },
+        { id: '00000000-0000-4000-8000-000000000014', legal_name: 'Nordic Flow Partners', jurisdiction: 'SE', description: '北欧工业设备渠道商，尚未建立具体商机。', knowledge_revision: 1 },
+    ];
+}
+function companySummary(state: State, id: string): CompanySummary | undefined {
+    return state.knowledge.manufacturer?.id === id ? state.knowledge.manufacturer : externalCompanies(state).find(c => c.id === id);
+}
+function requireSubject(state: State, type: string | null, id: string | null) {
+    const exists = type === 'company' ? id && companySummary(state, id) : type === 'product' ? state.knowledge.products.find(p => p.id === id) : type === 'deal' && state.deal.id === id;
+    if (!exists) fail(404, 'not_found', '资料对象不存在。');
+}
+function seedCompanyKnowledge(state: State) {
+    const claimId = '00000000-0000-4000-8000-000000000810';
+    if (!state.claims.some(c => c.id === claimId)) state.claims.push({
+        id: claimId, subject: { type: 'company', id: state.deal.parties[1].company_id },
+        kind: 'legal_identifier', value: { scheme: '示例登记编号', identifier: 'DEMO-DE-001', jurisdiction: 'DE' },
+        status: 'accepted', evidence_ids: [companyEvidence.id], supersedes_id: null,
+        created_at: '2026-11-18T08:00:00Z', reviewed_at: '2026-11-18T08:00:00Z',
+    });
+}
+function paginate<T>(url: URL, items: T[]) {
+    const limit = Number(url.searchParams.get('limit') ?? 20);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) fail(422, 'validation_error', '分页数量应在 1 到 100 之间。');
+    const filters = [...url.searchParams].filter(([key]) => key !== 'cursor').sort(([a], [b]) => a.localeCompare(b));
+    const signature = url.pathname + JSON.stringify(filters);
+    let offset = 0;
+    const cursor = url.searchParams.get('cursor');
+    if (cursor) {
+        try {
+            const parsed = JSON.parse(Buffer.from(cursor, 'base64url').toString());
+            if (parsed.signature !== signature || !Number.isInteger(parsed.offset) || parsed.offset < 0 || parsed.offset >= items.length) throw new Error();
+            offset = parsed.offset;
+        } catch { fail(400, 'invalid_cursor', '分页已失效，请重新加载。'); }
+    }
+    const end = offset + limit;
+    return { items: items.slice(offset, end), next_cursor: end < items.length ? Buffer.from(JSON.stringify({ signature, offset: end })).toString('base64url') : null };
+}
+function dealEvidence(state: State, evidenceId: string): Evidence {
+    const linked = state.deal.findings.some(f => (f.evidence_ids ?? []).includes(evidenceId))
+        || state.deal.actions.some(a => a.completion_evidence_id === evidenceId)
+        || state.claims.some(c => c.subject.type === 'deal' && c.subject.id === state.deal.id && c.evidence_ids.includes(evidenceId));
+    const evidence = [e200, e201, e202, e203, e204, companyEvidence].find(e => e.id === evidenceId);
+    if (!linked || !evidence) fail(404, 'not_found', '此商机没有关联该证据。');
+    const upload = evidenceId === e204.id ? [...state.uploads.values()].find(u => u.finalised) : undefined;
+    return clone(upload ? { ...evidence, document_version_id: upload.versionId } : evidence) as Evidence;
+}
+function sharedEvidence(state: State, evidenceId: string, subjectType: string | null, subjectId: string | null): Evidence {
+    if (!['company', 'product'].includes(subjectType ?? '') || !subjectId) fail(422, 'validation_error', '请选择公司或产品资料。');
+    requireSubject(state, subjectType, subjectId);
+    const evidence = [e200, e201, e202, e203, e204, companyEvidence].find(e => e.id === evidenceId);
+    const claimLinked = state.claims.some(c => c.subject.type === subjectType && c.subject.id === subjectId && c.evidence_ids.includes(evidenceId));
+    const documentLinked = evidence && state.deal.documents.some(d => d.subject.type === subjectType && d.subject.id === subjectId && d.latest_version.id === evidence.document_version_id);
+    if (!evidence || (!claimLinked && !documentLinked)) fail(404, 'not_found', '该资料对象没有此来源。');
+    const upload = evidence.id === e204.id ? [...state.uploads.values()].find(u => u.finalised && u.subject.type === subjectType && u.subject.id === subjectId) : undefined;
+    return clone(upload ? { ...evidence, document_version_id: upload.versionId } : evidence) as Evidence;
+}
+function initial(): State {
+    const deal = clone(changed) as DealDetail;
+    deal.title = 'P100 工业泵 · 德国供货合作';
+    deal.manufacturer.legal_name = '华源流体设备';
+    deal.manufacturer.description = '工业流体设备制造商 · 产品资料由团队共享';
+    deal.parties[0].company_name = deal.manufacturer.legal_name;
+    deal.parties[1].company_name = 'Müller Industrial GmbH';
+    deal.opportunity!.buyer_label = deal.parties[1].company_name;
+    deal.opportunity!.title = '德国工业泵供货询盘';
+    deal.product!.name = 'P100 工业离心泵';
+    const reqLabels = ['流量达到 100 m³/h', '提供英文安装手册', '提供 P100 型号专项测试报告'];
+    deal.requirements.forEach((r, i) => r.label = reqLabels[i] ?? r.label);
+    const explanations = ['现有产品规格书支持该流量要求，额定流量为 110 m³/h。', '已关联 P100 型号的英文安装手册。', '尚未连接实时筛查来源，交易方风险仍需核实。', '买方新增了型号专项测试要求，现有规格书无法替代测试报告。'];
+    deal.findings.forEach((f, i) => f.explanation = explanations[i] ?? f.explanation);
+    deal.actions.forEach(a => a.title = a.resolution_mode === 'evidence' ? '补充 P100 型号测试报告' : '核实交易方身份与筛查信息');
+    deal.recommendation = { state: 'clarify_and_prepare', summary: '产品流量与英文手册已有证据支持。补齐型号测试报告，并继续核实交易方信息。', main_blocker: 'P100 型号专项测试证据缺失' };
+    deal.documents.forEach((d, i) => d.title = i === 0 ? 'P100 产品规格书' : 'P100 英文安装手册');
+    deal.activity.forEach((a, i) => { a.summary = i === 0 ? '买方新增型号专项测试要求；现有流量与手册判定保持不变。' : '已接收询盘并关联公司现有产品资料。'; a.actor_display_name = '商机助手'; });
+    const session: Session = { user: { id: crypto.randomUUID(), display_name: '林岚' }, workspace: { id: crypto.randomUUID(), name: '华源流体 · 海外业务', primary_company_id: deal.manufacturer.id }, role: 'owner', mode: 'team', capabilities: ['deal_write', 'evidence_upload', 'fact_review', 'refresh', 'connections_manage', 'members_manage'], csrf_token: crypto.randomUUID(), expires_at: new Date(Date.now() + 8 * 3600000).toISOString() };
+    const know = clone(knowledge) as Knowledge;
+    know.manufacturer = clone(deal.manufacturer);
+    know.products = [clone(deal.product!)];
+    const claims: Claim[] = [{ id: crypto.randomUUID(), subject: { type: 'product', id: deal.product!.id }, kind: 'product_spec', value: { attribute: '额定流量', value: '110', unit: 'm³/h' }, status: 'accepted', evidence_ids: [e200.id], supersedes_id: null, created_at: now(), reviewed_at: now() }];
+    return { session, deal, knowledge: know, claims, connections: [{ id: '00000000-0000-4000-8000-000000000900', provider: 'feishu', tenant_name: '华源流体', status: 'needs_setup', revision: 1, last_success_at: null, error_code: null, resources: [{ id: crypto.randomUUID(), resource_type: 'chat', external_id: 'oc_local_export_team', title: '海外业务协作群', enabled: true, access_status: 'unknown' }, { id: crypto.randomUUID(), resource_type: 'document', external_id: 'doc_local_p100', title: 'P100 产品与交付资料', enabled: true, access_status: 'unknown' }] }], members: [{ id: crypto.randomUUID(), user_id: session.user.id, display_name: session.user.display_name, feishu_open_id: 'ou_local_owner', role: 'owner', status: 'active', revision: 1 }], jobs: new Map(), uploads: new Map(), receipts: new Map(), expires: Date.now() + 8 * 3600000, signedOut: false,versions:new Map(deal.documents.map(d=>[d.latest_version.id,clone(d.latest_version)])),downloads:new Map(),claimUploads:new Map() };
+}
+function result(data: unknown, status = 200, cookie?: string): Response { const headers: Record<string, string> = { 'Cache-Control': 'no-store', 'X-Data-Source': 'fixtures' }; if (cookie)
+    headers['Set-Cookie'] = cookie; return status === 204 ? new Response(null, { status, headers }) : Response.json(data, { status, headers }); }
+function cookieId(request: Request) { return request.headers.get('cookie')?.split(';').map(x => x.trim()).find(x => x.startsWith('ldt_local_fixture='))?.split('=')[1]; }
+function revision(actual: number, supplied: unknown) { if (actual !== supplied)
+    fail(409, 'stale_revision', '资料已更新，请刷新后再操作。', { current_revision: actual }); }
+function version(state: State, subject: VersionedSubject) {
+    if (!subject || !['company', 'product', 'deal'].includes(subject.type))
+        fail(422, 'validation_error', '请选择资料所属对象。');
+    if (subject.type === 'deal') {
+        if (subject.id !== state.deal.id)
+            fail(404, 'not_found', '商机不存在。');
+        revision(state.deal.revision, subject.base_revision);
+    }
+    else {
+        const item = subject.type === 'company' ? state.knowledge.manufacturer : state.knowledge.products.find(p => p.id === subject.id);
+        if (!item || item.id !== subject.id)
+            fail(404, 'not_found', '资料对象不存在。');
+        revision(item.knowledge_revision, subject.base_knowledge_revision);
+    }
+}
+function requireDeal(state: State, id: string) { if (id !== state.deal.id)
+    fail(404, 'not_found', '商机不存在。'); }
+function event(state: State, summary: string, findings: string[] = [], actions: string[] = []) {
+    state.deal.revision++;
+    state.deal.updated_at = now();
+    const entry: Activity = { id: crypto.randomUUID(), revision: state.deal.revision, sequence: 1, kind: 'case.updated', actor_id: state.session.user.id, occurred_at: now(), payload: { provenance: 'synthetic' }, actor_kind: 'human', actor_display_name: state.session.user.display_name, summary, changed_finding_ids: findings, changed_action_ids: actions };
+    state.deal.activity.unshift(entry);
+}
+function job(state: State, effect: FixtureJob['effect'], target: {
+    type: 'company' | 'product' | 'deal' | 'intake';
+    id: string;
+} = { type: 'deal', id: state.deal.id }, claimId?: string, accept?: boolean) {
+    const id = crypto.randomUUID();
+    const value: Job = { id, kind: effect === 'ingest' ? 'evidence_ingestion' : effect === 'review' ? 'evidence_review' : 'reassessment', status: 'queued', target, deal_id: target.type==='deal'?state.deal.id:null, result_revision: null, result_knowledge_revision: null, affected_deal_ids: [], review_claim_ids: [], review_requirement_ids: [], error: null, error_code: null };
+    state.jobs.set(id, { value, polls: 0, effect, claimId, accept });
+    state.deal.active_jobs.push({ id, kind: value.kind, status: value.status });
+    return { job_id: id, target, job_url: '/api/v1/jobs/' + id };
+}
+function complete(state: State, entry: FixtureJob) {
+    if (entry.effect === 'ingest') {
+        const candidate = clone(proposed.items[0]) as Claim;
+        candidate.id=crypto.randomUUID();
+        if(entry.uploadId)state.claimUploads.set(candidate.id,entry.uploadId);
+        candidate.subject = { type: entry.value.target.type === 'intake' ? 'deal' : entry.value.target.type, id: entry.value.target.id };
+        candidate.status = 'proposed';
+        candidate.created_at = now();
+        candidate.reviewed_at = null;
+        if (!state.claims.some(c => c.id === candidate.id))
+            state.claims.push(candidate);
+        entry.value.status = 'needs_review';
+        entry.value.review_claim_ids = [candidate.id];
+    }
+    else if (entry.effect === 'review') {
+        const claim = state.claims.find(c => c.id === entry.claimId);
+        if (!claim)
+            fail(404, 'not_found', '待复核事实不存在。');
+        claim.status = entry.accept ? 'accepted' : 'rejected';
+        claim.reviewed_at = now();
+        if (claim.supersedes_id && entry.accept) {
+            const prior = state.claims.find(c => c.id === claim.supersedes_id);
+            if (prior)
+                prior.status = 'superseded';
+        }
+        let changedIds: string[] = [];
+        const changedActions: string[] = [];
+        if (claim.kind === 'test_result' && entry.accept && JSON.stringify(claim.value) === JSON.stringify(proposed.items[0].value)) {
+            const priorFinding=state.deal.findings.find(f=>f.check_key==='p100_model_test_report');
+            const resolved = (clone(updated) as DealDetail).findings.find(f => f.check_key === 'p100_model_test_report')!;
+            resolved.id=crypto.randomUUID();
+            resolved.explanation = '已接受的 P100 型号测试样例支持该项要求。交易方筛查状态保持待确认。';
+            resolved.created_revision = state.deal.revision + 1;
+            resolved.evaluated_at = now();
+            state.deal.findings = state.deal.findings.map(f => f.check_key === resolved.check_key ? resolved : f);
+            changedIds = [resolved.id];
+            state.deal.actions = state.deal.actions.map(a => { if (a.resolution_mode !== 'evidence'||a.finding_id!==priorFinding?.id||a.state!=='open')
+                return a; changedActions.push(a.id); return { ...a, state: 'completed', finding_id: resolved.id, completed_at: now(), completion_evidence_id: e204.id, allowed_commands: [] }; });
+            state.deal.recommendation = { state: 'clarify_and_prepare', summary: '型号测试证据缺口已解决。交易方身份与筛查信息仍需核实，其他判定保持不变。', main_blocker: '交易方身份与筛查尚未完成' };
+        }
+        const uploadId=state.claimUploads.get(claim.id);
+        const upload=uploadId?state.uploads.get(uploadId):undefined;
+        const document=state.deal.documents.find(d=>d.id===upload?.documentId);
+        if(document)document.latest_version.parse_state='ready';
+        if (claim.subject.type !== 'deal') {
+            const subject = claim.subject.type === 'product' ? state.knowledge.products.find(p => p.id === claim.subject.id) : state.knowledge.manufacturer;
+            if (subject)
+                subject.knowledge_revision++;
+        }
+        event(state, entry.accept ? '已接受证据并更新关联判定。' : '已拒绝候选事实，原有判定保持不变。', changedIds, changedActions);
+        for (const j of state.jobs.values())
+            if (j.effect === 'ingest' && j.value.status === 'needs_review'&&j.value.review_claim_ids.includes(claim.id)) {
+                j.value.status = 'succeeded';
+                state.deal.active_jobs = state.deal.active_jobs.filter(x => x.id !== j.value.id);
+            }
+        entry.value.status = 'succeeded';
+    }
+    else {
+        event(state, '已完成重新评估；未获得新的交易方筛查证据，未确认事项保持不变。');
+        entry.value.status = 'succeeded';
+    }
+    if (entry.value.status === 'succeeded') {
+        if(entry.value.target.type==='deal')entry.value.result_revision=state.deal.revision;
+        else entry.value.result_knowledge_revision=(entry.value.target.type==='product'?state.knowledge.products.find(p=>p.id===entry.value.target.id):state.knowledge.manufacturer)?.knowledge_revision??null;
+        entry.value.affected_deal_ids = [state.deal.id];
+        state.deal.active_jobs = state.deal.active_jobs.filter(x => x.id !== entry.value.id);
+    }
+    else
+        state.deal.active_jobs = state.deal.active_jobs.map(x => x.id === entry.value.id ? { ...x, status: entry.value.status } : x);
+}
+function simplePdf(): Uint8Array { const stream = 'BT /F1 14 Tf 40 750 Td (LOCAL FIXTURE - P100 test report) Tj 0 -24 Td (Model P100. Measured flow: 108 m3/h.) Tj 0 -24 Td (Synthetic evidence only. No live AI verification.) Tj ET'; const objects = ['<< /Type /Catalog /Pages 2 0 R >>', '<< /Type /Pages /Kids [3 0 R] /Count 1 >>', '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>', '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>', `<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`]; let pdf = '%PDF-1.4\n'; const offsets = [0]; for (let i = 0; i < objects.length; i++) {
+    offsets.push(pdf.length);
+    pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
+} const start = pdf.length; pdf += `xref\n0 6\n0000000000 65535 f \n` + offsets.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`; return new TextEncoder().encode(pdf); }
+export async function fixtureResponse(request: Request, path: string[]): Promise<Response> {
+    try {
+        const url = new URL(request.url), method = request.method, key = path.join('/');
+        if (key.startsWith('_fixture/uploads/') && method === 'PUT') {
+            const match = uploads.get(path[2]);
+            if (!match || url.searchParams.get('token') !== match.upload.token || Date.now() > match.upload.expires)
+                fail(410, 'upload_intent_expired', '上传已过期。');
+            const bytes = new Uint8Array(await request.arrayBuffer());
+            if (bytes.length !== match.upload.size || bytes.length > 6000000)
+                fail(422, 'upload_invalid', '文件大小与上传请求不一致。');
+            if (new TextDecoder().decode(bytes.slice(0, 5)) !== '%PDF-')
+                fail(415, 'unsupported_media_type', '请选择有效的 PDF 文件。');
+            match.upload.bytes = bytes;
+            return result(null, 204);
+        }
+        let sid = cookieId(request);
+        let state = sid ? states.get(sid) : undefined;
+        let setCookie: string | undefined;
+        if (!state || Date.now() > state.expires) {
+            sid = crypto.randomUUID();
+            state = initial();
+            states.set(sid, state);
+            setCookie = `ldt_local_fixture=${sid}; HttpOnly; SameSite=Lax; Path=/; Max-Age=28800`;
+            for (const [id, s] of states)
+                if (Date.now() > s.expires)
+                    states.delete(id);
+        }
+        if (key === 'auth/feishu/start') {
+            if (method !== 'GET') fail(405, 'method_not_allowed', '请使用登录入口。');
+            const returnTo = url.searchParams.get('return_to') ?? '/twins';
+            const target = new URL(returnTo, 'https://local-fixture.invalid');
+            if (!returnTo.startsWith('/') || returnTo.startsWith('//') || /[\\\r\n]/.test(returnTo)
+                || target.origin !== 'https://local-fixture.invalid' || target.pathname.startsWith('/api/'))
+                fail(400, 'invalid_return_to', '返回地址无效。');
+            const origin = request.headers.get('origin');
+            if (request.headers.get('sec-fetch-site') === 'cross-site' || (origin && origin !== url.origin))
+                fail(403, 'operation_forbidden', '请从本地工作区登录入口继续。');
+            const member = state.members.find(m => m.user_id === state.session.user.id);
+            if (!member || member.status !== 'active') fail(403, 'membership_required', '当前成员未获授权或已停用。');
+            // Explicit fixture-mode re-entry only; never a verified Feishu identity.
+            state.signedOut = false;
+            state.session.csrf_token = crypto.randomUUID();
+            const headers = new Headers({ Location: target.pathname + target.search + target.hash, 'Cache-Control': 'no-store', 'X-Data-Source': 'fixtures' });
+            if (setCookie) headers.set('Set-Cookie', setCookie);
+            return new Response(null, { status: 302, headers });
+        }
+        if(state.signedOut)fail(401,'authentication_required','请通过飞书登录。');
+        const member=state.members.find(m=>m.user_id===state.session.user.id);
+        if(!member||member.status!=='active')fail(403,'membership_required','当前成员未获授权或已停用。');
+        state.session.role=member.role;
+        state.session.capabilities=member.role==='owner'?['deal_write','evidence_upload','fact_review','refresh','connections_manage','members_manage']:member.role==='editor'?['deal_write','evidence_upload','fact_review','refresh']:[];
+        seedCompanyKnowledge(state);
+        if(key==='session'&&method==='GET')return result(state.session,200,setCookie);
+        if ((path[0] === 'members' || path[0] === 'connections' && method !== 'GET') && member.role !== 'owner')
+            fail(403, 'operation_forbidden', '只有工作区管理员可以执行此操作。');
+        if (method !== 'GET' && method !== 'DELETE' && member.role === 'viewer')
+            fail(403, 'operation_forbidden', '当前成员没有编辑权限。');
+        let body: Record<string, unknown> = {};
+        let receiptKey = '';
+        let bodyText = '';
+        if (method !== 'GET') {
+            if (request.headers.get('X-CSRF-Token') !== state.session.csrf_token)
+                fail(403, 'operation_forbidden', '会话校验失败，请刷新后重试。');
+            if (method !== 'DELETE') {
+                bodyText = await request.text();
+                try {
+                    body = JSON.parse(bodyText);
+                    if(!body||typeof body!=='object'||Array.isArray(body))fail(422,'validation_error','请求必须是 JSON 对象。');
+                }
+                catch {
+                    fail(422, 'validation_error', '请求格式不正确。');
+                }
+                const idem = request.headers.get('Idempotency-Key');
+                if (!idem)
+                    fail(422, 'validation_error', '缺少请求标识。');
+                receiptKey = method + key + idem;
+                const receipt = state.receipts.get(receiptKey);
+                if (receipt) {
+                    if (receipt.body !== bodyText)
+                        fail(409, 'idempotency_conflict', '同一请求标识不能用于不同操作。');
+                    return result(receipt.payload, receipt.status, setCookie);
+                }
+            }
+        }
+        const finish = (payload: unknown, status = 200) => { if (receiptKey)
+            state!.receipts.set(receiptKey, { body: bodyText, status, payload: clone(payload) }); return result(payload, status, setCookie); };
+        if (key === 'session' && method === 'DELETE') {
+            state.signedOut = true;
+            return finish(null, 204);
+        }
+        if (key === 'deals' && method === 'GET') {
+            let items = [state.deal];
+            const companyId = url.searchParams.get('company_id');
+            if (url.searchParams.has('company_id')) {
+                if (!companyId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(companyId)) fail(422, 'validation_error', '公司编号格式不正确。');
+                requireSubject(state, 'company', companyId); items = items.filter(d => d.manufacturer.id === companyId || d.parties.some(p => p.company_id === companyId)); }
+            const q = url.searchParams.get('q')?.toLowerCase();
+            if (q)
+                items = items.filter(d => (d.title + d.parties.map(p => p.company_name).join('')).toLowerCase().includes(q));
+            items = items.filter(d => d.status === (url.searchParams.get('status') ?? 'active'));
+            const stage = url.searchParams.get('commercial_stage');
+            if (stage)
+                items = items.filter(d => d.commercial_stage === stage);
+            return finish(paginate(url, items.map(d => ({ id: d.id, title: d.title, revision: d.revision, status: d.status, updated_at: d.updated_at, counterparty_name: d.parties[1]?.company_name ?? null, commercial_stage: d.commercial_stage, recommendation_state: d.recommendation.state, next_action: (() => { const action = d.actions.find(a => a.state === 'open'); return action ? { id: action.id, title: action.title } : null; })(), active_jobs: d.active_jobs }))));
+        }
+        if (path[0] === 'deals') {
+            requireDeal(state, path[1]);
+            if (path.length === 2) {
+                if (method === 'GET')
+                    return finish(state.deal);
+                if (method === 'PATCH') {
+                    revision(state.deal.revision, body.base_revision);
+                    const previous=JSON.stringify([state.deal.title,state.deal.status,state.deal.commercial_stage]);
+                    if(!['title','commercial_stage','status'].some(key=>key in body))fail(422,'validation_error','至少修改一个字段。');
+                    if(body.commercial_stage!==undefined&&!['evaluating','preparing_quote','negotiating','won','lost'].includes(String(body.commercial_stage)))fail(422,'validation_error','无效的商业阶段。');
+                    if(body.status!==undefined&&!['active','archived'].includes(String(body.status)))fail(422,'validation_error','无效的状态。');
+                    if (body.title !== undefined) {
+                        if (typeof body.title !== 'string' || !body.title.trim())
+                            fail(422, 'validation_error', '标题不能为空。');
+                        state.deal.title = body.title.trim();
+                    }
+                    if (body.commercial_stage !== undefined) {
+                        if (!['evaluating', 'preparing_quote', 'negotiating', 'won', 'lost'].includes(String(body.commercial_stage)))
+                            fail(422, 'validation_error', '无效的商业阶段。');
+                        state.deal.commercial_stage = body.commercial_stage as DealDetail['commercial_stage'];
+                    }
+                    if (body.status !== undefined) {
+                        if (!['active', 'archived'].includes(String(body.status)))
+                            fail(422, 'validation_error', '无效的状态。');
+                        state.deal.status = body.status as DealDetail['status'];
+                    }
+                    if(previous!==JSON.stringify([state.deal.title,state.deal.status,state.deal.commercial_stage]))event(state, '已更新商机信息或商业阶段。');
+                    return finish(state.deal);
+                }
+            }
+            if (path[2] === 'evidence' && method === 'GET') return finish(dealEvidence(state, path[3]));
+            if (path[2] === 'activity' && method === 'GET')
+                return finish({ items: state.deal.activity, next_cursor: null });
+            if (path[2] === 'refresh' && method === 'POST') {
+                revision(state.deal.revision, body.base_revision);
+                return finish(job(state, 'refresh'), 202);
+            }
+            if (path[2] === 'actions' && path[4] === 'resolve' && method === 'POST') {
+                revision(state.deal.revision, body.base_revision);
+                const action = state.deal.actions.find(a => a.id === path[3]);
+                if (!action)
+                    fail(404, 'not_found', '待办不存在。');
+                if(action.state!=='open'||!action.allowed_commands.includes(body.command as 'acknowledge'|'dismiss'))fail(409,'action_state_changed','该行动已改变，请刷新后再操作。');
+                if (typeof body.reason !== 'string' || !body.reason.trim())
+                    fail(422, 'validation_error', '请填写操作说明。');
+                if (body.command === 'acknowledge' && action.resolution_mode === 'acknowledgement') {
+                    action.state = 'completed';
+                    action.completed_at = now();
+                }
+                else if (body.command === 'dismiss') {
+                    action.state = 'dismissed';
+                }
+                else
+                    fail(422, 'invalid_action_command', '该任务需要补充证据，不能直接标记为已满足。');
+                action.allowed_commands = [];
+                event(state, '已记录待办处理结果；未确认的风险判定保持不变。', [], [action.id]);
+                return finish(state.deal);
+            }
+            if (path[2] === 'requirements' && path[4] === 'review' && method === 'POST') {
+                revision(state.deal.revision, body.base_revision);
+                const requirement = state.deal.requirements.find(r => r.id === path[3]);
+                if (!requirement)
+                    fail(404, 'not_found', '要求不存在。');
+                if (requirement.review_status !== 'proposed')
+                    fail(409, 'review_state_changed', '该要求已被处理。');
+                if(!['accept','reject'].includes(String(body.decision))||!String(body.reason??'').trim())fail(422,'validation_error','请选择处理决定并填写理由。');
+                requirement.review_status = body.decision === 'accept' ? 'accepted' : 'rejected';
+                return finish(job(state, 'refresh'), 202);
+            }
+        }
+        if (path[0] === 'jobs' && method === 'GET') {
+            const entry = state.jobs.get(path[1]);
+            if (!entry)
+                fail(404, 'not_found', '任务不存在。');
+            entry.polls++;
+            if (entry.value.status === 'queued')
+                entry.value.status = 'running';
+            else if (entry.value.status === 'running' && entry.polls >= 2)
+                complete(state, entry);
+            state.deal.active_jobs=state.deal.active_jobs.map(j=>j.id===entry.value.id?{...j,status:entry.value.status}:j);
+            return finish(entry.value);
+        }
+        if (key === 'knowledge' && method === 'GET')
+            return finish({ ...state.knowledge, proposed_claim_count: state.claims.filter(c => c.status === 'proposed' && c.subject.type !== 'deal').length });
+        if (key === 'companies' && method === 'GET') {
+            const q = url.searchParams.get('q')?.trim().toLowerCase();
+            return finish(paginate(url, externalCompanies(state).filter(c => !q || c.legal_name.toLowerCase().includes(q))));
+        }
+        if (path[0] === 'companies' && path.length === 2 && method === 'GET') {
+            const company = companySummary(state, path[1]);
+            if (!company) fail(404, 'not_found', '公司不存在。');
+            const identifiers = state.claims.flatMap(c => c.subject.type === 'company' && c.subject.id === company.id && c.kind === 'legal_identifier' && c.status === 'accepted' ? [{ scheme: c.value.scheme, jurisdiction: c.value.jurisdiction, value: c.value.identifier, evidence_id: c.evidence_ids[0] }] : []);
+            const linked = state.deal.status === 'active' && state.deal.parties.some(p => p.company_id === company.id);
+            const detail: CompanyDetail = { ...company, identifiers, linked_deals: linked ? [{ id: state.deal.id, title: state.deal.title }] : [] };
+            return finish(detail);
+        }
+        if (path[0] === 'evidence' && path.length === 2 && method === 'GET') {
+            return finish(sharedEvidence(state, path[1], url.searchParams.get('subject_type'), url.searchParams.get('subject_id')));
+        }
+        if (key === 'claims' && method === 'GET') {
+            const type = url.searchParams.get('subject_type'), subjectId = url.searchParams.get('subject_id'), status = url.searchParams.get('status');
+            requireSubject(state, type, subjectId);
+            return finish({ items: state.claims.filter(c => c.subject.type === type && c.subject.id === subjectId && (!status || c.status === status)), next_cursor: null });
+        }
+        if (path[0] === 'claims' && path.length === 2 && method === 'GET') {
+            const claim = state.claims.find(c => c.id === path[1]);
+            if (!claim)
+                fail(404, 'not_found', '事实不存在。');
+            return finish(claim);
+        }
+        if (path[0] === 'claims' && method === 'POST') {
+            const claim = state.claims.find(c => c.id === path[1]);
+            if (!claim)
+                fail(404, 'not_found', '事实不存在。');
+            const subject = body.subject as VersionedSubject;
+            version(state, subject);
+            if (subject.id !== claim.subject.id || subject.type !== claim.subject.type)
+                fail(404, 'not_found', '事实不属于当前资料对象。');
+            if (!String(body.reason ?? '').trim())
+                fail(422, 'validation_error', '请填写处理说明。');
+            if (path[2] === 'review') {
+                if (claim.status !== 'proposed')
+                    fail(409, 'review_state_changed', '该事实已被处理。');
+                if (!['accept', 'reject'].includes(String(body.decision)))
+                    fail(422, 'validation_error', '请选择有效决定。');
+                return finish(job(state, 'review', { type: subject.type, id: subject.id }, claim.id, body.decision === 'accept'), 202);
+            }
+            if (path[2] === 'corrections') {
+                const replacement = body.replacement as ClaimValue;
+                if (!validClaimValue(replacement) || !Array.isArray(body.evidence_ids) || body.evidence_ids.length === 0 || !body.evidence_ids.every(id => typeof id === 'string'))
+                    fail(422, 'validation_error', '更正需要结构化值与证据。');
+                for (const evidenceId of body.evidence_ids as string[]) {
+                    if (subject.type === 'deal') dealEvidence(state, evidenceId);
+                    else sharedEvidence(state, evidenceId, subject.type, subject.id);
+                }
+                const next = { ...clone(claim), ...replacement, id: crypto.randomUUID(), status: 'proposed', supersedes_id: claim.id, evidence_ids: body.evidence_ids, created_at: now(), reviewed_at: null } as Claim;
+                state.claims.push(next);
+                return finish(next, 201);
+            }
+        }
+        if (key === 'documents' && method === 'GET') {
+            const type = url.searchParams.get('subject_type'), subjectId = url.searchParams.get('subject_id');
+            requireSubject(state, type, subjectId);
+            return finish({ items: state.deal.documents.filter(d => type === 'deal' && subjectId === state.deal.id || d.subject.type === type && d.subject.id === subjectId), next_cursor: null });
+        }
+        if (key === 'documents/upload-intents' && method === 'POST') {
+            const subject = body.subject as VersionedSubject;
+            version(state, subject);
+            if (body.content_type !== 'application/pdf' || !String(body.file_name).toLowerCase().endsWith('.pdf'))
+                fail(415, 'unsupported_media_type', '目前支持 PDF 文件。');
+            const size = Number(body.size_bytes);
+            if (!Number.isInteger(size) || size <= 0)
+                fail(422, 'upload_invalid', '文件为空。');
+            if (size > 6000000)
+                fail(413, 'upload_too_large', 'PDF 文件需小于 6 MB。');
+            if (body.action_id) {
+                const a = state.deal.actions.find(a => a.id === body.action_id);
+                if (subject.type !== 'deal' || !a || a.resolution_mode !== 'evidence' || a.state !== 'open')
+                    fail(422, 'invalid_action_command', '请选择当前商机的证据待办。');
+            }
+            if(body.document_id){const existing=state.deal.documents.find(d=>d.id===body.document_id);if(!existing||existing.subject.type!==subject.type||existing.subject.id!==subject.id)fail(404,'not_found','文档不属于当前资料对象。');}
+            const upload: Upload = { id: crypto.randomUUID(), token: crypto.randomUUID(), subject, documentId: body.document_id ? String(body.document_id) : crypto.randomUUID(), versionId: crypto.randomUUID(), filename: String(body.file_name), size, finalised: false, expires: Date.now() + 600000, actionId: body.action_id ? String(body.action_id) : null };
+            state.uploads.set(upload.id, upload);
+            uploads.set(upload.id, { state, upload });
+            return finish({ upload_intent_id: upload.id, document_id: upload.documentId, version_id: upload.versionId, upload: { url: `/api/v1/_fixture/uploads/${upload.id}?token=${upload.token}`, method: 'PUT', headers: { 'Content-Type': 'application/pdf' } }, expires_at: new Date(upload.expires).toISOString(), max_size_bytes: 6000000 }, 201);
+        }
+        if (path[0] === 'documents' && path[2] === 'versions' && path[4] === 'finalise' && method === 'POST') {
+            const upload = state.uploads.get(String(body.upload_intent_id));
+            if (!upload || upload.documentId !== path[1] || upload.versionId !== path[3])
+                fail(404, 'not_found', '上传请求不存在。');
+            if (Date.now() > upload.expires)
+                fail(410, 'upload_intent_expired', '上传已过期。');
+            if(!body.subject||upload.subject.type!==(body.subject as VersionedSubject).type||upload.subject.id!==(body.subject as VersionedSubject).id||('base_revision' in upload.subject?upload.subject.base_revision!==(body.subject as {base_revision:number}).base_revision:upload.subject.base_knowledge_revision!==(body.subject as {base_knowledge_revision:number}).base_knowledge_revision))fail(409,'stale_revision','上传对象或版本与原请求不一致。');
+            version(state, body.subject as VersionedSubject);
+            if (!upload.bytes)
+                fail(422, 'upload_invalid', '请先上传文件。');
+            if (upload.finalised)
+                fail(409, 'upload_already_finalised', '文件已提交。');
+            upload.finalised = true;
+            const source = { ...clone(e204.provenance), provenance: "synthetic" as const };
+            const previousDocument=state.deal.documents.find(d=>d.id===upload.documentId);
+            const document: DocumentSummary = { id: upload.documentId, title: upload.filename, subject: { type: upload.subject.type, id: upload.subject.id }, latest_version: { id: upload.versionId, version_no: (previousDocument?.latest_version.version_no??0)+1, file_name: upload.filename, content_type: 'application/pdf', size_bytes: upload.size, parse_state: 'needs_review', source_snapshot_id: source.source_snapshot_id, provenance: source }, updated_at: now() };
+            if(previousDocument)state.deal.documents=state.deal.documents.map(d=>d.id===document.id?document:d);else state.deal.documents.push(document);
+            state.versions.set(document.latest_version.id,clone(document.latest_version));
+            const accepted=job(state,'ingest',{type:upload.subject.type,id:upload.subject.id});state.jobs.get(accepted.job_id)!.uploadId=upload.id;return finish(accepted,202);
+        }
+        if(path[0]==='document-versions'&&method==='GET'){
+            const document=state.versions.get(path[1]);
+            if(!document)fail(404,'not_found','文档版本不存在。');
+            if(path[2]==='file'){
+                const token=crypto.randomUUID(),expires=Date.now()+300000;state.downloads.set(token,{versionId:path[1],expires});
+                return finish({url:`/api/v1/document-versions/${path[1]}/content?token=${token}`,expires_at:new Date(expires).toISOString(),file_name:document.file_name,content_type:'application/pdf'});
+            }
+            if(path[2]==='content'){
+                const grant=state.downloads.get(url.searchParams.get('token')??'');
+                if(!grant||grant.versionId!==path[1]||Date.now()>grant.expires)fail(403,'operation_forbidden','文件链接已过期，请重新打开。');
+                const upload=[...state.uploads.values()].find(u=>u.versionId===path[1]);const bytes=upload?.bytes??simplePdf();
+                return new Response(bytes as BodyInit,{headers:{'Content-Type':'application/pdf','Cache-Control':'no-store','X-Data-Source':'fixtures'}});
+            }
+        }
+        if (key === 'connections' && method === 'GET')
+            return finish({ items: state.connections });
+        if (path[0] === 'connections' && path[2] === 'resources') {
+            const connection = state.connections.find(c => c.id === path[1]);
+            if (!connection)
+                fail(404, 'not_found', '连接不存在。');
+            revision(connection.revision, body.base_revision);
+            if (method === 'POST') {
+                if (!['chat', 'document'].includes(String(body.resource_type)) || !String(body.external_id ?? '').trim())
+                    fail(422, 'validation_error', '请填写资源类型和标识。');
+                let resource = connection.resources.find(r => r.external_id === body.external_id);
+                if (!resource) {
+                    resource = { id: crypto.randomUUID(), resource_type: body.resource_type as 'chat' | 'document', external_id: String(body.external_id), title: String(body.external_id), enabled: true, access_status: 'unknown' };
+                    connection.resources.push(resource);
+                }
+                connection.revision++;
+                return finish({ connection, resource }, 201);
+            }
+            if (method === 'PATCH') {
+                const resource = connection.resources.find(r => r.id === path[3]);
+                if (!resource)
+                    fail(404, 'not_found', '资源不存在。');
+                if (typeof body.enabled !== 'boolean')
+                    fail(422, 'validation_error', '无效的连接状态。');
+                resource.enabled = body.enabled;
+                connection.revision++;
+                return finish(connection);
+            }
+        }
+        if (key === 'members' && method === 'GET')
+            return finish({ items: state.members });
+        if (key === 'members' && method === 'POST') {
+            if (!String(body.feishu_open_id ?? '').trim() || !['owner', 'editor', 'viewer'].includes(String(body.role)))
+                fail(422, 'validation_error', '请填写成员标识与角色。');
+            const member = state.members.find(m => m.feishu_open_id === body.feishu_open_id);
+            if (member)
+                return finish(member);
+            const next: Member = { id: crypto.randomUUID(), user_id: crypto.randomUUID(), display_name: String(body.feishu_open_id), feishu_open_id: String(body.feishu_open_id), role: body.role as Member['role'], status: 'active', revision: 1 };
+            state.members.push(next);
+            return finish(next, 201);
+        }
+        if (path[0] === 'members' && method === 'PATCH') {
+            const member = state.members.find(m => m.id === path[1]);
+            if (!member)
+                fail(404, 'not_found', '成员不存在。');
+            revision(member.revision, body.base_revision);
+            if(body.role===undefined&&body.status===undefined)fail(422,'validation_error','至少修改角色或成员状态。');
+            if (member.role === 'owner' && (body.role && body.role !== 'owner' || body.status === 'disabled') && state.members.filter(m => m.role === 'owner' && m.status === 'active').length === 1)
+                fail(409, 'last_owner_required', '工作区至少需要一名管理员。');
+            if (body.role) {
+                if (!['owner', 'editor', 'viewer'].includes(String(body.role)))
+                    fail(422, 'validation_error', '无效的角色。');
+                member.role = body.role as Member['role'];
+            }
+            if (body.status) {
+                if (!['active', 'disabled'].includes(String(body.status)))
+                    fail(422, 'validation_error', '无效的成员状态。');
+                member.status = body.status as Member['status'];
+            }
+            member.revision++;
+            return finish(member);
+        }
+        fail(404, 'not_found', '请求的资源不存在。');
+    }
+    catch (error) {
+        if (error instanceof FixtureError)
+            return result({ error: { code: error.code, message: error.message, details: error.details, request_id: crypto.randomUUID() } }, error.status);
+        return result({ error: { code: 'fixture_failure', message: '本地接口数据处理失败。', details: {}, request_id: crypto.randomUUID() } }, 500);
+    }
+}

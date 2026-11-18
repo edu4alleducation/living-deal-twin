@@ -2,11 +2,11 @@
 
 **知己知彼，出海有底**
 
-A shared Next.js / FastAPI foundation for an evidence-backed overseas opportunity workspace. Phase A provides a read-only synthetic Twin stored in local PostgreSQL. This page verifies the connection between the applications; the full intelligence workspace is a later milestone.
+An evidence-backed overseas opportunity workspace built with Next.js and FastAPI. The frontend MVP includes Twins, shared company/product knowledge and Feishu connection settings. Its explicit local fixture adapter supports frontend development while the backend implements the agreed API; the existing FastAPI bootstrap remains read-only.
 
 | Folder | Responsibility |
 | --- | --- |
-| `frontend/` | Next.js App Router, TypeScript, Tailwind, generated API types and minimal connected page |
+| `frontend/` | Next.js App Router, TypeScript, product pages and a replaceable HTTP API adapter |
 | `backend/` | FastAPI, typed public models, SQLAlchemy, Alembic, local seed and tests |
 | `contracts/` | Generated OpenAPI and validated shared JSON examples |
 | `scripts/` | Contract export, seed entry points and local database initialization |
@@ -64,11 +64,40 @@ Open [the local app](http://127.0.0.1:3000). FastAPI exposes [health](http://127
 
 The web server uses server-side `API_BASE_URL`; database and provider credentials never belong in browser variables. Both applications can build/start independently; the page shows a recovery state when the API is unavailable and an empty state when no case has been seeded.
 
-## Local identity and production boundary
+## Frontend MVP usage
 
-Fixture identity is deliberately opt-in with `APP_ENV=local` and `LOCAL_FIXTURE_ACCESS=true`. It grants read access to the seeded synthetic workspace only. Production configuration rejects this bypass. No real sign-in is implemented in Phase A: nonfixture case access fails closed until the selected hosted identity/session validation and workspace membership handling are delivered.
+The intended MVP is team-only. The entry route is `/sign-in` with the intended Feishu sign-in flow, followed by Twins (`/twins`, `/twins/[id]`), external Companies (`/companies`, `/companies/[id]`) and Our company (`/knowledge`). The top-right user menu opens Workspace settings (`/settings`), which contains Feishu resources and team access; `/settings/connections` redirects there. There are no guest, anonymous or public-demo features.
 
-The original plan targets Supabase PostgreSQL, Auth and private Storage. The newer [shared schema draft](docs/schema.md) records the Feishu identity and isolated judge-demo direction; the session-provider choice remains open. Private file downloads, provider calls, mutations, scenario execution, jobs and deployed permissions are **pending**. Do not expose the fixture server publicly or equate a local production frontend build with a production-ready authenticated service.
+For explicit local frontend development, set `PRODUCT_API_MODE=fixtures` in `frontend/.env.local`. This selects the local fixture API and keeps the returned session in `mode: "team"`:
+
+```sh
+PRODUCT_API_MODE=fixtures
+```
+
+To inspect the frontend without FastAPI or PostgreSQL:
+
+```sh
+cd frontend
+npm ci
+PRODUCT_API_MODE=fixtures npm run dev -- --hostname 127.0.0.1 --port 3001
+```
+
+Open `http://127.0.0.1:3001/twins`. In fixture mode, sign-in explicitly offers “Continue local workspace”; logout and re-entry preserve that browser's saved sample state until the local process/session expires. This does not authenticate with Feishu.
+
+The default is backend mode. It sends requests to the server-side `API_BASE_URL` and does not fall back to fixtures when that backend is unavailable:
+
+```sh
+PRODUCT_API_MODE=backend
+API_BASE_URL=http://127.0.0.1:8000
+```
+
+Fixture mode is blocked on Vercel. Its predefined parse, research and job outputs are local fixture values with synthetic provenance; they are not live provider results, an AI verification claim or proof that the backend contract is implemented. Keep those labels visible in the UI.
+
+## Local fixture and production boundary
+
+The backend bootstrap remains deliberately local with `APP_ENV=local` and `LOCAL_FIXTURE_ACCESS=true`; it grants access only to the seeded synthetic workspace and rejects that bypass in production. The frontend `PRODUCT_API_MODE=fixtures` setting is likewise development-only. Real product access is an authorised Feishu team session; provider/session integration remains a backend-owned boundary until it is delivered and verified. The local fixture adapter in `frontend/src/lib/product-api/fixtures.ts` is development data; the UI consumes `client.ts`, whose requests use the proposed shared contract. `types.ts` temporarily expresses the proposed wire extensions until backend adoption regenerates canonical types.
+
+The original plan targets Supabase PostgreSQL, Auth and private Storage. The newer [shared schema draft](docs/schema.md) records Feishu team identity and team-only access; the session-provider choice remains open. Private file downloads, provider calls, mutations, scenario execution, jobs and deployed permissions are **pending**. Do not expose the fixture server publicly or equate a local production frontend build with a production-ready authenticated service.
 
 ## Contract workflow
 
@@ -111,11 +140,12 @@ npm run typecheck
 npm run build
 ```
 
-The integrated browser check needs the migrated/seeded API running on port 8000 and the frontend production build. It starts its own frontend server:
+The focused frontend browser checks use the local fixture API and the frontend production build. They start their own frontend server on port 3002; neither PostgreSQL nor FastAPI is required. They cover evidence upload/review with an isolated finding update, plus company/deal navigation, scoped shared sources, mobile settings, API error recovery, empty search and extension-compatible hydration:
 
 ```sh
 cd frontend
 npx playwright install chromium
+npm run build
 npm run test:e2e
 ```
 
@@ -125,6 +155,6 @@ Run checks relevant to the change. Use full-stack integration tests when cross-s
 
 Stop the dev servers with Ctrl-C and stop only this project's database with `docker compose stop postgres`. Keep the volume for later work.
 
-Phase A changes stay local until the owner approves the exact Git actions. After the shared scaffold is approved and published, the frontend branch must start from that exact commit. Phase B first proposes the UI sitemap, components, tokens, interactions and integration strategy for approval. It must preserve the shared backend contract and the teammate's work.
+Frontend MVP work is on `codex/frontend-mvp`, based on the published shared scaffold and API draft. It preserves the backend and generated contracts. Committing, pushing and merging this branch require the owner's explicit approval. Next integration work replaces the fixture provider with the backend implementation and verifies real Feishu sessions, ingestion and provider results.
 
 For Vercel, use separate project roots `frontend/` (Next.js) and `backend/` (FastAPI). Configure hosted database/auth/storage access and run migrations separately before release. No deployment, queue, schedule or provider validation is claimed by this bootstrap.

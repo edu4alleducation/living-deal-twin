@@ -1,0 +1,120 @@
+import type { Session, Page, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
+export class ApiError extends Error {
+    constructor(public status: number, public code: string, message: string, public details: Record<string, unknown> = {}) { super(message); this.name = 'ApiError'; }
+}
+let csrfToken = '';
+let sessionPromise: Promise<Session> | null = null;
+let source: 'fixtures' | 'backend' | null = null;
+export function getApiSource() { return source; }
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    if (path !== '/session' && !csrfToken)
+        await productApi.getSession();
+    const headers = new Headers(init.headers);
+    headers.set('Accept', 'application/json');
+    if (init.body)
+        headers.set('Content-Type', 'application/json');
+    if (init.method && !['GET', 'HEAD'].includes(init.method)) {
+        if (!csrfToken && path !== '/session')
+            await productApi.getSession();
+        headers.set('X-CSRF-Token', csrfToken);
+        headers.set('Idempotency-Key', crypto.randomUUID());
+    }
+    let response: Response;
+    try {
+        response = await fetch('/api/v1' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+    }
+    catch {
+        throw new ApiError(0, 'network_unavailable', '暂时无法连接业务服务，请重试。');
+    }
+    const hint = response.headers.get('X-Data-Source');
+    if (hint === 'fixtures' || hint === 'backend')
+        source = hint;
+    if (response.status === 204)
+        return undefined as T;
+    const payload = await response.json().catch(() => null);
+    if (!response.ok) {
+        if (response.status === 401)
+            csrfToken = '';
+        throw new ApiError(response.status, payload?.error?.code ?? 'request_failed', payload?.error?.message ?? '请求失败，请稍后重试。', payload?.error?.details ?? {});
+    }
+    if (payload === null)
+        throw new ApiError(502, 'invalid_response', '业务服务返回的数据格式不正确。');
+    return payload as T;
+}
+const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
+const id = encodeURIComponent;
+function query(values: Record<string, string | number | undefined>) { const params = new URLSearchParams(); for (const [key, value] of Object.entries(values))
+    if (value !== undefined && value !== "")
+        params.set(key, String(value)); return params.size ? '?' + params.toString() : ''; }
+export const productApi = {
+    getSession(): Promise<Session> {
+        if (!sessionPromise)
+            sessionPromise = request<Session>('/session').then(result => { csrfToken = result.csrf_token; return result; }).finally(() => { sessionPromise = null; });
+        return sessionPromise;
+    },
+    listDeals: (filters: {
+        q?: string;
+        status?: Lifecycle;
+        commercial_stage?: Stage;
+        company_id?: string;
+        cursor?: string;
+        limit?: number;
+    } = {}) => request<Page<DealListItem>>('/deals' + query(filters)),
+    getDeal: (dealId: string) => request<DealDetail>('/deals/' + id(dealId)),
+    updateDeal: (dealId: string, body: {
+        base_revision: number;
+        title?: string;
+        commercial_stage?: Stage;
+        status?: Lifecycle;
+    }) => request<DealDetail>('/deals/' + id(dealId), json('PATCH', body)),
+    getEvidence: (dealId: string, evidenceId: string) => request<Evidence>(`/deals/${id(dealId)}/evidence/${id(evidenceId)}`),
+    getActivity: (dealId: string) => request<Page<Activity>>(`/deals/${id(dealId)}/activity`),
+    listCompanies: (filters: { q?: string; cursor?: string; limit?: number } = {}) => request<Page<CompanySummary>>('/companies' + query(filters)),
+    getSharedEvidence: (subject: { type: 'company' | 'product'; id: string }, evidenceId: string) => request<Evidence>('/evidence/' + id(evidenceId) + query({ subject_type: subject.type, subject_id: subject.id })),
+    getCompany: (companyId: string) => request<CompanyDetail>('/companies/' + id(companyId)),
+    getKnowledge: () => request<Knowledge>('/knowledge'),
+    getClaims: (subject: Subject, status?: ReviewState) => request<Page<Claim>>('/claims' + query({ subject_type: subject.type, subject_id: subject.id, status })),
+    getDocuments: (subject: Subject) => request<Page<DocumentSummary>>('/documents' + query({ subject_type: subject.type, subject_id: subject.id })),
+    getJob: (jobId: string) => request<Job>('/jobs/' + id(jobId)),
+    refreshDeal: (dealId: string, revision: number) => request<JobAccepted>(`/deals/${id(dealId)}/refresh`, json('POST', { base_revision: revision })),
+    reviewClaim: (claimId: string, subject: VersionedSubject, decision: 'accept' | 'reject', reason: string) => request<JobAccepted>(`/claims/${id(claimId)}/review`, json('POST', { subject, decision, reason })),
+    correctClaim: (claimId: string, subject: VersionedSubject, replacement: ClaimValue, evidenceIds: string[], reason: string) => request<Claim>(`/claims/${id(claimId)}/corrections`, json('POST', { subject, replacement, evidence_ids: evidenceIds, reason })),
+    reviewRequirement: (dealId: string, requirementId: string, revision: number, decision: 'accept' | 'reject', reason: string) => request<JobAccepted>(`/deals/${id(dealId)}/requirements/${id(requirementId)}/review`, json('POST', { base_revision: revision, decision, reason })),
+    resolveAction: (dealId: string, actionId: string, revision: number, command: 'acknowledge' | 'dismiss', reason: string) => request<DealDetail>(`/deals/${id(dealId)}/actions/${id(actionId)}/resolve`, json('POST', { base_revision: revision, command, reason })),
+    async uploadDocument(input: {
+        subject: VersionedSubject;
+        file: File;
+        actionId?: string;
+        documentId?: string;
+    }): Promise<JobAccepted> {
+        const intent = await request<UploadIntent>('/documents/upload-intents', json('POST', { subject: input.subject, document_id: input.documentId ?? null, title: input.file.name, file_name: input.file.name, content_type: input.file.type || "application/pdf", size_bytes: input.file.size, action_id: input.actionId ?? null }));
+        let response: Response;
+        try {
+            response = await fetch(intent.upload.url, { method: intent.upload.method, headers: intent.upload.headers, body: input.file, credentials: 'omit' });
+        }
+        catch {
+            throw new ApiError(0, 'upload_failed', '文件上传中断，请重试。');
+        }
+        if (!response.ok)
+            throw new ApiError(response.status, 'upload_failed', '文件未能上传，请重试。');
+        return request<JobAccepted>(`/documents/${id(intent.document_id)}/versions/${id(intent.version_id)}/finalise`, json('POST', { upload_intent_id: intent.upload_intent_id, subject: input.subject }));
+    },
+    getFile: (versionId: string) => request<FileAccess>(`/document-versions/${id(versionId)}/file`),
+    getConnections: () => request<{
+        items: Connection[];
+    }>('/connections'),
+    addResource: (connectionId: string, revision: number, type: 'chat' | 'document', externalId: string) => request<{
+        connection: Connection;
+        resource: Connection['resources'][number];
+    }>(`/connections/${id(connectionId)}/resources`, json('POST', { base_revision: revision, resource_type: type, external_id: externalId })),
+    setResource: (connectionId: string, resourceId: string, revision: number, enabled: boolean) => request<Connection>(`/connections/${id(connectionId)}/resources/${id(resourceId)}`, json('PATCH', { base_revision: revision, enabled })),
+    getMembers: () => request<{
+        items: Member[];
+    }>('/members'),
+    addMember: (feishuOpenId: string, role: Role) => request<Member>('/members', json('POST', { feishu_open_id: feishuOpenId, role })),
+    updateMember: (memberId: string, revision: number, changes: {
+        role?: Role;
+        status?: 'active' | 'disabled';
+    }) => request<Member>(`/members/${id(memberId)}`, json('PATCH', { base_revision: revision, ...changes })),
+    async logout() { await request<void>('/session', { method: 'DELETE' }); csrfToken = ''; },
+};
