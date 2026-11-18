@@ -54,3 +54,9 @@ Only an extra EOF blank line was removed after functional verification; the runb
 The acceptance servers were stopped after verification. The project's isolated PostgreSQL container and seeded local volume are retained for subsequent work. Ignored local app configuration was prepared from the examples. No other Docker services were changed or stopped.
 
 Owner-approved publication plan: one commit on `main`, message `chore: bootstrap shared Living Deal Twin applications`, then a normal fast-forward push to `origin/main`. The base was refreshed before publication. Do not create the frontend branch or start substantial Phase B implementation without the next agreed checkpoint.
+
+## Owner decision after bootstrap
+
+On 2026-11-18, the owner requested removal of automated CI for the foreseeable future and authorized a local commit. The CI workflow is removed; the README retains manual backend, frontend, contract and browser verification commands. This decision supersedes the original brief’s CI requirement. Reintroduce CI only when the owner requests it.
+
+The initial [GitHub Actions run](https://github.com/kjcheong03/living-deal-twin/actions/runs/44242686752) passed the backend checks, contract checks and frontend build, then failed while installing Chromium: the floating Ubuntu runner resolved to Ubuntu 26.04, which pinned Playwright 1.58.2 did not support. The proposed Ubuntu 24.04 runner patch was superseded by the removal decision. The original local verification results above remain a historical record of the bootstrap; they do not imply automated CI is active.

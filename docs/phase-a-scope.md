@@ -6,6 +6,7 @@ Phase A establishes the shared, locally runnable application. Full frontend desi
 
 - `implementation-plan.md` preserves the supplied implementation plan verbatim. It is a specification of planned work, not evidence that integrations are implemented.
 - The supplied master brief narrows this milestone to a shared bootstrap: read-only seeded case, shared types/examples, database, development tooling and CI.
+- **Owner decision, 2026-11-18:** remove automated CI for the foreseeable future. This supersedes the CI requirements in the master brief and preserved implementation plan. Keep the documented manual checks; reintroduce CI only when the owner requests it.
 - The user explicitly requires a checkpoint after Phase A and before any push to `main`. Commits, branch creation, pushes and other protected Git actions remain subject to explicit user approval.
 - No original `docs/deal-twin/fixtures/reference-case.json` or research assets were present in the cloned repository. The shared bootstrap fixtures must be labelled synthetic, with no claim of a verified tender clause or live screening.
 

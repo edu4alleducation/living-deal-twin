@@ -83,7 +83,7 @@ npm run generate:api
 npm run check:api
 ```
 
-Review model changes together with generated OpenAPI, TypeScript and fixtures. CI fails on drift. Never add a separate frontend readiness evaluator or present a hypothetical change as saved case state.
+Review model changes together with generated OpenAPI, TypeScript and fixtures. Run the contract and generated-type checks above manually to catch drift. Never add a separate frontend readiness evaluator or present a hypothetical change as saved case state.
 
 No original reference JSON or research report was present in the cloned repository. Bootstrap fixtures explicitly use synthetic source data, including the 600-unit portfolio and 700-unit quantity comparison. Tender applicability and lot mapping remain unresolved; screening is unavailable. The preserved [implementation plan](docs/implementation-plan.md) describes later work, and [milestone scope](docs/phase-a-scope.md) records the publication checkpoint.
 
@@ -117,7 +117,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-`.github/workflows/ci.yml` installs from both locks, migrates a fresh PostgreSQL service, seeds twice, checks schema and contracts, runs backend checks, lints/types/builds the frontend and exercises the browser-to-API path. Local evidence and unverified hosted integrations are recorded separately in `docs/phase-a-verification.md`; a workflow file alone is not a passed GitHub Actions run.
+Run these checks manually before publishing changes. Automated CI is removed for the foreseeable future by the owner’s decision on 2026-11-18; reintroduce it only when the owner requests it. Local evidence and unverified hosted integrations are recorded in `docs/phase-a-verification.md`. The owner’s current decision supersedes CI requirements in the preserved implementation plan.
 
 ## Shutdown and next milestone
 
