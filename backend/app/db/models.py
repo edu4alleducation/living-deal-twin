@@ -73,7 +73,8 @@ class SourceSnapshot(Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "id", name="uq_source_snapshots_workspace_id_id"),
         CheckConstraint(
-            "provenance IN ('live', 'replay', 'synthetic')", name="ck_source_snapshot_provenance"
+            "provenance IN ('live', 'replay', 'synthetic', 'provided')",
+            name="ck_source_snapshot_provenance",
         ),
         Index(
             "ix_source_snapshots_workspace_source", "workspace_id", "source_system", "external_id"
@@ -100,6 +101,13 @@ class Company(Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "id", name="uq_companies_workspace_id_id"),
         Index("ix_companies_workspace_legal_name", "workspace_id", "legal_name"),
+        Index(
+            "uq_companies_workspace_manufacturer",
+            "workspace_id",
+            unique=True,
+            postgresql_where=text("is_our_company"),
+            sqlite_where=text("is_our_company = 1"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
@@ -109,6 +117,9 @@ class Company(Base):
     legal_name: Mapped[str] = mapped_column(String(255), nullable=False)
     jurisdiction: Mapped[str | None] = mapped_column(String(2))
     description: Mapped[str | None] = mapped_column(Text)
+    is_our_company: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
 
 
 class Product(Base):
@@ -146,6 +157,10 @@ class Opportunity(Base):
             "workspace_id", "source_system", "external_id", name="uq_opportunities_source_external"
         ),
         Index("ix_opportunities_workspace_status", "workspace_id", "status"),
+        CheckConstraint(
+            "counterparty_role IN ('buyer', 'distributor', 'partner')",
+            name="ck_opportunity_counterparty_role",
+        ),
         ForeignKeyConstraint(
             ["workspace_id", "source_snapshot_id"],
             ["source_snapshots.workspace_id", "source_snapshots.id"],
@@ -162,6 +177,7 @@ class Opportunity(Base):
     external_id: Mapped[str] = mapped_column(String(255), nullable=False)
     title: Mapped[str] = mapped_column(String(500), nullable=False)
     buyer_label: Mapped[str | None] = mapped_column(String(255))
+    counterparty_role: Mapped[str | None] = mapped_column(String(30))
     market: Mapped[str | None] = mapped_column(String(120))
     deadline_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     source_snapshot_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
@@ -218,6 +234,9 @@ class Deal(Base):
     recommendation_state: Mapped[str | None] = mapped_column(String(40))
     recommendation_summary: Mapped[str | None] = mapped_column(Text)
     recommendation_main_blocker: Mapped[str | None] = mapped_column(Text)
+    notice_sha256: Mapped[str | None] = mapped_column(String(64))
+    source_checked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    source_check_status: Mapped[str | None] = mapped_column(String(24))
     created_by: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
     )

@@ -1,0 +1,564 @@
+from __future__ import annotations
+
+import hashlib
+import uuid
+from typing import Annotated, Literal
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
+from fastapi.responses import Response
+from pydantic import Field, HttpUrl, StringConstraints, field_validator, model_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.providers import get_provider_client
+from app.api.routes import ERROR_RESPONSES, _detail, _get_deal, opportunity_summary
+from app.api.schemas import (
+    DealDetail,
+    JobStatus,
+    OpportunitySummary,
+    ScenarioPreview,
+    ScenarioPreviewRequest,
+    StrictModel,
+    UpdatedTwin,
+)
+from app.auth import Identity, get_current_identity
+from app.config import get_settings
+from app.db.models import (
+    Company,
+    Deal,
+    DealEvent,
+    DealParty,
+    Evidence,
+    Opportunity,
+    Product,
+    SourceSnapshot,
+    Workspace,
+    utc_now,
+)
+from app.db.session import get_db
+from app.db.workflows import CaseJob, EvidenceDocument
+from app.errors import APIError
+from app.integrations.providers import ProviderClient
+from app.services import mutations
+from app.services.documents import MAX_PDF_BYTES, PrivateStorage
+from app.services.monitoring import fetch_notice
+
+router = APIRouter(prefix="/api/v1", tags=["workflow"], responses=ERROR_RESPONSES)
+
+
+class RevisionRequest(StrictModel):
+    base_revision: int = Field(ge=1)
+
+
+class DocumentReview(RevisionRequest):
+    decision: Literal["accept", "reject"]
+    reference_id: str | None = Field(default=None, max_length=100)
+    units: int | None = Field(default=None, ge=1, le=99_999_999)
+
+
+class QuantityRuleRequest(RevisionRequest):
+    clause_evidence_id: uuid.UUID
+    label: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    scope_note: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
+    ]
+    threshold_units: int = Field(ge=1, le=99_999_999)
+    applicability: Literal["applicable", "unresolved"]
+    lot_ref: str | None = Field(default=None, max_length=120)
+
+
+class DocumentSummary(StrictModel):
+    id: uuid.UUID
+    filename: str
+    review_state: Literal["pending", "accepted", "rejected"]
+    reference_id: str | None
+    units: int | None
+
+
+class DocumentList(StrictModel):
+    items: list[DocumentSummary]
+
+
+class OpportunityList(StrictModel):
+    items: list[OpportunitySummary]
+    next_cursor: str | None = None
+
+
+class CompanySummary(StrictModel):
+    id: uuid.UUID
+    legal_name: str
+    jurisdiction: str | None
+
+
+class CompanyDetail(CompanySummary):
+    description: str | None
+    deal_ids: list[uuid.UUID]
+
+
+class CompanyList(StrictModel):
+    items: list[CompanySummary]
+    next_cursor: str | None = None
+
+
+class ManualLead(StrictModel):
+    submission_id: uuid.UUID
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    market: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
+    counterparty_name: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+    ]
+    counterparty_role: Literal["buyer", "distributor", "partner"]
+    source_url: HttpUrl | None = None
+
+    @field_validator("source_url")
+    @classmethod
+    def require_shareable_url(cls, value: HttpUrl | None) -> HttpUrl | None:
+        if value and (
+            value.scheme != "https" or value.username is not None or value.password is not None
+        ):
+            raise ValueError("Use an HTTPS source link without embedded credentials")
+        return value
+
+
+class CreateDeal(StrictModel):
+    opportunity_id: uuid.UUID | None = None
+    lead: ManualLead | None = None
+    manufacturer_company_id: uuid.UUID | None = None
+    product_id: uuid.UUID | None = None
+
+    @model_validator(mode="after")
+    def require_one_source(self) -> CreateDeal:
+        if (self.opportunity_id is None) == (self.lead is None):
+            raise ValueError("Choose a saved opportunity or supply one new lead")
+        return self
+
+
+def _record_manual_lead(db: Session, workspace_id: uuid.UUID, lead: ManualLead) -> Opportunity:
+    external_id = str(lead.submission_id)
+    digest = hashlib.sha256(lead.model_dump_json().encode()).hexdigest()
+    existing = db.execute(
+        select(Opportunity, SourceSnapshot)
+        .join(
+            SourceSnapshot,
+            (SourceSnapshot.id == Opportunity.source_snapshot_id)
+            & (SourceSnapshot.workspace_id == Opportunity.workspace_id),
+        )
+        .where(
+            Opportunity.workspace_id == workspace_id,
+            Opportunity.source_system == "manual",
+            Opportunity.external_id == external_id,
+        )
+    ).one_or_none()
+    if existing:
+        opportunity, source = existing
+        if source.content_sha256 != digest:
+            raise APIError(
+                409, "idempotency_conflict", "This submission has different lead details"
+            )
+        return opportunity
+
+    source = SourceSnapshot(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        source_system="manual",
+        external_id=external_id,
+        retrieved_at=utc_now(),
+        content_sha256=digest,
+        source_url=str(lead.source_url) if lead.source_url else None,
+        provenance="provided",
+    )
+    db.add(source)
+    db.flush()
+    opportunity = Opportunity(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        source_system="manual",
+        external_id=external_id,
+        source_snapshot_id=source.id,
+        status="recorded",
+        title=lead.title,
+        market=lead.market,
+        buyer_label=lead.counterparty_name,
+        counterparty_role=lead.counterparty_role,
+    )
+    db.add(opportunity)
+    db.flush()
+    return opportunity
+
+
+@router.get("/opportunities", response_model=OpportunityList)
+def opportunities(
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> OpportunityList:
+    rows = db.execute(
+        select(Opportunity, SourceSnapshot)
+        .outerjoin(
+            SourceSnapshot,
+            (SourceSnapshot.id == Opportunity.source_snapshot_id)
+            & (SourceSnapshot.workspace_id == Opportunity.workspace_id),
+        )
+        .where(Opportunity.workspace_id == identity.workspace_id)
+        .order_by(Opportunity.created_at.desc(), Opportunity.id)
+        .limit(100)
+    )
+    return OpportunityList(items=[opportunity_summary(lead, source) for lead, source in rows])
+
+
+@router.get("/companies", response_model=CompanyList)
+def companies(
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> CompanyList:
+    rows = db.scalars(
+        select(Company)
+        .where(Company.workspace_id == identity.workspace_id)
+        .order_by(Company.legal_name, Company.id)
+        .limit(100)
+    )
+    return CompanyList(
+        items=[
+            CompanySummary(id=r.id, legal_name=r.legal_name, jurisdiction=r.jurisdiction)
+            for r in rows
+        ]
+    )
+
+
+@router.get("/companies/{company_id}", response_model=CompanyDetail)
+def company_detail(
+    company_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> CompanyDetail:
+    company = db.scalar(
+        select(Company).where(
+            Company.id == company_id,
+            Company.workspace_id == identity.workspace_id,
+        )
+    )
+    if company is None:
+        raise APIError(404, "not_found", "Company not found", {})
+    deal_ids = db.scalars(
+        select(DealParty.deal_id)
+        .where(
+            DealParty.company_id == company_id,
+            DealParty.workspace_id == identity.workspace_id,
+        )
+        .distinct()
+        .order_by(DealParty.deal_id)
+        .limit(100)
+    ).all()
+    return CompanyDetail(
+        id=company.id,
+        legal_name=company.legal_name,
+        jurisdiction=company.jurisdiction,
+        description=company.description,
+        deal_ids=list(deal_ids),
+    )
+
+
+@router.post("/deals", status_code=201, response_model=DealDetail)
+def create_deal(
+    body: CreateDeal,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> DealDetail:
+    mutations.require_editor(identity)
+    workspace_id = identity.workspace_id
+    db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
+    opportunity = (
+        _record_manual_lead(db, workspace_id, body.lead)
+        if body.lead
+        else db.scalar(
+            select(Opportunity).where(
+                Opportunity.workspace_id == workspace_id,
+                Opportunity.id == body.opportunity_id,
+            )
+        )
+    )
+    if not opportunity:
+        raise APIError(404, "not_found", "Opportunity not found", {})
+    company_id = body.manufacturer_company_id or db.scalar(
+        select(Company.id).where(Company.workspace_id == workspace_id, Company.is_our_company)
+    )
+    company = db.scalar(
+        select(Company).where(
+            Company.id == company_id,
+            Company.workspace_id == workspace_id,
+        )
+    )
+    if not company:
+        raise APIError(422, "manufacturer_required", "Select a manufacturer in this workspace", {})
+    if body.product_id and not db.scalar(
+        select(Product.id).where(
+            Product.workspace_id == workspace_id,
+            Product.id == body.product_id,
+            Product.manufacturer_company_id == company.id,
+        )
+    ):
+        raise APIError(
+            422, "invalid_product", "The product does not belong to the manufacturer", {}
+        )
+    existing = db.scalar(
+        select(Deal).where(
+            Deal.workspace_id == workspace_id,
+            Deal.opportunity_id == opportunity.id,
+            Deal.manufacturer_company_id == company.id,
+            Deal.product_id == body.product_id,
+        )
+    )
+    if existing:
+        return _detail(db, existing)
+    source = (
+        db.get(SourceSnapshot, opportunity.source_snapshot_id)
+        if opportunity.source_snapshot_id
+        else None
+    )
+    deal = Deal(
+        id=uuid.uuid4(),
+        workspace_id=workspace_id,
+        opportunity_id=opportunity.id,
+        manufacturer_company_id=company.id,
+        product_id=body.product_id,
+        title=opportunity.title,
+        revision=1,
+        lifecycle_state="active",
+        created_by=identity.user_id,
+        recommendation_state="investigate",
+        recommendation_summary="Review source documents to identify requirements.",
+        recommendation_main_blocker=(
+            "Confirm the counterparty's identity and the deal terms."
+            if opportunity.source_system == "manual"
+            else "Tender conditions and buyer identity are unverified."
+        ),
+        notice_sha256=source.content_sha256 if source and source.source_system == "ted" else None,
+    )
+    db.add(deal)
+    db.flush()
+    if source:
+        db.add(
+            Evidence(
+                id=uuid.uuid4(),
+                workspace_id=workspace_id,
+                deal_id=deal.id,
+                source_snapshot_id=source.id,
+                summary=opportunity.title,
+                locator="Opportunity source",
+            )
+        )
+    db.add(
+        DealParty(
+            id=uuid.uuid4(),
+            workspace_id=workspace_id,
+            deal_id=deal.id,
+            company_id=company.id,
+            role="manufacturer",
+        )
+    )
+    if opportunity.buyer_label:
+        buyer = Company(
+            id=uuid.uuid4(), workspace_id=workspace_id, legal_name=opportunity.buyer_label
+        )
+        db.add(buyer)
+        db.flush()
+        db.add(
+            DealParty(
+                id=uuid.uuid4(),
+                workspace_id=workspace_id,
+                deal_id=deal.id,
+                company_id=buyer.id,
+                role=opportunity.counterparty_role or "buyer",
+                authority_status="unverified",
+            )
+        )
+    db.add(
+        DealEvent(
+            id=uuid.uuid4(),
+            workspace_id=workspace_id,
+            deal_id=deal.id,
+            revision=1,
+            sequence=1,
+            kind="deal.opened",
+            actor_id=identity.user_id,
+            payload_json={"source": opportunity.source_system},
+            occurred_at=utc_now(),
+        )
+    )
+    db.flush()
+    outcome = _detail(db, deal)
+    db.commit()
+    return outcome
+
+
+@router.post("/deals/{deal_id}/scenarios/preview", response_model=ScenarioPreview)
+def preview_scenario(
+    deal_id: uuid.UUID,
+    body: ScenarioPreviewRequest,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> ScenarioPreview:
+    return mutations.preview(db, identity, deal_id, body)
+
+
+@router.get("/deals/{deal_id}/documents", response_model=DocumentList)
+def list_documents(
+    deal_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> DocumentList:
+    _get_deal(db, identity, deal_id)
+    rows = db.scalars(
+        select(EvidenceDocument)
+        .where(
+            EvidenceDocument.workspace_id == identity.workspace_id,
+            EvidenceDocument.deal_id == deal_id,
+        )
+        .order_by(EvidenceDocument.created_at.desc(), EvidenceDocument.id)
+        .limit(100)
+    )
+    return DocumentList(
+        items=[
+            DocumentSummary(
+                id=r.id,
+                filename=r.filename,
+                review_state=r.review_state,
+                reference_id=r.reference_id,
+                units=r.units,
+            )
+            for r in rows
+        ]
+    )
+
+
+@router.post("/deals/{deal_id}/documents", response_model=UpdatedTwin)
+def upload_document(
+    deal_id: uuid.UUID,
+    file: UploadFile = File(),
+    base_revision: int = Form(ge=1),
+    key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> UpdatedTwin:
+    data = file.file.read(MAX_PDF_BYTES + 1)
+    if len(data) > MAX_PDF_BYTES:
+        raise APIError(413, "pdf_too_large", "Upload a PDF of at most 3 MiB", {})
+    return mutations.accept_pdf(
+        db,
+        identity,
+        deal_id,
+        base_revision,
+        data,
+        file.filename or "evidence.pdf",
+        idempotency_key=key,
+    )
+
+
+@router.post("/deals/{deal_id}/documents/{document_id}/review", response_model=UpdatedTwin)
+def review_document(
+    deal_id: uuid.UUID,
+    document_id: uuid.UUID,
+    body: DocumentReview,
+    key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> UpdatedTwin:
+    return mutations.review_pdf(
+        db,
+        identity,
+        deal_id,
+        document_id,
+        body.base_revision,
+        body.decision,
+        body.reference_id,
+        body.units,
+        idempotency_key=key,
+    )
+
+
+@router.get("/deals/{deal_id}/documents/{document_id}/file", response_class=Response)
+def download_document(
+    deal_id: uuid.UUID,
+    document_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> Response:
+    doc = db.scalar(
+        select(EvidenceDocument).where(
+            EvidenceDocument.id == document_id,
+            EvidenceDocument.deal_id == deal_id,
+            EvidenceDocument.workspace_id == identity.workspace_id,
+        )
+    )
+    if doc is None:
+        raise APIError(404, "not_found", "Document not found", {})
+    data = (
+        PrivateStorage(get_settings()).get(doc.storage_key) if doc.storage_key else doc.local_bytes
+    )
+    return Response(
+        data,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": "inline; filename*=UTF-8''" + quote(doc.filename, safe=""),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        },
+    )
+
+
+@router.post("/deals/{deal_id}/refresh", response_model=UpdatedTwin)
+def refresh_deal(
+    deal_id: uuid.UUID,
+    body: RevisionRequest,
+    key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    providers: ProviderClient = Depends(get_provider_client),
+) -> UpdatedTwin:
+    mutations.require_editor(identity)
+    case = _get_deal(db, identity, deal_id)
+    notice = fetch_notice(db, providers, case)
+    return mutations.refresh(
+        db, identity, deal_id, body.base_revision, idempotency_key=key, notice=notice
+    )
+
+
+@router.post("/deals/{deal_id}/requirements/quantity", response_model=UpdatedTwin)
+def add_quantity_rule(
+    deal_id: uuid.UUID,
+    body: QuantityRuleRequest,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> UpdatedTwin:
+    return mutations.add_quantity_rule(
+        db,
+        identity,
+        deal_id,
+        body.base_revision,
+        body.clause_evidence_id,
+        body.label,
+        body.threshold_units,
+        body.scope_note,
+        body.applicability,
+        body.lot_ref,
+    )
+
+
+@router.get("/jobs/{job_id}", response_model=JobStatus)
+def job_status(
+    job_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> JobStatus:
+    item = db.scalar(
+        select(CaseJob).where(
+            CaseJob.id == job_id,
+            CaseJob.workspace_id == identity.workspace_id,
+        )
+    )
+    if item is None:
+        raise APIError(404, "not_found", "Job not found", {})
+    return JobStatus(
+        id=item.id, status=item.status, deal_id=item.deal_id, result_revision=item.result_revision
+    )

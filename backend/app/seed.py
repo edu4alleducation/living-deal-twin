@@ -73,6 +73,8 @@ def seed_database(session: Session) -> None:
 
     transaction = session.begin() if not session.in_transaction() else nullcontext()
     with transaction:
+        if session.get(Deal, SYNTHETIC_DEAL_ID) is not None:
+            return
         _upsert(
             session,
             Workspace,
@@ -135,6 +137,7 @@ def seed_database(session: Session) -> None:
                 "legal_name": "Synthetic Manufacturer (illustrative)",
                 "jurisdiction": "CN",
                 "description": "Synthetic demo party; not a real company claim.",
+                "is_our_company": True,
             },
         )
         _upsert(

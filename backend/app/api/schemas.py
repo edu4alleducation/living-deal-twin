@@ -12,6 +12,9 @@ class StrictModel(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=False)
 
 
+SourceProvenance = Literal["live", "replay", "synthetic", "provided"]
+
+
 class DealStatus(StrEnum):
     active = "active"
     archived = "archived"
@@ -61,6 +64,10 @@ class OpportunitySummary(StrictModel):
     market: str | None = None
     deadline_at: datetime | None = None
     status: str
+    source_url: str | None = None
+    provenance: SourceProvenance | None = None
+    published_at: datetime | None = None
+    retrieved_at: datetime | None = None
 
 
 class DealPartyResponse(StrictModel):
@@ -119,7 +126,7 @@ class ProvenanceResponse(StrictModel):
     source_url: str | None = None
     published_at: datetime | None = None
     retrieved_at: datetime
-    provenance: Literal["live", "replay", "synthetic"]
+    provenance: SourceProvenance
 
 
 class RecommendationResponse(StrictModel):
@@ -148,6 +155,8 @@ class DealDetail(StrictModel):
     title: str
     status: DealStatus
     updated_at: datetime
+    source_checked_at: datetime | None = None
+    source_check_status: str | None = None
     opportunity: OpportunitySummary | None = None
     parties: list[DealPartyResponse]
     requirements: list[RequirementResponse]

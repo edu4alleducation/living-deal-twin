@@ -274,3 +274,159 @@ def test_cursor_is_rejected_until_opaque_pagination_is_implemented(client: TestC
     response = client.get("/api/v1/deals?cursor=not-supported")
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_parameter"
+
+
+def test_preview_then_pdf_updates_only_the_quantity_check(
+    test_database: DatabaseHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.config import get_settings
+
+    settings = Settings(app_env="test", local_fixture_access=True)
+    monkeypatch.setattr("app.services.mutations.get_settings", lambda: settings)
+    base = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}"
+    with test_database.engine.connect() as connection, connection.begin() as transaction:
+
+        def override_db() -> Generator[Session]:
+            with Session(bind=connection, join_transaction_mode="create_savepoint") as session:
+                yield session
+
+        app.dependency_overrides[get_db] = override_db
+        app.dependency_overrides[get_current_identity] = lambda: Identity(
+            DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "local-demo-user"
+        )
+        try:
+            client = TestClient(app)
+            snapshot = client.get(base).json()
+            initial = snapshot["revision"]
+            result = client.post(
+                f"{base}/scenarios/preview",
+                json={
+                    "base_revision": initial,
+                    "assumption": {"type": "additional_qualifying_reference_units", "units": 200},
+                },
+            )
+            assert result.status_code == 200
+            assert "800" in result.json()["changed_checks"][0]["explanation"]
+            assert result.json()["changed_checks"][0]["current_status"] == "unresolved"
+            assert client.get(base).json() == snapshot
+            data = (ROOT.parent / "frontend/public/demo-reference.pdf").read_bytes()
+
+            def upload(key: str):
+                return client.post(
+                    f"{base}/documents",
+                    files={"file": ("reference.pdf", data, "application/pdf")},
+                    data={"base_revision": initial},
+                    headers={"Idempotency-Key": key},
+                )
+
+            result = upload("demo-document-1")
+            assert result.status_code == 200, result.text
+            updated = result.json()["deal"]
+            assert updated["revision"] == initial + 1
+            assert updated["activity"][0]["payload"]["reference_units"] == 800
+            changed = {f["check_key"]: f for f in updated["findings"]}
+            before = {f["check_key"]: f for f in snapshot["findings"]}
+            assert changed["lot_applicability"] == before["lot_applicability"]
+            assert changed["screening_availability"] == before["screening_availability"]
+            assert changed["qualifying_reference_units"]["status"] == "unresolved"
+            assert upload("demo-document-1").json()["job_id"] == result.json()["job_id"]
+            assert upload("different-key").status_code == 409
+            evidence_id = updated["activity"][0]["payload"]["evidence_id"]
+            assert client.get(f"{base}/documents/{evidence_id}/file").content == data
+            app.dependency_overrides[get_current_identity] = lambda: Identity(
+                DEMO_USER_ID, FOREIGN_WORKSPACE_ID, "viewer", "foreign-user"
+            )
+            assert client.get(f"{base}/documents/{evidence_id}/file").status_code == 404
+            assert get_settings().app_env != "production"
+        finally:
+            app.dependency_overrides.clear()
+            transaction.rollback()
+
+
+def test_monitor_versions_only_expired_checks(test_database: DatabaseHarness) -> None:
+    from datetime import timedelta
+
+    from app.db.models import DealEvent, utc_now
+    from app.seed import SYNTHETIC_FINDING_SCOPE_ID
+    from app.services.monitoring import apply_observations
+
+    with test_database.factory() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        assert deal is not None
+        original = db.get(Finding, SYNTHETIC_FINDING_SCOPE_ID)
+        assert original is not None
+        original.valid_until = utc_now() - timedelta(days=1)
+        original_status = original.status
+        previous_revision = deal.revision
+        db.flush()
+        assert apply_observations(db, deal, None)
+        db.flush()
+        assert deal.revision == previous_revision + 1
+        assert not original.is_current
+        assert original.status == original_status
+        current = db.scalar(
+            select(Finding).where(
+                Finding.deal_id == deal.id,
+                Finding.is_current,
+                Finding.check_key == original.check_key,
+            )
+        )
+        assert current is not None and current.status == "stale"
+        event = db.scalar(
+            select(DealEvent).where(
+                DealEvent.deal_id == deal.id,
+                DealEvent.revision == deal.revision,
+            )
+        )
+        assert event is not None and event.payload_json["finding_ids"] == [str(current.id)]
+        assert not apply_observations(db, deal, None)
+        db.rollback()
+
+
+def test_manual_lead_uses_the_same_workspace_workflow(test_database: DatabaseHarness) -> None:
+    with test_database.engine.connect() as connection, connection.begin() as transaction:
+
+        def override_db() -> Generator[Session]:
+            with Session(bind=connection, join_transaction_mode="create_savepoint") as session:
+                yield session
+
+        app.dependency_overrides[get_db] = override_db
+        app.dependency_overrides[get_current_identity] = lambda: Identity(
+            DEMO_USER_ID, DEMO_WORKSPACE_ID, "editor", "local-demo-user"
+        )
+        try:
+            client = TestClient(app)
+            body = {
+                "lead": {
+                    "submission_id": str(uuid.uuid4()),
+                    "title": "Distributor inquiry for warehouse lighting",
+                    "market": "Singapore",
+                    "counterparty_name": "Example Distributor",
+                    "counterparty_role": "distributor",
+                    "source_url": "https://example.com/inquiry",
+                }
+            }
+            response = client.post("/api/v1/deals", json=body)
+            assert response.status_code == 201, response.text
+            case = response.json()
+            assert case["opportunity"]["market"] == "Singapore"
+            assert case["opportunity"]["source_url"] == "https://example.com/inquiry"
+            assert case["provenance"][0]["provenance"] == "provided"
+            assert (
+                next(p for p in case["parties"] if p["role"] == "distributor")["authority_status"]
+                == "unverified"
+            )
+            assert client.post("/api/v1/deals", json=body).json()["id"] == case["id"]
+            body["lead"]["market"] = "United States"
+            assert client.post("/api/v1/deals", json=body).status_code == 409
+            reopened = client.post(
+                "/api/v1/deals", json={"opportunity_id": case["opportunity"]["id"]}
+            )
+            assert reopened.json()["id"] == case["id"]
+            assert client.get(f"/api/v1/deals/{case['id']}").status_code == 200
+            assert client.post("/api/v1/deals", json={}).status_code == 422
+            body["lead"]["source_url"] = "javascript:alert(1)"
+            assert client.post("/api/v1/deals", json=body).status_code == 422
+        finally:
+            app.dependency_overrides.clear()
+            transaction.rollback()

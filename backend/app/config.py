@@ -1,7 +1,8 @@
+import uuid
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import Field, ValidationInfo, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import make_url
 
@@ -9,8 +10,7 @@ from sqlalchemy import make_url
 class Settings(BaseSettings):
     """Environment-backed application settings.
 
-    Fixture access is deliberately a local-only switch.  Production auth is
-    intentionally fail-closed until the Supabase JWT verifier is implemented.
+    Fixture access is deliberately a local-only switch.
     """
 
     model_config = SettingsConfigDict(
@@ -21,6 +21,29 @@ class Settings(BaseSettings):
         hide_input_in_errors=True,
     )
 
+    supabase_url: str | None = None
+    supabase_publishable_key: str | None = None
+    supabase_secret_key: SecretStr | None = None
+    evidence_bucket: str = "deal-evidence"
+    zhihu_access_secret: SecretStr | None = None
+    zhihu_knowledge_base_id: str | None = None
+    zhihu_knowledge_base_workspace_id: uuid.UUID | None = None
+    opensanctions_api_key: SecretStr | None = None
+    wto_eping_subscription_key: SecretStr | None = Field(
+        default=None, validation_alias="WTO_API_KEY"
+    )
+    provider_timeout_seconds: float = Field(default=8, gt=0, le=30)
+    feishu_app_id: str | None = None
+    feishu_app_secret: SecretStr | None = None
+    feishu_test_chat_id: str | None = None
+    feishu_verification_token: SecretStr | None = None
+    feishu_encrypt_key: SecretStr | None = None
+    feishu_tenant_key: str | None = None
+    feishu_workspace_id: uuid.UUID | None = None
+    feishu_user_bindings: dict[str, uuid.UUID] = Field(default_factory=dict)
+    web_base_url: str = "http://127.0.0.1:3000"
+    job_secret: SecretStr | None = None
+    cron_secret: SecretStr | None = None
     app_name: str = "living-deal-twin-api"
     app_env: Literal["local", "test", "staging", "production"] = "local"
     local_fixture_access: bool = False

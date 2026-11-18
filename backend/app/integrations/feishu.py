@@ -1,0 +1,665 @@
+from __future__ import annotations
+
+import json
+import re
+import uuid
+from dataclasses import dataclass
+from datetime import timedelta
+from typing import Any
+from urllib.parse import urlencode, urlsplit
+
+import httpx
+from fastapi import APIRouter, Depends, Header, Query, Request
+from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import insert as postgres_insert
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, aliased
+from starlette.concurrency import run_in_threadpool
+
+from app.api.routes import _detail, _get_deal
+from app.auth import Identity
+from app.config import Settings, get_settings
+from app.db.models import Action, Deal, Finding, Membership, User, utc_now
+from app.db.session import get_db
+from app.errors import APIError
+from app.integrations.feishu_answers import answer_from_public_evidence
+from app.integrations.feishu_http import (
+    FeishuClient,
+    FeishuUpstreamError,
+    json_object,
+    open_feishu_http,
+    parse_json,
+    read_callback,
+    secret_matches,
+    secret_value,
+    verify_callback,
+)
+from app.integrations.feishu_models import FeishuInbox, FeishuSelection
+
+router = APIRouter(prefix="/integrations/feishu", include_in_schema=False)
+MESSAGE_EVENT = "im.message.receive_v1"
+CARD_EVENT = "card.action.trigger"
+IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,160}\Z")
+LEADING_MENTION = re.compile(r"^(?:@_user_\d+\s+)+")
+LEASE = timedelta(minutes=3)
+MAX_ATTEMPTS = 6
+HELP = (
+    "发送「商机列表」查看商机，发送「打开 商机ID」选择一个商机，发送「状态」查看当前状态。"
+    "选择商机后可发送 PDF 文件、发「订阅」接收变更，或发「问 问题」向知答提问。"
+)
+
+
+@dataclass(frozen=True)
+class Callback:
+    app_id: str
+    tenant_key: str
+    chat_id: str
+    actor_open_id: str
+    delivery_id: str
+    operation: str
+    parameters: dict[str, Any]
+
+    def key(self, event_type: str) -> uuid.UUID:
+        return uuid.uuid5(
+            uuid.NAMESPACE_URL,
+            json.dumps(["feishu", self.app_id, self.tenant_key, event_type, self.delivery_id]),
+        )
+
+
+def _identifier(value: object) -> str | None:
+    return value if isinstance(value, str) and IDENTIFIER.fullmatch(value) else None
+
+
+def _uuid(value: object) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(value) if isinstance(value, str) else None
+    except ValueError:
+        return None
+
+
+def _message_command(message: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
+    raw_content = message.get("content")
+    content = parse_json(raw_content) if isinstance(raw_content, str) else {}
+    if message.get("message_type") == "file":
+        file_key = _identifier(content.get("file_key"))
+        filename = content.get("file_name")
+        if file_key:
+            return "attach", {
+                "message_id": message["message_id"],
+                "file_key": file_key,
+                "filename": filename
+                if isinstance(filename, str) and len(filename) <= 512
+                else None,
+            }
+    if message.get("message_type") != "text" or not isinstance(content.get("text"), str):
+        return None
+    text = LEADING_MENTION.sub("", content["text"].strip())
+    if not text or len(text) > 256:
+        return None
+    command, *parameters = text.split()
+    if command in {"打开", "/twin"} and len(parameters) == 1:
+        deal_id = _uuid(parameters[0])
+        if deal_id:
+            return "open_deal", {"deal_id": str(deal_id)}
+        return "help", {}
+    if command in {"状态", "/status"} and not parameters:
+        return "status", {}
+    if command in {"商机列表", "/twins"} and not parameters:
+        return "list", {}
+    if command in {"帮助", "/help"} and not parameters:
+        return "help", {}
+    if command in {"订阅", "/subscribe"} and not parameters:
+        return "subscribe", {}
+    if command in {"取消订阅", "/unsubscribe"} and not parameters:
+        return "unsubscribe", {}
+    if command in {"问", "/ask"} and parameters:
+        question = " ".join(parameters)
+        if question.isprintable():
+            return "ask", {"question": question}
+    return None
+
+
+def _parse_callback(payload: dict[str, Any], event_type: str) -> Callback | None:
+    header = json_object(payload.get("header"))
+    event = json_object(payload.get("event"))
+    app_id = _identifier(header.get("app_id"))
+    tenant_key = _identifier(header.get("tenant_key"))
+    if (
+        payload.get("schema") != "2.0"
+        or header.get("event_type") != event_type
+        or not app_id
+        or not tenant_key
+    ):
+        return None
+    if event_type == MESSAGE_EVENT:
+        sender = json_object(event.get("sender"))
+        message = json_object(event.get("message"))
+        chat_id = _identifier(message.get("chat_id"))
+        actor = _identifier(json_object(sender.get("sender_id")).get("open_id"))
+        delivery_id = _identifier(message.get("message_id"))
+        if not delivery_id or sender.get("sender_type") != "user":
+            return None
+        command = _message_command(message)
+        actor_tenant = sender.get("tenant_key")
+    else:
+        operator = json_object(event.get("operator"))
+        actor_tenant = operator.get("tenant_key")
+        actor = _identifier(operator.get("open_id"))
+        chat_id = _identifier(json_object(event.get("context")).get("open_chat_id"))
+        delivery_id = _identifier(header.get("event_id"))
+        value = json_object(json_object(event.get("action")).get("value"))
+        operation = value.get("operation")
+        deal_id = _uuid(value.get("deal_id"))
+        action_id = _uuid(value.get("action_id"))
+        command = None
+        if event.get("host") == "im_message" and deal_id:
+            if operation == "open_deal":
+                command = ("open_deal", {"deal_id": str(deal_id)})
+            if operation == "select_action" and action_id:
+                command = ("select_action", {"deal_id": str(deal_id), "action_id": str(action_id)})
+    if not all((chat_id, actor, delivery_id)) or command is None:
+        return None
+    if actor_tenant is not None and actor_tenant != tenant_key:
+        return None
+    return Callback(app_id, tenant_key, chat_id, actor, delivery_id, *command)
+
+
+def _identity(
+    db: Session, settings: Settings, callback: Callback | FeishuInbox | FeishuSelection
+) -> Identity | None:
+    workspace = settings.feishu_workspace_id
+    user_id = settings.feishu_user_bindings.get(callback.actor_open_id)
+    if (
+        not settings.feishu_app_secret
+        or not workspace
+        or not user_id
+        or callback.app_id != settings.feishu_app_id
+        or callback.chat_id != settings.feishu_test_chat_id
+        or callback.tenant_key != settings.feishu_tenant_key
+    ):
+        return None
+    if isinstance(callback, (FeishuInbox, FeishuSelection)) and (
+        callback.workspace_id != workspace or callback.user_id != user_id
+    ):
+        return None
+    membership = db.get(Membership, (workspace, user_id))
+    user = db.get(User, user_id)
+    if membership is None or user is None:
+        return None
+    return Identity(user_id, workspace, membership.role, user.auth_subject)
+
+
+def _active_subscriber(
+    db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID
+) -> FeishuSelection | None:
+    if not settings.feishu_app_id or settings.feishu_workspace_id != workspace_id:
+        return None
+    candidates = db.scalars(
+        select(FeishuSelection)
+        .where(
+            FeishuSelection.workspace_id == workspace_id,
+            FeishuSelection.deal_id == deal_id,
+            FeishuSelection.app_id == settings.feishu_app_id,
+            FeishuSelection.tenant_key == settings.feishu_tenant_key,
+            FeishuSelection.chat_id == settings.feishu_test_chat_id,
+            FeishuSelection.notify_updates.is_(True),
+        )
+        .order_by(FeishuSelection.user_id)
+    )
+    return next((row for row in candidates if _identity(db, settings, row)), None)
+
+
+def enqueue_case_update(db: Session, settings: Settings, deal: Deal) -> None:
+    """Write one subscribed chat delivery within the caller's case transaction."""
+    subscriber = _active_subscriber(db, settings, deal.workspace_id, deal.id)
+    if subscriber is None:
+        return
+    parameters = {"deal_id": str(deal.id), "revision": deal.revision}
+    event_key = uuid.uuid5(
+        uuid.NAMESPACE_URL,
+        json.dumps(
+            [
+                "feishu",
+                "case_update",
+                subscriber.app_id,
+                subscriber.tenant_key,
+                subscriber.chat_id,
+                str(deal.workspace_id),
+                parameters,
+            ],
+            sort_keys=True,
+        ),
+    )
+    now = utc_now()
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else postgres_insert
+    db.execute(
+        insert(FeishuInbox)
+        .values(
+            event_key=event_key,
+            app_id=subscriber.app_id,
+            tenant_key=subscriber.tenant_key,
+            chat_id=subscriber.chat_id,
+            actor_open_id=subscriber.actor_open_id,
+            user_id=subscriber.user_id,
+            workspace_id=deal.workspace_id,
+            operation="case_update",
+            parameters=parameters,
+            received_at=now,
+            available_at=now,
+        )
+        .on_conflict_do_nothing(index_elements=[FeishuInbox.event_key])
+    )
+
+
+def _ack_callback(
+    db: Session, settings: Settings, payload: dict[str, Any], event_type: str
+) -> dict[str, Any]:
+    if payload.get("type") == "url_verification":
+        challenge = payload.get("challenge")
+        if isinstance(challenge, str) and 0 < len(challenge) <= 512:
+            return {"challenge": challenge}
+        raise APIError(400, "feishu_invalid_challenge", "Invalid Feishu challenge")
+    callback = _parse_callback(payload, event_type)
+    identity = _identity(db, settings, callback) if callback else None
+    if identity is None:
+        return (
+            {"toast": {"type": "error", "content": "无法处理此操作。"}}
+            if (event_type == CARD_EVENT)
+            else {}
+        )
+    now = utc_now()
+    event_key = callback.key(event_type)
+    try:
+        db.add(
+            FeishuInbox(
+                event_key=event_key,
+                app_id=callback.app_id,
+                tenant_key=callback.tenant_key,
+                chat_id=callback.chat_id,
+                actor_open_id=callback.actor_open_id,
+                user_id=identity.user_id,
+                workspace_id=identity.workspace_id,
+                operation=callback.operation,
+                parameters=callback.parameters,
+                received_at=now,
+                available_at=now,
+            )
+        )
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        if db.scalar(select(FeishuInbox.id).where(FeishuInbox.event_key == event_key)) is None:
+            raise
+    if event_type == CARD_EVENT:
+        return {"toast": {"type": "info", "content": "已收到，处理结果将在会话中发送。"}}
+    return {}
+
+
+@router.post("/events")
+async def events(
+    request: Request, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)
+) -> dict[str, Any]:
+    payload = verify_callback(await read_callback(request), request.headers, settings)
+    return await run_in_threadpool(_ack_callback, db, settings, payload, MESSAGE_EVENT)
+
+
+@router.post("/cards")
+async def cards(
+    request: Request, db: Session = Depends(get_db), settings: Settings = Depends(get_settings)
+) -> dict[str, Any]:
+    payload = verify_callback(await read_callback(request), request.headers, settings)
+    return await run_in_threadpool(_ack_callback, db, settings, payload, CARD_EVENT)
+
+
+def _text(text: str) -> dict[str, Any]:
+    return {"msg_type": "text", "content": {"text": text}}
+
+
+def _plain_text(text: str) -> dict[str, str]:
+    return {"tag": "plain_text", "content": text}
+
+
+def _button(label: str, behavior: dict[str, Any]) -> dict[str, Any]:
+    return {"tag": "button", "text": _plain_text(label[:60]), "behaviors": [behavior]}
+
+
+def _case_link(settings: Settings, deal_id: uuid.UUID, finding_key: str | None = None) -> str:
+    base_url = settings.web_base_url.rstrip("/")
+    try:
+        parsed = urlsplit(base_url)
+    except ValueError:
+        return ""
+    if (
+        parsed.scheme not in {"http", "https"}
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.query
+        or parsed.fragment
+    ):
+        return ""
+    link = f"{base_url}/twins/{deal_id}"
+    return f"{link}?{urlencode({'finding': finding_key})}" if finding_key else link
+
+
+def _card(title: str, text: str, link: str = "", buttons: list | None = None) -> dict[str, Any]:
+    elements = [{"tag": "div", "text": _plain_text(text)}]
+    if link:
+        elements.append(_button("在网页中打开", {"type": "open_url", "default_url": link}))
+    elements.extend(buttons or [])
+    return {
+        "msg_type": "interactive",
+        "content": {
+            "schema": "2.0",
+            "header": {"title": _plain_text(title[:80]), "template": "blue"},
+            "body": {"elements": elements},
+        },
+    }
+
+
+def _selection_key(job: FeishuInbox) -> tuple:
+    return job.app_id, job.tenant_key, job.chat_id, job.user_id
+
+
+def _open_deal(db: Session, job: FeishuInbox, deal_id: uuid.UUID) -> None:
+    selection = db.get(FeishuSelection, _selection_key(job))
+    if selection is None:
+        db.add(
+            FeishuSelection(
+                app_id=job.app_id,
+                tenant_key=job.tenant_key,
+                chat_id=job.chat_id,
+                user_id=job.user_id,
+                actor_open_id=job.actor_open_id,
+                workspace_id=job.workspace_id,
+                deal_id=deal_id,
+            )
+        )
+    else:
+        if selection.workspace_id != job.workspace_id or selection.deal_id != deal_id:
+            selection.notify_updates = False
+        selection.actor_open_id = job.actor_open_id
+        selection.workspace_id = job.workspace_id
+        selection.deal_id = deal_id
+
+
+def _selected_deal(db: Session, job: FeishuInbox) -> uuid.UUID:
+    selection = db.get(FeishuSelection, _selection_key(job))
+    if selection is None or selection.workspace_id != job.workspace_id:
+        raise APIError(404, "feishu_no_selection", "请先发送「商机列表」并选择一个商机。")
+    return selection.deal_id
+
+
+def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
+    detail = _detail(db, deal)
+    status = {
+        "investigate": "待调查",
+        "clarify_and_prepare": "待澄清与准备",
+        "ready_for_next_step": "可推进",
+        "deprioritise": "降低优先级",
+    }.get(detail.recommendation.state, detail.recommendation.state)
+    action = next((item for item in detail.actions if item.state == "open"), None)
+    buttons = (
+        [
+            _button(
+                action.title,
+                {
+                    "type": "callback",
+                    "value": {
+                        "operation": "select_action",
+                        "deal_id": str(deal.id),
+                        "action_id": str(action.id),
+                    },
+                },
+            )
+        ]
+        if action
+        else []
+    )
+    return _card(
+        detail.title,
+        f"建议：{status}\n修订版本：{detail.revision}\n{detail.recommendation.summary}",
+        _case_link(settings, deal.id),
+        buttons,
+    )
+
+
+def _list_card(db: Session, identity: Identity) -> dict[str, Any]:
+    deals = db.scalars(
+        select(Deal)
+        .where(Deal.workspace_id == identity.workspace_id)
+        .order_by(Deal.updated_at.desc(), Deal.id)
+        .limit(6)
+    ).all()
+    if not deals:
+        return _text("此工作区暂无商机。")
+    return _card(
+        "商机列表",
+        "选择一个商机以查看状态和发送证据。",
+        buttons=[
+            _button(
+                deal.title,
+                {"type": "callback", "value": {"operation": "open_deal", "deal_id": str(deal.id)}},
+            )
+            for deal in deals
+        ],
+    )
+
+
+def _attach_pdf(
+    db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
+) -> dict[str, Any]:
+    from app.services.mutations import accept_pdf
+
+    if identity.role not in {"owner", "editor"}:
+        raise APIError(403, "feishu_upload_forbidden", "你没有上传证据的权限。")
+    parameters = job.parameters
+    deal_id = _uuid(parameters.get("deal_id")) or _selected_deal(db, job)
+    deal = _get_deal(db, identity, deal_id)
+    if "base_revision" not in parameters:
+        parameters = {**parameters, "deal_id": str(deal_id), "base_revision": deal.revision}
+        job.parameters = parameters
+        db.commit()
+    file, filename = upstream.download_pdf(
+        parameters["message_id"], parameters["file_key"], parameters["filename"]
+    )
+    updated = accept_pdf(
+        db,
+        identity,
+        deal_id,
+        parameters["base_revision"],
+        file,
+        filename,
+        idempotency_key=str(job.event_key),
+        notify_feishu=False,
+    )
+    return _card(
+        deal.title,
+        f"PDF 证据已接收。修订版本：{updated.result_revision}",
+        _case_link(settings, deal_id),
+    )
+
+
+def _response_for(
+    db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
+) -> dict[str, Any]:
+    if job.operation == "help":
+        return _text(HELP)
+    if job.operation == "list":
+        return _list_card(db, identity)
+    if job.operation == "attach":
+        return _attach_pdf(db, settings, upstream, job, identity)
+    deal_id = (
+        uuid.UUID(job.parameters["deal_id"])
+        if "deal_id" in job.parameters
+        else _selected_deal(db, job)
+    )
+    deal = _get_deal(db, identity, deal_id)
+    if job.operation == "case_update":
+        return _card(
+            "商机已更新",
+            f"{deal.title}\n修订版本：{job.parameters['revision']}",
+            _case_link(settings, deal.id),
+        )
+    if job.operation in {"subscribe", "unsubscribe"}:
+        selection = db.get(FeishuSelection, _selection_key(job))
+        selection.actor_open_id = job.actor_open_id
+        selection.notify_updates = job.operation == "subscribe"
+        return _text(
+            "已订阅此商机的变更。" if selection.notify_updates else "已取消订阅此商机的变更。"
+        )
+    if job.operation == "ask":
+        response, finding_key = answer_from_public_evidence(
+            db,
+            upstream.client,
+            settings,
+            _detail(db, deal),
+            identity.workspace_id,
+            job.parameters["question"],
+        )
+        return _card(deal.title, response, _case_link(settings, deal.id, finding_key))
+    if job.operation == "open_deal":
+        _open_deal(db, job, deal.id)
+    if job.operation == "select_action":
+        action = db.scalar(
+            select(Action).where(
+                Action.id == uuid.UUID(job.parameters["action_id"]),
+                Action.workspace_id == identity.workspace_id,
+                Action.deal_id == deal.id,
+                Action.state == "open",
+            )
+        )
+        if action is None:
+            raise APIError(404, "feishu_action_unavailable", "此建议操作已变更，请重新查看状态。")
+        finding_key = db.scalar(
+            select(Finding.check_key).where(
+                Finding.id == action.finding_id,
+                Finding.workspace_id == identity.workspace_id,
+                Finding.deal_id == deal.id,
+            )
+        )
+        return _card(deal.title, action.title, _case_link(settings, deal.id, finding_key))
+    return _status_card(db, settings, deal)
+
+
+def _claim(db: Session) -> FeishuInbox | None:
+    now = utc_now()
+    earlier = aliased(FeishuInbox)
+    prior_actor_job = (
+        select(earlier.id)
+        .where(
+            earlier.app_id == FeishuInbox.app_id,
+            earlier.tenant_key == FeishuInbox.tenant_key,
+            earlier.chat_id == FeishuInbox.chat_id,
+            earlier.user_id == FeishuInbox.user_id,
+            earlier.finished_at.is_(None),
+            earlier.id < FeishuInbox.id,
+        )
+        .exists()
+    )
+    job = db.scalar(
+        select(FeishuInbox)
+        .where(
+            FeishuInbox.finished_at.is_(None),
+            FeishuInbox.available_at <= now,
+            ~prior_actor_job,
+        )
+        .order_by(FeishuInbox.id)
+        .limit(1)
+        .with_for_update(skip_locked=True)
+    )
+    if job is None:
+        db.rollback()
+        return None
+    job.attempts += 1
+    job.available_at = now + LEASE
+    db.commit()
+    return job
+
+
+def _finish_job(db: Session, job: FeishuInbox, error: str | None = None) -> None:
+    job.last_error = error
+    job.finished_at = utc_now()
+    db.commit()
+
+
+def _user_error(error: APIError) -> str:
+    if error.code.startswith("feishu_"):
+        return error.message
+    if error.status_code == 404:
+        return "此商机不可用。请重新打开商机列表。"
+    if error.status_code == 409:
+        return "商机已更新。请查看最新状态后重新发送 PDF。"
+    return "无法接收此 PDF。请检查文件后重试。"
+
+
+def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox) -> str:
+    if job.operation == "case_update":
+        subscriber = None
+        if (job.app_id, job.tenant_key, job.chat_id) == (
+            settings.feishu_app_id,
+            settings.feishu_tenant_key,
+            settings.feishu_test_chat_id,
+        ):
+            subscriber = _active_subscriber(
+                db, settings, job.workspace_id, uuid.UUID(job.parameters["deal_id"])
+            )
+        identity = _identity(db, settings, subscriber) if subscriber is not None else None
+    else:
+        identity = _identity(db, settings, job)
+    if identity is None:
+        _finish_job(db, job, "unauthorized")
+        return "failed"
+    if job.attempts > MAX_ATTEMPTS:
+        _finish_job(db, job, "lease_expired")
+        return "failed"
+    try:
+        if job.response is None:
+            try:
+                response = _response_for(db, settings, upstream, job, identity)
+            except APIError as error:
+                db.rollback()
+                if error.status_code >= 500:
+                    raise
+                response = _text(_user_error(error))
+            job.response = response
+            db.commit()
+        upstream.send(job.chat_id, job.event_key, job.response)
+    except (httpx.HTTPError, FeishuUpstreamError, APIError):
+        db.rollback()
+        if job.attempts >= MAX_ATTEMPTS:
+            _finish_job(db, job, "delivery_failed")
+            return "failed"
+        job.last_error = "retry_pending"
+        job.available_at = utc_now() + timedelta(seconds=15 * 2 ** (job.attempts - 1))
+        db.commit()
+        return "retrying"
+    _finish_job(db, job)
+    return "delivered"
+
+
+def drain_pending(db: Session, settings: Settings, *, limit: int = 5) -> dict[str, int]:
+    results = {"delivered": 0, "retrying": 0, "failed": 0}
+    if not settings.feishu_app_id or not settings.feishu_app_secret:
+        return results
+    with open_feishu_http() as client:
+        upstream = FeishuClient(client, settings)
+        for _ in range(limit):
+            job = _claim(db)
+            if job is None:
+                break
+            results[_run_job(db, settings, upstream, job)] += 1
+    return results
+
+
+@router.post("/drain")
+def drain(
+    authorization: str | None = Header(default=None),
+    limit: int = Query(default=5, ge=1, le=10),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, int]:
+    secret = secret_value(settings.job_secret)
+    if not secret or not secret_matches(authorization, f"Bearer {secret}"):
+        raise APIError(401, "unauthorised", "Authentication required")
+    return drain_pending(db, settings, limit=limit)

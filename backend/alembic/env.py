@@ -6,8 +6,9 @@ from sqlalchemy import engine_from_config, pool
 
 from alembic import context
 from app.config import get_settings
-from app.db import models  # noqa: F401  Ensures every table is registered.
+from app.db import models, workflows  # noqa: F401  Register tables.
 from app.db.base import Base
+from app.integrations import feishu_models  # noqa: F401 Register Feishu tables.
 
 config = context.config
 settings = get_settings()
