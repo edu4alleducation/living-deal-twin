@@ -159,4 +159,11 @@ Stop the dev servers with Ctrl-C and stop only this project's database with `doc
 
 The live browser regression runs against its own PostgreSQL cluster and exercises the Next.js proxy with FastAPI. With the PostgreSQL client tools and Playwright Chromium installed, run `bash frontend/tests/live/run.sh` from the repository root.
 
-The Vercel frontend and FastAPI service run from separate `frontend/` and `backend/` project roots. The hosted workspace uses Feishu sign-in, a dedicated Supabase validation workspace, and private PDF storage. [Hosted workspace](https://living-deal-twin.vercel.app/sign-in) · [API readiness](https://living-deal-twin-api.vercel.app/readyz)
+## Deploy together on Vercel
+
+1. Import the GitHub repository into one new Vercel project. Select `main` as the production branch and leave **Root Directory** at the repository root. The root [`vercel.json`](vercel.json) declares the Next.js and FastAPI services and supplies `API_BASE_URL` to Next.js through an internal binding. [Vercel Services guide](https://vercel.com/kb/guide/vercel-services)
+2. Copy the existing API project's production environment variables into the new project. Set `APP_ENV=production`, `LOCAL_FIXTURE_ACCESS=false`, `PRODUCT_API_MODE=backend`, and `WEB_BASE_URL` to the new website origin. Vercel supplies the internal `API_BASE_URL` at runtime. The existing database and private evidence bucket can be reused with the same settings. For a fresh database, apply the migrations before testing.
+3. Add `<WEB_BASE_URL>/api/v1/auth/feishu/callback` to the approved OAuth redirect URLs in Feishu. If the bot uses HTTP callbacks, update its Events and Cards URLs to `/integrations/feishu/events` and `/integrations/feishu/cards` on the new origin when switching over. Set the inbox worker's `WEB_BASE_URL` to the new website at the same time so chat links open the new site. [Feishu runbook](docs/feishu-runbook.md)
+4. Verify Feishu sign-in, opening a Twin, and reviewing a PDF on the new deployment. The root config schedules `/api/cron/recheck` at 01:15 UTC every day. While both deployments share a database, keep cron active in only one project. [Vercel cron management](https://vercel.com/docs/cron-jobs/manage-cron-jobs)
+
+The original two-project deployment builds from `frontend/` and `backend/` respectively. [Hosted workspace](https://living-deal-twin.vercel.app/sign-in) · [API readiness](https://living-deal-twin-api.vercel.app/readyz)

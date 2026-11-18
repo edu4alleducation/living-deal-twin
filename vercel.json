@@ -1,0 +1,25 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "services": {
+    "web": {
+      "root": "frontend/",
+      "framework": "nextjs",
+      "bindings": [
+        { "type": "service", "service": "api", "format": "url", "env": "API_BASE_URL" }
+      ]
+    },
+    "api": {
+      "root": "backend/",
+      "framework": "fastapi",
+      "entrypoint": "app.main:app"
+    }
+  },
+  "rewrites": [
+    { "source": "/api/cron/recheck", "destination": { "service": "api" } },
+    { "source": "/integrations/feishu/events", "destination": { "service": "api" } },
+    { "source": "/integrations/feishu/cards", "destination": { "service": "api" } },
+    { "source": "/integrations/feishu/drain", "destination": { "service": "api" } },
+    { "source": "/(.*)", "destination": { "service": "web" } }
+  ],
+  "crons": [{ "path": "/api/cron/recheck", "schedule": "15 1 * * *" }]
+}
