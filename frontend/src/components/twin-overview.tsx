@@ -1,7 +1,6 @@
 import Image from "next/image";
 import type { ReactNode, RefObject } from "react";
 
-import mascot from "@/assets/liu-kanshan-laptop.webp";
 import { Icon } from "@/components/ui";
 import type { DealDetail } from "@/lib/product-api/types";
 
@@ -88,7 +87,7 @@ export function TwinOverview({ deal, selected, counts, onSelect, panelRef, child
           onClick={() => onSelect("recommendation")}
         >
           <span className={styles.mascotOrb}>
-            <Image src={mascot} alt="" sizes="(max-width: 960px) 150px, 220px" preload />
+            <Image src="/artwork/liu-kanshan-laptop.webp" alt="" width={230} height={220} unoptimized preload />
           </span>
           <span className={styles.mascotLabel}>查看 AI 建议</span>
         </button>

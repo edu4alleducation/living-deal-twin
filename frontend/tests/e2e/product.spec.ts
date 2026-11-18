@@ -168,6 +168,9 @@ test('the Twin shows requirements, company details, and recommendations in one w
   await page.setViewportSize({ width: 1680, height: 960 });
   await page.goto(`/twins/${dealId}`);
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
+  const mascot = page.getByRole('button', { name: '查看 AI 建议', exact: true }).locator('img');
+  await expect(mascot).toHaveAttribute('src', '/artwork/liu-kanshan-laptop.webp');
+  await expect.poll(() => mascot.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(230);
   const panel = page.getByRole('region', { name: '所选商机详情' });
   const product = page.getByRole('button', { name: '查看产品适配判断', exact: true });
   await expect(product).toHaveAttribute('aria-pressed', 'true');
