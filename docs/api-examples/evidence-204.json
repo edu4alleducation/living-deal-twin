@@ -1,0 +1,22 @@
+{
+  "id": "00000000-0000-4000-8000-000000000204",
+  "quote": "SYNTHETIC TEST REPORT: P100 measured flow 108 m3/h under the illustrative buyer-specified test conditions.",
+  "summary": "Illustrative evidence only; not a real document or certification.",
+  "page_index": 0,
+  "box": null,
+  "locator": "synthetic passage",
+  "provenance": {
+    "source_snapshot_id": "00000000-0000-4000-8000-000000000024",
+    "source_system": "synthetic_demo",
+    "external_id": "illustrative-source-24",
+    "source_url": null,
+    "published_at": null,
+    "retrieved_at": "2026-11-18T08:20:00Z",
+    "provenance": "synthetic"
+  },
+  "source_url": null,
+  "document_version_id": "00000000-0000-4000-8000-000000000112",
+  "language": "en",
+  "translation_zh": "合成测试示例：P100 在买方指定的示例工况下，实测流量为 108 m³/h。",
+  "highlight_verified": false
+}

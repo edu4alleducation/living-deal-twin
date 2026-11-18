@@ -1,0 +1,14 @@
+{
+  "id": "00000000-0000-4000-8000-000000000011",
+  "legal_name": "Illustrative German Buyer",
+  "jurisdiction": "DE",
+  "description": "Synthetic counterparty; no real identity or screening conclusion.",
+  "knowledge_revision": 1,
+  "identifiers": [],
+  "linked_deals": [
+    {
+      "id": "10000000-0000-4000-8000-000000000001",
+      "title": "Synthetic P100 enquiry — illustrative German buyer"
+    }
+  ]
+}

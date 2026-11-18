@@ -1,0 +1,156 @@
+{
+  "version": "0.1-draft",
+  "live": false,
+  "examples": {
+    "deal-baseline.json": {
+      "response_model": "DealDetail",
+      "request": "GET /api/v1/deals/10000000-0000-4000-8000-000000000001",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "deal-requirement-change.json": {
+      "response_model": "DealDetail",
+      "request": "GET /api/v1/deals/10000000-0000-4000-8000-000000000001",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "deal-updated.json": {
+      "response_model": "DealDetail",
+      "request": "GET /api/v1/deals/10000000-0000-4000-8000-000000000001",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "deals-list.json": {
+      "response_model": "Page<DealListItem>",
+      "request": "GET /api/v1/deals",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "deals-empty.json": {
+      "response_model": "Page<DealListItem>",
+      "request": "GET /api/v1/deals",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "session-demo.json": {
+      "response_model": "Session",
+      "request": "POST /api/v1/demo/session",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "session-team.json": {
+      "response_model": "Session",
+      "request": "GET /api/v1/session",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "knowledge.json": {
+      "response_model": "Knowledge",
+      "request": "GET /api/v1/knowledge",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "documents.json": {
+      "response_model": "Page<DocumentSummary>",
+      "request": "GET /api/v1/documents?subject_type=deal&subject_id=10000000-0000-4000-8000-000000000001",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "company.json": {
+      "response_model": "CompanyDetail",
+      "request": "GET /api/v1/companies/00000000-0000-4000-8000-000000000011",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "claims-proposed.json": {
+      "response_model": "Page<Claim>",
+      "request": "GET /api/v1/claims?subject_type=deal&subject_id=10000000-0000-4000-8000-000000000001&status=proposed",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "evidence-200.json": {
+      "response_model": "Evidence",
+      "request": "GET /api/v1/deals/10000000-0000-4000-8000-000000000001/evidence/00000000-0000-4000-8000-000000000200",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "evidence-201.json": {
+      "response_model": "Evidence",
+      "request": "GET /api/v1/deals/10000000-0000-4000-8000-000000000001/evidence/00000000-0000-4000-8000-000000000201",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "evidence-202.json": {
+      "response_model": "Evidence",
+      "request": "GET /api/v1/deals/10000000-0000-4000-8000-000000000001/evidence/00000000-0000-4000-8000-000000000202",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "evidence-203.json": {
+      "response_model": "Evidence",
+      "request": "GET /api/v1/deals/10000000-0000-4000-8000-000000000001/evidence/00000000-0000-4000-8000-000000000203",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "evidence-204.json": {
+      "response_model": "Evidence",
+      "request": "GET /api/v1/deals/10000000-0000-4000-8000-000000000001/evidence/00000000-0000-4000-8000-000000000204",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "job-running.json": {
+      "response_model": "Job",
+      "request": "GET /api/v1/jobs/00000000-0000-4000-8000-000000000700",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "job-needs_review.json": {
+      "response_model": "Job",
+      "request": "GET /api/v1/jobs/00000000-0000-4000-8000-000000000700",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "job-succeeded.json": {
+      "response_model": "Job",
+      "request": "GET /api/v1/jobs/00000000-0000-4000-8000-000000000700",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "job-failed.json": {
+      "response_model": "Job",
+      "request": "GET /api/v1/jobs/00000000-0000-4000-8000-000000000700",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "job-accepted.json": {
+      "response_model": "JobAccepted",
+      "request": "POST /api/v1/deals/10000000-0000-4000-8000-000000000001/refresh",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "activity.json": {
+      "response_model": "Page<Activity>",
+      "request": "GET /api/v1/deals/10000000-0000-4000-8000-000000000001/activity",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "connections.json": {
+      "response_model": "{items: Connection[]}",
+      "request": "GET /api/v1/connections",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "members.json": {
+      "response_model": "{items: Member[]}",
+      "request": "GET /api/v1/members",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    },
+    "error-stale-revision.json": {
+      "response_model": "ErrorEnvelope",
+      "request": "PATCH /api/v1/deals/10000000-0000-4000-8000-000000000001",
+      "provenance": "synthetic",
+      "status": "draft-not-live"
+    }
+  }
+}

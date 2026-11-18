@@ -1,0 +1,13 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000901",
+      "user_id": "00000000-0000-4000-8000-000000010002",
+      "display_name": "Illustrative administrator",
+      "feishu_open_id": "synthetic-open-id-not-a-real-user",
+      "role": "owner",
+      "status": "active",
+      "revision": 1
+    }
+  ]
+}

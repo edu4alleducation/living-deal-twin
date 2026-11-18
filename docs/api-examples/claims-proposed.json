@@ -1,0 +1,29 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000802",
+      "subject": {
+        "type": "deal",
+        "id": "10000000-0000-4000-8000-000000000001"
+      },
+      "kind": "test_result",
+      "value": {
+        "report_reference": "SYNTHETIC-REPORT-P100",
+        "product_model": "P100",
+        "attribute": "flow",
+        "value": "108",
+        "unit": "m3/h",
+        "conditions": "Illustrative buyer-specified test conditions",
+        "tested_on": "2026-11-17"
+      },
+      "status": "proposed",
+      "evidence_ids": [
+        "00000000-0000-4000-8000-000000000204"
+      ],
+      "supersedes_id": null,
+      "created_at": "2026-11-18T08:20:00Z",
+      "reviewed_at": null
+    }
+  ],
+  "next_cursor": null
+}

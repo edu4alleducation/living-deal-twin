@@ -1,0 +1,23 @@
+{
+  "user": {
+    "id": "00000000-0000-4000-8000-000000010002",
+    "display_name": "Illustrative team administrator"
+  },
+  "workspace": {
+    "id": "00000000-0000-4000-8000-000000010001",
+    "name": "Illustrative manufacturer test team",
+    "primary_company_id": "00000000-0000-4000-8000-000000010010"
+  },
+  "role": "owner",
+  "mode": "team",
+  "capabilities": [
+    "deal_write",
+    "evidence_upload",
+    "fact_review",
+    "refresh",
+    "connections_manage",
+    "members_manage"
+  ],
+  "csrf_token": "synthetic-example-not-a-real-token",
+  "expires_at": "2026-11-18T12:00:00Z"
+}

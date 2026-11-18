@@ -1,0 +1,28 @@
+{
+  "manufacturer": {
+    "id": "00000000-0000-4000-8000-000000000010",
+    "legal_name": "Illustrative Pump Manufacturer",
+    "jurisdiction": "CN",
+    "description": "Synthetic technical-product manufacturer; not a real business.",
+    "knowledge_revision": 1
+  },
+  "products": [
+    {
+      "id": "00000000-0000-4000-8000-000000000012",
+      "manufacturer_company_id": "00000000-0000-4000-8000-000000000010",
+      "sku": "P100",
+      "name": "Illustrative P100 pump",
+      "knowledge_revision": 1,
+      "attributes": [
+        {
+          "name": "rated_flow",
+          "value": "110",
+          "unit": "m3/h"
+        }
+      ]
+    }
+  ],
+  "document_count": 2,
+  "proposed_claim_count": 0,
+  "setup_required": false
+}

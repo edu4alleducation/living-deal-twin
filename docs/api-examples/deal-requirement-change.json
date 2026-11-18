@@ -1,0 +1,349 @@
+{
+  "id": "10000000-0000-4000-8000-000000000001",
+  "revision": 2,
+  "title": "Synthetic P100 enquiry — illustrative German buyer",
+  "status": "active",
+  "updated_at": "2026-11-18T08:10:00Z",
+  "opportunity": {
+    "id": "00000000-0000-4000-8000-000000000020",
+    "source_system": "synthetic_demo",
+    "external_id": "illustrative-p100-enquiry",
+    "title": "Illustrative P100 enquiry",
+    "buyer_label": "Illustrative German Buyer",
+    "market": "DE",
+    "deadline_at": null,
+    "status": "open"
+  },
+  "parties": [
+    {
+      "id": "00000000-0000-4000-8000-000000000030",
+      "company_id": "00000000-0000-4000-8000-000000000010",
+      "company_name": "Illustrative Pump Manufacturer",
+      "role": "manufacturer",
+      "authority_status": "synthetic"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000031",
+      "company_id": "00000000-0000-4000-8000-000000000011",
+      "company_name": "Illustrative German Buyer",
+      "role": "buyer",
+      "authority_status": "unverified"
+    }
+  ],
+  "requirements": [
+    {
+      "id": "00000000-0000-4000-8000-000000000300",
+      "type": "contract",
+      "label": "P100 flow must be at least 100 m3/h under the stated conditions.",
+      "applicability": "applicable",
+      "jurisdiction": null,
+      "lot_ref": null,
+      "rule_type": "minimum_flow",
+      "clause_evidence_id": "00000000-0000-4000-8000-000000000203",
+      "review_status": "accepted",
+      "supersedes_id": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000301",
+      "type": "contract",
+      "label": "An English installation manual must be available for P100.",
+      "applicability": "applicable",
+      "jurisdiction": null,
+      "lot_ref": null,
+      "rule_type": "document_language",
+      "clause_evidence_id": "00000000-0000-4000-8000-000000000203",
+      "review_status": "accepted",
+      "supersedes_id": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000302",
+      "type": "contract",
+      "label": "Provide a model-specific test report substantiating P100 flow under the stated conditions.",
+      "applicability": "applicable",
+      "jurisdiction": null,
+      "lot_ref": null,
+      "rule_type": "model_test_coverage",
+      "clause_evidence_id": "00000000-0000-4000-8000-000000000202",
+      "review_status": "accepted",
+      "supersedes_id": null
+    }
+  ],
+  "findings": [
+    {
+      "id": "00000000-0000-4000-8000-000000000400",
+      "requirement_id": "00000000-0000-4000-8000-000000000300",
+      "kind": "requirement",
+      "check_key": "p100_rated_flow",
+      "status": "met",
+      "explanation": "The synthetic datasheet states 110 m3/h against the illustrative 100 m3/h requirement.",
+      "evaluated_at": "2026-11-18T08:00:00Z",
+      "created_revision": 1,
+      "is_current": true,
+      "evidence_ids": [
+        "00000000-0000-4000-8000-000000000200",
+        "00000000-0000-4000-8000-000000000203"
+      ],
+      "valid_until": null,
+      "freshness": "current",
+      "comparison": {
+        "operator": "gte",
+        "observed": "110",
+        "required": "100",
+        "unit": "m3/h"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000401",
+      "requirement_id": "00000000-0000-4000-8000-000000000301",
+      "kind": "requirement",
+      "check_key": "p100_english_manual",
+      "status": "met",
+      "explanation": "An English installation manual for the illustrative P100 is already linked.",
+      "evaluated_at": "2026-11-18T08:00:00Z",
+      "created_revision": 1,
+      "is_current": true,
+      "evidence_ids": [
+        "00000000-0000-4000-8000-000000000201",
+        "00000000-0000-4000-8000-000000000203"
+      ],
+      "valid_until": null,
+      "freshness": "current",
+      "comparison": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000404",
+      "requirement_id": null,
+      "kind": "screening",
+      "check_key": "counterparty_screening",
+      "status": "unresolved",
+      "explanation": "No live screening was performed in this synthetic example. This remains a separate unresolved check.",
+      "evaluated_at": "2026-11-18T08:00:00Z",
+      "created_revision": 1,
+      "is_current": true,
+      "evidence_ids": [],
+      "valid_until": null,
+      "freshness": "current",
+      "comparison": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000402",
+      "requirement_id": "00000000-0000-4000-8000-000000000302",
+      "kind": "requirement",
+      "check_key": "p100_model_test_report",
+      "status": "unresolved",
+      "explanation": "The datasheet and manual do not substantiate the newly requested model-specific test result.",
+      "evaluated_at": "2026-11-18T08:10:00Z",
+      "created_revision": 2,
+      "is_current": true,
+      "evidence_ids": [
+        "00000000-0000-4000-8000-000000000202"
+      ],
+      "valid_until": null,
+      "freshness": "current",
+      "comparison": null
+    }
+  ],
+  "recommendation": {
+    "state": "clarify_and_prepare",
+    "summary": "Two existing product checks remain supported. The revised enquiry introduces one test-evidence gap; screening is still unresolved.",
+    "main_blocker": "Provide model-specific P100 test evidence; counterparty screening also remains unresolved."
+  },
+  "actions": [
+    {
+      "id": "00000000-0000-4000-8000-000000000500",
+      "title": "Supply a matching P100 test report.",
+      "action_type": "supply_test_report",
+      "state": "open",
+      "finding_id": "00000000-0000-4000-8000-000000000402",
+      "resolution_mode": "evidence",
+      "allowed_commands": [
+        "supply_evidence",
+        "dismiss"
+      ],
+      "completed_at": null,
+      "completion_evidence_id": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000501",
+      "title": "Review counterparty identity and screening before committing to the buyer.",
+      "action_type": "screening_review",
+      "state": "open",
+      "finding_id": "00000000-0000-4000-8000-000000000404",
+      "resolution_mode": "acknowledgement",
+      "allowed_commands": [
+        "acknowledge",
+        "dismiss"
+      ],
+      "completed_at": null,
+      "completion_evidence_id": null
+    }
+  ],
+  "activity": [
+    {
+      "id": "00000000-0000-4000-8000-000000000601",
+      "revision": 2,
+      "sequence": 1,
+      "kind": "requirement.changed",
+      "actor_id": "00000000-0000-4000-8000-000000000002",
+      "occurred_at": "2026-11-18T08:10:00Z",
+      "payload": {
+        "provenance": "synthetic"
+      },
+      "actor_kind": "agent",
+      "actor_display_name": "Demo agent (requested by Demo visitor)",
+      "summary": "Revised buyer requirement adds model-specific test evidence; existing datasheet and manual checks are unchanged.",
+      "changed_finding_ids": [
+        "00000000-0000-4000-8000-000000000402"
+      ],
+      "changed_action_ids": [
+        "00000000-0000-4000-8000-000000000500"
+      ]
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000600",
+      "revision": 1,
+      "sequence": 1,
+      "kind": "demo.case_created",
+      "actor_id": "00000000-0000-4000-8000-000000000002",
+      "occurred_at": "2026-11-18T08:00:00Z",
+      "payload": {
+        "provenance": "synthetic"
+      },
+      "actor_kind": "agent",
+      "actor_display_name": "Demo agent (requested by Demo visitor)",
+      "summary": "Created an illustrative enquiry and reused existing product evidence.",
+      "changed_finding_ids": [
+        "00000000-0000-4000-8000-000000000400",
+        "00000000-0000-4000-8000-000000000401",
+        "00000000-0000-4000-8000-000000000404"
+      ],
+      "changed_action_ids": [
+        "00000000-0000-4000-8000-000000000501"
+      ]
+    }
+  ],
+  "provenance": [
+    {
+      "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
+      "source_system": "synthetic_demo",
+      "external_id": "illustrative-source-21",
+      "source_url": null,
+      "published_at": null,
+      "retrieved_at": "2026-11-18T08:00:00Z",
+      "provenance": "synthetic"
+    },
+    {
+      "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
+      "source_system": "synthetic_demo",
+      "external_id": "illustrative-source-22",
+      "source_url": null,
+      "published_at": null,
+      "retrieved_at": "2026-11-18T08:00:00Z",
+      "provenance": "synthetic"
+    },
+    {
+      "source_snapshot_id": "00000000-0000-4000-8000-000000000025",
+      "source_system": "synthetic_demo",
+      "external_id": "illustrative-source-25",
+      "source_url": null,
+      "published_at": null,
+      "retrieved_at": "2026-11-18T08:00:00Z",
+      "provenance": "synthetic"
+    },
+    {
+      "source_snapshot_id": "00000000-0000-4000-8000-000000000023",
+      "source_system": "synthetic_demo",
+      "external_id": "illustrative-source-23",
+      "source_url": null,
+      "published_at": null,
+      "retrieved_at": "2026-11-18T08:10:00Z",
+      "provenance": "synthetic"
+    }
+  ],
+  "commercial_stage": "evaluating",
+  "manufacturer": {
+    "id": "00000000-0000-4000-8000-000000000010",
+    "legal_name": "Illustrative Pump Manufacturer",
+    "jurisdiction": "CN",
+    "description": "Synthetic technical-product manufacturer; not a real business.",
+    "knowledge_revision": 1
+  },
+  "product": {
+    "id": "00000000-0000-4000-8000-000000000012",
+    "manufacturer_company_id": "00000000-0000-4000-8000-000000000010",
+    "sku": "P100",
+    "name": "Illustrative P100 pump",
+    "knowledge_revision": 1,
+    "attributes": [
+      {
+        "name": "rated_flow",
+        "value": "110",
+        "unit": "m3/h"
+      }
+    ]
+  },
+  "activity_next_cursor": null,
+  "documents": [
+    {
+      "id": "00000000-0000-4000-8000-000000000100",
+      "title": "Synthetic P100 datasheet",
+      "subject": {
+        "type": "product",
+        "id": "00000000-0000-4000-8000-000000000012"
+      },
+      "latest_version": {
+        "id": "00000000-0000-4000-8000-000000000110",
+        "version_no": 1,
+        "file_name": "Synthetic P100 datasheet.pdf",
+        "content_type": "application/pdf",
+        "size_bytes": 12000,
+        "parse_state": "ready",
+        "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
+        "provenance": {
+          "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
+          "source_system": "synthetic_demo",
+          "external_id": "illustrative-source-21",
+          "source_url": null,
+          "published_at": null,
+          "retrieved_at": "2026-11-18T08:00:00Z",
+          "provenance": "synthetic"
+        }
+      },
+      "updated_at": "2026-11-18T08:00:00Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "title": "Synthetic P100 English manual",
+      "subject": {
+        "type": "product",
+        "id": "00000000-0000-4000-8000-000000000012"
+      },
+      "latest_version": {
+        "id": "00000000-0000-4000-8000-000000000111",
+        "version_no": 1,
+        "file_name": "Synthetic P100 English manual.pdf",
+        "content_type": "application/pdf",
+        "size_bytes": 12000,
+        "parse_state": "ready",
+        "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
+        "provenance": {
+          "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
+          "source_system": "synthetic_demo",
+          "external_id": "illustrative-source-22",
+          "source_url": null,
+          "published_at": null,
+          "retrieved_at": "2026-11-18T08:00:00Z",
+          "provenance": "synthetic"
+        }
+      },
+      "updated_at": "2026-11-18T08:00:00Z"
+    }
+  ],
+  "active_jobs": [],
+  "allowed_commands": [
+    "edit",
+    "upload_evidence",
+    "review",
+    "refresh"
+  ]
+}

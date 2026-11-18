@@ -1,0 +1,86 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000100",
+      "title": "Synthetic P100 datasheet",
+      "subject": {
+        "type": "product",
+        "id": "00000000-0000-4000-8000-000000000012"
+      },
+      "latest_version": {
+        "id": "00000000-0000-4000-8000-000000000110",
+        "version_no": 1,
+        "file_name": "Synthetic P100 datasheet.pdf",
+        "content_type": "application/pdf",
+        "size_bytes": 12000,
+        "parse_state": "ready",
+        "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
+        "provenance": {
+          "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
+          "source_system": "synthetic_demo",
+          "external_id": "illustrative-source-21",
+          "source_url": null,
+          "published_at": null,
+          "retrieved_at": "2026-11-18T08:00:00Z",
+          "provenance": "synthetic"
+        }
+      },
+      "updated_at": "2026-11-18T08:00:00Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "title": "Synthetic P100 English manual",
+      "subject": {
+        "type": "product",
+        "id": "00000000-0000-4000-8000-000000000012"
+      },
+      "latest_version": {
+        "id": "00000000-0000-4000-8000-000000000111",
+        "version_no": 1,
+        "file_name": "Synthetic P100 English manual.pdf",
+        "content_type": "application/pdf",
+        "size_bytes": 12000,
+        "parse_state": "ready",
+        "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
+        "provenance": {
+          "source_snapshot_id": "00000000-0000-4000-8000-000000000022",
+          "source_system": "synthetic_demo",
+          "external_id": "illustrative-source-22",
+          "source_url": null,
+          "published_at": null,
+          "retrieved_at": "2026-11-18T08:00:00Z",
+          "provenance": "synthetic"
+        }
+      },
+      "updated_at": "2026-11-18T08:00:00Z"
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "title": "Synthetic P100 test report",
+      "subject": {
+        "type": "deal",
+        "id": "10000000-0000-4000-8000-000000000001"
+      },
+      "latest_version": {
+        "id": "00000000-0000-4000-8000-000000000112",
+        "version_no": 1,
+        "file_name": "Synthetic P100 test report.pdf",
+        "content_type": "application/pdf",
+        "size_bytes": 12000,
+        "parse_state": "ready",
+        "source_snapshot_id": "00000000-0000-4000-8000-000000000024",
+        "provenance": {
+          "source_snapshot_id": "00000000-0000-4000-8000-000000000024",
+          "source_system": "synthetic_demo",
+          "external_id": "illustrative-source-24",
+          "source_url": null,
+          "published_at": null,
+          "retrieved_at": "2026-11-18T08:20:00Z",
+          "provenance": "synthetic"
+        }
+      },
+      "updated_at": "2026-11-18T08:20:00Z"
+    }
+  ],
+  "next_cursor": null
+}

@@ -1,0 +1,17 @@
+{
+  "id": "00000000-0000-4000-8000-000000000700",
+  "kind": "evidence_ingestion",
+  "status": "running",
+  "target": {
+    "type": "deal",
+    "id": "10000000-0000-4000-8000-000000000001"
+  },
+  "deal_id": "10000000-0000-4000-8000-000000000001",
+  "result_revision": null,
+  "result_knowledge_revision": null,
+  "affected_deal_ids": [],
+  "review_claim_ids": [],
+  "review_requirement_ids": [],
+  "error": null,
+  "error_code": null
+}

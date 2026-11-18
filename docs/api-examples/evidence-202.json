@@ -1,0 +1,22 @@
+{
+  "id": "00000000-0000-4000-8000-000000000202",
+  "quote": "SYNTHETIC AMENDMENT: Provide a model-specific test report demonstrating P100 flow of at least 100 m3/h under the stated conditions.",
+  "summary": "Illustrative evidence only; not a real document or certification.",
+  "page_index": null,
+  "box": null,
+  "locator": "synthetic passage",
+  "provenance": {
+    "source_snapshot_id": "00000000-0000-4000-8000-000000000023",
+    "source_system": "synthetic_demo",
+    "external_id": "illustrative-source-23",
+    "source_url": null,
+    "published_at": null,
+    "retrieved_at": "2026-11-18T08:10:00Z",
+    "provenance": "synthetic"
+  },
+  "source_url": null,
+  "document_version_id": null,
+  "language": "en",
+  "translation_zh": "合成修订示例：提供 P100 型号在规定工况下流量至少为 100 m³/h 的专项测试报告。",
+  "highlight_verified": false
+}

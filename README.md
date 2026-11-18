@@ -66,11 +66,13 @@ The web server uses server-side `API_BASE_URL`; database and provider credential
 
 ## Local identity and production boundary
 
-Fixture identity is deliberately opt-in with `APP_ENV=local` and `LOCAL_FIXTURE_ACCESS=true`. It grants read access to the seeded synthetic workspace only. Production configuration rejects this bypass. No real sign-in is implemented in Phase A: nonfixture case access fails closed until validated Supabase JWT authentication and workspace membership handling are delivered.
+Fixture identity is deliberately opt-in with `APP_ENV=local` and `LOCAL_FIXTURE_ACCESS=true`. It grants read access to the seeded synthetic workspace only. Production configuration rejects this bypass. No real sign-in is implemented in Phase A: nonfixture case access fails closed until the selected hosted identity/session validation and workspace membership handling are delivered.
 
-Supabase PostgreSQL, Auth and private Storage remain the hosted architecture. Private file downloads, provider calls, mutations, scenario execution, jobs and deployed permissions are **pending**. Do not expose the fixture server publicly or equate a local production frontend build with a production-ready authenticated service.
+The original plan targets Supabase PostgreSQL, Auth and private Storage. The newer [shared schema draft](docs/schema.md) records the Feishu identity and isolated judge-demo direction; the session-provider choice remains open. Private file downloads, provider calls, mutations, scenario execution, jobs and deployed permissions are **pending**. Do not expose the fixture server publicly or equate a local production frontend build with a production-ready authenticated service.
 
 ## Contract workflow
+
+For parallel frontend/backend work, start with [docs/api-contract.md](docs/api-contract.md): exact proposed routes, requests, responses, errors and [typed JSON mock examples](docs/api-examples/). Use [docs/schema.md](docs/schema.md) for entity meanings, relationships and state invariants. These drafts separate agreed product direction from contract proposals awaiting teammate review; they do not claim new endpoints are implemented. The preserved implementation plan remains historical where newer documents record changed product decisions.
 
 FastAPI public models are the API type source. JSON uses snake_case, stable UUIDs, explicit status enums and one error envelope. The implemented application endpoints are read-only list/detail/evidence routes under `/api/v1`. Preview, revised-case and job JSON files are future contract examples; they do not represent implemented mutation endpoints.
 

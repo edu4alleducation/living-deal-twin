@@ -1,0 +1,10 @@
+{
+  "error": {
+    "code": "stale_revision",
+    "message": "This Twin has changed. Refresh before applying your edit.",
+    "details": {
+      "current_revision": 3
+    },
+    "request_id": "synthetic-request-001"
+  }
+}

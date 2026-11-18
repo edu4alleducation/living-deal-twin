@@ -1,0 +1,14 @@
+{
+  "items": [
+    {
+      "id": "00000000-0000-4000-8000-000000000900",
+      "provider": "feishu",
+      "tenant_name": "Illustrative test organisation",
+      "status": "needs_setup",
+      "revision": 1,
+      "last_success_at": null,
+      "error_code": null,
+      "resources": []
+    }
+  ]
+}

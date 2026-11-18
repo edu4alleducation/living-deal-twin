@@ -1,0 +1,21 @@
+{
+  "user": {
+    "id": "00000000-0000-4000-8000-000000000002",
+    "display_name": "Demo visitor"
+  },
+  "workspace": {
+    "id": "00000000-0000-4000-8000-000000000001",
+    "name": "Synthetic manufacturer demo",
+    "primary_company_id": "00000000-0000-4000-8000-000000000010"
+  },
+  "role": "editor",
+  "mode": "demo",
+  "capabilities": [
+    "deal_write",
+    "evidence_upload",
+    "fact_review",
+    "refresh"
+  ],
+  "csrf_token": "synthetic-example-not-a-real-token",
+  "expires_at": "2026-11-18T12:00:00Z"
+}

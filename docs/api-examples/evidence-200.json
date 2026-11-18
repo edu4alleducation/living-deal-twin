@@ -1,0 +1,22 @@
+{
+  "id": "00000000-0000-4000-8000-000000000200",
+  "quote": "SYNTHETIC DATASHEET: Model P100 rated flow is 110 m3/h.",
+  "summary": "Illustrative evidence only; not a real document or certification.",
+  "page_index": 0,
+  "box": null,
+  "locator": "synthetic passage",
+  "provenance": {
+    "source_snapshot_id": "00000000-0000-4000-8000-000000000021",
+    "source_system": "synthetic_demo",
+    "external_id": "illustrative-source-21",
+    "source_url": null,
+    "published_at": null,
+    "retrieved_at": "2026-11-18T08:00:00Z",
+    "provenance": "synthetic"
+  },
+  "source_url": null,
+  "document_version_id": "00000000-0000-4000-8000-000000000110",
+  "language": "en",
+  "translation_zh": "合成示例：P100 型号额定流量为 110 m³/h。",
+  "highlight_verified": false
+}
