@@ -117,7 +117,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-Run these checks manually before publishing changes. Automated CI is removed for the foreseeable future by the owner’s decision on 2026-11-18; reintroduce it only when the owner requests it. Local evidence and unverified hosted integrations are recorded in `docs/phase-a-verification.md`. The owner’s current decision supersedes CI requirements in the preserved implementation plan.
+Run checks relevant to the change. Use full-stack integration tests when cross-service behavior changes or at integration milestones. Automated CI is removed for the foreseeable future by the owner’s decision on 2026-11-18; reintroduce it only when the owner requests it. Local evidence and unverified hosted integrations are recorded in `docs/phase-a-verification.md`. The owner’s current decision supersedes CI requirements in the preserved implementation plan.
 
 ## Shutdown and next milestone
 
