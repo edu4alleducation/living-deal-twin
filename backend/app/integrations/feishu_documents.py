@@ -1,14 +1,14 @@
-"""Evidence-backed extraction and one measurable performance requirement per enquiry."""
+"""Evidence-backed extraction and independent checks for buyer requirements."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import re
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import AwareDatetime, Field, StringConstraints, ValidationError
+from pydantic import AfterValidator, AwareDatetime, Field, StringConstraints, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -33,6 +33,7 @@ from app.db.models import (
 )
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
+from app.integrations.due_diligence import Check
 from app.integrations.providers import (
     ZHIDA_FAST,
     ProviderClient,
@@ -41,7 +42,7 @@ from app.integrations.providers import (
     UpstreamError,
 )
 from app.integrations.zhida import _bare_json
-from app.services.documents import ParsedEvidence, parse_pdf
+from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_editor
 from app.services.product_documents import current_documents
@@ -52,7 +53,21 @@ SCREENING = "counterparty_screening"
 RESEARCH = "market_research_context"
 REMAINING = "交易方筛查与市场合规仍需核实。"
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
-Quote = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=650)]
+
+
+def _unwrap_quote(value: str) -> str:
+    if len(value) > 2 and (value[0], value[-1]) in {('"', '"'), ("“", "”"), ("「", "」")}:
+        value = value[1:-1].strip()
+    if not value:
+        raise ValueError("Quote must contain evidence text")
+    return value
+
+
+Quote = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=650),
+    AfterValidator(_unwrap_quote),
+]
 Number = Annotated[float, Field(strict=True, gt=0, le=1_000_000_000, allow_inf_nan=False)]
 
 
@@ -65,17 +80,35 @@ class Measurement(StrictModel):
     quote: Quote
 
 
+class DocumentClause(StrictModel):
+    kind: Literal["manual", "certificate"]
+    model: Text | None = None
+    language: Text | None = None
+    quote: Quote
+
+
+DOCUMENT_LABELS = {"manual": "安装或操作手册", "certificate": "证书"}
+DOCUMENT_TERMS = {
+    "manual": r"\b(?:manual|installation instructions|operating instructions)\b|手册|说明书",
+    "certificate": r"\b(?:certificate|certification)\b|证书|证明",
+}
+DOCUMENT_RULE = "buyer_document"
+
+
 class Enquiry(StrictModel):
     buyer: Text
     country: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     market_quote: Quote
     deadline: AwareDatetime | None = None
     deadline_quote: Quote | None = None
-    criterion: Measurement
+    criterion: Measurement | None = None
+    additional_criteria: list[Measurement] = Field(default_factory=list, max_length=5)
+    documents: list[DocumentClause] = Field(default_factory=list, max_length=6)
 
 
 class ReportResult(StrictModel):
-    report: Measurement | None
+    report: Measurement | None = None
+    document: DocumentClause | None = None
 
 
 class EnquiryResult(StrictModel):
@@ -94,12 +127,21 @@ INSTRUCTIONS = (
     "For intake return {enquiry: {buyer (name only), country (destination name or code only), "
     "market_quote "
     "(one quote containing buyer and destination), deadline (ISO-8601 with "
-    "zone or null), deadline_quote (or null), criterion (measurement)}}. "
+    "zone or null), deadline_quote (or null), criterion (measurement or null), "
+    "additional_criteria (array), documents (array)}}. "
     "The criterion is an explicit minimum measured performance stipulated by the buyer. "
     "A buyer's requested minimum is sufficient for intake. It is not a completed test. "
-    "Return {enquiry:null} if multiple independent criteria or critical details are ambiguous. "
-    "For a report return {report: measurement} only for an explicitly measured test result, "
-    "never a target, range, nominal value or estimate. Return {report:null} if ambiguous."
+    "Put further explicitly stated measured minimums in additional_criteria. "
+    "A document has kind manual or certificate, verbatim model or null, "
+    "verbatim explicit language or null, and a verbatim quote. Extract each requested manual "
+    "or certificate separately. The quote must include the specific document title, such as "
+    "inspection certificate or installation manual. Return an empty array if a list has no items. "
+    "Return {enquiry:null} if the buyer, destination or all requested requirements are unclear. "
+    "For a report return {report: measurement, document:null} for an explicitly measured "
+    "test result, "
+    "never a target, range, nominal value or estimate. For the original manual or certificate "
+    "return {report:null, document: document}; a reference to a requested item does not qualify. "
+    "Return {report:null,document:null} if ambiguous."
 )
 
 
@@ -129,8 +171,18 @@ def _model_result(client: ProviderClient, parsed: ParsedEvidence, *, kind: str) 
     return _bare_json(completion)
 
 
+def _quote_page(parsed: ParsedEvidence, quote: str) -> int | None:
+    normalized = _normalized(quote)
+    if "[unclear]" in normalized:
+        return None
+    pages = parsed.pages or (
+        (parsed.page_index if parsed.page_index is not None else 0, parsed.passage or ""),
+    )
+    return next((index for index, page in pages if normalized in _normalized(page)), None)
+
+
 def _quoted(parsed: ParsedEvidence, quote: str) -> bool:
-    return _normalized(quote) in _normalized(parsed.passage or "")
+    return _quote_page(parsed, quote) is not None
 
 
 def _supports(parsed: ParsedEvidence, measurement: Measurement, *, minimum: bool) -> bool:
@@ -189,11 +241,21 @@ def extract_enquiry(client: ProviderClient, parsed: ParsedEvidence) -> Enquiry:
         or not _quoted(parsed, enquiry.market_quote)
         or _normalized(enquiry.buyer) not in _normalized(enquiry.market_quote)
         or _normalized(enquiry.country) not in _normalized(enquiry.market_quote)
-        or not _supports(parsed, enquiry.criterion, minimum=True)
     ):
-        raise _as_text_error(
-            "请补充买方、目的地及一项可核验的最低性能要求（型号、条件、指标、数值和单位）。"
+        raise _as_text_error("请补充买方、目的地及可核验的性能要求或指定文件。")
+    criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
+    documents = enquiry.documents
+    if (
+        not (criteria or documents)
+        or any(not _supports(parsed, item, minimum=True) for item in criteria)
+        or any(not _supports_document(parsed, item, requested=True) for item in documents)
+        or any(
+            _same_test(first, second)
+            for index, first in enumerate(criteria)
+            for second in criteria[index + 1 :]
         )
+    ):
+        raise _as_text_error("请补充买方、目的地及可核验的性能要求或指定文件。")
     country = (
         re.sub(
             r"^(?:destination|country|market|目的地|国家|市场)\s*[:：]\s*",
@@ -224,14 +286,45 @@ def extract_enquiry(client: ProviderClient, parsed: ParsedEvidence) -> Enquiry:
     return enquiry
 
 
-def extract_report(client: ProviderClient, parsed: ParsedEvidence) -> Measurement:
+def _supports_document(parsed: ParsedEvidence, item: DocumentClause, *, requested: bool) -> bool:
+    quote = _normalized(item.quote)
+    has_request = bool(
+        re.search(r"\b(?:provide|submit|required|shall|must)\b|提供|提交|须|要求", quote)
+    )
+    return (
+        _quoted(parsed, item.quote)
+        and re.search(DOCUMENT_TERMS[item.kind], quote) is not None
+        and has_request == requested
+        and (
+            requested
+            or not re.search(
+                r"\b(?:draft|sample|not issued|unavailable|missing|no certificate)\b"
+                r"|草稿|样本|未签发|尚未|未提供",
+                quote,
+            )
+        )
+        and all(
+            re.search(rf"(?<![\w.-]){re.escape(_normalized(value))}(?![\w-])", quote)
+            for value in (item.model, item.language)
+            if value
+        )
+    )
+
+
+def extract_report(client: ProviderClient, parsed: ParsedEvidence) -> Measurement | DocumentClause:
     try:
         result = ReportResult.model_validate_json(_model_result(client, parsed, kind="report"))
     except ValidationError:
         result = ReportResult(report=None)
-    if not result.report or not _supports(parsed, result.report, minimum=False):
-        raise _as_text_error("请补充报告中可核验的型号、测试条件、实测指标与单位。")
-    return result.report
+    if result.report and not result.document and _supports(parsed, result.report, minimum=False):
+        return result.report
+    if (
+        result.document
+        and not result.report
+        and _supports_document(parsed, result.document, requested=False)
+    ):
+        return result.document
+    raise _as_text_error("请补充可核验的实测报告或买方指定的文件。")
 
 
 def _same_test(left: Measurement, right: Measurement) -> bool:
@@ -288,7 +381,7 @@ def _pdf(
         quote=quote,
         summary=summary,
         locator=filename[:180],
-        page_index=parsed.page_index,
+        page_index=_quote_page(parsed, quote),
     )
     db.add(item)
     db.flush()
@@ -314,6 +407,7 @@ def _new_finding(
     kind: str,
     explanation: str,
     requirement: Requirement | None = None,
+    status: str = "unresolved",
     evidence: list[UUID] | None = None,
 ) -> Finding:
     row = Finding(
@@ -322,7 +416,7 @@ def _new_finding(
         deal_id=twin.id,
         check_key=check,
         kind=kind,
-        status="unresolved",
+        status=status,
         explanation=explanation,
         requirement_id=requirement.id if requirement else None,
         evaluated_at=utc_now(),
@@ -357,9 +451,12 @@ def create_enquiry(
     parsed: ParsedEvidence,
     enquiry: Enquiry,
     result: ProviderResult[ProviderItem],
+    *,
+    checks: list[Check] | None = None,
 ) -> Deal:
     require_editor(actor)
-    criterion = enquiry.criterion
+    criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
+    model = next((item.model for item in [*criteria, *enquiry.documents] if item.model), None)
     product_id = db.scalar(
         select(Product.id)
         .join(
@@ -369,7 +466,7 @@ def create_enquiry(
         )
         .where(
             Product.workspace_id == actor.workspace_id,
-            Product.sku == criterion.model,
+            Product.sku == model,
             Company.is_our_company.is_(True),
         )
     )
@@ -379,7 +476,7 @@ def create_enquiry(
         CreateDeal(
             lead=ManualLead(
                 submission_id=key,
-                title=f"{criterion.model} · {enquiry.buyer}",
+                title=f"{model} · {enquiry.buyer}" if model else enquiry.buyer,
                 market=enquiry.country,
                 counterparty_name=enquiry.buyer,
                 counterparty_role="buyer",
@@ -388,25 +485,7 @@ def create_enquiry(
         ),
         manual_deadline=enquiry.deadline,
     )
-    label = _criterion_text(criterion)
-    source = _pdf(
-        db, twin, data, filename, parsed, quote=criterion.quote, summary=f"买方要求：{label}。"
-    )
-    requirement = Requirement(
-        id=uuid4(),
-        workspace_id=twin.workspace_id,
-        deal_id=twin.id,
-        type="evidence",
-        label=label,
-        applicability="applicable",
-        jurisdiction=enquiry.country if re.fullmatch(r"[A-Z]{2}", enquiry.country) else None,
-        rule_type=RULE,
-        rule_inputs_json=criterion.model_dump(),
-        clause_evidence_id=source.id,
-    )
-    db.add(requirement)
-    db.flush()
-    context_ids = [source.id]
+    catalog_ids: list[UUID] = []
     if product_id is not None:
         for document in current_documents(db, actor.workspace_id, product_id):
             snapshot = SourceSnapshot(
@@ -431,33 +510,106 @@ def create_enquiry(
                 page_index=document.page_index,
             )
             db.add(item)
-            context_ids.append(item.id)
+            catalog_ids.append(item.id)
         db.flush()
-    pending = f"请提供匹配的实测报告。要求：{label}。"
-    finding = _new_finding(
-        db,
-        twin,
-        check=CHECK,
-        kind="requirement",
-        explanation=pending,
-        requirement=requirement,
-        evidence=context_ids,
+    requested = [
+        (CHECK if index == 0 else f"{CHECK}_{index + 1}", item)
+        for index, item in enumerate(criteria)
+    ]
+    requested.extend(
+        (f"buyer_document_{index + 1}", item) for index, item in enumerate(enquiry.documents)
     )
-    db.add(
-        Action(
+    source = None
+    for check, item in requested:
+        is_measurement = isinstance(item, Measurement)
+        label = (
+            _criterion_text(item)
+            if is_measurement
+            else " · ".join(
+                word for word in (DOCUMENT_LABELS[item.kind], item.model, item.language) if word
+            )
+        )
+        if source is None:
+            source = clause = _pdf(
+                db,
+                twin,
+                data,
+                filename,
+                parsed,
+                quote=item.quote,
+                summary=f"买方要求：{label}。",
+            )
+        else:
+            clause = Evidence(
+                id=uuid4(),
+                workspace_id=twin.workspace_id,
+                deal_id=twin.id,
+                source_snapshot_id=source.source_snapshot_id,
+                quote=item.quote,
+                summary=f"买方要求：{label}。",
+                locator=filename[:180],
+                page_index=_quote_page(parsed, item.quote),
+            )
+            db.add(clause)
+            db.flush()
+        requirement = Requirement(
             id=uuid4(),
             workspace_id=twin.workspace_id,
             deal_id=twin.id,
-            finding_id=finding.id,
-            title="在飞书商机卡片下补充匹配的实测报告",
-            action_type=FEISHU_REPORT_ACTION,
-            state="open",
-            dedupe_key=CHECK,
+            type="evidence",
+            label=label,
+            applicability="applicable",
+            rule_type=RULE if is_measurement else DOCUMENT_RULE,
+            rule_inputs_json=item.model_dump(),
+            clause_evidence_id=clause.id,
         )
+        db.add(requirement)
+        db.flush()
+        finding = _new_finding(
+            db,
+            twin,
+            check=check,
+            kind="requirement",
+            explanation=f"请在飞书补充：{label}。",
+            requirement=requirement,
+            evidence=[clause.id, *catalog_ids],
+        )
+        db.add(
+            Action(
+                id=uuid4(),
+                workspace_id=twin.workspace_id,
+                deal_id=twin.id,
+                finding_id=finding.id,
+                title="在飞书商机卡片下补充匹配的实测报告" if is_measurement else f"补充{label}",
+                action_type=FEISHU_REPORT_ACTION,
+                state="open",
+                dedupe_key=check,
+            )
+        )
+    pending = (
+        f"请提供匹配的实测报告。要求：{_criterion_text(criteria[0])}。"
+        if criteria
+        else "请补充买方要求的文档。"
     )
-    _new_finding(
-        db, twin, check=SCREENING, kind="screening", explanation="交易方身份和筛查仍待核实。"
-    )
+    if len(requested) > 1:
+        pending += f"另有 {len(requested) - 1} 项买方要求待核对。"
+    if checks is None:
+        checks = [Check(SCREENING, "screening", "unresolved", "交易方身份和筛查仍待核实。")]
+    for check in checks:
+        evidence = (
+            [_research_evidence(db, twin, item, check.source)[0].id for item in check.source.items]
+            if check.source
+            else []
+        )
+        _new_finding(
+            db,
+            twin,
+            check=check.key,
+            kind=check.kind,
+            explanation=check.text,
+            status=check.status,
+            evidence=evidence,
+        )
 
     sources = [_research_evidence(db, twin, item, result)[0].id for item in result.items]
     _new_finding(
@@ -466,31 +618,108 @@ def create_enquiry(
         check=RESEARCH,
         kind="requirement",
         explanation=(
-            "知乎已返回研究线索，请查阅原始法规并核实适用性。"
+            "知乎提供背景线索。请按出口地、目的地及产品分别核对正式依据。"
             if sources
             else "暂未取得知乎研究线索，市场要求仍待核实。"
         ),
         evidence=sources,
     )
     twin.recommendation_state = "clarify_and_prepare"
-    twin.recommendation_summary = f"{pending}{REMAINING}"
+    remaining = (
+        "仍需核对市场合规及制裁筛查的适用范围。"
+        if any(item.key == SCREENING and item.status == "met" for item in checks)
+        else REMAINING
+    )
+    twin.recommendation_summary = f"{pending}{remaining}"
     twin.recommendation_main_blocker = pending
     return twin
 
 
-def _performance(db: Session, twin: Deal) -> tuple[Finding, Requirement]:
-    finding = db.scalar(
-        select(Finding).where(
+def _current_requirements(db: Session, twin: Deal) -> list[tuple[Finding, Requirement]]:
+    return list(
+        db.execute(
+            select(Finding, Requirement)
+            .join(
+                Requirement,
+                (Finding.requirement_id == Requirement.id)
+                & (Finding.workspace_id == Requirement.workspace_id)
+                & (Finding.deal_id == Requirement.deal_id),
+            )
+            .where(
+                Finding.workspace_id == twin.workspace_id,
+                Finding.deal_id == twin.id,
+                Finding.is_current.is_(True),
+                Requirement.rule_type.in_([RULE, DOCUMENT_RULE]),
+            )
+            .order_by(Finding.check_key)
+        ).tuples()
+    )
+
+
+def _document_descriptor(item: DocumentClause) -> frozenset[str]:
+    text = _normalized(item.quote)
+    for value in (item.model, item.language):
+        if value:
+            text = re.sub(rf"(?<![\w.-]){re.escape(_normalized(value))}(?![\w-])", " ", text)
+    text = re.sub(r"请|提供|提交|须|要求|证明|证书|使用手册|说明书|手册", " ", text)
+    words = set(re.findall(r"[^\W_]+", text))
+    return frozenset(
+        words
+        - {
+            "provide",
+            "submit",
+            "required",
+            "please",
+            "shall",
+            "must",
+            "the",
+            "a",
+            "an",
+            "of",
+            "for",
+            "to",
+            "manual",
+            "certificate",
+            "certification",
+        }
+    )
+
+
+def _matches_requirement(requirement: Requirement, evidence: Measurement | DocumentClause) -> bool:
+    if isinstance(evidence, Measurement):
+        return requirement.rule_type == RULE and _same_test(
+            Measurement.model_validate(requirement.rule_inputs_json), evidence
+        )
+    if requirement.rule_type != DOCUMENT_RULE:
+        return False
+    required = DocumentClause.model_validate(requirement.rule_inputs_json)
+    return (
+        required.kind == evidence.kind
+        and _document_descriptor(required).issubset(_document_descriptor(evidence))
+        and all(
+            requested is None
+            or observed is not None
+            and _normalized(requested) == _normalized(observed)
+            for requested, observed in (
+                (required.model, evidence.model),
+                (required.language, evidence.language),
+            )
+        )
+    )
+
+
+def _remaining_risk(db: Session, twin: Deal) -> str:
+    status = db.scalar(
+        select(Finding.status).where(
             Finding.workspace_id == twin.workspace_id,
             Finding.deal_id == twin.id,
-            Finding.check_key == CHECK,
+            Finding.check_key == SCREENING,
             Finding.is_current.is_(True),
         )
     )
-    requirement = db.get(Requirement, finding.requirement_id) if finding else None
-    if requirement is None or requirement.rule_type != RULE:
-        raise APIError(404, "feishu_requirement_missing", "未找到此商机的测试要求。")
-    return finding, requirement
+    if status == "met":
+        return "仍需核对市场合规及制裁筛查的适用范围。"
+    return REMAINING
 
 
 def _record_event(db: Session, twin: Deal, actor: Identity, kind: str, payload: dict) -> None:
@@ -518,23 +747,30 @@ def apply_report(
     client: ProviderClient,
 ) -> tuple[Deal, Finding]:
     require_editor(actor)
-    parsed = parse_pdf(data)
+    parsed = parse_enquiry_pdf(data)
     report = extract_report(client, parsed)
     twin = lock_deal(db, actor, deal_id)
-    old, requirement = _performance(db, twin)
-    criterion = Measurement.model_validate(requirement.rule_inputs_json)
+    current_rows = _current_requirements(db, twin)
+    matches = [
+        (finding, requirement)
+        for finding, requirement in current_rows
+        if _matches_requirement(requirement, report)
+    ]
+    if len(matches) != 1:
+        expected = "、".join(requirement.label for _, requirement in current_rows)[:450]
+        raise _as_text_error(f"请确认报告是否对应以下要求：{expected}。")
+    old, requirement = matches[0]
     if old.status == "met":
-        raise APIError(409, "feishu_report_resolved", "此性能证据缺口已解决。")
-    if not _same_test(criterion, report):
-        conditions = "、".join(criterion.conditions)
-        raise _as_text_error(
-            f"请确认报告是否对应 {_criterion_text(criterion)}，测试条件为 {conditions}。"
+        raise APIError(409, "feishu_report_resolved", "此要求已获得证据支持。")
+    if isinstance(report, Measurement):
+        criterion = Measurement.model_validate(requirement.rule_inputs_json)
+        status = "met" if report.value >= criterion.value else "not_met"
+        explanation = (
+            f"实测 {report.metric} 为 {report.value:g} {report.unit}，"
+            f"买方要求至少 {criterion.value:g} {criterion.unit}。"
         )
-    status = "met" if report.value >= criterion.value else "not_met"
-    explanation = (
-        f"实测 {report.metric} 为 {report.value:g} {report.unit}，"
-        f"买方要求至少 {criterion.value:g} {criterion.unit}。"
-    )
+    else:
+        status, explanation = "met", f"已收到买方要求的{requirement.label}。"
     source = _pdf(db, twin, data, filename, parsed, quote=report.quote, summary=explanation)
     twin.revision += 1
     twin.updated_at = utc_now()
@@ -546,8 +782,15 @@ def apply_report(
         explanation=explanation,
         added_evidence=(source.id, "supports" if status == "met" else "contradicts"),
     )
-    twin.recommendation_summary = f"{explanation}{REMAINING}"
-    twin.recommendation_main_blocker = REMAINING if status == "met" else explanation
+    remaining = [
+        row.label
+        for finding, row in current_rows
+        if finding.id != old.id and finding.status != "met"
+    ]
+    risk = _remaining_risk(db, twin)
+    next_step = f"其余买方要求：{'、'.join(remaining)[:260]}。{risk}" if remaining else risk
+    twin.recommendation_summary = f"{explanation}{next_step}"
+    twin.recommendation_main_blocker = next_step if status == "met" else explanation
     _record_event(
         db,
         twin,
@@ -556,7 +799,8 @@ def apply_report(
         {
             "finding_id": str(current.id),
             "evidence_id": str(source.id),
-            "measurement": report.model_dump(),
+            **({"measurement": report.model_dump()} if isinstance(report, Measurement) else {}),
+            "check_key": current.check_key,
             "summary": explanation,
         },
     )
@@ -572,13 +816,26 @@ def revise(
     client: ProviderClient,
 ) -> tuple[Deal, Finding]:
     require_editor(actor)
-    parsed = parse_pdf(data)
+    parsed = parse_enquiry_pdf(data)
     enquiry = extract_enquiry(client, parsed)
     twin = lock_deal(db, actor, deal_id)
-    old, requirement = _performance(db, twin)
-    previous = Measurement.model_validate(requirement.rule_inputs_json)
-    if not _same_test(previous, enquiry.criterion):
+    candidates = [
+        (finding, req)
+        for finding, req in _current_requirements(db, twin)
+        if enquiry.criterion and _matches_requirement(req, enquiry.criterion)
+    ]
+    if not enquiry.criterion or len(candidates) != 1:
         raise _as_text_error("此流程只修订同一型号、指标和工况的数值门槛。请单独确认范围变化。")
+    old, requirement = candidates[0]
+    previous = Measurement.model_validate(requirement.rule_inputs_json)
+    other_rows = [req for f, req in _current_requirements(db, twin) if f.id != old.id]
+    for item in [*enquiry.additional_criteria, *enquiry.documents]:
+        matching = [row for row in other_rows if _matches_requirement(row, item)]
+        if len(matching) != 1 or (
+            isinstance(item, Measurement)
+            and Measurement.model_validate(matching[0].rule_inputs_json).value != item.value
+        ):
+            raise _as_text_error("发现多项要求变更，请分别提交以逐项核验。")
     opportunity = db.get(Opportunity, twin.opportunity_id)
     buyer = db.scalar(
         select(Company.legal_name)
@@ -629,6 +886,10 @@ def revise(
             DealEvent.deal_id == twin.id,
             DealEvent.kind == "evidence.accepted",
             DealEvent.payload_json["measurement"]["model"].as_string().is_not(None),
+            (DealEvent.payload_json["check_key"].as_string() == old.check_key)
+            | (
+                DealEvent.payload_json["check_key"].as_string().is_(None) & (old.check_key == CHECK)
+            ),
         )
         .order_by(DealEvent.revision.desc())
         .limit(1)
@@ -687,8 +948,9 @@ def revise(
             select(Action).where(Action.deal_id == twin.id, Action.dedupe_key == CHECK)
         )
         action.state = "open"
-    twin.recommendation_summary = f"{explanation}{REMAINING}"
-    twin.recommendation_main_blocker = REMAINING if status == "met" else explanation
+    remaining_risk = _remaining_risk(db, twin)
+    twin.recommendation_summary = f"{explanation}{remaining_risk}"
+    twin.recommendation_main_blocker = remaining_risk if status == "met" else explanation
     _record_event(
         db,
         twin,

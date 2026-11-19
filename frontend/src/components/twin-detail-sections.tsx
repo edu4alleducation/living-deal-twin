@@ -43,6 +43,10 @@ const findingKindLabels: Record<string, string> = {
   identity: "身份核实",
   fit: "商业匹配",
   commercial: "商业条款",
+  adverse_news: "企业负面新闻与监管记录",
+  people_adverse_news: "管理层公开记录",
+  export: "出口合规",
+  import: "进口合规",
 };
 
 const parseStateLabels: Record<string, string> = {
@@ -80,7 +84,10 @@ function freshnessLabel(value: Finding["freshness"]) {
 
 function FindingPill({ finding }: { finding: Finding }) {
   const pending = finding.freshness !== "current" && finding.status !== "not_applicable";
-  return <StatusPill tone={pending ? "warn" : findingTone(finding.status)}>{pending ? freshnessLabel(finding.freshness) : findingLabel(finding.status)}</StatusPill>;
+  const screened = finding.status === "met" && finding.check_key === "counterparty_screening";
+  const researched = finding.status === "met" && finding.check_key === "adverse_news";
+  const label = screened ? "已筛查 · 未发现匹配" : researched ? "所查来源未发现记录" : findingLabel(finding.status);
+  return <StatusPill tone={pending ? "warn" : findingTone(finding.status)}>{pending ? freshnessLabel(finding.freshness) : label}</StatusPill>;
 }
 
 function sourceLabel(index: number, total: number) {
@@ -263,7 +270,14 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
 
   return <div className={styles.list}>
     {[...deal.findings].sort((a, b) => Number(b.check_key === initialFinding) - Number(a.check_key === initialFinding)).map((finding) => {
-      const label = finding.requirement_id ? deal.requirements.find((requirement) => requirement.id === finding.requirement_id)?.label : undefined;
+      const requirementLabel = deal.requirements.find((requirement) => requirement.id === finding.requirement_id)?.label;
+      const origin = deal.manufacturer.jurisdiction;
+      const destination = deal.opportunity?.market;
+      const label = finding.check_key === "market_export" && origin
+        ? `${origin === "CN" ? "中国" : origin}出口合规`
+        : finding.check_key === "market_import" && destination
+          ? `${destination}进口合规`
+          : requirementLabel;
       const evidenceIds = finding.evidence_ids ?? [];
       return <article key={finding.id} className={styles.riskRow}>
         <div className={styles.rowHeader}>

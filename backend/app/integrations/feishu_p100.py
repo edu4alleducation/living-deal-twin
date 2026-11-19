@@ -31,7 +31,7 @@ from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_editor
 
 FINDING = "p100_model_test_report"
-TITLE = "【演示案例】P100 工业泵 · 德国供货合作"
+TITLE = "P100 工业泵 · 德国供货合作"
 BUYER = "Müller Industrial GmbH"
 CONDITION = "water at 20 C; head 30 m"
 MINIMUM_FLOW = 100

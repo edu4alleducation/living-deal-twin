@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import csv
 import re
+import subprocess
+import sys
 from dataclasses import dataclass
-from io import BytesIO
+from io import BytesIO, StringIO
 from urllib.parse import quote, urlsplit
 
 import httpx
@@ -30,9 +33,10 @@ class ParsedEvidence:
     page_index: int | None
     reference_id: str | None
     units: int | None
+    pages: tuple[tuple[int, str], ...] = ()
 
 
-def parse_pdf(data: bytes) -> ParsedEvidence:
+def _pdf_pages(data: bytes) -> list[str]:
     if len(data) > MAX_PDF_BYTES:
         raise APIError(413, "pdf_too_large", "Upload a PDF of at most 3 MiB", {})
     if not data.startswith(b"%PDF-"):
@@ -52,6 +56,11 @@ def parse_pdf(data: bytes) -> ParsedEvidence:
     except (PyPdfError, ValueError, TypeError, OverflowError, RecursionError) as exc:
         raise APIError(422, "invalid_pdf", "The PDF could not be read", {}) from exc
 
+    return pages
+
+
+def parse_pdf(data: bytes) -> ParsedEvidence:
+    pages = _pdf_pages(data)
     for index, page in enumerate(pages):
         refs = REFERENCE_PATTERN.findall(page)
         units = QUANTITY_PATTERN.findall(page)
@@ -61,6 +70,60 @@ def parse_pdf(data: bytes) -> ParsedEvidence:
         if page.strip():
             return ParsedEvidence(page[:3000], index, None, None)
     return ParsedEvidence(None, None, None, None)
+
+
+def _ocr_page(data: bytes, index: int) -> str:
+    image = subprocess.run(
+        [sys.executable, "-m", "app.services.ocr_render", str(index)],
+        input=data,
+        capture_output=True,
+        check=True,
+        timeout=6,
+    ).stdout
+    result = subprocess.run(
+        ["tesseract", "stdin", "stdout", "-l", "eng+chi_sim", "tsv"],
+        input=image,
+        capture_output=True,
+        check=True,
+        timeout=8,
+    )
+    lines: dict[tuple[str, ...], list[str]] = {}
+    for row in csv.DictReader(StringIO(result.stdout.decode("utf-8")), delimiter="\t"):
+        value = (row.get("text") or "").strip()
+        if not value:
+            continue
+        confidence = float(row["conf"])
+        if confidence < (85 if any(char.isdigit() for char in value) else 60):
+            # Keep an explicit break so a low-confidence token cannot become
+            # an apparently exact quote after concatenation.
+            value = "[unclear]"
+        key = tuple(row[field] for field in ("block_num", "par_num", "line_num"))
+        lines.setdefault(key, []).append(value)
+    return "\n".join(" ".join(words) for words in lines.values())
+
+
+def parse_enquiry_pdf(data: bytes) -> ParsedEvidence:
+    pages = _pdf_pages(data)
+    blank_pages = [index for index, page in enumerate(pages) if not page.strip()]
+    for index in blank_pages[:3]:
+        try:
+            pages[index] = _ocr_page(data, index)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            # Keep extracted text when the OCR runtime or a scanned page is unavailable.
+            break
+    budget = 12000
+    excerpts = []
+    for index, page in enumerate(pages):
+        text = page.strip()[: min(3000, budget)]
+        if text:
+            excerpts.append((index, text))
+            budget -= len(text)
+        if not budget:
+            break
+    if not excerpts:
+        return ParsedEvidence(None, None, None, None)
+    passage = "\n\n".join(text for _, text in excerpts)
+    return ParsedEvidence(passage, excerpts[0][0], None, None, tuple(excerpts))
 
 
 class PrivateStorage:

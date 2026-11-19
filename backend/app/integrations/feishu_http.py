@@ -153,20 +153,36 @@ class FeishuClient:
             self.token = token
         return {"Authorization": f"Bearer {self.token}"}
 
-    def send(self, chat_id: str, key: uuid.UUID, message: dict[str, Any]) -> str | None:
-        result = self._response_json(
-            self.client.post(
-                "/open-apis/im/v1/messages",
-                headers=self._headers(),
-                params={"receive_id_type": "chat_id"},
-                json={
-                    "receive_id": chat_id,
-                    "uuid": str(key),
-                    "msg_type": message["msg_type"],
-                    "content": json.dumps(message["content"], ensure_ascii=False),
-                },
+    def send(
+        self,
+        chat_id: str,
+        key: uuid.UUID,
+        message: dict[str, Any],
+        *,
+        reply_to: str | None = None,
+    ) -> str | None:
+        payload = {
+            "uuid": str(key),
+            "msg_type": message["msg_type"],
+            "content": json.dumps(message["content"], ensure_ascii=False),
+        }
+        if reply_to:
+            result = self._response_json(
+                self.client.post(
+                    f"/open-apis/im/v1/messages/{reply_to}/reply",
+                    headers=self._headers(),
+                    json={**payload, "reply_in_thread": True},
+                )
             )
-        )
+        else:
+            result = self._response_json(
+                self.client.post(
+                    "/open-apis/im/v1/messages",
+                    headers=self._headers(),
+                    params={"receive_id_type": "chat_id"},
+                    json={**payload, "receive_id": chat_id},
+                )
+            )
         message_id = json_object(result.get("data")).get("message_id")
         return message_id if isinstance(message_id, str) else None
 

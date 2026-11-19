@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     feishu_user_bindings: dict[str, uuid.UUID] = Field(default_factory=dict)
     feishu_p100_demo: bool = False
     feishu_document_agent: bool = False
+    feishu_due_diligence: bool = True
     web_base_url: str = "http://127.0.0.1:3000"
     job_secret: SecretStr | None = None
     cron_secret: SecretStr | None = None

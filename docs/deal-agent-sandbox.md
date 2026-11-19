@@ -43,7 +43,7 @@ python3 scripts/agent_sandbox.py
 
 Each run creates a loopback-only disposable PostgreSQL cluster and seeds each Feishu scenario in a fresh schema. The process shuts down the cluster after the run. Running the command again recreates the baseline. Use `--trace /absolute/path/to/trace.jsonl` to keep a record of processed jobs, case revisions, document reads, model-call counts and delivery attempts. The trace records provider methods and paths, job outcomes, and saved deal events. It contains synthetic IDs and no credentials or document content.
 
-Use `python3 scripts/agent_sandbox.py --live-openai` to run the same application through Feishu callback and delivery simulators with the real OpenAI API. The command prompts for the key without echoing it when it is unavailable in the environment. Synthetic PDFs verify the enquiry, report and revision steps. The same run exercises the bot's Fast (`/ask`), Thinking (`/think`) and verification-plan (`/plan`) modes. Zhihu Search can be probed independently. The hosted Feishu and Vercel round trip is a separate deployment check.
+Use `python3 scripts/agent_sandbox.py --live-openai` to run the same application through Feishu callback and delivery simulators with the real OpenAI API. The command prompts for the key without echoing it when it is unavailable in the environment. Synthetic PDFs verify the enquiry, report and revision steps. The same run exercises the bot's Fast (`/summary`), natural-language evidence comparison and natural-language verification plans. Zhihu Search can be probed independently. The hosted Feishu and Vercel round trip is a separate deployment check.
 
 ## Shared product documents
 

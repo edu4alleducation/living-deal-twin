@@ -39,7 +39,7 @@ from app.db.models import (
 from app.db.session import get_db
 from app.db.workflows import CaseJob, EvidenceDocument
 from app.errors import APIError, api_error_handler
-from app.integrations.feishu_models import FeishuInbox
+from app.integrations.feishu_models import FeishuInbox, FeishuSelection
 from app.seed import SYNTHETIC_ACTION_CLARIFY_ID, SYNTHETIC_DEAL_ID, seed_database
 
 ROOT = "/integrations/feishu"
@@ -69,6 +69,7 @@ def webhooks(tmp_path, monkeypatch):
         feishu_user_bindings={ACTOR: DEMO_USER_ID},
         feishu_p100_demo=False,
         feishu_document_agent=False,
+        feishu_due_diligence=False,
         ai_model_provider="zhida",
         openai_api_key=None,
         web_base_url="https://demo.example.test",
@@ -171,6 +172,13 @@ def webhooks(tmp_path, monkeypatch):
                 "source_refs": ["S1"],
                 "suggestions": [],
             }
+            if source_prompt.get("purpose") == "intent":
+                answer = {"action": "thinking"}
+            if source_prompt.get("question") == "这些交付材料有什么差异？":
+                answer["suggestions"] = [
+                    {"kind": "verify_requirement", "text": item, "source_refs": ["S1"]}
+                    for item in ("核对型号", "核对数量", "核对验收日期")
+                ]
             if "kind" in source_prompt:
                 if source_prompt["excerpt"] not in settings.document_results:
                     return httpx.Response(429)
@@ -194,7 +202,11 @@ def webhooks(tmp_path, monkeypatch):
             return httpx.Response(
                 200, json={"code": 0, "data": {"items": [message] if message else []}}
             )
-        assert request.url.path == "/open-apis/im/v1/messages"
+        assert request.url.path == "/open-apis/im/v1/messages" or request.url.path.endswith(
+            "/reply"
+        )
+        if request.url.path.endswith("/reply"):
+            assert json.loads(request.content)["reply_in_thread"] is True
         deliveries.append(json.loads(request.content))
         if settings.mock_delivery_failures:
             settings.mock_delivery_failures -= 1
@@ -545,8 +557,15 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     for _ in range(2):
         assert client.post(f"{ROOT}/events", json=enquiry).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
-    assert "P90" in deliveries[0]["content"]
-    assert "请直接回复此卡片" in deliveries[0]["content"]
+    assert "✅ 已有性能报告，仅覆盖 P90" in deliveries[0]["content"]
+    assert deliveries[0]["content"].count("⚠️") == 3
+    assert "请在此卡片的讨论中" in deliveries[0]["content"]
+    assert "**报价前还需**" in deliveries[0]["content"]
+    assert deliveries[0]["content"].count("⚠️ ") == 3
+    assert "• " not in deliveries[0]["content"]
+    assert "演示案例" not in deliveries[0]["content"]
+    assert "**提交方式**" in deliveries[0]["content"]
+    assert "**可以接着问**" not in deliveries[0]["content"]
     clean_card_id = "om_" + deliveries[0]["uuid"]
     with sessions() as db:
         intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
@@ -573,12 +592,19 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
         actor=ENGINEER,
         message_type="file",
     )
-    reply["event"]["message"]["parent_id"] = clean_card_id
+    reply["event"]["message"]["parent_id"] = "om_engineer_thread_message"
+    reply["event"]["message"]["root_id"] = clean_card_id
     for _ in range(2):
         assert client.post(f"{ROOT}/events", json=reply).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert len(downloads) == 2
     assert "性能证据缺口已解决" in deliveries[1]["content"]
+    assert "演示案例" not in deliveries[1]["content"]
+    assert "**报价前待办**" in deliveries[1]["content"]
+    assert deliveries[1]["content"].count("⚠️ ") == 2
+    assert "• " not in deliveries[1]["content"]
+    assert "**可以接着问**" not in deliveries[1]["content"]
+    assert deliveries[1]["reply_in_thread"] is True
     assert "实测流量为 108 m³/h" in deliveries[1]["content"]
     assert "交易方身份及筛查仍待核实" in deliveries[1]["content"]
     assert "德国市场合规要求仍待确认" in deliveries[1]["content"]
@@ -661,7 +687,7 @@ def test_document_workflow(
     observed,
     revised,
 ):
-    from app.services.documents import parse_pdf
+    from app.services.documents import parse_enquiry_pdf
 
     client, settings, deliveries, downloads, sessions = webhooks
     settings.feishu_document_agent = True
@@ -732,7 +758,7 @@ def test_document_workflow(
         pdf = _text_pdf(lines)
         settings.files[f"/open-apis/im/v1/messages/{message_id}/resources/file_source"] = pdf
         if proposal is not None:
-            settings.document_results[parse_pdf(pdf).passage] = proposal
+            settings.document_results[parse_enquiry_pdf(pdf).passage] = proposal
         if parent_document:
             settings.messages[message_id] = {
                 "message_id": message_id,
@@ -761,8 +787,8 @@ def test_document_workflow(
                 "enquiry": {
                     "buyer": f"Buyer: {buyer}",
                     "country": f"Destination: {country}.",
-                    "market_quote": market,
-                    "criterion": measurement(threshold, quote),
+                    "market_quote": f'"{market}"',
+                    "criterion": measurement(threshold, f'"{quote}"'),
                 }
             },
             parent_document=True,
@@ -913,7 +939,7 @@ def test_document_workflow(
 
     file("om_incomplete", [market], {"enquiry": None}, parent_document=True)
     send(_message("incomplete_create", {"text": "/create-twin"}), "om_incomplete")
-    assert "请补充买方、目的地及一项可核验的最低性能要求" in deliveries[-1]["content"]
+    assert "请补充买方、目的地及可核验的性能要求或指定文件" in deliveries[-1]["content"]
     with sessions() as db:
         assert db.scalars(select(Deal.id).where(Deal.title == before["title"])).all() == [
             uuid.UUID(twin_id)
@@ -923,35 +949,33 @@ def test_document_workflow(
 
 
 @pytest.mark.parametrize(
-    ("command", "mode"), [("/ask", "fast"), ("/think", "thinking"), ("/plan", "agent")]
+    ("question", "mode", "label"),
+    [
+        ("/summary What does the delivery evidence show?", "fast", "证据摘要"),
+        ("Compare the available delivery evidence.", "thinking", "证据对比"),
+        ("Give me a verification plan for the delivery evidence.", "agent", "核验计划"),
+    ],
 )
-def test_feishu_analysis_mode_delivers_cited_card(webhooks, command, mode):
-    client, settings, deliveries, _, sessions = webhooks
+def test_feishu_analysis_mode_delivers_cited_card(webhooks, question, mode, label):
+    client, settings, deliveries, _, _ = webhooks
     settings.zhihu_access_secret = SecretStr("stub-secret")
     live = os.getenv("FEISHU_LIVE_OPENAI") == "1"
     if live:
         settings.ai_model_provider = "openai"
         settings.openai_api_key = SecretStr(os.environ["OPENAI_API_KEY"])
     client.post(f"{ROOT}/events", json=_message("open"))
-    client.post(
-        f"{ROOT}/events",
-        json=_message(
-            "analysis",
-            {"text": f"{command} What should the team verify about the delivery evidence?"},
-        ),
-    )
-    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
-    assert len(settings.analysis_requests) == 1
-    assert "基于当前商机的" in deliveries[-1]["content"], (
-        settings.analysis_responses or deliveries[-1]["content"]
-    )
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    message = _message("analysis", {"text": question})
+    message["event"]["message"]["root_id"] = "om_" + deliveries[-1]["uuid"]
+    client.post(f"{ROOT}/events", json=message)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert len(settings.analysis_requests) == (1 if mode == "fast" else 2)
+    assert f"**{label}**" in deliveries[-1]["content"]
+    assert "基于当前商机的" in deliveries[-1]["content"], settings.analysis_responses
     assert ("OpenAI" if live else "知答") in deliveries[-1]["content"]
     if live and mode == "agent":
-        assert "1. " in deliveries[-1]["content"], settings.analysis_responses
+        assert "• " in deliveries[-1]["content"], settings.analysis_responses
     assert f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
-    with sessions() as db:
-        job = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "ask"))
-        assert job.parameters["mode"] == mode
 
 
 def test_expired_worker_lease_is_reclaimed_without_duplicate_delivery(webhooks):
@@ -996,3 +1020,134 @@ def test_concurrent_twin_edits_have_one_winner(webhooks):
     state = client.get(url).json()
     assert state["revision"] == 2
     assert state["title"] in {"Editor A revision", "Editor B revision"}
+
+
+def test_natural_language_followup_uses_old_case_thread_and_fast_router(webhooks):
+    client, settings, deliveries, _, sessions = webhooks
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    live = os.getenv("FEISHU_LIVE_OPENAI") == "1"
+    if live:
+        settings.ai_model_provider = "openai"
+        settings.openai_api_key = SecretStr(os.environ["OPENAI_API_KEY"])
+    client.post(f"{ROOT}/events", json=_message("open"))
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    anchor = "om_" + deliveries[0]["uuid"]
+    with sessions.begin() as db:
+        db.delete(db.scalar(select(FeishuSelection)))
+    irrelevant = _message("irrelevant", {"text": "These figures need discussion."})
+    irrelevant["event"]["message"]["root_id"] = "om_untracked_root"
+    client.post(f"{ROOT}/events", json=irrelevant)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    followup = _message("followup", {"text": "这些交付材料有什么差异？"})
+    followup["event"]["message"].update(root_id=anchor, parent_id="om_intervening_reply")
+    client.post(f"{ROOT}/events", json=followup)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert settings.analysis_requests[0]["purpose"] == "intent"
+    assert len(settings.analysis_requests) == 2
+    assert "**证据对比**" in deliveries[-1]["content"]
+    if live:
+        assert "OpenAI · 基于当前商机" in deliveries[-1]["content"]
+    else:
+        assert "• 核对型号\\n• 核对数量\\n• 核对验收日期" in deliveries[-1]["content"]
+    assert f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
+    assert deliveries[-1]["reply_in_thread"] is True
+
+
+def test_manual_and_certificate_are_independent_requirements(webhooks):
+    from app.services.documents import parse_enquiry_pdf
+
+    client, settings, deliveries, _, _ = webhooks
+    settings.feishu_document_agent = True
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    market = "Buyer: Northfield Engineering. Destination: Singapore."
+    manual = "Provide AX-27 English installation manual."
+    certificate = "Provide AX-27 English inspection certificate."
+    pdf = _text_pdf([market, manual, certificate])
+    settings.document_results[parse_enquiry_pdf(pdf).passage] = {
+        "enquiry": {
+            "buyer": "Northfield Engineering",
+            "country": "Singapore",
+            "market_quote": market,
+            "documents": [
+                {"kind": kind, "model": "AX-27", "language": "English", "quote": quote}
+                for kind, quote in (("manual", manual), ("certificate", certificate))
+            ],
+        }
+    }
+    enquiry_id = "om_multi_requirement_pdf"
+    descriptor = {"file_key": "file_enquiry", "file_name": "request.pdf"}
+    settings.messages[enquiry_id] = {
+        "message_id": enquiry_id,
+        "chat_id": CHAT,
+        "msg_type": "file",
+        "sender": {"id": ACTOR},
+        "body": {"content": json.dumps(descriptor)},
+    }
+    settings.files[f"/open-apis/im/v1/messages/{enquiry_id}/resources/file_enquiry"] = pdf
+    create = _message("enquiry", {"text": "帮我把这份询盘建成商机"})
+    create["event"]["message"]["parent_id"] = enquiry_id
+    client.post(f"{ROOT}/events", json=create)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    card = json.loads(deliveries[-1]["content"])
+    link = card["body"]["elements"][-1]["behaviors"][0]["default_url"]
+    twin = link.split("/twins/", 1)[1].split("?")[0]
+    report_quote = "AX-27 English installation manual."
+    report = _text_pdf([report_quote])
+    settings.document_results[parse_enquiry_pdf(report).passage] = {
+        "document": {
+            "kind": "manual",
+            "model": "AX-27",
+            "language": "English",
+            "quote": report_quote,
+        }
+    }
+    settings.files["/open-apis/im/v1/messages/om_manual/resources/file_manual"] = report
+    reply = _message(
+        "manual", {"file_key": "file_manual", "file_name": "manual.pdf"}, message_type="file"
+    )
+    reply["event"]["message"]["parent_id"] = "om_" + deliveries[-1]["uuid"]
+    client.post(f"{ROOT}/events", json=reply)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "买方要求的文件已核验" in deliveries[-1]["content"]
+    state = client.get(f"/api/v1/deals/{twin}").json()
+    current = {item["check_key"]: item for item in state["findings"] if item["is_current"]}
+    assert current["buyer_document_1"]["status"] == "met"
+    assert current["buyer_document_2"]["status"] == "unresolved"
+    assert sorted(item["state"] for item in state["actions"]) == ["completed", "open"]
+
+    wrong_quote = "AX-27 English product warranty certificate."
+    wrong = _text_pdf([wrong_quote])
+    settings.document_results[parse_enquiry_pdf(wrong).passage] = {
+        "document": {
+            "kind": "certificate",
+            "model": "AX-27",
+            "language": "English",
+            "quote": wrong_quote,
+        }
+    }
+    settings.files["/open-apis/im/v1/messages/om_warranty/resources/file_warranty"] = wrong
+    warranty = _message(
+        "warranty", {"file_key": "file_warranty", "file_name": "warranty.pdf"}, message_type="file"
+    )
+    warranty["event"]["message"]["parent_id"] = reply["event"]["message"]["parent_id"]
+    client.post(f"{ROOT}/events", json=warranty)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    updated = client.get(f"/api/v1/deals/{twin}").json()
+    assert updated["revision"] == state["revision"]
+
+
+def test_start_and_summary_use_visible_shortcuts(webhooks):
+    client, settings, deliveries, _, _ = webhooks
+    settings.feishu_document_agent = True
+    for label, message in (
+        ("start", "/start"),
+        ("open", f"/twin {SYNTHETIC_DEAL_ID}"),
+        ("summary", "/summary"),
+        ("obsolete-ask", "/ask verify delivery"),
+        ("obsolete-think", "/think compare evidence"),
+        ("obsolete-plan", "/plan verify delivery"),
+    ):
+        client.post(f"{ROOT}/events", json=_message(label, {"text": message}))
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 3
+    assert "/summary" in deliveries[0]["content"]
+    assert "**当前建议**" in deliveries[-1]["content"]

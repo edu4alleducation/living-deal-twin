@@ -108,6 +108,7 @@ def synthesize(
     *,
     mode: AnalysisMode = "fast",
     destination: str | None = None,
+    compact: bool = False,
 ) -> ResearchAnalysis:
     requested_model = MODELS[mode]
     model = client.analysis_model(requested_model)
@@ -136,18 +137,27 @@ def synthesize(
     allowed_refs = {"type": "string", "enum": list(refs)}
     summary_schema = schema["properties"]
     suggestion_schema = schema["$defs"]["_GeneratedSuggestion"]["properties"]
-    summary_schema["summary"]["maxLength"] = 600
-    suggestion_schema["text"]["maxLength"] = 400
+    summary_schema["summary"]["maxLength"] = 220 if compact else 600
+    suggestion_schema["text"]["maxLength"] = 100 if compact else 400
     summary_schema["source_refs"]["items"] = allowed_refs
     suggestion_schema["source_refs"]["items"] = allowed_refs
-    if mode == "fast":
+    if mode == "fast" and not compact:
         summary_schema["suggestions"]["maxItems"] = 1
     elif mode == "agent":
         summary_schema["suggestions"]["minItems"] = 1
+    instructions = f"{INSTRUCTIONS}\n\n{RESEARCH_FOCUS[mode]}"
+    if compact:
+        instructions += (
+            "\nThis answer is for a Feishu card. Write one short takeaway, then list each "
+            "distinct missing item or next action in suggestions, at most three. "
+            "If there are three needed items, return three separate suggestions. "
+            "Keep summary under 220 characters and each suggestion under 100 characters. "
+            "Do not repeat suggestions in the summary or pad the list."
+        )
     try:
         content = client.analysis_completion(
             requested_model,
-            f"{INSTRUCTIONS}\n\n{RESEARCH_FOCUS[mode]}",
+            instructions,
             json.dumps(request, ensure_ascii=False),
             schema=schema,
         )

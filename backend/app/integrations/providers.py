@@ -15,7 +15,15 @@ from pydantic import SecretStr
 from app.config import Settings
 
 ProviderName = Literal[
-    "ted", "gleif", "zhihu", "zhihu_global", "zhihu_rag", "opensanctions", "eping"
+    "ted",
+    "gleif",
+    "zhihu",
+    "zhihu_global",
+    "zhihu_rag",
+    "opensanctions",
+    "eping",
+    "adverse_news",
+    "china_customs",
 ]
 ProviderStatus = Literal["ok", "no_results", "not_configured", "unavailable"]
 JsonObject = dict[str, Any]
@@ -433,7 +441,7 @@ class ProviderClient:
         )
 
     def opensanctions(
-        self, query: str, limit: int, jurisdiction: str | None = None
+        self, query: str, limit: int, jurisdiction: str | None = None, *, lei: str | None = None
     ) -> ProviderResult[ProviderItem]:
         api_key = _secret(self.settings.opensanctions_api_key)
         if not api_key:
@@ -441,6 +449,8 @@ class ProviderClient:
         properties = {"name": [query]}
         if jurisdiction:
             properties["jurisdiction"] = [jurisdiction]
+        if lei:
+            properties["leiCode"] = [lei]
         try:
             payload = self._request(
                 "POST",

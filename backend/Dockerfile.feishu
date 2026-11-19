@@ -3,6 +3,9 @@ FROM python:3.13-slim
 
 COPY --from=uv /uv /usr/local/bin/uv
 WORKDIR /app
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-chi-sim \
+    && rm -rf /var/lib/apt/lists/*
 COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --locked --no-dev --no-install-project --extra feishu-worker
 

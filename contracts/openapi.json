@@ -2221,7 +2221,9 @@
               "zhihu_global",
               "zhihu_rag",
               "opensanctions",
-              "eping"
+              "eping",
+              "adverse_news",
+              "china_customs"
             ],
             "title": "Provider",
             "type": "string"

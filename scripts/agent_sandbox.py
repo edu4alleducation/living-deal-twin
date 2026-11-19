@@ -82,7 +82,9 @@ def main() -> int:
             env.update(FEISHU_TEST_DATABASE_URL=url, TEST_DATABASE_URL=url)
             tests = ["tests/test_feishu.py"] if args.live_openai else ["tests"]
             options = (
-                ["-k", "document_workflow or analysis_mode"] if args.live_openai else []
+                ["-k", "document_workflow or analysis_mode or natural_language"]
+                if args.live_openai
+                else []
             )
             run = subprocess.run(
                 [

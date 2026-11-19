@@ -21,10 +21,10 @@ from starlette.concurrency import run_in_threadpool
 from app.api.routes import _detail, _get_deal
 from app.auth import Identity
 from app.config import Settings, get_settings
-from app.db.models import Action, Deal, Finding, Membership, User, Workspace, utc_now
+from app.db.models import Action, Company, Deal, Finding, Membership, User, Workspace, utc_now
 from app.db.session import get_db
 from app.errors import APIError
-from app.integrations.feishu_answers import answer_from_public_evidence
+from app.integrations.feishu_answers import answer_from_public_evidence, classify_question
 from app.integrations.feishu_http import (
     FeishuClient,
     FeishuUpstreamError,
@@ -46,9 +46,11 @@ IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,160}\Z")
 LEADING_MENTION = re.compile(r"^(?:@_user_\d+\s+)+")
 LEASE = timedelta(minutes=3)
 MAX_ATTEMPTS = 6
+INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
+THREAD_OPERATIONS = (*INTAKE_OPERATIONS, "open_deal", "status")
 HELP = (
     "发送「商机列表」查看商机，发送「打开 商机ID」选择一个商机，发送「状态」查看当前状态。"
-    "选择商机后可发送 PDF 文件、发「订阅」接收变更，或发「问 问题」查看证据摘要。"
+    "在商机讨论中直接提问，或发送「/summary」查看摘要。"
 )
 
 
@@ -84,6 +86,7 @@ def _message_command(message: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
     raw_content = message.get("content")
     content = parse_json(raw_content) if isinstance(raw_content, str) else {}
     parent_id = _identifier(message.get("parent_id"))
+    root_id = _identifier(message.get("root_id"))
     if message.get("message_type") == "file":
         file_key = _identifier(content.get("file_key"))
         filename = content.get("file_name")
@@ -95,6 +98,7 @@ def _message_command(message: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
                 if isinstance(filename, str) and len(filename) <= 512
                 else None,
                 "parent_id": parent_id,
+                "root_id": root_id,
             }
     if message.get("message_type") != "text" or not isinstance(content.get("text"), str):
         return None
@@ -103,11 +107,23 @@ def _message_command(message: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
         return None
     if text.rstrip(".。").casefold() in {
         "为这份询盘创建分身",
+        "帮我把这份询盘建成商机",
+        "帮我创建商机",
         "create a twin for this enquiry",
     }:
         return "create_enquiry", {"parent_id": parent_id}
     if text.casefold() == "/create-twin":
         return "create_enquiry", {"parent_id": parent_id}
+    if (
+        parent_id
+        and root_id
+        and text.rstrip("。")
+        in {
+            "请用这份询盘更新买方要求",
+            "用这份文件更新买方要求",
+        }
+    ):
+        return "revise_enquiry", {"parent_id": parent_id, "root_id": root_id}
     if text.casefold() == "/p100-demo":
         return "p100_demo", {"parent_id": parent_id}
     command, *parameters = text.split()
@@ -120,21 +136,63 @@ def _message_command(message: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
         if deal_id:
             return "open_deal", {"deal_id": str(deal_id)}
         return "help", {}
-    if command in {"状态", "/status"} and not parameters:
-        return "status", {}
+    if command in {"状态", "/status", "/summary"} and not parameters:
+        return "status", {"parent_id": parent_id, "root_id": root_id}
     if command in {"商机列表", "/twins"} and not parameters:
         return "list", {}
-    if command in {"帮助", "/help"} and not parameters:
+    if command in {"帮助", "/help", "/start"} and not parameters:
         return "help", {}
     if command in {"订阅", "/subscribe"} and not parameters:
         return "subscribe", {}
     if command in {"取消订阅", "/unsubscribe"} and not parameters:
         return "unsubscribe", {}
-    if command in {"问", "/ask", "/think", "/plan"} and parameters:
+    if command in {"问", "/summary"} and parameters:
         question = " ".join(parameters)
         if question.isprintable():
-            mode = {"/think": "thinking", "/plan": "agent"}.get(command, "fast")
-            return "ask", {"question": question, "mode": mode}
+            return "ask", {
+                "question": question,
+                "mode": "fast",
+                "parent_id": parent_id,
+                "root_id": root_id,
+            }
+    mentions = message.get("mentions")
+    addressed = isinstance(mentions, list) and any(
+        isinstance(mention, dict)
+        and mention.get("name") == "商机分身"
+        and isinstance(mention.get("key"), str)
+        and mention["key"] in content["text"].split()
+        for mention in mentions
+    )
+    if not text.startswith("/") and (addressed or parent_id or root_id):
+        return "conversation", {
+            "question": text,
+            "addressed": addressed,
+            "parent_id": parent_id,
+            "root_id": root_id,
+        }
+    return None
+
+
+def _thread_card(
+    db: Session,
+    context: Callback | FeishuInbox,
+    workspace_id: uuid.UUID,
+    operations: tuple[str, ...] = THREAD_OPERATIONS,
+) -> FeishuInbox | None:
+    for field in ("root_id", "parent_id"):
+        if message_id := context.parameters.get(field):
+            card = db.scalar(
+                select(FeishuInbox).where(
+                    FeishuInbox.app_id == context.app_id,
+                    FeishuInbox.tenant_key == context.tenant_key,
+                    FeishuInbox.chat_id == context.chat_id,
+                    FeishuInbox.workspace_id == workspace_id,
+                    FeishuInbox.operation.in_(operations),
+                    FeishuInbox.parameters["sent_message_id"].as_string() == message_id,
+                )
+            )
+            if card:
+                return card
     return None
 
 
@@ -288,13 +346,23 @@ def _ack_callback(
         )
     demo = getattr(settings, "feishu_p100_demo", False)
     agent = getattr(settings, "feishu_document_agent", False)
+    if (
+        callback.operation == "conversation"
+        and not callback.parameters["addressed"]
+        and not _thread_card(db, callback, identity.workspace_id)
+    ):
+        return {}
     if callback.operation == "p100_demo" and not demo:
         return {}
     if callback.operation == "create_enquiry" and not (agent or demo):
         return {}
     if callback.operation == "revise_enquiry" and not agent:
         return {}
-    if agent and callback.operation == "attach" and not callback.parameters.get("parent_id"):
+    if (
+        agent
+        and callback.operation == "attach"
+        and not (callback.parameters.get("parent_id") or callback.parameters.get("root_id"))
+    ):
         return {}
     if (
         getattr(settings, "feishu_p100_demo", False)
@@ -354,7 +422,7 @@ def _text(text: str) -> dict[str, Any]:
 
 
 def _plain_text(text: str) -> dict[str, str]:
-    return {"tag": "plain_text", "content": text}
+    return {"tag": "plain_text", "content": text.replace("【演示案例】P100 工业泵", "P100 工业泵")}
 
 
 def _button(label: str, behavior: dict[str, Any]) -> dict[str, Any]:
@@ -379,8 +447,23 @@ def _case_link(settings: Settings, deal_id: uuid.UUID, finding_key: str | None =
     return f"{link}?{urlencode({'finding': finding_key})}" if finding_key else link
 
 
-def _card(title: str, text: str, link: str = "", buttons: list | None = None) -> dict[str, Any]:
-    elements = [{"tag": "div", "text": _plain_text(text)}]
+def _card(
+    title: str,
+    text: str,
+    link: str = "",
+    buttons: list | None = None,
+    *,
+    sections: tuple[tuple[str, str], ...] = (),
+) -> dict[str, Any]:
+    elements = []
+    blocks = [(label, paragraph) for label, paragraph in [(None, text), *sections] if paragraph]
+    limit = 1000 // max(len(blocks), 1)
+    for label, paragraph in blocks:
+        # Reserve space for the next step even when the assessment is long.
+        excerpt = paragraph if len(paragraph) <= limit else paragraph[: limit - 1].rstrip() + "…"
+        if label:
+            elements.append({"tag": "markdown", "content": f"**{label}**"})
+        elements.append({"tag": "div", "text": _plain_text(excerpt)})
     if link:
         elements.append(_button("在网页中打开", {"type": "open_url", "default_url": link}))
     elements.extend(buttons or [])
@@ -435,6 +518,7 @@ def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
         "ready_for_next_step": "可推进",
         "deprioritise": "降低优先级",
     }.get(detail.recommendation.state, detail.recommendation.state)
+    pending = list(dict.fromkeys(item.title for item in detail.actions if item.state == "open"))[:3]
     action = next((item for item in detail.actions if item.state == "open"), None)
     buttons = (
         [
@@ -455,9 +539,13 @@ def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
     )
     return _card(
         detail.title,
-        f"建议：{status}\n修订版本：{detail.revision}\n{detail.recommendation.summary}",
+        "",
         _case_link(settings, deal.id),
         buttons,
+        sections=(
+            ("当前建议", f"{status} · {detail.recommendation.summary}"),
+            ("待办", "\n".join(f"• {title[:100]}" for title in pending)),
+        ),
     )
 
 
@@ -491,54 +579,52 @@ def _attach_pdf(
     if identity.role not in {"owner", "editor"}:
         raise APIError(403, "feishu_upload_forbidden", "你没有上传证据的权限。")
     parameters = job.parameters
-    parent_id = parameters.get("parent_id")
-    if parent_id:
-        intake = db.scalar(
-            select(FeishuInbox).where(
-                FeishuInbox.app_id == job.app_id,
-                FeishuInbox.tenant_key == job.tenant_key,
-                FeishuInbox.chat_id == job.chat_id,
-                FeishuInbox.workspace_id == job.workspace_id,
-                FeishuInbox.operation.in_(("p100_demo", "create_enquiry", "revise_enquiry")),
-                FeishuInbox.parameters["sent_message_id"].as_string() == parent_id,
-            )
+    intake = _thread_card(db, job, identity.workspace_id, INTAKE_OPERATIONS)
+    if intake:
+        job.parameters = {**parameters, "reply_to": intake.parameters["sent_message_id"]}
+        workflow = intake.parameters.get("workflow", "p100")
+        if workflow == "performance":
+            from app.integrations.feishu_documents import REMAINING, apply_report
+        else:
+            from app.integrations.feishu_p100 import REMAINING
+            from app.integrations.feishu_p100 import apply_report as apply_demo_report
+        allowed = (
+            getattr(settings, "feishu_document_agent", False)
+            if workflow == "performance"
+            else getattr(settings, "feishu_p100_demo", False)
         )
-        if intake:
-            workflow = intake.parameters.get("workflow", "p100")
-            if workflow == "performance":
-                from app.integrations.feishu_documents import CHECK, REMAINING, apply_report
-            else:
-                from app.integrations.feishu_p100 import FINDING as CHECK
-                from app.integrations.feishu_p100 import REMAINING
-                from app.integrations.feishu_p100 import apply_report as apply_demo_report
-            allowed = (
-                getattr(settings, "feishu_document_agent", False)
-                if workflow == "performance"
-                else getattr(settings, "feishu_p100_demo", False)
+        if not allowed:
+            raise APIError(403, "feishu_workflow_disabled", "此商机的文件处理流程未启用。")
+        target = _get_deal(db, identity, uuid.UUID(intake.parameters["deal_id"]))
+        file, filename = upstream.download_pdf(
+            parameters["message_id"], parameters["file_key"], parameters["filename"]
+        )
+        if workflow == "performance":
+            twin, finding = apply_report(
+                db,
+                identity,
+                target.id,
+                file,
+                filename,
+                ProviderClient(upstream.client, settings),
             )
-            if not allowed:
-                raise APIError(403, "feishu_workflow_disabled", "此商机的文件处理流程未启用。")
-            target = _get_deal(db, identity, uuid.UUID(intake.parameters["deal_id"]))
-            file, filename = upstream.download_pdf(
-                parameters["message_id"], parameters["file_key"], parameters["filename"]
-            )
-            if workflow == "performance":
-                twin, finding = apply_report(
-                    db,
-                    identity,
-                    target.id,
-                    file,
-                    filename,
-                    ProviderClient(upstream.client, settings),
-                )
-            else:
-                twin, finding = apply_demo_report(db, identity, target.id, file, filename)
-            title = "性能证据缺口已解决" if finding.status == "met" else "实测值仍未达到要求"
-            return _card(
-                title if workflow == "performance" else f"演示案例 · {title}",
-                f"{twin.title}\n{finding.explanation}\n报价前待办：{REMAINING}",
-                _case_link(settings, twin.id, CHECK),
-            )
+        else:
+            twin, finding = apply_demo_report(db, identity, target.id, file, filename)
+        title = "性能证据缺口已解决" if finding.status == "met" else "实测值仍未达到要求"
+        if finding.check_key.startswith("buyer_document_"):
+            title = "买方要求的文件已核验"
+        pending = twin.recommendation_summary.removeprefix(finding.explanation).strip() or REMAINING
+        if workflow == "p100":
+            pending = "\n".join(f"⚠️ {item.rstrip('。')}" for item in REMAINING.split("，"))
+        return _card(
+            title,
+            twin.title,
+            _case_link(settings, twin.id, finding.check_key),
+            sections=(
+                ("✅ 核对结果" if finding.status == "met" else "核对结果", finding.explanation),
+                ("报价前待办", pending),
+            ),
+        )
     if getattr(settings, "feishu_document_agent", False):
         raise APIError(422, "feishu_report_thread", "请在对应商机的机器人卡片下回复实测报告。")
     deal_id = _uuid(parameters.get("deal_id")) or _selected_deal(db, job)
@@ -617,9 +703,10 @@ def _prior_enquiry(
 def _enquiry(
     db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
 ) -> dict[str, Any]:
+    from app.integrations.due_diligence import assess
     from app.integrations.feishu_documents import CHECK, create_enquiry, extract_enquiry
     from app.integrations.feishu_p100 import FINDING, create_twin
-    from app.services.documents import parse_pdf
+    from app.services.documents import parse_enquiry_pdf
 
     demo = getattr(settings, "feishu_p100_demo", False)
     agent = getattr(settings, "feishu_document_agent", False)
@@ -635,17 +722,41 @@ def _enquiry(
     else:
         digest = previous.parameters.get("enquiry_sha256")
     if previous is None:
-        parsed = parse_pdf(file)
+        parsed = parse_enquiry_pdf(file)
         use_demo = demo and "Demo: P100 buyer enquiry" in (parsed.passage or "").splitlines()
         if not use_demo and (not agent or job.operation == "p100_demo"):
-            raise APIError(422, "feishu_enquiry_file", "请回复 P100 演示询盘 PDF。")
+            raise APIError(422, "feishu_enquiry_file", "请回复 P100 买方的询盘 PDF。")
         provider = ProviderClient(upstream.client, settings)
         enquiry = None if use_demo else extract_enquiry(provider, parsed)
+        product = ""
+        if enquiry:
+            product = next(
+                (
+                    item.model
+                    for item in [
+                        enquiry.criterion,
+                        *enquiry.additional_criteria,
+                        *enquiry.documents,
+                    ]
+                    if item and item.model
+                ),
+                "",
+            )
         research = (
-            provider.zhihu(f"{enquiry.country} 工业设备 进口 产品合规及测试文件", 3)
+            provider.zhihu(f"{enquiry.country} {product} 进口 产品合规及测试文件", 3)
             if enquiry
             else None
         )
+        checks = None
+        if enquiry and getattr(settings, "feishu_due_diligence", True):
+            jurisdiction = db.scalar(
+                select(Company.jurisdiction).where(
+                    Company.workspace_id == identity.workspace_id,
+                    Company.is_our_company.is_(True),
+                )
+            )
+            origin = "中国" if jurisdiction == "CN" else (jurisdiction or "")
+            checks = assess(provider, enquiry.buyer, origin, enquiry.country, product)
         db.execute(select(Workspace.id).where(Workspace.id == job.workspace_id).with_for_update())
         previous = _prior_enquiry(db, job, parent_id, digest)
     if previous:
@@ -659,26 +770,56 @@ def _enquiry(
             "已找到此询盘的商机分身",
             f"{twin.title}\n{twin.recommendation_summary}\n请在此卡片下补充实测报告。",
             _case_link(
-                settings, twin.id, CHECK if job.parameters["workflow"] == "performance" else FINDING
+                settings,
+                twin.id,
+                previous.parameters.get("finding_key", CHECK)
+                if job.parameters["workflow"] == "performance"
+                else FINDING,
             ),
         )
     if enquiry is not None and research is not None:
         twin = create_enquiry(
-            db, identity, job.event_key, filename, file, parsed, enquiry, research
+            db, identity, job.event_key, filename, file, parsed, enquiry, research, checks=checks
         )
-        job.parameters = {**job.parameters, "deal_id": str(twin.id), "workflow": "performance"}
+        finding_key = CHECK if enquiry.criterion else "buyer_document_1"
+        job.parameters = {
+            **job.parameters,
+            "deal_id": str(twin.id),
+            "workflow": "performance",
+            "finding_key": finding_key,
+        }
         return _card(
             "已创建商机分身",
-            f"{twin.title}\n{twin.recommendation_summary}\n请在此卡片的讨论中附上实测报告。",
-            _case_link(settings, twin.id, CHECK),
+            twin.title,
+            _case_link(settings, twin.id, finding_key),
+            sections=(
+                ("初步评估", twin.recommendation_summary),
+                ("下一步", "请在此卡片的讨论中补充所需证据。"),
+            ),
         )
     twin = create_twin(db, identity, job.event_key, file, filename)
     job.parameters = {**job.parameters, "deal_id": str(twin.id)}
+    return _p100_intake_card(settings, twin.id, twin.title, FINDING)
+
+
+def _p100_intake_card(
+    settings: Settings, deal_id: uuid.UUID, title: str, finding_key: str
+) -> dict[str, Any]:
     return _card(
-        "演示案例 · 已创建商机分身",
-        f"{twin.title}\n报价截止：2026-12-15 16:00（德国时间）\n"
-        f"{twin.recommendation_summary}\n下一步：请直接回复此卡片并附上 P100 型号测试报告。",
-        _case_link(settings, twin.id, FINDING),
+        "已创建商机分身",
+        title,
+        _case_link(settings, deal_id, finding_key),
+        sections=(
+            ("报价截止", "2026-12-15 16:00（德国时间）"),
+            ("初步评估", "产品规格初步匹配。\n✅ 已有性能报告，仅覆盖 P90。"),
+            (
+                "报价前还需",
+                "⚠️ 补充 P100 在 20°C 清水、30 米扬程下的实测报告\n"
+                "⚠️ 核实交易方身份及筛查结果\n"
+                "⚠️ 确认德国市场合规要求",
+            ),
+            ("提交方式", "请在此卡片的讨论中上传报告。"),
+        ),
     )
 
 
@@ -692,7 +833,16 @@ def _revise_enquiry(
         "editor",
     }:
         raise APIError(403, "feishu_enquiry_forbidden", "你没有修订商机的权限。")
-    target = _get_deal(db, identity, uuid.UUID(job.parameters["deal_id"]))
+    if card := _thread_card(db, job, identity.workspace_id, INTAKE_OPERATIONS):
+        job.parameters = {
+            **job.parameters,
+            "deal_id": card.parameters["deal_id"],
+            "reply_to": card.parameters["sent_message_id"],
+        }
+    deal_id = _uuid(job.parameters.get("deal_id"))
+    if not deal_id:
+        raise APIError(422, "feishu_revision_thread", "请在对应商机的讨论中回复修订询盘。")
+    target = _get_deal(db, identity, deal_id)
     parent, file_key, filename = _enquiry_attachment(upstream, job)
     data, filename = upstream.download_pdf(parent, file_key, filename)
     twin, finding = revise(
@@ -712,9 +862,10 @@ def _response_for(
     if job.operation == "help":
         if getattr(settings, "feishu_document_agent", False):
             return _text(
-                "回复你在本群发送的询盘 PDF，并发送「/create-twin」创建商机。"
-                "请在机器人商机卡片下回复实测报告。"
-                "发送「商机列表」查看商机。用「/ask」「/think」或「/plan」查询已选商机。"
+                "1. 上传询盘 PDF，回复文件并发送「为这份询盘创建分身」。\n"
+                "2. 在商机卡片的讨论中补充实测报告。\n"
+                "3. 发「/summary」查看摘要，也可以直接问问题。\n\n"
+                "发「商机列表」可查看已有商机。"
             )
         return _text(HELP)
     if job.operation == "list":
@@ -725,6 +876,13 @@ def _response_for(
         return _enquiry(db, settings, upstream, job, identity)
     if job.operation == "revise_enquiry":
         return _revise_enquiry(db, settings, upstream, job, identity)
+    if job.operation in {"conversation", "ask", "status"}:
+        if card := _thread_card(db, job, identity.workspace_id):
+            job.parameters = {
+                **job.parameters,
+                "deal_id": card.parameters["deal_id"],
+                "reply_to": card.parameters["sent_message_id"],
+            }
     deal_id = (
         uuid.UUID(job.parameters["deal_id"])
         if "deal_id" in job.parameters
@@ -744,17 +902,31 @@ def _response_for(
         return _text(
             "已订阅此商机的变更。" if selection.notify_updates else "已取消订阅此商机的变更。"
         )
-    if job.operation == "ask":
+    if job.operation in {"conversation", "ask"}:
+        question = job.parameters["question"]
+        mode = job.parameters.get("mode")
+        if job.operation == "conversation":
+            mode = classify_question(ProviderClient(upstream.client, settings), question)
+            if mode == "status":
+                return _status_card(db, settings, deal)
         response, finding_key = answer_from_public_evidence(
             db,
             upstream.client,
             settings,
             _detail(db, deal),
             identity.workspace_id,
-            job.parameters["question"],
-            mode=job.parameters.get("mode", "fast"),
+            question,
+            mode=mode or "fast",
         )
-        return _card(deal.title, response, _case_link(settings, deal.id, finding_key))
+        label = {"fast": "证据摘要", "thinking": "证据对比", "agent": "核验计划"}.get(
+            mode or "fast", "证据摘要"
+        )
+        return _card(
+            deal.title,
+            "",
+            _case_link(settings, deal.id, finding_key),
+            sections=((label, response),),
+        )
     if job.operation == "open_deal":
         _open_deal(db, job, deal.id)
     if job.operation == "select_action":
@@ -776,6 +948,7 @@ def _response_for(
             )
         )
         return _card(deal.title, action.title, _case_link(settings, deal.id, finding_key))
+    job.parameters = {**job.parameters, "deal_id": str(deal.id)}
     return _status_card(db, settings, deal)
 
 
@@ -858,12 +1031,20 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                 db.rollback()
                 if error.status_code >= 500:
                     raise
+                if job.operation in {"attach", "conversation", "ask", "status"}:
+                    if card := _thread_card(db, job, identity.workspace_id):
+                        job.parameters = {
+                            **job.parameters,
+                            "reply_to": card.parameters["sent_message_id"],
+                        }
                 response = _text(_user_error(error))
             job.response = response
             db.commit()
-        message_id = upstream.send(job.chat_id, job.event_key, job.response)
+        message_id = upstream.send(
+            job.chat_id, job.event_key, job.response, reply_to=job.parameters.get("reply_to")
+        )
         if (
-            job.operation in {"p100_demo", "create_enquiry", "revise_enquiry"}
+            job.operation in THREAD_OPERATIONS
             and "deal_id" in job.parameters
             and job.response["msg_type"] == "interactive"
         ):
