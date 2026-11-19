@@ -566,8 +566,8 @@ def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
         else []
     )
     return _card(
-        "商机摘要",
         detail.title,
+        "商机摘要",
         _case_link(settings, deal.id),
         buttons,
         sections=(
@@ -828,7 +828,7 @@ def _enquiry(
             "deal_id": str(twin.id),
             "workflow": previous.parameters.get("workflow", "p100"),
         }
-        card_title = "已有商机"
+        intake_status = "已找到此询盘的商机"
         if job.parameters["workflow"] == "p100":
             report = db.scalar(
                 select(Finding).where(
@@ -840,17 +840,21 @@ def _enquiry(
             )
             if report is not None and report.status == "unresolved":
                 return _p100_intake_card(
-                    settings, twin.id, twin.title, FINDING, card_title=card_title
+                    settings, twin.id, twin.title, FINDING, intake_status=intake_status
                 )
             return _card(
-                card_title,
                 twin.title,
+                intake_status,
                 _case_link(settings, twin.id, FINDING),
                 sections=(("当前情况", twin.recommendation_summary),),
                 compact=True,
             )
         return _document_intake_card(
-            db, settings, twin, previous.parameters.get("finding_key", CHECK), card_title=card_title
+            db,
+            settings,
+            twin,
+            previous.parameters.get("finding_key", CHECK),
+            intake_status=intake_status,
         )
     if enquiry is not None and research is not None:
         twin = create_enquiry(
@@ -898,7 +902,7 @@ def _document_intake_card(
     twin: Deal,
     finding_key: str,
     *,
-    card_title: str = "已建商机",
+    intake_status: str = "商机已创建",
 ) -> dict[str, Any]:
     from app.integrations.feishu_documents import pending_document_labels, remaining_risk
 
@@ -917,8 +921,8 @@ def _document_intake_card(
     if company_documents:
         materials += f"已关联 {company_documents} 份我方产品资料。"
     return _card(
-        card_title,
         twin.title,
+        intake_status,
         _case_link(settings, twin.id, finding_key),
         sections=(
             ("报价截止", _quote_deadline(db, twin)),
@@ -936,11 +940,11 @@ def _p100_intake_card(
     title: str,
     finding_key: str,
     *,
-    card_title: str = "已建商机",
+    intake_status: str = "商机已创建",
 ) -> dict[str, Any]:
     return _card(
-        card_title,
         title,
+        intake_status,
         _case_link(settings, deal_id, finding_key),
         sections=(
             ("报价截止", "2026-12-15 16:00（德国时间）"),

@@ -576,6 +576,7 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
         assert client.post(f"{ROOT}/events", json=enquiry).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     intake_card = json.loads(deliveries[0]["content"])
+    assert intake_card["header"]["title"]["content"] == "P100 工业泵 · 德国供货合作"
     assert intake_card["body"]["vertical_spacing"] == "8px"
     assert "**已有资料**" in deliveries[0]["content"]
     assert "现有性能报告仅覆盖 P90" in deliveries[0]["content"]
@@ -618,9 +619,10 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     assert client.post(f"{ROOT}/events", json=repeat_pending).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     existing_card = json.loads(deliveries.pop()["content"])
-    assert existing_card["header"]["title"]["content"] == "已有商机"
+    assert existing_card["header"]["title"] == intake_card["header"]["title"]
     assert existing_card["header"]["template"] == "blue"
-    assert existing_card["body"] == intake_card["body"]
+    assert existing_card["body"]["elements"][0]["text"]["content"] == "已找到此询盘的商机"
+    assert existing_card["body"]["elements"][1:] == intake_card["body"]["elements"][1:]
     assert len(downloads) == 1
 
     reply = _message(
@@ -840,6 +842,7 @@ def test_document_workflow(
 
     enquiry("om_ax_enquiry", minimum)
     card = send(_message("ax_create", {"text": "/create-twin"}), "om_ax_enquiry")
+    assert json.loads(deliveries[-1]["content"])["header"]["title"]["content"] == f"{sku} · {buyer}"
     assert "**报价截止**" in deliveries[-1]["content"]
     assert "2026-12-18 16:00（北京时间）" in deliveries[-1]["content"]
     assert "**已有资料**" in deliveries[-1]["content"]
