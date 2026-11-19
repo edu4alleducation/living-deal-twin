@@ -613,6 +613,15 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     old_findings = {row["check_key"]: row for row in before["findings"]}
     assert old_findings["p100_model_test_report"]["status"] == "unresolved"
 
+    repeat_pending = _message("p100_repeat_pending", {"text": "/start"})
+    repeat_pending["event"]["message"]["parent_id"] = enquiry_id
+    assert client.post(f"{ROOT}/events", json=repeat_pending).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    existing_card = json.loads(deliveries.pop()["content"])
+    assert existing_card["header"]["title"]["content"] == "已找到此询盘的商机分身"
+    assert existing_card["body"] == intake_card["body"]
+    assert len(downloads) == 1
+
     reply = _message(
         "report",
         {"file_key": "file_report", "file_name": report_filename},
@@ -658,6 +667,8 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     assert client.post(f"{ROOT}/events", json=repeated).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert f"/twins/{twin_id}?" in deliveries[-1]["content"]
+    assert "性能证据缺口已解决" in deliveries[-1]["content"]
+    assert "请在此卡片" not in deliveries[-1]["content"]
     assert len(downloads) == 2
     with sessions() as db:
         assert (

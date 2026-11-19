@@ -801,16 +801,31 @@ def _enquiry(
             "deal_id": str(twin.id),
             "workflow": previous.parameters.get("workflow", "p100"),
         }
+        card_title = "已找到此询盘的商机分身"
+        if job.parameters["workflow"] == "p100":
+            report = db.scalar(
+                select(Finding).where(
+                    Finding.workspace_id == identity.workspace_id,
+                    Finding.deal_id == twin.id,
+                    Finding.check_key == FINDING,
+                    Finding.is_current.is_(True),
+                )
+            )
+            if report is not None and report.status == "unresolved":
+                return _p100_intake_card(
+                    settings, twin.id, twin.title, FINDING, card_title=card_title
+                )
+            return _card(
+                card_title,
+                twin.title,
+                _case_link(settings, twin.id, FINDING),
+                sections=(("当前情况", twin.recommendation_summary),),
+                compact=True,
+            )
         return _card(
-            "已找到此询盘的商机分身",
+            card_title,
             f"{twin.title}\n{twin.recommendation_summary}\n请在此卡片下补充实测报告。",
-            _case_link(
-                settings,
-                twin.id,
-                previous.parameters.get("finding_key", CHECK)
-                if job.parameters["workflow"] == "performance"
-                else FINDING,
-            ),
+            _case_link(settings, twin.id, previous.parameters.get("finding_key", CHECK)),
         )
     if enquiry is not None and research is not None:
         twin = create_enquiry(
@@ -838,10 +853,15 @@ def _enquiry(
 
 
 def _p100_intake_card(
-    settings: Settings, deal_id: uuid.UUID, title: str, finding_key: str
+    settings: Settings,
+    deal_id: uuid.UUID,
+    title: str,
+    finding_key: str,
+    *,
+    card_title: str = "已创建商机分身",
 ) -> dict[str, Any]:
     return _card(
-        "已创建商机分身",
+        card_title,
         title,
         _case_link(settings, deal_id, finding_key),
         sections=(
