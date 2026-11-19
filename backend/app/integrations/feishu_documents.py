@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Literal
@@ -53,6 +54,7 @@ RULE = "documented_minimum_performance"
 SCREENING = "counterparty_screening"
 RESEARCH = "market_research_context"
 REMAINING = "交易方筛查与市场合规仍需核实。"
+logger = logging.getLogger(__name__)
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 
 
@@ -195,6 +197,12 @@ def _quoted(parsed: ParsedEvidence, quote: str) -> bool:
 
 
 def _supports(parsed: ParsedEvidence, measurement: Measurement, *, minimum: bool) -> bool:
+    return _measurement_issue(parsed, measurement, minimum=minimum) is None
+
+
+def _measurement_issue(
+    parsed: ParsedEvidence, measurement: Measurement, *, minimum: bool
+) -> str | None:
     quote = _normalized(measurement.quote)
     unit = re.escape(_normalized(measurement.unit))
     number = rf"(?<![\w.,+-])(\d+(?:\.\d+)?)\s*{unit}(?!\w)"
@@ -222,20 +230,31 @@ def _supports(parsed: ParsedEvidence, measurement: Measurement, *, minimum: bool
         )
         for statement in map(_normalized, statements)
     )
-    return (
-        _quoted(parsed, measurement.quote)
-        and re.search(
-            rf"(?<![\w.-]){re.escape(_normalized(measurement.model))}(?![\w-]|\.(?=\w))",
-            quote,
-        )
-        is not None
-        and all(
-            re.search(rf"(?<!\w){re.escape(_normalized(item))}(?!\w)", quote) is not None
-            for item in (measurement.metric, *measurement.conditions)
-        )
-        and len(numbers) == 1
-        and float(numbers[0]) == measurement.value
-        and supported_statement
+    if not _quoted(parsed, measurement.quote):
+        return "quote_not_in_pdf"
+    if not re.search(
+        rf"(?<![\w.-]){re.escape(_normalized(measurement.model))}(?![\w-]|\.(?=\w))",
+        quote,
+    ):
+        return "model_not_in_quote"
+    if not re.search(metric, quote):
+        return "metric_not_in_quote"
+    if any(
+        not re.search(rf"(?<!\w){re.escape(_normalized(item))}(?!\w)", quote)
+        for item in measurement.conditions
+    ):
+        return "condition_not_in_quote"
+    if len(numbers) != 1 or float(numbers[0]) != measurement.value:
+        return "value_or_unit_not_in_quote"
+    return None if supported_statement else "threshold_or_result_not_supported"
+
+
+def _enquiry_issue(reason: str) -> APIError:
+    return APIError(
+        422,
+        "feishu_document_clarification",
+        "请补充买方、目的地及可核验的性能要求或指定文件。",
+        {"diagnostic": reason},
     )
 
 
@@ -243,7 +262,8 @@ def extract_enquiry(client: ProviderClient, parsed: ParsedEvidence) -> Enquiry:
     response = _model_result(client, parsed, kind="enquiry")
     try:
         return _validated_enquiry(parsed, response)
-    except APIError:
+    except APIError as error:
+        logger.warning("Feishu enquiry validation attempt=1 check=%s", error.details["diagnostic"])
         # The provider can select an unrelated figure or paraphrase a source line.
         # Retry extraction with the same evidence without relaxing validation.
         correction = (
@@ -257,6 +277,9 @@ def extract_enquiry(client: ProviderClient, parsed: ParsedEvidence) -> Enquiry:
         try:
             return _validated_enquiry(parsed, response)
         except APIError as retry_error:
+            logger.warning(
+                "Feishu enquiry validation attempt=2 check=%s", retry_error.details["diagnostic"]
+            )
             raise _as_text_error(
                 "已收到询盘 PDF，但暂时无法核对其中的买方、目的地或明确要求。"
                 "请注明这些信息所在的页码，或附上相关页面后重试。"
@@ -266,29 +289,38 @@ def extract_enquiry(client: ProviderClient, parsed: ParsedEvidence) -> Enquiry:
 def _validated_enquiry(parsed: ParsedEvidence, response: str) -> Enquiry:
     try:
         result = EnquiryResult.model_validate_json(response)
-    except ValidationError:
-        result = EnquiryResult(enquiry=None)
+    except ValidationError as error:
+        known = set(Enquiry.model_fields) | set(Measurement.model_fields) | {"enquiry"}
+        fields = [
+            ".".join(str(part) for part in item["loc"] if part in known or isinstance(part, int))
+            or "response"
+            for item in error.errors(include_input=False)
+        ]
+        raise _enquiry_issue(f"schema:{','.join(fields[:8])}") from error
     enquiry = result.enquiry
-    if (
-        enquiry is None
-        or not _quoted(parsed, enquiry.market_quote)
-        or _normalized(enquiry.buyer) not in _normalized(enquiry.market_quote)
-        or _normalized(enquiry.country) not in _normalized(enquiry.market_quote)
-    ):
-        raise _as_text_error("请补充买方、目的地及可核验的性能要求或指定文件。")
+    if enquiry is None:
+        raise _enquiry_issue("enquiry_missing")
+    if not _quoted(parsed, enquiry.market_quote):
+        raise _enquiry_issue("market_quote_not_in_pdf")
+    if _normalized(enquiry.buyer) not in _normalized(enquiry.market_quote):
+        raise _enquiry_issue("buyer_not_in_market_quote")
+    if _normalized(enquiry.country) not in _normalized(enquiry.market_quote):
+        raise _enquiry_issue("country_not_in_market_quote")
     criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
     documents = enquiry.documents
-    if (
-        not (criteria or documents)
-        or any(not _supports(parsed, item, minimum=True) for item in criteria)
-        or any(not _supports_document(parsed, item, requested=True) for item in documents)
-        or any(
-            _same_test(first, second)
-            for index, first in enumerate(criteria)
-            for second in criteria[index + 1 :]
-        )
+    if not (criteria or documents):
+        raise _enquiry_issue("requirements_missing")
+    for index, item in enumerate(criteria):
+        if issue := _measurement_issue(parsed, item, minimum=True):
+            raise _enquiry_issue(f"requirement_{index + 1}:{issue}")
+    if any(not _supports_document(parsed, item, requested=True) for item in documents):
+        raise _enquiry_issue("document_clause_not_supported")
+    if any(
+        _same_test(first, second)
+        for index, first in enumerate(criteria)
+        for second in criteria[index + 1 :]
     ):
-        raise _as_text_error("请补充买方、目的地及可核验的性能要求或指定文件。")
+        raise _enquiry_issue("duplicate_conditions")
     country = (
         re.sub(
             r"^(?:destination|country|market|目的地|国家|市场)\s*[:：]\s*",
@@ -301,7 +333,7 @@ def _validated_enquiry(parsed: ParsedEvidence, response: str) -> Enquiry:
     )
     buyer = re.sub(r"^(?:buyer|买方)\s*[:：]\s*", "", enquiry.buyer, flags=re.IGNORECASE).strip()
     if not buyer or not country or not any(char.isalpha() for char in country):
-        raise _as_text_error("请补充明确的目的地国家或地区。")
+        raise _enquiry_issue("buyer_or_destination_invalid")
     enquiry = enquiry.model_copy(update={"buyer": buyer, "country": country})
     if enquiry.product_description and (
         not enquiry.product_quote
