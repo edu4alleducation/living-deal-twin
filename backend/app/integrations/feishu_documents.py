@@ -964,17 +964,23 @@ def _certificate_model_mismatch(
         return None
     requested = certificates[0]
     scope = re.search(
-        r"(?is)certificate\s+of\s+compliance\s+certificate\s+number[^\n]+",
+        r"(?im)^certificate[ \t]+number[ \t:]+(UL-[A-Z0-9-]+)\b",
         parsed.passage,
     )
     if not scope or re.search(
         rf"(?<![\w.-]){re.escape(requested.model or '')}(?![\w-])", parsed.passage, re.I
     ):
         return None
+    split_case = re.search(r"(?i)centrifugal fire pumps,\s*split case", parsed.passage)
+    result = (
+        f"这份 UL 证书覆盖双吸消防泵，未覆盖买方要求的 {requested.model}。"
+        if split_case and re.search(r"(?i)\bUL\b", parsed.passage)
+        else f"这份证书中没有找到型号 {requested.model} 的覆盖记录。"
+    )
     return APIError(
         422,
         "feishu_report_mismatch",
-        f"这份证书中没有找到型号 {requested.model} 的覆盖记录。",
+        result,
         {"sources": f"• 上传证书：{scope[0][:160]}\n• 买方询盘：{requested.quote[:160]}"},
     )
 

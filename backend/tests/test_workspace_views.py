@@ -129,6 +129,28 @@ def test_knowledge_shows_only_the_workspace_manufacturer_and_its_products(worksp
     }
 
 
+def test_demo_company_profile_keeps_the_primary_manufacturer(workspace_api):
+    client, _, sessions = workspace_api
+    with sessions.begin() as db:
+        db.add(
+            Product(
+                id=uuid4(),
+                workspace_id=WORKSPACE,
+                manufacturer_company_id=COUNTERPARTY,
+                sku="100VTP160-14S",
+                name="Vertical turbine fire pump",
+                attributes_json={"feishu_simulation": True, "show_in_company_profile": True},
+            )
+        )
+    result = client.get("/api/v1/knowledge").json()
+    assert result["manufacturer"]["id"] == str(COUNTERPARTY)
+    assert [(p["sku"], p["attributes"]) for p in result["products"]] == [("100VTP160-14S", [])]
+    with sessions() as db:
+        assert db.get(Company, MANUFACTURER).is_our_company
+        assert not db.get(Company, COUNTERPARTY).is_our_company
+        assert db.get(Product, PRODUCT).manufacturer_company_id == MANUFACTURER
+
+
 @pytest.mark.parametrize("path", ["claims", "documents"])
 def test_shared_lists_are_empty_only_for_visible_company_or_product(workspace_api, path):
     client, _, _ = workspace_api

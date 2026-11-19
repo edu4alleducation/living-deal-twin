@@ -1520,6 +1520,19 @@ def test_certificate_addendum_requires_same_page_model_scope():
     )
     rejection = _certificate_model_mismatch(wrong, [(None, row)])
     assert rejection is not None and "没有找到型号 100VTP160-14S" in rejection.message
+    split_case = parse_enquiry_pdf(
+        _text_pdf(
+            [
+                "QXJY - Centrifugal Fire Pumps, Split Case",
+                "C E R T I F I C A T E  O F  C O M P L I A N C E",
+                "Certificate Number UL-US-2432814-0",
+                "Model SCF250-200-500",
+            ]
+        )
+    )
+    rejection = _certificate_model_mismatch(split_case, [(None, row)])
+    assert rejection is not None
+    assert rejection.message == "这份 UL 证书覆盖双吸消防泵，未覆盖买方要求的 100VTP160-14S。"
 
 
 def test_start_and_summary_use_visible_shortcuts(webhooks):

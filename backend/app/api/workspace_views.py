@@ -133,6 +133,8 @@ class WorkspaceConnections(StrictModel):
 def _product_attributes(values: dict[str, object]) -> list[ProductAttribute]:
     attributes = []
     for name, value in sorted(values.items()):
+        if name in {"feishu_simulation", "show_in_company_profile"}:
+            continue
         unit = None
         if isinstance(value, dict) and "value" in value and value.keys() <= {"value", "unit"}:
             declared_unit = value.get("unit")
@@ -149,7 +151,19 @@ def knowledge(
     identity: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ) -> KnowledgeView:
-    manufacturer = db.scalar(
+    demo_profiles = db.scalars(
+        select(Company)
+        .join(Product, Product.manufacturer_company_id == Company.id)
+        .where(
+            Company.workspace_id == identity.workspace_id,
+            Product.workspace_id == identity.workspace_id,
+            Product.attributes_json["feishu_simulation"].as_boolean().is_(True),
+            Product.attributes_json["show_in_company_profile"].as_boolean().is_(True),
+        )
+        .distinct()
+        .limit(2)
+    ).all()
+    manufacturer = demo_profiles[0] if len(demo_profiles) == 1 else db.scalar(
         select(Company).where(
             Company.workspace_id == identity.workspace_id,
             Company.is_our_company.is_(True),
