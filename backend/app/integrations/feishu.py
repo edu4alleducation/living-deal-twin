@@ -690,7 +690,7 @@ def _attach_pdf(
             risks = ""
             screening, buttons = "", []
         else:
-            pending = _card_bullets(pending_document_labels(db, twin))
+            pending = _card_bullets(pending_document_labels(db, twin), needs_input=True)
             risks = _pending_risk_bullets(db, twin, _deal_opportunity(db, twin))
             screening, buttons = _screening_card_section(db, settings, twin)
         return _card(
@@ -792,7 +792,12 @@ def _enquiry(
     attachment: tuple[str, str, str | None] | None = None,
 ) -> dict[str, Any]:
     from app.integrations.due_diligence import assess
-    from app.integrations.feishu_documents import CHECK, create_enquiry, extract_enquiry
+    from app.integrations.feishu_documents import (
+        CHECK,
+        create_enquiry,
+        extract_enquiry,
+        review_catalog_documents,
+    )
     from app.integrations.feishu_p100 import FINDING, create_twin
     from app.services.documents import parse_enquiry_pdf
 
@@ -831,23 +836,25 @@ def _enquiry(
                 "",
             )
         product_description = enquiry.product_description if enquiry else None
-        if product and not product_description:
-            product_name = (
-                db.scalar(
-                    select(Product.name)
-                    .join(Company, Company.id == Product.manufacturer_company_id)
-                    .where(
-                        Product.workspace_id == identity.workspace_id,
-                        Company.workspace_id == identity.workspace_id,
-                        Company.is_our_company.is_(True),
-                        Product.sku == product,
-                    )
-                    .limit(1)
+        catalog_product = (
+            db.scalar(
+                select(Product)
+                .join(Company, Company.id == Product.manufacturer_company_id)
+                .where(
+                    Product.workspace_id == identity.workspace_id,
+                    Company.workspace_id == identity.workspace_id,
+                    Company.is_our_company.is_(True),
+                    Product.sku == product,
                 )
-                if product
-                else None
+                .limit(1)
             )
-            product_description = product_name
+            if product
+            else None
+        )
+        catalog_reports = {}
+        if catalog_product is not None:
+            product_description = product_description or catalog_product.name
+            catalog_reports = review_catalog_documents(db, identity, catalog_product.id, provider)
         research = (
             provider.zhihu(
                 f"{enquiry.country} {product_description or product} 进口 产品合规及测试文件", 3
@@ -918,7 +925,16 @@ def _enquiry(
         )
     if enquiry is not None and research is not None:
         twin = create_enquiry(
-            db, identity, job.event_key, filename, file, parsed, enquiry, research, checks=checks
+            db,
+            identity,
+            job.event_key,
+            filename,
+            file,
+            parsed,
+            enquiry,
+            research,
+            checks=checks,
+            catalog_reports=catalog_reports,
         )
         finding_key = CHECK if enquiry.criterion else "buyer_document_1"
         job.parameters = {
@@ -933,8 +949,12 @@ def _enquiry(
     return _p100_intake_card(settings, twin.id, twin.title, FINDING)
 
 
-def _card_bullets(items: list[str]) -> str:
-    bullets = [f"• {item if len(item) <= 72 else item[:71] + '…'}" for item in items[:3]]
+def _card_bullets(items: list[str], *, needs_input: bool = False) -> str:
+    bullets = []
+    for item in items[:3]:
+        flagged = needs_input or item.endswith(" ⚠️")
+        text = item.removesuffix(" ⚠️")
+        bullets.append(f"• {text if len(text) <= 72 else text[:71] + '…'}{' ⚠️' if flagged else ''}")
     if len(items) > 3:
         bullets.append(f"另有 {len(items) - 3} 项，请在网页查看。")
     return "\n".join(bullets)
@@ -991,11 +1011,13 @@ def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | No
     labels = []
     identity = checks.get("counterparty_identity")
     if identity and identity.status != "met":
-        labels.append("补充买方注册编号或 LEI，确认公司主体")
+        labels.append("补充买方注册编号或 LEI，确认公司主体 ⚠️")
     if export := checks.get("market_export"):
-        labels.append(export.explanation)
+        labels.append(export.explanation + (" ⚠️" if "请补充" in export.explanation else ""))
     if market_import := checks.get("market_import"):
-        labels.append(market_import.explanation)
+        labels.append(
+            market_import.explanation + (" ⚠️" if "请补充" in market_import.explanation else "")
+        )
     elif "market_research_context" in checks:
         market = market_label(opportunity.market or "") if opportunity else ""
         market = market or "目的地"
@@ -1023,7 +1045,15 @@ def _screening_card_section(db: Session, settings: Settings, twin: Deal) -> tupl
         )
         if key in checks and (link := _case_link(settings, twin.id, key))
     ]
-    return checks.get("counterparty_screening", ""), buttons
+    screening = checks.get("counterparty_screening", "")
+    if "OpenSanctions" in screening:
+        result = (
+            "已筛查，未发现匹配"
+            if screening.startswith("已筛查 · 未发现匹配")
+            else screening.split(" · ", 1)[0]
+        )
+        screening = f"{result} (OpenSanctions)"
+    return screening, buttons
 
 
 def _document_intake_card(
@@ -1053,6 +1083,24 @@ def _document_intake_card(
         materials += f"已关联 {company_documents} 份我方产品资料。"
     else:
         materials += "暂无关联的我方产品资料。"
+    findings = db.scalars(
+        select(Finding)
+        .where(
+            Finding.workspace_id == twin.workspace_id,
+            Finding.deal_id == twin.id,
+            Finding.is_current.is_(True),
+            Finding.requirement_id.is_not(None),
+        )
+        .order_by(Finding.check_key)
+    ).all()
+    supported = [finding.explanation for finding in findings if finding.status == "met"]
+    gaps = [
+        finding.explanation
+        for finding in findings
+        if finding.status == "unresolved" and finding.explanation.startswith("已有报告")
+    ]
+    if gaps:
+        materials += "\n" + _card_bullets(gaps)
     screening, buttons = _screening_card_section(db, settings, twin)
     return _card(
         _discussion_title(twin.title, opportunity.market if opportunity else None),
@@ -1062,7 +1110,8 @@ def _document_intake_card(
         sections=(
             ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
             ("已有资料", materials),
-            ("报价前还需", _card_bullets(pending)),
+            ("已满足", _card_bullets(supported)),
+            ("报价前还需", _card_bullets(pending, needs_input=True)),
             ("交易方筛查", screening),
             ("合规与待补资料", _pending_risk_bullets(db, twin, opportunity)),
             ("提交方式", "请在此卡片的讨论中上传对应文件。" if pending else ""),
@@ -1129,7 +1178,7 @@ def _revise_enquiry(
         _case_link(settings, twin.id, finding.check_key),
         sections=(
             ("核对结果", finding.explanation),
-            ("报价前待办", _card_bullets(pending_document_labels(db, twin))),
+            ("报价前待办", _card_bullets(pending_document_labels(db, twin), needs_input=True)),
             ("其他核验", _pending_risk_bullets(db, twin, _deal_opportunity(db, twin))),
         ),
         template="green" if finding.status == "met" else "orange",

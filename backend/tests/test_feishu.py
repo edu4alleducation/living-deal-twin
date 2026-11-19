@@ -920,7 +920,7 @@ def test_document_workflow(
     enquiry("om_ax_reuploaded", minimum)
     card = send(_message("ax_create_again", {"text": "/create-twin"}), "om_ax_reuploaded")
     assert f"/twins/{twin_id}?" in deliveries[-1]["content"]
-    assert len(settings.analysis_requests) == 1
+    assert [request["kind"] for request in settings.analysis_requests] == ["enquiry", "report"]
 
     foreign_workspace, foreign_user = uuid.uuid4(), uuid.uuid4()
     with sessions.begin() as db:
@@ -1209,18 +1209,76 @@ def test_natural_language_followup_uses_old_case_thread_and_fast_router(webhooks
 
 def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
     from app.services.documents import parse_enquiry_pdf
+    from app.services.product_documents import ingest_product_document
 
-    client, settings, deliveries, _, _ = webhooks
+    client, settings, deliveries, _, sessions = webhooks
     settings.feishu_document_agent = True
     settings.zhihu_access_secret = SecretStr("stub-secret")
     market = "Buyer: Northfield Engineering. Destination: Singapore."
     power = "Required model DT-93: minimum power output is 46 kW when tested at 480 VAC."
     flow = "Required model DT-93: minimum water flow is 100 m3/h when tested at 30 m head."
+    pressure = "Required model DT-93: minimum discharge pressure is 10 bar when tested at 20 C."
+    manual = "Provide DT-93 English installation manual."
+    manual_excerpt = "DT-93 English installation manual."
 
     def measurement(model, metric, value, unit, condition, quote):
         return dict(
             model=model, metric=metric, value=value, unit=unit, conditions=[condition], quote=quote
         )
+
+    catalog_proposal = {
+        "kind": "manual",
+        "model": "DT-93",
+        "language": "English",
+        "quote": manual_excerpt,
+    }
+    pressure_report = "DT-93 at 20 C: measured discharge pressure was 11 bar."
+    old_flow_report = "DT-93 at 20 m head: measured water flow was 110 m3/h."
+    documents = {
+        "manual": (manual_excerpt, {"document": catalog_proposal}),
+        "pressure": (
+            pressure_report,
+            {
+                "report": measurement(
+                    "DT-93", "discharge pressure", 11, "bar", "20 C", pressure_report
+                )
+            },
+        ),
+        "old-flow": (
+            old_flow_report,
+            {
+                "report": measurement(
+                    "DT-93", "water flow", 110, "m3/h", "20 m head", old_flow_report
+                )
+            },
+        ),
+    }
+    with sessions.begin() as db:
+        manufacturer_id = db.scalar(
+            select(Company.id).where(
+                Company.workspace_id == DEMO_WORKSPACE_ID, Company.is_our_company.is_(True)
+            )
+        )
+        product = Product(
+            id=uuid.uuid4(),
+            workspace_id=DEMO_WORKSPACE_ID,
+            manufacturer_company_id=manufacturer_id,
+            sku="DT-93",
+            name="DT-93 pump",
+        )
+        db.add(product)
+        db.flush()
+        for key, (excerpt, proposal) in documents.items():
+            catalog_pdf = _text_pdf([excerpt])
+            settings.document_results[parse_enquiry_pdf(catalog_pdf).passage] = proposal
+            ingest_product_document(
+                db,
+                Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", str(DEMO_USER_ID)),
+                product.id,
+                key,
+                f"catalog-{key}.pdf",
+                catalog_pdf,
+            )
 
     def pdf(message_id, lines, proposal):
         data = _text_pdf(lines)
@@ -1236,7 +1294,7 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
     enquiry_id = "om_dt93_enquiry"
     enquiry = pdf(
         enquiry_id,
-        [market, power, flow],
+        [market, power, flow, pressure, manual],
         {
             "enquiry": {
                 "buyer": "Northfield Engineering",
@@ -1244,8 +1302,10 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
                 "market_quote": market,
                 "criterion": measurement("DT-93", "power output", 46, "kW", "480 VAC", power),
                 "additional_criteria": [
-                    measurement("DT-93", "water flow", 100, "m3/h", "30 m head", flow)
+                    measurement("DT-93", "water flow", 100, "m3/h", "30 m head", flow),
+                    measurement("DT-93", "discharge pressure", 10, "bar", "20 C", pressure),
                 ],
+                "documents": [{**catalog_proposal, "quote": manual}],
             }
         },
     )
@@ -1261,6 +1321,20 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
     intake = json.loads(deliveries[-1]["content"])
     deal_url = intake["body"]["elements"][-1]["behaviors"][0]["default_url"]
     twin = deal_url.split("/twins/", 1)[1].split("?")[0]
+    initial = client.get(f"/api/v1/deals/{twin}").json()
+    manual_finding = next(
+        item for item in initial["findings"] if item["check_key"] == "buyer_document_1"
+    )
+    assert manual_finding["status"] == "met"
+    assert len(manual_finding["evidence_ids"]) == 2
+    initial_statuses = {item["check_key"]: item["status"] for item in initial["findings"]}
+    assert initial_statuses["enquiry_performance_3"] == "met"
+    assert initial_statuses["enquiry_performance_2"] == "unresolved"
+    assert len(initial["actions"]) == 2
+    assert "**已满足**" in deliveries[-1]["content"]
+    assert "现有报告实测 11 bar" in deliveries[-1]["content"]
+    assert "已有报告的测试条件是 20 m head，买方要求 30 m head" in deliveries[-1]["content"]
+    assert "⚠️" in deliveries[-1]["content"]
 
     for index, (model, metric, value, unit, condition, expected, statuses) in enumerate(
         [

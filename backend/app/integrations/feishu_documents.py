@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -471,8 +472,37 @@ def _criterion_text(criterion: Measurement) -> str:
 
 
 def _measurement_threshold(criterion: Measurement) -> str:
-    metric = {"power output": "输出功率"}.get(_normalized(criterion.metric), criterion.metric)
+    metric = {"power output": "输出功率", "water flow": "流量"}.get(
+        _normalized(criterion.metric), criterion.metric
+    )
     return f"{metric} ≥ {criterion.value:g} {criterion.unit}"
+
+
+def review_catalog_documents(
+    db: Session, actor: Identity, product_id: UUID, client: ProviderClient
+) -> dict[UUID, Measurement | DocumentClause]:
+    documents = current_documents(db, actor.workspace_id, product_id)
+    excerpts = [
+        (row.id, ParsedEvidence(row.passage, row.page_index, None, None)) for row in documents
+    ]
+
+    def review(excerpt: ParsedEvidence) -> Measurement | DocumentClause | None:
+        try:
+            return extract_report(client, excerpt)
+        except APIError as error:
+            if error.code != "feishu_document_clarification":
+                raise
+            return None
+
+    if not excerpts:
+        return {}
+    with ThreadPoolExecutor(max_workers=min(len(excerpts), 8)) as pool:
+        reviewed = pool.map(review, (excerpt for _, excerpt in excerpts))
+        return {
+            document_id: result
+            for (document_id, _), result in zip(excerpts, reviewed, strict=True)
+            if result is not None
+        }
 
 
 def create_enquiry(
@@ -486,6 +516,7 @@ def create_enquiry(
     result: ProviderResult[ProviderItem],
     *,
     checks: list[Check] | None = None,
+    catalog_reports: dict[UUID, Measurement | DocumentClause] | None = None,
 ) -> Deal:
     require_editor(actor)
     criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
@@ -518,7 +549,7 @@ def create_enquiry(
         ),
         manual_deadline=enquiry.deadline,
     )
-    catalog_ids: list[UUID] = []
+    catalog_evidence: dict[UUID, Measurement | DocumentClause | None] = {}
     if product_id is not None:
         for document in current_documents(db, actor.workspace_id, product_id):
             snapshot = SourceSnapshot(
@@ -532,18 +563,19 @@ def create_enquiry(
             )
             db.add(snapshot)
             db.flush()
+            report = (catalog_reports or {}).get(document.id)
             item = Evidence(
                 id=uuid4(),
                 workspace_id=twin.workspace_id,
                 deal_id=twin.id,
                 source_snapshot_id=snapshot.id,
-                quote=document.passage,
+                quote=report.quote if report else document.passage,
                 summary=f"我方产品资料 · 第 {document.version} 版",
                 locator=document.filename,
                 page_index=document.page_index,
             )
             db.add(item)
-            catalog_ids.append(item.id)
+            catalog_evidence[item.id] = report
         db.flush()
     requested = [
         (CHECK if index == 0 else f"{CHECK}_{index + 1}", item)
@@ -553,6 +585,7 @@ def create_enquiry(
         (f"buyer_document_{index + 1}", item) for index, item in enumerate(enquiry.documents)
     )
     source = None
+    pending_labels = []
     for check, item in requested:
         is_measurement = isinstance(item, Measurement)
         label = (
@@ -598,15 +631,60 @@ def create_enquiry(
         )
         db.add(requirement)
         db.flush()
+        matches = [
+            (evidence_id, report)
+            for evidence_id, report in catalog_evidence.items()
+            if report is not None and _matches_requirement(requirement, report)
+        ]
+        supported = bool(matches) and all(
+            not isinstance(item, Measurement)
+            or (isinstance(report, Measurement) and report.value >= item.value)
+            for _, report in matches
+        )
+        explanation = (
+            f"我方现有资料支持买方要求：{label}。" if supported else f"请在飞书补充：{label}。"
+        )
+        if isinstance(item, Measurement):
+            values = [report.value for _, report in matches if isinstance(report, Measurement)]
+            if values and supported:
+                explanation = (
+                    f"现有报告实测 {min(values):g} {item.unit}，"
+                    f"满足{_measurement_threshold(item)}。"
+                )
+            elif values:
+                explanation = (
+                    f"已有报告实测 {min(values):g} {item.unit}，"
+                    f"低于要求的 {item.value:g} {item.unit}。"
+                )
+            else:
+                differing_conditions = [
+                    differences[0][2]
+                    for report in catalog_evidence.values()
+                    if isinstance(report, Measurement)
+                    and (differences := _measurement_differences(item, report))
+                    and [field for field, _, _ in differences] == ["测试条件"]
+                ]
+                if differing_conditions:
+                    conditions = "、".join(dict.fromkeys(differing_conditions))
+                    required_conditions = "、".join(item.conditions)
+                    explanation = (
+                        f"已有报告的测试条件是 {conditions}，买方要求 {required_conditions}。"
+                    )
         finding = _new_finding(
             db,
             twin,
             check=check,
             kind="requirement",
-            explanation=f"请在飞书补充：{label}。",
+            explanation=explanation,
+            status="met" if supported else "unresolved",
             requirement=requirement,
-            evidence=[clause.id, *catalog_ids],
+            evidence=[clause.id, *(evidence_id for evidence_id, _ in matches)]
+            if supported
+            else [clause.id, *catalog_evidence],
         )
+        if supported:
+            continue
+        pending_labels.append(label)
         db.add(
             Action(
                 id=uuid4(),
@@ -620,12 +698,10 @@ def create_enquiry(
             )
         )
     pending = (
-        f"请提供匹配的实测报告。要求：{_criterion_text(criteria[0])}。"
-        if criteria
-        else "请补充买方要求的文档。"
+        f"请补充：{'、'.join(pending_labels)[:260]}。"
+        if pending_labels
+        else "买方资料要求已有证据支持。"
     )
-    if len(requested) > 1:
-        pending += f"另有 {len(requested) - 1} 项买方要求待核对。"
     if checks is None:
         checks = [Check(SCREENING, "screening", "unresolved", "交易方身份和筛查仍待核实。")]
     for check in checks:
