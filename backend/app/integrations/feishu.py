@@ -454,6 +454,7 @@ def _card(
     buttons: list | None = None,
     *,
     sections: tuple[tuple[str, str], ...] = (),
+    compact: bool = False,
 ) -> dict[str, Any]:
     elements = []
     blocks = [(label, paragraph) for label, paragraph in [(None, text), *sections] if paragraph]
@@ -461,18 +462,26 @@ def _card(
     for label, paragraph in blocks:
         # Reserve space for the next step even when the assessment is long.
         excerpt = paragraph if len(paragraph) <= limit else paragraph[: limit - 1].rstrip() + "…"
+        if label and compact:
+            # Pair each P100 heading with its text so Feishu adds no component gap.
+            content = "  \n".join([f"**{label}**", *excerpt.splitlines()])
+            elements.append({"tag": "markdown", "content": content, "margin": "4px 0 0 0"})
+            continue
         if label:
             elements.append({"tag": "markdown", "content": f"**{label}**"})
         elements.append({"tag": "div", "text": _plain_text(excerpt)})
     if link:
         elements.append(_button("在网页中打开", {"type": "open_url", "default_url": link}))
     elements.extend(buttons or [])
+    body: dict[str, Any] = {"elements": elements}
+    if compact:
+        body["vertical_spacing"] = "8px"
     return {
         "msg_type": "interactive",
         "content": {
             "schema": "2.0",
             "header": {"title": _plain_text(title[:80]), "template": "blue"},
-            "body": {"elements": elements},
+            "body": body,
         },
     }
 
@@ -621,9 +630,10 @@ def _attach_pdf(
             twin.title,
             _case_link(settings, twin.id, finding.check_key),
             sections=(
-                ("✅ 核对结果" if finding.status == "met" else "核对结果", finding.explanation),
-                ("⚠️ 报价前待办", pending),
+                ("核对结果", finding.explanation),
+                ("报价前待办", pending),
             ),
+            compact=workflow == "p100",
         )
     if getattr(settings, "feishu_document_agent", False):
         raise APIError(422, "feishu_report_thread", "请在对应商机的机器人卡片下回复实测报告。")
@@ -811,15 +821,16 @@ def _p100_intake_card(
         _case_link(settings, deal_id, finding_key),
         sections=(
             ("报价截止", "2026-12-15 16:00（德国时间）"),
-            ("✅ 已有资料", "现有性能报告仅覆盖 P90。产品规格初步匹配。"),
+            ("已有资料", "现有性能报告仅覆盖 P90。产品规格初步匹配。"),
             (
-                "⚠️ 报价前还需",
-                "• 补充 P100 在 20°C 清水、30 米扬程下的实测报告\n"
+                "报价前还需",
+                "• 补充 P100 在 20°C 清水、30 米扬程下的实测报告 **✓**\n"
                 "• 核实交易方身份及筛查结果\n"
                 "• 确认德国市场合规要求",
             ),
             ("提交方式", "请在此卡片的讨论中上传报告。"),
         ),
+        compact=True,
     )
 
 

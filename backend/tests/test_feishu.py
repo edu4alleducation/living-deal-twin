@@ -557,14 +557,23 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     for _ in range(2):
         assert client.post(f"{ROOT}/events", json=enquiry).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
-    assert "**✅ 已有资料**" in deliveries[0]["content"]
+    intake_card = json.loads(deliveries[0]["content"])
+    assert intake_card["body"]["vertical_spacing"] == "8px"
+    assert "**已有资料**" in deliveries[0]["content"]
     assert "现有性能报告仅覆盖 P90" in deliveries[0]["content"]
-    assert deliveries[0]["content"].count("⚠️") == 1
-    assert "请在此卡片的讨论中" in deliveries[0]["content"]
-    assert "**⚠️ 报价前还需**" in deliveries[0]["content"]
+    assert "**报价前还需**" in deliveries[0]["content"]
+    assert "✅" not in deliveries[0]["content"] and "⚠️" not in deliveries[0]["content"]
     assert deliveries[0]["content"].count("• ") == 3
+    elements = intake_card["body"]["elements"]
+    assert all(section["margin"] == "4px 0 0 0" for section in elements[1:5])
+    assert [line.rstrip() for line in elements[3]["content"].splitlines()] == [
+        "**报价前还需**",
+        "• 补充 P100 在 20°C 清水、30 米扬程下的实测报告 **✓**",
+        "• 核实交易方身份及筛查结果",
+        "• 确认德国市场合规要求",
+    ]
+    assert elements[4]["content"] == "**提交方式**  \n请在此卡片的讨论中上传报告。"
     assert "演示案例" not in deliveries[0]["content"]
-    assert "**提交方式**" in deliveries[0]["content"]
     assert "**可以接着问**" not in deliveries[0]["content"]
     clean_card_id = "om_" + deliveries[0]["uuid"]
     with sessions() as db:
@@ -600,8 +609,8 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     assert len(downloads) == 2
     assert "性能证据缺口已解决" in deliveries[1]["content"]
     assert "演示案例" not in deliveries[1]["content"]
-    assert "**⚠️ 报价前待办**" in deliveries[1]["content"]
-    assert deliveries[1]["content"].count("⚠️") == 1
+    assert "**报价前待办**" in deliveries[1]["content"]
+    assert "✅" not in deliveries[1]["content"] and "⚠️" not in deliveries[1]["content"]
     assert deliveries[1]["content"].count("• ") == 2
     assert "**可以接着问**" not in deliveries[1]["content"]
     assert deliveries[1]["reply_in_thread"] is True
