@@ -1113,7 +1113,7 @@ def test_document_workflow(
 
     file("om_incomplete", [market], {"enquiry": None}, parent_document=True)
     send(_message("incomplete_create", {"text": "/create-twin"}), "om_incomplete")
-    assert "请补充买方、目的地及可核验的性能要求或指定文件" in deliveries[-1]["content"]
+    assert "已收到询盘 PDF，但暂时无法核对" in deliveries[-1]["content"]
     with sessions() as db:
         assert db.scalars(select(Deal.id).where(Deal.title == before["title"])).all() == [
             uuid.UUID(twin_id)
@@ -1512,6 +1512,43 @@ def test_manual_and_certificate_are_independent_requirements(webhooks):
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     updated = client.get(f"/api/v1/deals/{twin}").json()
     assert updated["revision"] == state["revision"]
+
+
+def test_enquiry_retries_with_source_quotes_when_first_extraction_is_unverifiable(monkeypatch):
+    from app.integrations import feishu_documents
+    from app.services.documents import ParsedEvidence
+
+    buyer = "Buyer: Elbe Industrial Safety Test Buyers. Destination: Germany."
+    historical = "Approx. 280 gpm at 80 psi. Historical reference only."
+    duty = "HL-F160 requires a minimum water flow of 250 gpm at 100 psi net pressure."
+    parsed = ParsedEvidence(
+        f"{buyer}\n\n{historical}\n{duty}", 0, None, None,
+        ((0, buyer), (1, f"{historical}\n{duty}")),
+    )
+    requirement = {
+        "model": "HL-F160", "metric": "water flow", "unit": "gpm", "value": 250,
+        "conditions": ["100 psi net pressure"], "quote": duty,
+    }
+    outputs = iter([
+        {**requirement, "value": 280, "conditions": ["80 psi"], "quote": historical},
+        requirement,
+    ])
+    corrections = []
+
+    def extract(client, document, *, kind, correction=""):
+        assert document is parsed and kind == "enquiry"
+        corrections.append(correction)
+        return json.dumps({"enquiry": {
+            "buyer": "Elbe Industrial Safety Test Buyers",
+            "country": "Germany",
+            "market_quote": buyer,
+            "criterion": next(outputs),
+        }})
+
+    monkeypatch.setattr(feishu_documents, "_model_result", extract)
+    result = feishu_documents.extract_enquiry(object(), parsed)
+    assert result.criterion.value == 250 and result.criterion.quote == duty
+    assert len(corrections) == 2 and "Ignore historical figures" in corrections[1]
 
 
 def test_certificate_addendum_requires_same_page_model_scope():

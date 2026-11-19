@@ -161,7 +161,9 @@ def _as_text_error(message: str) -> APIError:
     return APIError(422, "feishu_document_clarification", message)
 
 
-def _model_result(client: ProviderClient, parsed: ParsedEvidence, *, kind: str) -> str:
+def _model_result(
+    client: ProviderClient, parsed: ParsedEvidence, *, kind: str, correction: str = ""
+) -> str:
     if not parsed.passage:
         raise _as_text_error("请发送有可选文字的 PDF，并标明型号、测试条件和指标。")
     if not client.analysis_ready():
@@ -169,7 +171,7 @@ def _model_result(client: ProviderClient, parsed: ParsedEvidence, *, kind: str) 
     try:
         completion = client.analysis_completion(
             ZHIDA_FAST,
-            INSTRUCTIONS,
+            INSTRUCTIONS + correction,
             json.dumps({"kind": kind, "excerpt": parsed.passage}, ensure_ascii=False),
             schema=(EnquiryResult if kind == "enquiry" else ReportResult).model_json_schema(),
         )
@@ -238,8 +240,32 @@ def _supports(parsed: ParsedEvidence, measurement: Measurement, *, minimum: bool
 
 
 def extract_enquiry(client: ProviderClient, parsed: ParsedEvidence) -> Enquiry:
+    response = _model_result(client, parsed, kind="enquiry")
     try:
-        result = EnquiryResult.model_validate_json(_model_result(client, parsed, kind="enquiry"))
+        return _validated_enquiry(parsed, response)
+    except APIError:
+        # The provider can select an unrelated figure or paraphrase a source line.
+        # Retry extraction with the same evidence without relaxing validation.
+        correction = (
+            " The first extraction could not be verified against the PDF. Re-read all pages. "
+            "Copy buyer and destination from the same source line when possible. "
+            "Extract mandatory buyer requirements, including those in later schedules. "
+            "Ignore historical figures, alternatives, and test instructions with no explicit "
+            "minimum or requested certificate/manual. Copy the full line for each quote."
+        )
+        response = _model_result(client, parsed, kind="enquiry", correction=correction)
+        try:
+            return _validated_enquiry(parsed, response)
+        except APIError as retry_error:
+            raise _as_text_error(
+                "已收到询盘 PDF，但暂时无法核对其中的买方、目的地或明确要求。"
+                "请注明这些信息所在的页码，或附上相关页面后重试。"
+            ) from retry_error
+
+
+def _validated_enquiry(parsed: ParsedEvidence, response: str) -> Enquiry:
+    try:
+        result = EnquiryResult.model_validate_json(response)
     except ValidationError:
         result = EnquiryResult(enquiry=None)
     enquiry = result.enquiry
