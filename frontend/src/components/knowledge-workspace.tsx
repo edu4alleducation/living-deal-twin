@@ -139,9 +139,9 @@ function KnowledgeContent() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const capabilities = sessionState.session?.capabilities ?? [];
-  const liveReadOnly = sessionState.source === "backend";
-  const canReview = !liveReadOnly && capabilities.includes("fact_review");
-  const canUpload = !liveReadOnly && capabilities.includes("evidence_upload");
+  const liveBackend = sessionState.source === "backend";
+  const canReview = !liveBackend && capabilities.includes("fact_review");
+  const canUpload = capabilities.includes("evidence_upload");
   const selectedProduct = useMemo(() => knowledge?.products.find((product) => product.id === selectedProductId) ?? null, [knowledge, selectedProductId]);
 
   const loadKnowledge = useCallback(async () => {
@@ -244,16 +244,24 @@ function KnowledgeContent() {
       setToast("目前只支持 PDF 文件。");
       return;
     }
-    if (file.size <= 0 || file.size > MAX_UPLOAD_BYTES) {
-      setToast("PDF 文件需大于 0 且不超过 6 MB。");
+    const uploadLimit = liveBackend ? 3 * 1024 * 1024 : MAX_UPLOAD_BYTES;
+    if (file.size <= 0 || file.size > uploadLimit) {
+      setToast(liveBackend ? "PDF 文件需大于 0 且不超过 3 MiB。" : "PDF 文件需大于 0 且不超过 6 MB。");
       return;
     }
     setBusyAction("upload");
     setError(null);
     setJobMessage("正在上传 PDF，并创建资料版本…");
     try {
-      const accepted = await productApi.uploadDocument({ subject: productSubject(selectedProduct), file });
-      await pollJob(accepted.job_id);
+      if (liveBackend) {
+        const document = await productApi.saveProductDocument(selectedProduct.id, file);
+        setJobMessage(`已保存第 ${document.version} 版，后续商机会引用最新资料。`);
+        reloadDetails();
+        setReloadToken(value => value + 1);
+      } else {
+        const accepted = await productApi.uploadDocument({ subject: productSubject(selectedProduct), file });
+        await pollJob(accepted.job_id);
+      }
     } catch (reason) {
       setError(apiMessage(reason, "文件上传未能完成，请重试。"));
       setJobMessage(null);
@@ -263,6 +271,12 @@ function KnowledgeContent() {
   }
 
   async function openDocument(document: DocumentSummary) {
+    if (liveBackend) {
+      const productId = encodeURIComponent(document.subject.id);
+      const versionId = encodeURIComponent(document.latest_version.id);
+      window.open(`/api/v1/knowledge/products/${productId}/documents/${versionId}/file`, "_blank", "noopener,noreferrer");
+      return;
+    }
     setBusyAction(`file:${document.latest_version.id}`);
     try {
       const access = await productApi.getFile(document.latest_version.id);
@@ -422,7 +436,7 @@ function KnowledgeContent() {
             <h2 className={`${styles.panelTitle} signal-section-heading`}>{selectedProduct?.sku ? `${selectedProduct.sku} 资料` : "资料"}</h2>
             <div className={styles.panelAction}><input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={onFileSelected} /><Button className="signal-button" onClick={() => fileInputRef.current?.click()} disabled={!selectedProduct || !canUpload || busyAction === "upload"}><Icon name="upload" size={14} />{busyAction === "upload" ? "上传中…" : "上传 PDF"}</Button></div>
           </div>
-          {!canUpload ? <p className={styles.companyError}>{liveReadOnly ? "共享资料库目前可查看。商机证据可在对应商机中上传。" : "当前角色没有上传权限。"}</p> : null}
+          {!canUpload ? <p className={styles.companyError}>当前角色没有上传权限。</p> : null}
           <div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={4} /> : detailsError ? <ErrorState message={detailsError} onRetry={reloadDetails} /> : documents.length ? <div className={styles.documentsList}>{documents.map((document) => <DocumentCard key={document.id} document={document} busy={busyAction === `file:${document.latest_version.id}`} onOpen={() => openDocument(document)} />)}</div> : <EmptyState icon="file" title="还没有产品文档" description="上传 PDF 后，这里会显示可追溯的文档版本。" />}</div>
         </article>
 

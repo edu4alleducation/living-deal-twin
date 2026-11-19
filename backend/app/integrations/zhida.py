@@ -103,10 +103,12 @@ def synthesize(
     *,
     mode: AnalysisMode = "fast",
 ) -> ResearchAnalysis:
-    model = MODELS[mode]
-    if not client.zhida_ready():
+    requested_model = MODELS[mode]
+    model = client.analysis_model(requested_model)
+    provider = "OpenAI" if client.uses_openai else "Zhihu Zhida"
+    if not client.analysis_ready():
         return ResearchAnalysis(
-            status="not_configured", model=model, message="Zhihu Zhida is unconfigured."
+            status="not_configured", model=model, message=f"{provider} is unconfigured."
         )
     if not evidence:
         return ResearchAnalysis(
@@ -122,11 +124,16 @@ def synthesize(
             for ref, item in refs.items()
         ],
     }
+    schema = _GeneratedSummary.model_json_schema()
+    allowed_refs = {"type": "string", "enum": list(refs)}
+    schema["properties"]["source_refs"]["items"] = allowed_refs
+    schema["$defs"]["_GeneratedSuggestion"]["properties"]["source_refs"]["items"] = allowed_refs
     try:
-        content = client.zhida_completion(
-            model,
+        content = client.analysis_completion(
+            requested_model,
             f"{INSTRUCTIONS}\n\n{RESEARCH_FOCUS[mode]}",
             json.dumps(request, ensure_ascii=False),
+            schema=schema,
         )
         generated = _GeneratedSummary.model_validate_json(_bare_json(content))
         texts = [generated.summary, *(item.text for item in generated.suggestions)]
@@ -147,12 +154,12 @@ def synthesize(
         return ResearchAnalysis(
             status="unavailable",
             model=model,
-            message="Zhihu Zhida returned an analysis that could not be cited.",
+            message=f"{provider} returned an analysis that could not be cited.",
         )
     return ResearchAnalysis(
         status="ok",
         model=model,
-        message="Zhihu Zhida generated an assessment and suggestions for review.",
+        message=f"{provider} generated an assessment and suggestions for review.",
         summary=generated.summary,
         evidence_ids=evidence_ids,
         suggestions=suggestions,
@@ -190,32 +197,45 @@ class PdfProposalResult(StrictModel):
 
 
 def extract_pdf_proposal(client: ProviderClient, excerpt: str | None) -> PdfProposalResult:
+    model = client.analysis_model(ZHIDA_FAST)
+    provider = "OpenAI" if client.uses_openai else "Zhihu Zhida"
     if not excerpt or not excerpt.strip():
         return PdfProposalResult(
-            status="insufficient_evidence", message="This PDF has no saved text excerpt."
+            model=model,
+            status="insufficient_evidence",
+            message="This PDF has no saved text excerpt.",
         )
-    if not client.zhida_ready():
-        return PdfProposalResult(status="not_configured", message="Zhihu Zhida is unconfigured.")
+    if not client.analysis_ready():
+        return PdfProposalResult(
+            model=model, status="not_configured", message=f"{provider} is unconfigured."
+        )
     excerpt = excerpt[:3000]
     try:
-        content = client.zhida_completion(
-            ZHIDA_FAST, PDF_INSTRUCTIONS, json.dumps({"excerpt": excerpt}, ensure_ascii=False)
+        content = client.analysis_completion(
+            ZHIDA_FAST,
+            PDF_INSTRUCTIONS,
+            json.dumps({"excerpt": excerpt}, ensure_ascii=False),
+            schema=_GeneratedPdfProposal.model_json_schema(),
         )
         generated = _GeneratedPdfProposal.model_validate_json(_bare_json(content))
     except UpstreamError as exc:
-        return PdfProposalResult(status="unavailable", message=exc.message)
+        return PdfProposalResult(model=model, status="unavailable", message=exc.message)
     except ValidationError:
         return PdfProposalResult(
-            status="unavailable", message="Zhihu Zhida returned an invalid PDF proposal."
+            model=model,
+            status="unavailable",
+            message=f"{provider} returned an invalid PDF proposal.",
         )
     proposal = generated.proposal
     if proposal is not None and _supported_proposal(excerpt, proposal):
         return PdfProposalResult(
+            model=model,
             status="ok",
-            message="Zhihu Zhida found a quoted reference and quantity for manual review.",
+            message=f"{provider} found a quoted reference and quantity for manual review.",
             proposal=proposal,
         )
     return PdfProposalResult(
+        model=model,
         status="no_supported_proposal",
         message="The saved excerpt did not support a reference and quantity proposal.",
     )

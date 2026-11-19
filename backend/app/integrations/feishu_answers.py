@@ -10,7 +10,7 @@ from app.api.schemas import DealDetail
 from app.config import Settings
 from app.db.models import Evidence, SourceSnapshot
 from app.integrations.providers import ProviderClient
-from app.integrations.zhida import AnalysisEvidence, synthesize
+from app.integrations.zhida import AnalysisEvidence, AnalysisMode, synthesize
 
 PUBLIC_PROVIDERS = ("ted", "gleif", "zhihu", "zhihu_global")
 
@@ -22,6 +22,8 @@ def answer_from_public_evidence(
     deal: DealDetail,
     workspace_id: uuid.UUID,
     question: str,
+    *,
+    mode: AnalysisMode = "fast",
 ) -> tuple[str, str | None]:
     rows = db.execute(
         select(Evidence, SourceSnapshot)
@@ -53,12 +55,14 @@ def answer_from_public_evidence(
         for evidence, snapshot in rows
         if (excerpt := (evidence.quote or evidence.summary or "").strip())
     ]
-    result = synthesize(ProviderClient(client, settings), question, sources)
+    providers = ProviderClient(client, settings)
+    label = "OpenAI" if providers.uses_openai else "知答"
+    result = synthesize(providers, question, sources, mode=mode)
     if result.status != "ok" or not result.summary:
         messages = {
-            "not_configured": "知答尚未启用，可在网页查看已有证据。",
-            "insufficient_evidence": "当前商机暂无可用于知答的公开证据。可在网页查看已有材料。",
-            "unavailable": "知答暂时无法生成可引用的回答。可在网页查看已有证据。",
+            "not_configured": f"{label} 尚未启用，可在网页查看已有证据。",
+            "insufficient_evidence": f"暂无可用于 {label} 的公开证据，请在网页查看已有材料。",
+            "unavailable": f"{label} 暂时无法生成可引用的回答。可在网页查看已有证据。",
         }
         return messages.get(result.status, messages["unavailable"]), None
     cited = set(result.evidence_ids)
@@ -70,4 +74,5 @@ def answer_from_public_evidence(
         ),
         None,
     )
-    return f"知答 · 基于当前商机的 {len(cited)} 条来源\n{result.summary}", finding
+    steps = "".join(f"\n{index}. {item.text}" for index, item in enumerate(result.suggestions, 1))
+    return f"{label} · 基于当前商机的 {len(cited)} 条来源\n{result.summary}{steps}", finding

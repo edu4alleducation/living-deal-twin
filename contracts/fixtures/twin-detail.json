@@ -132,6 +132,7 @@
       "label": "Illustrative numeric comparison: reference portfolio 600 vs 700 units",
       "lot_ref": null,
       "rule_type": "minimum_quantity",
+      "supersedes_id": null,
       "type": "qualification"
     },
     {
@@ -142,6 +143,7 @@
       "label": "Clause and lot applicability must be confirmed",
       "lot_ref": "unresolved",
       "rule_type": "lot_scope",
+      "supersedes_id": null,
       "type": "qualification"
     }
   ],

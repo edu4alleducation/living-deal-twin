@@ -18,6 +18,7 @@ def replace_finding(
     explanation: str,
     added_evidence: tuple[UUID, str] | None = None,
     carry_evidence: bool = True,
+    requirement_id: UUID | None = None,
 ) -> Finding:
     links = {
         (link.evidence_id, link.relation)
@@ -41,7 +42,7 @@ def replace_finding(
         id=uuid4(),
         workspace_id=deal.workspace_id,
         deal_id=deal.id,
-        requirement_id=old.requirement_id,
+        requirement_id=requirement_id if requirement_id is not None else old.requirement_id,
         kind=old.kind,
         check_key=old.check_key,
         status=status,

@@ -48,7 +48,7 @@ LEASE = timedelta(minutes=3)
 MAX_ATTEMPTS = 6
 HELP = (
     "发送「商机列表」查看商机，发送「打开 商机ID」选择一个商机，发送「状态」查看当前状态。"
-    "选择商机后可发送 PDF 文件、发「订阅」接收变更，或发「问 问题」向知答提问。"
+    "选择商机后可发送 PDF 文件、发「订阅」接收变更，或发「问 问题」查看证据摘要。"
 )
 
 
@@ -130,10 +130,11 @@ def _message_command(message: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
         return "subscribe", {}
     if command in {"取消订阅", "/unsubscribe"} and not parameters:
         return "unsubscribe", {}
-    if command in {"问", "/ask"} and parameters:
+    if command in {"问", "/ask", "/think", "/plan"} and parameters:
         question = " ".join(parameters)
         if question.isprintable():
-            return "ask", {"question": question}
+            mode = {"/think": "thinking", "/plan": "agent"}.get(command, "fast")
+            return "ask", {"question": question, "mode": mode}
     return None
 
 
@@ -713,7 +714,7 @@ def _response_for(
             return _text(
                 "回复你在本群发送的询盘 PDF，并发送「/create-twin」创建商机。"
                 "请在机器人商机卡片下回复实测报告。"
-                "发送「商机列表」查看商机，或发送「问 问题」向知答提问。"
+                "发送「商机列表」查看商机。用「/ask」「/think」或「/plan」查询已选商机。"
             )
         return _text(HELP)
     if job.operation == "list":
@@ -751,6 +752,7 @@ def _response_for(
             _detail(db, deal),
             identity.workspace_id,
             job.parameters["question"],
+            mode=job.parameters.get("mode", "fast"),
         )
         return _card(deal.title, response, _case_link(settings, deal.id, finding_key))
     if job.operation == "open_deal":

@@ -24,7 +24,18 @@ from sqlalchemy.orm import sessionmaker
 from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity, get_current_identity
 from app.config import get_settings
 from app.db.base import Base
-from app.db.models import Deal, DealEvent, Membership, User, Workspace, utc_now
+from app.db.models import (
+    Company,
+    Deal,
+    DealEvent,
+    Finding,
+    Membership,
+    Product,
+    Requirement,
+    User,
+    Workspace,
+    utc_now,
+)
 from app.db.session import get_db
 from app.db.workflows import CaseJob, EvidenceDocument
 from app.errors import APIError, api_error_handler
@@ -58,12 +69,15 @@ def webhooks(tmp_path, monkeypatch):
         feishu_user_bindings={ACTOR: DEMO_USER_ID},
         feishu_p100_demo=False,
         feishu_document_agent=False,
+        ai_model_provider="zhida",
+        openai_api_key=None,
         web_base_url="https://demo.example.test",
         job_secret="mock-job-secret",
         local_fixture_access=True,
         mock_delivery_failures=0,
         zhihu_access_secret=None,
         analysis_requests=[],
+        analysis_responses=[],
         document_results={},
         files={},
         messages={},
@@ -81,7 +95,7 @@ def webhooks(tmp_path, monkeypatch):
     else:
         engine = create_engine(f"sqlite:///{tmp_path / 'feishu.db'}")
     Base.metadata.create_all(engine)
-    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    sessions = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with sessions() as db:
         seed_database(db)
         db.commit()
@@ -89,10 +103,11 @@ def webhooks(tmp_path, monkeypatch):
     app = FastAPI()
     app.add_exception_handler(APIError, api_error_handler)
     app.include_router(feishu.router)
-    from app.api import routes, workflows
+    from app.api import routes, workflows, workspace_views
 
     app.include_router(routes.router)
     app.include_router(workflows.router)
+    app.include_router(workspace_views.router)
     app.dependency_overrides[get_current_identity] = lambda: Identity(
         DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", str(DEMO_USER_ID)
     )
@@ -105,8 +120,31 @@ def webhooks(tmp_path, monkeypatch):
     app.dependency_overrides[get_db] = db_session
     deliveries = []
     downloads = []
+    tool_calls = []
 
     def fake_upstream(request):
+        tool_calls.append(
+            {"host": request.url.host, "method": request.method, "path": request.url.path}
+        )
+        if request.url.host == "api.openai.com":
+            inputs = json.loads(request.content)
+            source_prompt = json.loads(inputs["input"].partition("\n")[2])
+            settings.analysis_requests.append(source_prompt)
+            if "Simulated transport outage" in source_prompt.get("excerpt", ""):
+                return httpx.Response(429)
+            with httpx.Client(trust_env=False) as live:
+                response = live.send(request)
+                data = response.json()
+                settings.analysis_responses.append(
+                    [
+                        part.get("text")
+                        for item in data.get("output", [])
+                        for part in item.get("content", [])
+                        if part.get("type") == "output_text"
+                    ]
+                )
+                return response
+
         if request.url.host == "developer.zhihu.com":
             if request.method == "GET":
                 return httpx.Response(
@@ -177,6 +215,39 @@ def webhooks(tmp_path, monkeypatch):
         with TestClient(app) as client:
             yield client, settings, deliveries, downloads, sessions
     finally:
+        if trace_path := os.getenv("FEISHU_TEST_TRACE"):
+            with sessions() as db:
+                jobs = [
+                    {
+                        "operation": job.operation,
+                        "attempts": job.attempts,
+                        "delivered": job.finished_at is not None and job.last_error is None,
+                        "error": job.last_error,
+                        "linked_deal": job.parameters.get("deal_id"),
+                    }
+                    for job in db.scalars(select(FeishuInbox).order_by(FeishuInbox.id))
+                ]
+                events = [
+                    {"deal": str(row.deal_id), "revision": row.revision, "kind": row.kind}
+                    for row in db.scalars(
+                        select(DealEvent).order_by(DealEvent.deal_id, DealEvent.revision)
+                    )
+                ]
+            with Path(trace_path).open("a", encoding="utf-8") as trace:
+                trace.write(
+                    json.dumps(
+                        {
+                            "scenario": tmp_path.name,
+                            "jobs": jobs,
+                            "events": events,
+                            "pdf_downloads": len(downloads),
+                            "tool_calls": tool_calls,
+                            "model_calls": len(settings.analysis_requests),
+                            "notification_attempts": len(deliveries),
+                        }
+                    )
+                    + "\n"
+                )
         if schema:
             with engine.begin() as connection:
                 connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
@@ -479,6 +550,7 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     clean_card_id = "om_" + deliveries[0]["uuid"]
     with sessions() as db:
         intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
+        assert "deal_id" in intake.parameters, deliveries[-1]["content"]
         twin_id = intake.parameters["deal_id"]
         assert intake.parameters["sent_message_id"] == clean_card_id
         assert db.get(Deal, uuid.UUID(twin_id)).commercial_stage == "evaluating"
@@ -569,21 +641,88 @@ def _text_pdf(lines):
     return output.getvalue()
 
 
-def test_document_workflow_validates_unknown_model_and_revised_threshold(webhooks):
+@pytest.mark.parametrize(
+    ("sku", "buyer", "country", "metric", "unit", "condition", "minimum", "observed", "revised"),
+    [
+        ("AX-27", "Northfield Labs", "Canada", "power output", "kW", "480 VAC", 42, 44, 46),
+        ("VR-16", "Coral Instruments", "Australia", "air delivery", "L/s", "60 Hz", 15, 17, 19),
+    ],
+    ids=["sandbox-a", "sandbox-b"],
+)
+def test_document_workflow(
+    webhooks,
+    sku,
+    buyer,
+    country,
+    metric,
+    unit,
+    condition,
+    minimum,
+    observed,
+    revised,
+):
     from app.services.documents import parse_pdf
 
     client, settings, deliveries, downloads, sessions = webhooks
     settings.feishu_document_agent = True
     settings.zhihu_access_secret = SecretStr("mock-secret")
-    market = "Northfield Labs seeks delivery to Canada."
+    if os.getenv("FEISHU_LIVE_OPENAI") == "1":
+        settings.ai_model_provider = "openai"
+        settings.openai_api_key = SecretStr(os.environ["OPENAI_API_KEY"])
+    market = f"Buyer: {buyer}. Destination: {country}."
+    incompatible = f"{sku}-B"
+    product_id = uuid.uuid4()
+    with sessions.begin() as db:
+        company_id = db.scalar(
+            select(Company.id).where(
+                Company.workspace_id == DEMO_WORKSPACE_ID,
+                Company.is_our_company.is_(True),
+            )
+        )
+        db.add(
+            Product(
+                id=product_id,
+                workspace_id=DEMO_WORKSPACE_ID,
+                manufacturer_company_id=company_id,
+                sku=sku,
+                name=f"{sku} test unit",
+            )
+        )
+    document_url = f"/api/v1/knowledge/products/{product_id}/documents/spec-sheet"
+    saved_versions = []
+    for version in (1, 2, 2):
+        response = client.put(
+            document_url,
+            files={
+                "file": (
+                    "ax-spec.pdf",
+                    _text_pdf([f"{sku} manufacturer spec revision {version}."]),
+                    "application/pdf",
+                ),
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["version"] == version
+        saved_versions.append(response.json()["id"])
+    response = client.get(
+        "/api/v1/documents",
+        params={
+            "subject_type": "product",
+            "subject_id": str(product_id),
+        },
+    )
+    assert [item["version"] for item in response.json()["items"]] == [2]
+    assert saved_versions[0] != saved_versions[1] == saved_versions[2]
+    old_file_path = f"/api/v1/knowledge/products/{product_id}/documents/{saved_versions[0]}/file"
+    assert client.get(old_file_path).content == _text_pdf([f"{sku} manufacturer spec revision 1."])
 
-    def measurement(value, quote, model="AX-27"):
+    def measurement(value, quote, model=None):
         return {
-            "model": model,
-            "metric": "power output",
+            "model": model or sku,
+            "metric": metric,
             "value": value,
-            "unit": "kW",
-            "conditions": ["480 VAC"],
+            "unit": unit,
+            "conditions": [condition],
             "quote": quote,
         }
 
@@ -611,14 +750,17 @@ def test_document_workflow_validates_unknown_model_and_revised_threshold(webhook
         return "om_" + deliveries[-1]["uuid"]
 
     def enquiry(message_id, threshold):
-        quote = f"For AX-27 on 480 VAC, minimum power output is {threshold} kW."
+        quote = (
+            f"Required product model {sku}: minimum {metric} is {threshold} {unit} "
+            f"when tested at {condition}."
+        )
         file(
             message_id,
             [market, quote],
             {
                 "enquiry": {
-                    "buyer": "Northfield Labs",
-                    "country": "Canada",
+                    "buyer": f"Buyer: {buyer}",
+                    "country": f"Destination: {country}.",
                     "market_quote": market,
                     "criterion": measurement(threshold, quote),
                 }
@@ -626,10 +768,11 @@ def test_document_workflow_validates_unknown_model_and_revised_threshold(webhook
             parent_document=True,
         )
 
-    enquiry("om_ax_enquiry", 42)
+    enquiry("om_ax_enquiry", minimum)
     card = send(_message("ax_create", {"text": "/create-twin"}), "om_ax_enquiry")
     with sessions() as db:
         intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
+        assert "deal_id" in intake.parameters, settings.analysis_responses
         twin_id = intake.parameters["deal_id"]
         assert intake.parameters["sent_message_id"] == card
     url = f"/api/v1/deals/{twin_id}"
@@ -643,8 +786,17 @@ def test_document_workflow_validates_unknown_model_and_revised_threshold(webhook
         return {row["check_key"]: row for row in twin["findings"]}
 
     before = state()
-    assert before["product"] is None
-    assert before["opportunity"]["market"] == "Canada"
+    assert before["product"]["sku"] == sku
+    context_sources = [
+        client.get(f"{url}/evidence/{item_id}").json()
+        for item_id in findings(before)["enquiry_performance"]["evidence_ids"]
+    ]
+    assert [
+        item["quote"].strip()
+        for item in context_sources
+        if item["provenance"]["source_system"] == "product_document"
+    ] == [f"{sku} manufacturer spec revision 2."]
+    assert before["opportunity"]["market"] == country
     assert before["commercial_stage"] == "evaluating"
     assert before["actions"][0]["state"] == "open"
     assert before["actions"][0]["allowed_commands"] == []
@@ -652,7 +804,7 @@ def test_document_workflow_validates_unknown_model_and_revised_threshold(webhook
     [research_id] = findings(before)["market_research_context"]["evidence_ids"]
     evidence = client.get(f"{url}/evidence/{research_id}").json()
     assert evidence["provenance"]["source_url"] == "https://example.test/market-research"
-    enquiry("om_ax_reuploaded", 42)
+    enquiry("om_ax_reuploaded", minimum)
     card = send(_message("ax_create_again", {"text": "/create-twin"}), "om_ax_reuploaded")
     assert f"/twins/{twin_id}?" in deliveries[-1]["content"]
     assert len(settings.analysis_requests) == 1
@@ -668,6 +820,24 @@ def test_document_workflow_validates_unknown_model_and_revised_threshold(webhook
         db.flush()
         db.add(Membership(workspace_id=foreign_workspace, user_id=foreign_user, role="editor"))
     settings.feishu_user_bindings["ou_foreign"] = foreign_user
+    active_identity = client.app.dependency_overrides[get_current_identity]
+    try:
+        client.app.dependency_overrides[get_current_identity] = lambda: Identity(
+            foreign_user, foreign_workspace, "editor", str(foreign_user)
+        )
+        assert client.get(old_file_path).status_code == 404
+        assert client.get(url).status_code == 404
+        assert (
+            client.put(
+                document_url,
+                files={
+                    "file": ("foreign.pdf", _text_pdf(["Unauthorized update."]), "application/pdf"),
+                },
+            ).status_code
+            == 404
+        )
+    finally:
+        client.app.dependency_overrides[get_current_identity] = active_identity
     denied = _message("foreign_ax", {"text": f"/revise-requirement {twin_id}"}, actor="ou_foreign")
     denied["event"]["message"]["parent_id"] = "om_ax_enquiry"
     assert client.post(f"{ROOT}/events", json=denied).status_code == 200
@@ -675,17 +845,23 @@ def test_document_workflow_validates_unknown_model_and_revised_threshold(webhook
     assert state()["revision"] == before["revision"]
 
     for label, quote, proposed, error in (
-        ("outage", "AX-27 at 480 VAC: measured power output was 44 kW.", None, "知答暂时"),
+        ("outage", "Simulated transport outage.", None, "暂时无法处理"),
         (
             "mismatch",
-            "AX-28 at 480 VAC: measured power output was 44 kW.",
-            "AX-28",
+            f"{incompatible} at {condition}: measured {metric} was {observed} {unit}.",
+            incompatible,
             "请确认报告是否对应",
         ),
-        ("invented", "AX-27 at 480 VAC: target power output was 44 kW.", "AX-27", "实测"),
+        ("invented", f"{sku} at {condition}: target {metric} was {observed} {unit}.", sku, "实测"),
+        (
+            "nominal-only",
+            f"{sku}: measured conditions were {condition}. Nominal {metric}: {observed} {unit}.",
+            sku,
+            "实测",
+        ),
     ):
         proposal = (
-            {"report": measurement(44, quote.replace("target", "measured"), proposed)}
+            {"report": measurement(observed, quote.replace("target", "measured"), proposed)}
             if proposed
             else None
         )
@@ -694,25 +870,44 @@ def test_document_workflow_validates_unknown_model_and_revised_threshold(webhook
         assert error in deliveries[-1]["content"]
         assert state()["revision"] == before["revision"]
 
-    quote = "AX-27 at 480 VAC: observed power output was 44 kW."
-    report = file("om_ax_report", [quote], {"report": measurement(44, quote)})
+    if settings.ai_model_provider != "openai":
+        quote = f"{sku}0 at {condition}: measured {metric} was {observed} {unit}."
+        report = file("om_prefix", [quote], {"report": measurement(observed, quote)})
+        send(_message("prefix", report, message_type="file"), card)
+        assert "实测" in deliveries[-1]["content"]
+        assert state()["revision"] == before["revision"]
+
+    quote = f"{sku} at {condition}: observed {metric} was {observed} {unit}."
+    report = file("om_ax_report", [quote], {"report": measurement(observed, quote)})
     send(_message("ax_report", report, message_type="file"), card)
-    assert "性能证据缺口已解决" in deliveries[-1]["content"]
-    assert "44 kW" in deliveries[-1]["content"]
+    assert "性能证据缺口已解决" in deliveries[-1]["content"], settings.analysis_responses
+    assert f"{observed} {unit}" in deliveries[-1]["content"]
     assert "交易方筛查与市场合规仍需核实" in deliveries[-1]["content"]
     after = state()
     assert after["revision"] == before["revision"] + 1
     assert after["actions"][0]["state"] == "completed"
     assert findings(after)["enquiry_performance"]["status"] == "met"
 
-    enquiry("om_ax_revision", 46)
+    enquiry("om_ax_revision", revised)
     send(_message("ax_revision", {"text": f"/revise-requirement {twin_id}"}), "om_ax_revision")
     final = state()
-    assert "已重新核对修订要求" in deliveries[-1]["content"]
+    assert "已重新核对修订要求" in deliveries[-1]["content"], settings.analysis_responses
     assert final["revision"] == after["revision"] + 1
     assert final["actions"][0]["state"] == "open"
     assert findings(final)["enquiry_performance"]["status"] == "not_met"
     assert final["activity"][0]["kind"] == "requirement.revised"
+    initial_requirement_id = uuid.UUID(findings(before)["enquiry_performance"]["requirement_id"])
+    revised_requirement_id = uuid.UUID(findings(final)["enquiry_performance"]["requirement_id"])
+    assert initial_requirement_id != revised_requirement_id
+    assert [row["id"] for row in final["requirements"]] == [str(revised_requirement_id)]
+    assert final["requirements"][0]["supersedes_id"] == str(initial_requirement_id)
+    with sessions() as db:
+        original = db.get(Requirement, initial_requirement_id)
+        revised_row = db.get(Requirement, revised_requirement_id)
+        supported = db.get(Finding, uuid.UUID(findings(after)["enquiry_performance"]["id"]))
+        assert original.rule_inputs_json["value"] == minimum
+        assert revised_row.rule_inputs_json["value"] == revised
+        assert supported.requirement_id == initial_requirement_id
     for key in ("counterparty_screening", "market_research_context"):
         assert findings(final)[key] == findings(before)[key]
 
@@ -724,4 +919,80 @@ def test_document_workflow_validates_unknown_model_and_revised_threshold(webhook
             uuid.UUID(twin_id)
         ]
     assert state()["revision"] == final["revision"]
-    assert len(downloads) == 8
+    assert len(downloads) == (9 if settings.ai_model_provider == "openai" else 10)
+
+
+@pytest.mark.parametrize(
+    ("command", "mode"), [("/ask", "fast"), ("/think", "thinking"), ("/plan", "agent")]
+)
+def test_feishu_analysis_mode_delivers_cited_card(webhooks, command, mode):
+    client, settings, deliveries, _, sessions = webhooks
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    live = os.getenv("FEISHU_LIVE_OPENAI") == "1"
+    if live:
+        settings.ai_model_provider = "openai"
+        settings.openai_api_key = SecretStr(os.environ["OPENAI_API_KEY"])
+    client.post(f"{ROOT}/events", json=_message("open"))
+    client.post(
+        f"{ROOT}/events",
+        json=_message(
+            "analysis",
+            {"text": f"{command} What should the team verify about the delivery evidence?"},
+        ),
+    )
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
+    assert len(settings.analysis_requests) == 1
+    assert "基于当前商机的" in deliveries[-1]["content"], (
+        settings.analysis_responses or deliveries[-1]["content"]
+    )
+    assert ("OpenAI" if live else "知答") in deliveries[-1]["content"]
+    if live and mode == "agent":
+        assert "1. " in deliveries[-1]["content"], settings.analysis_responses
+    assert f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
+    with sessions() as db:
+        job = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "ask"))
+        assert job.parameters["mode"] == mode
+
+
+def test_expired_worker_lease_is_reclaimed_without_duplicate_delivery(webhooks):
+    from datetime import timedelta
+
+    from app.integrations.feishu import _claim
+
+    client, _, deliveries, _, sessions = webhooks
+    assert client.post(f"{ROOT}/events", json=_message("orphaned-worker")).status_code == 200
+    with sessions() as worker:
+        job = _claim(worker)
+        assert job is not None and job.attempts == 1
+        job_id = job.id
+
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    with sessions.begin() as db:
+        db.get(FeishuInbox, job_id).available_at = utc_now() - timedelta(seconds=1)
+
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    assert len(deliveries) == 1
+    with sessions() as db:
+        job = db.get(FeishuInbox, job_id)
+        assert job.attempts == 2
+        assert job.finished_at is not None
+
+
+def test_concurrent_twin_edits_have_one_winner(webhooks):
+    from concurrent.futures import ThreadPoolExecutor
+
+    if not os.getenv("FEISHU_TEST_DATABASE_URL"):
+        pytest.skip("Run the PostgreSQL agent sandbox for row-lock coverage")
+    client, _, _, _, _ = webhooks
+    url = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}"
+
+    def edit(title):
+        return client.patch(url, json={"base_revision": 1, "title": title}).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as requests:
+        responses = list(requests.map(edit, ["Editor A revision", "Editor B revision"]))
+    assert sorted(responses) == [200, 409]
+    state = client.get(url).json()
+    assert state["revision"] == 2
+    assert state["title"] in {"Editor A revision", "Editor B revision"}

@@ -216,9 +216,18 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         else {}
     )
 
+    superseded = select(Requirement.supersedes_id).where(
+        Requirement.workspace_id == deal.workspace_id,
+        Requirement.deal_id == deal.id,
+        Requirement.supersedes_id.is_not(None),
+    )
     requirements = db.scalars(
         select(Requirement)
-        .where(Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id)
+        .where(
+            Requirement.workspace_id == deal.workspace_id,
+            Requirement.deal_id == deal.id,
+            Requirement.id.not_in(superseded),
+        )
         .order_by(Requirement.id)
     ).all()
     findings = db.scalars(
@@ -346,6 +355,7 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
                 lot_ref=item.lot_ref,
                 rule_type=item.rule_type,
                 clause_evidence_id=item.clause_evidence_id,
+                supersedes_id=item.supersedes_id,
             )
             for item in requirements
         ],

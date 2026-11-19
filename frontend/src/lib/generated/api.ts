@@ -376,7 +376,7 @@ export interface paths {
         };
         /**
          * Shared Documents
-         * @description Shared documents currently have no persisted workspace records.
+         * @description List the latest private document versions for an accessible product.
          */
         get: operations["shared_documents_api_v1_documents_get"];
         put?: never;
@@ -414,6 +414,40 @@ export interface paths {
         /** Knowledge */
         get: operations["knowledge_api_v1_knowledge_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/products/{product_id}/documents/{document_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Product Document */
+        get: operations["read_product_document_api_v1_knowledge_products__product_id__documents__document_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/knowledge/products/{product_id}/documents/{document_key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save Product Document */
+        put: operations["save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -591,6 +625,11 @@ export interface components {
             kind: "verify_identity" | "verify_requirement" | "review_market_context";
             /** Text */
             text: string;
+        };
+        /** Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put */
+        Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put: {
+            /** File */
+            file: string;
         };
         /** Body_upload_document_api_v1_deals__deal_id__documents_post */
         Body_upload_document_api_v1_deals__deal_id__documents_post: {
@@ -1220,6 +1259,30 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** ProductDocumentVersion */
+        ProductDocumentVersion: {
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Document Key */
+            document_key: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Version */
+            version: number;
+        };
         /** ProvenanceResponse */
         ProvenanceResponse: {
             /** External Id */
@@ -1327,6 +1390,8 @@ export interface components {
             lot_ref?: string | null;
             /** Rule Type */
             rule_type: string;
+            /** Supersedes Id */
+            supersedes_id?: string | null;
             /** Type */
             type: string;
         };
@@ -3158,6 +3223,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KnowledgeView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_product_document_api_v1_knowledge_products__product_id__documents__document_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                product_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                product_id: string;
+                document_key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductDocumentVersion"];
                 };
             };
             /** @description Validation Error */

@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import UUID, uuid5
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, Depends, File, Path, Query, Response, UploadFile
 from pydantic import Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -16,9 +17,12 @@ from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
 from app.db.models import Company, Membership, Product, User
 from app.db.session import get_db
+from app.db.workflows import ProductDocument
 from app.errors import APIError
 from app.integrations.feishu_http import secret_value
 from app.integrations.feishu_models import FeishuInbox
+from app.services.documents import MAX_PDF_BYTES
+from app.services.product_documents import current_documents, ingest_product_document
 
 SharedSubject = Literal["company", "product"]
 ClaimStatus = Literal["proposed", "accepted", "rejected", "superseded"]
@@ -64,8 +68,28 @@ class KnowledgeView(StrictModel):
 
 
 class SharedRecordPage(StrictModel):
-    items: list[dict[str, object]] = Field(default_factory=list, max_length=0)
+    items: list[dict[str, object]] = Field(default_factory=list)
     next_cursor: None = None
+
+
+class ProductDocumentVersion(StrictModel):
+    id: UUID
+    product_id: UUID
+    document_key: str
+    version: int
+    filename: str
+    created_at: datetime
+
+
+def _product_document(row: ProductDocument) -> ProductDocumentVersion:
+    return ProductDocumentVersion(
+        id=row.id,
+        product_id=row.product_id,
+        document_key=row.document_key,
+        version=row.version,
+        filename=row.filename,
+        created_at=_utc(row.created_at),
+    )
 
 
 class WorkspaceMember(StrictModel):
@@ -159,6 +183,18 @@ def knowledge(
             description=manufacturer.description,
         ),
         products=products,
+        document_count=db.scalar(
+            select(func.count()).select_from(
+                select(ProductDocument.product_id, ProductDocument.document_key)
+                .where(
+                    ProductDocument.workspace_id == identity.workspace_id,
+                    ProductDocument.product_id.in_([row.id for row in rows]),
+                )
+                .distinct()
+                .subquery()
+            )
+        )
+        or 0,
         setup_required=not products,
     )
 
@@ -193,7 +229,7 @@ def shared_claims(
 @router.get(
     "/documents",
     response_model=SharedRecordPage,
-    description="Shared documents currently have no persisted workspace records.",
+    description="List the latest private document versions for an accessible product.",
 )
 def shared_documents(
     subject_type: SharedSubject,
@@ -201,7 +237,67 @@ def shared_documents(
     identity: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ) -> SharedRecordPage:
-    return _shared_records(db, identity.workspace_id, subject_type, subject_id)
+    page = _shared_records(db, identity.workspace_id, subject_type, subject_id)
+    if subject_type == "product":
+        page.items = [
+            _product_document(row).model_dump()
+            for row in current_documents(db, identity.workspace_id, subject_id)
+        ]
+    return page
+
+
+@router.put(
+    "/knowledge/products/{product_id}/documents/{document_key}",
+    response_model=ProductDocumentVersion,
+)
+def save_product_document(
+    product_id: UUID,
+    document_key: Annotated[str, Path(pattern=r"^[a-zA-Z0-9_-]{1,80}$")],
+    file: Annotated[UploadFile, File()],
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> ProductDocumentVersion:
+    row = ingest_product_document(
+        db,
+        identity,
+        product_id,
+        document_key,
+        file.filename or "document.pdf",
+        file.file.read(MAX_PDF_BYTES + 1),
+    )
+    result = _product_document(row)
+    db.commit()
+    return result
+
+
+@router.get(
+    "/knowledge/products/{product_id}/documents/{document_id}/file",
+    response_class=Response,
+)
+def read_product_document(
+    product_id: UUID,
+    document_id: UUID,
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> Response:
+    document = db.scalar(
+        select(ProductDocument).where(
+            ProductDocument.workspace_id == identity.workspace_id,
+            ProductDocument.product_id == product_id,
+            ProductDocument.id == document_id,
+        )
+    )
+    if document is None:
+        raise APIError(404, "not_found", "Product document not found")
+    return Response(
+        document.data,
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": "attachment; filename*=UTF-8''"
+            + quote(document.filename, safe=""),
+        },
+    )
 
 
 @router.get("/members", response_model=WorkspaceMembers)

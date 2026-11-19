@@ -297,6 +297,9 @@ class Requirement(Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "id", name="uq_requirements_workspace_id_id"),
         UniqueConstraint("workspace_id", "deal_id", "id", name="uq_requirements_workspace_deal_id"),
+        UniqueConstraint(
+            "workspace_id", "deal_id", "supersedes_id", name="uq_requirements_successor"
+        ),
         CheckConstraint(
             "applicability IN ('applicable', 'unresolved', 'not_applicable')",
             name="ck_requirements_applicability",
@@ -313,6 +316,11 @@ class Requirement(Base):
             name="fk_requirements_workspace_clause_evidence",
             ondelete="RESTRICT",
         ),
+        ForeignKeyConstraint(
+            ["workspace_id", "deal_id", "supersedes_id"],
+            ["requirements.workspace_id", "requirements.deal_id", "requirements.id"],
+            name="fk_requirements_predecessor",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
@@ -328,6 +336,7 @@ class Requirement(Base):
     rule_type: Mapped[str] = mapped_column(String(80), nullable=False)
     rule_inputs_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     clause_evidence_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    supersedes_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
 
 
 class Finding(Base):

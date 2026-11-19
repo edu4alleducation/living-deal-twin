@@ -44,6 +44,7 @@ from app.integrations.zhida import _bare_json
 from app.services.documents import ParsedEvidence, parse_pdf
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_editor
+from app.services.product_documents import current_documents
 
 CHECK = "enquiry_performance"
 RULE = "documented_minimum_performance"
@@ -88,10 +89,14 @@ INSTRUCTIONS = (
     "explicit test condition copied verbatim, including values and units), and quote. "
     "The measurement quote must literally contain all those fields. "
     "Use the wording from the document for metric, unit and conditions. "
-    "For intake return {enquiry: {buyer, country (verbatim destination name or code), market_quote "
+    "Extract the metric name alone without words like minimum, observed or measured. "
+    "For conditions copy the setting itself, for example 480 VAC, without leading at or on. "
+    "For intake return {enquiry: {buyer (name only), country (destination name or code only), "
+    "market_quote "
     "(one quote containing buyer and destination), deadline (ISO-8601 with "
     "zone or null), deadline_quote (or null), criterion (measurement)}}. "
     "The criterion is an explicit minimum measured performance stipulated by the buyer. "
+    "A buyer's requested minimum is sufficient for intake. It is not a completed test. "
     "Return {enquiry:null} if multiple independent criteria or critical details are ambiguous. "
     "For a report return {report: measurement} only for an explicitly measured test result, "
     "never a target, range, nominal value or estimate. Return {report:null} if ambiguous."
@@ -109,16 +114,18 @@ def _as_text_error(message: str) -> APIError:
 def _model_result(client: ProviderClient, parsed: ParsedEvidence, *, kind: str) -> str:
     if not parsed.passage:
         raise _as_text_error("请发送有可选文字的 PDF，并标明型号、测试条件和指标。")
-    if not client.zhida_ready():
+    if not client.analysis_ready():
         raise _as_text_error("文档提取服务尚未配置。请联系管理员后重试。")
     try:
-        completion = client.zhida_completion(
+        completion = client.analysis_completion(
             ZHIDA_FAST,
             INSTRUCTIONS,
             json.dumps({"kind": kind, "excerpt": parsed.passage}, ensure_ascii=False),
+            schema=(EnquiryResult if kind == "enquiry" else ReportResult).model_json_schema(),
         )
     except UpstreamError as exc:
-        raise _as_text_error("知答暂时无法处理此文件。请保留原件并稍后重新提交。") from exc
+        provider = "OpenAI" if client.uses_openai else "知答"
+        raise _as_text_error(f"{provider} 暂时无法处理此文件。请保留原件并稍后重新提交。") from exc
     return _bare_json(completion)
 
 
@@ -129,26 +136,45 @@ def _quoted(parsed: ParsedEvidence, quote: str) -> bool:
 def _supports(parsed: ParsedEvidence, measurement: Measurement, *, minimum: bool) -> bool:
     quote = _normalized(measurement.quote)
     unit = re.escape(_normalized(measurement.unit))
-    numbers = re.findall(rf"(?<![\w.,+-])(\d+(?:\.\d+)?)\s*{unit}(?!\w)", quote)
+    number = rf"(?<![\w.,+-])(\d+(?:\.\d+)?)\s*{unit}(?!\w)"
+    numbers = re.findall(number, quote)
+    metric = rf"(?<!\w){re.escape(_normalized(measurement.metric))}(?!\w)"
     qualifier = (
         r"\b(?:minimum|at least|no less than)\b|≥|至少|最低"
         if minimum
         else r"\b(?:measured|recorded|observed)\b|实测"
     )
+    # The value and qualifier must belong to the same statement. A report can
+    # describe measured conditions separately from a nominal performance claim.
+    statements = re.split(r"(?<=[.!?;。！？；])\s+|[;；。！？]|\n", measurement.quote)
+    supported_statement = any(
+        re.search(number, statement)
+        and re.search(metric, statement)
+        and re.search(qualifier, statement)
+        and (
+            minimum
+            or not re.search(
+                r"\b(?:nominal|target|rated|estimated|expected|simulated|unmeasured|not)\b"
+                r"|额定|标称|预计|未测|模拟",
+                statement,
+            )
+        )
+        for statement in map(_normalized, statements)
+    )
     return (
         _quoted(parsed, measurement.quote)
+        and re.search(
+            rf"(?<![\w.-]){re.escape(_normalized(measurement.model))}(?![\w-]|\.(?=\w))",
+            quote,
+        )
+        is not None
         and all(
-            _normalized(item) in quote
-            for item in (
-                measurement.model,
-                measurement.metric,
-                measurement.unit,
-                *measurement.conditions,
-            )
+            re.search(rf"(?<!\w){re.escape(_normalized(item))}(?!\w)", quote) is not None
+            for item in (measurement.metric, *measurement.conditions)
         )
         and len(numbers) == 1
         and float(numbers[0]) == measurement.value
-        and re.search(qualifier, quote) is not None
+        and supported_statement
     )
 
 
@@ -168,6 +194,20 @@ def extract_enquiry(client: ProviderClient, parsed: ParsedEvidence) -> Enquiry:
         raise _as_text_error(
             "请补充买方、目的地及一项可核验的最低性能要求（型号、条件、指标、数值和单位）。"
         )
+    country = (
+        re.sub(
+            r"^(?:destination|country|market|目的地|国家|市场)\s*[:：]\s*",
+            "",
+            enquiry.country,
+            flags=re.IGNORECASE,
+        )
+        .rstrip(".。")
+        .strip()
+    )
+    buyer = re.sub(r"^(?:buyer|买方)\s*[:：]\s*", "", enquiry.buyer, flags=re.IGNORECASE).strip()
+    if not buyer or not country or not any(char.isalpha() for char in country):
+        raise _as_text_error("请补充明确的目的地国家或地区。")
+    enquiry = enquiry.model_copy(update={"buyer": buyer, "country": country})
     if enquiry.deadline is not None and (
         not enquiry.deadline_quote
         or not _quoted(parsed, enquiry.deadline_quote)
@@ -195,12 +235,18 @@ def extract_report(client: ProviderClient, parsed: ParsedEvidence) -> Measuremen
 
 
 def _same_test(left: Measurement, right: Measurement) -> bool:
-    return all(
-        _normalized(getattr(left, field)) == _normalized(getattr(right, field))
-        for field in ("model", "metric", "unit")
-    ) and {_normalized(value) for value in left.conditions} == {
-        _normalized(value) for value in right.conditions
-    }
+    def metric(value: str) -> str:
+        return re.sub(r"^(?:minimum|observed|measured|recorded) ", "", _normalized(value))
+
+    def conditions(values: list[str]) -> set[str]:
+        return {re.sub(r"^(?:at|on|under) ", "", _normalized(value)) for value in values}
+
+    return (
+        _normalized(left.model) == _normalized(right.model)
+        and _normalized(left.unit) == _normalized(right.unit)
+        and metric(left.metric) == metric(right.metric)
+        and conditions(left.conditions) == conditions(right.conditions)
+    )
 
 
 def _pdf(
@@ -360,6 +406,33 @@ def create_enquiry(
     )
     db.add(requirement)
     db.flush()
+    context_ids = [source.id]
+    if product_id is not None:
+        for document in current_documents(db, actor.workspace_id, product_id):
+            snapshot = SourceSnapshot(
+                id=uuid4(),
+                workspace_id=twin.workspace_id,
+                source_system="product_document",
+                external_id=str(document.id),
+                content_sha256=document.digest,
+                retrieved_at=utc_now(),
+                provenance="provided",
+            )
+            db.add(snapshot)
+            db.flush()
+            item = Evidence(
+                id=uuid4(),
+                workspace_id=twin.workspace_id,
+                deal_id=twin.id,
+                source_snapshot_id=snapshot.id,
+                quote=document.passage,
+                summary=f"我方产品资料 · 第 {document.version} 版",
+                locator=document.filename,
+                page_index=document.page_index,
+            )
+            db.add(item)
+            context_ids.append(item.id)
+        db.flush()
     pending = f"请提供匹配的实测报告。要求：{label}。"
     finding = _new_finding(
         db,
@@ -368,7 +441,7 @@ def create_enquiry(
         kind="requirement",
         explanation=pending,
         requirement=requirement,
-        evidence=[source.id],
+        evidence=context_ids,
     )
     db.add(
         Action(
@@ -518,7 +591,7 @@ def revise(
     )
     if (
         not buyer
-        or _normalized(buyer) != _normalized(enquiry.buyer)
+        or _normalized(buyer).rstrip(".。") != _normalized(enquiry.buyer).rstrip(".。")
         or _normalized(opportunity.market or "") != _normalized(enquiry.country)
     ):
         raise _as_text_error("修订 PDF 的买方或市场与当前商机不一致。")
@@ -533,9 +606,22 @@ def revise(
         quote=criterion.quote,
         summary=f"买方修订性能门槛：{_criterion_text(criterion)}。",
     )
-    requirement.label = _criterion_text(criterion)
-    requirement.rule_inputs_json = criterion.model_dump()
-    requirement.clause_evidence_id = source.id
+    revised_requirement = Requirement(
+        id=uuid4(),
+        workspace_id=twin.workspace_id,
+        deal_id=twin.id,
+        type=requirement.type,
+        label=_criterion_text(criterion),
+        applicability=requirement.applicability,
+        jurisdiction=requirement.jurisdiction,
+        lot_ref=requirement.lot_ref,
+        rule_type=requirement.rule_type,
+        rule_inputs_json=criterion.model_dump(),
+        clause_evidence_id=source.id,
+        supersedes_id=requirement.id,
+    )
+    db.add(revised_requirement)
+    db.flush()
     latest_report = db.scalar(
         select(DealEvent)
         .where(
@@ -547,7 +633,8 @@ def revise(
         .order_by(DealEvent.revision.desc())
         .limit(1)
     )
-    status, explanation = "unresolved", f"请按修订要求补充实测报告：{requirement.label}。"
+    status = "unresolved"
+    explanation = f"请按修订要求补充实测报告：{revised_requirement.label}。"
     report_evidence = None
     if latest_report and latest_report.payload_json.get("measurement"):
         report = Measurement.model_validate(latest_report.payload_json["measurement"])
@@ -571,16 +658,29 @@ def revise(
         explanation=explanation,
         added_evidence=report_evidence,
         carry_evidence=False,
+        requirement_id=revised_requirement.id,
     )
-    db.add(
+    catalog_evidence = db.scalars(
+        select(FindingEvidence.evidence_id)
+        .join(Evidence, Evidence.id == FindingEvidence.evidence_id)
+        .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
+        .where(
+            FindingEvidence.workspace_id == twin.workspace_id,
+            FindingEvidence.deal_id == twin.id,
+            FindingEvidence.finding_id == old.id,
+            SourceSnapshot.source_system == "product_document",
+        )
+    ).all()
+    db.add_all(
         FindingEvidence(
             id=uuid4(),
             workspace_id=twin.workspace_id,
             deal_id=twin.id,
             finding_id=current.id,
-            evidence_id=source.id,
+            evidence_id=evidence_id,
             relation="context",
         )
+        for evidence_id in [source.id, *catalog_evidence]
     )
     if status != "met":
         action = db.scalar(
@@ -597,8 +697,10 @@ def revise(
         {
             "previous": previous.model_dump(),
             "previous_evidence_id": str(old_source),
+            "previous_requirement_id": str(requirement.id),
             "current": criterion.model_dump(),
             "evidence_id": str(source.id),
+            "requirement_id": str(revised_requirement.id),
             "summary": explanation,
         },
     )

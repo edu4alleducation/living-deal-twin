@@ -68,7 +68,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
   });
 
-  await test.step("read Companies, Knowledge and read-only workspace settings", async () => {
+  await test.step("read Companies, version product knowledge and open workspace settings", async () => {
     await page.getByRole("link", { name: "公司", exact: true }).click();
     await expect(page).toHaveURL(/\/companies$/);
     expectBackend(await page.request.get("/api/v1/companies"));
@@ -81,6 +81,27 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     await expect(page).toHaveURL(/\/knowledge$/);
     expectBackend(await page.request.get("/api/v1/knowledge"));
     await expect(page.locator("main")).toContainText("SYNTH-UNIT-700");
+    const productPdf = await readFile(path.resolve("../backend/tests/fixtures/demo-reference.pdf"));
+    const productFilename = "catalog-validation.pdf";
+    const input = page.locator('input[type="file"]');
+    const versions = [productPdf, Buffer.concat([productPdf, Buffer.from("\n% revised PDF\n")])];
+    for (const [index, buffer] of versions.entries()) {
+      const uploaded = page.waitForResponse(response =>
+        response.request().method() === "PUT" && response.url().includes("/knowledge/products/")
+      );
+      await input.setInputFiles({ name: productFilename, mimeType: "application/pdf", buffer });
+      const response = await uploaded;
+      expectBackend(response);
+      const record = await response.json();
+      expect(record.version).toBe(index + 1);
+      await expect(page.getByText(`${productFilename} · v${record.version}`, { exact: true })).toBeVisible();
+      const download = await page.request.get(
+        `/api/v1/knowledge/products/${record.product_id}/documents/${record.id}/file`
+      );
+      expectBackend(download);
+      expect(await download.body()).toEqual(buffer);
+    }
+    await expect(page.getByRole("heading", { name: productFilename, exact: true })).toHaveCount(1);
 
     await page.getByRole("button", { name: "用户菜单", exact: true }).click();
     await page.getByRole("menuitem", { name: "工作区设置", exact: true }).click();

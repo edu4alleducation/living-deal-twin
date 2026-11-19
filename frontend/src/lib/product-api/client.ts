@@ -116,7 +116,35 @@ export const productApi = {
     },
     getKnowledge: () => request<Knowledge>('/knowledge'),
     getClaims: (subject: Subject, status?: ReviewState) => request<Page<Claim>>('/claims' + query({ subject_type: subject.type, subject_id: subject.id, status })),
-    getDocuments: (subject: Subject) => request<Page<DocumentSummary>>('/documents' + query({ subject_type: subject.type, subject_id: subject.id })),
+    async getDocuments(subject: Subject): Promise<Page<DocumentSummary>> {
+        const path = '/documents' + query({ subject_type: subject.type, subject_id: subject.id });
+        if (subject.type !== "product" || !await inBackendMode()) {
+            return request<Page<DocumentSummary>>(path);
+        }
+        const result = await request<Page<Schemas["ProductDocumentVersion"]>>(path);
+        return {
+            items: result.items.map(row => ({
+                id: row.id, title: row.filename, subject, updated_at: row.created_at,
+                latest_version: {
+                    id: row.id, version_no: row.version, file_name: row.filename,
+                    content_type: "application/pdf", parse_state: "ready", size_bytes: null,
+                    source_snapshot_id: row.id,
+                    provenance: {
+                        source_snapshot_id: row.id, source_system: "product_document",
+                        retrieved_at: row.created_at, provenance: "provided",
+                    },
+                },
+            })),
+            next_cursor: result.next_cursor,
+        };
+    },
+    async saveProductDocument(productId: string, file: File): Promise<Schemas["ProductDocumentVersion"]> {
+        const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(file.name.normalize("NFC")));
+        const documentKey = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+        const form = new FormData();
+        form.set("file", file);
+        return request(`/knowledge/products/${id(productId)}/documents/${documentKey}`, { method: "PUT", body: form });
+    },
     async getJob(jobId: string): Promise<Job> {
         const path = '/jobs/' + id(jobId);
         return await inBackendMode() ? backendJob(await request<Schemas["JobStatus"]>(path)) : request<Job>(path);

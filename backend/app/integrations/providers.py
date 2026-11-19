@@ -29,6 +29,8 @@ EPING_DOCUMENT_ENDPOINT = "https://eping.wto.org/en/DOL/GetDocument"
 ZHIDA_FAST = "zhida-fast-1p5"
 ZHIDA_THINKING = "zhida-thinking-1p5"
 ZHIDA_AGENT = "zhida-agent"
+OPENAI_MODEL = "gpt-5-mini"
+OPENAI_REASONING = {ZHIDA_FAST: "low", ZHIDA_THINKING: "medium", ZHIDA_AGENT: "medium"}
 
 TED_FIELDS = [
     "publication-number",
@@ -84,6 +86,24 @@ class ProviderResult[Item: ProviderItem]:
 class UpstreamError(Exception):
     def __init__(self, message: str = "The provider returned an unexpected response."):
         self.message = message
+
+
+def _openai_schema(schema: JsonObject) -> JsonObject:
+    # Responses requires all properties to be listed in required. Nullable fields
+    # retain their null alternative. Pydantic still checks application constraints.
+    supported = {"type", "$ref", "enum", "minItems", "maxItems"}
+    result = {key: value for key, value in schema.items() if key in supported}
+    for key in ("properties", "$defs"):
+        if key in schema:
+            result[key] = {name: _openai_schema(node) for name, node in schema[key].items()}
+    if result.get("type") == "object":
+        result["additionalProperties"] = False
+        result["required"] = list(result.get("properties", {}))
+    if "anyOf" in schema:
+        result["anyOf"] = [_openai_schema(node) for node in schema["anyOf"]]
+    if "items" in schema:
+        result["items"] = _openai_schema(schema["items"])
+    return result
 
 
 def payload_hash(value: Any) -> str:
@@ -493,6 +513,59 @@ class ProviderClient:
 
     def zhida_ready(self) -> bool:
         return bool(_secret(self.settings.zhihu_access_secret))
+
+    @property
+    def uses_openai(self) -> bool:
+        return getattr(self.settings, "ai_model_provider", "zhida") == "openai"
+
+    def analysis_ready(self) -> bool:
+        if self.uses_openai:
+            return bool(_secret(self.settings.openai_api_key))
+        return self.zhida_ready()
+
+    def analysis_model(self, model: str) -> str:
+        return OPENAI_MODEL if self.uses_openai else model
+
+    def analysis_completion(
+        self, model: str, instructions: str, content: str, *, schema: JsonObject
+    ) -> str:
+        if not self.uses_openai:
+            return self.zhida_completion(model, instructions, content)
+        payload = self._request(
+            "POST",
+            "https://api.openai.com/v1/responses",
+            headers={"Authorization": f"Bearer {_secret(self.settings.openai_api_key)}"},
+            timeout=httpx.Timeout(55, connect=5),
+            json={
+                "model": OPENAI_MODEL,
+                "instructions": instructions,
+                "input": f"Return a JSON object using the following source data.\n{content}",
+                "reasoning": {"effort": OPENAI_REASONING[model]},
+                "text": {
+                    "format": {
+                        "type": "json_schema",
+                        "name": "assessment",
+                        "strict": True,
+                        "schema": _openai_schema(schema),
+                    }
+                },
+                "max_output_tokens": 4000 if model == ZHIDA_AGENT else 2500,
+                "store": False,
+            },
+        )
+        if payload.get("status") != "completed":
+            raise UpstreamError("OpenAI did not complete the analysis.")
+        parts = [
+            _text(part.get("text"))
+            for item in map(_object, _array(payload.get("output")))
+            if item.get("type") == "message" and item.get("role") == "assistant"
+            for part in map(_object, _array(item.get("content")))
+            if part.get("type") == "output_text"
+        ]
+        result = "".join(parts)
+        if not result or len(result) > 20_000:
+            raise UpstreamError("OpenAI did not return a usable analysis.")
+        return result
 
     def zhida_completion(self, model: str, instructions: str, content: str) -> str:
         prompt = f"{instructions}\n\n<input_json>\n{content}\n</input_json>"

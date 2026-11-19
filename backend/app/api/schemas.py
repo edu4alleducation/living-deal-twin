@@ -95,6 +95,7 @@ class RequirementResponse(StrictModel):
     lot_ref: str | None = None
     rule_type: str
     clause_evidence_id: uuid.UUID | None = None
+    supersedes_id: uuid.UUID | None = None
 
 
 class FindingResponse(StrictModel):

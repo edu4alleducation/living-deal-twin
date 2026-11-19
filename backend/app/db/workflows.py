@@ -112,3 +112,35 @@ class BrowserSession(Base):
             ondelete="CASCADE",
         ),
     )
+
+
+class ProductDocument(Base):
+    __tablename__ = "product_documents"
+    __table_args__ = (
+        ForeignKeyConstraint(
+            ["workspace_id", "product_id"],
+            ["products.workspace_id", "products.id"],
+            name="fk_product_documents_product",
+            ondelete="CASCADE",
+        ),
+        UniqueConstraint(
+            "workspace_id",
+            "product_id",
+            "document_key",
+            "version",
+            name="uq_product_document_version",
+        ),
+        CheckConstraint("version > 0", name="ck_product_document_version"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    product_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
+    document_key: Mapped[str] = mapped_column(String(80), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    filename: Mapped[str] = mapped_column(String(180), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    passage: Mapped[str] = mapped_column(String(3000), nullable=False)
+    page_index: Mapped[int | None] = mapped_column(Integer)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
