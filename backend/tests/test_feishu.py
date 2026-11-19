@@ -1598,6 +1598,41 @@ def test_certificate_addendum_requires_same_page_model_scope():
     assert rejection.message == "这份 UL 证书覆盖双吸消防泵，未覆盖买方要求的 100VTP160-14S。"
 
 
+def test_enquiry_ignores_inferred_certificate_but_checks_explicit_certificate():
+    from app.errors import APIError
+    from app.integrations.feishu_documents import _validated_enquiry
+    from app.services.documents import parse_enquiry_pdf
+
+    buyer = "Buyer: Elbe Industrial Safety Test Buyers. Destination: Germany."
+    duty = "HL-F160 requires a minimum water flow of 250 gpm at 100 psi net pressure."
+    readings = "Before shipment, provide recorded flow and pressure at the witnessed factory test."
+    certificate = "Provide the HL-F160 inspection certificate."
+    response = {"enquiry": {
+        "buyer": "Elbe Industrial Safety Test Buyers",
+        "country": "Germany",
+        "market_quote": buyer,
+        "criterion": {
+            "model": "HL-F160", "metric": "water flow", "unit": "gpm", "value": 250,
+            "conditions": ["100 psi net pressure"], "quote": duty,
+        },
+        "documents": [{"kind": "certificate", "quote": readings}],
+    }}
+
+    performance_pdf = parse_enquiry_pdf(_text_pdf([buyer, duty, readings]))
+    enquiry = _validated_enquiry(performance_pdf, json.dumps(response))
+    assert enquiry.criterion is not None and enquiry.criterion.value == 250
+    assert enquiry.documents == []
+
+    certificate_pdf = parse_enquiry_pdf(_text_pdf([buyer, duty, readings, certificate]))
+    with pytest.raises(APIError) as error:
+        _validated_enquiry(certificate_pdf, json.dumps(response))
+    assert error.value.details["diagnostic"] == "document_clause_not_supported"
+
+    response["enquiry"]["documents"][0]["quote"] = certificate
+    enquiry = _validated_enquiry(certificate_pdf, json.dumps(response))
+    assert [item.quote for item in enquiry.documents] == [certificate]
+
+
 def test_start_and_summary_use_visible_shortcuts(webhooks):
     client, settings, deliveries, _, _ = webhooks
     settings.feishu_document_agent = True

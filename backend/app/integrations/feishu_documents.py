@@ -142,7 +142,9 @@ INSTRUCTIONS = (
     "A document has kind manual or certificate, verbatim model or null, "
     "verbatim explicit language or null, and a verbatim quote. Extract each requested manual "
     "or certificate separately. The quote must include the specific document title, such as "
-    "inspection certificate or installation manual. Return an empty array if a list has no items. "
+    "inspection certificate or installation manual. Factory acceptance evidence, witnessed "
+    "test readings, and test results sheets are performance evidence, not manuals or certificates. "
+    "Do not infer a certificate from them. Return an empty array if a list has no items. "
     "Return {enquiry:null} if the buyer, destination or all requested requirements are unclear. "
     "For a report return {report: measurement, document:null} for an explicitly measured "
     "test result, "
@@ -307,7 +309,12 @@ def _validated_enquiry(parsed: ParsedEvidence, response: str) -> Enquiry:
     if _normalized(enquiry.country) not in _normalized(enquiry.market_quote):
         raise _enquiry_issue("country_not_in_market_quote")
     criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
-    documents = enquiry.documents
+    # An inferred document type absent from the PDF cannot be a buyer requirement.
+    # Preserve validation for any type the source actually mentions.
+    source_text = _normalized(parsed.passage or "")
+    documents = [
+        item for item in enquiry.documents if re.search(DOCUMENT_TERMS[item.kind], source_text)
+    ]
     if not (criteria or documents):
         raise _enquiry_issue("requirements_missing")
     for index, item in enumerate(criteria):
@@ -334,7 +341,9 @@ def _validated_enquiry(parsed: ParsedEvidence, response: str) -> Enquiry:
     buyer = re.sub(r"^(?:buyer|买方)\s*[:：]\s*", "", enquiry.buyer, flags=re.IGNORECASE).strip()
     if not buyer or not country or not any(char.isalpha() for char in country):
         raise _enquiry_issue("buyer_or_destination_invalid")
-    enquiry = enquiry.model_copy(update={"buyer": buyer, "country": country})
+    enquiry = enquiry.model_copy(
+        update={"buyer": buyer, "country": country, "documents": documents}
+    )
     if enquiry.product_description and (
         not enquiry.product_quote
         or not _quoted(parsed, enquiry.product_quote)
