@@ -5,10 +5,9 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode, urlsplit
-from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, Header, Query, Request
@@ -890,7 +889,7 @@ def _quote_deadline(db: Session, twin: Deal) -> str:
         return ""
     if deadline.tzinfo is None:
         return deadline.isoformat(sep=" ", timespec="minutes")
-    return f"{deadline.astimezone(ZoneInfo('Asia/Shanghai')):%Y-%m-%d %H:%M}（北京时间）"
+    return f"{deadline.astimezone(timezone(timedelta(hours=8))):%Y-%m-%d %H:%M}（北京时间）"
 
 
 def _document_intake_card(
