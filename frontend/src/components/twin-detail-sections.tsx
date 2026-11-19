@@ -98,6 +98,15 @@ function findingForRequirement(deal: DealDetail, requirementId: string) {
   return deal.findings.find((finding) => finding.is_current && finding.requirement_id === requirementId);
 }
 
+function isRequirementFinding(deal: DealDetail, finding: Finding) {
+  return finding.kind === "requirement" && deal.requirements.some((requirement) => requirement.id === finding.requirement_id);
+}
+
+export function sectionForFinding(deal: DealDetail, checkKey: string | undefined) {
+  const finding = deal.findings.find((item) => item.is_current && item.check_key === checkKey);
+  if (finding) return isRequirementFinding(deal, finding) ? "requirements" : "risks";
+}
+
 function requirementSupported(requirement: Requirement, finding: Finding | undefined) {
   return requirement.applicability === "applicable" && requirement.review_status === "accepted" &&
     finding?.status === "met" && finding.freshness === "current";
@@ -116,7 +125,7 @@ export function getTwinOverviewCounts(deal: DealDetail) {
     requirement.review_status !== "rejected" && requirement.review_status !== "superseded" &&
     !requirementSupported(requirement, findingForRequirement(deal, requirement.id))
   ).length;
-  const pendingFindings = deal.findings.filter((finding) => finding.is_current &&
+  const pendingFindings = deal.findings.filter((finding) => finding.is_current && !isRequirementFinding(deal, finding) &&
     finding.status !== "not_applicable" && (finding.status !== "met" || finding.freshness !== "current")
   ).length;
   return { pendingRequirements, pendingFindings, sources: citedEvidenceIds(deal).length };
@@ -152,7 +161,7 @@ export function TwinSection({
       {section === "actions" && claimsReady && canReview ? <button type="button" className={styles.headingAction} onClick={onShowReviews}><Icon name="shield" size={14} />打开事实复核</button> : null}
     </div>
     <div className={styles.content}>
-      {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} canUpload={canUpload} /> : null}
+      {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} canUpload={canUpload} initialFinding={initialFinding} /> : null}
       {section === "risks" ? <RisksSection deal={deal} onEvidence={onEvidence} initialFinding={initialFinding} /> : null}
       {section === "evidence" ? (
         <EvidenceSection
@@ -174,17 +183,20 @@ export function TwinSection({
 }
 
 function RequirementsSection({
-  deal, busyAction, capabilities, canUpload, onEvidence, onReview, onUpload,
+  deal, busyAction, capabilities, canUpload, onEvidence, onReview, onUpload, initialFinding,
 }: {
   deal: DealDetail;
   busyAction: string | null;
   capabilities: Capability[];
   canUpload: boolean;
+  initialFinding?: string;
   onEvidence: (id: string) => void;
   onReview: (requirement: Requirement, decision: "accept" | "reject") => void;
   onUpload: (id: string) => void;
 }) {
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(() =>
+    deal.findings.find((finding) => finding.is_current && finding.check_key === initialFinding)?.requirement_id ?? null,
+  );
   const canReview = capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
 
   if (!deal.requirements.length) return <EmptySection icon="file">还没有结构化要求，识别到要求后会出现在这里。</EmptySection>;
@@ -266,10 +278,11 @@ function RequirementsSection({
 }
 
 function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding">) {
-  if (!deal.findings.length) return <EmptySection icon="warning">当前没有可展示的判断。</EmptySection>;
+  const risks = deal.findings.filter((finding) => finding.is_current && !isRequirementFinding(deal, finding));
+  if (!risks.length) return <EmptySection icon="warning">当前没有可展示的判断。</EmptySection>;
 
   return <div className={styles.list}>
-    {[...deal.findings].sort((a, b) => Number(b.check_key === initialFinding) - Number(a.check_key === initialFinding)).map((finding) => {
+    {risks.sort((a, b) => Number(b.check_key === initialFinding) - Number(a.check_key === initialFinding)).map((finding) => {
       const requirementLabel = deal.requirements.find((requirement) => requirement.id === finding.requirement_id)?.label;
       const origin = deal.manufacturer.jurisdiction;
       const destination = deal.opportunity?.market;

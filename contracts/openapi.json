@@ -2223,7 +2223,8 @@
               "opensanctions",
               "eping",
               "adverse_news",
-              "china_customs"
+              "china_customs",
+              "singapore_customs"
             ],
             "title": "Provider",
             "type": "string"

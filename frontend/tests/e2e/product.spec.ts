@@ -217,8 +217,8 @@ test('the Twin shows requirements, company details, and recommendations in one w
   await expect(panel.getByRole('heading', { name: '证据档案' })).toBeVisible();
   await expect(panel).toBeInViewport();
   await page.goto(`/twins/${dealId}?finding=p100_model_test_report`);
-  await expect(panel.getByRole('heading', { name: '风险与判断' })).toBeVisible();
-  await expect(panel.getByRole('article').first()).toContainText('P100 型号专项测试报告');
+  await expect(panel.getByRole('heading', { name: '产品适配' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /P100 型号专项测试报告/ })).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('each Twin circle sends an orb to the mascot and the arrival briefly lights its rim', async ({ page }) => {
@@ -280,8 +280,9 @@ test('risk findings remain readable inside the Twin inspector', async ({ page })
   await page.goto(`/twins/${dealId}`);
   await page.getByRole('button', { name: '查看风险与判断', exact: true }).click();
   const panel = page.getByRole('region', { name: '风险与判断', exact: true });
-  const finding = panel.getByRole('article').filter({ has: page.getByRole('heading', { name: '流量达到 100 m³/h', exact: true }) });
-  await expect(finding.getByText('已满足', { exact: true })).toBeVisible();
+  const finding = panel.getByRole('article').filter({ has: page.getByRole('heading', { name: '交易方筛查', exact: true }) });
+  await expect(finding).toBeVisible();
+  await expect(panel.getByText('流量达到 100 m³/h', { exact: true })).toHaveCount(0);
 
   for (const width of [1280, 1024, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -293,13 +294,16 @@ test('risk findings remain readable inside the Twin inspector', async ({ page })
       fitting: row.scrollWidth <= row.clientWidth + 1,
     }));
     expect(fitting, `finding width at ${width}px`).toBe(true);
-    expect(sections).toHaveLength(4);
+    expect(sections).toHaveLength(3);
     for (let index = 1; index < sections.length; index += 1) {
       expect(sections[index].top, `section ${index} at ${width}px`).toBeGreaterThanOrEqual(sections[index - 1].bottom - 1);
     }
   }
 
-  await finding.getByRole('button', { name: '来源 1', exact: true }).click();
+  await page.goto(`/twins/${dealId}?finding=p100_rated_flow`);
+  const requirements = page.getByRole('region', { name: '产品适配', exact: true });
+  const flow = requirements.getByRole('listitem').filter({ hasText: '流量达到 100 m³/h' });
+  await flow.getByRole('button', { name: '来源 1', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
 });
 
@@ -487,9 +491,9 @@ test('an open Twin refreshes when another channel posts a new revision', async (
     await route.fulfill({ response, json: deal });
   });
   await page.goto(`/twins/${dealId}?finding=p100_model_test_report`);
-  await expect(page.getByRole('heading', { name: '风险与判断', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '产品适配', exact: true })).toBeVisible();
   revised = true;
   await page.clock.fastForward(10_000);
   await expect(page.getByText(explanation, { exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '风险与判断', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '产品适配', exact: true })).toBeVisible();
 });

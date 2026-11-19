@@ -24,6 +24,7 @@ ProviderName = Literal[
     "eping",
     "adverse_news",
     "china_customs",
+    "singapore_customs",
 ]
 ProviderStatus = Literal["ok", "no_results", "not_configured", "unavailable"]
 JsonObject = dict[str, Any]

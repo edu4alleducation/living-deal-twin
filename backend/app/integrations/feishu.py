@@ -29,6 +29,7 @@ from app.db.models import (
     Finding,
     Membership,
     Opportunity,
+    Product,
     SourceSnapshot,
     User,
     Workspace,
@@ -36,7 +37,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.errors import APIError
-from app.integrations.due_diligence import MARKETS, market_key
+from app.integrations.due_diligence import market_label
 from app.integrations.feishu_answers import answer_from_public_evidence, classify_question
 from app.integrations.feishu_http import (
     FeishuClient,
@@ -829,8 +830,28 @@ def _enquiry(
                 ),
                 "",
             )
+        product_description = enquiry.product_description if enquiry else None
+        if product and not product_description:
+            product_name = (
+                db.scalar(
+                    select(Product.name)
+                    .join(Company, Company.id == Product.manufacturer_company_id)
+                    .where(
+                        Product.workspace_id == identity.workspace_id,
+                        Company.workspace_id == identity.workspace_id,
+                        Company.is_our_company.is_(True),
+                        Product.sku == product,
+                    )
+                    .limit(1)
+                )
+                if product
+                else None
+            )
+            product_description = product_name
         research = (
-            provider.zhihu(f"{enquiry.country} {product} 进口 产品合规及测试文件", 3)
+            provider.zhihu(
+                f"{enquiry.country} {product_description or product} 进口 产品合规及测试文件", 3
+            )
             if enquiry
             else None
         )
@@ -843,7 +864,21 @@ def _enquiry(
                 )
             )
             origin = "中国" if jurisdiction == "CN" else (jurisdiction or "")
-            checks = assess(provider, enquiry.buyer, origin, enquiry.country, product)
+            buyer_leis = set(
+                re.findall(
+                    r"(?:\bBuyer(?:'s)?\s+LEI|买方\s*LEI)\s*[:：]\s*([A-Z0-9]{18}[0-9]{2})\b",
+                    parsed.passage or "",
+                    re.IGNORECASE,
+                )
+            )
+            checks = assess(
+                provider,
+                enquiry.buyer,
+                origin,
+                enquiry.country,
+                product_description or "",
+                buyer_lei=next(iter(buyer_leis)).upper() if len(buyer_leis) == 1 else None,
+            )
         db.execute(select(Workspace.id).where(Workspace.id == job.workspace_id).with_for_update())
         previous = _prior_enquiry(db, job, parent_id, digest)
     if previous:
@@ -905,16 +940,11 @@ def _card_bullets(items: list[str]) -> str:
     return "\n".join(bullets)
 
 
-def _market_label(market: str | None) -> str:
-    names = MARKETS.get(market_key(market), ()) if market else ()
-    return next((name for name in names if re.search(r"[\u3400-\u9fff]", name)), market or "")
-
-
 def _discussion_title(title: str, market: str | None) -> str:
     if re.search(r"询盘|采购|供货|合作|招标|商机", title):
         return title
     subject, separator, buyer = title.partition(" · ")
-    label = _market_label(market)
+    label = market_label(market or "")
     country = label if re.fullmatch(r"[\u3400-\u9fff]+", label) else "海外"
     topic = f"{country}采购询盘"
     return f"{subject} {topic} · {buyer}" if separator else f"{topic} · {title}"
@@ -940,53 +970,60 @@ def _deal_opportunity(db: Session, twin: Deal) -> Opportunity | None:
 
 
 def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | None) -> str:
-    statuses = dict(
-        db.execute(
-            select(Finding.check_key, Finding.status).where(
+    checks = {
+        finding.check_key: finding
+        for finding in db.scalars(
+            select(Finding).where(
                 Finding.workspace_id == twin.workspace_id,
                 Finding.deal_id == twin.id,
                 Finding.is_current.is_(True),
                 Finding.check_key.in_(
                     (
                         "counterparty_identity",
-                        "counterparty_screening",
                         "market_export",
                         "market_import",
                         "market_research_context",
                     )
                 ),
             )
-        ).all()
-    )
+        )
+    }
     labels = []
-    if statuses.get("counterparty_identity") not in {None, "met"} or statuses.get(
-        "counterparty_screening"
-    ) not in {None, "met"}:
-        labels.append("核实交易方身份及筛查结果")
-    if statuses.get("market_export") not in {None, "met"}:
-        labels.append("确认出口合规要求")
-    if statuses.get("market_import", statuses.get("market_research_context")) not in {None, "met"}:
-        market = _market_label(opportunity.market if opportunity else None) or "目的地"
-        labels.append(f"确认{market}进口合规要求")
+    identity = checks.get("counterparty_identity")
+    if identity and identity.status != "met":
+        labels.append("补充买方注册编号或 LEI，确认公司主体")
+    if export := checks.get("market_export"):
+        labels.append(export.explanation)
+    if market_import := checks.get("market_import"):
+        labels.append(market_import.explanation)
+    elif "market_research_context" in checks:
+        market = market_label(opportunity.market or "") if opportunity else ""
+        market = market or "目的地"
+        labels.append(f"{market}进口：暂无产品适用性结论。")
     return _card_bullets(labels)
 
 
 def _screening_card_section(db: Session, settings: Settings, twin: Deal) -> tuple[str, list]:
-    screening = db.scalar(
-        select(Finding).where(
-            Finding.workspace_id == twin.workspace_id,
-            Finding.deal_id == twin.id,
-            Finding.is_current.is_(True),
-            Finding.check_key == "counterparty_screening",
+    checks = {
+        finding.check_key: finding.explanation
+        for finding in db.scalars(
+            select(Finding).where(
+                Finding.workspace_id == twin.workspace_id,
+                Finding.deal_id == twin.id,
+                Finding.is_current.is_(True),
+                Finding.check_key.in_(("counterparty_screening", "market_import")),
+            )
         )
-    )
-    link = _case_link(settings, twin.id, "counterparty_screening")
-    return (
-        screening.explanation if screening else "",
-        [_button("查看交易方筛查", {"type": "open_url", "default_url": link})]
-        if screening and link
-        else [],
-    )
+    }
+    buttons = [
+        _button(label, {"type": "open_url", "default_url": link})
+        for key, label in (
+            ("counterparty_screening", "查看交易方筛查"),
+            ("market_import", "查看进口核验"),
+        )
+        if key in checks and (link := _case_link(settings, twin.id, key))
+    ]
+    return checks.get("counterparty_screening", ""), buttons
 
 
 def _document_intake_card(
@@ -1027,7 +1064,7 @@ def _document_intake_card(
             ("已有资料", materials),
             ("报价前还需", _card_bullets(pending)),
             ("交易方筛查", screening),
-            ("其他核验", _pending_risk_bullets(db, twin, opportunity)),
+            ("合规与待补资料", _pending_risk_bullets(db, twin, opportunity)),
             ("提交方式", "请在此卡片的讨论中上传对应文件。" if pending else ""),
         ),
     )

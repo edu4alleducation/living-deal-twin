@@ -72,6 +72,8 @@ def webhooks(tmp_path, monkeypatch):
         feishu_due_diligence=False,
         ai_model_provider="zhida",
         openai_api_key=None,
+        opensanctions_api_key=SecretStr("mock-screening-key"),
+        wto_eping_subscription_key=None,
         web_base_url="https://demo.example.test",
         job_secret="mock-job-secret",
         local_fixture_access=True,
@@ -127,6 +129,10 @@ def webhooks(tmp_path, monkeypatch):
         tool_calls.append(
             {"host": request.url.host, "method": request.method, "path": request.url.path}
         )
+        if request.url.host == "api.gleif.org":
+            return httpx.Response(200, json={"data": []})
+        if request.url.host == "api.opensanctions.org":
+            return httpx.Response(200, json={"responses": {"subject": {"results": []}}})
         if request.url.host == "api.openai.com":
             inputs = json.loads(request.content)
             source_prompt = json.loads(inputs["input"].partition("\n")[2])
@@ -748,6 +754,7 @@ def test_document_workflow(
 
     client, settings, deliveries, downloads, sessions = webhooks
     settings.feishu_document_agent = True
+    settings.feishu_due_diligence = True
     settings.zhihu_access_secret = SecretStr("mock-secret")
     if os.getenv("FEISHU_LIVE_OPENAI") == "1":
         settings.ai_model_provider = "openai"
@@ -869,10 +876,12 @@ def test_document_workflow(
     assert "**报价前还需**" in deliveries[-1]["content"]
     assert f"• 补充 {sku} 实测报告" in deliveries[-1]["content"]
     assert condition in deliveries[-1]["content"]
-    assert "• 核实交易方身份及筛查结果" in deliveries[-1]["content"]
-    assert f"• 确认{expected_market}进口合规要求" in deliveries[-1]["content"]
+    assert "• 补充买方注册编号或 LEI" in deliveries[-1]["content"]
+    assert f"尚未取得 {expected_market} 产品适用通知" in deliveries[-1]["content"]
+    assert "按询盘名称筛查，未发现匹配" in deliveries[-1]["content"]
     assert "**交易方筛查**" in deliveries[-1]["content"]
     assert "finding=counterparty_screening" in deliveries[-1]["content"]
+    assert "finding=market_import" in deliveries[-1]["content"]
     assert "**提交方式**" in deliveries[-1]["content"]
     with sessions() as db:
         intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
@@ -1046,8 +1055,8 @@ def test_document_workflow(
     send(_message("ax_report", report, message_type="file"), card)
     assert "实测达标" in deliveries[-1]["content"], settings.analysis_responses
     assert f"{observed} {unit}" in deliveries[-1]["content"]
-    assert "• 核实交易方身份及筛查结果" in deliveries[-1]["content"]
-    assert f"• 确认{expected_market}进口合规要求" in deliveries[-1]["content"]
+    assert "• 补充买方注册编号或 LEI" in deliveries[-1]["content"]
+    assert f"尚未取得 {expected_market} 产品适用通知" in deliveries[-1]["content"]
     after = state()
     assert after["revision"] == before["revision"] + 1
     assert after["actions"][0]["state"] == "completed"

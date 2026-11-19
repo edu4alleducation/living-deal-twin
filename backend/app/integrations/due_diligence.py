@@ -66,6 +66,17 @@ def market_key(value: str) -> str:
     )
 
 
+def market_label(market: str) -> str:
+    return next(
+        (
+            name
+            for name in MARKETS.get(market_key(market), ())
+            if re.search(r"[\u3400-\u9fff]", name)
+        ),
+        market,
+    )
+
+
 @dataclass(frozen=True)
 class Check:
     key: str
@@ -73,6 +84,7 @@ class Check:
     status: str
     text: str
     source: ProviderResult[ProviderItem] | None = None
+    additional_sources: tuple[ProviderResult[ProviderItem], ...] = ()
 
 
 class RecordLead(StrictModel):
@@ -306,12 +318,16 @@ def _title_contains(title: str, value: str) -> bool:
     return bool(key and re.search(rf"(?<!\w){re.escape(key)}(?!\w)", name_key(title)))
 
 
-def _identified_company(provider: ProviderClient, buyer: str) -> tuple[Check, ProviderItem | None]:
-    result = provider.gleif(buyer, 6)
+def _identified_company(
+    provider: ProviderClient, buyer: str, buyer_lei: str | None
+) -> tuple[Check, ProviderItem | None]:
+    result = provider.gleif(buyer_lei or buyer, 6)
     matches = [
         item
         for item in result.items
-        if name_key(item.title) == name_key(buyer) and (item.metadata or {}).get("jurisdiction")
+        if name_key(item.title) == name_key(buyer)
+        and (item.metadata or {}).get("jurisdiction")
+        and (not buyer_lei or item.external_id == buyer_lei)
     ]
     # Full pages may hide a second exact match.
     item = matches[0] if len(matches) == 1 and len(result.items) < 6 else None
@@ -342,6 +358,7 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
     if not market:
         return Check(key, kind, "unresolved", "请确认出口地，再核对许可证及产品限制。")
     code = market_key(market)
+    market = market_label(market)
     if origin:
         source = None
         if code == "CN":
@@ -366,11 +383,49 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
             key,
             kind,
             "unresolved",
-            f"{market}出口待核实：请核对产品归类、许可及出口限制。",
+            "已关联中国海关归类指引。请补充产品用途或 HS 编码，以核对出口限制。"
+            if source
+            else f"{market}出口：请补充产品用途或 HS 编码，以核对出口限制。",
             source,
         )
+    official = None
+    if code == "SG":
+        references = (
+            (
+                "import-permit",
+                "新加坡海关 · 进口许可",
+                "doing-business/import-operations/import-procedures/obtain-a-customs-import-permit/",
+                "新加坡海关说明，进口许可通过 TradeNet 提交。",
+            ),
+            (
+                "hs-ca-check",
+                "新加坡海关 · HS 编码与主管部门查询",
+                "doing-business/business-resources/hs-classification-of-goods/find-my-harmonised-system-code/",
+                "HS/CA 查询可识别商品编码及受管制商品的主管部门。",
+            ),
+        )
+        official = ProviderResult(
+            "singapore_customs",
+            "ok",
+            "",
+            datetime.now(UTC),
+            [
+                ProviderItem(
+                    ref,
+                    title,
+                    payload_hash({"url": url, "summary": summary}),
+                    url,
+                    summary=summary,
+                )
+                for ref, title, path, summary in references
+                for url in [f"https://www.customs.gov.sg/{path}"]
+            ],
+        )
     if not product:
-        return Check(key, kind, "unresolved", f"请补充产品类别，再核对 {market} 进口规则。")
+        message = f"请补充产品类别或 HS 编码，以核对 {market} 的产品限制。"
+        if official:
+            message = "新加坡进口许可通过 TradeNet 申请。请补充产品类别或 HS 编码，以核对额外限制。"
+        return Check(key, kind, "unresolved", message, official)
     result = provider.eping(product, 8)
     notices = [
         item
@@ -385,26 +440,74 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
         result.provider, result.status, result.message, result.retrieved_at, notices
     )
     message = (
-        f"发现 {market} 发布的通知线索，请核实产品范围、生效日期及进口适用性。"
+        f"发现 {market} 发布的通知线索，适用范围和生效日期仍待核对。"
         if notices
-        else f"缺少可核实的 {market} 进口依据，请查找目的地主管部门的适用规则。"
+        else f"尚未取得 {market} 产品适用通知。请补充产品类别、用途或 HS 编码。"
     )
-    return Check(key, kind, "unresolved", message, scoped)
+    if official:
+        message = "新加坡进口许可通过 TradeNet 申请。" + (
+            "已找到产品通知线索，具体适用性仍待核对。"
+            if notices
+            else "请补充产品类别或 HS 编码，以核对额外限制。"
+        )
+    return Check(key, kind, "unresolved", message, scoped, (official,) if official else ())
 
 
 def assess(
-    provider: ProviderClient, buyer: str, origin: str, market: str, product: str
+    provider: ProviderClient,
+    buyer: str,
+    origin: str,
+    market: str,
+    product: str,
+    *,
+    buyer_lei: str | None = None,
 ) -> list[Check]:
     with ThreadPoolExecutor(max_workers=3) as pool:
         incoming = pool.submit(_market_check, provider, market, product, False)
-        identity, record = _identified_company(provider, buyer)
+        identity, record = _identified_company(provider, buyer, buyer_lei)
         outgoing = _market_check(provider, origin, product, True)
+        name = record.title if record else buyer
+        jurisdiction = str(record.metadata["jurisdiction"]) if record else None
+        result = provider.opensanctions(
+            name, 5, jurisdiction, lei=record.external_id if record else None
+        )
+        if result.status == "no_results":
+            status = "met"
+            message = "未发现匹配" if record else "按询盘名称筛查，未发现匹配"
+            receipt = f"OpenSanctions 制裁名单查询：{name}。{message}。"
+            result = ProviderResult(
+                result.provider,
+                result.status,
+                result.message,
+                result.retrieved_at,
+                [
+                    ProviderItem(
+                        "no-match-"
+                        + payload_hash(
+                            {"name": name, "lei": record.external_id if record else None}
+                        ),
+                        "OpenSanctions · 筛查结果",
+                        payload_hash({"result": receipt, "date": result.retrieved_at.isoformat()}),
+                        None,
+                        summary=receipt,
+                    )
+                ],
+            )
+        elif result.status == "ok":
+            status, message = "unresolved", "发现候选匹配，待核对主体"
+        else:
+            status, message = "unresolved", "筛查服务未返回结果，待重试"
+        screened = Check(
+            "counterparty_screening",
+            "screening",
+            status,
+            f"{message} · {name} · OpenSanctions · {result.retrieved_at.date()}。",
+            result,
+        )
         if not record:
             return [
                 identity,
-                Check(
-                    "counterparty_screening", "screening", "unresolved", "主体待核实，筛查未完成。"
-                ),
+                screened,
                 Check("adverse_news", "adverse_news", "unresolved", "主体待核实，监管记录待查。"),
                 Check(
                     "people_adverse_news",
@@ -415,21 +518,6 @@ def assess(
                 outgoing,
                 incoming.result(),
             ]
-        jurisdiction = str(record.metadata["jurisdiction"])
         adverse = pool.submit(adverse_records, provider, record.title, jurisdiction)
-        result = provider.opensanctions(record.title, 5, jurisdiction, lei=record.external_id)
-        if result.status == "no_results":
-            status, message = "met", "已筛查 · 未发现匹配"
-        elif result.status == "ok":
-            status, message = "unresolved", "疑似匹配 · 待人工复核"
-        else:
-            status, message = "unresolved", "筛查未完成"
-        screened = Check(
-            "counterparty_screening",
-            "screening",
-            status,
-            f"{message} · {record.title} · OpenSanctions · {result.retrieved_at.date()}。",
-            result,
-        )
         company_news, people_news = adverse.result()
         return [identity, screened, company_news, people_news, outgoing, incoming.result()]

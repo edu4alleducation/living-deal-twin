@@ -11,7 +11,7 @@ import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLa
 
 import { CounterpartyPanel, RecommendationPanel } from "@/components/twin-context-panels";
 import { TwinOverview, type TwinPanel } from "@/components/twin-overview";
-import { getTwinOverviewCounts, TwinSection } from "@/components/twin-detail-sections";
+import { getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
 import styles from "./twin-detail-workspace.module.css";
 
 function apiMessage(error: unknown, fallback: string) {
@@ -91,7 +91,8 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
     productApi.getDeal(dealId).then((result) => {
       if (cancelled) return;
       setDeal(current => current?.id === result.id && current.revision > result.revision ? current : result);
-      if (result.findings.some((finding) => finding.check_key === initialFinding)) selectSection("risks");
+      const findingSection = sectionForFinding(result, initialFinding);
+      if (findingSection) selectSection(findingSection);
       setDraftTitle(result.title);
       setDraftStage(result.commercial_stage);
       setError(null);

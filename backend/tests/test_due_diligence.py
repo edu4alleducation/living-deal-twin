@@ -115,4 +115,37 @@ def test_market_and_screening_results_remain_independent():
     assert checks["adverse_news"].status == "unresolved"
     assert checks["market_export"].source.provider == "china_customs"
     assert [item.external_id for item in checks["market_import"].source.items] == ["SG"]
+    assert checks["market_import"].additional_sources[0].provider == "singapore_customs"
     assert checks["market_export"].status == checks["market_import"].status == "unresolved"
+
+
+@pytest.mark.parametrize(
+    ("provider_status", "expected_status", "caption"),
+    [
+        ("no_results", "met", "未发现匹配"),
+        ("ok", "unresolved", "发现候选匹配"),
+        ("unavailable", "unresolved", "待重试"),
+    ],
+)
+def test_name_screening_runs_without_registry_match(provider_status, expected_status, caption):
+    now = datetime.now(UTC)
+
+    class OfflineProvider:
+        def gleif(self, name, limit):
+            return ProviderResult("gleif", "no_results", "", now, [])
+
+        def opensanctions(self, name, limit, jurisdiction, *, lei):
+            assert (name, jurisdiction, lei) == ("Fictional Buyer", None, None)
+            return ProviderResult("opensanctions", provider_status, "", now, [])
+
+    checks = {item.key: item for item in assess(OfflineProvider(), "Fictional Buyer", "", "SG", "")}
+    assert checks["counterparty_identity"].status == "unresolved"
+    screening = checks["counterparty_screening"]
+    assert screening.status == expected_status
+    assert caption in screening.text
+    if provider_status == "no_results":
+        assert "Fictional Buyer" in screening.source.items[0].summary
+    imports = checks["market_import"]
+    assert imports.status == "unresolved"
+    assert "TradeNet" in imports.text
+    assert {item.external_id for item in imports.source.items} == {"import-permit", "hs-ca-check"}

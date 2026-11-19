@@ -99,6 +99,8 @@ class Enquiry(StrictModel):
     buyer: Text
     country: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
     market_quote: Quote
+    product_description: Text | None = None
+    product_quote: Quote | None = None
     deadline: AwareDatetime | None = None
     deadline_quote: Quote | None = None
     criterion: Measurement | None = None
@@ -126,7 +128,9 @@ INSTRUCTIONS = (
     "For conditions copy the setting itself, for example 480 VAC, without leading at or on. "
     "For intake return {enquiry: {buyer (name only), country (destination name or code only), "
     "market_quote "
-    "(one quote containing buyer and destination), deadline (ISO-8601 with "
+    "(one quote containing buyer and destination), product_description (the explicitly stated "
+    "product type without the model identifier, or null), product_quote (a verbatim excerpt "
+    "containing that type, or null), deadline (ISO-8601 with "
     "zone or null), deadline_quote (or null), criterion (measurement or null), "
     "additional_criteria (array), documents (array)}}. "
     "The criterion is an explicit minimum measured performance stipulated by the buyer. "
@@ -272,6 +276,12 @@ def extract_enquiry(client: ProviderClient, parsed: ParsedEvidence) -> Enquiry:
     if not buyer or not country or not any(char.isalpha() for char in country):
         raise _as_text_error("请补充明确的目的地国家或地区。")
     enquiry = enquiry.model_copy(update={"buyer": buyer, "country": country})
+    if enquiry.product_description and (
+        not enquiry.product_quote
+        or not _quoted(parsed, enquiry.product_quote)
+        or _normalized(enquiry.product_description) not in _normalized(enquiry.product_quote)
+    ):
+        enquiry = enquiry.model_copy(update={"product_description": None})
     if enquiry.deadline is not None and (
         not enquiry.deadline_quote
         or not _quoted(parsed, enquiry.deadline_quote)
@@ -603,11 +613,12 @@ def create_enquiry(
     if checks is None:
         checks = [Check(SCREENING, "screening", "unresolved", "交易方身份和筛查仍待核实。")]
     for check in checks:
-        evidence = (
-            [_research_evidence(db, twin, item, check.source)[0].id for item in check.source.items]
-            if check.source
-            else []
-        )
+        evidence = [
+            _research_evidence(db, twin, item, source)[0].id
+            for source in (check.source, *check.additional_sources)
+            if source is not None
+            for item in source.items
+        ]
         _new_finding(
             db,
             twin,

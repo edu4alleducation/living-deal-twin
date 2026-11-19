@@ -26,6 +26,7 @@ PUBLIC_PROVIDERS = (
     "adverse_news",
     "opensanctions",
     "china_customs",
+    "singapore_customs",
 )
 
 
