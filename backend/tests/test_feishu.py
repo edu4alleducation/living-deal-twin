@@ -1207,6 +1207,107 @@ def test_natural_language_followup_uses_old_case_thread_and_fast_router(webhooks
     assert deliveries[-1]["reply_in_thread"] is True
 
 
+def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
+    from app.services.documents import parse_enquiry_pdf
+
+    client, settings, deliveries, _, _ = webhooks
+    settings.feishu_document_agent = True
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    market = "Buyer: Northfield Engineering. Destination: Singapore."
+    power = "Required model DT-93: minimum power output is 46 kW when tested at 480 VAC."
+    flow = "Required model DT-93: minimum water flow is 100 m3/h when tested at 30 m head."
+
+    def measurement(model, metric, value, unit, condition, quote):
+        return dict(
+            model=model, metric=metric, value=value, unit=unit, conditions=[condition], quote=quote
+        )
+
+    def pdf(message_id, lines, proposal):
+        data = _text_pdf(lines)
+        settings.files[f"/open-apis/im/v1/messages/{message_id}/resources/file_source"] = data
+        settings.document_results[parse_enquiry_pdf(data).passage] = proposal
+        return {"file_key": "file_source", "file_name": f"{message_id}.pdf"}
+
+    def deliver(event, parent):
+        event["event"]["message"]["parent_id"] = parent
+        assert client.post(f"{ROOT}/events", json=event).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+
+    enquiry_id = "om_dt93_enquiry"
+    enquiry = pdf(
+        enquiry_id,
+        [market, power, flow],
+        {
+            "enquiry": {
+                "buyer": "Northfield Engineering",
+                "country": "Singapore",
+                "market_quote": market,
+                "criterion": measurement("DT-93", "power output", 46, "kW", "480 VAC", power),
+                "additional_criteria": [
+                    measurement("DT-93", "water flow", 100, "m3/h", "30 m head", flow)
+                ],
+            }
+        },
+    )
+    settings.messages[enquiry_id] = {
+        "message_id": enquiry_id,
+        "chat_id": CHAT,
+        "msg_type": "file",
+        "sender": {"id": ACTOR},
+        "body": {"content": json.dumps(enquiry)},
+    }
+    deliver(_message("dt93_create", {"text": "/start"}), enquiry_id)
+    card_id = "om_" + deliveries[-1]["uuid"]
+    intake = json.loads(deliveries[-1]["content"])
+    deal_url = intake["body"]["elements"][-1]["behaviors"][0]["default_url"]
+    twin = deal_url.split("/twins/", 1)[1].split("?")[0]
+
+    for index, (model, metric, value, unit, condition, expected, statuses) in enumerate(
+        [
+            (
+                "DT-930",
+                "power output",
+                55,
+                "kW",
+                "480 VAC",
+                "报告型号（DT-930）和买方要求（DT-93）不一样",
+                ("unresolved", "unresolved"),
+            ),
+            ("DT-93", "power output", 49, "kW", "480 VAC", "实测达标", ("met", "unresolved")),
+            (
+                "DT-93",
+                "water flow",
+                110,
+                "m3/h",
+                "20 m head",
+                "报告测试条件（20 m head）和买方要求（30 m head）不一样",
+                ("met", "unresolved"),
+            ),
+            ("DT-93", "water flow", 92, "m3/h", "30 m head", "实测未达标", ("met", "not_met")),
+            ("DT-93", "water flow", 108, "m3/h", "30 m head", "实测达标", ("met", "met")),
+        ]
+    ):
+        report_id = f"dt93_report_{index}"
+        quote = f"{model} at {condition}: measured {metric} was {value} {unit}."
+        report = pdf(
+            f"om_{report_id}",
+            [quote],
+            {"report": measurement(model, metric, value, unit, condition, quote)},
+        )
+        deliver(_message(report_id, report, message_type="file"), card_id)
+        if index in (0, 2):
+            card = deliveries[-3]
+            assert [item["msg_type"] for item in deliveries[-2:]] == ["file", "file"]
+            assert quote in card["content"]
+            assert (power if index == 0 else flow) in card["content"]
+        else:
+            card = deliveries[-1]
+        assert expected in card["content"]
+        state = client.get(f"/api/v1/deals/{twin}").json()
+        findings = {item["check_key"]: item["status"] for item in state["findings"]}
+        assert (findings["enquiry_performance"], findings["enquiry_performance_2"]) == statuses
+
+
 def test_manual_and_certificate_are_independent_requirements(webhooks):
     from app.services.documents import parse_enquiry_pdf
 

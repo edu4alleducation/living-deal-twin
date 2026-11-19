@@ -339,19 +339,35 @@ def extract_report(client: ProviderClient, parsed: ParsedEvidence) -> Measuremen
     raise _as_text_error("请补充可核验的实测报告或买方指定的文件。")
 
 
-def _same_test(left: Measurement, right: Measurement) -> bool:
-    def metric(value: str) -> str:
-        return re.sub(r"^(?:minimum|observed|measured|recorded) ", "", _normalized(value))
+def _metric_key(value: str) -> str:
+    return re.sub(r"^(?:minimum|observed|measured|recorded) ", "", _normalized(value))
 
+
+def _measurement_differences(
+    expected: Measurement, observed: Measurement
+) -> list[tuple[str, str, str]]:
     def conditions(values: list[str]) -> set[str]:
         return {re.sub(r"^(?:at|on|under) ", "", _normalized(value)) for value in values}
 
-    return (
-        _normalized(left.model) == _normalized(right.model)
-        and _normalized(left.unit) == _normalized(right.unit)
-        and metric(left.metric) == metric(right.metric)
-        and conditions(left.conditions) == conditions(right.conditions)
-    )
+    fields = [
+        ("型号", expected.model, observed.model, _normalized),
+        ("实测指标", expected.metric, observed.metric, _metric_key),
+        ("单位", expected.unit, observed.unit, _normalized),
+    ]
+    differences = [
+        (label, required, actual)
+        for label, required, actual, normalize in fields
+        if normalize(required) != normalize(actual)
+    ]
+    if conditions(expected.conditions) != conditions(observed.conditions):
+        differences.append(
+            ("测试条件", "、".join(expected.conditions), "、".join(observed.conditions))
+        )
+    return differences
+
+
+def _same_test(left: Measurement, right: Measurement) -> bool:
+    return not _measurement_differences(left, right)
 
 
 def _pdf(
@@ -772,6 +788,66 @@ def _record_event(db: Session, twin: Deal, actor: Identity, kind: str, payload: 
     )
 
 
+def _report_mismatch(
+    current_rows: list[tuple[Finding, Requirement]], report: Measurement | DocumentClause
+) -> APIError:
+    sources = f"• 上传文件：{report.quote[:160]}"
+    message = (
+        f"上传的是{DOCUMENT_LABELS[report.kind]}，与当前买方要求不符。"
+        if isinstance(report, DocumentClause)
+        else (
+            f"报告测的是 {report.model} 的{report.metric}（{'、'.join(report.conditions)}），"
+            "没有找到能直接对应的买方要求。"
+        )
+    )
+    if isinstance(report, Measurement):
+        measured = [
+            Measurement.model_validate(requirement.rule_inputs_json)
+            for _, requirement in current_rows
+            if requirement.rule_type == RULE
+        ]
+        candidates = [
+            (_measurement_differences(criterion, report), criterion)
+            for criterion in measured
+            if len(measured) == 1 or _metric_key(criterion.metric) == _metric_key(report.metric)
+        ]
+        closest = min((len(differences) for differences, _ in candidates), default=0)
+        best = [
+            (differences, criterion)
+            for differences, criterion in candidates
+            if len(differences) == closest
+        ]
+        if len(best) == 1:
+            differences, criterion = best[0]
+            message = (
+                "；".join(
+                    f"报告{label}（{actual}）和买方要求（{required}）不一样"
+                    for label, required, actual in differences
+                )
+                + "。"
+            )
+            return APIError(
+                422,
+                "feishu_report_mismatch",
+                message,
+                {
+                    "sources": (
+                        f"• 实测报告：{report.quote[:160]}\n• 买方询盘：{criterion.quote[:160]}"
+                    ),
+                    "expected_model": criterion.model,
+                },
+            )
+    labels = [requirement.label for finding, requirement in current_rows if finding.status != "met"]
+    next_step = ""
+    if labels:
+        next_step = "当前待补的买方要求：\n" + "\n".join(f"• {label[:120]}" for label in labels[:3])
+        if len(labels) > 3:
+            next_step += f"\n另有 {len(labels) - 3} 项，请在网页查看。"
+    return APIError(
+        422, "feishu_report_mismatch", message, {"sources": sources, "next_step": next_step}
+    )
+
+
 def apply_report(
     db: Session,
     actor: Identity,
@@ -791,52 +867,7 @@ def apply_report(
         if _matches_requirement(requirement, report)
     ]
     if not matches:
-        if isinstance(report, Measurement):
-            measured = [
-                (finding, requirement)
-                for finding, requirement in current_rows
-                if requirement.rule_type == RULE
-            ]
-            if len(measured) == 1:
-                finding, requirement = measured[0]
-                criterion = Measurement.model_validate(requirement.rule_inputs_json)
-                if _normalized(criterion.model) != _normalized(report.model):
-                    reason = f"报告型号（{report.model}）和买方要求（{criterion.model}）不一样。"
-                    sources = (
-                        f"• 实测报告：{report.quote[:160]}\n• 买方询盘：{criterion.quote[:160]}"
-                    )
-                    raise APIError(
-                        422,
-                        "feishu_report_mismatch",
-                        reason,
-                        {"sources": sources, "expected_model": criterion.model},
-                    )
-                reason = "实测指标、单位或测试条件与买方要求不一致。"
-                next_step = ""
-                if finding.status != "met":
-                    conditions = "、".join(criterion.conditions)[:160]
-                    next_step = (
-                        f"请在本讨论上传 {criterion.model} 实测报告。\n"
-                        f"• {_measurement_threshold(criterion)}\n"
-                        f"• 测试条件：{conditions}"
-                    )
-                raise APIError(422, "feishu_report_mismatch", reason, {"next_step": next_step})
-        labels = [
-            requirement.label for finding, requirement in current_rows if finding.status != "met"
-        ]
-        next_step = ""
-        if labels:
-            next_step = "请在本讨论上传符合要求的文件。\n" + "\n".join(
-                f"• {label[:120]}" for label in labels[:3]
-            )
-            if len(labels) > 3:
-                next_step += f"\n另有 {len(labels) - 3} 项，请在网页查看。"
-        raise APIError(
-            422,
-            "feishu_report_mismatch",
-            "这份文件与当前商机要求不符。",
-            {"next_step": next_step},
-        )
+        raise _report_mismatch(current_rows, report)
     if len(matches) > 1:
         raise _as_text_error("这份报告对应多项要求。请注明要核验哪一项，本次未更新。")
     old, requirement = matches[0]
