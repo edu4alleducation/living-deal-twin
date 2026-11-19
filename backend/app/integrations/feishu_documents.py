@@ -932,6 +932,45 @@ def demo_input_labels(db: Session, twin: Deal) -> list[str] | None:
     return labels
 
 
+PRODUCT_FIT_CLAUSES = (
+    (
+        "pump_assembly", "可直接运行的电动立式消防泵整机",
+        "Supplied configuration: complete, ready-to-operate fire pump assembly.",
+        "Commodity description: Electrically driven vertical turbine fire pump complete assembly",
+    ),
+    (
+        "included_components", "含电动驱动、控制柜及底座",
+        "The pricing scope includes the pump, electric drive, controller and base.",
+        "Supply one complete pump assembly with electric drive, controller and base.",
+    ),
+)
+
+
+def _demo_product_fit(
+    db: Session, twin: Deal, findings: dict[str, Finding], dossier: str
+) -> tuple[Evidence | None, list[tuple[str, str, str, int]]]:
+    performance = findings.get(CHECK)
+    requirement = (
+        db.get(Requirement, performance.requirement_id)
+        if performance and performance.requirement_id else None
+    )
+    source = (
+        db.get(Evidence, requirement.clause_evidence_id)
+        if requirement and requirement.clause_evidence_id else None
+    )
+    document = db.get(EvidenceDocument, source.id) if source else None
+    if not document or not document.local_bytes:
+        return None, []
+    parsed = parse_enquiry_pdf(document.local_bytes)
+    return source, [
+        (key, label, quote, page)
+        for key, label, quote, supplier_quote in PRODUCT_FIT_CLAUSES
+        if key not in findings
+        and _normalized(supplier_quote) in _normalized(dossier)
+        and (page := _quote_page(parsed, quote)) is not None
+    ]
+
+
 def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: bool = False) -> None:
     opportunity = db.get(Opportunity, twin.opportunity_id) if twin.opportunity_id else None
     if (
@@ -976,7 +1015,11 @@ def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: boo
     if not initial:
         twin = lock_deal(db, actor, twin.id)
     findings = _current_findings(db, twin)
-    if DEMO_PROFILE in findings or "market_product_compliance" not in findings:
+    if "market_product_compliance" not in findings:
+        return
+    buyer_source, fit_rows = _demo_product_fit(db, twin, findings, document.passage)
+    new_profile = DEMO_PROFILE not in findings
+    if not new_profile and not fit_rows:
         return
     if not initial:
         twin.revision += 1
@@ -1001,6 +1044,33 @@ def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: boo
     )
     db.add(evidence)
     db.flush()
+    if buyer_source:
+        for key, label, quote, page in fit_rows:
+            clause = Evidence(
+                id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+                source_snapshot_id=buyer_source.source_snapshot_id, quote=quote,
+                summary=label, locator=buyer_source.locator, page_index=page,
+            )
+            db.add(clause)
+            db.flush()
+            requirement = Requirement(
+                id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+                type="technical", label=label, applicability="applicable",
+                rule_type="documented_product_specification", clause_evidence_id=clause.id,
+            )
+            db.add(requirement)
+            db.flush()
+            _new_finding(
+                db, twin, check=key, kind="requirement", requirement=requirement,
+                status="met", explanation=f"公司资料确认可提供：{label}。",
+                evidence=[clause.id, evidence.id],
+            )
+    if not new_profile:
+        _record_event(
+            db, twin, actor, "demo.product_fit_added",
+            {"summary": "已核对询盘与公司资料中的产品配置及供货范围。"},
+        )
+        return
     background = {
         "counterparty_identity": (
             "met", f"演练买方名称、地址及内部编号已核对：{fields['Internal buyer record']}。",

@@ -16,7 +16,7 @@ Export dossier: Commercial invoice and packing-list draft HFS-EXP-041
 Import dossier: German consignee and broker worksheet EIS-IMP-041
 
 Trade exercise notes
-Supply one complete pump assembly with electric drive and controller.
+Supply one complete pump assembly with electric drive, controller and base.
 Shipment basis is DAP Hamburg. The buyer is the named consignee.
 The exercise provides customs intake details. It does not certify real customs clearance.
 The witnessed test report and EU Declaration of Conformity are separate evidence.

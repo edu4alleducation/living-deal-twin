@@ -1706,6 +1706,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
     data = _text_pdf([
         "SIMULATED BUYER ENQUIRY", market,
         "Supplied configuration: complete, ready-to-operate fire pump assembly.",
+        "The pricing scope includes the pump, electric drive, controller and base.",
         "Planned first placing on the EU market: 2027-03-01.",
         criterion,
     ])
@@ -1758,11 +1759,17 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         assert findings["market_product_compliance"]["status"] == compliance
         assert ("hualan_elbe_demo_profile" in findings) is matching_dossier
         if matching_dossier:
+            assert len(deal["requirements"]) == 3
+            for key in ("pump_assembly", "included_components"):
+                assert findings[key]["status"] == "met"
+                assert len(findings[key]["evidence_ids"]) == 2
             assert findings["market_import"]["status"] == "met"
             assert findings["market_export"]["status"] == "met"
             assert findings["counterparty_identity"]["status"] == "met"
             assert findings["adverse_news"]["status"] == "not_applicable"
             assert findings["counterparty_screening"]["status"] == "met"
+        else:
+            assert len(deal["requirements"]) == 1
         return deal
 
     def ask(label, warnings):
