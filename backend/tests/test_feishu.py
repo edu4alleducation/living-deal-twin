@@ -1598,9 +1598,11 @@ def test_enquiry_ignores_inferred_certificate_but_checks_explicit_certificate():
     assert [item.quote for item in enquiry.documents] == [certificate]
 
 
-def test_report_recovers_only_a_unique_explicit_measurement(monkeypatch):
+@pytest.mark.parametrize("provider_outage", [False, True])
+def test_report_recovers_only_a_unique_explicit_measurement(monkeypatch, provider_outage):
     from app.errors import APIError
     from app.integrations import feishu_documents
+    from app.integrations.providers import UpstreamError
     from app.services.documents import parse_enquiry_pdf
 
     criterion = feishu_documents.Measurement(
@@ -1608,10 +1610,12 @@ def test_report_recovers_only_a_unique_explicit_measurement(monkeypatch):
         conditions=["100 psi net pressure"],
         quote="HL-F160 requires a minimum water flow of 250 gpm at 100 psi net pressure.",
     )
-    monkeypatch.setattr(
-        feishu_documents, "_model_result",
-        lambda *args, **kwargs: '{"report":null,"document":null}',
-    )
+    def extract_model(*args, **kwargs):
+        if provider_outage:
+            raise feishu_documents._as_text_error("暂时无法处理此文件") from UpstreamError()
+        return '{"report":null,"document":null}'
+
+    monkeypatch.setattr(feishu_documents, "_model_result", extract_model)
     def extract(*lines):
         return feishu_documents.extract_report(
             object(), parse_enquiry_pdf(_text_pdf(list(lines))), criteria=(criterion,),

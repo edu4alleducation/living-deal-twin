@@ -433,6 +433,13 @@ def extract_report(
 ) -> Measurement | DocumentClause:
     try:
         result = ReportResult.model_validate_json(_model_result(client, parsed, kind="report"))
+    except APIError as error:
+        if isinstance(error.__cause__, UpstreamError) and (
+            recovered := _explicit_report(parsed, criteria)
+        ):
+            logger.warning("Feishu report verified from the PDF after provider failure")
+            return recovered
+        raise
     except ValidationError:
         issue = "schema"
     else:
