@@ -963,18 +963,18 @@ def test_document_workflow(
             header = mismatch_card["header"]
             assert header["title"]["content"] == "报告未匹配"
             assert header["template"] == "orange"
-            result_heading, result, next_heading, next_step = mismatch_card["body"]["elements"]
-            assert result_heading["content"] == "**核对结果**"
+            result, sources_heading, sources = mismatch_card["body"]["elements"]
             assert mismatch_card["body"]["vertical_spacing"] == "4px"
             assert result["text"]["content"] == (
-                f"• 报告型号（{incompatible}）和买方要求（{sku}）不一样"
+                f"报告型号（{incompatible}）和买方要求（{sku}）不一样。"
             )
-            assert next_heading["content"] == "**下一步**"
-            assert f"请在本讨论上传 {sku} 实测报告。" in next_step["text"]["content"]
-            assert f"• 测试条件：{condition}" in next_step["text"]["content"]
+            assert sources_heading["content"] == "**依据**"
+            assert f"• 实测报告：{incompatible} at {condition}" in sources["text"]["content"]
+            assert f"• 买方询盘：Required product model {sku}" in sources["text"]["content"]
             request_count = len(settings.analysis_requests)
-            send(_message("review-followup", {"text": "你自己看"}), card)
-            assert deliveries[-1]["content"] == mismatch_reply
+            for index, question in enumerate(("你自己看", "什么错了")):
+                send(_message(f"review-followup-{index}", {"text": question}), card)
+                assert deliveries[-1]["content"] == mismatch_reply
             assert len(settings.analysis_requests) == request_count
             assert state()["revision"] == before["revision"]
 

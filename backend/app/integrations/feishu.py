@@ -57,6 +57,12 @@ MESSAGE_EVENT = "im.message.receive_v1"
 CARD_EVENT = "card.action.trigger"
 IDENTIFIER = re.compile(r"[A-Za-z0-9_-]{1,160}\Z")
 LEADING_MENTION = re.compile(r"^(?:@_user_\d+\s+)+")
+REPORT_FOLLOWUP = re.compile(
+    r"(?:你(?:自己|帮我)?看(?:一下)?|帮我(?:看看|核对(?:一下)?)(?:这份报告)?"
+    r"|什么错了|哪(?:里|儿)(?:错了|不对|不匹配)|这份报告(?:哪里|哪儿)(?:错了|不对)"
+    r"|(?:为什么|为啥)(?:不匹配|没通过|没过|没采纳)|what(?:'s| is| went) wrong)[。！？?!]*",
+    re.IGNORECASE,
+)
 LEASE = timedelta(minutes=3)
 MAX_ATTEMPTS = 6
 INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
@@ -1080,6 +1086,24 @@ def _report_followup(db: Session, job: FeishuInbox) -> dict[str, Any]:
         "请确认报告是否对应"
     ):
         return _text("上一份报告未匹配要求，商机未更新。请重新上传 PDF，我会指出具体差异。")
+    if response["msg_type"] == "interactive":
+        content = response["content"]
+        if content["header"]["title"]["content"] == "报告未匹配":
+            elements = content["body"]["elements"]
+            if not any(element.get("content") == "**依据**" for element in elements):
+                first_text = next(
+                    (element["text"]["content"] for element in elements if element["tag"] == "div"),
+                    "",
+                )
+                if first_text.startswith(("• 报告型号", "报告型号")):
+                    reason = first_text.removeprefix("• ").split("。", 1)[0].rstrip("。") + "。"
+                    filename = report_job.parameters.get("filename")
+                    return _card(
+                        "报告未匹配",
+                        reason,
+                        sections=(("依据", f"实测报告：{filename}" if filename else ""),),
+                        template="orange",
+                    )
     return response
 
 
@@ -1153,10 +1177,7 @@ def _response_for(
             if (
                 card
                 and card.operation in INTAKE_OPERATIONS
-                and re.fullmatch(
-                    r"(?:你(?:自己|帮我)?看(?:一下)?|帮我(?:看看|核对(?:一下)?)(?:这份报告)?)[。！？?!]*",
-                    question.strip(),
-                )
+                and REPORT_FOLLOWUP.fullmatch(question.strip())
             ):
                 return _report_followup(db, job)
             mode = classify_question(ProviderClient(upstream.client, settings), question)
@@ -1300,10 +1321,11 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                 response = (
                     _card(
                         "报告未匹配",
-                        "",
+                        error.message if error.details.get("sources") else "",
                         sections=(
-                            ("核对结果", error.message),
-                            ("下一步", error.details["next_step"]),
+                            ("核对结果", "" if error.details.get("sources") else error.message),
+                            ("下一步", error.details.get("next_step", "")),
+                            ("依据", error.details.get("sources", "")),
                         ),
                         template="orange",
                     )

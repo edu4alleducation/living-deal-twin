@@ -791,9 +791,12 @@ def apply_report(
                 finding, requirement = measured[0]
                 criterion = Measurement.model_validate(requirement.rule_inputs_json)
                 if _normalized(criterion.model) != _normalized(report.model):
-                    reason = f"• 报告型号（{report.model}）和买方要求（{criterion.model}）不一样"
-                else:
-                    reason = "实测指标、单位或测试条件与买方要求不一致。"
+                    reason = f"报告型号（{report.model}）和买方要求（{criterion.model}）不一样。"
+                    sources = (
+                        f"• 实测报告：{report.quote[:160]}\n• 买方询盘：{criterion.quote[:160]}"
+                    )
+                    raise APIError(422, "feishu_report_mismatch", reason, {"sources": sources})
+                reason = "实测指标、单位或测试条件与买方要求不一致。"
                 next_step = ""
                 if finding.status != "met":
                     conditions = "、".join(criterion.conditions)[:160]
