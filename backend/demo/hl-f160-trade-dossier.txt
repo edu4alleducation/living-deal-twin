@@ -1,0 +1,22 @@
+SIMULATED TRADE DOSSIER
+Record: HFS-EIS-DE-041
+Purpose: Internal exercise. All company and customs identifiers are fictional.
+
+Buyer: Elbe Industrial Safety Test Buyers
+Buyer address: Nordhafen Logistics Depot, Hamburg, Germany
+Internal buyer record: EIS-DE-041
+Manufacturer: Hualan Fire Systems Demo Ltd.
+Supplier address: 7 Example Works Road, Ningbo, China
+Model: HL-F160
+End use: Fixed fire-water supply for the Hamburg logistics depot
+Origin: China
+Destination: Germany
+Commodity description: Electrically driven vertical turbine fire pump complete assembly
+Export dossier: Commercial invoice and packing-list draft HFS-EXP-041
+Import dossier: German consignee and broker worksheet EIS-IMP-041
+
+Trade exercise notes
+Supply one complete pump assembly with electric drive and controller.
+Shipment basis is DAP Hamburg. The buyer is the named consignee.
+The exercise provides customs intake details. It does not certify real customs clearance.
+The witnessed test report and EU Declaration of Conformity are separate evidence.

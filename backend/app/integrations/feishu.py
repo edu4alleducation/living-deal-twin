@@ -68,6 +68,7 @@ REPORT_FOLLOWUP = re.compile(
 REPORT_NEXT_STEP = re.compile(
     r"(?:(?:那|所以|现在|接下来)[，, ]*)*(?:我(?:们)?(?:应该|该|要|需要)?|应该|该)?"
     r"(?:怎么办|怎么做|怎么处理|怎么弄|做什么|要补什么|补什么|然后呢"
+    r"|(?:还)?(?:缺|要|需要|需要补)什么"
     r"|下一步(?:做什么|呢)?|还要上传什么)"
     r"[。！？?!]*|(?:what (?:should|do) (?:i|we) do(?: next)?|what(?:'s| is) next)[.!?]*",
     re.IGNORECASE,
@@ -561,6 +562,8 @@ def _selected_deal(db: Session, job: FeishuInbox) -> uuid.UUID:
 
 
 def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
+    from app.integrations.feishu_documents import demo_input_labels
+
     detail = _detail(db, deal)
     opportunity = detail.opportunity
     status = {
@@ -570,6 +573,7 @@ def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
         "deprioritise": "降低优先级",
     }.get(detail.recommendation.state, detail.recommendation.state)
     pending = list(dict.fromkeys(item.title for item in detail.actions if item.state == "open"))[:3]
+    demo_pending = demo_input_labels(db, deal)
     action = next((item for item in detail.actions if item.state == "open"), None)
     buttons = (
         [
@@ -596,7 +600,12 @@ def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
         sections=(
             ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
             ("当前建议", f"{status} · {detail.recommendation.summary}"),
-            ("待办", "\n".join(f"• {title[:100]}" for title in pending)),
+            (
+                "待办",
+                _card_bullets(demo_pending, needs_input=True)
+                if demo_pending is not None
+                else "\n".join(f"• {title[:100]}" for title in pending),
+            ),
         ),
     )
 
@@ -655,6 +664,7 @@ def _attach_pdf(
         if workflow == "performance":
             from app.integrations.feishu_documents import (
                 apply_report,
+                demo_input_labels,
                 pending_document_labels,
             )
         else:
@@ -692,8 +702,15 @@ def _attach_pdf(
             risks = ""
             screening, buttons = "", []
         else:
-            pending = _card_bullets(pending_document_labels(db, twin), needs_input=True)
-            risks = _pending_risk_bullets(db, twin, _deal_opportunity(db, twin))
+            demo_pending = demo_input_labels(db, twin)
+            pending = _card_bullets(
+                pending_document_labels(db, twin) if demo_pending is None else demo_pending,
+                needs_input=True,
+            )
+            risks = (
+                _pending_risk_bullets(db, twin, _deal_opportunity(db, twin))
+                if demo_pending is None else ""
+            )
             screening, buttons = _screening_card_section(db, settings, twin)
         return _card(
             title,
@@ -796,6 +813,7 @@ def _enquiry(
     from app.integrations.due_diligence import assess, eu_fire_pump_conformity
     from app.integrations.feishu_documents import (
         CHECK,
+        apply_demo_profile,
         create_enquiry,
         extract_enquiry,
         review_catalog_documents,
@@ -927,6 +945,8 @@ def _enquiry(
                 sections=(("当前情况", twin.recommendation_summary),),
                 compact=True,
             )
+        if previous.parameters.get("simulated") is True:
+            apply_demo_profile(db, identity, twin)
         return _document_intake_card(
             db,
             settings,
@@ -1086,7 +1106,7 @@ def _document_intake_card(
     intake_status: str = "商机已创建",
     simulated: bool = False,
 ) -> dict[str, Any]:
-    from app.integrations.feishu_documents import pending_document_labels
+    from app.integrations.feishu_documents import demo_input_labels, pending_document_labels
 
     opportunity = _deal_opportunity(db, twin)
     supplier = (
@@ -1099,7 +1119,8 @@ def _document_intake_card(
         if simulated
         else None
     )
-    pending = pending_document_labels(db, twin)
+    demo_pending = demo_input_labels(db, twin)
+    pending = pending_document_labels(db, twin) if demo_pending is None else demo_pending
     materials = "已收到买方询盘。"
     company_documents = db.scalar(
         select(func.count(Evidence.source_snapshot_id.distinct()))
@@ -1146,7 +1167,10 @@ def _document_intake_card(
             ("已满足", _card_bullets(supported)),
             ("报价前还需", _card_bullets(pending, needs_input=True)),
             ("交易方筛查", screening),
-            ("合规与待补资料", _pending_risk_bullets(db, twin, opportunity)),
+            (
+                "合规与待补资料",
+                _pending_risk_bullets(db, twin, opportunity) if demo_pending is None else "",
+            ),
             ("提交方式", "请在此卡片的讨论中上传对应文件。" if pending else ""),
         ),
     )
@@ -1389,8 +1413,22 @@ def _response_for(
         question = job.parameters["question"]
         mode = job.parameters.get("mode")
         if job.operation == "conversation":
+            from app.integrations.feishu_documents import demo_input_labels
+
             next_step = bool(REPORT_NEXT_STEP.fullmatch(question.strip()))
             waiver = bool(REPORT_WAIVER.fullmatch(question.strip()))
+            if next_step and (pending := demo_input_labels(db, deal)) is not None:
+                return _card(
+                    "还需补充" if pending else "文件已齐",
+                    "" if pending else "本次演练所需文件已齐。",
+                    _case_link(settings, deal.id),
+                    sections=(
+                        ("所需文件", _card_bullets(pending, needs_input=True)),
+                        ("提交方式", "请在此讨论中上传。" if pending else ""),
+                    ),
+                    template="orange" if pending else "green",
+                    compact=True,
+                )
             if (
                 card
                 and card.operation in INTAKE_OPERATIONS

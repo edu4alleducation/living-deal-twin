@@ -188,6 +188,13 @@
   padding: 0;
 }
 
+.riskBackground summary {
+  padding: 12px 0;
+  color: #aed4c7;
+  font-size: 0.82rem;
+  cursor: pointer;
+}
+
 .riskRow,
 .documentRow,
 .actionRow {

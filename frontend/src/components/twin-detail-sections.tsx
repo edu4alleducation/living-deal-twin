@@ -286,8 +286,13 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
   const risks = deal.findings.filter((finding) => finding.is_current && !isRequirementFinding(deal, finding));
   if (!risks.length) return <EmptySection icon="warning">当前没有可展示的判断。</EmptySection>;
 
-  return <div className={styles.list}>
-    {risks.sort((a, b) => Number(b.check_key === initialFinding) - Number(a.check_key === initialFinding)).map((finding) => {
+  const profiledDemo = risks.some((finding) => finding.check_key === "hualan_elbe_demo_profile");
+  const ordered = risks.sort((a, b) => Number(b.check_key === initialFinding) - Number(a.check_key === initialFinding));
+  const background = profiledDemo ? ordered.filter((finding) =>
+    finding.status === "not_applicable" || (finding.status === "met" && finding.freshness === "current"),
+  ) : [];
+  const visible = ordered.filter((finding) => !background.includes(finding));
+  function riskRow(finding: Finding) {
       const requirementLabel = deal.requirements.find((requirement) => requirement.id === finding.requirement_id)?.label;
       const origin = deal.manufacturer.jurisdiction;
       const destination = deal.opportunity?.market;
@@ -297,7 +302,9 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
           ? `${destination}进口合规`
           : finding.check_key === "market_product_compliance"
             ? "欧盟产品合规"
-            : requirementLabel;
+            : finding.check_key === "hualan_elbe_demo_profile"
+              ? "演练背景资料"
+              : requirementLabel;
       const evidenceIds = finding.evidence_ids ?? [];
       return <article key={finding.id} className={styles.riskRow}>
         <div className={styles.rowHeader}>
@@ -308,7 +315,16 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
         {finding.comparison ? <div className={styles.measurement}><span>观测 {finding.comparison.observed ?? "未提供"}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span><span className={styles.measurementDivider}>/</span><span>要求 {finding.comparison.required}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span></div> : null}
         <div className={styles.rowFooter}><span className={styles.mutedNote}>{finding.valid_until ? `有效至 ${formatDate(finding.valid_until)}` : `评估于 ${formatDate(finding.evaluated_at)}`}</span><div className={styles.sourceList}>{evidenceIds.map((id, index) => <SourceButton key={id} id={id} label={sourceLabel(index, evidenceIds.length)} onClick={onEvidence} />)}</div></div>
       </article>;
-    })}
+  }
+
+  return <div className={styles.list}>
+    {visible.map(riskRow)}
+    {background.length ? (
+      <details className={styles.riskBackground} open={background.some((finding) => finding.check_key === initialFinding) || undefined}>
+        <summary>已完成与参考资料（{background.length}）</summary>
+        {background.map(riskRow)}
+      </details>
+    ) : null}
   </div>;
 }
 

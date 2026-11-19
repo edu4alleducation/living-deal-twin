@@ -1683,8 +1683,12 @@ def test_start_and_summary_use_visible_shortcuts(webhooks):
     assert "**当前建议**" in deliveries[-1]["content"]
 
 
-def test_eu_market_check_and_performance_resolve_independently_from_start(webhooks):
+@pytest.mark.parametrize("matching_dossier", [False, True])
+def test_eu_market_check_and_performance_resolve_independently_from_start(
+    webhooks, matching_dossier
+):
     from app.services.documents import parse_enquiry_pdf
+    from app.services.product_documents import ingest_product_document
 
     client, settings, deliveries, _, sessions = webhooks
     settings.feishu_document_agent = True
@@ -1698,13 +1702,24 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(webhoo
             id=company_id, workspace_id=DEMO_WORKSPACE_ID, legal_name=maker, jurisdiction="CN"
         ))
         db.flush()
+        product_id = uuid.uuid4()
         db.add(Product(
-            id=uuid.uuid4(), workspace_id=DEMO_WORKSPACE_ID,
+            id=product_id, workspace_id=DEMO_WORKSPACE_ID,
             manufacturer_company_id=company_id, sku=sku, name="Fire pump assembly",
             attributes_json={"feishu_simulation": True},
         ))
+        db.flush()
+        profile = (
+            Path(__file__).parents[1] / "demo" / "hl-f160-trade-dossier.txt"
+        ).read_text()
+        if not matching_dossier:
+            profile = profile.replace("Destination: Germany", "Destination: France")
+        ingest_product_document(
+            db, Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "test"), product_id,
+            "demo-dossier", "dossier.pdf", _text_pdf(profile.splitlines()),
+        )
 
-    market = "Buyer: Elbe Industrial Safety. Destination: Germany."
+    market = "Buyer: Elbe Industrial Safety Test Buyers. Destination: Germany."
     criterion = f"{sku} must deliver water flow of at least 250 gpm at 100 psi."
     data = _text_pdf([
         "SIMULATED BUYER ENQUIRY", market,
@@ -1717,7 +1732,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(webhoo
         "conditions": ["100 psi"], "quote": criterion,
     }
     settings.document_results[parse_enquiry_pdf(data).passage] = {"enquiry": {
-        "buyer": "Elbe Industrial Safety", "country": "Germany",
+        "buyer": "Elbe Industrial Safety Test Buyers", "country": "Germany",
         "market_quote": market, "criterion": measurement,
     }}
 
@@ -1741,7 +1756,8 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(webhoo
 
     prompt = send(_message("start_eu", {"text": "/start"}))
     intake = reply("enquiry_eu", data, "om_" + prompt["uuid"])
-    assert "2023/1230" in intake["content"]
+    if not matching_dossier:
+        assert "2023/1230" in intake["content"]
     anchor = "om_" + intake["uuid"]
     card = json.loads(intake["content"])
     url = next(
@@ -1758,9 +1774,30 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(webhoo
         assert deal["revision"] == revision and deal["manufacturer"]["legal_name"] == maker
         assert findings["enquiry_performance"]["status"] == performance
         assert findings["market_product_compliance"]["status"] == compliance
+        assert ("hualan_elbe_demo_profile" in findings) is matching_dossier
+        if matching_dossier:
+            assert findings["market_import"]["status"] == "met"
+            assert findings["market_export"]["status"] == "met"
+            assert findings["counterparty_identity"]["status"] == "met"
+            assert findings["adverse_news"]["status"] == "not_applicable"
+            assert findings["counterparty_screening"]["status"] == "met"
         return deal
 
+    def ask(label, warnings):
+        if not matching_dossier:
+            return
+        question = _message(label, {"text": "现在需要什么？"})
+        question["event"]["message"]["parent_id"] = anchor
+        result = send(question)["content"]
+        assert result.count("⚠️") == warnings
+        if warnings:
+            assert "EU 符合性声明" in result
+            assert ("100 psi" in result) is (warnings == 2)
+        else:
+            assert "文件已齐" in result
+
     assert_state(1, "unresolved", "unresolved")
+    ask("needed_at_intake", 2)
     for label, pressure in [("wrong_pressure", 80), ("correct_pressure", 100)]:
         quote = f"{sku} at {pressure} psi: measured water flow was 258 gpm."
         report = _text_pdf([quote])
@@ -1775,6 +1812,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(webhoo
         else:
             assert "实测达标" in result["content"]
             assert_state(2, "met", "unresolved")
+            ask("needed_after_report", 1)
 
     for label, model in [("wrong_declaration", "HL-F180"), ("matching_declaration", sku)]:
         declaration = _text_pdf([
@@ -1793,6 +1831,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(webhoo
             assert "演练声明已核对" in result["content"]
             deal = assert_state(3, "met", "met")
             assert all(action["state"] == "completed" for action in deal["actions"])
+            ask("needed_after_declaration", 0)
 
 
 def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhooks):

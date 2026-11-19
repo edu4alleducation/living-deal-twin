@@ -35,7 +35,7 @@ from app.db.models import (
 )
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
-from app.integrations.due_diligence import Check
+from app.integrations.due_diligence import Check, market_key
 from app.integrations.providers import (
     ZHIDA_FAST,
     ProviderClient,
@@ -54,6 +54,9 @@ RULE = "documented_minimum_performance"
 SCREENING = "counterparty_screening"
 RESEARCH = "market_research_context"
 REMAINING = "交易方筛查与市场合规仍需核实。"
+DEMO_PROFILE = "hualan_elbe_demo_profile"
+DEMO_DECLARATION = "上传覆盖所供整机的 EU 符合性声明"
+DEMO_DOSSIER_MARKER = "SIMULATED TRADE DOSSIER"
 logger = logging.getLogger(__name__)
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=160)]
 
@@ -597,7 +600,9 @@ def review_catalog_documents(
 ) -> dict[UUID, Measurement | DocumentClause]:
     documents = current_documents(db, actor.workspace_id, product_id)
     excerpts = [
-        (row.id, ParsedEvidence(row.passage, row.page_index, None, None)) for row in documents
+        (row.id, ParsedEvidence(row.passage, row.page_index, None, None))
+        for row in documents
+        if DEMO_DOSSIER_MARKER not in (row.passage or "").splitlines()
     ]
 
     def review(excerpt: ParsedEvidence) -> Measurement | DocumentClause | None:
@@ -660,6 +665,8 @@ def create_enquiry(
     catalog_evidence: dict[UUID, Measurement | DocumentClause | None] = {}
     if product_id is not None:
         for document in current_documents(db, actor.workspace_id, product_id):
+            if DEMO_DOSSIER_MARKER in (document.passage or "").splitlines():
+                continue
             snapshot = SourceSnapshot(
                 id=uuid4(),
                 workspace_id=twin.workspace_id,
@@ -863,6 +870,7 @@ def create_enquiry(
     )
     twin.recommendation_summary = f"{pending}{remaining}"
     twin.recommendation_main_blocker = pending
+    apply_demo_profile(db, actor, twin, initial=True)
     return twin
 
 
@@ -901,6 +909,133 @@ def pending_document_labels(db: Session, twin: Deal) -> list[str]:
             f"补充 {criterion.model} 实测报告（{_measurement_threshold(criterion)} · {conditions}）"
         )
     return labels
+
+
+def _current_findings(db: Session, twin: Deal) -> dict[str, Finding]:
+    return {
+        row.check_key: row
+        for row in db.scalars(select(Finding).where(
+            Finding.workspace_id == twin.workspace_id,
+            Finding.deal_id == twin.id,
+            Finding.is_current.is_(True),
+        ))
+    }
+
+
+def demo_input_labels(db: Session, twin: Deal) -> list[str] | None:
+    findings = _current_findings(db, twin)
+    if DEMO_PROFILE not in findings:
+        return None
+    labels = pending_document_labels(db, twin)
+    if findings["market_product_compliance"].status != "met":
+        labels.append(DEMO_DECLARATION)
+    return labels
+
+
+def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: bool = False) -> None:
+    opportunity = db.get(Opportunity, twin.opportunity_id) if twin.opportunity_id else None
+    if (
+        not opportunity
+        or market_key(opportunity.market or "") != "DE"
+        or not twin.product_id
+    ):
+        return
+    product = db.get(Product, twin.product_id)
+    manufacturer = db.get(Company, twin.manufacturer_company_id)
+    source = (
+        db.get(SourceSnapshot, opportunity.source_snapshot_id)
+        if opportunity.source_snapshot_id else None
+    )
+    if not (
+        source and source.provenance == "synthetic"
+        and product and product.attributes_json.get("feishu_simulation") is True
+        and manufacturer and manufacturer.jurisdiction
+    ):
+        return
+    dossiers = []
+    for document in current_documents(db, twin.workspace_id, product.id):
+        passage = document.passage or ""
+        if DEMO_DOSSIER_MARKER not in passage.splitlines():
+            continue
+        fields = dict(re.findall(r"(?m)^([A-Za-z ]+): ([^\n]+)$", passage))
+        if (
+            fields.get("Buyer") == opportunity.buyer_label
+            and fields.get("Manufacturer") == manufacturer.legal_name
+            and fields.get("Model") == product.sku
+            and market_key(fields.get("Origin", "")) == manufacturer.jurisdiction
+            and market_key(fields.get("Destination", "")) == market_key(opportunity.market or "")
+            and all(fields.get(name, "").strip() for name in (
+                "Buyer address", "Internal buyer record", "Supplier address", "End use",
+                "Export dossier", "Import dossier",
+            ))
+        ):
+            dossiers.append((document, fields))
+    if len(dossiers) != 1:
+        return
+    document, fields = dossiers[0]
+    if not initial:
+        twin = lock_deal(db, actor, twin.id)
+    findings = _current_findings(db, twin)
+    if DEMO_PROFILE in findings or "market_product_compliance" not in findings:
+        return
+    if not initial:
+        twin.revision += 1
+        twin.updated_at = utc_now()
+    profile = (
+        f"演练资料 · 买方 {fields['Buyer']}（{fields['Buyer address']}，"
+        f"内部编号 {fields['Internal buyer record']}）；"
+        f"供应商 {fields['Manufacturer']}（{fields['Supplier address']}）；"
+        f"产品 {fields['Model']}，用途 {fields['End use']}。"
+    )
+    snapshot = SourceSnapshot(
+        id=uuid4(), workspace_id=twin.workspace_id, source_system="product_document",
+        external_id=str(document.id), content_sha256=document.digest,
+        retrieved_at=utc_now(), provenance="synthetic",
+    )
+    db.add(snapshot)
+    db.flush()
+    evidence = Evidence(
+        id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+        source_snapshot_id=snapshot.id, summary=profile, quote=document.passage,
+        locator=document.filename, page_index=document.page_index,
+    )
+    db.add(evidence)
+    db.flush()
+    background = {
+        "counterparty_identity": (
+            "met", f"演练买方名称、地址及内部编号已核对：{fields['Internal buyer record']}。",
+        ),
+        "adverse_news": ("not_applicable", "买方为虚构主体，此演练不进行企业公开记录核验。"),
+        "people_adverse_news": ("not_applicable", "买方为虚构主体，此演练不进行人员公开记录核验。"),
+        "market_export": ("met", f"演练出口资料已备齐：{fields['Export dossier']}。"),
+        "market_import": ("met", f"演练进口资料已备齐：{fields['Import dossier']}。"),
+        RESEARCH: ("not_applicable", "市场研究来源供背景参考。"),
+    }
+    for key, (status, explanation) in background.items():
+        if row := findings.get(key):
+            if not initial:
+                replace_finding(
+                    db, twin, row, status=status, explanation=explanation,
+                    added_evidence=(evidence.id, "context"),
+                )
+                continue
+            row.status = status
+            row.explanation = explanation
+            db.add(FindingEvidence(
+                id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+                finding_id=row.id, evidence_id=evidence.id, relation="context",
+            ))
+    _new_finding(
+        db, twin, check=DEMO_PROFILE, kind="context", status="not_applicable",
+        explanation=profile, evidence=[evidence.id],
+    )
+    labels = demo_input_labels(db, twin) or []
+    twin.recommendation_summary = f"待补：{'；'.join(labels)}。" if labels else "演练所需文件已齐。"
+    twin.recommendation_main_blocker = twin.recommendation_summary if labels else None
+    if not labels:
+        twin.recommendation_state = "ready_for_next_step"
+    if not initial:
+        _record_event(db, twin, actor, "demo.profile_added", {"summary": profile})
 
 
 def _document_descriptor(item: DocumentClause) -> frozenset[str]:
@@ -956,6 +1091,8 @@ def _matches_requirement(requirement: Requirement, evidence: Measurement | Docum
 
 
 def remaining_risk(db: Session, twin: Deal) -> str:
+    if (demo := demo_input_labels(db, twin)) is not None:
+        return f"还需{DEMO_DECLARATION}。" if DEMO_DECLARATION in demo else ""
     status = db.scalar(
         select(Finding.status).where(
             Finding.workspace_id == twin.workspace_id,
@@ -1187,7 +1324,9 @@ def _apply_simulated_declaration(
     pending = pending_document_labels(db, twin)
     next_step = f"待补：{'、'.join(pending)[:260]}。" if pending else ""
     twin.recommendation_summary = f"{explanation}{next_step}{remaining_risk(db, twin)}"
-    twin.recommendation_main_blocker = next_step or remaining_risk(db, twin)
+    twin.recommendation_main_blocker = next_step or remaining_risk(db, twin) or None
+    if demo_input_labels(db, twin) == []:
+        twin.recommendation_state = "ready_for_next_step"
     _record_event(
         db,
         twin,
@@ -1288,7 +1427,9 @@ def apply_report(
     risk = remaining_risk(db, twin)
     next_step = f"其余买方要求：{'、'.join(remaining)[:260]}。{risk}" if remaining else risk
     twin.recommendation_summary = f"{explanation}{next_step}"
-    twin.recommendation_main_blocker = next_step if status == "met" else explanation
+    twin.recommendation_main_blocker = (next_step or None) if status == "met" else explanation
+    if demo_input_labels(db, twin) == []:
+        twin.recommendation_state = "ready_for_next_step"
     _record_event(
         db,
         twin,
