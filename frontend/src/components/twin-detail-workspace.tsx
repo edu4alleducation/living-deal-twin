@@ -374,7 +374,7 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
     </div>
     <header className={styles.heading}>
       <h1>{deal.title}</h1>
-      <div className={styles.meta}><span className={styles.stage}>{stageLabel(deal.commercial_stage)}</span><span>版本 {deal.revision}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+      <div className={styles.meta}><span className={styles.stage}>{stageLabel(deal.commercial_stage)}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
     </header>
     {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
     <TwinOverview

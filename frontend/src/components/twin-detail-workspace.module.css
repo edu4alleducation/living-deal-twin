@@ -9,7 +9,7 @@
   white-space: nowrap;
 }
 .back:hover, .tool:hover { color: #c5f2e1; }
-.heading { margin: 6px auto 27px; text-align: center; }
+.heading { margin: 21px 0 27px; }
 .heading h1 {
   margin: 0;
   font-size: clamp(1.7rem, 2.5vw, 2.65rem);
@@ -23,7 +23,6 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
   gap: 9px;
   color: #a3b7b0;
   font-size: 0.72rem;

@@ -64,7 +64,14 @@ export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: n
 }
 
 export function LogoMark() {
-  return <div className="grid size-9 shrink-0 place-items-center rounded-xl border border-teal-200/25 bg-teal-300/10 text-teal-100 shadow-[0_0_30px_rgb(54_211_181_/_0.12)]"><Icon name="spark" size={18} stroke={1.5} /></div>;
+  return (
+    <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-teal-200/25 bg-teal-300/10 text-teal-100 shadow-[0_0_30px_rgb(54_211_181_/_0.12)]" aria-hidden="true">
+      <span lang="zh-CN" className="relative size-7 text-[22px] leading-none font-semibold">
+        <span className="absolute inset-0 grid place-items-center [clip-path:inset(0_50%_0_0)]">分</span>
+        <span className="absolute inset-0 grid -scale-x-100 place-items-center [clip-path:inset(0_50%_0_0)]">分</span>
+      </span>
+    </span>
+  );
 }
 
 export function SectionHeading({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description?: string; action?: ReactNode }) {

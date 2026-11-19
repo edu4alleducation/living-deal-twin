@@ -29,7 +29,7 @@ export type TwinSectionProps = {
 };
 
 const sectionCopy: Record<TwinSectionName, { title: string }> = {
-  requirements: { title: "产品要求" },
+  requirements: { title: "产品适配" },
   risks: { title: "风险与判断" },
   evidence: { title: "证据档案" },
   actions: { title: "下一步行动" },
@@ -181,11 +181,19 @@ function RequirementsSection({
 
   if (!deal.requirements.length) return <EmptySection icon="file">还没有结构化要求，识别到要求后会出现在这里。</EmptySection>;
 
-  return <ol className={styles.requirements}>
-    {deal.requirements.map((requirement) => {
-      const finding = findingForRequirement(deal, requirement.id);
+  const rows = deal.requirements.map((requirement) => {
+    const finding = findingForRequirement(deal, requirement.id);
+    const supported = requirementSupported(requirement, finding);
+    const needsAttention = !supported && requirement.applicability !== "not_applicable" &&
+      requirement.review_status !== "rejected" && requirement.review_status !== "superseded";
+    return { requirement, finding, supported, needsAttention };
+  }).sort((left, right) => Number(right.needsAttention) - Number(left.needsAttention));
+
+  return <>
+    <div className={styles.requirementColumns}><span>我方可提供</span><span>买方要求</span></div>
+    <ol className={styles.requirements}>
+    {rows.map(({ requirement, finding, supported, needsAttention }) => {
       const comparison = finding?.comparison;
-      const supported = requirementSupported(requirement, finding);
       const isReviewable = canReview && requirement.review_status === "proposed";
       const expanded = expandedId === requirement.id;
       const uploadAction = canUpload && finding ? deal.actions.find((action) =>
@@ -193,7 +201,7 @@ function RequirementsSection({
       ) : undefined;
       const sources = new Set([...(requirement.clause_evidence_id ? [requirement.clause_evidence_id] : []), ...(finding?.evidence_ids ?? [])]);
       return (
-        <li key={requirement.id} className={styles.requirement} data-action={Boolean(uploadAction)}>
+        <li key={requirement.id} className={styles.requirement} data-pending={needsAttention}>
           <div className={styles.requirementHead}>
             <button
               type="button"
@@ -202,15 +210,16 @@ function RequirementsSection({
               aria-controls={`requirement-${requirement.id}`}
               onClick={() => setExpandedId(expanded ? null : requirement.id)}
             >
-              <span className={styles.requirementIcon}><Icon name={comparison ? "target" : "file"} size={14} /></span>
-              <strong>{requirement.label}</strong>
+              <span className={styles.requirementSupply}>
               {supported ? <StatusPill tone="good">已有证据支持</StatusPill> : requirement.applicability === "not_applicable" ? (
                 <StatusPill tone="muted">不适用</StatusPill>
               ) : requirement.review_status !== "accepted" ? (
                 <StatusPill tone={requirement.review_status === "proposed" ? "warn" : "muted"}>{reviewLabel(requirement.review_status)}</StatusPill>
               ) : requirement.applicability === "unresolved" ? (
                 <StatusPill tone="warn">适用性待确认</StatusPill>
-              ) : finding ? <FindingPill finding={finding} /> : <StatusPill tone="warn">待确认</StatusPill>}
+              ) : uploadAction ? <StatusPill tone="warn">待补充</StatusPill> : finding ? <FindingPill finding={finding} /> : <StatusPill tone="warn">待确认</StatusPill>}
+              </span>
+              <strong>{requirement.label}</strong>
             </button>
             {uploadAction ? (
               <button type="button" className={styles.uploadReport} disabled={busyAction !== null} onClick={() => onUpload(uploadAction.id)}>
@@ -244,7 +253,8 @@ function RequirementsSection({
         </li>
       );
     })}
-  </ol>;
+    </ol>
+  </>;
 }
 
 function RisksSection({ deal, onEvidence }: { deal: DealDetail; onEvidence: (id: string) => void }) {

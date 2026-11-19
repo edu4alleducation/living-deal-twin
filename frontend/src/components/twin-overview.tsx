@@ -1,4 +1,5 @@
 import Image from "next/image";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 
 import { Icon } from "@/components/ui";
@@ -16,20 +17,96 @@ export function getCounterparties(deal: DealDetail) {
   ];
 }
 
+const connections = [
+  { node: "requirements", path: "M100 90V169Q100 199 129 213L300 325" },
+  { node: "risks", path: "M300 90V325" },
+  { node: "evidence", path: "M500 90V169Q500 199 471 213L300 325" },
+  { node: "counterparty", path: "M160 325H300" },
+] as const;
+
+const circleConnections = connections.slice(0, 3);
+const signalInterval = 2.4;
+const travelTime = 1.35;
+const cycle = signalInterval * circleConnections.length;
+const arrival = travelTime / cycle;
+const orbRadius = 5;
+
 function GraphConnections({ active }: { active: TwinPanel }) {
   return (
-    <svg className={styles.lines} viewBox="0 0 1000 650" preserveAspectRatio="none" aria-hidden="true">
-      <g className={styles.desktopLines}>
-        <g data-active={active === "risks"}><path d="M410 126V216Q410 244 436 259L623 438" /><circle cx="499" cy="319" r="3" /></g>
-        <g data-active={active === "requirements"}><path d="M623 126V438" /><circle cx="623" cy="266" r="3.5" /></g>
-        <g data-active={active === "evidence"}><path d="M836 126V216Q836 244 810 259L623 438" /><circle cx="747" cy="319" r="3" /></g>
-        <g data-active={active === "counterparty"}><path d="M415 438H623" /><circle cx="469" cy="438" r="3" /></g>
-      </g>
-      <g className={styles.mobileLines}>
-        <g data-active={active === "risks"}><path d="M172 126V208Q172 236 204 263L500 360" /></g>
-        <g data-active={active === "requirements"}><path d="M500 126V408" /></g>
-        <g data-active={active === "evidence"}><path d="M828 126V208Q828 236 796 263L500 360" /></g>
-      </g>
+    <svg className={styles.lines} viewBox="0 0 600 450" preserveAspectRatio="none" aria-hidden="true">
+      {connections.map(({ node, path }) => (
+        <g key={node} data-source={node} data-active={active === node}>
+          <path d={path} />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+function TravelingSignals({ mascotRef }: { mascotRef: RefObject<HTMLSpanElement | null> }) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const [rim, setRim] = useState<{ rx: number; ry: number; stops: number[] }>();
+  const glowTiming = { begin: `${travelTime}s`, dur: `${signalInterval}s`, repeatCount: "indefinite" };
+
+  useLayoutEffect(() => {
+    const svg = svgRef.current;
+    const mascot = mascotRef.current;
+    if (!svg || !mascot) return;
+    const paths = Array.from(svg.querySelectorAll<SVGPathElement>("defs path"));
+    const measure = () => {
+      const { width, height } = svg.getBoundingClientRect();
+      if (!width || !height) return;
+      const scaleX = width / 600;
+      const scaleY = height / 450;
+      const radius = mascot.getBoundingClientRect().width / 2;
+      const stops = paths.map((path) => {
+        const length = path.getTotalLength();
+        let start = 0;
+        let end = length;
+        // Find the first contact in screen pixels, accounting for the stretched SVG.
+        for (let step = 0; step < 16; step += 1) {
+          const midpoint = (start + end) / 2;
+          const point = path.getPointAtLength(midpoint);
+          const dx = (point.x - 300) * scaleX;
+          const dy = (point.y - 325) * scaleY;
+          const distance = Math.hypot(dx, dy);
+          const reach = orbRadius * Math.hypot(dx * scaleX, dy * scaleY) / distance;
+          if (distance > radius + reach) start = midpoint;
+          else end = midpoint;
+        }
+        return start / length;
+      });
+      setRim({ rx: radius / scaleX, ry: radius / scaleY, stops });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(svg);
+    observer.observe(mascot);
+    return () => observer.disconnect();
+  }, [mascotRef]);
+
+  return (
+    <svg ref={svgRef} className={`${styles.lines} ${styles.signals}`} viewBox="0 0 600 450" preserveAspectRatio="none" aria-hidden="true">
+      <defs>{circleConnections.map(({ node, path }) => <path key={node} d={path} />)}</defs>
+      {rim && circleConnections.map(({ node, path }, index) => {
+        const timing = { begin: `${index * signalInterval}s`, dur: `${cycle}s`, repeatCount: "indefinite" };
+        return (
+          <circle key={node} data-source={node} className={styles.signal} r={orbRadius} opacity="0">
+            <animateMotion {...timing} path={path} keyPoints={`0;${rim.stops[index]};${rim.stops[index]}`} keyTimes={`0;${arrival};1`} calcMode="linear" />
+            <animate {...timing} attributeName="opacity" values="1;0;0" keyTimes={`0;${arrival};1`} calcMode="discrete" />
+          </circle>
+        );
+      })}
+      {rim ? <>
+        <ellipse className={styles.arrival} data-mascot-glow cx="300" cy="325" rx={rim.rx} ry={rim.ry} opacity="0">
+          <animate {...glowTiming} attributeName="opacity" values="1;.64;0;0" keyTimes="0;.07;.31;1" />
+        </ellipse>
+        <ellipse className={styles.arrivalRipple} cx="300" cy="325" rx={rim.rx} ry={rim.ry} opacity="0">
+          <animate {...glowTiming} attributeName="rx" values={`${rim.rx};${rim.rx * 1.3};${rim.rx * 1.3}`} keyTimes="0;.31;1" />
+          <animate {...glowTiming} attributeName="ry" values={`${rim.ry};${rim.ry * 1.3};${rim.ry * 1.3}`} keyTimes="0;.31;1" />
+          <animate {...glowTiming} attributeName="opacity" values=".72;0;0" keyTimes="0;.31;1" />
+        </ellipse>
+      </> : null}
     </svg>
   );
 }
@@ -44,6 +121,7 @@ type TwinOverviewProps = {
 };
 
 export function TwinOverview({ deal, selected, counts, onSelect, panelRef, children }: TwinOverviewProps) {
+  const mascotRef = useRef<HTMLSpanElement>(null);
   const counterparty = getCounterparties(deal)[0];
   const partySummary = counterparty?.company_name ?? deal.opportunity?.buyer_label ?? "交易方待确认";
   const market = deal.opportunity?.market;
@@ -52,8 +130,8 @@ export function TwinOverview({ deal, selected, counts, onSelect, panelRef, child
   const activeNode = selected === "actions" || selected === "activity" ? "recommendation" : selected;
   const pending = (count: number) => count ? `${count} 项待确认` : "暂无待确认";
   const nodes = [
-    { id: "risks", icon: "shield", label: "风险与判断", accessibleLabel: "查看风险与判断", count: pending(counts.pendingFindings), warn: counts.pendingFindings > 0 },
     { id: "requirements", icon: "target", label: "产品适配", accessibleLabel: "查看产品适配判断", count: pending(counts.pendingRequirements), warn: counts.pendingRequirements > 0 },
+    { id: "risks", icon: "shield", label: "风险与判断", accessibleLabel: "查看风险与判断", count: pending(counts.pendingFindings), warn: counts.pendingFindings > 0 },
     { id: "evidence", icon: "layers", label: "证据", accessibleLabel: "查看证据", count: `${counts.sources} 个来源`, warn: false },
   ] as const;
 
@@ -86,11 +164,12 @@ export function TwinOverview({ deal, selected, counts, onSelect, panelRef, child
           aria-controls="twin-inspector"
           onClick={() => onSelect("recommendation")}
         >
-          <span className={styles.mascotOrb}>
+          <span ref={mascotRef} className={styles.mascotOrb}>
             <Image src="/artwork/liu-kanshan-laptop.webp" alt="" width={230} height={220} unoptimized preload />
           </span>
           <span className={styles.mascotLabel}>查看 AI 建议</span>
         </button>
+        <TravelingSignals mascotRef={mascotRef} />
 
         <button
           type="button"

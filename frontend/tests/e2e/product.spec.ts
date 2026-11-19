@@ -28,7 +28,7 @@ test('evidence review updates only the dependent finding and survives navigation
   await page.getByRole('button',{name:'关闭证据',exact:true}).click();
   await page.getByRole('button',{name:'打开复核',exact:true}).click();
   await page.getByRole('button',{name:'接受并重新评估',exact:true}).click();
-  await expect(page.getByText('版本 3',{exact:true})).toBeVisible({timeout:15000});
+  await expect.poll(async () => (await snapshot(page)).revision, { timeout: 15000 }).toBe(before.revision + 1);
   await expect(page.getByRole('heading',{name:'复核提取结果',exact:true})).toHaveCount(0);
   const after=await snapshot(page);
   expect(after.findings.find(f=>f.check_key==='p100_model_test_report')?.status).toBe('met');
@@ -41,7 +41,8 @@ test('evidence review updates only the dependent finding and survives navigation
   await expect(page.getByRole('heading',{name:'活动记录',exact:true})).toBeVisible();
   await expect(page.getByText('已接受证据并更新关联判定。',{exact:true})).toBeVisible();
   await page.reload();
-  await expect(page.getByText('版本 3',{exact:true})).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
+  expect((await snapshot(page)).revision).toBe(after.revision);
   await page.screenshot({ animations: 'disabled',path:'test-results/mvp-twin.png',fullPage:true});
   expect(errors).toEqual([]);
 });
@@ -174,7 +175,15 @@ test('the Twin shows requirements, company details, and recommendations in one w
   const panel = page.getByRole('region', { name: '所选商机详情' });
   const product = page.getByRole('button', { name: '查看产品适配判断', exact: true });
   await expect(product).toHaveAttribute('aria-pressed', 'true');
-  await expect(panel.getByRole('heading', { name: '产品要求' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: '产品适配' })).toBeVisible();
+  await expect(panel.getByText('我方可提供', { exact: true })).toBeVisible();
+  await expect(panel.getByText('买方要求', { exact: true })).toBeVisible();
+  await expect(panel.getByRole('listitem').first()).toContainText('待补充');
+  const graph = page.getByRole('group', { name: '商机分身关联图' });
+  const graphBox = (await graph.boundingBox())!;
+  const panelBox = (await panel.boundingBox())!;
+  expect(panelBox.x).toBeGreaterThanOrEqual(graphBox.x + graphBox.width);
+  expect(panelBox.width).toBeGreaterThan(graphBox.width);
   await expect(panel.getByText('观测 110 m3/h', { exact: true })).toBeHidden();
   await page.screenshot({ animations: 'disabled', path: 'test-results/twin-visual-desktop.png', fullPage: true });
   await panel.getByText('流量达到 100 m³/h', { exact: true }).click();
@@ -191,16 +200,76 @@ test('the Twin shows requirements, company details, and recommendations in one w
   await expect(panel.getByRole('heading', { name: '澄清后准备' })).toBeVisible();
   await page.getByRole('button', { name: '查看风险与判断', exact: true }).click();
   await expect(panel.getByRole('heading', { name: '风险与判断' })).toBeVisible();
+  const signals = graph.locator('circle:has(animateMotion)');
+  await expect(signals).toHaveCount(3);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(signals.first()).toBeHidden();
+  await expect(graph.locator('[data-mascot-glow]')).toBeHidden();
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
 
   await page.setViewportSize({ width: 390, height: 844 });
   await product.click();
-  await expect(panel.getByRole('heading', { name: '产品要求' })).toBeVisible();
+  await expect(panel.getByRole('heading', { name: '产品适配' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
   await page.evaluate(() => window.scrollTo({top:0,behavior:'instant'}));
   await page.screenshot({ animations: 'disabled', path: 'test-results/twin-visual-mobile.png', fullPage: true });
   await page.getByRole('button', { name: '查看证据', exact: true }).click();
   await expect(panel.getByRole('heading', { name: '证据档案' })).toBeVisible();
   await expect(panel).toBeInViewport();
+});
+
+test('each Twin circle sends an orb to the mascot and the arrival briefly lights its rim', async ({ page }) => {
+  await page.goto(`/twins/${dealId}`);
+  const graph = page.getByRole('group', { name: '商机分身关联图' });
+  const signals = graph.locator('circle:has(animateMotion)');
+  for (const width of [1680, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expect(signals).toHaveCount(3);
+    const mascot = graph.getByRole('button', { name: '查看 AI 建议', exact: true });
+    await expect.poll(async () => {
+      const bounds = (await mascot.boundingBox())!;
+      const rim = (await graph.locator('[data-mascot-glow]').boundingBox())!;
+      return Math.max(
+        Math.abs(bounds.x + bounds.width / 2 - rim.x - rim.width / 2),
+        Math.abs(bounds.y + bounds.height / 2 - rim.y - rim.height / 2),
+        Math.abs(bounds.width - rim.width) / 2,
+      );
+    }).toBeLessThan(1.5);
+    const arrivals = await signals.evaluateAll((orbs) => {
+      const svg = (orbs[0] as SVGCircleElement).ownerSVGElement!;
+      const glow = svg.querySelector('[data-mascot-glow]')!;
+      const rim = glow.getBoundingClientRect();
+      const radius = rim.width / 2;
+      svg.pauseAnimations();
+      const samples = orbs.map((orb) => {
+        const motion = orb.querySelector('animateMotion')!;
+        const start = Number.parseFloat(motion.getAttribute('begin')!);
+        svg.setCurrentTime(start + 1.34);
+        const before = Number(getComputedStyle(orb).opacity);
+        const beforeGlow = Number(getComputedStyle(glow).opacity);
+        svg.setCurrentTime(start + 1.36);
+        const end = orb.getBoundingClientRect();
+        const dx = end.x + end.width / 2 - (rim.x + radius);
+        const dy = end.y + end.height / 2 - (rim.y + rim.height / 2);
+        const distance = Math.hypot(dx, dy);
+        const reach = Math.hypot(dx * end.width / 2, dy * end.height / 2) / distance;
+        const after = Number(getComputedStyle(orb).opacity);
+        const afterGlow = Number(getComputedStyle(glow).opacity);
+        svg.setCurrentTime(start + 2.22);
+        return { gap: distance - reach - radius, before, after, beforeGlow, afterGlow, settled: Number(getComputedStyle(glow).opacity) };
+      });
+      svg.unpauseAnimations();
+      return samples;
+    });
+    for (const result of arrivals) {
+      expect(Math.abs(result.gap)).toBeLessThan(1.5);
+      expect(result.before).toBe(1);
+      expect(result.beforeGlow).toBe(0);
+      expect(result.after).toBe(0);
+      expect(result.afterGlow).toBeGreaterThan(.6);
+      expect(result.settled).toBe(0);
+    }
+  }
 });
 
 test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
