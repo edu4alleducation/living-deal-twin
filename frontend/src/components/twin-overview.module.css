@@ -11,17 +11,6 @@
   align-items: start;
 }
 
-.scene::before {
-  content: "";
-  position: absolute;
-  z-index: -1;
-  pointer-events: none;
-  inset: -30px 0;
-  background:
-    radial-gradient(ellipse 18% 32% at 18% 67%, rgb(103 184 157 / .14), transparent),
-    radial-gradient(ellipse 34% 34% at 66% 34%, rgb(119 164 149 / .09), transparent);
-}
-
 .scene::after {
   content: "";
   position: absolute;
@@ -40,11 +29,12 @@
 }
 
 .graph {
+  --center-y: 72.222%;
   position: relative;
   container-type: inline-size;
   aspect-ratio: 4 / 3;
   min-height: 325px;
-  --center-y: 72.222%;
+  background: radial-gradient(ellipse 49% 32% at 50% var(--center-y), rgb(103 184 157 / .14), transparent);
 }
 
 .lines {
@@ -151,7 +141,6 @@
 .mascotOrb img { width: 78%; height: auto; }
 .mascot:hover .mascotOrb, .mascot[aria-pressed="true"] .mascotOrb {
   border-color: var(--mint);
-  box-shadow: 0 0 0 7px rgb(136 209 184 / .08), 0 0 24px rgb(136 209 184 / .15);
 }
 .arrival, .arrivalRipple {
   fill: none;
@@ -225,9 +214,9 @@
 
 @media (max-width: 960px) {
   .scene { grid-template-columns: minmax(0, 1fr); gap: 14px; }
-  .scene::before { background: radial-gradient(ellipse 50% 180px at 50% 245px, rgb(103 184 157 / .16), transparent); }
   .scene::after { display: none; }
   .graph {
+    --center-y: calc((100% - 76px) * .72222);
     width: min(100%, 600px);
     justify-self: center;
     padding-bottom: 66px;
@@ -237,7 +226,6 @@
   .node { top: calc((100% - 76px) * .2); width: calc(min(30cqw, clamp(100px, 28.8cqw, 154px)) * .9); }
   .nodeLabel { font-size: clamp(0.75rem, 2.7cqw, 1.08rem); }
   .nodeBadge { padding: 2px 6px; }
-  .mascot { top: calc((100% - 76px) * .72222); }
   .lines g[data-source="counterparty"] { display: none; }
   .buyer {
     --cut: polygon(8px 0, calc(100% - 8px) 0, 100% 8px, 100% calc(100% - 8px), calc(100% - 8px) 100%, 8px 100%, 0 calc(100% - 8px), 0 8px);
