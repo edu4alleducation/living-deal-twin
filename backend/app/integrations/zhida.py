@@ -24,10 +24,10 @@ MODELS: dict[AnalysisMode, str] = {
     "agent": ZHIDA_AGENT,
 }
 RESEARCH_FOCUS: dict[AnalysisMode, str] = {
-    "fast": "Give a brief readout and prioritize the one next verification step.",
+    "fast": "Answer the question directly and prioritize the most important verification step.",
     "thinking": (
-        "Compare the sources by jurisdiction, timing and scope. Flag any disagreement and "
-        "explain which cited gap matters most to the decision."
+        "Compare only the differences that change the decision, such as jurisdiction, timing, "
+        "or scope. Lead with the most important gap."
     ),
     "agent": (
         "Trace the question through the public sources. Return a short sequence of up to three "
@@ -42,6 +42,9 @@ If the supplied deal destination differs from a source's jurisdiction or trade d
 flag that gap and give the next verification step without claiming the source applies.
 If no source covers the deal destination, first ask the reviewer to obtain evidence specific
 to that destination. Do not recommend another market's paperwork for this deal.
+Treat general regulatory guidance as a lead. Name a certificate as mandatory only when
+the cited source establishes its applicability to this product, use, and destination.
+Otherwise say applicability is unconfirmed, and name the classification or scope to check.
 Do not assert entity matches, eligibility, sanctions clearance or contractual terms.
 Do not add sources, hyperlinks or facts absent from the excerpts.
 Return a JSON object with exactly these keys:
@@ -148,11 +151,18 @@ def synthesize(
     instructions = f"{INSTRUCTIONS}\n\n{RESEARCH_FOCUS[mode]}"
     if compact:
         instructions += (
-            "\nThis answer is for a Feishu card. Write one short takeaway, then list each "
-            "distinct missing item or next action in suggestions, at most three. "
-            "If there are three needed items, return three separate suggestions. "
-            "Keep summary under 220 characters and each suggestion under 100 characters. "
-            "Do not repeat suggestions in the summary or pad the list."
+            "\nThis answer will be displayed in a Feishu card. For a Chinese or mixed-language "
+            "message, use plain Chinese, retaining original names, models, and units. "
+            "Write one sentence that answers the question first. When evidence is inconclusive, "
+            "say which specific fact the sources cannot verify. Distinguish verified results "
+            "from pending checks, and never turn a missing record into a pass. "
+            "Put each distinct next step in its own suggestion, up to three, in priority order. "
+            "Start each suggestion with a concrete verb and name the document or fact to check. "
+            "For example: 向买方确认所需报告类型及实验室资质。 "
+            "Do not report an action as complete unless the excerpts establish it. "
+            "Keep the summary within 220 characters and each suggestion within 100 characters. "
+            "Use plain text inside each field. Leave headings and list markers to the app. "
+            "Avoid filler, repeated suggestions, and generic requests to confirm."
         )
     try:
         content = client.analysis_completion(
@@ -165,6 +175,9 @@ def synthesize(
         texts = [generated.summary, *(item.text for item in generated.suggestions)]
         if any(re.search(r"(?:https?://|www\.)", item, re.IGNORECASE) for item in texts):
             raise ValueError("Generated text contains an unapproved link")
+        if compact and re.search(r"[\u3400-\u9fff]", question):
+            if any(not re.search(r"[\u3400-\u9fff]", item) for item in texts):
+                raise ValueError("Generated text does not match the Chinese card language")
         evidence_ids = [refs[ref].id for ref in dict.fromkeys(generated.source_refs)]
         suggestions = [
             AnalysisSuggestion(

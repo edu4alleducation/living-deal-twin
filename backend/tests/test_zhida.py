@@ -186,7 +186,8 @@ def test_pdf_proposal_requires_verbatim_support_for_the_reference_and_quantity()
 
 
 @pytest.mark.parametrize("mode, steps", [("fast", (0, 1)), ("thinking", (0, 3)), ("agent", (1, 3))])
-def test_openai_request_bounds_card_length_and_supplies_destination(mode, steps):
+@pytest.mark.parametrize("compact", [False, True])
+def test_openai_request_bounds_card_length_and_supplies_destination(mode, steps, compact):
     def respond(request):
         body = json.loads(request.content)
         data = json.loads(body["input"].split("\n", 1)[1])
@@ -194,9 +195,9 @@ def test_openai_request_bounds_card_length_and_supplies_destination(mode, steps)
         format_spec = body["text"]["format"]
         assert format_spec["strict"] is True
         schema = format_spec["schema"]
-        assert schema["properties"]["summary"]["maxLength"] == 600
+        assert schema["properties"]["summary"]["maxLength"] == (220 if compact else 600)
         assert schema["properties"]["suggestions"].get("minItems", 0) == steps[0]
-        assert schema["properties"]["suggestions"]["maxItems"] == steps[1]
+        assert schema["properties"]["suggestions"]["maxItems"] == (3 if compact else steps[1])
         assert schema["properties"]["source_refs"]["items"]["enum"] == ["S1"]
         message = {
             "summary": "This is a China lead. Verify Singapore's requirements separately.",
@@ -238,6 +239,7 @@ def test_openai_request_bounds_card_length_and_supplies_destination(mode, steps)
             [AnalysisEvidence(EVIDENCE_ID, "China", "China import lead.")],
             mode=mode,
             destination="Singapore",
+            compact=compact,
         )
     assert output.status == "ok"
     assert output.evidence_ids == [EVIDENCE_ID]

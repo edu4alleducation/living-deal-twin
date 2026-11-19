@@ -612,7 +612,11 @@ def _attach_pdf(
         job.parameters = {**parameters, "reply_to": intake.parameters["sent_message_id"]}
         workflow = intake.parameters.get("workflow", "p100")
         if workflow == "performance":
-            from app.integrations.feishu_documents import REMAINING, apply_report
+            from app.integrations.feishu_documents import (
+                apply_report,
+                pending_document_labels,
+                remaining_risk,
+            )
         else:
             from app.integrations.feishu_p100 import REMAINING
             from app.integrations.feishu_p100 import apply_report as apply_demo_report
@@ -641,9 +645,12 @@ def _attach_pdf(
         title = "性能证据缺口已解决" if finding.status == "met" else "实测值仍未达到要求"
         if finding.check_key.startswith("buyer_document_"):
             title = "买方要求的文件已核验"
-        pending = twin.recommendation_summary.removeprefix(finding.explanation).strip() or REMAINING
         if workflow == "p100":
             pending = "\n".join(f"• {item.rstrip('。')}" for item in REMAINING.split("，"))
+            risks = ""
+        else:
+            pending = _card_bullets(pending_document_labels(db, twin))
+            risks = remaining_risk(db, twin)
         return _card(
             title,
             twin.title,
@@ -651,6 +658,7 @@ def _attach_pdf(
             sections=(
                 ("核对结果", finding.explanation),
                 ("报价前待办", pending),
+                ("其他核验", risks),
             ),
             compact=workflow == "p100",
         )
@@ -822,10 +830,8 @@ def _enquiry(
                 sections=(("当前情况", twin.recommendation_summary),),
                 compact=True,
             )
-        return _card(
-            card_title,
-            f"{twin.title}\n{twin.recommendation_summary}\n请在此卡片下补充实测报告。",
-            _case_link(settings, twin.id, previous.parameters.get("finding_key", CHECK)),
+        return _document_intake_card(
+            db, settings, twin, previous.parameters.get("finding_key", CHECK), card_title=card_title
         )
     if enquiry is not None and research is not None:
         twin = create_enquiry(
@@ -838,18 +844,40 @@ def _enquiry(
             "workflow": "performance",
             "finding_key": finding_key,
         }
-        return _card(
-            "已创建商机分身",
-            twin.title,
-            _case_link(settings, twin.id, finding_key),
-            sections=(
-                ("初步评估", twin.recommendation_summary),
-                ("下一步", "请在此卡片的讨论中补充所需证据。"),
-            ),
-        )
+        return _document_intake_card(db, settings, twin, finding_key)
     twin = create_twin(db, identity, job.event_key, file, filename)
     job.parameters = {**job.parameters, "deal_id": str(twin.id)}
     return _p100_intake_card(settings, twin.id, twin.title, FINDING)
+
+
+def _card_bullets(items: list[str]) -> str:
+    bullets = [f"• {item if len(item) <= 72 else item[:71] + '…'}" for item in items[:3]]
+    if len(items) > 3:
+        bullets.append(f"另有 {len(items) - 3} 项，请在网页查看。")
+    return "\n".join(bullets)
+
+
+def _document_intake_card(
+    db: Session,
+    settings: Settings,
+    twin: Deal,
+    finding_key: str,
+    *,
+    card_title: str = "已创建商机分身",
+) -> dict[str, Any]:
+    from app.integrations.feishu_documents import pending_document_labels, remaining_risk
+
+    pending = pending_document_labels(db, twin)
+    return _card(
+        card_title,
+        twin.title,
+        _case_link(settings, twin.id, finding_key),
+        sections=(
+            ("报价前还需", _card_bullets(pending)),
+            ("其他核验", remaining_risk(db, twin)),
+            ("提交方式", "请在此卡片的讨论中上传对应文件。" if pending else ""),
+        ),
+    )
 
 
 def _p100_intake_card(
@@ -910,6 +938,35 @@ def _revise_enquiry(
         twin.recommendation_summary,
         _case_link(settings, twin.id, finding.check_key),
     )
+
+
+def _report_followup(db: Session, job: FeishuInbox) -> dict[str, Any]:
+    report_job = db.scalar(
+        select(FeishuInbox)
+        .where(
+            FeishuInbox.id < job.id,
+            FeishuInbox.app_id == job.app_id,
+            FeishuInbox.tenant_key == job.tenant_key,
+            FeishuInbox.chat_id == job.chat_id,
+            FeishuInbox.workspace_id == job.workspace_id,
+            FeishuInbox.user_id == job.user_id,
+            FeishuInbox.operation == "attach",
+            FeishuInbox.parameters["reply_to"].as_string() == job.parameters["reply_to"],
+            FeishuInbox.finished_at.is_not(None),
+            FeishuInbox.last_error.is_(None),
+            FeishuInbox.response.is_not(None),
+        )
+        .order_by(FeishuInbox.id.desc())
+        .limit(1)
+    )
+    if report_job is None:
+        return _text("请在此商机卡片的讨论中上传报告，我会核对文件。")
+    response = report_job.response
+    if response["msg_type"] == "text" and response["content"]["text"].startswith(
+        "请确认报告是否对应"
+    ):
+        return _text("上一份报告未匹配要求，商机未更新。请重新上传 PDF，我会指出具体差异。")
+    return response
 
 
 def _response_for(
@@ -978,6 +1035,15 @@ def _response_for(
         question = job.parameters["question"]
         mode = job.parameters.get("mode")
         if job.operation == "conversation":
+            if (
+                card
+                and card.operation in INTAKE_OPERATIONS
+                and re.fullmatch(
+                    r"(?:你(?:自己|帮我)?看(?:一下)?|帮我(?:看看|核对(?:一下)?)(?:这份报告)?)[。！？?!]*",
+                    question.strip(),
+                )
+            ):
+                return _report_followup(db, job)
             mode = classify_question(ProviderClient(upstream.client, settings), question)
             if mode == "status":
                 return _status_card(db, settings, deal)

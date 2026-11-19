@@ -141,6 +141,9 @@ INSTRUCTIONS = (
     "test result, "
     "never a target, range, nominal value or estimate. For the original manual or certificate "
     "return {report:null, document: document}; a reference to a requested item does not qualify. "
+    "For reports, extract what the report actually says even if it might not satisfy a buyer's "
+    "requirement. Preserve the complete model identifier, including suffixes. For example, "
+    "DT-840 and DT-84 are different models. Never shorten or substitute either identifier. "
     "Return {report:null,document:null} if ambiguous."
 )
 
@@ -656,6 +659,16 @@ def _current_requirements(db: Session, twin: Deal) -> list[tuple[Finding, Requir
     )
 
 
+def pending_document_labels(db: Session, twin: Deal) -> list[str]:
+    return [
+        f"补充实测报告 · {requirement.label}"
+        if requirement.rule_type == RULE
+        else f"补充{requirement.label}"
+        for finding, requirement in _current_requirements(db, twin)
+        if finding.status != "met"
+    ]
+
+
 def _document_descriptor(item: DocumentClause) -> frozenset[str]:
     text = _normalized(item.quote)
     for value in (item.model, item.language):
@@ -708,7 +721,7 @@ def _matches_requirement(requirement: Requirement, evidence: Measurement | Docum
     )
 
 
-def _remaining_risk(db: Session, twin: Deal) -> str:
+def remaining_risk(db: Session, twin: Deal) -> str:
     status = db.scalar(
         select(Finding.status).where(
             Finding.workspace_id == twin.workspace_id,
@@ -756,9 +769,34 @@ def apply_report(
         for finding, requirement in current_rows
         if _matches_requirement(requirement, report)
     ]
-    if len(matches) != 1:
-        expected = "、".join(requirement.label for _, requirement in current_rows)[:450]
-        raise _as_text_error(f"请确认报告是否对应以下要求：{expected}。")
+    if not matches:
+        if isinstance(report, Measurement):
+            measured = [
+                (finding, requirement)
+                for finding, requirement in current_rows
+                if requirement.rule_type == RULE
+            ]
+            if len(measured) == 1:
+                finding, requirement = measured[0]
+                criterion = Measurement.model_validate(requirement.rule_inputs_json)
+                if _normalized(criterion.model) != _normalized(report.model):
+                    message = f"报告型号为 {report.model}，买方要求 {criterion.model}。本次未采纳。"
+                else:
+                    message = "报告的实测指标、单位或测试条件与买方要求不一致。本次未采纳。"
+                if finding.status != "met":
+                    conditions = "、".join(criterion.conditions)
+                    required = f"{requirement.label}，测试条件：{conditions}"[:220]
+                    message += f"请上传符合要求的实测报告（{required}）。"
+                raise _as_text_error(message)
+        expected = "、".join(
+            requirement.label for finding, requirement in current_rows if finding.status != "met"
+        )[:200]
+        message = "这份文件未匹配当前要求，本次未采纳。"
+        if expected:
+            message += f"请上传符合以下要求的文件：{expected}。"
+        raise _as_text_error(message)
+    if len(matches) > 1:
+        raise _as_text_error("这份报告对应多项要求。请注明要核验哪一项，本次未更新。")
     old, requirement = matches[0]
     if old.status == "met":
         raise APIError(409, "feishu_report_resolved", "此要求已获得证据支持。")
@@ -787,7 +825,7 @@ def apply_report(
         for finding, row in current_rows
         if finding.id != old.id and finding.status != "met"
     ]
-    risk = _remaining_risk(db, twin)
+    risk = remaining_risk(db, twin)
     next_step = f"其余买方要求：{'、'.join(remaining)[:260]}。{risk}" if remaining else risk
     twin.recommendation_summary = f"{explanation}{next_step}"
     twin.recommendation_main_blocker = next_step if status == "met" else explanation
@@ -948,9 +986,9 @@ def revise(
             select(Action).where(Action.deal_id == twin.id, Action.dedupe_key == CHECK)
         )
         action.state = "open"
-    remaining_risk = _remaining_risk(db, twin)
-    twin.recommendation_summary = f"{explanation}{remaining_risk}"
-    twin.recommendation_main_blocker = remaining_risk if status == "met" else explanation
+    risks = remaining_risk(db, twin)
+    twin.recommendation_summary = f"{explanation}{risks}"
+    twin.recommendation_main_blocker = risks if status == "met" else explanation
     _record_event(
         db,
         twin,

@@ -834,6 +834,9 @@ def test_document_workflow(
 
     enquiry("om_ax_enquiry", minimum)
     card = send(_message("ax_create", {"text": "/create-twin"}), "om_ax_enquiry")
+    assert "**报价前还需**" in deliveries[-1]["content"]
+    assert f"• 补充实测报告 · {sku}" in deliveries[-1]["content"]
+    assert "**提交方式**" in deliveries[-1]["content"]
     with sessions() as db:
         intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
         assert "deal_id" in intake.parameters, settings.analysis_responses
@@ -914,7 +917,7 @@ def test_document_workflow(
             "mismatch",
             f"{incompatible} at {condition}: measured {metric} was {observed} {unit}.",
             incompatible,
-            "请确认报告是否对应",
+            f"报告型号为 {incompatible}，买方要求 {sku}。本次未采纳。",
         ),
         ("invented", f"{sku} at {condition}: target {metric} was {observed} {unit}.", sku, "实测"),
         (
@@ -933,6 +936,16 @@ def test_document_workflow(
         send(_message(label, report, message_type="file"), card)
         assert error in deliveries[-1]["content"]
         assert state()["revision"] == before["revision"]
+        if label == "mismatch":
+            assert state()["actions"][0]["state"] == "open"
+            assert "请上传符合要求的实测报告" in deliveries[-1]["content"]
+            assert condition in deliveries[-1]["content"]
+            mismatch_reply = deliveries[-1]["content"]
+            request_count = len(settings.analysis_requests)
+            send(_message("review-followup", {"text": "你自己看"}), card)
+            assert deliveries[-1]["content"] == mismatch_reply
+            assert len(settings.analysis_requests) == request_count
+            assert state()["revision"] == before["revision"]
 
     if settings.ai_model_provider != "openai":
         quote = f"{sku}0 at {condition}: measured {metric} was {observed} {unit}."
@@ -1013,6 +1026,7 @@ def test_feishu_analysis_mode_delivers_cited_card(webhooks, question, mode, labe
     assert ("OpenAI" if live else "知答") in deliveries[-1]["content"]
     if live and mode == "agent":
         assert "• " in deliveries[-1]["content"], settings.analysis_responses
+        assert "还需核验" in deliveries[-1]["content"]
     assert f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
 
 
