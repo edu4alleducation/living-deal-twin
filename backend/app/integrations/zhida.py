@@ -115,8 +115,8 @@ def synthesize(
     compact: bool = False,
 ) -> ResearchAnalysis:
     requested_model = MODELS[mode]
-    model = client.analysis_model(requested_model)
-    provider = "OpenAI" if client.uses_openai else "Zhihu Zhida"
+    model = requested_model
+    provider = "Zhihu Zhida"
     if not client.analysis_ready():
         return ResearchAnalysis(
             status="not_configured", model=model, message=f"{provider} is unconfigured."
@@ -252,8 +252,8 @@ class PdfProposalResult(StrictModel):
 
 
 def extract_pdf_proposal(client: ProviderClient, excerpt: str | None) -> PdfProposalResult:
-    model = client.analysis_model(ZHIDA_FAST)
-    provider = "OpenAI" if client.uses_openai else "Zhihu Zhida"
+    model = ZHIDA_FAST
+    provider = "Zhihu Zhida"
     if not excerpt or not excerpt.strip():
         return PdfProposalResult(
             model=model,

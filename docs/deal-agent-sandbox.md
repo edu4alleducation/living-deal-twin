@@ -43,13 +43,13 @@ python3 scripts/agent_sandbox.py
 
 Each run creates a loopback-only disposable PostgreSQL cluster and seeds each Feishu scenario in a fresh schema. The process shuts down the cluster after the run. Running the command again recreates the baseline. Use `--trace /absolute/path/to/trace.jsonl` to keep a record of processed jobs, case revisions, document reads, model-call counts and delivery attempts. The trace records provider methods and paths, job outcomes, and saved deal events. It contains synthetic IDs and no credentials or document content.
 
-Use `python3 scripts/agent_sandbox.py --live-openai` to run the same application through Feishu callback and delivery simulators with the real OpenAI API. The command prompts for the key without echoing it when it is unavailable in the environment. Synthetic PDFs verify the enquiry, report and revision steps. The same run exercises the bot's Fast (`/summary`), natural-language evidence comparison and natural-language verification plans. Zhihu Search can be probed independently. The hosted Feishu and Vercel round trip is a separate deployment check.
+Use `python3 scripts/agent_sandbox.py --live-zhida` to run the same application through Feishu callback and delivery simulators with the live Zhida API. The command prompts for the key without echoing it when it is unavailable in the environment. Synthetic PDFs verify the enquiry, report and revision steps. The same run exercises the bot's Fast (`/summary`), natural-language evidence comparison and natural-language verification plans. Zhihu Search can be probed independently. The hosted Feishu and Vercel round trip is a separate deployment check.
 
 ## Shared product documents
 
 Open **我们公司**, select a product and upload a text PDF. Uploading revised bytes under the same filename creates a new version. Repeating the same upload returns the current version. A new Twin for the same model links the latest catalog excerpt as company context. A buyer revision keeps the earlier clause in the audit event and preserves the linked catalog context. The original product file is available to authorized users through the product document route.
 
-Use migration `0010_product_documents` before deploying the new web and API code. The OpenAI test configuration is `AI_MODEL_PROVIDER=openai` with `OPENAI_API_KEY` on the backend and Feishu worker. Fast uses low reasoning effort. Thinking and the verification plan use medium effort with different instructions. Zhihu Search keeps its own credential and can run independently of either reasoning model. `FEISHU_DOCUMENT_AGENT=true` enables document-driven creation and revision in the configured group. The P100 rehearsal still uses its own flag.
+Use migration `0010_product_documents` before deploying the new web and API code. Configure `ZHIHU_ACCESS_SECRET` on the backend and Feishu worker. Fast, Thinking and Agent use the Zhida API, and research runs through Zhihu Search. `FEISHU_DOCUMENT_AGENT=true` enables document-driven creation and revision in the configured group. The P100 rehearsal still uses its own flag.
 
 ## Acceptance cases
 

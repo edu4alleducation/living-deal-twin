@@ -41,40 +41,30 @@ def test_adverse_search_requires_exact_entity_attribution(
     name, record_subject, record_title, expected, has_source
 ):
     def response(request):
-        if request.method == "GET":
+        if request.url.host == "www.justice.gov":
             assert str(request.url) == DOCKET
             return httpx.Response(
                 200, headers={"content-type": "text/html"}, text=f"<h1>{DOCKET_TITLE}</h1>"
             )
-        search = json.loads(request.content)
-        assert search["tools"][0]["type"] == "web_search"
-        assert "justice.gov" in search["tools"][0]["filters"]["allowed_domains"]
-        assert json.loads(search["input"])["company"] == name
+        if request.method == "GET":
+            assert request.url.path.endswith("/global_search")
+            assert name in request.url.params["Query"]
+            return httpx.Response(200, json={"Code": 0, "Data": {"Items": [{
+                "Title": record_title or "Department of Justice · FCPA cases",
+                "Url": DOCKET,
+            }]}})
+        messages = json.loads(request.content)["messages"]
+        data = messages[0]["content"].split("<input_json>\n", 1)[1]
+        prompt = json.loads(data.removesuffix("\n</input_json>"))
+        assert prompt["company"] == name
+        assert DOCKET in prompt["sources"]
         records = [{"subject": record_subject, "url": DOCKET}] if record_subject else []
-        annotations = (
-            [{"type": "url_citation", "url": DOCKET, "title": record_title}] if records else []
-        )
-        return httpx.Response(
-            200,
-            json={
-                "status": "completed",
-                "output": [
-                    {"type": "web_search_call", "status": "completed"},
-                    {
-                        "role": "assistant",
-                        "content": [
-                            {
-                                "type": "output_text",
-                                "text": json.dumps({"records": records, "officers": []}),
-                                "annotations": annotations,
-                            }
-                        ],
-                    },
-                ],
-            },
-        )
+        return httpx.Response(200, json={"choices": [{
+            "finish_reason": "stop",
+            "message": {"content": json.dumps({"records": records, "officers": []})},
+        }]})
 
-    settings = SimpleNamespace(openai_api_key=SecretStr("offline-test"))
+    settings = SimpleNamespace(zhihu_access_secret=SecretStr("offline-test"))
     with httpx.Client(transport=httpx.MockTransport(response)) as client:
         company, officers = adverse_records(ProviderClient(client, settings), name, "FR")
     assert company.status == expected
@@ -99,7 +89,8 @@ def test_market_and_screening_results_remain_independent():
     ]
 
     class OfflineProvider:
-        settings = SimpleNamespace(openai_api_key=None)
+        def analysis_ready(self):
+            return False
 
         def gleif(self, name, limit):
             return ProviderResult("gleif", "ok", "", now, [company])

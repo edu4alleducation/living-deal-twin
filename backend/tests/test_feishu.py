@@ -70,8 +70,6 @@ def webhooks(tmp_path, monkeypatch):
         feishu_p100_demo=False,
         feishu_document_agent=False,
         feishu_due_diligence=False,
-        ai_model_provider="zhida",
-        openai_api_key=None,
         opensanctions_api_key=SecretStr("mock-screening-key"),
         wto_eping_subscription_key=None,
         web_base_url="https://demo.example.test",
@@ -133,25 +131,6 @@ def webhooks(tmp_path, monkeypatch):
             return httpx.Response(200, json={"data": []})
         if request.url.host == "api.opensanctions.org":
             return httpx.Response(200, json={"responses": {"subject": {"results": []}}})
-        if request.url.host == "api.openai.com":
-            inputs = json.loads(request.content)
-            source_prompt = json.loads(inputs["input"].partition("\n")[2])
-            settings.analysis_requests.append(source_prompt)
-            if "Simulated transport outage" in source_prompt.get("excerpt", ""):
-                return httpx.Response(429)
-            with httpx.Client(trust_env=False) as live:
-                response = live.send(request)
-                data = response.json()
-                settings.analysis_responses.append(
-                    [
-                        part.get("text")
-                        for item in data.get("output", [])
-                        for part in item.get("content", [])
-                        if part.get("type") == "output_text"
-                    ]
-                )
-                return response
-
         if request.url.host == "developer.zhihu.com":
             if request.method == "GET":
                 return httpx.Response(
@@ -173,6 +152,13 @@ def webhooks(tmp_path, monkeypatch):
             _, _, prompt_data = message.partition("\n\n<input_json>\n")
             source_prompt = json.loads(prompt_data.removesuffix("\n</input_json>"))
             settings.analysis_requests.append(source_prompt)
+            if os.getenv("FEISHU_LIVE_ZHIDA") == "1":
+                if "Simulated transport outage" in source_prompt.get("excerpt", ""):
+                    return httpx.Response(429, headers={"Retry-After": "4"})
+                with httpx.Client(timeout=50, trust_env=False) as live:
+                    response = live.send(request)
+                settings.analysis_responses.append(response.status_code)
+                return response
             answer = {
                 "summary": "材料支持有限的数量比较。",
                 "source_refs": ["S1"],
@@ -193,7 +179,7 @@ def webhooks(tmp_path, monkeypatch):
                 }
             if "kind" in source_prompt:
                 if source_prompt["excerpt"] not in settings.document_results:
-                    return httpx.Response(429)
+                    return httpx.Response(429, headers={"Retry-After": "4"})
                 answer = settings.document_results[source_prompt["excerpt"]]
             return httpx.Response(
                 200,
@@ -774,9 +760,8 @@ def test_document_workflow(
     settings.feishu_document_agent = True
     settings.feishu_due_diligence = True
     settings.zhihu_access_secret = SecretStr("mock-secret")
-    if os.getenv("FEISHU_LIVE_OPENAI") == "1":
-        settings.ai_model_provider = "openai"
-        settings.openai_api_key = SecretStr(os.environ["OPENAI_API_KEY"])
+    if os.getenv("FEISHU_LIVE_ZHIDA") == "1":
+        settings.zhihu_access_secret = SecretStr(os.environ["ZHIHU_ACCESS_SECRET"])
     market = f"Buyer: {buyer}. Destination: {country}."
     incompatible = f"{sku}-B"
     product_id = uuid.uuid4()
@@ -1053,7 +1038,7 @@ def test_document_workflow(
             assert json.loads(deliveries[-1]["content"]) == {"text": "抱歉，我无法回答这个问题。"}
             assert state()["revision"] == before["revision"]
 
-    if settings.ai_model_provider != "openai":
+    if os.getenv("FEISHU_LIVE_ZHIDA") != "1":
         quote = f"{sku}0 at {condition}: measured {metric} was {observed} {unit}."
         report = file("om_prefix", [quote], {"report": measurement(observed, quote)})
         send(_message("prefix", report, message_type="file"), card)
@@ -1103,7 +1088,7 @@ def test_document_workflow(
             uuid.UUID(twin_id)
         ]
     assert state()["revision"] == final["revision"]
-    assert len(downloads) == (9 if settings.ai_model_provider == "openai" else 10)
+    assert len(downloads) == (9 if os.getenv("FEISHU_LIVE_ZHIDA") == "1" else 10)
 
 
 @pytest.mark.parametrize(
@@ -1117,10 +1102,9 @@ def test_document_workflow(
 def test_feishu_analysis_mode_delivers_cited_card(webhooks, question, mode, label):
     client, settings, deliveries, _, _ = webhooks
     settings.zhihu_access_secret = SecretStr("stub-secret")
-    live = os.getenv("FEISHU_LIVE_OPENAI") == "1"
+    live = os.getenv("FEISHU_LIVE_ZHIDA") == "1"
     if live:
-        settings.ai_model_provider = "openai"
-        settings.openai_api_key = SecretStr(os.environ["OPENAI_API_KEY"])
+        settings.zhihu_access_secret = SecretStr(os.environ["ZHIHU_ACCESS_SECRET"])
     client.post(f"{ROOT}/events", json=_message("open"))
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     message = _message("analysis", {"text": question})
@@ -1189,10 +1173,9 @@ def test_concurrent_twin_edits_have_one_winner(webhooks):
 def test_natural_language_followup_uses_old_case_thread_and_fast_router(webhooks):
     client, settings, deliveries, _, sessions = webhooks
     settings.zhihu_access_secret = SecretStr("stub-secret")
-    live = os.getenv("FEISHU_LIVE_OPENAI") == "1"
+    live = os.getenv("FEISHU_LIVE_ZHIDA") == "1"
     if live:
-        settings.ai_model_provider = "openai"
-        settings.openai_api_key = SecretStr(os.environ["OPENAI_API_KEY"])
+        settings.zhihu_access_secret = SecretStr(os.environ["ZHIHU_ACCESS_SECRET"])
     client.post(f"{ROOT}/events", json=_message("open"))
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     anchor = "om_" + deliveries[0]["uuid"]

@@ -37,7 +37,7 @@ from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations.due_diligence import Check, market_key
 from app.integrations.providers import (
-    ZHIDA_FAST,
+    ZHIDA_THINKING,
     ProviderClient,
     ProviderItem,
     ProviderResult,
@@ -179,7 +179,7 @@ def _model_result(
         raise _as_text_error("文档提取服务尚未配置。请联系管理员后重试。")
     try:
         completion = client.analysis_completion(
-            ZHIDA_FAST,
+            ZHIDA_THINKING,
             INSTRUCTIONS + correction,
             json.dumps({"kind": kind, "excerpt": parsed.passage}, ensure_ascii=False),
             schema=(EnquiryResult if kind == "enquiry" else ReportResult).model_json_schema(),

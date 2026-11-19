@@ -16,14 +16,14 @@ ROOT = Path(__file__).resolve().parents[1]
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--trace", type=Path)
-    parser.add_argument("--live-openai", action="store_true")
+    parser.add_argument("--live-zhida", action="store_true")
     args = parser.parse_args()
     env = os.environ.copy()
-    env.pop("FEISHU_LIVE_OPENAI", None)
+    env.pop("FEISHU_LIVE_ZHIDA", None)
     env.pop("FEISHU_TEST_TRACE", None)
-    if args.live_openai:
-        env["FEISHU_LIVE_OPENAI"] = "1"
-        env["OPENAI_API_KEY"] = env.get("OPENAI_API_KEY") or getpass("OpenAI API key: ")
+    if args.live_zhida:
+        env["FEISHU_LIVE_ZHIDA"] = "1"
+        env["ZHIHU_ACCESS_SECRET"] = env.get("ZHIHU_ACCESS_SECRET") or getpass("Zhihu Access Secret: ")
     if args.trace:
         trace = args.trace.resolve()
         trace.write_text("", encoding="utf-8")
@@ -80,10 +80,10 @@ def main() -> int:
             )
             url = f"postgresql+psycopg://{origin}/agent_test"
             env.update(FEISHU_TEST_DATABASE_URL=url, TEST_DATABASE_URL=url)
-            tests = ["tests/test_feishu.py"] if args.live_openai else ["tests"]
+            tests = ["tests/test_feishu.py"] if args.live_zhida else ["tests"]
             options = (
                 ["-k", "document_workflow or analysis_mode or natural_language"]
-                if args.live_openai
+                if args.live_zhida
                 else []
             )
             run = subprocess.run(
