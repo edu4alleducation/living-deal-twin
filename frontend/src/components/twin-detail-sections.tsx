@@ -13,6 +13,7 @@ type TwinSectionName = "requirements" | "risks" | "evidence" | "actions" | "acti
 
 export type TwinSectionProps = {
   section: TwinSectionName;
+  initialFinding?: string;
   deal: DealDetail;
   busyAction: string | null;
   capabilities: Capability[];
@@ -125,7 +126,7 @@ function EmptySection({ icon, children }: { icon: string; children: string }) {
 export function TwinSection({
   section, deal, busyAction, capabilities, onEvidence, onDocument, onUpload, onResolve,
   onReviewRequirement, onShowReviews, nativeEvidence, reviewDocumentId,
-  onSelectDocumentReview, onReviewDocument,
+  onSelectDocumentReview, onReviewDocument, initialFinding,
 }: TwinSectionProps) {
   const copy = sectionCopy[section];
   const claimsReady = !nativeEvidence && deal.active_jobs.some((job) => job.status === "needs_review");
@@ -145,7 +146,7 @@ export function TwinSection({
     </div>
     <div className={styles.content}>
       {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} canUpload={canUpload} /> : null}
-      {section === "risks" ? <RisksSection deal={deal} onEvidence={onEvidence} /> : null}
+      {section === "risks" ? <RisksSection deal={deal} onEvidence={onEvidence} initialFinding={initialFinding} /> : null}
       {section === "evidence" ? (
         <EvidenceSection
           deal={deal}
@@ -257,11 +258,11 @@ function RequirementsSection({
   </>;
 }
 
-function RisksSection({ deal, onEvidence }: { deal: DealDetail; onEvidence: (id: string) => void }) {
+function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding">) {
   if (!deal.findings.length) return <EmptySection icon="warning">当前没有可展示的判断。</EmptySection>;
 
   return <div className={styles.list}>
-    {deal.findings.map((finding) => {
+    {[...deal.findings].sort((a, b) => Number(b.check_key === initialFinding) - Number(a.check_key === initialFinding)).map((finding) => {
       const label = finding.requirement_id ? deal.requirements.find((requirement) => requirement.id === finding.requirement_id)?.label : undefined;
       const evidenceIds = finding.evidence_ids ?? [];
       return <article key={finding.id} className={styles.riskRow}>

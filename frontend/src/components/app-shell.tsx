@@ -51,7 +51,11 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
     }).catch((error: unknown) => {
       if (cancelled) return;
       if (error instanceof ApiError && error.status === 401 && getApiSource() === "backend") {
-        router.replace(`/sign-in?return_to=${encodeURIComponent(pathname)}`);
+        const finding = new URLSearchParams(window.location.search).get("finding");
+        const returnTo = /^\/twins\/[a-z0-9-]+$/i.test(pathname) && finding && /^[a-z0-9_-]{1,120}$/i.test(finding)
+          ? `${pathname}?finding=${finding}`
+          : pathname;
+        router.replace(`/sign-in?return_to=${encodeURIComponent(returnTo)}`);
         return;
       }
       const message = error instanceof ApiError ? error.message : "登录状态暂时不可用，请重试。";

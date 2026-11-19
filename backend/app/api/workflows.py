@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -156,7 +157,14 @@ class CreateDeal(StrictModel):
         return self
 
 
-def _record_manual_lead(db: Session, workspace_id: uuid.UUID, lead: ManualLead) -> Opportunity:
+def _record_manual_lead(
+    db: Session,
+    workspace_id: uuid.UUID,
+    lead: ManualLead,
+    *,
+    provenance: Literal["provided", "synthetic"],
+    deadline: datetime | None,
+) -> Opportunity:
     external_id = str(lead.submission_id)
     digest = hashlib.sha256(lead.model_dump_json().encode()).hexdigest()
     existing = db.execute(
@@ -188,7 +196,7 @@ def _record_manual_lead(db: Session, workspace_id: uuid.UUID, lead: ManualLead) 
         retrieved_at=utc_now(),
         content_sha256=digest,
         source_url=str(lead.source_url) if lead.source_url else None,
-        provenance="provided",
+        provenance=provenance,
     )
     db.add(source)
     db.flush()
@@ -203,6 +211,7 @@ def _record_manual_lead(db: Session, workspace_id: uuid.UUID, lead: ManualLead) 
         market=lead.market,
         buyer_label=lead.counterparty_name,
         counterparty_role=lead.counterparty_role,
+        deadline_at=deadline,
     )
     db.add(opportunity)
     db.flush()
@@ -296,11 +305,31 @@ def create_deal(
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
 ) -> DealDetail:
+    deal = open_deal(db, identity, body)
+    outcome = _detail(db, deal)
+    db.commit()
+    return outcome
+
+
+def open_deal(
+    db: Session,
+    identity: Identity,
+    body: CreateDeal,
+    *,
+    manual_provenance: Literal["provided", "synthetic"] = "provided",
+    manual_deadline: datetime | None = None,
+) -> Deal:
     mutations.require_editor(identity)
     workspace_id = identity.workspace_id
     db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
     opportunity = (
-        _record_manual_lead(db, workspace_id, body.lead)
+        _record_manual_lead(
+            db,
+            workspace_id,
+            body.lead,
+            provenance=manual_provenance,
+            deadline=manual_deadline,
+        )
         if body.lead
         else db.scalar(
             select(Opportunity).where(
@@ -341,7 +370,7 @@ def create_deal(
         )
     )
     if existing:
-        return _detail(db, existing)
+        return existing
     source = (
         db.get(SourceSnapshot, opportunity.source_snapshot_id)
         if opportunity.source_snapshot_id
@@ -418,9 +447,7 @@ def create_deal(
         )
     )
     db.flush()
-    outcome = _detail(db, deal)
-    db.commit()
-    return outcome
+    return deal
 
 
 @router.patch("/deals/{deal_id}", response_model=DealDetail)

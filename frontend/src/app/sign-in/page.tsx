@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 function safeReturnTo(value: unknown): string {
   if (typeof value !== "string") return "/twins";
-  return /^\/(?:twins|companies)(?:\/[a-z0-9-]+)?$|^\/(?:knowledge|settings(?:\/connections)?)$/i.test(value)
+  return /^\/(?:twins(?:\/[a-z0-9-]+(?:\?finding=[a-z0-9_-]{1,120})?)?|companies(?:\/[a-z0-9-]+)?|knowledge|settings(?:\/connections)?)$/i.test(value)
     ? value
     : "/twins";
 }
@@ -33,7 +33,7 @@ export default async function SignInPage({ searchParams }: {
           <p className="mt-4 text-sm leading-7 text-slate-400">
             {localFixtures ? "本地样例工作区，未连接真实飞书认证。" : localBackend ? "使用本地数据库中的团队工作区。" : "使用飞书登录团队工作区。"}
           </p>
-          <a href={`/api/v1/auth/${signInPath}/start?return_to=${returnTo}`} className="signal-button mt-8 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-teal-200/25 bg-teal-300/12 px-4 text-sm font-semibold text-teal-50 transition hover:border-teal-200/40 hover:bg-teal-300/20">
+          <a href={`/api/v1/auth/${signInPath}/start?return_to=${encodeURIComponent(returnTo).replaceAll("%2F", "/")}`} className="signal-button mt-8 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl border border-teal-200/25 bg-teal-300/12 px-4 text-sm font-semibold text-teal-50 transition hover:border-teal-200/40 hover:bg-teal-300/20">
             <Icon name="link" size={16} />
             {localFixtures || localBackend ? "继续本地工作区" : "使用飞书继续"}
             <Icon name="arrow" size={15} />

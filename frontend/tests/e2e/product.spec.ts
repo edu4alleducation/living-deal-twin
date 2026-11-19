@@ -216,6 +216,9 @@ test('the Twin shows requirements, company details, and recommendations in one w
   await page.getByRole('button', { name: '查看证据', exact: true }).click();
   await expect(panel.getByRole('heading', { name: '证据档案' })).toBeVisible();
   await expect(panel).toBeInViewport();
+  await page.goto(`/twins/${dealId}?finding=p100_model_test_report`);
+  await expect(panel.getByRole('heading', { name: '风险与判断' })).toBeVisible();
+  await expect(panel.getByRole('article').first()).toContainText('P100 型号专项测试报告');
 });
 
 test('each Twin circle sends an orb to the mascot and the arrival briefly lights its rim', async ({ page }) => {

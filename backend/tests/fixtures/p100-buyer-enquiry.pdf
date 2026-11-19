@@ -1,0 +1,62 @@
+%PDF-1.3
+%‚„œ”
+1 0 obj
+<<
+/Producer (pypdf)
+>>
+endobj
+2 0 obj
+<<
+/Type /Pages
+/Count 1
+/Kids [ 4 0 R ]
+>>
+endobj
+3 0 obj
+<<
+/Type /Catalog
+/Pages 2 0 R
+>>
+endobj
+4 0 obj
+<<
+/Type /Page
+/Resources <<
+/Font <<
+/F1 <<
+/Type /Font
+/Subtype /Type1
+/BaseFont /Helvetica
+>>
+>>
+>>
+/MediaBox [ 0.0 0.0 595 842 ]
+/Parent 2 0 R
+/Contents 5 0 R
+>>
+endobj
+5 0 obj
+<<
+/Length 402
+>>
+stream
+BT /F1 14 Tf 46 776 Td (Demo: P100 buyer enquiry) Tj 0 -30 Td (Buyer: Muller Industrial GmbH) Tj 0 -30 Td (Market: Germany) Tj 0 -30 Td (Requested model: P100 industrial pump) Tj 0 -30 Td (Report condition: water at 20 C; head 30 m) Tj 0 -30 Td (Minimum verified flow: 100 m3/h) Tj 0 -30 Td (Quotation deadline: 2026-12-15 16:00 CET) Tj 0 -30 Td (Synthetic enquiry for the Living Deal Twin demo.) Tj ET
+endstream
+endobj
+xref
+0 6
+0000000000 65535 f 
+0000000015 00000 n 
+0000000054 00000 n 
+0000000113 00000 n 
+0000000162 00000 n 
+0000000343 00000 n 
+trailer
+<<
+/Size 6
+/Root 3 0 R
+/Info 1 0 R
+>>
+startxref
+796
+%%EOF

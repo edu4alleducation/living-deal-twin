@@ -1,4 +1,4 @@
-import { expect, test, type APIResponse, type Response } from "@playwright/test";
+import { expect, test, type APIResponse, type Page, type Response } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
@@ -14,6 +14,12 @@ const filename = "live-reference-review.pdf";
 function expectBackend(response: Response | APIResponse, status = 200) {
   expect(response.status()).toBe(status);
   expect(response.headers()["x-data-source"]).toBe("backend");
+}
+
+async function storedRevision(page: Page): Promise<number> {
+  const response = await page.request.get(dealUrl);
+  expectBackend(response);
+  return (await response.json()).revision;
 }
 
 test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review, and edits", async ({ page }) => {
@@ -89,7 +95,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
 
   await test.step("reassess expired evidence and read the persisted revision after reloading", async () => {
     await page.goto(`/twins/${dealId}`);
-    await expect(page.getByText("版本 1", { exact: true })).toBeVisible();
+    expect(await storedRevision(page)).toBe(1);
     const pendingRefresh = page.waitForResponse(response =>
       response.request().method() === "POST" && new URL(response.url()).pathname === `${dealUrl}/refresh`,
     );
@@ -99,9 +105,9 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     expect(refresh.request().postDataJSON()).toEqual({ base_revision: 1 });
     expect(refresh.request().headers()["x-csrf-token"]).toBeTruthy();
 
-    await expect(page.getByText("版本 2", { exact: true })).toBeVisible();
+    expect(await storedRevision(page)).toBe(2);
     await page.reload();
-    await expect(page.getByText("版本 2", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: dealTitle, exact: true })).toBeVisible();
     const detail = await page.request.get(dealUrl);
     expectBackend(detail);
     expect(await detail.json()).toMatchObject({ id: dealId, revision: 2 });
@@ -159,7 +165,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
       },
     });
     await expect(document).toContainText("已采纳");
-    await expect(page.getByText("版本 4", { exact: true })).toBeVisible();
+    expect(await storedRevision(page)).toBe(4);
   });
 
   await test.step("edit the stored opportunity and verify the change after a full reload", async () => {
@@ -173,21 +179,24 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     await expect(page.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
     await page.reload();
     await expect(page.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
-    await expect(page.getByText("版本 5", { exact: true })).toBeVisible();
+    expect(await storedRevision(page)).toBe(5);
   });
 });
 
 test("protected deep links return after sign-in and logout revokes the backend session", async ({ page }) => {
   const detailPath = `/twins/${dealId}`;
-  await page.goto(detailPath);
+  const findingLink = `${detailPath}?finding=qualifying_reference_units`;
+  await page.goto(findingLink);
   await expect(page).toHaveURL(/\/sign-in\?return_to=/);
   const signIn = page.getByRole("link", { name: "继续本地工作区", exact: true });
-  await expect(signIn).toHaveAttribute("href", `/api/v1/auth/local/start?return_to=${detailPath}`);
+  await expect(signIn).toHaveAttribute("href", `/api/v1/auth/local/start?return_to=${detailPath}%3Ffinding%3Dqualifying_reference_units`);
   await signIn.click();
 
   const edit = page.getByRole("button", { name: "编辑", exact: true });
   await expect(edit).toBeEnabled();
   expect(new URL(page.url()).pathname).toBe(detailPath);
+  expect(new URL(page.url()).searchParams.get("finding")).toBe("qualifying_reference_units");
+  await expect(page.getByRole("region", { name: "风险与判断", exact: true })).toBeVisible();
 
   const session = await page.request.get("/api/v1/session");
   expectBackend(session);
@@ -228,7 +237,7 @@ test("protected deep links return after sign-in and logout revokes the backend s
   await page.goto(detailPath);
   await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
   await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
-  await expect(page.getByText(`版本 ${revision}`, { exact: true })).toBeVisible();
+  expect(await storedRevision(page)).toBe(revision);
 });
 
 test("a backend outage shows an explicit retry, then recovers the real deal list", async ({ page }) => {

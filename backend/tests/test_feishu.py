@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import time
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -15,10 +16,10 @@ from pydantic import SecretStr
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
-from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID
+from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity, get_current_identity
 from app.config import get_settings
 from app.db.base import Base
-from app.db.models import Deal, DealEvent, utc_now
+from app.db.models import Deal, DealEvent, Membership, User, utc_now
 from app.db.session import get_db
 from app.db.workflows import CaseJob, EvidenceDocument
 from app.errors import APIError, api_error_handler
@@ -31,6 +32,7 @@ APP = "cli_test"
 TENANT = "test-tenant"
 CHAT = "oc_test"
 ACTOR = "ou_test"
+ENGINEER = "ou_engineer"
 DRAIN_AUTH = {"Authorization": "Bearer mock-job-secret"}
 PDF = (Path(__file__).with_name("fixtures") / "demo-reference.pdf").read_bytes()
 
@@ -49,12 +51,15 @@ def webhooks(tmp_path, monkeypatch):
         feishu_tenant_key=TENANT,
         feishu_workspace_id=DEMO_WORKSPACE_ID,
         feishu_user_bindings={ACTOR: DEMO_USER_ID},
+        feishu_p100_demo=False,
         web_base_url="https://demo.example.test",
         job_secret="mock-job-secret",
         local_fixture_access=True,
         mock_delivery_failures=0,
         zhihu_access_secret=None,
         analysis_requests=[],
+        files={},
+        messages={},
     )
     engine = create_engine(f"sqlite:///{tmp_path / 'feishu.db'}")
     Base.metadata.create_all(engine)
@@ -66,6 +71,13 @@ def webhooks(tmp_path, monkeypatch):
     app = FastAPI()
     app.add_exception_handler(APIError, api_error_handler)
     app.include_router(feishu.router)
+    from app.api import routes, workflows
+
+    app.include_router(routes.router)
+    app.include_router(workflows.router)
+    app.dependency_overrides[get_current_identity] = lambda: Identity(
+        DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", str(DEMO_USER_ID)
+    )
     app.dependency_overrides[get_settings] = lambda: settings
 
     def db_session():
@@ -100,13 +112,20 @@ def webhooks(tmp_path, monkeypatch):
         assert request.headers["Authorization"] == "Bearer tenant-token"
         if "/resources/" in request.url.path:
             downloads.append(request.url)
-            return httpx.Response(200, content=PDF)
+            return httpx.Response(200, content=settings.files.get(request.url.path, PDF))
+        if request.method == "GET":
+            message = settings.messages.get(request.url.path.rsplit("/", 1)[-1])
+            return httpx.Response(
+                200, json={"code": 0, "data": {"items": [message] if message else []}}
+            )
         assert request.url.path == "/open-apis/im/v1/messages"
         deliveries.append(json.loads(request.content))
         if settings.mock_delivery_failures:
             settings.mock_delivery_failures -= 1
             return httpx.Response(503)
-        return httpx.Response(200, json={"code": 0, "data": {"message_id": "om_response"}})
+        return httpx.Response(
+            200, json={"code": 0, "data": {"message_id": "om_" + deliveries[-1]["uuid"]}}
+        )
 
     monkeypatch.setattr(
         feishu,
@@ -362,3 +381,106 @@ def test_official_socket_dispatcher_reuses_authorized_inbox(webhooks):
     dispatcher._do_without_validation(json.dumps(denied).encode())
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert len(deliveries) == 1
+
+
+def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
+    client, settings, deliveries, downloads, sessions = webhooks
+    engineer_id = uuid.uuid4()
+    with sessions.begin() as db:
+        db.add(User(id=engineer_id, auth_subject=str(engineer_id), display_name="Demo engineer"))
+        db.flush()
+        db.add(Membership(workspace_id=DEMO_WORKSPACE_ID, user_id=engineer_id, role="editor"))
+    settings.feishu_user_bindings[ENGINEER] = engineer_id
+
+    enquiry_id = "om_buyer_pdf"
+    enquiry_filename = "p100-buyer-enquiry.pdf"
+    report_filename = "p100-performance-report.pdf"
+    fixtures = Path(__file__).with_name("fixtures")
+    settings.messages[enquiry_id] = {
+        "message_id": enquiry_id,
+        "chat_id": CHAT,
+        "msg_type": "file",
+        "sender": {"id": ACTOR, "id_type": "open_id"},
+        "body": {
+            "content": json.dumps({"file_key": "file_enquiry", "file_name": enquiry_filename})
+        },
+    }
+    settings.files.update(
+        {
+            f"/open-apis/im/v1/messages/{enquiry_id}/resources/file_enquiry": (
+                fixtures / enquiry_filename
+            ).read_bytes(),
+            "/open-apis/im/v1/messages/om_report/resources/file_report": (
+                fixtures / report_filename
+            ).read_bytes(),
+        }
+    )
+    enquiry = _message("p100", {"text": "@_user_1 Create a Twin for this enquiry."})
+    enquiry["event"]["message"]["parent_id"] = enquiry_id
+    assert client.post(f"{ROOT}/events", json=enquiry).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+
+    settings.feishu_p100_demo = True
+    standalone = _message(
+        "buyer_pdf",
+        {"file_key": "file_enquiry", "file_name": enquiry_filename},
+        message_type="file",
+    )
+    assert client.post(f"{ROOT}/events", json=standalone).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    for _ in range(2):
+        assert client.post(f"{ROOT}/events", json=enquiry).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "P90" in deliveries[0]["content"]
+    assert "请直接回复此卡片" in deliveries[0]["content"]
+    clean_card_id = "om_" + deliveries[0]["uuid"]
+    with sessions() as db:
+        intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "p100_demo"))
+        twin_id = intake.parameters["deal_id"]
+        assert intake.parameters["sent_message_id"] == clean_card_id
+        assert db.get(Deal, uuid.UUID(twin_id)).commercial_stage == "evaluating"
+    assert f"/twins/{twin_id}?finding=p100_model_test_report" in deliveries[0]["content"]
+    twin_url = f"/api/v1/deals/{twin_id}"
+    response = client.get(twin_url)
+    assert response.status_code == 200
+    before = response.json()
+    assert before["product"]["sku"] == "P100"
+    assert before["opportunity"]["deadline_at"].startswith("2026-12-15T15:00")
+    assert before["opportunity"]["provenance"] == "synthetic"
+    assert len(before["parties"]) == 2
+    assert before["actions"][0]["state"] == "open"
+    old_findings = {row["check_key"]: row for row in before["findings"]}
+    assert old_findings["p100_model_test_report"]["status"] == "unresolved"
+
+    reply = _message(
+        "report",
+        {"file_key": "file_report", "file_name": report_filename},
+        actor=ENGINEER,
+        message_type="file",
+    )
+    reply["event"]["message"]["parent_id"] = clean_card_id
+    for _ in range(2):
+        assert client.post(f"{ROOT}/events", json=reply).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert len(downloads) == 2
+    assert "性能证据缺口已解决" in deliveries[1]["content"]
+    assert "实测流量为 108 m³/h" in deliveries[1]["content"]
+    assert "交易方身份及筛查仍待核实" in deliveries[1]["content"]
+    assert "德国市场合规要求仍待确认" in deliveries[1]["content"]
+    assert f"/twins/{twin_id}?finding=p100_model_test_report" in deliveries[1]["content"]
+    updated = client.get(twin_url).json()
+    assert updated["revision"] == before["revision"] + 1
+    assert updated["commercial_stage"] == "evaluating"
+    assert updated["actions"][0]["state"] == "completed"
+    new_findings = {row["check_key"]: row for row in updated["findings"]}
+    assert new_findings.pop("p100_model_test_report")["status"] == "met"
+    old_findings.pop("p100_model_test_report")
+    assert new_findings == old_findings
+    assert updated["activity"][0]["actor_id"] == str(engineer_id)
+    report = next(row for row in updated["documents"] if row["filename"] == report_filename)
+    evidence = client.get(f"{twin_url}/evidence/{report['id']}").json()
+    assert "Flow: 108 m3/h" in evidence["quote"]
+    assert "实测流量为 108 m³/h" in evidence["summary"]
+    downloaded_report = client.get(f"{twin_url}/documents/{report['id']}/file")
+    assert downloaded_report.status_code == 200
+    assert downloaded_report.content == (fixtures / report_filename).read_bytes()

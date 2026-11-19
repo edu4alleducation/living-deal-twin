@@ -40,11 +40,13 @@ function stageOptions(): Array<{ value: Stage; label: string }> {
   ];
 }
 
-export function TwinDetailWorkspace({ dealId }: { dealId: string }) {
-  return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent dealId={dealId} /></WorkspaceShell>;
+type TwinDetailProps = { dealId: string; initialFinding?: string };
+
+export function TwinDetailWorkspace(props: TwinDetailProps) {
+  return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent {...props} /></WorkspaceShell>;
 }
 
-function TwinDetailContent({ dealId }: { dealId: string }) {
+function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
   const sessionState = useSession();
   const nativeEvidence = sessionState.source === "backend";
   const [deal, setDeal] = useState<DealDetail | null>(null);
@@ -89,6 +91,7 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
     productApi.getDeal(dealId).then((result) => {
       if (cancelled) return;
       setDeal(result);
+      if (result.findings.some((finding) => finding.check_key === initialFinding)) selectSection("risks");
       setDraftTitle(result.title);
       setDraftStage(result.commercial_stage);
       setError(null);
@@ -99,7 +102,7 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [dealId, reloadToken]);
+  }, [dealId, initialFinding, reloadToken, selectSection]);
 
   const loadDeal = useCallback(async () => {
     try {
@@ -391,6 +394,7 @@ function TwinDetailContent({ dealId }: { dealId: string }) {
       ) : (
         <TwinSection
           section={panel}
+          initialFinding={initialFinding}
           deal={deal}
           busyAction={busyAction}
           capabilities={sessionState.session?.capabilities ?? []}

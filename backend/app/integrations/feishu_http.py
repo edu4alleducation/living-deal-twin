@@ -153,8 +153,8 @@ class FeishuClient:
             self.token = token
         return {"Authorization": f"Bearer {self.token}"}
 
-    def send(self, chat_id: str, key: uuid.UUID, message: dict[str, Any]) -> None:
-        self._response_json(
+    def send(self, chat_id: str, key: uuid.UUID, message: dict[str, Any]) -> str | None:
+        result = self._response_json(
             self.client.post(
                 "/open-apis/im/v1/messages",
                 headers=self._headers(),
@@ -167,6 +167,17 @@ class FeishuClient:
                 },
             )
         )
+        message_id = json_object(result.get("data")).get("message_id")
+        return message_id if isinstance(message_id, str) else None
+
+    def get_message(self, message_id: str) -> dict[str, Any]:
+        result = self._response_json(
+            self.client.get(f"/open-apis/im/v1/messages/{message_id}", headers=self._headers())
+        )
+        items = json_object(result.get("data")).get("items")
+        if not isinstance(items, list) or len(items) != 1:
+            raise APIError(422, "feishu_enquiry_file", "请回复买方的询盘 PDF。")
+        return json_object(items[0])
 
     def download_pdf(
         self, message_id: str, file_key: str, filename: str | None
