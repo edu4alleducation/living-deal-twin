@@ -618,7 +618,8 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     assert client.post(f"{ROOT}/events", json=repeat_pending).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     existing_card = json.loads(deliveries.pop()["content"])
-    assert existing_card["header"]["title"]["content"] == "已找到此询盘的商机分身"
+    assert existing_card["header"]["title"]["content"] == "已有商机"
+    assert existing_card["header"]["template"] == "blue"
     assert existing_card["body"] == intake_card["body"]
     assert len(downloads) == 1
 
@@ -634,7 +635,8 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
         assert client.post(f"{ROOT}/events", json=reply).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert len(downloads) == 2
-    assert "性能证据缺口已解决" in deliveries[1]["content"]
+    assert "实测达标" in deliveries[1]["content"]
+    assert json.loads(deliveries[1]["content"])["header"]["template"] == "green"
     assert "演示案例" not in deliveries[1]["content"]
     assert "**报价前待办**" in deliveries[1]["content"]
     assert "✅" not in deliveries[1]["content"] and "⚠️" not in deliveries[1]["content"]
@@ -941,6 +943,9 @@ def test_document_workflow(
             assert "请上传符合要求的实测报告" in deliveries[-1]["content"]
             assert condition in deliveries[-1]["content"]
             mismatch_reply = deliveries[-1]["content"]
+            header = json.loads(mismatch_reply)["header"]
+            assert header["title"]["content"] == "报告未匹配"
+            assert header["template"] == "orange"
             request_count = len(settings.analysis_requests)
             send(_message("review-followup", {"text": "你自己看"}), card)
             assert deliveries[-1]["content"] == mismatch_reply
@@ -957,7 +962,7 @@ def test_document_workflow(
     quote = f"{sku} at {condition}: observed {metric} was {observed} {unit}."
     report = file("om_ax_report", [quote], {"report": measurement(observed, quote)})
     send(_message("ax_report", report, message_type="file"), card)
-    assert "性能证据缺口已解决" in deliveries[-1]["content"], settings.analysis_responses
+    assert "实测达标" in deliveries[-1]["content"], settings.analysis_responses
     assert f"{observed} {unit}" in deliveries[-1]["content"]
     assert "交易方筛查与市场合规仍需核实" in deliveries[-1]["content"]
     after = state()
@@ -968,7 +973,7 @@ def test_document_workflow(
     enquiry("om_ax_revision", revised)
     send(_message("ax_revision", {"text": f"/revise-requirement {twin_id}"}), "om_ax_revision")
     final = state()
-    assert "已重新核对修订要求" in deliveries[-1]["content"], settings.analysis_responses
+    assert "要求已更新" in deliveries[-1]["content"], settings.analysis_responses
     assert final["revision"] == after["revision"] + 1
     assert final["actions"][0]["state"] == "open"
     assert findings(final)["enquiry_performance"]["status"] == "not_met"
@@ -1021,7 +1026,9 @@ def test_feishu_analysis_mode_delivers_cited_card(webhooks, question, mode, labe
     client.post(f"{ROOT}/events", json=message)
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert len(settings.analysis_requests) == (1 if mode == "fast" else 2)
-    assert f"**{label}**" in deliveries[-1]["content"]
+    header = json.loads(deliveries[-1]["content"])["header"]
+    assert header["title"]["content"] == label
+    assert header["template"] == "purple"
     assert "基于当前商机的" in deliveries[-1]["content"], settings.analysis_responses
     assert ("OpenAI" if live else "知答") in deliveries[-1]["content"]
     if live and mode == "agent":
@@ -1096,7 +1103,7 @@ def test_natural_language_followup_uses_old_case_thread_and_fast_router(webhooks
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert settings.analysis_requests[0]["purpose"] == "intent"
     assert len(settings.analysis_requests) == 2
-    assert "**证据对比**" in deliveries[-1]["content"]
+    assert json.loads(deliveries[-1]["content"])["header"]["title"]["content"] == "证据对比"
     if live:
         assert "OpenAI · 基于当前商机" in deliveries[-1]["content"]
     else:
@@ -1160,7 +1167,7 @@ def test_manual_and_certificate_are_independent_requirements(webhooks):
     reply["event"]["message"]["parent_id"] = "om_" + deliveries[-1]["uuid"]
     client.post(f"{ROOT}/events", json=reply)
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
-    assert "买方要求的文件已核验" in deliveries[-1]["content"]
+    assert "文件已核验" in deliveries[-1]["content"]
     state = client.get(f"/api/v1/deals/{twin}").json()
     current = {item["check_key"]: item for item in state["findings"] if item["is_current"]}
     assert current["buyer_document_1"]["status"] == "met"

@@ -457,6 +457,7 @@ def _card(
     *,
     sections: tuple[tuple[str, str], ...] = (),
     compact: bool = False,
+    template: str = "blue",
 ) -> dict[str, Any]:
     elements = []
     blocks = [(label, paragraph) for label, paragraph in [(None, text), *sections] if paragraph]
@@ -482,7 +483,7 @@ def _card(
         "msg_type": "interactive",
         "content": {
             "schema": "2.0",
-            "header": {"title": _plain_text(title[:80]), "template": "blue"},
+            "header": {"title": _plain_text(title[:80]), "template": template},
             "body": body,
         },
     }
@@ -549,8 +550,8 @@ def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
         else []
     )
     return _card(
+        "商机摘要",
         detail.title,
-        "",
         _case_link(settings, deal.id),
         buttons,
         sections=(
@@ -642,9 +643,9 @@ def _attach_pdf(
             )
         else:
             twin, finding = apply_demo_report(db, identity, target.id, file, filename)
-        title = "性能证据缺口已解决" if finding.status == "met" else "实测值仍未达到要求"
+        title = "实测达标" if finding.status == "met" else "实测未达标"
         if finding.check_key.startswith("buyer_document_"):
-            title = "买方要求的文件已核验"
+            title = "文件已核验"
         if workflow == "p100":
             pending = "\n".join(f"• {item.rstrip('。')}" for item in REMAINING.split("，"))
             risks = ""
@@ -661,6 +662,7 @@ def _attach_pdf(
                 ("其他核验", risks),
             ),
             compact=workflow == "p100",
+            template="green" if finding.status == "met" else "orange",
         )
     if getattr(settings, "feishu_document_agent", False):
         raise APIError(422, "feishu_report_thread", "请在对应商机的机器人卡片下回复实测报告。")
@@ -684,8 +686,8 @@ def _attach_pdf(
         notify_feishu=False,
     )
     return _card(
-        deal.title,
-        f"PDF 证据已接收。修订版本：{updated.result_revision}",
+        "已接收证据",
+        f"{deal.title}\n修订版本：{updated.result_revision}",
         _case_link(settings, deal_id),
     )
 
@@ -809,7 +811,7 @@ def _enquiry(
             "deal_id": str(twin.id),
             "workflow": previous.parameters.get("workflow", "p100"),
         }
-        card_title = "已找到此询盘的商机分身"
+        card_title = "已有商机"
         if job.parameters["workflow"] == "p100":
             report = db.scalar(
                 select(Finding).where(
@@ -863,7 +865,7 @@ def _document_intake_card(
     twin: Deal,
     finding_key: str,
     *,
-    card_title: str = "已创建商机分身",
+    card_title: str = "已建商机",
 ) -> dict[str, Any]:
     from app.integrations.feishu_documents import pending_document_labels, remaining_risk
 
@@ -886,7 +888,7 @@ def _p100_intake_card(
     title: str,
     finding_key: str,
     *,
-    card_title: str = "已创建商机分身",
+    card_title: str = "已建商机",
 ) -> dict[str, Any]:
     return _card(
         card_title,
@@ -934,9 +936,10 @@ def _revise_enquiry(
     )
     job.parameters = {**job.parameters, "workflow": "performance"}
     return _card(
-        "已重新核对修订要求",
-        twin.recommendation_summary,
+        "要求已更新",
+        f"{twin.title}\n{twin.recommendation_summary}",
         _case_link(settings, twin.id, finding.check_key),
+        template="green" if finding.status == "met" else "orange",
     )
 
 
@@ -1060,10 +1063,10 @@ def _response_for(
             mode or "fast", "证据摘要"
         )
         return _card(
-            deal.title,
-            "",
+            label,
+            f"{deal.title}\n\n{response}",
             _case_link(settings, deal.id, finding_key),
-            sections=((label, response),),
+            template="purple",
         )
     if job.operation == "open_deal":
         _open_deal(db, job, deal.id)
@@ -1085,7 +1088,12 @@ def _response_for(
                 Finding.deal_id == deal.id,
             )
         )
-        return _card(deal.title, action.title, _case_link(settings, deal.id, finding_key))
+        return _card(
+            "待办事项",
+            f"{deal.title}\n{action.title}",
+            _case_link(settings, deal.id, finding_key),
+            template="orange",
+        )
     job.parameters = {**job.parameters, "deal_id": str(deal.id)}
     return _status_card(db, settings, deal)
 
@@ -1175,7 +1183,11 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                             **job.parameters,
                             "reply_to": card.parameters["sent_message_id"],
                         }
-                response = _text(_user_error(error))
+                response = (
+                    _card("报告未匹配", error.message, template="orange")
+                    if job.operation == "attach" and error.code == "feishu_report_mismatch"
+                    else _text(_user_error(error))
+                )
             job.response = response
             db.commit()
         message_id = upstream.send(

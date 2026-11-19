@@ -787,14 +787,14 @@ def apply_report(
                     conditions = "、".join(criterion.conditions)
                     required = f"{requirement.label}，测试条件：{conditions}"[:220]
                     message += f"请上传符合要求的实测报告（{required}）。"
-                raise _as_text_error(message)
+                raise APIError(422, "feishu_report_mismatch", message)
         expected = "、".join(
             requirement.label for finding, requirement in current_rows if finding.status != "met"
         )[:200]
         message = "这份文件未匹配当前要求，本次未采纳。"
         if expected:
             message += f"请上传符合以下要求的文件：{expected}。"
-        raise _as_text_error(message)
+        raise APIError(422, "feishu_report_mismatch", message)
     if len(matches) > 1:
         raise _as_text_error("这份报告对应多项要求。请注明要核验哪一项，本次未更新。")
     old, requirement = matches[0]
