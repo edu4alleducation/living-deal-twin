@@ -5,7 +5,7 @@ import json
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from urllib.parse import urlencode, urlsplit
 
@@ -36,6 +36,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.errors import APIError
+from app.integrations.due_diligence import MARKETS, market_key
 from app.integrations.feishu_answers import answer_from_public_evidence, classify_question
 from app.integrations.feishu_http import (
     FeishuClient,
@@ -540,6 +541,7 @@ def _selected_deal(db: Session, job: FeishuInbox) -> uuid.UUID:
 
 def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
     detail = _detail(db, deal)
+    opportunity = detail.opportunity
     status = {
         "investigate": "待调查",
         "clarify_and_prepare": "待澄清与准备",
@@ -566,12 +568,12 @@ def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
         else []
     )
     return _card(
-        detail.title,
+        _discussion_title(detail.title, opportunity.market if opportunity else None),
         "商机摘要",
         _case_link(settings, deal.id),
         buttons,
         sections=(
-            ("报价截止", _quote_deadline(db, deal)),
+            ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
             ("当前建议", f"{status} · {detail.recommendation.summary}"),
             ("待办", "\n".join(f"• {title[:100]}" for title in pending)),
         ),
@@ -880,15 +882,19 @@ def _card_bullets(items: list[str]) -> str:
     return "\n".join(bullets)
 
 
-def _quote_deadline(db: Session, twin: Deal) -> str:
-    if twin.opportunity_id is None:
-        return ""
-    deadline = db.scalar(
-        select(Opportunity.deadline_at).where(
-            Opportunity.id == twin.opportunity_id,
-            Opportunity.workspace_id == twin.workspace_id,
-        )
-    )
+def _discussion_title(title: str, market: str | None) -> str:
+    if re.search(r"询盘|采购|供货|合作|招标|商机", title):
+        return title
+    subject, separator, buyer = title.partition(" · ")
+    names = MARKETS.get(market_key(market), ()) if market else ()
+    country = next((name for name in names if re.search(r"[\u3400-\u9fff]", name)), "")
+    if not country:
+        country = market if market and re.fullmatch(r"[\u3400-\u9fff]+", market) else "海外"
+    topic = f"{country}采购询盘"
+    return f"{subject} {topic} · {buyer}" if separator else f"{topic} · {title}"
+
+
+def _quote_deadline(deadline: datetime | None) -> str:
     if deadline is None:
         return ""
     if deadline.tzinfo is None:
@@ -906,6 +912,16 @@ def _document_intake_card(
 ) -> dict[str, Any]:
     from app.integrations.feishu_documents import pending_document_labels, remaining_risk
 
+    opportunity = (
+        db.scalar(
+            select(Opportunity).where(
+                Opportunity.id == twin.opportunity_id,
+                Opportunity.workspace_id == twin.workspace_id,
+            )
+        )
+        if twin.opportunity_id
+        else None
+    )
     pending = pending_document_labels(db, twin)
     materials = "已收到买方询盘。"
     company_documents = db.scalar(
@@ -921,11 +937,11 @@ def _document_intake_card(
     if company_documents:
         materials += f"已关联 {company_documents} 份我方产品资料。"
     return _card(
-        twin.title,
+        _discussion_title(twin.title, opportunity.market if opportunity else None),
         intake_status,
         _case_link(settings, twin.id, finding_key),
         sections=(
-            ("报价截止", _quote_deadline(db, twin)),
+            ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
             ("已有资料", materials),
             ("报价前还需", _card_bullets(pending)),
             ("其他核验", remaining_risk(db, twin)),

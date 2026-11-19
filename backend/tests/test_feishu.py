@@ -842,7 +842,11 @@ def test_document_workflow(
 
     enquiry("om_ax_enquiry", minimum)
     card = send(_message("ax_create", {"text": "/create-twin"}), "om_ax_enquiry")
-    assert json.loads(deliveries[-1]["content"])["header"]["title"]["content"] == f"{sku} · {buyer}"
+    expected_market = {"Canada": "加拿大", "Australia": "澳大利亚"}[country]
+    assert (
+        json.loads(deliveries[-1]["content"])["header"]["title"]["content"]
+        == f"{sku} {expected_market}采购询盘 · {buyer}"
+    )
     assert "**报价截止**" in deliveries[-1]["content"]
     assert "2026-12-18 16:00（北京时间）" in deliveries[-1]["content"]
     assert "**已有资料**" in deliveries[-1]["content"]
