@@ -140,7 +140,9 @@ def _message_command(message: dict[str, Any]) -> tuple[str, dict[str, Any]] | No
         return "status", {"parent_id": parent_id, "root_id": root_id}
     if command in {"商机列表", "/twins"} and not parameters:
         return "list", {}
-    if command in {"帮助", "/help", "/start"} and not parameters:
+    if command == "/start" and not parameters:
+        return "start", {"parent_id": parent_id}
+    if command in {"帮助", "/help"} and not parameters:
         return "help", {}
     if command in {"订阅", "/subscribe"} and not parameters:
         return "subscribe", {}
@@ -367,7 +369,7 @@ def _ack_callback(
     if (
         getattr(settings, "feishu_p100_demo", False)
         and callback.operation == "attach"
-        and not callback.parameters.get("parent_id")
+        and not (callback.parameters.get("parent_id") or callback.parameters.get("root_id"))
         and callback.parameters.get("filename")
         in {"p100-buyer-enquiry.pdf", "p100-performance-report.pdf"}
     ):
@@ -588,6 +590,23 @@ def _attach_pdf(
     if identity.role not in {"owner", "editor"}:
         raise APIError(403, "feishu_upload_forbidden", "你没有上传证据的权限。")
     parameters = job.parameters
+    prompt = _thread_card(db, job, identity.workspace_id, ("enquiry_prompt",))
+    if prompt:
+        if job.user_id != prompt.user_id:
+            raise APIError(
+                403, "feishu_enquiry_forbidden", "请先发送 /start，再在自己的提示下上传询盘。"
+            )
+        message_id = parameters["message_id"]
+        job.operation = "create_enquiry"
+        job.parameters = {**parameters, "parent_id": message_id}
+        return _enquiry(
+            db,
+            settings,
+            upstream,
+            job,
+            identity,
+            attachment=(message_id, parameters["file_key"], parameters["filename"]),
+        )
     intake = _thread_card(db, job, identity.workspace_id, INTAKE_OPERATIONS)
     if intake:
         job.parameters = {**parameters, "reply_to": intake.parameters["sent_message_id"]}
@@ -711,7 +730,13 @@ def _prior_enquiry(
 
 
 def _enquiry(
-    db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
+    db: Session,
+    settings: Settings,
+    upstream: FeishuClient,
+    job: FeishuInbox,
+    identity: Identity,
+    *,
+    attachment: tuple[str, str, str | None] | None = None,
 ) -> dict[str, Any]:
     from app.integrations.due_diligence import assess
     from app.integrations.feishu_documents import CHECK, create_enquiry, extract_enquiry
@@ -722,7 +747,7 @@ def _enquiry(
     agent = getattr(settings, "feishu_document_agent", False)
     if not (demo or agent) or identity.role not in {"owner", "editor"}:
         raise APIError(403, "feishu_enquiry_forbidden", "你没有创建商机的权限。")
-    parent_id, file_key, filename = _enquiry_attachment(upstream, job)
+    parent_id, file_key, filename = attachment or _enquiry_attachment(upstream, job)
     previous = _prior_enquiry(db, job, parent_id)
     if previous is None:
         file, filename = upstream.download_pdf(parent_id, file_key, filename)
@@ -870,10 +895,26 @@ def _revise_enquiry(
 def _response_for(
     db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
 ) -> dict[str, Any]:
-    if job.operation == "help":
-        if getattr(settings, "feishu_document_agent", False):
+    intake_enabled = getattr(settings, "feishu_document_agent", False) or getattr(
+        settings, "feishu_p100_demo", False
+    )
+    if job.operation == "start" and intake_enabled:
+        try:
+            attachment = _enquiry_attachment(upstream, job)
+        except APIError as error:
+            if error.code != "feishu_enquiry_file":
+                raise
+        else:
+            filename = attachment[2]
+            if filename is None or filename.casefold().endswith(".pdf"):
+                job.operation = "create_enquiry"
+                return _enquiry(db, settings, upstream, job, identity, attachment=attachment)
+        job.operation = "enquiry_prompt"
+        return _text("请在此消息的讨论中上传买方询盘 PDF。")
+    if job.operation in {"help", "start"}:
+        if intake_enabled:
             return _text(
-                "1. 上传询盘 PDF，回复文件并发送「为这份询盘创建分身」。\n"
+                "1. 发送「/start」，在提示消息的讨论中上传买方询盘 PDF。\n"
                 "2. 在商机卡片的讨论中补充实测报告。\n"
                 "3. 发「/summary」查看摘要，也可以直接问问题。\n\n"
                 "发「商机列表」可查看已有商机。"
@@ -1054,7 +1095,7 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         message_id = upstream.send(
             job.chat_id, job.event_key, job.response, reply_to=job.parameters.get("reply_to")
         )
-        if (
+        if job.operation == "enquiry_prompt" or (
             job.operation in THREAD_OPERATIONS
             and "deal_id" in job.parameters
             and job.response["msg_type"] == "interactive"

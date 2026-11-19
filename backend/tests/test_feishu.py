@@ -509,7 +509,8 @@ def test_official_socket_dispatcher_reuses_authorized_inbox(webhooks):
     assert len(deliveries) == 1
 
 
-def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
+@pytest.mark.parametrize("start_first", [False, True])
+def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_first):
     client, settings, deliveries, downloads, sessions = webhooks
     engineer_id = uuid.uuid4()
     with sessions.begin() as db:
@@ -547,6 +548,8 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
 
     settings.feishu_p100_demo = True
+    enquiry = _message("p100", {"text": "@_user_1 /start"})
+    enquiry["event"]["message"]["parent_id"] = enquiry_id
     standalone = _message(
         "buyer_pdf",
         {"file_key": "file_enquiry", "file_name": enquiry_filename},
@@ -554,6 +557,21 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     )
     assert client.post(f"{ROOT}/events", json=standalone).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    if start_first:
+        start = _message("start", {"text": "@_user_1 /start"})
+        assert client.post(f"{ROOT}/events", json=start).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+        assert json.loads(deliveries[0]["content"]) == {
+            "text": "请在此消息的讨论中上传买方询盘 PDF。"
+        }
+        enquiry = _message(
+            "p100_enquiry_in_prompt",
+            {"file_key": "file_enquiry", "file_name": enquiry_filename},
+            message_type="file",
+            message_id=enquiry_id,
+        )
+        enquiry["event"]["message"]["root_id"] = "om_" + deliveries[0]["uuid"]
+        deliveries.clear()
     for _ in range(2):
         assert client.post(f"{ROOT}/events", json=enquiry).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
@@ -1150,6 +1168,7 @@ def test_start_and_summary_use_visible_shortcuts(webhooks):
     settings.feishu_document_agent = True
     for label, message in (
         ("start", "/start"),
+        ("help", "/help"),
         ("open", f"/twin {SYNTHETIC_DEAL_ID}"),
         ("summary", "/summary"),
         ("obsolete-ask", "/ask verify delivery"),
@@ -1157,6 +1176,26 @@ def test_start_and_summary_use_visible_shortcuts(webhooks):
         ("obsolete-plan", "/plan verify delivery"),
     ):
         client.post(f"{ROOT}/events", json=_message(label, {"text": message}))
-    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 3
-    assert "/summary" in deliveries[0]["content"]
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 4
+    assert json.loads(deliveries[0]["content"]) == {"text": "请在此消息的讨论中上传买方询盘 PDF。"}
+    assert "/summary" in deliveries[1]["content"]
     assert "**当前建议**" in deliveries[-1]["content"]
+
+
+def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhooks):
+    client, settings, deliveries, downloads, _ = webhooks
+    settings.feishu_document_agent = True
+    settings.messages["om_conversation"] = {
+        "message_id": "om_conversation",
+        "chat_id": CHAT,
+        "msg_type": "text",
+        "sender": {"id": ACTOR},
+        "body": {"content": json.dumps({"text": "Hello"})},
+    }
+    event = _message("start_in_thread", {"text": "/start"})
+    event["event"]["message"]["parent_id"] = "om_conversation"
+    client.post(f"{ROOT}/events", json=event)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert deliveries[-1]["msg_type"] == "text"
+    assert json.loads(deliveries[-1]["content"]) == {"text": "请在此消息的讨论中上传买方询盘 PDF。"}
+    assert downloads == []
