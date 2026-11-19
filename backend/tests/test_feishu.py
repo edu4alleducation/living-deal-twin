@@ -740,6 +740,7 @@ def _text_pdf(lines):
             NameObject("/Type"): NameObject("/Font"),
             NameObject("/Subtype"): NameObject("/Type1"),
             NameObject("/BaseFont"): NameObject("/Helvetica"),
+            NameObject("/Encoding"): NameObject("/WinAnsiEncoding"),
         }
     )
     page[NameObject("/Resources")] = DictionaryObject(
@@ -749,7 +750,7 @@ def _text_pdf(lines):
     )
     stream = DecodedStreamObject()
     text = " Tj 0 -18 Td ".join(f"({line})" for line in lines)
-    stream.set_data(f"BT /F1 10 Tf 40 740 Td {text} Tj ET".encode("ascii"))
+    stream.set_data(f"BT /F1 10 Tf 40 740 Td {text} Tj ET".encode("cp1252"))
     page[NameObject("/Contents")] = writer._add_object(stream)
     output = BytesIO()
     writer.write(output)
@@ -1815,7 +1816,17 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             ask("needed_after_report", 1)
 
     for label, model in [("wrong_declaration", "HL-F180"), ("matching_declaration", sku)]:
-        declaration = _text_pdf([
+        specimen = [
+            "EU declaration of conformity", "EN: EU declaration of conformity",
+            maker, "7 Example Works Road", "Ningbo, China",
+            "Electric vertical turbine fire pump assembly (1)",
+            f"Model: {model}", f"Serial number: {model}-DEMO-001",
+            "Union harmonisation legislation (2)",
+            "Regulation (EU) 2023/1230 (Machinery Regulation)",
+            "Ningbo, 25 February 2027", "Lin Qiao", "Lin Qiao", "Engineering Manager",
+            "SPECIMEN · NO LEGAL EFFECT 1",
+        ]
+        declaration = _text_pdf(specimen if matching_dossier else [
             "SIMULATED CONFORMITY DECLARATION - DEMO ONLY",
             f"Manufacturer: {maker}", "Address: 7 Example Works Road",
             "Product: Fire pump assembly", "Configuration: Complete fire pump assembly",

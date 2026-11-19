@@ -1250,8 +1250,48 @@ def _certificate_model_mismatch(
     )
 
 
+def _declaration_specimen(parsed: ParsedEvidence) -> str | None:
+    pages = parsed.pages or ((parsed.page_index, parsed.passage or ""),)
+    matches = [
+        page for _, page in pages
+        if re.search(r"(?im)^EU declaration of conformity\s*$", page)
+        and re.search(r"(?im)^SPECIMEN\s*·\s*NO LEGAL EFFECT(?:\s+\d+)?\s*$", page)
+    ]
+    return matches[0] if len(matches) == 1 else None
+
+
+def _specimen_declaration_fields(page: str, manufacturer: str, legislation: str) -> dict[str, str]:
+    lines = [line.strip() for line in page.splitlines()]
+    match = re.search(
+        rf"(?mi)^{re.escape(manufacturer)}\n(?P<address>(?:[^\n]+\n){{1,3}})"
+        r"(?P<product>[^\n]*fire pump assembly[^\n]*\(1\))\n"
+        r"Model:\s*(?P<model>[\w.-]+)\nSerial number:\s*(?P<serial>[^\n]+)$",
+        "\n".join(lines),
+    )
+    model_lines = [line for line in lines if line.casefold().startswith("model:")]
+    date = re.search(
+        r"(?m)^[^\n,]{2,60}, \d{1,2} [A-Za-z]+ \d{4}\n([^\n]+)\n\1\n[^\n]+$",
+        "\n".join(lines),
+    )
+    if not match or len(model_lines) != 1:
+        return {"Model": model_lines[0].partition(":")[2].strip()} if len(model_lines) == 1 else {}
+    return {
+        "Model": match["model"],
+        "Serial number": match["serial"],
+        "Manufacturer": manufacturer,
+        "Address": match["address"].strip(),
+        "Product": match["product"],
+        "Configuration": "Complete fire pump assembly",
+        **({"Legislation": legislation} if any(
+            line == legislation or line.startswith(legislation + " (") for line in lines
+        ) else {}),
+        **({"Place and date": date[0].splitlines()[0], "Signed for": date[1]} if date else {}),
+    }
+
+
 def _apply_simulated_declaration(
-    db: Session, actor: Identity, twin: Deal, data: bytes, filename: str, parsed: ParsedEvidence
+    db: Session, actor: Identity, twin: Deal, data: bytes, filename: str, parsed: ParsedEvidence,
+    *, specimen: str | None,
 ) -> tuple[Deal, Finding]:
     twin = lock_deal(db, actor, twin.id)
     opportunity = db.get(Opportunity, twin.opportunity_id)
@@ -1281,13 +1321,20 @@ def _apply_simulated_declaration(
         raise _as_text_error("演练声明仅可用于已关联演练产品的欧盟合规商机。")
     if old.status == "met":
         raise APIError(409, "feishu_report_resolved", "此商机的演练声明已核对。")
-    fields = {
-        key.strip(): value.strip()
-        for line in (parsed.passage or "").splitlines()
-        if ":" in line
-        for key, value in [line.split(":", 1)]
-        if value.strip()
-    }
+    legislation = (
+        "Regulation (EU) 2023/1230" if "2023/1230" in old.explanation else "Directive 2006/42/EC"
+    )
+    fields = (
+        _specimen_declaration_fields(specimen, manufacturer.legal_name, legislation)
+        if specimen
+        else {
+            key.strip(): value.strip()
+            for line in (parsed.passage or "").splitlines()
+            if ":" in line
+            for key, value in [line.split(":", 1)]
+            if value.strip()
+        }
+    )
     model = fields.get("Model")
     if model != product.sku:
         raise APIError(
@@ -1300,9 +1347,6 @@ def _apply_simulated_declaration(
         )
     if fields.get("Manufacturer") != manufacturer.legal_name:
         raise _as_text_error("声明中的制造商与本商机所供整机的制造商不符。")
-    legislation = (
-        "Regulation (EU) 2023/1230" if "2023/1230" in old.explanation else "Directive 2006/42/EC"
-    )
     if fields.get("Legislation") != legislation:
         raise _as_text_error(f"声明引用的法规与此商机不符，应为 {legislation}。")
     if not all(
@@ -1312,7 +1356,7 @@ def _apply_simulated_declaration(
         raise _as_text_error("声明缺少整机配置、产品标识、制造商地址或签署信息。")
 
     explanation = f"演练声明与 {product.sku} 整机及适用法规匹配。此结果仅用于演练。"
-    quote = f"Model: {model}\nLegislation: {legislation}"
+    quote = f"Model: {model}" if specimen else f"Model: {model}\nLegislation: {legislation}"
     source = _pdf(
         db, twin, data, filename, parsed, quote=quote, summary=explanation, provenance="synthetic"
     )
@@ -1357,8 +1401,11 @@ def apply_report(
     )
     if twin is None:
         raise APIError(404, "not_found", "Opportunity not found")
-    if SIMULATED_DECLARATION in (parsed.passage or "").splitlines():
-        return _apply_simulated_declaration(db, actor, twin, data, filename, parsed)
+    specimen = _declaration_specimen(parsed)
+    if SIMULATED_DECLARATION in (parsed.passage or "").splitlines() or specimen:
+        return _apply_simulated_declaration(
+            db, actor, twin, data, filename, parsed, specimen=specimen
+        )
     current_rows = _current_requirements(db, twin)
     report = _certificate_addendum(parsed, current_rows)
     if report is None:
