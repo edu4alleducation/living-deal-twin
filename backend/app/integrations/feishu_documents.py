@@ -445,6 +445,11 @@ def _criterion_text(criterion: Measurement) -> str:
     return f"{criterion.model} · {criterion.metric} ≥ {criterion.value:g} {criterion.unit}"
 
 
+def _measurement_threshold(criterion: Measurement) -> str:
+    metric = {"power output": "输出功率"}.get(_normalized(criterion.metric), criterion.metric)
+    return f"{metric} ≥ {criterion.value:g} {criterion.unit}"
+
+
 def create_enquiry(
     db: Session,
     actor: Identity,
@@ -660,13 +665,19 @@ def _current_requirements(db: Session, twin: Deal) -> list[tuple[Finding, Requir
 
 
 def pending_document_labels(db: Session, twin: Deal) -> list[str]:
-    return [
-        f"补充实测报告 · {requirement.label}"
-        if requirement.rule_type == RULE
-        else f"补充{requirement.label}"
-        for finding, requirement in _current_requirements(db, twin)
-        if finding.status != "met"
-    ]
+    labels = []
+    for finding, requirement in _current_requirements(db, twin):
+        if finding.status == "met":
+            continue
+        if requirement.rule_type != RULE:
+            labels.append(f"补充{requirement.label}")
+            continue
+        criterion = Measurement.model_validate(requirement.rule_inputs_json)
+        conditions = "、".join(criterion.conditions)
+        labels.append(
+            f"补充 {criterion.model} 实测报告（{_measurement_threshold(criterion)} · {conditions}）"
+        )
+    return labels
 
 
 def _document_descriptor(item: DocumentClause) -> frozenset[str]:
@@ -785,13 +796,10 @@ def apply_report(
                     reason = "实测指标、单位或测试条件与买方要求不一致。"
                 next_step = ""
                 if finding.status != "met":
-                    metric = {"power output": "输出功率"}.get(
-                        _normalized(criterion.metric), criterion.metric
-                    )
                     conditions = "、".join(criterion.conditions)[:160]
                     next_step = (
                         f"请在本讨论上传 {criterion.model} 实测报告。\n"
-                        f"• {metric} ≥ {criterion.value:g} {criterion.unit}\n"
+                        f"• {_measurement_threshold(criterion)}\n"
                         f"• 测试条件：{conditions}"
                     )
                 raise APIError(422, "feishu_report_mismatch", reason, {"next_step": next_step})

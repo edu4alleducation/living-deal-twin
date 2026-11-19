@@ -852,7 +852,10 @@ def test_document_workflow(
     assert "**已有资料**" in deliveries[-1]["content"]
     assert "已关联 1 份我方产品资料" in deliveries[-1]["content"]
     assert "**报价前还需**" in deliveries[-1]["content"]
-    assert f"• 补充实测报告 · {sku}" in deliveries[-1]["content"]
+    assert f"• 补充 {sku} 实测报告" in deliveries[-1]["content"]
+    assert condition in deliveries[-1]["content"]
+    assert "• 核实交易方身份及筛查结果" in deliveries[-1]["content"]
+    assert f"• 确认{expected_market}进口合规要求" in deliveries[-1]["content"]
     assert "**提交方式**" in deliveries[-1]["content"]
     with sessions() as db:
         intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
@@ -987,7 +990,8 @@ def test_document_workflow(
     send(_message("ax_report", report, message_type="file"), card)
     assert "实测达标" in deliveries[-1]["content"], settings.analysis_responses
     assert f"{observed} {unit}" in deliveries[-1]["content"]
-    assert "交易方筛查与市场合规仍需核实" in deliveries[-1]["content"]
+    assert "• 核实交易方身份及筛查结果" in deliveries[-1]["content"]
+    assert f"• 确认{expected_market}进口合规要求" in deliveries[-1]["content"]
     after = state()
     assert after["revision"] == before["revision"] + 1
     assert after["actions"][0]["state"] == "completed"

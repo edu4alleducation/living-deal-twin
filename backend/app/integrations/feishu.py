@@ -635,7 +635,6 @@ def _attach_pdf(
             from app.integrations.feishu_documents import (
                 apply_report,
                 pending_document_labels,
-                remaining_risk,
             )
         else:
             from app.integrations.feishu_p100 import REMAINING
@@ -670,7 +669,7 @@ def _attach_pdf(
             risks = ""
         else:
             pending = _card_bullets(pending_document_labels(db, twin))
-            risks = remaining_risk(db, twin)
+            risks = _pending_risk_bullets(db, twin, _deal_opportunity(db, twin))
         return _card(
             title,
             twin.title,
@@ -882,14 +881,17 @@ def _card_bullets(items: list[str]) -> str:
     return "\n".join(bullets)
 
 
+def _market_label(market: str | None) -> str:
+    names = MARKETS.get(market_key(market), ()) if market else ()
+    return next((name for name in names if re.search(r"[\u3400-\u9fff]", name)), market or "")
+
+
 def _discussion_title(title: str, market: str | None) -> str:
     if re.search(r"询盘|采购|供货|合作|招标|商机", title):
         return title
     subject, separator, buyer = title.partition(" · ")
-    names = MARKETS.get(market_key(market), ()) if market else ()
-    country = next((name for name in names if re.search(r"[\u3400-\u9fff]", name)), "")
-    if not country:
-        country = market if market and re.fullmatch(r"[\u3400-\u9fff]+", market) else "海外"
+    label = _market_label(market)
+    country = label if re.fullmatch(r"[\u3400-\u9fff]+", label) else "海外"
     topic = f"{country}采购询盘"
     return f"{subject} {topic} · {buyer}" if separator else f"{topic} · {title}"
 
@@ -902,6 +904,49 @@ def _quote_deadline(deadline: datetime | None) -> str:
     return f"{deadline.astimezone(timezone(timedelta(hours=8))):%Y-%m-%d %H:%M}（北京时间）"
 
 
+def _deal_opportunity(db: Session, twin: Deal) -> Opportunity | None:
+    if twin.opportunity_id is None:
+        return None
+    return db.scalar(
+        select(Opportunity).where(
+            Opportunity.id == twin.opportunity_id,
+            Opportunity.workspace_id == twin.workspace_id,
+        )
+    )
+
+
+def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | None) -> str:
+    statuses = dict(
+        db.execute(
+            select(Finding.check_key, Finding.status).where(
+                Finding.workspace_id == twin.workspace_id,
+                Finding.deal_id == twin.id,
+                Finding.is_current.is_(True),
+                Finding.check_key.in_(
+                    (
+                        "counterparty_identity",
+                        "counterparty_screening",
+                        "market_export",
+                        "market_import",
+                        "market_research_context",
+                    )
+                ),
+            )
+        ).all()
+    )
+    labels = []
+    if statuses.get("counterparty_identity") not in {None, "met"} or statuses.get(
+        "counterparty_screening"
+    ) not in {None, "met"}:
+        labels.append("核实交易方身份及筛查结果")
+    if statuses.get("market_export") not in {None, "met"}:
+        labels.append("确认出口合规要求")
+    if statuses.get("market_import", statuses.get("market_research_context")) not in {None, "met"}:
+        market = _market_label(opportunity.market if opportunity else None) or "目的地"
+        labels.append(f"确认{market}进口合规要求")
+    return _card_bullets(labels)
+
+
 def _document_intake_card(
     db: Session,
     settings: Settings,
@@ -910,18 +955,9 @@ def _document_intake_card(
     *,
     intake_status: str = "商机已创建",
 ) -> dict[str, Any]:
-    from app.integrations.feishu_documents import pending_document_labels, remaining_risk
+    from app.integrations.feishu_documents import pending_document_labels
 
-    opportunity = (
-        db.scalar(
-            select(Opportunity).where(
-                Opportunity.id == twin.opportunity_id,
-                Opportunity.workspace_id == twin.workspace_id,
-            )
-        )
-        if twin.opportunity_id
-        else None
-    )
+    opportunity = _deal_opportunity(db, twin)
     pending = pending_document_labels(db, twin)
     materials = "已收到买方询盘。"
     company_documents = db.scalar(
@@ -936,6 +972,8 @@ def _document_intake_card(
     )
     if company_documents:
         materials += f"已关联 {company_documents} 份我方产品资料。"
+    else:
+        materials += "暂无关联的我方产品资料。"
     return _card(
         _discussion_title(twin.title, opportunity.market if opportunity else None),
         intake_status,
@@ -944,7 +982,7 @@ def _document_intake_card(
             ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
             ("已有资料", materials),
             ("报价前还需", _card_bullets(pending)),
-            ("其他核验", remaining_risk(db, twin)),
+            ("其他核验", _pending_risk_bullets(db, twin, opportunity)),
             ("提交方式", "请在此卡片的讨论中上传对应文件。" if pending else ""),
         ),
     )
@@ -980,7 +1018,7 @@ def _p100_intake_card(
 def _revise_enquiry(
     db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
 ) -> dict[str, Any]:
-    from app.integrations.feishu_documents import pending_document_labels, remaining_risk, revise
+    from app.integrations.feishu_documents import pending_document_labels, revise
 
     if not getattr(settings, "feishu_document_agent", False) or identity.role not in {
         "owner",
@@ -1010,7 +1048,7 @@ def _revise_enquiry(
         sections=(
             ("核对结果", finding.explanation),
             ("报价前待办", _card_bullets(pending_document_labels(db, twin))),
-            ("其他核验", remaining_risk(db, twin)),
+            ("其他核验", _pending_risk_bullets(db, twin, _deal_opportunity(db, twin))),
         ),
         template="green" if finding.status == "met" else "orange",
     )
