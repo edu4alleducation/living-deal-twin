@@ -27,6 +27,7 @@ PUBLIC_PROVIDERS = (
     "opensanctions",
     "china_customs",
     "singapore_customs",
+    "eu_trade",
 )
 
 

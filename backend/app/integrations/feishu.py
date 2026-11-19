@@ -836,21 +836,26 @@ def _enquiry(
                 "",
             )
         product_description = enquiry.product_description if enquiry else None
-        catalog_product = (
-            db.scalar(
-                select(Product)
+        simulated = "SIMULATED BUYER ENQUIRY" in (parsed.passage or "").splitlines()
+        products = (
+            db.execute(
+                select(Product, Company.is_our_company)
                 .join(Company, Company.id == Product.manufacturer_company_id)
                 .where(
                     Product.workspace_id == identity.workspace_id,
                     Company.workspace_id == identity.workspace_id,
-                    Company.is_our_company.is_(True),
                     Product.sku == product,
                 )
-                .limit(1)
-            )
+            ).all()
             if product
-            else None
+            else []
         )
+        eligible = [
+            row
+            for row, ours in products
+            if (simulated and row.attributes_json.get("feishu_simulation") is True) or ours
+        ]
+        catalog_product = eligible[0] if len(eligible) == 1 else None
         catalog_reports = {}
         if catalog_product is not None:
             product_description = product_description or catalog_product.name
@@ -867,7 +872,9 @@ def _enquiry(
             jurisdiction = db.scalar(
                 select(Company.jurisdiction).where(
                     Company.workspace_id == identity.workspace_id,
-                    Company.is_our_company.is_(True),
+                    Company.id == catalog_product.manufacturer_company_id
+                    if catalog_product is not None
+                    else Company.is_our_company.is_(True),
                 )
             )
             origin = "中国" if jurisdiction == "CN" else (jurisdiction or "")
@@ -922,6 +929,7 @@ def _enquiry(
             twin,
             previous.parameters.get("finding_key", CHECK),
             intake_status=intake_status,
+            simulated=previous.parameters.get("simulated") is True,
         )
     if enquiry is not None and research is not None:
         twin = create_enquiry(
@@ -935,6 +943,8 @@ def _enquiry(
             research,
             checks=checks,
             catalog_reports=catalog_reports,
+            catalog_product=catalog_product,
+            simulated=simulated,
         )
         finding_key = CHECK if enquiry.criterion else "buyer_document_1"
         job.parameters = {
@@ -942,8 +952,9 @@ def _enquiry(
             "deal_id": str(twin.id),
             "workflow": "performance",
             "finding_key": finding_key,
+            "simulated": simulated,
         }
-        return _document_intake_card(db, settings, twin, finding_key)
+        return _document_intake_card(db, settings, twin, finding_key, simulated=simulated)
     twin = create_twin(db, identity, job.event_key, file, filename)
     job.parameters = {**job.parameters, "deal_id": str(twin.id)}
     return _p100_intake_card(settings, twin.id, twin.title, FINDING)
@@ -1063,10 +1074,21 @@ def _document_intake_card(
     finding_key: str,
     *,
     intake_status: str = "商机已创建",
+    simulated: bool = False,
 ) -> dict[str, Any]:
     from app.integrations.feishu_documents import pending_document_labels
 
     opportunity = _deal_opportunity(db, twin)
+    supplier = (
+        db.scalar(
+            select(Company.legal_name).where(
+                Company.workspace_id == twin.workspace_id,
+                Company.id == twin.manufacturer_company_id,
+            )
+        )
+        if simulated
+        else None
+    )
     pending = pending_document_labels(db, twin)
     materials = "已收到买方询盘。"
     company_documents = db.scalar(
@@ -1108,6 +1130,7 @@ def _document_intake_card(
         _case_link(settings, twin.id, finding_key),
         buttons,
         sections=(
+            ("供应商角色", supplier or ""),
             ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
             ("已有资料", materials),
             ("已满足", _card_bullets(supported)),

@@ -421,10 +421,39 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
                 for url in [f"https://www.customs.gov.sg/{path}"]
             ],
         )
+    if code in {"DE", "EU"}:
+        references = (
+            (
+                "eu-import",
+                "欧盟委员会 · Access2Markets 进口指南",
+                "https://policy.trade.ec.europa.eu/help-exporters-and-importers/importing-eu_en",
+                "Access2Markets 提供按商品和贸易路线查询的关税、手续及产品要求。",
+            ),
+            (
+                "taric",
+                "欧盟委员会 · TARIC 综合关税数据库",
+                "https://taxation-customs.ec.europa.eu/online-services/online-services-and-databases-customs/eu-customs-tariff-taric_en",
+                "TARIC 按货物归类与原产地列出适用关税和其他措施。",
+            ),
+        )
+        official = ProviderResult(
+            "eu_trade",
+            "ok",
+            "",
+            datetime.now(UTC),
+            [
+                ProviderItem(
+                    ref, title, payload_hash({"url": url, "summary": summary}), url, summary=summary
+                )
+                for ref, title, url, summary in references
+            ],
+        )
     if not product:
         message = f"请补充产品类别或 HS 编码，以核对 {market} 的产品限制。"
-        if official:
+        if code == "SG":
             message = "新加坡进口许可通过 TradeNet 申请。请补充产品类别或 HS 编码，以核对额外限制。"
+        elif official:
+            message = "已有欧盟进口指南及 TARIC 来源。请补充商品编码，以核对税费与适用措施。"
         return Check(key, kind, "unresolved", message, official)
     result = provider.eping(product, 8)
     notices = [
@@ -432,8 +461,10 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
         for item in result.items
         if item.source_url
         and (
-            market_key(str((item.metadata or {}).get("notifying_member") or "")) == code
-            or (item.metadata or {}).get("notifying_member_code") == code
+            market_key(str((item.metadata or {}).get("notifying_member") or ""))
+            in ({code, "EU"} if code == "DE" else {code})
+            or (item.metadata or {}).get("notifying_member_code")
+            in ({code, "EU"} if code == "DE" else {code})
         )
     ]
     scoped = ProviderResult(
@@ -444,11 +475,17 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
         if notices
         else f"尚未取得 {market} 产品适用通知。请补充产品类别、用途或 HS 编码。"
     )
-    if official:
+    if code == "SG":
         message = "新加坡进口许可通过 TradeNet 申请。" + (
             "已找到产品通知线索，具体适用性仍待核对。"
             if notices
             else "请补充产品类别或 HS 编码，以核对额外限制。"
+        )
+    elif official:
+        message = "已有欧盟进口指南及 TARIC 来源。" + (
+            "已找到相关通知，产品适用性仍待核对。"
+            if notices
+            else "请补充商品编码，以核对税费与适用措施。"
         )
     return Check(key, kind, "unresolved", message, scoped, (official,) if official else ())
 

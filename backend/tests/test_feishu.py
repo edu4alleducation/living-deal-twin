@@ -1385,13 +1385,33 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
 def test_manual_and_certificate_are_independent_requirements(webhooks):
     from app.services.documents import parse_enquiry_pdf
 
-    client, settings, deliveries, _, _ = webhooks
+    client, settings, deliveries, _, sessions = webhooks
     settings.feishu_document_agent = True
     settings.zhihu_access_secret = SecretStr("stub-secret")
     market = "Buyer: Northfield Engineering. Destination: Singapore."
     manual = "Provide AX-27 English installation manual."
     certificate = "Provide AX-27 English inspection certificate."
-    pdf = _text_pdf([market, manual, certificate])
+    with sessions.begin() as db:
+        company = Company(
+            id=uuid.uuid4(),
+            workspace_id=DEMO_WORKSPACE_ID,
+            legal_name="Prepared Supplier Simulation",
+            jurisdiction="CN",
+            is_our_company=False,
+        )
+        db.add(company)
+        db.flush()
+        db.add(
+            Product(
+                id=uuid.uuid4(),
+                workspace_id=DEMO_WORKSPACE_ID,
+                manufacturer_company_id=company.id,
+                sku="AX-27",
+                name="AX-27 demo pump",
+                attributes_json={"feishu_simulation": True},
+            )
+        )
+    pdf = _text_pdf([market, "SIMULATED BUYER ENQUIRY", manual, certificate])
     settings.document_results[parse_enquiry_pdf(pdf).passage] = {
         "enquiry": {
             "buyer": "Northfield Engineering",
@@ -1418,6 +1438,7 @@ def test_manual_and_certificate_are_independent_requirements(webhooks):
     client.post(f"{ROOT}/events", json=create)
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     card = json.loads(deliveries[-1]["content"])
+    assert "Prepared Supplier Simulation" in deliveries[-1]["content"]
     link = card["body"]["elements"][-1]["behaviors"][0]["default_url"]
     twin = link.split("/twins/", 1)[1].split("?")[0]
     report_quote = "AX-27 English installation manual."
@@ -1439,6 +1460,8 @@ def test_manual_and_certificate_are_independent_requirements(webhooks):
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert "文件已核验" in deliveries[-1]["content"]
     state = client.get(f"/api/v1/deals/{twin}").json()
+    assert state["manufacturer"]["legal_name"] == "Prepared Supplier Simulation"
+    assert state["opportunity"]["provenance"] == "synthetic"
     current = {item["check_key"]: item for item in state["findings"] if item["is_current"]}
     assert current["buyer_document_1"]["status"] == "met"
     assert current["buyer_document_2"]["status"] == "unresolved"
@@ -1463,6 +1486,40 @@ def test_manual_and_certificate_are_independent_requirements(webhooks):
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     updated = client.get(f"/api/v1/deals/{twin}").json()
     assert updated["revision"] == state["revision"]
+
+
+def test_certificate_addendum_requires_same_page_model_scope():
+    from types import SimpleNamespace
+
+    from app.integrations.feishu_documents import (
+        DOCUMENT_RULE,
+        DocumentClause,
+        _certificate_addendum,
+        _certificate_model_mismatch,
+    )
+    from app.services.documents import parse_enquiry_pdf
+
+    requirement = DocumentClause(
+        kind="certificate", model="100VTP160-14S", quote="Provide 100VTP160-14S UL certificate."
+    )
+    row = SimpleNamespace(rule_type=DOCUMENT_RULE, rule_inputs_json=requirement.model_dump())
+    for model, expected in (("100VTP160-14S", True), ("100VTP160-14S0", False)):
+        data = _text_pdf(
+            [
+                "Certificate Number UL-TEST-1",
+                "This is to certify that the product in this certificate met the UL requirements.",
+                "Model Product Description",
+                f"{model} Vertical Turbine Fire Pump",
+            ]
+        )
+        assert bool(_certificate_addendum(parse_enquiry_pdf(data), [(None, row)])) is expected
+    wrong = parse_enquiry_pdf(
+        _text_pdf(
+            ["CERTIFICATE OF COMPLIANCE", "Certificate Number UL-TEST-2", "Model 100VTP-OTHER"]
+        )
+    )
+    rejection = _certificate_model_mismatch(wrong, [(None, row)])
+    assert rejection is not None and "没有找到型号 100VTP160-14S" in rejection.message
 
 
 def test_start_and_summary_use_visible_shortcuts(webhooks):

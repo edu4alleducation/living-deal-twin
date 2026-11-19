@@ -2224,7 +2224,8 @@
               "eping",
               "adverse_news",
               "china_customs",
-              "singapore_customs"
+              "singapore_customs",
+              "eu_trade"
             ],
             "title": "Provider",
             "type": "string"

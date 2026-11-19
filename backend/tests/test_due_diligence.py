@@ -8,7 +8,7 @@ import httpx
 import pytest
 from pydantic import SecretStr
 
-from app.integrations.due_diligence import adverse_records, assess
+from app.integrations.due_diligence import _market_check, adverse_records, assess
 from app.integrations.providers import ProviderClient, ProviderItem, ProviderResult
 
 DOCKET = "https://www.justice.gov/criminal/criminal-fraud/fcpa/cases/airbus-se"
@@ -149,3 +149,10 @@ def test_name_screening_runs_without_registry_match(provider_status, expected_st
     assert imports.status == "unresolved"
     assert "TradeNet" in imports.text
     assert {item.external_id for item in imports.source.items} == {"import-permit", "hs-ca-check"}
+
+
+def test_german_import_points_to_eu_sources_without_claiming_applicability():
+    check = _market_check(SimpleNamespace(), "Germany", "", False)
+    assert check.status == "unresolved"
+    assert check.source is not None and check.source.provider == "eu_trade"
+    assert {item.external_id for item in check.source.items} == {"eu-import", "taric"}

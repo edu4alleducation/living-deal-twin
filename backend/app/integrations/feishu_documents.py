@@ -517,23 +517,13 @@ def create_enquiry(
     *,
     checks: list[Check] | None = None,
     catalog_reports: dict[UUID, Measurement | DocumentClause] | None = None,
+    catalog_product: Product | None = None,
+    simulated: bool = False,
 ) -> Deal:
     require_editor(actor)
     criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
     model = next((item.model for item in [*criteria, *enquiry.documents] if item.model), None)
-    product_id = db.scalar(
-        select(Product.id)
-        .join(
-            Company,
-            (Company.id == Product.manufacturer_company_id)
-            & (Company.workspace_id == Product.workspace_id),
-        )
-        .where(
-            Product.workspace_id == actor.workspace_id,
-            Product.sku == model,
-            Company.is_our_company.is_(True),
-        )
-    )
+    product_id = catalog_product.id if catalog_product is not None else None
     twin = open_deal(
         db,
         actor,
@@ -545,9 +535,13 @@ def create_enquiry(
                 counterparty_name=enquiry.buyer,
                 counterparty_role="buyer",
             ),
+            manufacturer_company_id=catalog_product.manufacturer_company_id
+            if catalog_product is not None
+            else None,
             product_id=product_id,
         ),
         manual_deadline=enquiry.deadline,
+        manual_provenance="synthetic" if simulated else "provided",
     )
     catalog_evidence: dict[UUID, Measurement | DocumentClause | None] = {}
     if product_id is not None:
@@ -924,6 +918,67 @@ def _report_mismatch(
     )
 
 
+def _certificate_addendum(
+    parsed: ParsedEvidence, requirements: list[tuple[Finding, Requirement]]
+) -> DocumentClause | None:
+    for _, requirement in requirements:
+        if requirement.rule_type != DOCUMENT_RULE:
+            continue
+        requested = DocumentClause.model_validate(requirement.rule_inputs_json)
+        if requested.kind != "certificate" or not requested.model:
+            continue
+        row = re.compile(rf"(?mi)^[ \t]*{re.escape(requested.model)}(?=\s|$)[ \t]+[^\n]+")
+        for _, page in parsed.pages:
+            if not re.search(r"\bcertificate\s+number\b", page, re.I):
+                continue
+            for match in row.finditer(page):
+                prefix = page[max(0, match.start() - 500) : match.start()]
+                table = re.search(
+                    r"(?is)this is to certify\b.+?\bmodel\s+product\s+description\s*$",
+                    prefix,
+                )
+                if table:
+                    quote = (prefix[table.start() :] + match[0]).strip()
+                    candidate = DocumentClause(
+                        kind="certificate", model=requested.model, quote=quote
+                    )
+                    if _supports_document(
+                        parsed, candidate, requested=False
+                    ) and _matches_requirement(requirement, candidate):
+                        return candidate
+    return None
+
+
+def _certificate_model_mismatch(
+    parsed: ParsedEvidence, requirements: list[tuple[Finding, Requirement]]
+) -> APIError | None:
+    certificates = [
+        clause
+        for _, requirement in requirements
+        if requirement.rule_type == DOCUMENT_RULE
+        and (clause := DocumentClause.model_validate(requirement.rule_inputs_json)).kind
+        == "certificate"
+        and clause.model
+    ]
+    if len(certificates) != 1 or not parsed.passage:
+        return None
+    requested = certificates[0]
+    scope = re.search(
+        r"(?is)certificate\s+of\s+compliance\s+certificate\s+number[^\n]+",
+        parsed.passage,
+    )
+    if not scope or re.search(
+        rf"(?<![\w.-]){re.escape(requested.model or '')}(?![\w-])", parsed.passage, re.I
+    ):
+        return None
+    return APIError(
+        422,
+        "feishu_report_mismatch",
+        f"这份证书中没有找到型号 {requested.model} 的覆盖记录。",
+        {"sources": f"• 上传证书：{scope[0][:160]}\n• 买方询盘：{requested.quote[:160]}"},
+    )
+
+
 def apply_report(
     db: Session,
     actor: Identity,
@@ -934,7 +989,17 @@ def apply_report(
 ) -> tuple[Deal, Finding]:
     require_editor(actor)
     parsed = parse_enquiry_pdf(data)
-    report = extract_report(client, parsed)
+    twin = db.scalar(
+        select(Deal).where(Deal.workspace_id == actor.workspace_id, Deal.id == deal_id)
+    )
+    if twin is None:
+        raise APIError(404, "not_found", "Opportunity not found")
+    current_rows = _current_requirements(db, twin)
+    report = _certificate_addendum(parsed, current_rows)
+    if report is None:
+        if mismatch := _certificate_model_mismatch(parsed, current_rows):
+            raise mismatch
+        report = extract_report(client, parsed)
     twin = lock_deal(db, actor, deal_id)
     current_rows = _current_requirements(db, twin)
     matches = [

@@ -1319,7 +1319,7 @@ export interface components {
              * Provider
              * @enum {string}
              */
-            provider: "ted" | "gleif" | "zhihu" | "zhihu_global" | "zhihu_rag" | "opensanctions" | "eping" | "adverse_news" | "china_customs" | "singapore_customs";
+            provider: "ted" | "gleif" | "zhihu" | "zhihu_global" | "zhihu_rag" | "opensanctions" | "eping" | "adverse_news" | "china_customs" | "singapore_customs" | "eu_trade";
             /**
              * Retrieved At
              * Format: date-time
