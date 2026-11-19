@@ -780,7 +780,7 @@ def apply_report(
                 finding, requirement = measured[0]
                 criterion = Measurement.model_validate(requirement.rule_inputs_json)
                 if _normalized(criterion.model) != _normalized(report.model):
-                    reason = f"• 报告型号：{report.model}\n• 买方要求：{criterion.model}"
+                    reason = f"• 报告型号（{report.model}）和买方要求（{criterion.model}）不一样"
                 else:
                     reason = "实测指标、单位或测试条件与买方要求不一致。"
                 next_step = ""

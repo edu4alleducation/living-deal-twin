@@ -8,10 +8,11 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlencode, urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, Depends, Header, Query, Request
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -21,7 +22,19 @@ from starlette.concurrency import run_in_threadpool
 from app.api.routes import _detail, _get_deal
 from app.auth import Identity
 from app.config import Settings, get_settings
-from app.db.models import Action, Company, Deal, Finding, Membership, User, Workspace, utc_now
+from app.db.models import (
+    Action,
+    Company,
+    Deal,
+    Evidence,
+    Finding,
+    Membership,
+    Opportunity,
+    SourceSnapshot,
+    User,
+    Workspace,
+    utc_now,
+)
 from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.feishu_answers import answer_from_public_evidence, classify_question
@@ -466,19 +479,23 @@ def _card(
         # Reserve space for the next step even when the assessment is long.
         excerpt = paragraph if len(paragraph) <= limit else paragraph[: limit - 1].rstrip() + "…"
         if label and compact:
-            # Pair each P100 heading with its text so Feishu adds no component gap.
+            # P100's fixed copy includes a bold check mark inside the section text.
             content = "  \n".join([f"**{label}**", *excerpt.splitlines()])
             elements.append({"tag": "markdown", "content": content, "margin": "4px 0 0 0"})
             continue
         if label:
-            elements.append({"tag": "markdown", "content": f"**{label}**"})
+            elements.append(
+                {
+                    "tag": "markdown",
+                    "content": f"**{label}**",
+                    "margin": "12px 0 0 0" if elements else "0px",
+                }
+            )
         elements.append({"tag": "div", "text": _plain_text(excerpt)})
     if link:
         elements.append(_button("在网页中打开", {"type": "open_url", "default_url": link}))
     elements.extend(buttons or [])
-    body: dict[str, Any] = {"elements": elements}
-    if compact:
-        body["vertical_spacing"] = "8px"
+    body = {"elements": elements, "vertical_spacing": "8px" if compact else "4px"}
     return {
         "msg_type": "interactive",
         "content": {
@@ -555,6 +572,7 @@ def _status_card(db: Session, settings: Settings, deal: Deal) -> dict[str, Any]:
         _case_link(settings, deal.id),
         buttons,
         sections=(
+            ("报价截止", _quote_deadline(db, deal)),
             ("当前建议", f"{status} · {detail.recommendation.summary}"),
             ("待办", "\n".join(f"• {title[:100]}" for title in pending)),
         ),
@@ -859,6 +877,22 @@ def _card_bullets(items: list[str]) -> str:
     return "\n".join(bullets)
 
 
+def _quote_deadline(db: Session, twin: Deal) -> str:
+    if twin.opportunity_id is None:
+        return ""
+    deadline = db.scalar(
+        select(Opportunity.deadline_at).where(
+            Opportunity.id == twin.opportunity_id,
+            Opportunity.workspace_id == twin.workspace_id,
+        )
+    )
+    if deadline is None:
+        return ""
+    if deadline.tzinfo is None:
+        return deadline.isoformat(sep=" ", timespec="minutes")
+    return f"{deadline.astimezone(ZoneInfo('Asia/Shanghai')):%Y-%m-%d %H:%M}（北京时间）"
+
+
 def _document_intake_card(
     db: Session,
     settings: Settings,
@@ -870,11 +904,26 @@ def _document_intake_card(
     from app.integrations.feishu_documents import pending_document_labels, remaining_risk
 
     pending = pending_document_labels(db, twin)
+    materials = "已收到买方询盘。"
+    company_documents = db.scalar(
+        select(func.count(Evidence.source_snapshot_id.distinct()))
+        .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
+        .where(
+            Evidence.workspace_id == twin.workspace_id,
+            Evidence.deal_id == twin.id,
+            SourceSnapshot.workspace_id == twin.workspace_id,
+            SourceSnapshot.source_system == "product_document",
+        )
+    )
+    if company_documents:
+        materials += f"已关联 {company_documents} 份我方产品资料。"
     return _card(
         card_title,
         twin.title,
         _case_link(settings, twin.id, finding_key),
         sections=(
+            ("报价截止", _quote_deadline(db, twin)),
+            ("已有资料", materials),
             ("报价前还需", _card_bullets(pending)),
             ("其他核验", remaining_risk(db, twin)),
             ("提交方式", "请在此卡片的讨论中上传对应文件。" if pending else ""),
@@ -912,7 +961,7 @@ def _p100_intake_card(
 def _revise_enquiry(
     db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
 ) -> dict[str, Any]:
-    from app.integrations.feishu_documents import revise
+    from app.integrations.feishu_documents import pending_document_labels, remaining_risk, revise
 
     if not getattr(settings, "feishu_document_agent", False) or identity.role not in {
         "owner",
@@ -937,8 +986,13 @@ def _revise_enquiry(
     job.parameters = {**job.parameters, "workflow": "performance"}
     return _card(
         "要求已更新",
-        f"{twin.title}\n{twin.recommendation_summary}",
+        twin.title,
         _case_link(settings, twin.id, finding.check_key),
+        sections=(
+            ("核对结果", finding.explanation),
+            ("报价前待办", _card_bullets(pending_document_labels(db, twin))),
+            ("其他核验", remaining_risk(db, twin)),
+        ),
         template="green" if finding.status == "met" else "orange",
     )
 
@@ -1024,8 +1078,9 @@ def _response_for(
     if job.operation == "case_update":
         return _card(
             "商机已更新",
-            f"{deal.title}\n修订版本：{job.parameters['revision']}",
+            deal.title,
             _case_link(settings, deal.id),
+            sections=(("更新版本", str(job.parameters["revision"])),),
         )
     if job.operation in {"subscribe", "unsubscribe"}:
         selection = db.get(FeishuSelection, _selection_key(job))
@@ -1050,7 +1105,7 @@ def _response_for(
             mode = classify_question(ProviderClient(upstream.client, settings), question)
             if mode == "status":
                 return _status_card(db, settings, deal)
-        response, finding_key = answer_from_public_evidence(
+        sections, finding_key = answer_from_public_evidence(
             db,
             upstream.client,
             settings,
@@ -1064,8 +1119,9 @@ def _response_for(
         )
         return _card(
             label,
-            f"{deal.title}\n\n{response}",
+            deal.title,
             _case_link(settings, deal.id, finding_key),
+            sections=sections,
             template="purple",
         )
     if job.operation == "open_deal":
@@ -1090,8 +1146,9 @@ def _response_for(
         )
         return _card(
             "待办事项",
-            f"{deal.title}\n{action.title}",
+            deal.title,
             _case_link(settings, deal.id, finding_key),
+            sections=(("下一步", action.title),),
             template="orange",
         )
     job.parameters = {**job.parameters, "deal_id": str(deal.id)}

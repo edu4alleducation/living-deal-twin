@@ -106,7 +106,7 @@ def answer_from_public_evidence(
     question: str,
     *,
     mode: AnalysisMode = "fast",
-) -> tuple[str, str | None]:
+) -> tuple[tuple[tuple[str, str], ...], str | None]:
     scope = _scoped_checks(question)
     findings = [
         item for item in deal.findings if item.is_current and scope and item.check_key in scope
@@ -115,10 +115,10 @@ def answer_from_public_evidence(
     finding_key = findings[0].check_key if findings else None
     if scope is not None and not evidence_ids:
         if mode == "agent":
-            return _scoped_plan(deal, scope), finding_key
+            return (("还需核验", _scoped_plan(deal, scope)),), finding_key
         if findings:
-            return _bullets(item.explanation for item in findings[:3]), finding_key
-        return "当前商机缺少该项核验的适用依据，请在网页查看待补充的证据。", None
+            return (("已有资料", _bullets(item.explanation for item in findings[:3])),), finding_key
+        return (("核对结果", "当前商机缺少该项核验的适用依据。"),), None
     query = (
         select(Evidence, SourceSnapshot)
         .join(
@@ -169,10 +169,10 @@ def answer_from_public_evidence(
             "unavailable": f"{label} 暂时无法生成可引用的回答。可在网页查看已有证据。",
         }
         if scope and mode == "agent":
-            return _scoped_plan(deal, scope), finding_key
+            return (("还需核验", _scoped_plan(deal, scope)),), finding_key
         if findings:
-            return _bullets(item.explanation for item in findings[:3]), finding_key
-        return messages.get(result.status, messages["unavailable"]), None
+            return (("已有资料", _bullets(item.explanation for item in findings[:3])),), finding_key
+        return (("核对结果", messages.get(result.status, messages["unavailable"])),), None
     cited = set(result.evidence_ids)
     finding = next(
         (
@@ -182,15 +182,11 @@ def answer_from_public_evidence(
         ),
         None,
     )
-    steps = _bullets(dict.fromkeys(_concise(item.text, 100) for item in result.suggestions))
-    return "\n\n".join(
-        part
-        for part in (
-            _concise(result.summary, 220),
-            f"还需核验\n{steps}" if steps else "",
-            f"{label} · 基于当前商机的 {len(cited)} 条来源",
-        )
-        if part
+    steps = _bullets(dict.fromkeys(_concise(item.text, 75) for item in result.suggestions))
+    return (
+        ("核对结果", _concise(result.summary, 220)),
+        ("还需核验", steps),
+        ("依据", f"{label} · 基于当前商机的 {len(cited)} 条来源"),
     ), finding
 
 

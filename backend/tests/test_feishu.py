@@ -816,18 +816,22 @@ def test_document_workflow(
         return "om_" + deliveries[-1]["uuid"]
 
     def enquiry(message_id, threshold):
+        deadline = "2026-12-18T16:00:00+08:00"
+        deadline_quote = f"Quote deadline: {deadline}."
         quote = (
             f"Required product model {sku}: minimum {metric} is {threshold} {unit} "
             f"when tested at {condition}."
         )
         file(
             message_id,
-            [market, quote],
+            [market, quote, deadline_quote],
             {
                 "enquiry": {
                     "buyer": f"Buyer: {buyer}",
                     "country": f"Destination: {country}.",
                     "market_quote": f'"{market}"',
+                    "deadline": deadline,
+                    "deadline_quote": deadline_quote,
                     "criterion": measurement(threshold, f'"{quote}"'),
                 }
             },
@@ -836,6 +840,10 @@ def test_document_workflow(
 
     enquiry("om_ax_enquiry", minimum)
     card = send(_message("ax_create", {"text": "/create-twin"}), "om_ax_enquiry")
+    assert "**报价截止**" in deliveries[-1]["content"]
+    assert "2026-12-18 16:00（北京时间）" in deliveries[-1]["content"]
+    assert "**已有资料**" in deliveries[-1]["content"]
+    assert "已关联 1 份我方产品资料" in deliveries[-1]["content"]
     assert "**报价前还需**" in deliveries[-1]["content"]
     assert f"• 补充实测报告 · {sku}" in deliveries[-1]["content"]
     assert "**提交方式**" in deliveries[-1]["content"]
@@ -919,7 +927,7 @@ def test_document_workflow(
             "mismatch",
             f"{incompatible} at {condition}: measured {metric} was {observed} {unit}.",
             incompatible,
-            f"报告型号：{incompatible}",
+            f"报告型号（{incompatible}）和买方要求（{sku}）不一样",
         ),
         ("invented", f"{sku} at {condition}: target {metric} was {observed} {unit}.", sku, "实测"),
         (
@@ -947,7 +955,10 @@ def test_document_workflow(
             assert header["template"] == "orange"
             result_heading, result, next_heading, next_step = mismatch_card["body"]["elements"]
             assert result_heading["content"] == "**核对结果**"
-            assert result["text"]["content"] == f"• 报告型号：{incompatible}\n• 买方要求：{sku}"
+            assert mismatch_card["body"]["vertical_spacing"] == "4px"
+            assert result["text"]["content"] == (
+                f"• 报告型号（{incompatible}）和买方要求（{sku}）不一样"
+            )
             assert next_heading["content"] == "**下一步**"
             assert f"请在本讨论上传 {sku} 实测报告。" in next_step["text"]["content"]
             assert f"• 测试条件：{condition}" in next_step["text"]["content"]
@@ -1034,6 +1045,8 @@ def test_feishu_analysis_mode_delivers_cited_card(webhooks, question, mode, labe
     header = json.loads(deliveries[-1]["content"])["header"]
     assert header["title"]["content"] == label
     assert header["template"] == "purple"
+    assert "**核对结果**" in deliveries[-1]["content"]
+    assert "**依据**" in deliveries[-1]["content"]
     assert "基于当前商机的" in deliveries[-1]["content"], settings.analysis_responses
     assert ("OpenAI" if live else "知答") in deliveries[-1]["content"]
     if live and mode == "agent":
