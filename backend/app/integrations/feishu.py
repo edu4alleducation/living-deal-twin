@@ -1184,7 +1184,15 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                             "reply_to": card.parameters["sent_message_id"],
                         }
                 response = (
-                    _card("报告未匹配", error.message, template="orange")
+                    _card(
+                        "报告未匹配",
+                        "",
+                        sections=(
+                            ("核对结果", error.message),
+                            ("下一步", error.details["next_step"]),
+                        ),
+                        template="orange",
+                    )
                     if job.operation == "attach" and error.code == "feishu_report_mismatch"
                     else _text(_user_error(error))
                 )

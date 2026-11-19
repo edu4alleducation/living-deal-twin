@@ -919,7 +919,7 @@ def test_document_workflow(
             "mismatch",
             f"{incompatible} at {condition}: measured {metric} was {observed} {unit}.",
             incompatible,
-            f"报告型号为 {incompatible}，买方要求 {sku}。本次未采纳。",
+            f"报告型号：{incompatible}",
         ),
         ("invented", f"{sku} at {condition}: target {metric} was {observed} {unit}.", sku, "实测"),
         (
@@ -940,12 +940,17 @@ def test_document_workflow(
         assert state()["revision"] == before["revision"]
         if label == "mismatch":
             assert state()["actions"][0]["state"] == "open"
-            assert "请上传符合要求的实测报告" in deliveries[-1]["content"]
-            assert condition in deliveries[-1]["content"]
             mismatch_reply = deliveries[-1]["content"]
-            header = json.loads(mismatch_reply)["header"]
+            mismatch_card = json.loads(mismatch_reply)
+            header = mismatch_card["header"]
             assert header["title"]["content"] == "报告未匹配"
             assert header["template"] == "orange"
+            result_heading, result, next_heading, next_step = mismatch_card["body"]["elements"]
+            assert result_heading["content"] == "**核对结果**"
+            assert result["text"]["content"] == f"• 报告型号：{incompatible}\n• 买方要求：{sku}"
+            assert next_heading["content"] == "**下一步**"
+            assert f"请在本讨论上传 {sku} 实测报告。" in next_step["text"]["content"]
+            assert f"• 测试条件：{condition}" in next_step["text"]["content"]
             request_count = len(settings.analysis_requests)
             send(_message("review-followup", {"text": "你自己看"}), card)
             assert deliveries[-1]["content"] == mismatch_reply

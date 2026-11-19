@@ -780,21 +780,37 @@ def apply_report(
                 finding, requirement = measured[0]
                 criterion = Measurement.model_validate(requirement.rule_inputs_json)
                 if _normalized(criterion.model) != _normalized(report.model):
-                    message = f"报告型号为 {report.model}，买方要求 {criterion.model}。本次未采纳。"
+                    reason = f"• 报告型号：{report.model}\n• 买方要求：{criterion.model}"
                 else:
-                    message = "报告的实测指标、单位或测试条件与买方要求不一致。本次未采纳。"
+                    reason = "实测指标、单位或测试条件与买方要求不一致。"
+                next_step = ""
                 if finding.status != "met":
-                    conditions = "、".join(criterion.conditions)
-                    required = f"{requirement.label}，测试条件：{conditions}"[:220]
-                    message += f"请上传符合要求的实测报告（{required}）。"
-                raise APIError(422, "feishu_report_mismatch", message)
-        expected = "、".join(
+                    metric = {"power output": "输出功率"}.get(
+                        _normalized(criterion.metric), criterion.metric
+                    )
+                    conditions = "、".join(criterion.conditions)[:160]
+                    next_step = (
+                        f"请在本讨论上传 {criterion.model} 实测报告。\n"
+                        f"• {metric} ≥ {criterion.value:g} {criterion.unit}\n"
+                        f"• 测试条件：{conditions}"
+                    )
+                raise APIError(422, "feishu_report_mismatch", reason, {"next_step": next_step})
+        labels = [
             requirement.label for finding, requirement in current_rows if finding.status != "met"
-        )[:200]
-        message = "这份文件未匹配当前要求，本次未采纳。"
-        if expected:
-            message += f"请上传符合以下要求的文件：{expected}。"
-        raise APIError(422, "feishu_report_mismatch", message)
+        ]
+        next_step = ""
+        if labels:
+            next_step = "请在本讨论上传符合要求的文件。\n" + "\n".join(
+                f"• {label[:120]}" for label in labels[:3]
+            )
+            if len(labels) > 3:
+                next_step += f"\n另有 {len(labels) - 3} 项，请在网页查看。"
+        raise APIError(
+            422,
+            "feishu_report_mismatch",
+            "这份文件与当前商机要求不符。",
+            {"next_step": next_step},
+        )
     if len(matches) > 1:
         raise _as_text_error("这份报告对应多项要求。请注明要核验哪一项，本次未更新。")
     old, requirement = matches[0]
