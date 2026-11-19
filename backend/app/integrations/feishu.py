@@ -63,6 +63,13 @@ REPORT_FOLLOWUP = re.compile(
     r"|(?:为什么|为啥)(?:不匹配|没通过|没过|没采纳)|what(?:'s| is| went) wrong)[。！？?!]*",
     re.IGNORECASE,
 )
+REPORT_NEXT_STEP = re.compile(
+    r"(?:(?:那|所以|现在|接下来)[，, ]*)*(?:我(?:们)?(?:应该|该|要|需要)?|应该|该)?"
+    r"(?:怎么办|怎么做|怎么处理|怎么弄|做什么|要补什么|补什么|然后呢"
+    r"|下一步(?:做什么|呢)?|还要上传什么)"
+    r"[。！？?!]*|(?:what (?:should|do) (?:i|we) do(?: next)?|what(?:'s| is) next)[.!?]*",
+    re.IGNORECASE,
+)
 LEASE = timedelta(minutes=3)
 MAX_ATTEMPTS = 6
 INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
@@ -1060,7 +1067,47 @@ def _revise_enquiry(
     )
 
 
-def _report_followup(db: Session, job: FeishuInbox) -> dict[str, Any]:
+def _report_attachment_sources(
+    db: Session, card: FeishuInbox, report_job: FeishuInbox
+) -> list[dict[str, str]]:
+    deal_id = card.parameters.get("deal_id")
+    revised = db.scalar(
+        select(FeishuInbox)
+        .where(
+            FeishuInbox.id < report_job.id,
+            FeishuInbox.app_id == card.app_id,
+            FeishuInbox.tenant_key == card.tenant_key,
+            FeishuInbox.chat_id == card.chat_id,
+            FeishuInbox.workspace_id == card.workspace_id,
+            FeishuInbox.operation == "revise_enquiry",
+            FeishuInbox.parameters["deal_id"].as_string() == deal_id,
+            FeishuInbox.response["content"]["header"]["title"]["content"].as_string()
+            == "要求已更新",
+        )
+        .order_by(FeishuInbox.id.desc())
+        .limit(1)
+    )
+    return [
+        {"label": label, "message_id": message_id, **metadata}
+        for label, candidate, metadata in (
+            ("买方询盘", (revised or card).parameters.get("parent_id"), {}),
+            (
+                "我方实测报告",
+                report_job.parameters.get("message_id"),
+                {
+                    key: report_job.parameters[key]
+                    for key in ("file_key", "filename")
+                    if isinstance(report_job.parameters.get(key), str)
+                },
+            ),
+        )
+        if (message_id := _identifier(candidate))
+    ]
+
+
+def _report_followup(
+    db: Session, job: FeishuInbox, card: FeishuInbox, *, next_step: bool
+) -> dict[str, Any]:
     report_job = db.scalar(
         select(FeishuInbox)
         .where(
@@ -1090,20 +1137,30 @@ def _report_followup(db: Session, job: FeishuInbox) -> dict[str, Any]:
         content = response["content"]
         if content["header"]["title"]["content"] == "报告未匹配":
             elements = content["body"]["elements"]
-            if not any(element.get("content") == "**依据**" for element in elements):
-                first_text = next(
-                    (element["text"]["content"] for element in elements if element["tag"] == "div"),
-                    "",
+            first_text = next(
+                (element["text"]["content"] for element in elements if element["tag"] == "div"),
+                "",
+            )
+            if next_step:
+                legacy_model = re.search(r"买方要求[（(]([^）)]+)[）)]", first_text)
+                expected = response.get("expected_report_model") or (
+                    legacy_model[1] if legacy_model else None
                 )
-                if first_text.startswith(("• 报告型号", "报告型号")):
-                    reason = first_text.removeprefix("• ").split("。", 1)[0].rstrip("。") + "。"
-                    filename = report_job.parameters.get("filename")
+                if expected:
                     return _card(
-                        "报告未匹配",
-                        reason,
-                        sections=(("依据", f"实测报告：{filename}" if filename else ""),),
+                        "待补实测报告",
+                        f"请在本讨论上传 {expected} 的实测报告。",
                         template="orange",
                     )
+            if not any(element.get("content") == "**依据**" for element in elements):
+                if first_text.startswith(("• 报告型号", "报告型号")):
+                    reason = first_text.removeprefix("• ").split("。", 1)[0].rstrip("。") + "。"
+                    response = _card("报告未匹配", reason, template="orange")
+            return {
+                **response,
+                "attachments": report_job.response.get("attachments")
+                or _report_attachment_sources(db, card, report_job),
+            }
     return response
 
 
@@ -1174,12 +1231,13 @@ def _response_for(
         question = job.parameters["question"]
         mode = job.parameters.get("mode")
         if job.operation == "conversation":
+            next_step = bool(REPORT_NEXT_STEP.fullmatch(question.strip()))
             if (
                 card
                 and card.operation in INTAKE_OPERATIONS
-                and REPORT_FOLLOWUP.fullmatch(question.strip())
+                and (next_step or REPORT_FOLLOWUP.fullmatch(question.strip()))
             ):
-                return _report_followup(db, job)
+                return _report_followup(db, job, card, next_step=next_step)
             mode = classify_question(ProviderClient(upstream.client, settings), question)
             if mode == "status":
                 return _status_card(db, settings, deal)
@@ -1284,6 +1342,48 @@ def _user_error(error: APIError) -> str:
     return "无法接收此 PDF。请检查文件后重试。"
 
 
+def _send_report_attachments(db: Session, upstream: FeishuClient, job: FeishuInbox) -> None:
+    sent = set(job.parameters.get("sent_report_files", []))
+    reply_to = _identifier(job.parameters.get("reply_to"))
+    if not reply_to:
+        return
+    for source in job.response.get("attachments", []):
+        label = source["label"]
+        if label in sent:
+            continue
+        message_id = source["message_id"]
+        file_key = _identifier(source.get("file_key"))
+        filename = source.get("filename")
+        if not file_key:
+            message = upstream.get_message(message_id)
+            if (
+                message.get("message_id") != message_id
+                or message.get("chat_id") != job.chat_id
+                or message.get("msg_type") != "file"
+            ):
+                raise FeishuUpstreamError()
+            descriptor = parse_json(json_object(message.get("body")).get("content") or "")
+            file_key = _identifier(descriptor.get("file_key"))
+            filename = descriptor.get("file_name")
+        if not file_key:
+            raise FeishuUpstreamError()
+        data, filename = upstream.download_pdf(
+            message_id, file_key, filename if isinstance(filename, str) else None
+        )
+        uploaded = upstream.upload_pdf(data, f"{label} - {filename}")
+        attachment_id = upstream.send(
+            job.chat_id,
+            uuid.uuid5(job.event_key, label),
+            {"msg_type": "file", "content": {"file_key": uploaded}},
+            reply_to=reply_to,
+        )
+        if not _identifier(attachment_id):
+            raise FeishuUpstreamError()
+        sent.add(label)
+        job.parameters = {**job.parameters, "sent_report_files": sorted(sent)}
+        db.commit()
+
+
 def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox) -> str:
     if job.operation == "case_update":
         subscriber = None
@@ -1312,6 +1412,7 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                 db.rollback()
                 if error.status_code >= 500:
                     raise
+                card = None
                 if job.operation in {"attach", "conversation", "ask", "status"}:
                     if card := _thread_card(db, job, identity.workspace_id):
                         job.parameters = {
@@ -1332,11 +1433,19 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                     if job.operation == "attach" and error.code == "feishu_report_mismatch"
                     else _text(_user_error(error))
                 )
+                if card and job.operation == "attach" and error.code == "feishu_report_mismatch":
+                    response["attachments"] = _report_attachment_sources(db, card, job)
+                    if expected_model := error.details.get("expected_model"):
+                        response["expected_report_model"] = expected_model
             job.response = response
             db.commit()
         message_id = upstream.send(
             job.chat_id, job.event_key, job.response, reply_to=job.parameters.get("reply_to")
         )
+        if job.response.get("attachments"):
+            if not _identifier(message_id):
+                raise FeishuUpstreamError()
+            _send_report_attachments(db, upstream, job)
         if job.operation == "enquiry_prompt" or (
             job.operation in THREAD_OPERATIONS
             and "deal_id" in job.parameters

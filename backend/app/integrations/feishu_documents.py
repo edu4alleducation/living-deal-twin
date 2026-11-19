@@ -795,7 +795,12 @@ def apply_report(
                     sources = (
                         f"• 实测报告：{report.quote[:160]}\n• 买方询盘：{criterion.quote[:160]}"
                     )
-                    raise APIError(422, "feishu_report_mismatch", reason, {"sources": sources})
+                    raise APIError(
+                        422,
+                        "feishu_report_mismatch",
+                        reason,
+                        {"sources": sources, "expected_model": criterion.model},
+                    )
                 reason = "实测指标、单位或测试条件与买方要求不一致。"
                 next_step = ""
                 if finding.status != "met":

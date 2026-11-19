@@ -202,6 +202,15 @@ def webhooks(tmp_path, monkeypatch):
             return httpx.Response(
                 200, json={"code": 0, "data": {"items": [message] if message else []}}
             )
+        if request.url.path == "/open-apis/im/v1/files":
+            settings.report_uploads = [
+                *getattr(settings, "report_uploads", []),
+                request.content,
+            ]
+            return httpx.Response(
+                200,
+                json={"code": 0, "data": {"file_key": f"uploaded_{len(settings.report_uploads)}"}},
+            )
         assert request.url.path == "/open-apis/im/v1/messages" or request.url.path.endswith(
             "/reply"
         )
@@ -954,11 +963,25 @@ def test_document_workflow(
         )
         report = file(f"om_{label}", [quote], proposal)
         send(_message(label, report, message_type="file"), card)
-        assert error in deliveries[-1]["content"]
+        card_delivery = deliveries[-3] if label == "mismatch" else deliveries[-1]
+        assert error in card_delivery["content"]
         assert state()["revision"] == before["revision"]
         if label == "mismatch":
             assert state()["actions"][0]["state"] == "open"
-            mismatch_reply = deliveries[-1]["content"]
+            mismatch_reply = card_delivery["content"]
+            assert [item["msg_type"] for item in deliveries[-3:]] == ["interactive", "file", "file"]
+            assert all(item["reply_in_thread"] for item in deliveries[-3:])
+            buyer_pdf, report_pdf = settings.report_uploads[-2:]
+            assert "买方询盘".encode() in buyer_pdf
+            assert (
+                settings.files["/open-apis/im/v1/messages/om_ax_enquiry/resources/file_source"]
+                in buyer_pdf
+            )
+            assert "我方实测报告".encode() in report_pdf
+            assert (
+                settings.files["/open-apis/im/v1/messages/om_mismatch/resources/file_source"]
+                in report_pdf
+            )
             mismatch_card = json.loads(mismatch_reply)
             header = mismatch_card["header"]
             assert header["title"]["content"] == "报告未匹配"
@@ -974,8 +997,24 @@ def test_document_workflow(
             request_count = len(settings.analysis_requests)
             for index, question in enumerate(("你自己看", "什么错了")):
                 send(_message(f"review-followup-{index}", {"text": question}), card)
-                assert deliveries[-1]["content"] == mismatch_reply
+                assert deliveries[-3]["content"] == mismatch_reply
+                assert [item["msg_type"] for item in deliveries[-2:]] == ["file", "file"]
+            for index, question in enumerate(
+                ("我应该怎么办", "那接下来怎么做？", "还要上传什么？", "What should I do next?")
+            ):
+                send(_message(f"review-next-{index}", {"text": question}), card)
+                result = json.loads(deliveries[-1]["content"])
+                assert result["header"]["template"] == "orange"
+                assert result["body"]["elements"][0]["text"]["content"] == (
+                    f"请在本讨论上传 {sku} 的实测报告。"
+                )
             assert len(settings.analysis_requests) == request_count
+            send(
+                _message("switch-topic", {"text": "请比较目的地进口合规材料"}),
+                card,
+            )
+            assert json.loads(deliveries[-1]["content"])["header"]["template"] == "purple"
+            assert len(settings.analysis_requests) > request_count
             assert state()["revision"] == before["revision"]
 
     if settings.ai_model_provider != "openai":
@@ -1028,7 +1067,7 @@ def test_document_workflow(
             uuid.UUID(twin_id)
         ]
     assert state()["revision"] == final["revision"]
-    assert len(downloads) == (9 if settings.ai_model_provider == "openai" else 10)
+    assert len(downloads) == (15 if settings.ai_model_provider == "openai" else 16)
 
 
 @pytest.mark.parametrize(
