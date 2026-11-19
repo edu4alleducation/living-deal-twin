@@ -37,3 +37,13 @@ The test `test_p100_demo_enquiry_reply_and_twin_updates_end_to_end` can also run
 The buyer details, company specification, P90 report excerpt, and research results are synthetic. The feature stores the two sample PDFs so they can be opened from the Twin. It evaluates the report against the case's model, conditions and minimum flow. It operates through direct PDF replies to the bot's card. General enquiries, external document links, fresh research, and general pump-report extraction are outside this demo path.
 
 The automated test mocks Feishu; a rehearsal in the configured private group is the live check for the receiver permissions and the Feishu client's PDF reply behavior.
+
+## Test a different enquiry
+
+On a private test workspace, set `FEISHU_DOCUMENT_AGENT=true` for the receiver and worker and configure Zhihu Open Platform access with a Zhida Fast quota. An authorized editor uploads a text PDF, then replies to their own upload with `/create-twin`. The buyer's PDF must give the buyer, destination and a minimum performance value with the product model, metric, unit and test conditions. Use short documents that place these details in the extracted page excerpt. With this flag enabled, attach reports in the thread under the bot's Twin card.
+
+To test a buyer revision, upload the revised enquiry and reply to your own PDF with `/revise-requirement <twin-id>`. This accepts a threshold change for the same buyer, destination, model, metric, unit and test conditions. The worker checks the latest matching report against that threshold. The web Twin picks up new revisions within ten seconds while visible or when the window regains focus. The activity records the old and new clauses.
+
+The worker sends the extracted PDF excerpt to Zhida Fast. It checks that the extracted values appear in the original text, then compares the threshold in code. Use synthetic documents for rehearsals. Zhihu search produces market research leads. Partner screening and legal applicability stay pending. The workflow currently supports one measured minimum, text PDF attachments, and one configured Feishu group. The existing P100 flag still controls the deterministic rehearsal.
+
+Run `pytest -q tests/test_feishu.py -k 'document_workflow or p100'` from `backend` to replay these paths with mock provider responses. Set `FEISHU_TEST_DATABASE_URL` to a loopback PostgreSQL database whose name ends in `_test` to exercise those same tests in disposable database schemas.

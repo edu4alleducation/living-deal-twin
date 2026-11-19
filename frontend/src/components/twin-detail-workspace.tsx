@@ -90,7 +90,7 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
     let cancelled = false;
     productApi.getDeal(dealId).then((result) => {
       if (cancelled) return;
-      setDeal(result);
+      setDeal(current => current?.id === result.id && current.revision > result.revision ? current : result);
       if (result.findings.some((finding) => finding.check_key === initialFinding)) selectSection("risks");
       setDraftTitle(result.title);
       setDraftStage(result.commercial_stage);
@@ -104,10 +104,39 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
     return () => { cancelled = true; };
   }, [dealId, initialFinding, reloadToken, selectSection]);
 
+  useEffect(() => {
+    if (!sessionState.session || editing || saving || busyAction !== null) return;
+    let cancelled = false;
+    let checking = false;
+    async function checkRevision() {
+      if (document.visibilityState !== "visible" || checking) return;
+      checking = true;
+      try {
+        const latest = await productApi.getDeal(dealId);
+        if (!cancelled) {
+          setDeal(current => current?.id === latest.id && latest.revision > current.revision ? latest : current);
+        }
+      } catch {
+        // A transient refresh failure leaves the last loaded Twin available.
+      } finally {
+        checking = false;
+      }
+    }
+    const timer = window.setInterval(() => void checkRevision(), 10_000);
+    window.addEventListener("focus", checkRevision);
+    document.addEventListener("visibilitychange", checkRevision);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", checkRevision);
+      document.removeEventListener("visibilitychange", checkRevision);
+    };
+  }, [dealId, sessionState.session, editing, saving, busyAction]);
+
   const loadDeal = useCallback(async () => {
     try {
       const result = await productApi.getDeal(dealId);
-      setDeal(result);
+      setDeal(current => current?.id === result.id && current.revision > result.revision ? current : result);
       setDraftTitle(result.title);
       setDraftStage(result.commercial_stage);
       setError(null);

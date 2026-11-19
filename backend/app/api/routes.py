@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import (
     EVIDENCE_ACTION_TYPES,
+    FEISHU_REPORT_ACTION,
     ActionResponse,
     ActivityResponse,
     CommercialStage,
@@ -160,7 +161,7 @@ def opportunity_summary(
 
 def _action_response(action: Action, *, active: bool = True) -> ActionResponse:
     commands = []
-    if active and action.state == "open":
+    if active and action.state == "open" and action.action_type != FEISHU_REPORT_ACTION:
         commands = (
             ["supply_evidence"]
             if action.action_type in EVIDENCE_ACTION_TYPES

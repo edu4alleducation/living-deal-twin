@@ -3,8 +3,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import time
 import uuid
+from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,13 +15,16 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import create_engine, select
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
+from sqlalchemy import create_engine, select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
 from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity, get_current_identity
 from app.config import get_settings
 from app.db.base import Base
-from app.db.models import Deal, DealEvent, Membership, User, utc_now
+from app.db.models import Deal, DealEvent, Membership, User, Workspace, utc_now
 from app.db.session import get_db
 from app.db.workflows import CaseJob, EvidenceDocument
 from app.errors import APIError, api_error_handler
@@ -52,16 +57,29 @@ def webhooks(tmp_path, monkeypatch):
         feishu_workspace_id=DEMO_WORKSPACE_ID,
         feishu_user_bindings={ACTOR: DEMO_USER_ID},
         feishu_p100_demo=False,
+        feishu_document_agent=False,
         web_base_url="https://demo.example.test",
         job_secret="mock-job-secret",
         local_fixture_access=True,
         mock_delivery_failures=0,
         zhihu_access_secret=None,
         analysis_requests=[],
+        document_results={},
         files={},
         messages={},
     )
-    engine = create_engine(f"sqlite:///{tmp_path / 'feishu.db'}")
+    pg_url = os.getenv("FEISHU_TEST_DATABASE_URL")
+    schema = None
+    if pg_url:
+        url = make_url(pg_url)
+        assert url.host in {"127.0.0.1", "localhost", "::1"}
+        assert (url.database or "").endswith("_test")
+        schema = f"feishu_{uuid.uuid4().hex}"
+        engine = create_engine(pg_url, connect_args={"options": f"-c search_path={schema}"})
+        with engine.begin() as connection:
+            connection.execute(text(f"CREATE SCHEMA {schema}"))
+    else:
+        engine = create_engine(f"sqlite:///{tmp_path / 'feishu.db'}")
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, expire_on_commit=False)
     with sessions() as db:
@@ -90,6 +108,22 @@ def webhooks(tmp_path, monkeypatch):
 
     def fake_upstream(request):
         if request.url.host == "developer.zhihu.com":
+            if request.method == "GET":
+                return httpx.Response(
+                    200,
+                    json={
+                        "Code": 0,
+                        "Data": {
+                            "Items": [
+                                {
+                                    "Title": "Imported industrial equipment: research lead",
+                                    "Url": "https://example.test/market-research",
+                                    "ContentID": "mock-market",
+                                }
+                            ]
+                        },
+                    },
+                )
             message = json.loads(request.content)["messages"][-1]["content"]
             _, _, prompt_data = message.partition("\n\n<input_json>\n")
             source_prompt = json.loads(prompt_data.removesuffix("\n</input_json>"))
@@ -99,6 +133,10 @@ def webhooks(tmp_path, monkeypatch):
                 "source_refs": ["S1"],
                 "suggestions": [],
             }
+            if "kind" in source_prompt:
+                if source_prompt["excerpt"] not in settings.document_results:
+                    return httpx.Response(429)
+                answer = settings.document_results[source_prompt["excerpt"]]
             return httpx.Response(
                 200,
                 json={
@@ -135,9 +173,14 @@ def webhooks(tmp_path, monkeypatch):
         ),
     )
     monkeypatch.setattr(mutations, "get_settings", lambda: settings)
-    with TestClient(app) as client:
-        yield client, settings, deliveries, downloads, sessions
-    engine.dispose()
+    try:
+        with TestClient(app) as client:
+            yield client, settings, deliveries, downloads, sessions
+    finally:
+        if schema:
+            with engine.begin() as connection:
+                connection.execute(text(f"DROP SCHEMA {schema} CASCADE"))
+        engine.dispose()
 
 
 def _header(event_id, event_type):
@@ -435,7 +478,7 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     assert "请直接回复此卡片" in deliveries[0]["content"]
     clean_card_id = "om_" + deliveries[0]["uuid"]
     with sessions() as db:
-        intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "p100_demo"))
+        intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
         twin_id = intake.parameters["deal_id"]
         assert intake.parameters["sent_message_id"] == clean_card_id
         assert db.get(Deal, uuid.UUID(twin_id)).commercial_stage == "evaluating"
@@ -484,3 +527,201 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     downloaded_report = client.get(f"{twin_url}/documents/{report['id']}/file")
     assert downloaded_report.status_code == 200
     assert downloaded_report.content == (fixtures / report_filename).read_bytes()
+
+    repeated = _message("p100_repeat", {"text": "@_user_1 Create a Twin for this enquiry."})
+    repeated["event"]["message"]["parent_id"] = enquiry_id
+    assert client.post(f"{ROOT}/events", json=repeated).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert f"/twins/{twin_id}?" in deliveries[-1]["content"]
+    assert len(downloads) == 2
+    with sessions() as db:
+        assert (
+            len(
+                db.scalars(
+                    select(Deal).where(Deal.product_id == uuid.UUID(before["product"]["id"]))
+                ).all()
+            )
+            == 1
+        )
+
+
+def _text_pdf(lines):
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=610, height=790)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/Font"): DictionaryObject({NameObject("/F1"): font}),
+        }
+    )
+    stream = DecodedStreamObject()
+    text = " Tj 0 -18 Td ".join(f"({line})" for line in lines)
+    stream.set_data(f"BT /F1 10 Tf 40 740 Td {text} Tj ET".encode("ascii"))
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def test_document_workflow_validates_unknown_model_and_revised_threshold(webhooks):
+    from app.services.documents import parse_pdf
+
+    client, settings, deliveries, downloads, sessions = webhooks
+    settings.feishu_document_agent = True
+    settings.zhihu_access_secret = SecretStr("mock-secret")
+    market = "Northfield Labs seeks delivery to Canada."
+
+    def measurement(value, quote, model="AX-27"):
+        return {
+            "model": model,
+            "metric": "power output",
+            "value": value,
+            "unit": "kW",
+            "conditions": ["480 VAC"],
+            "quote": quote,
+        }
+
+    def file(message_id, lines, proposal=None, *, parent_document=False):
+        filename = f"{message_id}.pdf"
+        descriptor = {"file_key": "file_source", "file_name": filename}
+        pdf = _text_pdf(lines)
+        settings.files[f"/open-apis/im/v1/messages/{message_id}/resources/file_source"] = pdf
+        if proposal is not None:
+            settings.document_results[parse_pdf(pdf).passage] = proposal
+        if parent_document:
+            settings.messages[message_id] = {
+                "message_id": message_id,
+                "chat_id": CHAT,
+                "msg_type": "file",
+                "sender": {"id": ACTOR, "id_type": "open_id"},
+                "body": {"content": json.dumps(descriptor)},
+            }
+        return descriptor
+
+    def send(message, parent):
+        message["event"]["message"]["parent_id"] = parent
+        assert client.post(f"{ROOT}/events", json=message).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+        return "om_" + deliveries[-1]["uuid"]
+
+    def enquiry(message_id, threshold):
+        quote = f"For AX-27 on 480 VAC, minimum power output is {threshold} kW."
+        file(
+            message_id,
+            [market, quote],
+            {
+                "enquiry": {
+                    "buyer": "Northfield Labs",
+                    "country": "Canada",
+                    "market_quote": market,
+                    "criterion": measurement(threshold, quote),
+                }
+            },
+            parent_document=True,
+        )
+
+    enquiry("om_ax_enquiry", 42)
+    card = send(_message("ax_create", {"text": "/create-twin"}), "om_ax_enquiry")
+    with sessions() as db:
+        intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
+        twin_id = intake.parameters["deal_id"]
+        assert intake.parameters["sent_message_id"] == card
+    url = f"/api/v1/deals/{twin_id}"
+
+    def state():
+        response = client.get(url)
+        assert response.status_code == 200
+        return response.json()
+
+    def findings(twin):
+        return {row["check_key"]: row for row in twin["findings"]}
+
+    before = state()
+    assert before["product"] is None
+    assert before["opportunity"]["market"] == "Canada"
+    assert before["commercial_stage"] == "evaluating"
+    assert before["actions"][0]["state"] == "open"
+    assert before["actions"][0]["allowed_commands"] == []
+    assert findings(before)["market_research_context"]["status"] == "unresolved"
+    [research_id] = findings(before)["market_research_context"]["evidence_ids"]
+    evidence = client.get(f"{url}/evidence/{research_id}").json()
+    assert evidence["provenance"]["source_url"] == "https://example.test/market-research"
+    enquiry("om_ax_reuploaded", 42)
+    card = send(_message("ax_create_again", {"text": "/create-twin"}), "om_ax_reuploaded")
+    assert f"/twins/{twin_id}?" in deliveries[-1]["content"]
+    assert len(settings.analysis_requests) == 1
+
+    foreign_workspace, foreign_user = uuid.uuid4(), uuid.uuid4()
+    with sessions.begin() as db:
+        db.add_all(
+            [
+                Workspace(id=foreign_workspace, name="Independent exporter"),
+                User(id=foreign_user, auth_subject=str(foreign_user)),
+            ]
+        )
+        db.flush()
+        db.add(Membership(workspace_id=foreign_workspace, user_id=foreign_user, role="editor"))
+    settings.feishu_user_bindings["ou_foreign"] = foreign_user
+    denied = _message("foreign_ax", {"text": f"/revise-requirement {twin_id}"}, actor="ou_foreign")
+    denied["event"]["message"]["parent_id"] = "om_ax_enquiry"
+    assert client.post(f"{ROOT}/events", json=denied).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    assert state()["revision"] == before["revision"]
+
+    for label, quote, proposed, error in (
+        ("outage", "AX-27 at 480 VAC: measured power output was 44 kW.", None, "知答暂时"),
+        (
+            "mismatch",
+            "AX-28 at 480 VAC: measured power output was 44 kW.",
+            "AX-28",
+            "请确认报告是否对应",
+        ),
+        ("invented", "AX-27 at 480 VAC: target power output was 44 kW.", "AX-27", "实测"),
+    ):
+        proposal = (
+            {"report": measurement(44, quote.replace("target", "measured"), proposed)}
+            if proposed
+            else None
+        )
+        report = file(f"om_{label}", [quote], proposal)
+        send(_message(label, report, message_type="file"), card)
+        assert error in deliveries[-1]["content"]
+        assert state()["revision"] == before["revision"]
+
+    quote = "AX-27 at 480 VAC: observed power output was 44 kW."
+    report = file("om_ax_report", [quote], {"report": measurement(44, quote)})
+    send(_message("ax_report", report, message_type="file"), card)
+    assert "性能证据缺口已解决" in deliveries[-1]["content"]
+    assert "44 kW" in deliveries[-1]["content"]
+    assert "交易方筛查与市场合规仍需核实" in deliveries[-1]["content"]
+    after = state()
+    assert after["revision"] == before["revision"] + 1
+    assert after["actions"][0]["state"] == "completed"
+    assert findings(after)["enquiry_performance"]["status"] == "met"
+
+    enquiry("om_ax_revision", 46)
+    send(_message("ax_revision", {"text": f"/revise-requirement {twin_id}"}), "om_ax_revision")
+    final = state()
+    assert "已重新核对修订要求" in deliveries[-1]["content"]
+    assert final["revision"] == after["revision"] + 1
+    assert final["actions"][0]["state"] == "open"
+    assert findings(final)["enquiry_performance"]["status"] == "not_met"
+    assert final["activity"][0]["kind"] == "requirement.revised"
+    for key in ("counterparty_screening", "market_research_context"):
+        assert findings(final)[key] == findings(before)[key]
+
+    file("om_incomplete", [market], {"enquiry": None}, parent_document=True)
+    send(_message("incomplete_create", {"text": "/create-twin"}), "om_incomplete")
+    assert "请补充买方、目的地及一项可核验的最低性能要求" in deliveries[-1]["content"]
+    with sessions() as db:
+        assert db.scalars(select(Deal.id).where(Deal.title == before["title"])).all() == [
+            uuid.UUID(twin_id)
+        ]
+    assert state()["revision"] == final["revision"]
+    assert len(downloads) == 8

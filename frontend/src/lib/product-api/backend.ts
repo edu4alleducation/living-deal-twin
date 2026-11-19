@@ -13,6 +13,7 @@ const activityLabels: Record<string, string> = {
   "evidence.rejected": "拒绝证据",
   "source.changed": "来源有更新",
   "evidence.expired": "证据已过期",
+  "requirement.revised": "修订买方要求",
   "screening.checked": "核查交易方",
   "research.evidence_added": "添加调研证据",
 };
@@ -38,7 +39,8 @@ export function backendDeal(deal: Schemas["DealDetail"]): DealDetail {
   if (!manufacturer) throw new Error("The deal is missing its manufacturer");
   const actions: DealDetail["actions"] = deal.actions.map((action) => {
     const evidenceAction = action.action_type === "provide_reference"
-      || action.action_type === "clarify_and_prepare";
+      || action.action_type === "clarify_and_prepare"
+      || action.action_type === "provide_performance_report";
     return {
       ...action,
       finding_id: action.finding_id ?? null,
@@ -67,7 +69,7 @@ export function backendDeal(deal: Schemas["DealDetail"]): DealDetail {
       ...event,
       actor_kind: event.actor_id ? "human" : "system",
       actor_display_name: null,
-      summary: activityLabels[event.kind] ?? event.kind,
+      summary: typeof event.payload?.summary === "string" ? event.payload.summary : activityLabels[event.kind] ?? event.kind,
       changed_finding_ids: [],
       changed_action_ids: [],
     })),

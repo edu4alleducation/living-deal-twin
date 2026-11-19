@@ -110,7 +110,10 @@ class FindingResponse(StrictModel):
     evidence_ids: list[uuid.UUID] = Field(default_factory=list)
 
 
-EVIDENCE_ACTION_TYPES = frozenset({"provide_reference", "clarify_and_prepare"})
+FEISHU_REPORT_ACTION = "provide_performance_report"
+EVIDENCE_ACTION_TYPES = frozenset(
+    {"provide_reference", "clarify_and_prepare", FEISHU_REPORT_ACTION}
+)
 
 
 class ActionResponse(StrictModel):

@@ -5,6 +5,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.schemas import FEISHU_REPORT_ACTION
 from app.db.models import Action, Deal, Finding, FindingEvidence, utc_now
 
 
@@ -16,15 +17,20 @@ def replace_finding(
     status: str,
     explanation: str,
     added_evidence: tuple[UUID, str] | None = None,
+    carry_evidence: bool = True,
 ) -> Finding:
     links = {
         (link.evidence_id, link.relation)
-        for link in db.scalars(
-            select(FindingEvidence).where(
-                FindingEvidence.workspace_id == deal.workspace_id,
-                FindingEvidence.deal_id == deal.id,
-                FindingEvidence.finding_id == old.id,
+        for link in (
+            db.scalars(
+                select(FindingEvidence).where(
+                    FindingEvidence.workspace_id == deal.workspace_id,
+                    FindingEvidence.deal_id == deal.id,
+                    FindingEvidence.finding_id == old.id,
+                )
             )
+            if carry_evidence
+            else ()
         )
     }
     if added_evidence:
@@ -68,6 +74,6 @@ def replace_finding(
         )
     ):
         action.finding_id = current.id
-        if action.action_type == "provide_reference" and status == "met":
+        if action.action_type in {"provide_reference", FEISHU_REPORT_ACTION} and status == "met":
             action.state = "completed"
     return current

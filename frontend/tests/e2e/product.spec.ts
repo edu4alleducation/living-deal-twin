@@ -469,3 +469,27 @@ test('collection pages reveal their cards together after the initial requests se
   await page.locator('a[href="/twins"]:visible').first().click();
   await expect(page.locator(`.motion-page-cohort a[href="/twins/${dealId}"]`)).toBeVisible();
 });
+
+test('an open Twin refreshes when another channel posts a new revision', async ({ page }) => {
+  let revised = false;
+  const explanation = '飞书已收到新报告，实测结果支持该要求。';
+  await page.clock.install();
+  await page.route(`**/api/v1/deals/${dealId}`, async route => {
+    const response = await route.fetch();
+    if (!revised) return route.fulfill({ response });
+    const deal: DealDetail = await response.json();
+    deal.revision += 1;
+    const finding = deal.findings.find(row => row.check_key === 'p100_model_test_report');
+    if (finding) {
+      finding.status = 'met';
+      finding.explanation = explanation;
+    }
+    await route.fulfill({ response, json: deal });
+  });
+  await page.goto(`/twins/${dealId}?finding=p100_model_test_report`);
+  await expect(page.getByRole('heading', { name: '风险与判断', exact: true })).toBeVisible();
+  revised = true;
+  await page.clock.fastForward(10_000);
+  await expect(page.getByText(explanation, { exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '风险与判断', exact: true })).toBeVisible();
+});
