@@ -557,12 +557,12 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     for _ in range(2):
         assert client.post(f"{ROOT}/events", json=enquiry).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
-    assert "✅ 已有性能报告，仅覆盖 P90" in deliveries[0]["content"]
-    assert deliveries[0]["content"].count("⚠️") == 3
+    assert "**✅ 已有资料**" in deliveries[0]["content"]
+    assert "现有性能报告仅覆盖 P90" in deliveries[0]["content"]
+    assert deliveries[0]["content"].count("⚠️") == 1
     assert "请在此卡片的讨论中" in deliveries[0]["content"]
-    assert "**报价前还需**" in deliveries[0]["content"]
-    assert deliveries[0]["content"].count("⚠️ ") == 3
-    assert "• " not in deliveries[0]["content"]
+    assert "**⚠️ 报价前还需**" in deliveries[0]["content"]
+    assert deliveries[0]["content"].count("• ") == 3
     assert "演示案例" not in deliveries[0]["content"]
     assert "**提交方式**" in deliveries[0]["content"]
     assert "**可以接着问**" not in deliveries[0]["content"]
@@ -600,9 +600,9 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks):
     assert len(downloads) == 2
     assert "性能证据缺口已解决" in deliveries[1]["content"]
     assert "演示案例" not in deliveries[1]["content"]
-    assert "**报价前待办**" in deliveries[1]["content"]
-    assert deliveries[1]["content"].count("⚠️ ") == 2
-    assert "• " not in deliveries[1]["content"]
+    assert "**⚠️ 报价前待办**" in deliveries[1]["content"]
+    assert deliveries[1]["content"].count("⚠️") == 1
+    assert deliveries[1]["content"].count("• ") == 2
     assert "**可以接着问**" not in deliveries[1]["content"]
     assert deliveries[1]["reply_in_thread"] is True
     assert "实测流量为 108 m³/h" in deliveries[1]["content"]

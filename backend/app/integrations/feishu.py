@@ -615,14 +615,14 @@ def _attach_pdf(
             title = "买方要求的文件已核验"
         pending = twin.recommendation_summary.removeprefix(finding.explanation).strip() or REMAINING
         if workflow == "p100":
-            pending = "\n".join(f"⚠️ {item.rstrip('。')}" for item in REMAINING.split("，"))
+            pending = "\n".join(f"• {item.rstrip('。')}" for item in REMAINING.split("，"))
         return _card(
             title,
             twin.title,
             _case_link(settings, twin.id, finding.check_key),
             sections=(
                 ("✅ 核对结果" if finding.status == "met" else "核对结果", finding.explanation),
-                ("报价前待办", pending),
+                ("⚠️ 报价前待办", pending),
             ),
         )
     if getattr(settings, "feishu_document_agent", False):
@@ -811,12 +811,12 @@ def _p100_intake_card(
         _case_link(settings, deal_id, finding_key),
         sections=(
             ("报价截止", "2026-12-15 16:00（德国时间）"),
-            ("初步评估", "产品规格初步匹配。\n✅ 已有性能报告，仅覆盖 P90。"),
+            ("✅ 已有资料", "现有性能报告仅覆盖 P90。产品规格初步匹配。"),
             (
-                "报价前还需",
-                "⚠️ 补充 P100 在 20°C 清水、30 米扬程下的实测报告\n"
-                "⚠️ 核实交易方身份及筛查结果\n"
-                "⚠️ 确认德国市场合规要求",
+                "⚠️ 报价前还需",
+                "• 补充 P100 在 20°C 清水、30 米扬程下的实测报告\n"
+                "• 核实交易方身份及筛查结果\n"
+                "• 确认德国市场合规要求",
             ),
             ("提交方式", "请在此卡片的讨论中上传报告。"),
         ),
