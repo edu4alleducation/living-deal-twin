@@ -18,6 +18,7 @@ from app.integrations.providers import (
 )
 
 AnalysisMode = Literal["fast", "thinking", "agent"]
+UNANSWERABLE = "抱歉，我无法回答这个问题。"
 MODELS: dict[AnalysisMode, str] = {
     "fast": ZHIDA_FAST,
     "thinking": ZHIDA_THINKING,
@@ -80,7 +81,7 @@ class _GeneratedSuggestion(StrictModel):
 
 class _GeneratedSummary(StrictModel):
     summary: AnalysisText
-    source_refs: SourceRefs
+    source_refs: list[str] = Field(max_length=6)
     suggestions: list[_GeneratedSuggestion] = Field(max_length=3)
 
 
@@ -143,10 +144,11 @@ def synthesize(
     summary_schema["summary"]["maxLength"] = 220 if compact else 600
     suggestion_schema["text"]["maxLength"] = 100 if compact else 400
     summary_schema["source_refs"]["items"] = allowed_refs
+    summary_schema["source_refs"]["minItems"] = 0 if compact else 1
     suggestion_schema["source_refs"]["items"] = allowed_refs
     if mode == "fast" and not compact:
         summary_schema["suggestions"]["maxItems"] = 1
-    elif mode == "agent":
+    elif mode == "agent" and not compact:
         summary_schema["suggestions"]["minItems"] = 1
     instructions = f"{INSTRUCTIONS}\n\n{RESEARCH_FOCUS[mode]}"
     if compact:
@@ -162,7 +164,11 @@ def synthesize(
             "Do not report an action as complete unless the excerpts establish it. "
             "Keep the summary within 220 characters and each suggestion within 100 characters. "
             "Use plain text inside each field. Leave headings and list markers to the app. "
-            "Avoid filler, repeated suggestions, and generic requests to confirm."
+            "Answer the actual question naturally. Do not switch topics just because a source "
+            "covers a different issue. Do not name your provider or model. Avoid filler. "
+            f"If the question cannot be answered from the relevant evidence, return "
+            f"summary exactly '{UNANSWERABLE}', with empty source_refs and suggestions. "
+            "This fallback is the exception to the source-ref and plan-length rules."
         )
     try:
         content = client.analysis_completion(
@@ -172,7 +178,17 @@ def synthesize(
             schema=schema,
         )
         generated = _GeneratedSummary.model_validate_json(_bare_json(content))
+        if compact and generated.summary == UNANSWERABLE:
+            return ResearchAnalysis(
+                status="insufficient_evidence", model=model, message=UNANSWERABLE
+            )
+        if not generated.source_refs:
+            raise ValueError("Generated answer lacks evidence")
         texts = [generated.summary, *(item.text for item in generated.suggestions)]
+        if compact and any(
+            re.search(r"OpenAI|GPT[-\s]?\d|ChatGPT|Zhida|知答", item, re.I) for item in texts
+        ):
+            raise ValueError("Generated text names the model provider")
         if any(re.search(r"(?:https?://|www\.)", item, re.IGNORECASE) for item in texts):
             raise ValueError("Generated text contains an unapproved link")
         if compact and re.search(r"[\u3400-\u9fff]", question):

@@ -196,7 +196,10 @@ def test_openai_request_bounds_card_length_and_supplies_destination(mode, steps,
         assert format_spec["strict"] is True
         schema = format_spec["schema"]
         assert schema["properties"]["summary"]["maxLength"] == (220 if compact else 600)
-        assert schema["properties"]["suggestions"].get("minItems", 0) == steps[0]
+        assert schema["properties"]["suggestions"].get("minItems", 0) == (
+            0 if compact else steps[0]
+        )
+        assert schema["properties"]["source_refs"]["minItems"] == (0 if compact else 1)
         assert schema["properties"]["suggestions"]["maxItems"] == (3 if compact else steps[1])
         assert schema["properties"]["source_refs"]["items"]["enum"] == ["S1"]
         message = {

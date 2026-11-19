@@ -15,7 +15,7 @@ from app.api.schemas import DealDetail, StrictModel
 from app.config import Settings
 from app.db.models import Evidence, SourceSnapshot
 from app.integrations.providers import ZHIDA_FAST, ProviderClient, UpstreamError
-from app.integrations.zhida import AnalysisEvidence, AnalysisMode, synthesize
+from app.integrations.zhida import UNANSWERABLE, AnalysisEvidence, AnalysisMode, synthesize
 
 PUBLIC_PROVIDERS = (
     "ted",
@@ -118,7 +118,7 @@ def answer_from_public_evidence(
             return (("还需核验", _scoped_plan(deal, scope)),), finding_key
         if findings:
             return (("已有资料", _bullets(item.explanation for item in findings[:3])),), finding_key
-        return (("核对结果", "当前商机缺少该项核验的适用依据。"),), None
+        return (), None
     query = (
         select(Evidence, SourceSnapshot)
         .join(
@@ -153,7 +153,6 @@ def answer_from_public_evidence(
         if (excerpt := (evidence.quote or evidence.summary or "").strip())
     ]
     providers = ProviderClient(client, settings)
-    label = "OpenAI" if providers.uses_openai else "知答"
     result = synthesize(
         providers,
         question,
@@ -163,16 +162,13 @@ def answer_from_public_evidence(
         compact=True,
     )
     if result.status != "ok" or not result.summary:
-        messages = {
-            "not_configured": f"{label} 尚未启用，可在网页查看已有证据。",
-            "insufficient_evidence": f"暂无可用于 {label} 的公开证据，请在网页查看已有材料。",
-            "unavailable": f"{label} 暂时无法生成可引用的回答。可在网页查看已有证据。",
-        }
         if scope and mode == "agent":
             return (("还需核验", _scoped_plan(deal, scope)),), finding_key
         if findings:
             return (("已有资料", _bullets(item.explanation for item in findings[:3])),), finding_key
-        return (("核对结果", messages.get(result.status, messages["unavailable"])),), None
+        return (), None
+    if result.summary == UNANSWERABLE:
+        return (), None
     cited = set(result.evidence_ids)
     finding = next(
         (
@@ -186,7 +182,7 @@ def answer_from_public_evidence(
     return (
         ("核对结果", _concise(result.summary, 220)),
         ("还需核验", steps),
-        ("依据", f"{label} · 基于当前商机的 {len(cited)} 条来源"),
+        ("依据", f"基于当前商机的 {len(cited)} 条来源"),
     ), finding
 
 

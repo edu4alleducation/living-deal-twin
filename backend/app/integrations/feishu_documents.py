@@ -169,8 +169,7 @@ def _model_result(client: ProviderClient, parsed: ParsedEvidence, *, kind: str) 
             schema=(EnquiryResult if kind == "enquiry" else ReportResult).model_json_schema(),
         )
     except UpstreamError as exc:
-        provider = "OpenAI" if client.uses_openai else "知答"
-        raise _as_text_error(f"{provider} 暂时无法处理此文件。请保留原件并稍后重新提交。") from exc
+        raise _as_text_error("暂时无法处理此文件。请保留原件并稍后重新提交。") from exc
     return _bare_json(completion)
 
 

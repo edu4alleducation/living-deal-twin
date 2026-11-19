@@ -179,6 +179,12 @@ def webhooks(tmp_path, monkeypatch):
                     {"kind": "verify_requirement", "text": item, "source_refs": ["S1"]}
                     for item in ("核对型号", "核对数量", "核对验收日期")
                 ]
+            if source_prompt.get("question") == "明天火星会下雨吗？":
+                answer = {
+                    "summary": "抱歉，我无法回答这个问题。",
+                    "source_refs": [],
+                    "suggestions": [],
+                }
             if "kind" in source_prompt:
                 if source_prompt["excerpt"] not in settings.document_results:
                     return httpx.Response(429)
@@ -865,6 +871,8 @@ def test_document_workflow(
     assert condition in deliveries[-1]["content"]
     assert "• 核实交易方身份及筛查结果" in deliveries[-1]["content"]
     assert f"• 确认{expected_market}进口合规要求" in deliveries[-1]["content"]
+    assert "**交易方筛查**" in deliveries[-1]["content"]
+    assert "finding=counterparty_screening" in deliveries[-1]["content"]
     assert "**提交方式**" in deliveries[-1]["content"]
     with sessions() as db:
         intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
@@ -1008,13 +1016,22 @@ def test_document_workflow(
                 assert result["body"]["elements"][0]["text"]["content"] == (
                     f"请在本讨论上传 {sku} 的实测报告。"
                 )
+            for index, question in enumerate(
+                ("可以不要吗", "那可以不上传报告吗？", "Can I skip it?")
+            ):
+                send(_message(f"report-waiver-{index}", {"text": question}), card)
+                waiver = json.loads(deliveries[-1]["content"])
+                assert waiver["header"]["template"] == "orange"
+                assert f"买方明确要求 {sku} 的实测报告" in deliveries[-1]["content"]
             assert len(settings.analysis_requests) == request_count
             send(
-                _message("switch-topic", {"text": "请比较目的地进口合规材料"}),
+                _message("switch-topic", {"text": "请比较当前商机的公开资料"}),
                 card,
             )
             assert json.loads(deliveries[-1]["content"])["header"]["template"] == "purple"
             assert len(settings.analysis_requests) > request_count
+            send(_message("unrelated-question", {"text": "明天火星会下雨吗？"}), card)
+            assert json.loads(deliveries[-1]["content"]) == {"text": "抱歉，我无法回答这个问题。"}
             assert state()["revision"] == before["revision"]
 
     if settings.ai_model_provider != "openai":
@@ -1098,7 +1115,8 @@ def test_feishu_analysis_mode_delivers_cited_card(webhooks, question, mode, labe
     assert "**核对结果**" in deliveries[-1]["content"]
     assert "**依据**" in deliveries[-1]["content"]
     assert "基于当前商机的" in deliveries[-1]["content"], settings.analysis_responses
-    assert ("OpenAI" if live else "知答") in deliveries[-1]["content"]
+    assert "OpenAI" not in deliveries[-1]["content"]
+    assert "知答" not in deliveries[-1]["content"]
     if live and mode == "agent":
         assert "• " in deliveries[-1]["content"], settings.analysis_responses
         assert "还需核验" in deliveries[-1]["content"]
@@ -1173,7 +1191,7 @@ def test_natural_language_followup_uses_old_case_thread_and_fast_router(webhooks
     assert len(settings.analysis_requests) == 2
     assert json.loads(deliveries[-1]["content"])["header"]["title"]["content"] == "证据对比"
     if live:
-        assert "OpenAI · 基于当前商机" in deliveries[-1]["content"]
+        assert "基于当前商机" in deliveries[-1]["content"]
     else:
         assert "• 核对型号\\n• 核对数量\\n• 核对验收日期" in deliveries[-1]["content"]
     assert f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]

@@ -51,6 +51,7 @@ from app.integrations.feishu_http import (
 )
 from app.integrations.feishu_models import FeishuInbox, FeishuSelection
 from app.integrations.providers import ProviderClient
+from app.integrations.zhida import UNANSWERABLE
 
 router = APIRouter(prefix="/integrations/feishu", include_in_schema=False)
 MESSAGE_EVENT = "im.message.receive_v1"
@@ -68,6 +69,12 @@ REPORT_NEXT_STEP = re.compile(
     r"(?:怎么办|怎么做|怎么处理|怎么弄|做什么|要补什么|补什么|然后呢"
     r"|下一步(?:做什么|呢)?|还要上传什么)"
     r"[。！？?!]*|(?:what (?:should|do) (?:i|we) do(?: next)?|what(?:'s| is) next)[.!?]*",
+    re.IGNORECASE,
+)
+REPORT_WAIVER = re.compile(
+    r"(?:(?:那|所以|这个|这份报告)[，, ]*)*(?:可以|能|能不能)?"
+    r"(?:不(?:要|用|传|交|上传|提交|补|提供)(?:这个|这份报告|报告)?|跳过(?:这份报告|报告)?)"
+    r"(?:吗|么|行吗|行不行)?[。！？?!]*|can (?:i|we) skip (?:it|the report)[.!?]*",
     re.IGNORECASE,
 )
 LEASE = timedelta(minutes=3)
@@ -680,16 +687,20 @@ def _attach_pdf(
         if workflow == "p100":
             pending = "\n".join(f"• {item.rstrip('。')}" for item in REMAINING.split("，"))
             risks = ""
+            screening, buttons = "", []
         else:
             pending = _card_bullets(pending_document_labels(db, twin))
             risks = _pending_risk_bullets(db, twin, _deal_opportunity(db, twin))
+            screening, buttons = _screening_card_section(db, settings, twin)
         return _card(
             title,
             twin.title,
             _case_link(settings, twin.id, finding.check_key),
+            buttons,
             sections=(
                 ("核对结果", finding.explanation),
                 ("报价前待办", pending),
+                ("交易方筛查", screening),
                 ("其他核验", risks),
             ),
             compact=workflow == "p100",
@@ -960,6 +971,24 @@ def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | No
     return _card_bullets(labels)
 
 
+def _screening_card_section(db: Session, settings: Settings, twin: Deal) -> tuple[str, list]:
+    screening = db.scalar(
+        select(Finding).where(
+            Finding.workspace_id == twin.workspace_id,
+            Finding.deal_id == twin.id,
+            Finding.is_current.is_(True),
+            Finding.check_key == "counterparty_screening",
+        )
+    )
+    link = _case_link(settings, twin.id, "counterparty_screening")
+    return (
+        screening.explanation if screening else "",
+        [_button("查看交易方筛查", {"type": "open_url", "default_url": link})]
+        if screening and link
+        else [],
+    )
+
+
 def _document_intake_card(
     db: Session,
     settings: Settings,
@@ -987,14 +1016,17 @@ def _document_intake_card(
         materials += f"已关联 {company_documents} 份我方产品资料。"
     else:
         materials += "暂无关联的我方产品资料。"
+    screening, buttons = _screening_card_section(db, settings, twin)
     return _card(
         _discussion_title(twin.title, opportunity.market if opportunity else None),
         intake_status,
         _case_link(settings, twin.id, finding_key),
+        buttons,
         sections=(
             ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
             ("已有资料", materials),
             ("报价前还需", _card_bullets(pending)),
+            ("交易方筛查", screening),
             ("其他核验", _pending_risk_bullets(db, twin, opportunity)),
             ("提交方式", "请在此卡片的讨论中上传对应文件。" if pending else ""),
         ),
@@ -1106,7 +1138,7 @@ def _report_attachment_sources(
 
 
 def _report_followup(
-    db: Session, job: FeishuInbox, card: FeishuInbox, *, next_step: bool
+    db: Session, job: FeishuInbox, card: FeishuInbox, *, next_step: bool, waiver: bool
 ) -> dict[str, Any]:
     report_job = db.scalar(
         select(FeishuInbox)
@@ -1141,12 +1173,19 @@ def _report_followup(
                 (element["text"]["content"] for element in elements if element["tag"] == "div"),
                 "",
             )
-            if next_step:
+            if next_step or waiver:
                 legacy_model = re.search(r"买方要求[（(]([^）)]+)[）)]", first_text)
                 expected = response.get("expected_report_model") or (
                     legacy_model[1] if legacy_model else None
                 )
                 if expected:
+                    if waiver:
+                        return _card(
+                            "待补实测报告",
+                            f"目前不能省略。买方明确要求 {expected} 的实测报告。"
+                            "如果买方同意免交，再按更新后的要求核对。",
+                            template="orange",
+                        )
                     return _card(
                         "待补实测报告",
                         f"请在本讨论上传 {expected} 的实测报告。",
@@ -1232,12 +1271,13 @@ def _response_for(
         mode = job.parameters.get("mode")
         if job.operation == "conversation":
             next_step = bool(REPORT_NEXT_STEP.fullmatch(question.strip()))
+            waiver = bool(REPORT_WAIVER.fullmatch(question.strip()))
             if (
                 card
                 and card.operation in INTAKE_OPERATIONS
-                and (next_step or REPORT_FOLLOWUP.fullmatch(question.strip()))
+                and (next_step or waiver or REPORT_FOLLOWUP.fullmatch(question.strip()))
             ):
-                return _report_followup(db, job, card, next_step=next_step)
+                return _report_followup(db, job, card, next_step=next_step, waiver=waiver)
             mode = classify_question(ProviderClient(upstream.client, settings), question)
             if mode == "status":
                 return _status_card(db, settings, deal)
@@ -1250,6 +1290,8 @@ def _response_for(
             question,
             mode=mode or "fast",
         )
+        if not sections:
+            return _text(UNANSWERABLE)
         label = {"fast": "证据摘要", "thinking": "证据对比", "agent": "核验计划"}.get(
             mode or "fast", "证据摘要"
         )
