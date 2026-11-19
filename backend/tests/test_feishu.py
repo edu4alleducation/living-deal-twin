@@ -214,15 +214,6 @@ def webhooks(tmp_path, monkeypatch):
             return httpx.Response(
                 200, json={"code": 0, "data": {"items": [message] if message else []}}
             )
-        if request.url.path == "/open-apis/im/v1/files":
-            settings.report_uploads = [
-                *getattr(settings, "report_uploads", []),
-                request.content,
-            ]
-            return httpx.Response(
-                200,
-                json={"code": 0, "data": {"file_key": f"uploaded_{len(settings.report_uploads)}"}},
-            )
         assert request.url.path == "/open-apis/im/v1/messages" or request.url.path.endswith(
             "/reply"
         )
@@ -1006,26 +997,17 @@ def test_document_workflow(
             else None
         )
         report = file(f"om_{label}", [quote], proposal)
+        previous_deliveries = len(deliveries)
         send(_message(label, report, message_type="file"), card)
-        card_delivery = deliveries[-3] if label == "mismatch" else deliveries[-1]
+        assert len(deliveries) == previous_deliveries + 1
+        card_delivery = deliveries[-1]
         assert error in card_delivery["content"]
         assert state()["revision"] == before["revision"]
         if label == "mismatch":
             assert state()["actions"][0]["state"] == "open"
             mismatch_reply = card_delivery["content"]
-            assert [item["msg_type"] for item in deliveries[-3:]] == ["interactive", "file", "file"]
-            assert all(item["reply_in_thread"] for item in deliveries[-3:])
-            buyer_pdf, report_pdf = settings.report_uploads[-2:]
-            assert "买方询盘".encode() in buyer_pdf
-            assert (
-                settings.files["/open-apis/im/v1/messages/om_ax_enquiry/resources/file_source"]
-                in buyer_pdf
-            )
-            assert "我方实测报告".encode() in report_pdf
-            assert (
-                settings.files["/open-apis/im/v1/messages/om_mismatch/resources/file_source"]
-                in report_pdf
-            )
+            assert card_delivery["msg_type"] == "interactive"
+            assert card_delivery["reply_in_thread"]
             mismatch_card = json.loads(mismatch_reply)
             header = mismatch_card["header"]
             assert header["title"]["content"] == "报告未匹配"
@@ -1040,9 +1022,10 @@ def test_document_workflow(
             assert f"• 买方询盘：Required product model {sku}" in sources["text"]["content"]
             request_count = len(settings.analysis_requests)
             for index, question in enumerate(("你自己看", "什么错了")):
+                previous_deliveries = len(deliveries)
                 send(_message(f"review-followup-{index}", {"text": question}), card)
-                assert deliveries[-3]["content"] == mismatch_reply
-                assert [item["msg_type"] for item in deliveries[-2:]] == ["file", "file"]
+                assert len(deliveries) == previous_deliveries + 1
+                assert deliveries[-1]["content"] == mismatch_reply
             for index, question in enumerate(
                 ("我应该怎么办", "那接下来怎么做？", "还要上传什么？", "What should I do next?")
             ):
@@ -1120,7 +1103,7 @@ def test_document_workflow(
             uuid.UUID(twin_id)
         ]
     assert state()["revision"] == final["revision"]
-    assert len(downloads) == (15 if settings.ai_model_provider == "openai" else 16)
+    assert len(downloads) == (9 if settings.ai_model_provider == "openai" else 10)
 
 
 @pytest.mark.parametrize(
@@ -1396,13 +1379,11 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
             {"report": measurement(model, metric, value, unit, condition, quote)},
         )
         deliver(_message(report_id, report, message_type="file"), card_id)
+        card = deliveries[-1]
         if index in (0, 2):
-            card = deliveries[-3]
-            assert [item["msg_type"] for item in deliveries[-2:]] == ["file", "file"]
+            assert card["msg_type"] == "interactive"
             assert quote in card["content"]
             assert (power if index == 0 else flow) in card["content"]
-        else:
-            card = deliveries[-1]
         assert expected in card["content"]
         state = client.get(f"/api/v1/deals/{twin}").json()
         findings = {item["check_key"]: item["status"] for item in state["findings"]}

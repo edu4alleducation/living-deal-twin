@@ -195,21 +195,6 @@ class FeishuClient:
             raise APIError(422, "feishu_enquiry_file", "请回复买方的询盘 PDF。")
         return json_object(items[0])
 
-    def upload_pdf(self, data: bytes, filename: str) -> str:
-        result = self._response_json(
-            self.client.post(
-                "/open-apis/im/v1/files",
-                headers=self._headers(),
-                data={"file_type": "stream", "file_name": filename},
-                files={"file": (filename, data, "application/pdf")},
-                timeout=30,
-            )
-        )
-        key = json_object(result.get("data")).get("file_key")
-        if not isinstance(key, str) or not key:
-            raise FeishuUpstreamError()
-        return key
-
     def download_pdf(
         self, message_id: str, file_key: str, filename: str | None
     ) -> tuple[bytes, str]:
