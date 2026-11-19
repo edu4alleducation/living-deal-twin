@@ -685,6 +685,8 @@ def _attach_pdf(
         title = "实测达标" if finding.status == "met" else "实测未达标"
         if finding.check_key.startswith("buyer_document_"):
             title = "文件已核验"
+        if finding.check_key == "market_product_compliance":
+            title = "演练声明已核对"
         if workflow == "p100":
             pending = "\n".join(f"• {item.rstrip('。')}" for item in REMAINING.split("，"))
             risks = ""
@@ -791,7 +793,7 @@ def _enquiry(
     *,
     attachment: tuple[str, str, str | None] | None = None,
 ) -> dict[str, Any]:
-    from app.integrations.due_diligence import assess
+    from app.integrations.due_diligence import assess, eu_fire_pump_conformity
     from app.integrations.feishu_documents import (
         CHECK,
         create_enquiry,
@@ -893,6 +895,8 @@ def _enquiry(
                 product_description or "",
                 buyer_lei=next(iter(buyer_leis)).upper() if len(buyer_leis) == 1 else None,
             )
+            if conformity := eu_fire_pump_conformity(enquiry.country, parsed.passage or ""):
+                checks.append(conformity)
         db.execute(select(Workspace.id).where(Workspace.id == job.workspace_id).with_for_update())
         previous = _prior_enquiry(db, job, parent_id, digest)
     if previous:
@@ -1013,6 +1017,7 @@ def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | No
                         "counterparty_identity",
                         "market_export",
                         "market_import",
+                        "market_product_compliance",
                         "market_research_context",
                     )
                 ),
@@ -1020,6 +1025,8 @@ def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | No
         )
     }
     labels = []
+    if (conformity := checks.get("market_product_compliance")) and conformity.status != "met":
+        labels.append(conformity.explanation + " ⚠️")
     identity = checks.get("counterparty_identity")
     if identity and identity.status != "met":
         labels.append("补充买方注册编号或 LEI，确认公司主体 ⚠️")
@@ -1044,7 +1051,9 @@ def _screening_card_section(db: Session, settings: Settings, twin: Deal) -> tupl
                 Finding.workspace_id == twin.workspace_id,
                 Finding.deal_id == twin.id,
                 Finding.is_current.is_(True),
-                Finding.check_key.in_(("counterparty_screening", "market_import")),
+                Finding.check_key.in_(
+                    ("counterparty_screening", "market_import", "market_product_compliance")
+                ),
             )
         )
     }
@@ -1053,6 +1062,7 @@ def _screening_card_section(db: Session, settings: Settings, twin: Deal) -> tupl
         for key, label in (
             ("counterparty_screening", "查看交易方筛查"),
             ("market_import", "查看进口核验"),
+            ("market_product_compliance", "查看欧盟产品合规"),
         )
         if key in checks and (link := _case_link(settings, twin.id, key))
     ]
@@ -1209,7 +1219,7 @@ def _revise_enquiry(
 
 
 def _report_attachment_sources(
-    db: Session, card: FeishuInbox, report_job: FeishuInbox
+    db: Session, card: FeishuInbox, report_job: FeishuInbox, label: str = "我方实测报告"
 ) -> list[dict[str, str]]:
     deal_id = card.parameters.get("deal_id")
     revised = db.scalar(
@@ -1233,7 +1243,7 @@ def _report_attachment_sources(
         for label, candidate, metadata in (
             ("买方询盘", (revised or card).parameters.get("parent_id"), {}),
             (
-                "我方实测报告",
+                label,
                 report_job.parameters.get("message_id"),
                 {
                     key: report_job.parameters[key]
@@ -1572,7 +1582,7 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                         }
                 response = (
                     _card(
-                        "报告未匹配",
+                        "合规文件未匹配" if error.details.get("document_label") else "报告未匹配",
                         error.message if error.details.get("sources") else "",
                         sections=(
                             ("核对结果", "" if error.details.get("sources") else error.message),
@@ -1585,7 +1595,9 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                     else _text(_user_error(error))
                 )
                 if card and job.operation == "attach" and error.code == "feishu_report_mismatch":
-                    response["attachments"] = _report_attachment_sources(db, card, job)
+                    response["attachments"] = _report_attachment_sources(
+                        db, card, job, error.details.get("document_label", "我方实测报告")
+                    )
                     if expected_model := error.details.get("expected_model"):
                         response["expected_report_model"] = expected_model
             job.response = response

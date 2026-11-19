@@ -6,7 +6,7 @@ import json
 import re
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
@@ -85,6 +85,45 @@ class Check:
     text: str
     source: ProviderResult[ProviderItem] | None = None
     additional_sources: tuple[ProviderResult[ProviderItem], ...] = ()
+
+
+def eu_fire_pump_conformity(market: str, enquiry: str) -> Check | None:
+    if market_key(market) not in {"DE", "EU"} or not re.search(
+        r"(?im)^Supplied configuration: complete, ready-to-operate fire pump assembly\.?$",
+        enquiry,
+    ):
+        return None
+    placing = re.search(
+        r"(?im)^Planned first placing on the EU market: (\d{4}-\d{2}-\d{2})\.?$", enquiry
+    )
+    if not placing:
+        return None
+    try:
+        placing_date = date.fromisoformat(placing[1])
+    except ValueError:
+        return None
+    if placing_date >= date(2027, 1, 20):
+        law = "机械法规 (EU) 2023/1230"
+        declaration = "EU 符合性声明"
+        url = "https://eur-lex.europa.eu/eli/reg/2023/1230/oj"
+    else:
+        law = "机械指令 2006/42/EC"
+        declaration = "EC 符合性声明"
+        url = "https://eur-lex.europa.eu/eli/dir/2006/42/oj"
+    explanation = f"{law}要求整机符合性评估及 CE 标志。待取得覆盖所供整机的{declaration}。"
+    return Check(
+        "market_product_compliance",
+        "requirement",
+        "unresolved",
+        explanation,
+        ProviderResult(
+            "eur_lex",
+            "ok",
+            "",
+            datetime.now(UTC),
+            [ProviderItem(law, f"EUR-Lex · {law}", payload_hash(url), url, summary=explanation)],
+        ),
+    )
 
 
 class RecordLead(StrictModel):

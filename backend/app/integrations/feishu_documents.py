@@ -380,6 +380,7 @@ def _pdf(
     *,
     quote: str,
     summary: str,
+    provenance: str = "provided",
 ) -> Evidence:
     digest = hashlib.sha256(data).hexdigest()
     existing = db.scalar(
@@ -398,7 +399,7 @@ def _pdf(
         external_id=digest,
         content_sha256=digest,
         retrieved_at=utc_now(),
-        provenance="provided",
+        provenance=provenance,
     )
     db.add(snapshot)
     db.flush()
@@ -705,7 +706,7 @@ def create_enquiry(
             if source is not None
             for item in source.items
         ]
-        _new_finding(
+        finding = _new_finding(
             db,
             twin,
             check=check.key,
@@ -714,6 +715,19 @@ def create_enquiry(
             status=check.status,
             evidence=evidence,
         )
+        if check.key == "market_product_compliance" and simulated and catalog_product is not None:
+            db.add(
+                Action(
+                    id=uuid4(),
+                    workspace_id=twin.workspace_id,
+                    deal_id=twin.id,
+                    finding_id=finding.id,
+                    title="上传覆盖所供整机的符合性声明",
+                    action_type=FEISHU_REPORT_ACTION,
+                    state="open",
+                    dedupe_key=check.key,
+                )
+            )
 
     sources = [_research_evidence(db, twin, item, result)[0].id for item in result.items]
     _new_finding(
@@ -949,6 +963,10 @@ def _certificate_addendum(
     return None
 
 
+UL_CERTIFICATE_NUMBER = re.compile(r"(?im)^certificate[ \t]+number[ \t:]+(UL-[A-Z0-9-]+)\b")
+SIMULATED_DECLARATION = "SIMULATED CONFORMITY DECLARATION - DEMO ONLY"
+
+
 def _certificate_model_mismatch(
     parsed: ParsedEvidence, requirements: list[tuple[Finding, Requirement]]
 ) -> APIError | None:
@@ -963,10 +981,7 @@ def _certificate_model_mismatch(
     if len(certificates) != 1 or not parsed.passage:
         return None
     requested = certificates[0]
-    scope = re.search(
-        r"(?im)^certificate[ \t]+number[ \t:]+(UL-[A-Z0-9-]+)\b",
-        parsed.passage,
-    )
+    scope = UL_CERTIFICATE_NUMBER.search(parsed.passage)
     if not scope or re.search(
         rf"(?<![\w.-]){re.escape(requested.model or '')}(?![\w-])", parsed.passage, re.I
     ):
@@ -985,6 +1000,96 @@ def _certificate_model_mismatch(
     )
 
 
+def _apply_simulated_declaration(
+    db: Session, actor: Identity, twin: Deal, data: bytes, filename: str, parsed: ParsedEvidence
+) -> tuple[Deal, Finding]:
+    twin = lock_deal(db, actor, twin.id)
+    opportunity = db.get(Opportunity, twin.opportunity_id)
+    enquiry_source = (
+        db.get(SourceSnapshot, opportunity.source_snapshot_id)
+        if opportunity and opportunity.source_snapshot_id
+        else None
+    )
+    product = db.get(Product, twin.product_id) if twin.product_id else None
+    manufacturer = db.get(Company, twin.manufacturer_company_id)
+    old = db.scalar(
+        select(Finding).where(
+            Finding.workspace_id == twin.workspace_id,
+            Finding.deal_id == twin.id,
+            Finding.check_key == "market_product_compliance",
+            Finding.is_current.is_(True),
+        )
+    )
+    if (
+        not enquiry_source
+        or enquiry_source.provenance != "synthetic"
+        or not product
+        or product.attributes_json.get("feishu_simulation") is not True
+        or not manufacturer
+        or old is None
+    ):
+        raise _as_text_error("演练声明仅可用于已关联演练产品的欧盟合规商机。")
+    if old.status == "met":
+        raise APIError(409, "feishu_report_resolved", "此商机的演练声明已核对。")
+    fields = {
+        key.strip(): value.strip()
+        for line in (parsed.passage or "").splitlines()
+        if ":" in line
+        for key, value in [line.split(":", 1)]
+        if value.strip()
+    }
+    model = fields.get("Model")
+    if model != product.sku:
+        raise APIError(
+            422, "feishu_report_mismatch",
+            f"声明型号（{model or '未填写'}）与所供整机（{product.sku}）不符。",
+            {
+                "document_label": "我方符合性声明",
+                "next_step": f"请在本讨论上传覆盖 {product.sku} 整机的符合性声明。",
+            },
+        )
+    if fields.get("Manufacturer") != manufacturer.legal_name:
+        raise _as_text_error("声明中的制造商与本商机所供整机的制造商不符。")
+    legislation = (
+        "Regulation (EU) 2023/1230" if "2023/1230" in old.explanation else "Directive 2006/42/EC"
+    )
+    if fields.get("Legislation") != legislation:
+        raise _as_text_error(f"声明引用的法规与此商机不符，应为 {legislation}。")
+    if not all(
+        field in fields
+        for field in ("Address", "Product", "Serial number", "Place and date", "Signed for")
+    ) or fields.get("Configuration") != "Complete fire pump assembly":
+        raise _as_text_error("声明缺少整机配置、产品标识、制造商地址或签署信息。")
+
+    explanation = f"演练声明与 {product.sku} 整机及适用法规匹配。此结果仅用于演练。"
+    quote = f"Model: {model}\nLegislation: {legislation}"
+    source = _pdf(
+        db, twin, data, filename, parsed, quote=quote, summary=explanation, provenance="synthetic"
+    )
+    twin.revision += 1
+    twin.updated_at = utc_now()
+    current = replace_finding(
+        db, twin, old, status="met", explanation=explanation, added_evidence=(source.id, "supports")
+    )
+    pending = pending_document_labels(db, twin)
+    next_step = f"待补：{'、'.join(pending)[:260]}。" if pending else ""
+    twin.recommendation_summary = f"{explanation}{next_step}{remaining_risk(db, twin)}"
+    twin.recommendation_main_blocker = next_step or remaining_risk(db, twin)
+    _record_event(
+        db,
+        twin,
+        actor,
+        "evidence.accepted",
+        {
+            "finding_id": str(current.id),
+            "evidence_id": str(source.id),
+            "check_key": current.check_key,
+            "summary": explanation,
+        },
+    )
+    return twin, current
+
+
 def apply_report(
     db: Session,
     actor: Identity,
@@ -1000,11 +1105,28 @@ def apply_report(
     )
     if twin is None:
         raise APIError(404, "not_found", "Opportunity not found")
+    if SIMULATED_DECLARATION in (parsed.passage or "").splitlines():
+        return _apply_simulated_declaration(db, actor, twin, data, filename, parsed)
     current_rows = _current_requirements(db, twin)
     report = _certificate_addendum(parsed, current_rows)
     if report is None:
         if mismatch := _certificate_model_mismatch(parsed, current_rows):
             raise mismatch
+        if parsed.passage and UL_CERTIFICATE_NUMBER.search(parsed.passage) and db.scalar(
+            select(Finding.id).where(
+                Finding.workspace_id == twin.workspace_id,
+                Finding.deal_id == twin.id,
+                Finding.check_key == "market_product_compliance",
+                Finding.is_current.is_(True),
+                Finding.status == "unresolved",
+            )
+        ):
+            raise APIError(
+                422,
+                "feishu_report_mismatch",
+                "这份文件是 UL 证书。欧盟产品合规仍需覆盖所供整机的符合性声明。",
+                {"document_label": "我方 UL 证书"},
+            )
         report = extract_report(client, parsed)
     twin = lock_deal(db, actor, deal_id)
     current_rows = _current_requirements(db, twin)

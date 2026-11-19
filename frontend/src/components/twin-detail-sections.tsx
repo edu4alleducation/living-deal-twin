@@ -290,7 +290,9 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
         ? `${origin === "CN" ? "中国" : origin}出口合规`
         : finding.check_key === "market_import" && destination
           ? `${destination}进口合规`
-          : requirementLabel;
+          : finding.check_key === "market_product_compliance"
+            ? "欧盟产品合规"
+            : requirementLabel;
       const evidenceIds = finding.evidence_ids ?? [];
       return <article key={finding.id} className={styles.riskRow}>
         <div className={styles.rowHeader}>

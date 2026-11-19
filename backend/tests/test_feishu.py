@@ -1554,6 +1554,118 @@ def test_start_and_summary_use_visible_shortcuts(webhooks):
     assert "**当前建议**" in deliveries[-1]["content"]
 
 
+def test_eu_market_check_and_performance_resolve_independently_from_start(webhooks):
+    from app.services.documents import parse_enquiry_pdf
+
+    client, settings, deliveries, _, sessions = webhooks
+    settings.feishu_document_agent = True
+    settings.feishu_due_diligence = True
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    maker = "Hualan Fire Systems Demo Ltd."
+    sku = "HL-F160"
+    with sessions.begin() as db:
+        company_id = uuid.uuid4()
+        db.add(Company(
+            id=company_id, workspace_id=DEMO_WORKSPACE_ID, legal_name=maker, jurisdiction="CN"
+        ))
+        db.flush()
+        db.add(Product(
+            id=uuid.uuid4(), workspace_id=DEMO_WORKSPACE_ID,
+            manufacturer_company_id=company_id, sku=sku, name="Fire pump assembly",
+            attributes_json={"feishu_simulation": True},
+        ))
+
+    market = "Buyer: Elbe Industrial Safety. Destination: Germany."
+    criterion = f"{sku} must deliver water flow of at least 250 gpm at 100 psi."
+    data = _text_pdf([
+        "SIMULATED BUYER ENQUIRY", market,
+        "Supplied configuration: complete, ready-to-operate fire pump assembly.",
+        "Planned first placing on the EU market: 2027-03-01.",
+        criterion,
+    ])
+    measurement = {
+        "model": sku, "metric": "water flow", "value": 250, "unit": "gpm",
+        "conditions": ["100 psi"], "quote": criterion,
+    }
+    settings.document_results[parse_enquiry_pdf(data).passage] = {"enquiry": {
+        "buyer": "Elbe Industrial Safety", "country": "Germany",
+        "market_quote": market, "criterion": measurement,
+    }}
+
+    def send(event):
+        previous = len(deliveries)
+        assert client.post(f"{ROOT}/events", json=event).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+        return next(item for item in deliveries[previous:] if item["msg_type"] != "file")
+
+    def reply(label, content, parent):
+        descriptor = {"file_key": "file_eu", "file_name": f"{label}.pdf"}
+        message_id = f"om_{label}"
+        settings.messages[message_id] = {
+            "message_id": message_id, "chat_id": CHAT, "msg_type": "file",
+            "body": {"content": json.dumps(descriptor)},
+        }
+        settings.files[f"/open-apis/im/v1/messages/{message_id}/resources/file_eu"] = content
+        event = _message(label, descriptor, message_type="file")
+        event["event"]["message"]["parent_id"] = parent
+        return send(event)
+
+    prompt = send(_message("start_eu", {"text": "/start"}))
+    intake = reply("enquiry_eu", data, "om_" + prompt["uuid"])
+    assert "2023/1230" in intake["content"]
+    anchor = "om_" + intake["uuid"]
+    card = json.loads(intake["content"])
+    url = next(
+        action["default_url"]
+        for element in card["body"]["elements"]
+        for action in element.get("behaviors", [])
+        if "/twins/" in action.get("default_url", "")
+    )
+    twin = url.split("/twins/")[1].split("?")[0]
+
+    def assert_state(revision, performance, compliance):
+        deal = client.get(f"/api/v1/deals/{twin}").json()
+        findings = {f["check_key"]: f for f in deal["findings"] if f["is_current"]}
+        assert deal["revision"] == revision and deal["manufacturer"]["legal_name"] == maker
+        assert findings["enquiry_performance"]["status"] == performance
+        assert findings["market_product_compliance"]["status"] == compliance
+        return deal
+
+    assert_state(1, "unresolved", "unresolved")
+    for label, pressure in [("wrong_pressure", 80), ("correct_pressure", 100)]:
+        quote = f"{sku} at {pressure} psi: measured water flow was 258 gpm."
+        report = _text_pdf([quote])
+        settings.document_results[parse_enquiry_pdf(report).passage] = {
+            "report": {**measurement, "value": 258, "conditions": [f"{pressure} psi"],
+                       "quote": quote}
+        }
+        result = reply(label, report, anchor)
+        if pressure == 80:
+            assert "80 psi" in result["content"] and "100 psi" in result["content"]
+            assert_state(1, "unresolved", "unresolved")
+        else:
+            assert "实测达标" in result["content"]
+            assert_state(2, "met", "unresolved")
+
+    for label, model in [("wrong_declaration", "HL-F180"), ("matching_declaration", sku)]:
+        declaration = _text_pdf([
+            "SIMULATED CONFORMITY DECLARATION - DEMO ONLY",
+            f"Manufacturer: {maker}", "Address: 7 Example Works Road",
+            "Product: Fire pump assembly", "Configuration: Complete fire pump assembly",
+            f"Model: {model}", f"Serial number: {model}-DEMO-001",
+            "Legislation: Regulation (EU) 2023/1230", "Place and date: Ningbo, 2027-02-25",
+            "Signed for: Demo signatory",
+        ])
+        result = reply(label, declaration, anchor)
+        if model != sku:
+            assert "HL-F180" in result["content"] and sku in result["content"]
+            assert_state(2, "met", "unresolved")
+        else:
+            assert "演练声明已核对" in result["content"]
+            deal = assert_state(3, "met", "met")
+            assert all(action["state"] == "completed" for action in deal["actions"])
+
+
 def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhooks):
     client, settings, deliveries, downloads, _ = webhooks
     settings.feishu_document_agent = True
