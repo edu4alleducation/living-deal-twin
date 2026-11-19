@@ -179,6 +179,8 @@ test('the Twin shows requirements, company details, and recommendations in one w
   await expect(panel.getByText('我方可提供', { exact: true })).toBeVisible();
   await expect(panel.getByText('买方要求', { exact: true })).toBeVisible();
   await expect(panel.getByRole('listitem').first()).toContainText('待补充');
+  await expect(panel.getByRole('listitem').filter({ hasText: '流量达到 100 m³/h' })).toContainText('已有证据支持');
+  await expect(panel.getByRole('listitem').filter({ hasText: '提供英文安装手册' })).toContainText('已有证据支持');
   const graph = page.getByRole('group', { name: '商机分身关联图' });
   const graphBox = (await graph.boundingBox())!;
   const panelBox = (await panel.boundingBox())!;

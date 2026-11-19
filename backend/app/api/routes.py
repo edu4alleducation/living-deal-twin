@@ -356,6 +356,10 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
                 rule_type=item.rule_type,
                 clause_evidence_id=item.clause_evidence_id,
                 supersedes_id=item.supersedes_id,
+                test_conditions=[
+                    value for value in (item.rule_inputs_json or {}).get("conditions", [])
+                    if isinstance(value, str)
+                ] if item.rule_type == "documented_minimum_performance" else [],
             )
             for item in requirements
         ],

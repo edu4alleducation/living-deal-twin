@@ -239,7 +239,12 @@ function RequirementsSection({
                 <StatusPill tone="warn">适用性待确认</StatusPill>
               ) : uploadAction ? <StatusPill tone="warn">待补充</StatusPill> : finding ? <FindingPill finding={finding} /> : <StatusPill tone="warn">待确认</StatusPill>}
               </span>
-              <strong>{requirement.label}</strong>
+              <span className={styles.requirementRequested}>
+                <strong>{requirement.label}</strong>
+                {requirement.test_conditions?.length ? (
+                  <small>测试条件 · {requirement.test_conditions.join("、")}</small>
+                ) : null}
+              </span>
             </button>
             {uploadAction ? (
               <button type="button" className={styles.uploadReport} disabled={busyAction !== null} onClick={() => onUpload(uploadAction.id)}>

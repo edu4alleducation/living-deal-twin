@@ -151,7 +151,9 @@ INSTRUCTIONS = (
     "never a target, range, nominal value or estimate. For the original manual or certificate "
     "return {report:null, document: document}; a reference to a requested item does not qualify. "
     "For reports, extract what the report actually says even if it might not satisfy a buyer's "
-    "requirement. Preserve the complete model identifier, including suffixes. For example, "
+    "requirement. Prefer the explicitly submitted test point if the report identifies one. "
+    "Copy its measured-result sentence. Omit run labels and conditions stated elsewhere. "
+    "Preserve the complete model identifier, including suffixes. For example, "
     "DT-840 and DT-84 are different models. Never shorten or substitute either identifier. "
     "Return {report:null,document:null} if ambiguous."
 )
@@ -391,19 +393,63 @@ def _supports_document(parsed: ParsedEvidence, item: DocumentClause, *, requeste
     )
 
 
-def extract_report(client: ProviderClient, parsed: ParsedEvidence) -> Measurement | DocumentClause:
+def _explicit_report(
+    parsed: ParsedEvidence, criteria: tuple[Measurement, ...]
+) -> Measurement | None:
+    candidates = {}
+    for criterion in criteria:
+        model, metric, unit = map(re.escape, (criterion.model, criterion.metric, criterion.unit))
+        sentence = re.compile(
+            rf"(?:At [^,;]+, )?{model} (?:measured|recorded|observed) {metric}"
+            rf"(?: of)? (?P<value>\d+(?:\.\d+)?)\s*{unit}"
+            rf" (?:at|under) (?P<condition>.+?)\.?",
+            re.IGNORECASE,
+        )
+        for line in (parsed.passage or "").splitlines():
+            quote = " ".join(line.split())
+            match = sentence.fullmatch(quote)
+            if not match:
+                continue
+            try:
+                candidate = Measurement(
+                    model=criterion.model, metric=criterion.metric, unit=criterion.unit,
+                    value=float(match["value"]), conditions=[match["condition"]], quote=quote,
+                )
+            except ValidationError:
+                continue
+            if _supports(parsed, candidate, minimum=False):
+                candidates[candidate.model_dump_json()] = candidate
+    return next(iter(candidates.values())) if len(candidates) == 1 else None
+
+
+def extract_report(
+    client: ProviderClient,
+    parsed: ParsedEvidence,
+    *,
+    criteria: tuple[Measurement, ...] = (),
+) -> Measurement | DocumentClause:
     try:
         result = ReportResult.model_validate_json(_model_result(client, parsed, kind="report"))
     except ValidationError:
-        result = ReportResult(report=None)
-    if result.report and not result.document and _supports(parsed, result.report, minimum=False):
-        return result.report
-    if (
-        result.document
-        and not result.report
-        and _supports_document(parsed, result.document, requested=False)
-    ):
-        return result.document
+        issue = "schema"
+    else:
+        if result.report and not result.document:
+            issue = _measurement_issue(parsed, result.report, minimum=False)
+            if issue is None:
+                return result.report
+        elif result.document and not result.report:
+            if _supports_document(parsed, result.document, requested=False):
+                return result.document
+            issue = "document_not_supported"
+        else:
+            issue = "empty_or_ambiguous"
+    if criteria:
+        recovered = _explicit_report(parsed, criteria)
+        logger.warning(
+            "Feishu report validation check=%s source_recovery=%s", issue, bool(recovered)
+        )
+        if recovered is not None:
+            return recovered
     raise _as_text_error("请补充可核验的实测报告或买方指定的文件。")
 
 
@@ -1194,7 +1240,12 @@ def apply_report(
                 "这份文件是 UL 证书。欧盟产品合规仍需覆盖所供整机的符合性声明。",
                 {"document_label": "我方 UL 证书"},
             )
-        report = extract_report(client, parsed)
+        criteria = tuple(
+            Measurement.model_validate(requirement.rule_inputs_json)
+            for _, requirement in current_rows
+            if requirement.rule_type == RULE
+        )
+        report = extract_report(client, parsed, criteria=criteria)
     twin = lock_deal(db, actor, deal_id)
     current_rows = _current_requirements(db, twin)
     matches = [

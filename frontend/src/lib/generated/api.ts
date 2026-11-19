@@ -1429,6 +1429,8 @@ export interface components {
             rule_type: string;
             /** Supersedes Id */
             supersedes_id?: string | null;
+            /** Test Conditions */
+            test_conditions?: string[];
             /** Type */
             type: string;
         };

@@ -96,6 +96,7 @@ class RequirementResponse(StrictModel):
     rule_type: str
     clause_evidence_id: uuid.UUID | None = None
     supersedes_id: uuid.UUID | None = None
+    test_conditions: list[str] = Field(default_factory=list)
 
 
 class FindingResponse(StrictModel):

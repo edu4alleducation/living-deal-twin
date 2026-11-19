@@ -1633,6 +1633,37 @@ def test_enquiry_ignores_inferred_certificate_but_checks_explicit_certificate():
     assert [item.quote for item in enquiry.documents] == [certificate]
 
 
+def test_report_recovers_only_a_unique_explicit_measurement(monkeypatch):
+    from app.errors import APIError
+    from app.integrations import feishu_documents
+    from app.services.documents import parse_enquiry_pdf
+
+    criterion = feishu_documents.Measurement(
+        model="HL-F160", metric="water flow", unit="gpm", value=250,
+        conditions=["100 psi net pressure"],
+        quote="HL-F160 requires a minimum water flow of 250 gpm at 100 psi net pressure.",
+    )
+    monkeypatch.setattr(
+        feishu_documents, "_model_result",
+        lambda *args, **kwargs: '{"report":null,"document":null}',
+    )
+    def extract(*lines):
+        return feishu_documents.extract_report(
+            object(), parse_enquiry_pdf(_text_pdf(list(lines))), criteria=(criterion,),
+        )
+
+    matching = "At Point B, HL-F160 measured water flow of 258 gpm at 100 psi net pressure."
+    wrong = matching.replace("100 psi", "80 psi")
+    for line, condition in ((matching, "100 psi"), (wrong, "80 psi")):
+        result = extract("A Historical reference: 280 gpm at 80 psi.", line)
+        assert isinstance(result, feishu_documents.Measurement)
+        assert result.value == 258 and result.conditions == [f"{condition} net pressure"]
+    with pytest.raises(APIError):
+        extract(matching.replace("measured", "nominal"))
+    with pytest.raises(APIError):
+        extract(matching, wrong)
+
+
 def test_start_and_summary_use_visible_shortcuts(webhooks):
     client, settings, deliveries, _, _ = webhooks
     settings.feishu_document_agent = True

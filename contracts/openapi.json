@@ -2464,6 +2464,13 @@
             ],
             "title": "Supersedes Id"
           },
+          "test_conditions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Test Conditions",
+            "type": "array"
+          },
           "type": {
             "title": "Type",
             "type": "string"

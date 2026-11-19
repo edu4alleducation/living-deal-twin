@@ -161,6 +161,7 @@
         "lot_ref": null,
         "rule_type": "minimum_quantity",
         "supersedes_id": null,
+        "test_conditions": [],
         "type": "qualification"
       },
       {
@@ -172,6 +173,7 @@
         "lot_ref": "unresolved",
         "rule_type": "lot_scope",
         "supersedes_id": null,
+        "test_conditions": [],
         "type": "qualification"
       }
     ],
