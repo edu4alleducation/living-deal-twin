@@ -91,7 +91,7 @@ class UpstreamError(Exception):
 def _openai_schema(schema: JsonObject) -> JsonObject:
     # Responses requires all properties to be listed in required. Nullable fields
     # retain their null alternative. Pydantic still checks application constraints.
-    supported = {"type", "$ref", "enum", "minItems", "maxItems"}
+    supported = {"type", "$ref", "enum", "minItems", "maxItems", "maxLength"}
     result = {key: value for key, value in schema.items() if key in supported}
     for key in ("properties", "$defs"):
         if key in schema:

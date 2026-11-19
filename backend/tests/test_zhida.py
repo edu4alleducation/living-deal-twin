@@ -183,3 +183,61 @@ def test_pdf_proposal_requires_verbatim_support_for_the_reference_and_quantity()
     check(1250, "ok")
     check(250, "no_supported_proposal")
     check(1250, "no_supported_proposal", quote="Reference MET-024 includes 1,250 units.")
+
+
+@pytest.mark.parametrize("mode, steps", [("fast", (0, 1)), ("thinking", (0, 3)), ("agent", (1, 3))])
+def test_openai_request_bounds_card_length_and_supplies_destination(mode, steps):
+    def respond(request):
+        body = json.loads(request.content)
+        data = json.loads(body["input"].split("\n", 1)[1])
+        assert data["deal_destination"] == "Singapore"
+        format_spec = body["text"]["format"]
+        assert format_spec["strict"] is True
+        schema = format_spec["schema"]
+        assert schema["properties"]["summary"]["maxLength"] == 600
+        assert schema["properties"]["suggestions"].get("minItems", 0) == steps[0]
+        assert schema["properties"]["suggestions"]["maxItems"] == steps[1]
+        assert schema["properties"]["source_refs"]["items"]["enum"] == ["S1"]
+        message = {
+            "summary": "This is a China lead. Verify Singapore's requirements separately.",
+            "source_refs": ["S1"],
+            "suggestions": [
+                {
+                    "kind": "verify_requirement",
+                    "text": "Check Singapore's applicable equipment regulations.",
+                    "source_refs": ["S1"],
+                }
+            ],
+        }
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "output": [
+                    {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": json.dumps(message)}],
+                    }
+                ],
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as external:
+        client = ProviderClient(
+            external,
+            Settings(
+                _env_file=None,
+                ai_model_provider="openai",
+                openai_api_key=SecretStr("test-key"),
+            ),
+        )
+        output = synthesize(
+            client,
+            "What applies?",
+            [AnalysisEvidence(EVIDENCE_ID, "China", "China import lead.")],
+            mode=mode,
+            destination="Singapore",
+        )
+    assert output.status == "ok"
+    assert output.evidence_ids == [EVIDENCE_ID]

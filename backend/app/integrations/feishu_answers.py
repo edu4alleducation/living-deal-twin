@@ -57,7 +57,13 @@ def answer_from_public_evidence(
     ]
     providers = ProviderClient(client, settings)
     label = "OpenAI" if providers.uses_openai else "知答"
-    result = synthesize(providers, question, sources, mode=mode)
+    result = synthesize(
+        providers,
+        question,
+        sources,
+        mode=mode,
+        destination=deal.opportunity.market if deal.opportunity else None,
+    )
     if result.status != "ok" or not result.summary:
         messages = {
             "not_configured": f"{label} 尚未启用，可在网页查看已有证据。",
