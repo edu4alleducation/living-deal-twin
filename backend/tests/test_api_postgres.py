@@ -585,3 +585,108 @@ def test_action_resolution_does_not_change_findings(
         with test_database.factory.begin() as db:
             deal = db.get(Deal, deal_id)
             db.delete(deal)
+
+
+def test_workspace_reset_deletes_cases_but_can_retry_file_cleanup(
+    test_database: DatabaseHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.db.models import Company, Opportunity, Product, utc_now
+    from app.db.workflows import DealFileCleanup, EvidenceDocument
+    from app.integrations.feishu_models import FeishuInbox
+    from app.services.documents import PrivateStorage
+
+    other_workspace, other_company, other_deal = [uuid.uuid4() for _ in range(3)]
+    active_job = uuid.uuid4()
+    storage_key = f"{DEMO_WORKSPACE_ID}/{SYNTHETIC_DEAL_ID}/{SYNTHETIC_EVIDENCE_ID}.pdf"
+    cleanup_calls = []
+
+    def storage_remove(_, keys):
+        cleanup_calls.append(keys)
+        if len(cleanup_calls) == 1:
+            raise APIError(503, "storage_unavailable", "Test outage")
+
+    monkeypatch.setattr(PrivateStorage, "__init__", lambda *_: None)
+    monkeypatch.setattr(PrivateStorage, "remove", storage_remove)
+    with test_database.engine.connect() as connection, connection.begin() as transaction:
+
+        def override_db():
+            with Session(bind=connection, join_transaction_mode="create_savepoint") as db:
+                yield db
+
+        role = "editor"
+        app.dependency_overrides[get_db] = override_db
+        app.dependency_overrides[get_current_identity] = lambda: Identity(
+            DEMO_USER_ID, DEMO_WORKSPACE_ID, role, "local-demo-user"
+        )
+        try:
+            browser = TestClient(app)
+            path = "/api/v1/workspace/deals/reset"
+            command = {"confirmation": "清空商机"}
+            assert browser.post(path, json=command).status_code == 403
+            role = "owner"
+            assert browser.post(path, json={}).status_code == 422
+            lead = browser.post("/api/v1/deals", json={
+                "lead": {
+                    "submission_id": str(uuid.uuid4()),
+                    "title": "Reset regression enquiry",
+                    "market": "Germany",
+                    "counterparty_name": "Reset regression buyer",
+                    "counterparty_role": "buyer",
+                }
+            })
+            assert lead.status_code == 201
+            manual_id = uuid.UUID(lead.json()["opportunity"]["id"])
+            with Session(bind=connection, join_transaction_mode="create_savepoint") as db:
+                db.add(Workspace(id=other_workspace, name="Unaffected workspace"))
+                db.flush()
+                db.add(Company(id=other_company, workspace_id=other_workspace, legal_name="Other"))
+                db.flush()
+                db.add(Deal(
+                    id=other_deal, workspace_id=other_workspace,
+                    manufacturer_company_id=other_company, title="Unaffected deal",
+                    created_by=DEMO_USER_ID,
+                ))
+                db.get(Deal, SYNTHETIC_DEAL_ID).lifecycle_state = "archived"
+                db.merge(EvidenceDocument(
+                    id=SYNTHETIC_EVIDENCE_ID, workspace_id=DEMO_WORKSPACE_ID,
+                    deal_id=SYNTHETIC_DEAL_ID, digest="c"*64, filename="report.pdf",
+                    local_bytes=None, storage_key=storage_key, review_state="pending",
+                ))
+                db.add(FeishuInbox(
+                    event_key=active_job, app_id="app", tenant_key="tenant", chat_id="chat",
+                    user_id=DEMO_USER_ID, actor_open_id="actor", workspace_id=DEMO_WORKSPACE_ID,
+                    operation="create_enquiry", parameters={"deal_id": str(SYNTHETIC_DEAL_ID)},
+                    response={"title": "Old case"}, received_at=utc_now(), available_at=utc_now(),
+                ))
+                db.commit()
+            assert browser.post(path, json=command).status_code == 409
+            with Session(bind=connection, join_transaction_mode="create_savepoint") as db:
+                job = db.scalar(select(FeishuInbox).where(FeishuInbox.event_key == active_job))
+                job.finished_at = utc_now()
+                deal_count = db.scalar(select(func.count()).select_from(Deal).where(
+                    Deal.workspace_id == DEMO_WORKSPACE_ID
+                ))
+                db.commit()
+            response = browser.post(path, json=command)
+            assert response.status_code == 200, response.text
+            assert response.json() == {"deleted_deals": deal_count, "pending_files": 1}
+            with Session(bind=connection, join_transaction_mode="create_savepoint") as db:
+                assert db.get(Deal, SYNTHETIC_DEAL_ID) is None
+                assert db.get(EvidenceDocument, SYNTHETIC_EVIDENCE_ID) is None
+                assert db.get(Opportunity, manual_id) is None
+                assert db.get(Deal, other_deal)
+                assert db.get(Company, SYNTHETIC_MANUFACTURER_ID)
+                products = select(Product.id).where(Product.workspace_id == DEMO_WORKSPACE_ID)
+                assert db.scalar(products)
+                job = db.scalar(select(FeishuInbox).where(FeishuInbox.event_key == active_job))
+                assert job.parameters == {} and job.response is None
+                assert db.get(DealFileCleanup, (DEMO_WORKSPACE_ID, storage_key))
+            result = browser.post(path, json={**command, "files_only": True})
+            assert result.json() == {"deleted_deals": 0, "pending_files": 0}
+            assert cleanup_calls == [[storage_key], [storage_key]]
+            assert browser.post(path, json=command).json() == {
+                "deleted_deals": 0, "pending_files": 0
+            }
+        finally:
+            app.dependency_overrides.clear()
+            transaction.rollback()

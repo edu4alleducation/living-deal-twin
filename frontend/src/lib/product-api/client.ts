@@ -59,6 +59,11 @@ async function inBackendMode() {
 }
 
 export const productApi = {
+    resetWorkspaceDeals(filesOnly: boolean) {
+        return request<Schemas["DealResetResult"]>('/workspace/deals/reset', {
+            method: 'POST', body: JSON.stringify({ confirmation: '清空商机', files_only: filesOnly }),
+        });
+    },
     getSession(): Promise<Session> {
         if (!sessionPromise)
             sessionPromise = request<Session>('/session').then(result => { csrfToken = result.csrf_token; return result; }).finally(() => { sessionPromise = null; });

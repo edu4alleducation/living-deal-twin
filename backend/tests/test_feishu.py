@@ -705,6 +705,32 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
             == 1
         )
 
+    reset = client.post("/api/v1/workspace/deals/reset", json={"confirmation": "清空商机"})
+    assert reset.status_code == 200, reset.text
+    assert reset.json()["pending_files"] == 0
+    assert client.get(twin_url).status_code == 404
+    assert client.post(f"{ROOT}/events", json=enquiry).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+
+    start = _message("fresh_start_after_reset", {"text": "/start"})
+    assert client.post(f"{ROOT}/events", json=start).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    fresh = _message(
+        "fresh_pdf_after_reset",
+        {"file_key": "file_enquiry", "file_name": enquiry_filename},
+        message_type="file",
+    )
+    settings.files["/open-apis/im/v1/messages/om_fresh_pdf_after_reset/resources/file_enquiry"] = (
+        settings.files[f"/open-apis/im/v1/messages/{enquiry_id}/resources/file_enquiry"]
+    )
+    fresh["event"]["message"]["root_id"] = "om_" + deliveries[-1]["uuid"]
+    assert client.post(f"{ROOT}/events", json=fresh).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    with sessions() as db:
+        twins = db.scalars(select(Deal).where(Deal.workspace_id == DEMO_WORKSPACE_ID)).all()
+        assert len(twins) == 1
+        assert str(twins[0].id) != twin_id and twins[0].revision == 1
+
 
 def _text_pdf(lines):
     writer = PdfWriter()

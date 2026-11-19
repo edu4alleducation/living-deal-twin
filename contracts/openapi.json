@@ -944,6 +944,45 @@
         "title": "DealResearchResponse",
         "type": "object"
       },
+      "DealResetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation": {
+            "const": "清空商机",
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "files_only": {
+            "default": false,
+            "title": "Files Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirmation"
+        ],
+        "title": "DealResetRequest",
+        "type": "object"
+      },
+      "DealResetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted_deals": {
+            "title": "Deleted Deals",
+            "type": "integer"
+          },
+          "pending_files": {
+            "title": "Pending Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_deals",
+          "pending_files"
+        ],
+        "title": "DealResetResult",
+        "type": "object"
+      },
       "DealStatus": {
         "enum": [
           "active",
@@ -6916,6 +6955,127 @@
         "summary": "Current Session",
         "tags": [
           "web session"
+        ]
+      }
+    },
+    "/api/v1/workspace/deals/reset": {
+      "post": {
+        "operationId": "reset_workspace_deals_api_v1_workspace_deals_reset_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DealResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DealResetResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Record not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "summary": "Reset Workspace Deals",
+        "tags": [
+          "workflow"
         ]
       }
     },

@@ -497,3 +497,38 @@ test('an open Twin refreshes when another channel posts a new revision', async (
   await expect(page.getByText(explanation, { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: '产品适配', exact: true })).toBeVisible();
 });
+
+test('owner deal reset requires confirmation and retries only unfinished file cleanup', async ({ page }) => {
+  const requests: { confirmation: string; files_only: boolean }[] = [];
+  await page.route('**/api/v1/session', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'x-data-source': 'backend' } });
+  });
+  await page.route('**/api/v1/workspace/deals/reset', async route => {
+    expect(route.request().headers()['x-csrf-token']).toBeTruthy();
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: requests.length === 1
+      ? { deleted_deals: 3, pending_files: 1 }
+      : { deleted_deals: 0, pending_files: 0 },
+    });
+  });
+  await page.goto('/twins');
+  const reset = page.getByRole('button', { name: '清空商机', exact: true });
+  await reset.click();
+  const confirmation = page.getByRole('dialog');
+  const submit = confirmation.getByRole('button', { name: '永久删除' });
+  await expect(submit).toBeDisabled();
+  await confirmation.getByRole('button', { name: '取消' }).click();
+  expect(requests).toHaveLength(0);
+  await reset.click();
+  await confirmation.getByRole('textbox').fill('清空商机');
+  await expect(submit).toBeEnabled();
+  await submit.click();
+  await expect(confirmation.getByText(/还有 1 个附件待清理/)).toBeVisible();
+  await confirmation.getByRole('button', { name: '重试附件清理' }).click();
+  await expect(confirmation).toBeHidden();
+  expect(requests).toEqual([
+    { confirmation: '清空商机', files_only: false },
+    { confirmation: '清空商机', files_only: true },
+  ]);
+});

@@ -61,6 +61,15 @@ class EvidenceDocument(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
 
 
+class DealFileCleanup(Base):
+    __tablename__ = "deal_file_cleanup"
+
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), primary_key=True
+    )
+    storage_key: Mapped[str] = mapped_column(String(255), primary_key=True)
+
+
 class CaseJob(Base):
     __tablename__ = "case_jobs"
     __table_args__ = (

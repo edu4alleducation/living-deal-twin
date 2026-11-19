@@ -33,6 +33,74 @@ function matchesPath(pathname: string, href: string) {
   return href === "/twins" ? pathname === "/twins" || pathname.startsWith("/twins/") : pathname === href || pathname.startsWith(`${href}/`);
 }
 
+const resetConfirmation = "清空商机";
+
+function DealResetButton({ workspaceName }: { workspaceName: string }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [confirmation, setConfirmation] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [pendingFiles, setPendingFiles] = useState(0);
+
+  async function submit() {
+    if (busy || (pendingFiles === 0 && confirmation !== resetConfirmation)) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const result = await productApi.resetWorkspaceDeals(pendingFiles > 0);
+      if (result.pending_files === 0) {
+        window.location.replace("/twins");
+        return;
+      }
+      setPendingFiles(result.pending_files);
+    } catch (reason) {
+      setError(reason instanceof ApiError ? reason.message : "清空失败，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <Button tone="danger" className="shrink-0 text-xs" onClick={() => dialog.current?.showModal()}>
+      清空商机
+    </Button>
+    <dialog
+      ref={dialog}
+      aria-labelledby="deal-reset-title"
+      aria-describedby="deal-reset-description"
+      className="m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl border border-white/15 bg-[#0b1e20] p-6 text-slate-100 backdrop:bg-black/65"
+      onCancel={(event) => { if (busy) event.preventDefault(); }}
+      onClose={() => { setConfirmation(""); setError(null); }}
+    >
+      <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="space-y-4">
+        <h2 id="deal-reset-title" className="text-lg font-semibold">{pendingFiles ? "清理剩余附件" : "清空所有商机？"}</h2>
+        <p id="deal-reset-description" className="text-sm leading-6 text-slate-300">
+          {pendingFiles
+            ? `商机已从数据库移除，还有 ${pendingFiles} 个附件待清理。可以单独重试附件清理。`
+            : `将永久删除「${workspaceName}」中的所有商机（含已归档）、商机附件及飞书商机关联。此操作无法撤销。`}
+        </p>
+        {!pendingFiles ? <label className="block text-sm">
+          输入「{resetConfirmation}」确认
+          <input
+            autoComplete="off"
+            value={confirmation}
+            disabled={busy}
+            onChange={(event) => setConfirmation(event.target.value)}
+            className="mt-2 block w-full rounded-lg border border-white/15 bg-black/20 px-3 py-2 text-slate-100"
+          />
+        </label> : null}
+        {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : null}
+        <div className="flex justify-end gap-2">
+          <Button type="button" tone="quiet" disabled={busy} onClick={() => dialog.current?.close()}>取消</Button>
+          <Button type="submit" tone="danger" disabled={busy || (!pendingFiles && confirmation !== resetConfirmation)}>
+            {busy ? "正在清理…" : pendingFiles ? "重试附件清理" : "永久删除"}
+          </Button>
+        </div>
+      </form>
+    </dialog>
+  </>;
+}
+
 export function WorkspaceShell(props: { children: ReactNode; active?: string; eyebrow?: string; title?: string; description?: string; backHref?: string; backLabel?: string; variant?: "twin-detail" }) {
   const { children, active, title, description, backHref, backLabel, variant } = props;
   const compactTwin = variant === "twin-detail";
@@ -125,6 +193,9 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
               })}
             </nav>
             <div className="ml-auto flex items-center gap-2">
+              {state.session?.role === "owner" && state.source === "backend"
+                ? <DealResetButton key={state.session.workspace.id} workspaceName={state.session.workspace.name} />
+                : null}
               <div className="relative" ref={menuRef}>
               {state.session ? <>
                 <button ref={menuButtonRef} type="button" className="flex min-h-9 items-center gap-2 rounded-xl border border-white/10 bg-white/[0.035] px-2.5 py-1.5 text-left transition hover:border-teal-200/25 hover:bg-white/[0.07]" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen((open) => !open)}>

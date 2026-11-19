@@ -26,7 +26,7 @@ from app.api.schemas import (
     UpdatedTwin,
 )
 from app.auth import Identity, get_current_identity
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db.models import (
     Company,
     Deal,
@@ -44,6 +44,7 @@ from app.db.workflows import CaseJob, EvidenceDocument
 from app.errors import APIError
 from app.integrations.providers import ProviderClient
 from app.services import mutations
+from app.services.deal_reset import reset_deals
 from app.services.documents import MAX_PDF_BYTES, PrivateStorage
 from app.services.monitoring import fetch_notice
 
@@ -52,6 +53,27 @@ router = APIRouter(prefix="/api/v1", tags=["workflow"], responses=ERROR_RESPONSE
 
 class RevisionRequest(StrictModel):
     base_revision: int = Field(ge=1)
+
+
+class DealResetRequest(StrictModel):
+    confirmation: Literal["清空商机"]
+    files_only: bool = False
+
+
+class DealResetResult(StrictModel):
+    deleted_deals: int
+    pending_files: int
+
+
+@router.post("/workspace/deals/reset", response_model=DealResetResult)
+def reset_workspace_deals(
+    body: DealResetRequest,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> DealResetResult:
+    deleted, pending = reset_deals(db, identity, settings, files_only=body.files_only)
+    return DealResetResult(deleted_deals=deleted, pending_files=pending)
 
 
 class DealEdit(RevisionRequest):

@@ -157,3 +157,14 @@ class PrivateStorage:
 
     def get(self, key: str) -> bytes:
         return self.request("GET", key).content
+
+    def remove(self, keys: list[str]) -> None:
+        try:
+            response = httpx.request(
+                "DELETE", self.base, headers=self.headers, json={"prefixes": keys}, timeout=8
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as exc:
+            raise APIError(
+                503, "storage_unavailable", "Private storage could not remove PDFs"
+            ) from exc
