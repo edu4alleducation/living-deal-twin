@@ -191,6 +191,10 @@ test('the Twin shows requirements, risk, compliance, and company details in one 
   expect(productBox!.x).toBeCloseTo(complianceBox!.x);
   expect(riskBox!.x).toBeCloseTo(evidenceBox!.x);
   expect(productBox!.y + productBox!.height).toBeLessThan(complianceBox!.y);
+  const mascotBox = (await mascot.boundingBox())!;
+  expect(productBox!.y + productBox!.height).toBeLessThan(mascotBox.y);
+  expect(mascotBox.y + mascotBox.height).toBeLessThan(complianceBox!.y);
+  expect(mascotBox.y + mascotBox.height / 2).toBeCloseTo((productBox!.y + complianceBox!.y) / 2 + productBox!.height / 2);
   const graphBox = (await graph.boundingBox())!;
   const panelBox = (await panel.boundingBox())!;
   expect(panelBox.x).toBeGreaterThanOrEqual(graphBox.x + graphBox.width);

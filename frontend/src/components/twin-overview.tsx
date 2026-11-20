@@ -19,10 +19,10 @@ export function getCounterparties(deal: DealDetail) {
 }
 
 const circleConnections = [
-  { node: "requirements", path: "M156 72Q156 119 218 125Q263 129 255 228" },
-  { node: "risks", path: "M444 72Q444 119 382 125Q337 129 345 228" },
-  { node: "compliance", path: "M156 207V257Q156 278 181 290" },
-  { node: "evidence", path: "M444 207V257Q444 278 419 290" },
+  { node: "requirements", path: "M156 81V121Q156 151 188 169" },
+  { node: "risks", path: "M444 81V121Q444 151 412 169" },
+  { node: "compliance", path: "M156 369V329Q156 299 188 281" },
+  { node: "evidence", path: "M444 369V329Q444 299 412 281" },
 ] as const;
 
 function connectionPath(path: string, center: number) {
@@ -130,7 +130,7 @@ type TwinOverviewProps = {
 
 export function TwinOverview({ deal, selected, ongoing, counts, onSelect, panelRef, children }: TwinOverviewProps) {
   const mascotRef = useRef<HTMLSpanElement>(null);
-  const center = ongoing ? 391 : 369;
+  const center = 225;
   const counterparty = getCounterparties(deal)[0];
   const partySummary = counterparty?.company_name ?? deal.opportunity?.buyer_label ?? "交易方待确认";
   const market = deal.opportunity?.market;

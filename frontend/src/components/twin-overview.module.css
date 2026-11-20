@@ -31,7 +31,8 @@
 .graph {
   --buyer-space: 0px;
   --graph-height: calc(100% - var(--buyer-space));
-  --center-y: calc(var(--graph-height) * .82);
+  --center-y: calc(var(--graph-height) * .5);
+  --mascot-size: clamp(112px, 27.5cqw, 158px);
   position: relative;
   container-type: inline-size;
   width: 100%;
@@ -75,7 +76,7 @@
   gap: clamp(5px, 1.3cqw, 9px);
   width: clamp(92px, 23cqw, 140px);
   aspect-ratio: 1;
-  top: calc(var(--graph-height) * .16);
+  top: calc(var(--graph-height) * .18);
   transform: translate(-50%, -50%);
   border: 1px solid #405950;
   border-radius: 50%;
@@ -88,7 +89,7 @@
 .node:is([data-node="requirements"], [data-node="compliance"]) { left: 26%; }
 .node:is([data-node="risks"], [data-node="evidence"]) { left: 74%; }
 .node:is([data-node="compliance"], [data-node="evidence"]) {
-  top: calc(var(--graph-height) * .46);
+  top: calc(var(--graph-height) * .82);
 }
 .node[aria-pressed="true"] {
   border: 2px solid var(--mint);
@@ -124,7 +125,7 @@
   z-index: 1;
   top: var(--center-y);
   left: 50%;
-  width: clamp(112px, 27.5cqw, 158px);
+  width: var(--mascot-size);
   aspect-ratio: 1;
   transform: translate(-50%, -50%);
   border-radius: 50%;
@@ -222,7 +223,7 @@ button.mascot:hover .mascotOrb, .mascot[aria-pressed="true"] .mascotOrb {
     --buyer-space: 112px;
     width: min(100%, 600px);
     justify-self: center;
-    min-height: calc(445px + var(--buyer-space));
+    min-height: calc(485px + var(--buyer-space));
   }
   .node { width: clamp(86px, 28cqw, 130px); }
   .nodeLabel { font-size: clamp(0.75rem, 2.7cqw, 1.08rem); }
@@ -253,11 +254,10 @@ button.mascot:hover .mascotOrb, .mascot[aria-pressed="true"] .mascotOrb {
   .node[aria-pressed="true"]::after, .signals { display: none; }
 }
 
-.graph[data-ongoing="true"] { --center-y: calc(var(--graph-height) * .868889); margin-bottom: 20px; }
 .accepted {
   position: absolute;
   z-index: 3;
-  top: calc(var(--graph-height) * .65);
+  top: calc(var(--center-y) - var(--mascot-size) / 2 - 18px);
   left: 50%;
   transform: translate(-50%, -50%);
   border: 1px solid #3e8379;
@@ -267,10 +267,4 @@ button.mascot:hover .mascotOrb, .mascot[aria-pressed="true"] .mascotOrb {
   padding: 4px 12px;
   font-size: 0.75rem;
   white-space: nowrap;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .mascot, .buyer { transition: top 240ms ease-out; }
-}
-@media (max-width: 960px) {
-  .graph[data-ongoing="true"] { --buyer-space: 128px; margin-bottom: 0; }
 }
