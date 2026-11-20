@@ -286,7 +286,7 @@ function RequirementsSection({
 }
 
 const screeningKey = "counterparty_screening";
-const primaryRisks = [screeningKey, "market_product_compliance", "market_import", "counterparty_identity"];
+const primaryRisks = [screeningKey, "market_product_compliance", "market_import_clearance", "market_import", "counterparty_identity"];
 const euMarkets = new Set(["DE", "EU", "GERMANY", "DEUTSCHLAND", "EUROPEAN UNION", "德国", "欧盟"]);
 const screeningDateFormatter = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "medium",
@@ -306,6 +306,11 @@ function riskAppearance(deal: DealDetail, finding: Finding) {
       return { title: "EUR-Lex 官方合规", asset: "eu.svg", icon: "shield" };
     case "counterparty_identity":
       return { title: "买方身份核实", icon: "file" };
+    case "market_import_clearance":
+      return {
+        title: finding.kind === "buyer_import_clearance" ? "买方进口清关" : "我方进口清关",
+        asset: "trade.svg", icon: "external", light: true,
+      };
     case "market_import":
       return destination && euMarkets.has(destination.trim().toUpperCase())
         ? { title: "欧盟贸易资料", asset: "trade.svg", icon: "external", light: true }
@@ -349,7 +354,9 @@ function ScreeningRecord({ dealId, evidenceIds }: { dealId: string; evidenceIds:
 function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding">) {
   const [expanded, setExpanded] = useState(initialFinding);
   const risks = deal.findings.filter((finding) =>
-    finding.is_current && !isRequirementFinding(deal, finding) && finding.check_key !== "hualan_elbe_demo_profile",
+    finding.is_current && !isRequirementFinding(deal, finding) && finding.check_key !== "hualan_elbe_demo_profile"
+      && !(finding.check_key === "market_import" && finding.status === "not_applicable"
+        && deal.findings.some((item) => item.is_current && item.check_key === "market_import_clearance")),
   );
   if (!risks.length) return <EmptySection icon="warning">当前没有可展示的判断。</EmptySection>;
 
@@ -374,9 +381,11 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
         </span>
         <span className={styles.riskLabel}>
           <strong>{title}</strong>
-          <FindingPill finding={finding} confirmedLabel={
-            finding.check_key === "counterparty_identity" && demoIdentity ? "演练资料已核对" : "已确认"
-          } />
+          {finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
+            ? <StatusPill tone="warn">{finding.kind === "buyer_import_clearance" ? "待买方提供" : "待我方提供"}</StatusPill>
+            : <FindingPill finding={finding} confirmedLabel={
+              finding.check_key === "counterparty_identity" && demoIdentity ? "演练资料已核对" : "已确认"
+            } />}
         </span>
         <span className={styles.riskChevron}><Icon name="chevron" size={15} /></span>
       </button>

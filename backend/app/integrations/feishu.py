@@ -697,6 +697,8 @@ def _attach_pdf(
         title = "实测达标" if finding.status == "met" else "实测未达标"
         if finding.check_key.startswith("buyer_document_"):
             title = "文件已核验"
+        if finding.check_key == "market_import_clearance":
+            title = "进口清关资料已核对"
         if finding.check_key == "market_product_compliance":
             title = "演练声明已核对"
         if workflow == "p100":
@@ -821,6 +823,7 @@ def _enquiry(
         review_catalog_documents,
     )
     from app.integrations.feishu_p100 import FINDING, create_twin
+    from app.integrations.import_clearance import assess_clearance
     from app.services.documents import parse_enquiry_pdf
 
     demo = getattr(settings, "feishu_p100_demo", False)
@@ -915,6 +918,10 @@ def _enquiry(
                 product_description or "",
                 buyer_lei=next(iter(buyer_leis)).upper() if len(buyer_leis) == 1 else None,
             )
+            if clearance := assess_clearance(
+                provider, origin, enquiry.country, product_description or "", parsed.passage or ""
+            ):
+                checks.append(clearance)
             if conformity := eu_fire_pump_conformity(enquiry.country, parsed.passage or ""):
                 checks.append(conformity)
         db.execute(select(Workspace.id).where(Workspace.id == job.workspace_id).with_for_update())
@@ -1039,6 +1046,7 @@ def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | No
                         "counterparty_identity",
                         "market_export",
                         "market_import",
+                        "market_import_clearance",
                         "market_product_compliance",
                         "market_research_context",
                     )
@@ -1054,7 +1062,9 @@ def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | No
         labels.append("补充买方注册编号或 LEI，确认公司主体 ⚠️")
     if export := checks.get("market_export"):
         labels.append(export.explanation + (" ⚠️" if "请补充" in export.explanation else ""))
-    if market_import := checks.get("market_import"):
+    if clearance := checks.get("market_import_clearance"):
+        labels.append(clearance.explanation + (" ⚠️" if clearance.status != "met" else ""))
+    elif market_import := checks.get("market_import"):
         labels.append(
             market_import.explanation + (" ⚠️" if "请补充" in market_import.explanation else "")
         )

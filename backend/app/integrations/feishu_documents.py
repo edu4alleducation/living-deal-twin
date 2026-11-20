@@ -35,6 +35,7 @@ from app.db.models import (
 )
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
+from app.integrations import import_clearance
 from app.integrations.due_diligence import Check, market_key
 from app.integrations.providers import (
     ZHIDA_THINKING,
@@ -504,6 +505,7 @@ def _pdf(
     quote: str,
     summary: str,
     provenance: str = "provided",
+    source_system: str = "feishu_pdf",
 ) -> Evidence:
     digest = hashlib.sha256(data).hexdigest()
     existing = db.scalar(
@@ -518,7 +520,7 @@ def _pdf(
     snapshot = SourceSnapshot(
         id=uuid4(),
         workspace_id=twin.workspace_id,
-        source_system="feishu_pdf",
+        source_system=source_system,
         external_id=digest,
         content_sha256=digest,
         retrieved_at=utc_now(),
@@ -609,7 +611,9 @@ def review_catalog_documents(
     excerpts = [
         (row.id, ParsedEvidence(row.passage, row.page_index, None, None))
         for row in documents
-        if DEMO_DOSSIER_MARKER not in (row.passage or "").splitlines()
+        if not {DEMO_DOSSIER_MARKER, SIMULATED_DECLARATION}.intersection(
+            (row.passage or "").splitlines()
+        )
     ]
 
     def review(excerpt: ParsedEvidence) -> Measurement | DocumentClause | None:
@@ -842,7 +846,16 @@ def create_enquiry(
             status=check.status,
             evidence=evidence,
         )
+        if check.key == import_clearance.CHECK_KEY and check.status != "met":
+            db.add(Action(
+                id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+                finding_id=finding.id, title=import_clearance.label(check.kind),
+                action_type=FEISHU_REPORT_ACTION, state="open", dedupe_key=check.key,
+            ))
         if check.key == "market_product_compliance" and simulated and catalog_product is not None:
+            _attach_catalog_declaration(db, twin, finding, catalog_product)
+            if finding.status == "met":
+                continue
             db.add(
                 Action(
                     id=uuid4(),
@@ -929,6 +942,11 @@ def _current_findings(db: Session, twin: Deal) -> dict[str, Finding]:
     }
 
 
+def clearance_labels(db: Session, twin: Deal) -> list[str]:
+    row = _current_findings(db, twin).get(import_clearance.CHECK_KEY)
+    return [import_clearance.label(row.kind)] if row and row.status != "met" else []
+
+
 def demo_input_labels(db: Session, twin: Deal) -> list[str] | None:
     findings = _current_findings(db, twin)
     if DEMO_PROFILE not in findings:
@@ -936,7 +954,7 @@ def demo_input_labels(db: Session, twin: Deal) -> list[str] | None:
     labels = pending_document_labels(db, twin)
     if findings["market_product_compliance"].status != "met":
         labels.append(DEMO_DECLARATION)
-    return labels
+    return [*labels, *clearance_labels(db, twin)]
 
 
 PRODUCT_FIT_CLAUSES = (
@@ -1088,6 +1106,10 @@ def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: boo
         "market_import": ("met", f"演练进口资料已备齐：{fields['Import dossier']}。"),
         RESEARCH: ("not_applicable", "市场研究来源供背景参考。"),
     }
+    if import_clearance.CHECK_KEY in findings:
+        background["market_import"] = (
+            "not_applicable", "进口指南供参考，申报资料请查看进口清关核验。",
+        )
     for key, (status, explanation) in background.items():
         if row := findings.get(key):
             if not initial:
@@ -1169,7 +1191,9 @@ def _matches_requirement(requirement: Requirement, evidence: Measurement | Docum
 
 def remaining_risk(db: Session, twin: Deal) -> str:
     if (demo := demo_input_labels(db, twin)) is not None:
-        return f"还需{DEMO_DECLARATION}。" if DEMO_DECLARATION in demo else ""
+        remaining = [DEMO_DECLARATION] if DEMO_DECLARATION in demo else []
+        remaining.extend(clearance_labels(db, twin))
+        return f"还需{'、'.join(remaining)}。" if remaining else ""
     status = db.scalar(
         select(Finding.status).where(
             Finding.workspace_id == twin.workspace_id,
@@ -1366,6 +1390,78 @@ def _specimen_declaration_fields(page: str, manufacturer: str, legislation: str)
     }
 
 
+def _declaration_context(
+    finding: Finding, parsed: ParsedEvidence, specimen: str | None, manufacturer: str,
+) -> tuple[str, dict[str, str]]:
+    legislation = (
+        "Regulation (EU) 2023/1230"
+        if "2023/1230" in finding.explanation else "Directive 2006/42/EC"
+    )
+    fields = (
+        _specimen_declaration_fields(specimen, manufacturer, legislation)
+        if specimen
+        else {
+            key.strip(): value.strip()
+            for line in (parsed.passage or "").splitlines()
+            if ":" in line
+            for key, value in [line.split(":", 1)]
+            if value.strip()
+        }
+    )
+    return legislation, fields
+
+
+def _declaration_has_scope(fields: dict[str, str]) -> bool:
+    return fields.get("Configuration") == "Complete fire pump assembly" and all(
+        fields.get(key)
+        for key in ("Address", "Product", "Serial number", "Place and date", "Signed for")
+    )
+
+
+def _attach_catalog_declaration(
+    db: Session, twin: Deal, finding: Finding, product: Product,
+) -> None:
+    if (
+        twin.product_id != product.id
+        or product.attributes_json.get("feishu_simulation") is not True
+    ):
+        return
+    manufacturer = db.get(Company, twin.manufacturer_company_id)
+    if manufacturer is None:
+        return
+    candidates = []
+    for document in current_documents(db, twin.workspace_id, product.id):
+        parsed = ParsedEvidence(document.passage, document.page_index, None, None)
+        specimen = _declaration_specimen(parsed)
+        if not specimen and SIMULATED_DECLARATION not in document.passage.splitlines():
+            continue
+        legislation, fields = _declaration_context(
+            finding, parsed, specimen, manufacturer.legal_name,
+        )
+        if (
+            fields.get("Model") == product.sku
+            and fields.get("Manufacturer") == manufacturer.legal_name
+            and fields.get("Legislation") == legislation
+            and _declaration_has_scope(fields)
+        ):
+            candidates.append((document, legislation))
+    if len(candidates) != 1:
+        return
+    document, legislation = candidates[0]
+    explanation = f"我方演练声明已核对：{product.sku} 整机 · {legislation}。"
+    source = _pdf(
+        db, twin, document.data, document.filename, parse_enquiry_pdf(document.data),
+        quote=f"Model: {product.sku}", summary=explanation, provenance="synthetic",
+        source_system="product_document",
+    )
+    finding.status = "met"
+    finding.explanation = explanation
+    db.add(FindingEvidence(
+        id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+        finding_id=finding.id, evidence_id=source.id, relation="supports",
+    ))
+
+
 def _apply_simulated_declaration(
     db: Session, actor: Identity, twin: Deal, data: bytes, filename: str, parsed: ParsedEvidence,
     *, specimen: str | None,
@@ -1398,20 +1494,7 @@ def _apply_simulated_declaration(
         raise _as_text_error("演练声明仅可用于已关联演练产品的欧盟合规商机。")
     if old.status == "met":
         raise APIError(409, "feishu_report_resolved", "此商机的演练声明已核对。")
-    legislation = (
-        "Regulation (EU) 2023/1230" if "2023/1230" in old.explanation else "Directive 2006/42/EC"
-    )
-    fields = (
-        _specimen_declaration_fields(specimen, manufacturer.legal_name, legislation)
-        if specimen
-        else {
-            key.strip(): value.strip()
-            for line in (parsed.passage or "").splitlines()
-            if ":" in line
-            for key, value in [line.split(":", 1)]
-            if value.strip()
-        }
-    )
+    legislation, fields = _declaration_context(old, parsed, specimen, manufacturer.legal_name)
     model = fields.get("Model")
     if model != product.sku:
         raise APIError(
@@ -1426,10 +1509,7 @@ def _apply_simulated_declaration(
         raise _as_text_error("声明中的制造商与本商机所供整机的制造商不符。")
     if fields.get("Legislation") != legislation:
         raise _as_text_error(f"声明引用的法规与此商机不符，应为 {legislation}。")
-    if not all(
-        field in fields
-        for field in ("Address", "Product", "Serial number", "Place and date", "Signed for")
-    ) or fields.get("Configuration") != "Complete fire pump assembly":
+    if not _declaration_has_scope(fields):
         raise _as_text_error("声明缺少整机配置、产品标识、制造商地址或签署信息。")
 
     explanation = f"演练声明与 {product.sku} 整机及适用法规匹配。此结果仅用于演练。"
@@ -1463,6 +1543,53 @@ def _apply_simulated_declaration(
     return twin, current
 
 
+def _apply_clearance(
+    db: Session, actor: Identity, twin: Deal, data: bytes, filename: str,
+    parsed: ParsedEvidence, client: ProviderClient,
+) -> tuple[Deal, Finding]:
+    if import_clearance.CHECK_KEY not in _current_findings(db, twin):
+        raise APIError(
+            422, "feishu_clearance_scope", "此商机没有已确认适用范围的进口清关核验。",
+        )
+    opportunity = db.get(Opportunity, twin.opportunity_id) if twin.opportunity_id else None
+    buyer = opportunity.buyer_label if opportunity else None
+    details, checked = import_clearance.verify_submission(
+        client.client, parsed.passage or "", buyer or "",
+    )
+    twin = lock_deal(db, actor, twin.id)
+    old = _current_findings(db, twin).get(import_clearance.CHECK_KEY)
+    if old is None or old.status == "met":
+        raise APIError(409, "feishu_report_resolved", "请核对当前进口清关状态。")
+    owner = "买方" if old.kind == import_clearance.BUYER else "我方"
+    explanation = f"{owner}资料已核对。{checked.message}"
+    source = _pdf(
+        db, twin, data, filename, parsed, quote=details.quote, summary=f"{owner}资料 · 成员上传",
+    )
+    registry, _ = _research_evidence(db, twin, checked.items[0], checked)
+    twin.revision += 1
+    twin.updated_at = utc_now()
+    current = replace_finding(
+        db, twin, old, status="met", explanation=explanation,
+        added_evidence=(source.id, "supports"),
+    )
+    db.add(FindingEvidence(
+        id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+        finding_id=current.id, evidence_id=registry.id, relation="supports",
+    ))
+    demo = demo_input_labels(db, twin)
+    pending = pending_document_labels(db, twin) if demo is None else demo
+    next_step = f"待补：{'、'.join(pending)}。" if pending else remaining_risk(db, twin)
+    twin.recommendation_summary = explanation + next_step
+    twin.recommendation_main_blocker = next_step or None
+    if demo == []:
+        twin.recommendation_state = "ready_for_next_step"
+    _record_event(db, twin, actor, "evidence.accepted", {
+        "finding_id": str(current.id), "evidence_id": str(source.id),
+        "check_key": current.check_key, "summary": explanation,
+    })
+    return twin, current
+
+
 def apply_report(
     db: Session,
     actor: Identity,
@@ -1478,6 +1605,8 @@ def apply_report(
     )
     if twin is None:
         raise APIError(404, "not_found", "Opportunity not found")
+    if import_clearance.clearance_document(parsed.passage or ""):
+        return _apply_clearance(db, actor, twin, data, filename, parsed, client)
     specimen = _declaration_specimen(parsed)
     if SIMULATED_DECLARATION in (parsed.passage or "").splitlines() or specimen:
         return _apply_simulated_declaration(

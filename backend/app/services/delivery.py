@@ -156,10 +156,16 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
     ))
     checks = [(label, applicability, finding)
               for key, label, applicability, finding in requirements if key not in successors]
-    checks.extend(("欧盟产品合规", "applicable", finding) for finding in db.scalars(
-        select(Finding).where(*scope, Finding.is_current.is_(True),
-                              Finding.check_key == "market_product_compliance")
-    ))
+    compliance_labels = {
+        "market_product_compliance": "欧盟产品合规",
+        "market_import_clearance": "进口清关资料",
+    }
+    checks.extend(
+        (compliance_labels[finding.check_key], "applicable", finding)
+        for finding in db.scalars(select(Finding).where(
+            *scope, Finding.is_current.is_(True), Finding.check_key.in_(compliance_labels)
+        ))
+    )
     blockers, approved = [], []
     now = utc_now()
     for label, applicability, finding in checks:

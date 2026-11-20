@@ -133,6 +133,22 @@ def webhooks(tmp_path, monkeypatch):
             return httpx.Response(200, json={"data": []})
         if request.url.host == "api.opensanctions.org":
             return httpx.Response(200, json={"responses": {"subject": {"results": []}}})
+        if request.url.host == "ec.europa.eu" and request.method == "POST":
+            from xml.etree import ElementTree
+
+            number = next(node.text for node in ElementTree.fromstring(request.content).iter()
+                          if node.tag.endswith("}eori"))
+            valid = number == "DE1122334"
+            result = (
+                "<status>0</status><name>Example Customs GmbH</name>" if valid
+                else "<status>1</status>"
+            )
+            return httpx.Response(200, text=(
+                '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">'
+                '<s:Body><e:validateEORIResponse xmlns:e="http://eori.ws.eos.dds.s/">'
+                f'<return><result><eori>{number}</eori>{result}</result></return>'
+                '</e:validateEORIResponse></s:Body></s:Envelope>'
+            ))
         if request.url.host == "developer.zhihu.com":
             if request.method == "GET":
                 if "验收员无法到场" in request.url.params.get("Query", ""):
@@ -1673,9 +1689,11 @@ def test_start_and_summary_use_visible_shortcuts(webhooks):
     assert "**当前建议**" in deliveries[-1]["content"]
 
 
-@pytest.mark.parametrize("matching_dossier", [False, True])
+@pytest.mark.parametrize(
+    ("matching_dossier", "clearance"), [(False, False), (True, False), (True, True)]
+)
 def test_eu_market_check_and_performance_resolve_independently_from_start(
-    webhooks, matching_dossier
+    webhooks, matching_dossier, clearance
 ):
     from app.services.documents import parse_enquiry_pdf
     from app.services.product_documents import ingest_product_document
@@ -1708,6 +1726,19 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             db, Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "test"), product_id,
             "demo-dossier", "dossier.pdf", _text_pdf(profile.splitlines()),
         )
+        if clearance:
+            declaration = _text_pdf([
+                "SIMULATED CONFORMITY DECLARATION - DEMO ONLY",
+                f"Manufacturer: {maker}", "Address: Example Works Road",
+                "Product: Fire pump assembly", "Configuration: Complete fire pump assembly",
+                f"Model: {sku}", f"Serial number: {sku}-001",
+                "Legislation: Regulation (EU) 2023/1230", "Place and date: Ningbo, 2027-02-25",
+                "Signed for: Demo signatory",
+            ])
+            ingest_product_document(
+                db, Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "test"), product_id,
+                "declaration", "declaration.pdf", declaration,
+            )
 
     market = "Buyer: Elbe Industrial Safety Test Buyers. Destination: Germany."
     criterion = f"{sku} must deliver water flow of at least 250 gpm at 100 psi."
@@ -1716,6 +1747,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         "Supplied configuration: complete, ready-to-operate fire pump assembly.",
         "The pricing scope includes the pump, electric drive, controller and base.",
         "Planned first placing on the EU market: 2027-03-01.",
+        *(["Delivery basis: DAP Hamburg, Incoterms 2020"] if clearance else []),
         criterion,
     ])
     measurement = {
@@ -1771,7 +1803,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             for key in ("pump_assembly", "included_components"):
                 assert findings[key]["status"] == "met"
                 assert len(findings[key]["evidence_ids"]) == 2
-            assert findings["market_import"]["status"] == "met"
+            assert findings["market_import"]["status"] == ("not_applicable" if clearance else "met")
             assert findings["market_export"]["status"] == "met"
             assert findings["counterparty_identity"]["status"] == "met"
             assert findings["adverse_news"]["status"] == "not_applicable"
@@ -1788,12 +1820,13 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         result = send(question)["content"]
         assert result.count("⚠️") == warnings
         if warnings:
-            assert "EU 符合性声明" in result
+            assert ("EORI" if clearance else "EU 符合性声明") in result
             assert ("100 psi" in result) is (warnings == 2)
         else:
             assert "文件已齐" in result
 
-    assert_state(1, "unresolved", "unresolved")
+    declaration_status = "met" if clearance else "unresolved"
+    assert_state(1, "unresolved", declaration_status)
     blocked = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
         "base_revision": 1, "decision": "approve_quote",
     })
@@ -1809,11 +1842,42 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         result = reply(label, report, anchor)
         if pressure == 80:
             assert "80 psi" in result["content"] and "100 psi" in result["content"]
-            assert_state(1, "unresolved", "unresolved")
+            assert_state(1, "unresolved", declaration_status)
         else:
             assert "实测达标" in result["content"]
-            assert_state(2, "met", "unresolved")
+            assert_state(2, "met", declaration_status)
             ask("needed_after_report", 1)
+
+    if clearance:
+        def submit_clearance(name, number, declarant="Example Customs GmbH"):
+            return reply(name, _text_pdf([
+                "Import clearance details",
+                "Buyer: Elbe Industrial Safety Test Buyers",
+                f"Import declarant: {declarant}", f"EORI: {number}",
+            ]), anchor)["content"]
+
+        blocked = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
+            "base_revision": 2, "decision": "approve_quote",
+        })
+        assert blocked.status_code == 409
+        assert "进口清关资料" in str(blocked.json())
+        assert "号码无效" in submit_clearance("invalid_eori", "DE0000000")
+        assert "登记名称与所报主体不一致" in submit_clearance(
+            "different_company", "DE1122334", "Other GmbH",
+        )
+        assert_state(2, "met", "met")
+        assert "进口清关资料已核对" in submit_clearance("approved_eori", "DE1122334")
+        deal = assert_state(3, "met", "met")
+        finding = next(f for f in deal["findings"] if f["is_current"]
+                       and f["check_key"] == "market_import_clearance")
+        assert finding["kind"] == "buyer_import_clearance" and finding["status"] == "met"
+        assert all(action["state"] == "completed" for action in deal["actions"])
+        ask("needed_after_clearance", 0)
+        approved = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
+            "base_revision": 3, "decision": "approve_quote",
+        })
+        assert approved.status_code == 200 and approved.json()["phase"] == "awaiting_buyer"
+        return
 
     for label, model in [("wrong_declaration", "HL-F180"), ("matching_declaration", sku)]:
         specimen = [
