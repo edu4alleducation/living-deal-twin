@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 
 import { useSession, WorkspaceShell } from "@/components/app-shell";
+import { DeliveryWorkflow } from "@/components/delivery-workspace";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Action, Claim, DealDetail, Evidence, Job, Requirement, Stage, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
@@ -407,8 +408,10 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
     </div>
     <header className={styles.heading}>
       <h1>{deal.title}</h1>
-      <div className={styles.meta}><span className={styles.stage}>{stageLabel(deal.commercial_stage)}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+      <div className={styles.meta}><span className={styles.stage}>{deal.activity.some(event => event.kind === "delivery.buyer_confirmed") ? "履约中" : stageLabel(deal.commercial_stage)}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
     </header>
+    {nativeEvidence && deal.status === "active" ? <DeliveryWorkflow key={deal.id} dealId={deal.id}
+      revision={deal.revision} onTransition={() => void loadDeal()} /> : null}
     {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
     <TwinOverview
       deal={deal}

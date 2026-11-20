@@ -88,6 +88,14 @@ export const productApi = {
         const path = '/deals/' + id(dealId);
         return await inBackendMode() ? backendDeal(await request<Schemas["DealDetail"]>(path)) : request<DealDetail>(path);
     },
+    getDelivery: (dealId: string) => request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`),
+    decideDelivery: (dealId: string, body: Schemas["QuoteDecision"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/decision`, json("POST", body)),
+    updateDelivery: (dealId: string, body: Schemas["DeliveryPlanEdit"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`, json("PUT", body)),
+    getSchedule: () => request<Schemas["SharedSchedule"]>("/delivery/schedule"),
+    updateCalendar: (body: Schemas["CalendarEdit"]) =>
+        request<Schemas["SharedSchedule"]>("/delivery/calendar", json("PUT", body)),
     async updateDeal(dealId: string, body: {
         base_revision: number;
         title?: string;

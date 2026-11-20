@@ -179,6 +179,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Delivery Case */
+        get: operations["delivery_case_api_v1_deals__deal_id__delivery_get"];
+        /** Update Delivery */
+        put: operations["update_delivery_api_v1_deals__deal_id__delivery_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/delivery/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delivery Decision */
+        post: operations["delivery_decision_api_v1_deals__deal_id__delivery_decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/documents": {
         parameters: {
             query?: never;
@@ -344,6 +379,40 @@ export interface paths {
         put?: never;
         /** Screen Deal */
         post: operations["screen_deal_api_v1_deals__deal_id__screen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/delivery/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Calendar */
+        put: operations["update_calendar_api_v1_delivery_calendar_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/delivery/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Delivery Schedule */
+        get: operations["delivery_schedule_api_v1_delivery_schedule_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -643,6 +712,23 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** Assignment */
+        Assignment: {
+            freight: components["schemas"]["Freight"];
+            /** Lateness Seconds */
+            lateness_seconds: number;
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "onsite" | "remote" | "remote_pending";
+            slot: components["schemas"]["TestSlot"];
+            /**
+             * Test End
+             * Format: date-time
+             */
+            test_end: string;
+        };
         /** Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put */
         Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put: {
             /** File */
@@ -654,6 +740,13 @@ export interface components {
             base_revision: number;
             /** File */
             file: string;
+        };
+        /** CalendarEdit */
+        CalendarEdit: {
+            /** Previous Slots */
+            previous_slots: components["schemas"]["TestSlot"][];
+            /** Slots */
+            slots: components["schemas"]["TestSlot"][];
         };
         /** ChangedCheck */
         ChangedCheck: {
@@ -907,6 +1000,57 @@ export interface components {
          * @enum {string}
          */
         DealStatus: "active" | "archived";
+        /** DeliveryCase */
+        DeliveryCase: {
+            /** Blockers */
+            blockers: string[];
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "review" | "awaiting_buyer" | "ongoing";
+            record: components["schemas"]["DeliveryRecord"];
+            /** Revision */
+            revision: number;
+        };
+        /** DeliveryInputs */
+        DeliveryInputs: {
+            /**
+             * Due At
+             * Format: date-time
+             */
+            due_at: string;
+            /** Freight */
+            freight: components["schemas"]["Freight"][];
+            /**
+             * Ready At
+             * Format: date-time
+             */
+            ready_at: string;
+            /**
+             * Release Minutes
+             * @default 0
+             */
+            release_minutes: number;
+            /** Test Minutes */
+            test_minutes: number;
+        };
+        /** DeliveryPlanEdit */
+        DeliveryPlanEdit: {
+            /** Base Revision */
+            base_revision: number;
+            inputs: components["schemas"]["DeliveryInputs"];
+        };
+        /** DeliveryRecord */
+        DeliveryRecord: {
+            /** Approved Findings */
+            approved_findings?: string[];
+            disruption?: components["schemas"]["Disruption"] | null;
+            inputs?: components["schemas"]["DeliveryInputs"] | null;
+            latest_update?: components["schemas"]["Receipt"] | null;
+            order?: components["schemas"]["Receipt"] | null;
+            quote?: components["schemas"]["Receipt"] | null;
+        };
         /** DiscoverSearchRequest */
         DiscoverSearchRequest: {
             /**
@@ -970,6 +1114,15 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /** Disruption */
+        Disruption: {
+            buyer?: components["schemas"]["Receipt"] | null;
+            /** Leads */
+            leads?: components["schemas"]["RecoveryLead"][];
+            qa?: components["schemas"]["Receipt"] | null;
+            reported: components["schemas"]["Receipt"];
+            slot: components["schemas"]["TestSlot"];
         };
         /** DocumentList */
         DocumentList: {
@@ -1117,6 +1270,32 @@ export interface components {
          * @enum {string}
          */
         FindingStatus: "met" | "not_met" | "unresolved" | "stale" | "not_applicable";
+        /** Freight */
+        Freight: {
+            /**
+             * Arrival
+             * Format: date-time
+             */
+            arrival: string;
+            /**
+             * Cost
+             * @description Additional freight cost in EUR
+             * @default 0
+             */
+            cost: number;
+            /**
+             * Cutoff
+             * Format: date-time
+             */
+            cutoff: string;
+            /**
+             * Departure
+             * Format: date-time
+             */
+            departure: string;
+            /** Label */
+            label: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -1391,6 +1570,33 @@ export interface components {
             /** Threshold Units */
             threshold_units: number;
         };
+        /** QuoteDecision */
+        QuoteDecision: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve_quote" | "confirm_buyer";
+        };
+        /** Receipt */
+        Receipt: {
+            /**
+             * Actor
+             * Format: uuid
+             */
+            actor: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Message Id */
+            message_id?: string | null;
+            /** Text */
+            text?: string | null;
+        };
         /** RecommendationResponse */
         RecommendationResponse: {
             /** Main Blocker */
@@ -1404,6 +1610,18 @@ export interface components {
          * @enum {string}
          */
         RecommendationState: "investigate" | "clarify_and_prepare" | "ready_for_next_step" | "deprioritise";
+        /** RecoveryLead */
+        RecoveryLead: {
+            /** Action */
+            action: string;
+            /** Title */
+            title: string;
+            /**
+             * Url
+             * Format: uri
+             */
+            url: string;
+        };
         /**
          * RequirementApplicability
          * @enum {string}
@@ -1538,6 +1756,21 @@ export interface components {
             /** Base Revision */
             base_revision: number;
         };
+        /** ScheduledOrder */
+        ScheduledOrder: {
+            assignment?: components["schemas"]["Assignment"] | null;
+            /**
+             * Deal Id
+             * Format: uuid
+             */
+            deal_id: string;
+            latest_on_time_slot?: components["schemas"]["TestSlot"] | null;
+            record: components["schemas"]["DeliveryRecord"];
+            /** Revision */
+            revision: number;
+            /** Title */
+            title: string;
+        };
         /** ScreenRequest */
         ScreenRequest: {
             /** Base Revision */
@@ -1580,6 +1813,28 @@ export interface components {
             }[];
             /** Next Cursor */
             next_cursor?: null;
+        };
+        /** SharedSchedule */
+        SharedSchedule: {
+            /** Orders */
+            orders: components["schemas"]["ScheduledOrder"][];
+            /** Slots */
+            slots: components["schemas"]["TestSlot"][];
+        };
+        /** TestSlot */
+        TestSlot: {
+            /**
+             * End
+             * Format: date-time
+             */
+            end: string;
+            /** Label */
+            label: string;
+            /**
+             * Start
+             * Format: date-time
+             */
+            start: string;
         };
         /** TwinListResponse */
         TwinListResponse: {
@@ -2361,6 +2616,119 @@ export interface operations {
             };
         };
     };
+    delivery_case_api_v1_deals__deal_id__delivery_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_delivery_api_v1_deals__deal_id__delivery_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryPlanEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delivery_decision_api_v1_deals__deal_id__delivery_decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuoteDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_documents_api_v1_deals__deal_id__documents_get: {
         parameters: {
             query?: never;
@@ -3076,6 +3444,76 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_calendar_api_v1_delivery_calendar_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CalendarEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delivery_schedule_api_v1_delivery_schedule_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

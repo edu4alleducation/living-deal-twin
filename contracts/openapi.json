@@ -203,6 +203,44 @@
         "title": "AnalysisSuggestion",
         "type": "object"
       },
+      "Assignment": {
+        "additionalProperties": false,
+        "properties": {
+          "freight": {
+            "$ref": "#/components/schemas/Freight"
+          },
+          "lateness_seconds": {
+            "title": "Lateness Seconds",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "onsite",
+              "remote",
+              "remote_pending"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/TestSlot"
+          },
+          "test_end": {
+            "format": "date-time",
+            "title": "Test End",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "test_end",
+          "freight",
+          "mode",
+          "lateness_seconds"
+        ],
+        "title": "Assignment",
+        "type": "object"
+      },
       "Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put": {
         "properties": {
           "file": {
@@ -235,6 +273,32 @@
           "base_revision"
         ],
         "title": "Body_upload_document_api_v1_deals__deal_id__documents_post",
+        "type": "object"
+      },
+      "CalendarEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "previous_slots": {
+            "items": {
+              "$ref": "#/components/schemas/TestSlot"
+            },
+            "title": "Previous Slots",
+            "type": "array"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/TestSlot"
+            },
+            "maxItems": 8,
+            "title": "Slots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slots",
+          "previous_slots"
+        ],
+        "title": "CalendarEdit",
         "type": "object"
       },
       "ChangedCheck": {
@@ -991,6 +1055,171 @@
         "title": "DealStatus",
         "type": "string"
       },
+      "DeliveryCase": {
+        "additionalProperties": false,
+        "properties": {
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "phase": {
+            "enum": [
+              "review",
+              "awaiting_buyer",
+              "ongoing"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "record": {
+            "$ref": "#/components/schemas/DeliveryRecord"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "phase",
+          "blockers",
+          "record"
+        ],
+        "title": "DeliveryCase",
+        "type": "object"
+      },
+      "DeliveryInputs": {
+        "additionalProperties": false,
+        "properties": {
+          "due_at": {
+            "format": "date-time",
+            "title": "Due At",
+            "type": "string"
+          },
+          "freight": {
+            "items": {
+              "$ref": "#/components/schemas/Freight"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Freight",
+            "type": "array"
+          },
+          "ready_at": {
+            "format": "date-time",
+            "title": "Ready At",
+            "type": "string"
+          },
+          "release_minutes": {
+            "default": 0,
+            "maximum": 10080.0,
+            "minimum": 0.0,
+            "title": "Release Minutes",
+            "type": "integer"
+          },
+          "test_minutes": {
+            "maximum": 1440.0,
+            "minimum": 1.0,
+            "title": "Test Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "ready_at",
+          "due_at",
+          "test_minutes",
+          "freight"
+        ],
+        "title": "DeliveryInputs",
+        "type": "object"
+      },
+      "DeliveryPlanEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "inputs": {
+            "$ref": "#/components/schemas/DeliveryInputs"
+          }
+        },
+        "required": [
+          "base_revision",
+          "inputs"
+        ],
+        "title": "DeliveryPlanEdit",
+        "type": "object"
+      },
+      "DeliveryRecord": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_findings": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Approved Findings",
+            "type": "array"
+          },
+          "disruption": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Disruption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryInputs"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_update": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "order": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "DeliveryRecord",
+        "type": "object"
+      },
       "DiscoverSearchRequest": {
         "additionalProperties": false,
         "properties": {
@@ -1167,6 +1396,51 @@
           "retrieved_at"
         ],
         "title": "DiscoveredOpportunity",
+        "type": "object"
+      },
+      "Disruption": {
+        "additionalProperties": false,
+        "properties": {
+          "buyer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/RecoveryLead"
+            },
+            "maxItems": 3,
+            "title": "Leads",
+            "type": "array"
+          },
+          "qa": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reported": {
+            "$ref": "#/components/schemas/Receipt"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/TestSlot"
+          }
+        },
+        "required": [
+          "slot",
+          "reported"
+        ],
+        "title": "Disruption",
         "type": "object"
       },
       "DocumentList": {
@@ -1602,6 +1876,48 @@
         ],
         "title": "FindingStatus",
         "type": "string"
+      },
+      "Freight": {
+        "additionalProperties": false,
+        "properties": {
+          "arrival": {
+            "format": "date-time",
+            "title": "Arrival",
+            "type": "string"
+          },
+          "cost": {
+            "default": 0,
+            "description": "Additional freight cost in EUR",
+            "maximum": 10000000.0,
+            "minimum": 0.0,
+            "title": "Cost",
+            "type": "integer"
+          },
+          "cutoff": {
+            "format": "date-time",
+            "title": "Cutoff",
+            "type": "string"
+          },
+          "departure": {
+            "format": "date-time",
+            "title": "Departure",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "cutoff",
+          "departure",
+          "arrival"
+        ],
+        "title": "Freight",
+        "type": "object"
       },
       "HTTPValidationError": {
         "properties": {
@@ -2357,6 +2673,73 @@
         "title": "QuantityRuleRequest",
         "type": "object"
       },
+      "QuoteDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "decision": {
+            "enum": [
+              "approve_quote",
+              "confirm_buyer"
+            ],
+            "title": "Decision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_revision",
+          "decision"
+        ],
+        "title": "QuoteDecision",
+        "type": "object"
+      },
+      "Receipt": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "format": "uuid",
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "actor",
+          "at"
+        ],
+        "title": "Receipt",
+        "type": "object"
+      },
       "RecommendationResponse": {
         "additionalProperties": false,
         "properties": {
@@ -2389,6 +2772,37 @@
         ],
         "title": "RecommendationState",
         "type": "string"
+      },
+      "RecoveryLead": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "maxLength": 180,
+            "minLength": 1,
+            "title": "Action",
+            "type": "string"
+          },
+          "title": {
+            "maxLength": 150,
+            "minLength": 1,
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "title",
+          "url",
+          "action"
+        ],
+        "title": "RecoveryLead",
+        "type": "object"
       },
       "RequirementApplicability": {
         "enum": [
@@ -2800,6 +3214,55 @@
         "title": "ScenarioPreviewRequest",
         "type": "object"
       },
+      "ScheduledOrder": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Assignment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deal_id": {
+            "format": "uuid",
+            "title": "Deal Id",
+            "type": "string"
+          },
+          "latest_on_time_slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestSlot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "record": {
+            "$ref": "#/components/schemas/DeliveryRecord"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deal_id",
+          "title",
+          "revision",
+          "record"
+        ],
+        "title": "ScheduledOrder",
+        "type": "object"
+      },
       "ScreenRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2909,6 +3372,59 @@
           }
         },
         "title": "SharedRecordPage",
+        "type": "object"
+      },
+      "SharedSchedule": {
+        "additionalProperties": false,
+        "properties": {
+          "orders": {
+            "items": {
+              "$ref": "#/components/schemas/ScheduledOrder"
+            },
+            "title": "Orders",
+            "type": "array"
+          },
+          "slots": {
+            "items": {
+              "$ref": "#/components/schemas/TestSlot"
+            },
+            "title": "Slots",
+            "type": "array"
+          }
+        },
+        "required": [
+          "slots",
+          "orders"
+        ],
+        "title": "SharedSchedule",
+        "type": "object"
+      },
+      "TestSlot": {
+        "additionalProperties": false,
+        "properties": {
+          "end": {
+            "format": "date-time",
+            "title": "End",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "start": {
+            "format": "date-time",
+            "title": "Start",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "start",
+          "end"
+        ],
+        "title": "TestSlot",
         "type": "object"
       },
       "TwinListResponse": {
@@ -4617,6 +5133,297 @@
         ]
       }
     },
+    "/api/v1/deals/{deal_id}/delivery": {
+      "get": {
+        "operationId": "delivery_case_api_v1_deals__deal_id__delivery_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delivery Case",
+        "tags": [
+          "delivery"
+        ]
+      },
+      "put": {
+        "operationId": "update_delivery_api_v1_deals__deal_id__delivery_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryPlanEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Delivery",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/decision": {
+      "post": {
+        "operationId": "delivery_decision_api_v1_deals__deal_id__delivery_decision_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QuoteDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delivery Decision",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
     "/api/v1/deals/{deal_id}/documents": {
       "get": {
         "operationId": "list_documents_api_v1_deals__deal_id__documents_get",
@@ -6104,6 +6911,178 @@
         "summary": "Screen Deal",
         "tags": [
           "live sources"
+        ]
+      }
+    },
+    "/api/v1/delivery/calendar": {
+      "put": {
+        "operationId": "update_calendar_api_v1_delivery_calendar_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CalendarEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedSchedule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Calendar",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/delivery/schedule": {
+      "get": {
+        "operationId": "delivery_schedule_api_v1_delivery_schedule_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedSchedule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delivery Schedule",
+        "tags": [
+          "delivery"
         ]
       }
     },

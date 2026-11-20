@@ -25,6 +25,7 @@ export function useSession() {
 
 const navItems = [
   { href: "/twins", label: "商机分身", icon: "grid" },
+  { href: "/schedule", label: "交付排程", icon: "grid" },
   { href: "/companies", label: "公司", icon: "building" },
   { href: "/knowledge", label: "我们公司", icon: "building" },
 ] as const;
@@ -187,7 +188,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
             </Link>
             <div className="hidden h-7 w-px bg-white/10 md:block" />
             <nav className="hidden items-center gap-1 md:flex" aria-label="主导航">
-              {navItems.map((item) => {
+              {navItems.filter(item => item.href !== "/schedule" || state.source === "backend").map((item) => {
                 const selected = matchesPath(pathname, item.href) || matchesPath(activeHref, item.href);
                 return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={`group flex items-center gap-2 rounded-xl px-3 py-2 text-xs transition signal-nav-item`}><Icon name={item.icon} size={15} stroke={selected ? 1.9 : 1.6} /><span>{item.label}</span></Link>;
               })}
@@ -213,7 +214,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
             </div>
           </div>
           <nav className="mx-auto flex max-w-[1480px] gap-1 overflow-x-auto border-t border-white/[0.05] px-5 py-2 md:hidden sm:px-7" aria-label="移动端主导航">
-            {navItems.map((item) => { const selected = matchesPath(pathname, item.href); return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={`signal-nav-item flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs ${selected ? "bg-white/[0.08] text-teal-100" : "text-slate-400"}`}><Icon name={item.icon} size={14} />{item.label}</Link>; })}
+            {navItems.filter(item => item.href !== "/schedule" || state.source === "backend").map((item) => { const selected = matchesPath(pathname, item.href); return <Link key={item.href} href={item.href} aria-current={selected ? "page" : undefined} className={`signal-nav-item flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs ${selected ? "bg-white/[0.08] text-teal-100" : "text-slate-400"}`}><Icon name={item.icon} size={14} />{item.label}</Link>; })}
           </nav>
         </header>
 

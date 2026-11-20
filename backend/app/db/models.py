@@ -34,6 +34,7 @@ class Workspace(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
+    test_slots: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
     )
@@ -238,6 +239,7 @@ class Deal(Base):
     commercial_stage: Mapped[str] = mapped_column(
         String(24), server_default="evaluating", nullable=False
     )
+    delivery: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     recommendation_state: Mapped[str | None] = mapped_column(String(40))
     recommendation_summary: Mapped[str | None] = mapped_column(Text)
     recommendation_main_blocker: Mapped[str | None] = mapped_column(Text)

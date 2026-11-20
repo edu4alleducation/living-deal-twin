@@ -275,6 +275,8 @@ def _parse_callback(payload: dict[str, Any], event_type: str) -> Callback | None
         return None
     if actor_tenant is not None and actor_tenant != tenant_key:
         return None
+    if command[0] == "conversation":
+        command[1]["message_id"] = delivery_id
     return Callback(app_id, tenant_key, chat_id, actor, delivery_id, *command)
 
 
@@ -1370,8 +1372,28 @@ def _response_for(
         question = job.parameters["question"]
         mode = job.parameters.get("mode")
         if job.operation == "conversation":
+            from app.integrations.feishu_delivery import delivery_reply
             from app.integrations.feishu_documents import demo_input_labels
 
+            if card and (message_id := _identifier(job.parameters.get("message_id"))):
+                result = delivery_reply(
+                    db, identity, deal, ProviderClient(upstream.client, settings),
+                    question, message_id,
+                )
+                if result:
+                    title, sections, leads = result
+                    twin_url = _case_link(settings, deal.id)
+                    schedule_url = (
+                        twin_url.rsplit("/twins/", 1)[0] + "/schedule" if twin_url else ""
+                    )
+                    buttons = [_button("查看交付排程", {
+                        "type": "open_url", "default_url": schedule_url,
+                    })] if schedule_url else []
+                    buttons.extend(_button(f"调研来源 {index}", {
+                        "type": "open_url", "default_url": str(lead.url),
+                    }) for index, lead in enumerate(leads, 1))
+                    return _card(title, deal.title, buttons=buttons, sections=sections,
+                                 template="green" if title == "各单预计按时交付" else "orange")
             next_step = bool(REPORT_NEXT_STEP.fullmatch(question.strip()))
             waiver = bool(REPORT_WAIVER.fullmatch(question.strip()))
             if next_step and (pending := demo_input_labels(db, deal)) is not None:

@@ -340,6 +340,8 @@ def edit_deal(
     if previous:
         return _outcome(db, deal, previous)
     require_revision(deal, base_revision)
+    if (deal.delivery or {}).get("order") and stage is not None and stage.value != "won":
+        raise APIError(409, "confirmed_order_stage", "已确认订单的商机处于履约中。")
     changes = {
         field: value
         for field, value in {

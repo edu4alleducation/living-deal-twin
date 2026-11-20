@@ -104,11 +104,12 @@ def webhooks(tmp_path, monkeypatch):
     app = FastAPI()
     app.add_exception_handler(APIError, api_error_handler)
     app.include_router(feishu.router)
-    from app.api import routes, workflows, workspace_views
+    from app.api import delivery, routes, workflows, workspace_views
 
     app.include_router(routes.router)
     app.include_router(workflows.router)
     app.include_router(workspace_views.router)
+    app.include_router(delivery.router)
     app.dependency_overrides[get_current_identity] = lambda: Identity(
         DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", str(DEMO_USER_ID)
     )
@@ -133,6 +134,15 @@ def webhooks(tmp_path, monkeypatch):
             return httpx.Response(200, json={"responses": {"subject": {"results": []}}})
         if request.url.host == "developer.zhihu.com":
             if request.method == "GET":
+                if "验收员无法到场" in request.url.params.get("Query", ""):
+                    if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
+                        with httpx.Client(timeout=10, trust_env=False) as live:
+                            return live.send(request)
+                    return httpx.Response(200, json={"Code": 0, "Data": {"Items": [
+                        {"Title": "工厂远程实时见证", "Url": "https://example.test/remote",
+                         "ContentText": "客户无法到场时，经同意可以远程见证。"},
+                        {"Title": "第三方检验见证", "Url": "https://example.test/witness"},
+                    ]}})
                 return httpx.Response(
                     200,
                     json={
@@ -1773,6 +1783,10 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             assert "文件已齐" in result
 
     assert_state(1, "unresolved", "unresolved")
+    blocked = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
+        "base_revision": 1, "decision": "approve_quote",
+    })
+    assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "quote_blocked"
     ask("needed_at_intake", 2)
     for label, pressure in [("wrong_pressure", 80), ("correct_pressure", 100)]:
         quote = f"{sku} at {pressure} psi: measured water flow was 258 gpm."
@@ -1818,6 +1832,116 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             deal = assert_state(3, "met", "met")
             assert all(action["state"] == "completed" for action in deal["actions"])
             ask("needed_after_declaration", 0)
+            if matching_dossier:
+                _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send)
+
+
+def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
+    from app.db.models import Finding
+
+    other = uuid.uuid4()
+    requirement = uuid.uuid4()
+    with sessions.begin() as db:
+        existing = db.get(Deal, uuid.UUID(twin))
+        db.add(Deal(
+            id=other, workspace_id=existing.workspace_id,
+            manufacturer_company_id=existing.manufacturer_company_id,
+            title="A 单 · 已核验泵组订单", created_by=DEMO_USER_ID,
+        ))
+        db.flush()
+        db.add(Requirement(
+            id=requirement, workspace_id=existing.workspace_id, deal_id=other,
+            type="technical", label="产品规格", applicability="applicable",
+            rule_type="documented_product_specification",
+        ))
+        db.flush()
+        db.add(Finding(
+            id=uuid.uuid4(), workspace_id=existing.workspace_id, deal_id=other,
+            requirement_id=requirement, kind="requirement", check_key="approved_spec",
+            status="met", explanation="规格已核对。", evaluated_at=utc_now(), created_revision=1,
+        ))
+
+    def decision(case, action, expected, code=200):
+        path = f"/api/v1/deals/{case}/delivery"
+        current = client.get(path).json()
+        response = client.post(path + "/decision", json={
+            "base_revision": current["revision"], "decision": action,
+        })
+        assert response.status_code == code, response.json()
+        key = response.json()["phase"] if code == 200 else response.json()["error"]["code"]
+        assert key == expected, response.json()
+        return response.json()
+
+    decision(twin, "confirm_buyer", "quote_approval_required", 409)
+    def at(day, hour):
+        return f"2026-11-{day:02d}T{hour:02d}:00:00+08:00"
+    for case, due, freight in ((twin, 27, [
+        {"label": "周二截货", "cutoff": at(24, 14), "departure": at(24, 17), "arrival": at(27, 12)},
+        {"label": "下一班", "cutoff": at(25, 14), "departure": at(25, 17), "arrival": at(28, 12)},
+    ]), (str(other), 26, [
+        {"label": "周三截货", "cutoff": at(25, 14), "departure": at(25, 17), "arrival": at(26, 12)},
+    ])):
+        approved = decision(case, "approve_quote", "awaiting_buyer")
+        assert approved["record"]["quote"]["actor"] == str(DEMO_USER_ID)
+        confirmed = decision(case, "confirm_buyer", "ongoing")
+        assert confirmed["record"]["order"]["actor"] == str(DEMO_USER_ID)
+        saved = client.put(f"/api/v1/deals/{case}/delivery", json={
+            "base_revision": confirmed["revision"],
+            "inputs": {
+                "ready_at": at(23, 9), "due_at": at(due, 17), "test_minutes": 60,
+                "release_minutes": 120, "freight": freight,
+            },
+        })
+        assert saved.status_code == 200, saved.json()
+
+    slots = [
+        {"label": "周二 · 共享验收台", "start": at(24, 9), "end": at(24, 11)},
+        {"label": "周三 · 共享验收台", "start": at(25, 9), "end": at(25, 11)},
+    ]
+    plan = client.put("/api/v1/delivery/calendar", json={"slots": slots, "previous_slots": []})
+    assert plan.status_code == 200, plan.json()
+    assert client.put(
+        "/api/v1/delivery/calendar", json={"slots": [], "previous_slots": []},
+    ).status_code == 409
+
+    def assert_schedule(mode):
+        response = client.get("/api/v1/delivery/schedule")
+        assert response.status_code == 200, response.json()
+        orders = {item["deal_id"]: item for item in response.json()["orders"]}
+        assert orders[twin]["assignment"]["slot"]["start"] == at(24, 9)
+        assert orders[twin]["assignment"]["mode"] == mode
+        assert orders[twin]["latest_on_time_slot"]["start"] == at(24, 9)
+        assert orders[str(other)]["assignment"]["slot"]["start"] == at(25, 9)
+        assert all(order["assignment"]["lateness_seconds"] == 0 for order in orders.values())
+        return orders[twin]["record"]["disruption"]
+
+    def update(label, message):
+        event = _message(label, {"text": message})
+        event["event"]["message"]["root_id"] = anchor
+        return send(event)["content"]
+
+    assert_schedule("onsite")
+    if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
+        settings.zhihu_access_secret = get_settings().zhihu_access_secret
+        assert settings.zhihu_access_secret
+    delay = update("delivery_delay", "客户说验收员周二来不了，周五到货日期不变。")
+    assert "远程见证" in delay and "买方同意" in delay and "QA 确认" in delay
+    assert "调研来源" in delay and "/schedule" in delay
+    disrupted = assert_schedule("remote_pending")
+    assert disrupted["reported"]["message_id"] == "om_delivery_delay"
+    assert disrupted["leads"]
+    if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
+        assert all("example.test" not in lead["url"] for lead in disrupted["leads"])
+    update("wrong_slot_consent", "买方同意周三远程见证。")
+    assert not assert_schedule("remote_pending")["buyer"]
+    update("wrong_time_consent", "买方同意周二 15:00 远程见证。")
+    assert not assert_schedule("remote_pending")["buyer"]
+    update("buyer_consent", "买方已书面同意周二远程见证。")
+    record = assert_schedule("remote_pending")
+    assert record["buyer"]["message_id"] == "om_buyer_consent" and not record["qa"]
+    final = update("qa_consent", "QA 确认周二原时段可做远程见证。")
+    assert "各单预计按时交付" in final
+    assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
 
 
 def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhooks):

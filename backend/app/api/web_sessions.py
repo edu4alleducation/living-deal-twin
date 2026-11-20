@@ -64,7 +64,7 @@ class WebSession(StrictModel):
 def _return_path(path: str) -> str:
     if not re.fullmatch(
         r"/(?:twins(?:/[a-zA-Z0-9-]+(?:\?finding=[a-zA-Z0-9_-]{1,120})?)?"
-        r"|companies(?:/[a-zA-Z0-9-]+)?|knowledge|settings(?:/connections)?)",
+        r"|companies(?:/[a-zA-Z0-9-]+)?|knowledge|schedule|settings(?:/connections)?)",
         path,
     ):
         raise APIError(400, "invalid_return_path", "Invalid workspace return path")

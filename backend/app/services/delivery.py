@@ -1,0 +1,304 @@
+"""Quote gates and a finite-capacity plan for the workspace's shared test bench."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Literal
+from uuid import UUID, uuid4
+
+from pydantic import AwareDatetime, Field, HttpUrl, StringConstraints, model_validator
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.schemas import StrictModel
+from app.auth import Identity
+from app.db.models import Action, Deal, DealEvent, Finding, Requirement, Workspace, utc_now
+from app.errors import APIError
+from app.services.mutations import lock_deal, require_editor, require_revision
+
+Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class TestSlot(StrictModel):
+    label: Label
+    start: AwareDatetime
+    end: AwareDatetime
+
+    @model_validator(mode="after")
+    def validate_window(self):
+        if self.end <= self.start:
+            raise ValueError("验收时段的结束时间必须晚于开始时间")
+        return self
+
+    def same_window(self, other: TestSlot) -> bool:
+        return self.start == other.start and self.end == other.end
+
+
+class BenchCalendar(StrictModel):
+    slots: list[TestSlot] = Field(max_length=8)
+
+    @model_validator(mode="after")
+    def validate_calendar(self):
+        self.slots.sort(key=lambda slot: slot.start)
+        if any(a.end > b.start for a, b in zip(self.slots, self.slots[1:])):
+            raise ValueError("共享验收台的时段不能重叠")
+        return self
+
+
+class Freight(StrictModel):
+    label: Label
+    cutoff: AwareDatetime
+    departure: AwareDatetime
+    arrival: AwareDatetime
+    cost: int = Field(default=0, ge=0, le=10_000_000, description="Additional freight cost in EUR")
+
+    @model_validator(mode="after")
+    def validate_times(self):
+        if not self.cutoff <= self.departure < self.arrival:
+            raise ValueError("运输时间须依次为截货、发运、到货")
+        return self
+
+
+class DeliveryInputs(StrictModel):
+    ready_at: AwareDatetime
+    due_at: AwareDatetime
+    test_minutes: int = Field(ge=1, le=1440)
+    release_minutes: int = Field(default=0, ge=0, le=10080)
+    freight: list[Freight] = Field(min_length=1, max_length=4)
+
+
+class Receipt(StrictModel):
+    actor: UUID
+    at: AwareDatetime
+    message_id: str | None = None
+    text: str | None = None
+
+
+class RecoveryLead(StrictModel):
+    title: str = Field(min_length=1, max_length=150)
+    url: HttpUrl
+    action: str = Field(min_length=1, max_length=180)
+
+
+class Disruption(StrictModel):
+    slot: TestSlot
+    reported: Receipt
+    buyer: Receipt | None = None
+    qa: Receipt | None = None
+    leads: list[RecoveryLead] = Field(default_factory=list, max_length=3)
+
+
+class DeliveryRecord(StrictModel):
+    quote: Receipt | None = None
+    approved_findings: list[UUID] = Field(default_factory=list)
+    order: Receipt | None = None
+    inputs: DeliveryInputs | None = None
+    disruption: Disruption | None = None
+    latest_update: Receipt | None = None
+
+
+class DeliveryCase(StrictModel):
+    revision: int
+    phase: Literal["review", "awaiting_buyer", "ongoing"]
+    blockers: list[str]
+    record: DeliveryRecord
+
+
+class Assignment(StrictModel):
+    slot: TestSlot
+    test_end: AwareDatetime
+    freight: Freight
+    mode: Literal["onsite", "remote", "remote_pending"]
+    lateness_seconds: int
+
+
+class ScheduledOrder(StrictModel):
+    deal_id: UUID
+    title: str
+    revision: int
+    record: DeliveryRecord
+    assignment: Assignment | None = None
+    latest_on_time_slot: TestSlot | None = None
+
+
+class SharedSchedule(StrictModel):
+    slots: list[TestSlot]
+    orders: list[ScheduledOrder]
+
+
+def record_for(deal: Deal) -> DeliveryRecord:
+    return DeliveryRecord.model_validate(deal.delivery or {})
+
+
+def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
+    scope = (Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id)
+    requirements = db.execute(
+        select(Requirement.id, Requirement.label, Requirement.applicability, Finding)
+        .outerjoin(Finding, (Finding.requirement_id == Requirement.id) & (
+            Finding.is_current.is_(True)
+        ) & scope[0] & scope[1])
+        .where(Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id,
+               Requirement.applicability != "not_applicable")
+    ).all()
+    successors = set(db.scalars(
+        select(Requirement.supersedes_id).where(
+            Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id,
+            Requirement.supersedes_id.is_not(None),
+        )
+    ))
+    checks = [(label, applicability, finding)
+              for key, label, applicability, finding in requirements if key not in successors]
+    checks.extend(("欧盟产品合规", "applicable", finding) for finding in db.scalars(
+        select(Finding).where(*scope, Finding.is_current.is_(True),
+                              Finding.check_key == "market_product_compliance")
+    ))
+    blockers, approved = [], []
+    now = utc_now()
+    for label, applicability, finding in checks:
+        if (applicability != "applicable" or finding is None or finding.status != "met"
+                or (finding.valid_until and _utc(finding.valid_until) <= now)):
+            blockers.append(label)
+        else:
+            approved.append(finding.id)
+    blockers.extend(db.scalars(select(Action.title).where(
+        Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
+        Action.state == "open",
+        Action.action_type.in_(("provide_reference", "provide_performance_report")),
+    )))
+    if not checks:
+        blockers.append("尚无已核验的报价要求")
+    return list(dict.fromkeys(blockers)), sorted(approved)
+
+
+def _utc(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def lock_workspace(db: Session, identity: Identity) -> Workspace:
+    require_editor(identity)
+    workspace = db.scalar(select(Workspace).where(Workspace.id == identity.workspace_id)
+                          .with_for_update().execution_options(populate_existing=True))
+    if workspace is None:
+        raise APIError(404, "not_found", "工作区不存在。")
+    return workspace
+
+
+def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind: str) -> None:
+    deal.delivery = record.model_dump(mode="json")
+    deal.revision += 1
+    deal.updated_at = receipt.at
+    db.add(DealEvent(
+        id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, revision=deal.revision,
+        sequence=1, kind=kind, actor_id=receipt.actor, occurred_at=receipt.at,
+        payload_json={"message_id": receipt.message_id, "summary": receipt.text or ""},
+    ))
+    db.flush()
+
+
+def case_view(db: Session, deal: Deal) -> DeliveryCase:
+    record = record_for(deal)
+    blockers, checks = quote_checks(db, deal) if not record.order else ([], [])
+    approved = bool(record.quote and not blockers and checks == record.approved_findings)
+    phase = "ongoing" if record.order else "awaiting_buyer" if approved else "review"
+    if deal.lifecycle_state != "active" or deal.commercial_stage == "lost":
+        blockers = ["当前商机无法确认订单。"]
+    return DeliveryCase(revision=deal.revision, phase=phase, blockers=blockers, record=record)
+
+
+def decide_quote(
+    db: Session, identity: Identity, deal_id: UUID, revision: int,
+    decision: Literal["approve_quote", "confirm_buyer"],
+) -> DeliveryCase:
+    lock_workspace(db, identity)
+    deal = lock_deal(db, identity, deal_id)
+    current = case_view(db, deal)
+    record = current.record
+    if current.phase == "ongoing" or (
+        decision == "approve_quote" and current.phase == "awaiting_buyer"
+    ):
+        return current
+    require_revision(deal, revision)
+    if current.blockers:
+        raise APIError(409, "quote_blocked", "请先完成报价前的核验。", {"items": current.blockers})
+    receipt = Receipt(actor=identity.user_id, at=utc_now())
+    if decision == "approve_quote":
+        receipt.text = "已批准报价"
+        record.quote = receipt
+        record.approved_findings = quote_checks(db, deal)[1]
+        deal.commercial_stage = "preparing_quote"
+        kind = "delivery.quote_approved"
+    else:
+        if current.phase != "awaiting_buyer":
+            raise APIError(409, "quote_approval_required", "请先批准当前版本报价。")
+        receipt.text = "已确认买方接受"
+        record.order = receipt
+        deal.commercial_stage = "won"
+        kind = "delivery.buyer_confirmed"
+    save(db, deal, record, receipt, kind)
+    return case_view(db, deal)
+
+
+def _candidate(order: ScheduledOrder, slot: TestSlot) -> Assignment | None:
+    record = order.record
+    inputs = record.inputs
+    if inputs is None or slot.start < inputs.ready_at:
+        return None
+    end = slot.start + timedelta(minutes=inputs.test_minutes)
+    if end > slot.end:
+        return None
+    available = end + timedelta(minutes=inputs.release_minutes)
+    freight = [option for option in inputs.freight if available <= option.cutoff]
+    if not freight:
+        return None
+    chosen = min(freight, key=lambda option: (
+        max(timedelta(), option.arrival - inputs.due_at), option.cost, option.arrival,
+    ))
+    mode = "onsite"
+    if record.disruption:
+        # A change to the bench calendar cannot establish new witness availability.
+        if not record.disruption.slot.same_window(slot):
+            return None
+        mode = "remote" if record.disruption.buyer and record.disruption.qa else "remote_pending"
+    return Assignment(
+        slot=slot, test_end=end, freight=chosen, mode=mode,
+        lateness_seconds=max(0, int((chosen.arrival - inputs.due_at).total_seconds())),
+    )
+
+
+def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
+    slots = BenchCalendar(slots=workspace.test_slots or []).slots
+    orders = []
+    for deal in db.scalars(select(Deal).where(
+        Deal.workspace_id == workspace.id, Deal.lifecycle_state == "active",
+        Deal.commercial_stage == "won", Deal.delivery.is_not(None),
+    ).order_by(Deal.id)):
+        record = record_for(deal)
+        if record.order:
+            orders.append(ScheduledOrder(
+                deal_id=deal.id, title=deal.title, record=record, revision=deal.revision
+            ))
+    # Each bit represents one occupied test slot. Keep the best plan per subset.
+    plans = {0: ((0, 0, 0, 0, 0), [])}
+    for order in orders:
+        candidates = [(1 << index, result) for index, slot in enumerate(slots)
+                      if (result := _candidate(order, slot))]
+        order.latest_on_time_slot = next(
+            (result.slot for _, result in reversed(candidates) if not result.lateness_seconds), None
+        )
+        following = {}
+        for mask, (score, assignments) in plans.items():
+            for bit, result in [(0, None), *candidates]:
+                if mask & bit:
+                    continue
+                delta = ((int(result.lateness_seconds > 0), 0,
+                          int(result.mode == "remote_pending"), result.lateness_seconds,
+                          result.freight.cost)
+                         if result else (1, 1, 0, 0, 0))
+                next_score = tuple(a + b for a, b in zip(score, delta, strict=True))
+                if mask | bit not in following or next_score < following[mask | bit][0]:
+                    following[mask | bit] = next_score, [*assignments, result]
+        plans = following
+    _, assignments = min(plans.values(), key=lambda plan: plan[0])
+    for order, assignment in zip(orders, assignments, strict=True):
+        order.assignment = assignment
+    return SharedSchedule(slots=slots, orders=orders)
