@@ -175,6 +175,17 @@
 }
 
 .riskGrid:empty { display: none; }
+
+.complianceParties {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
+  gap: 1rem;
+}
+
+.complianceParties:empty { display: none; }
+.complianceParties .riskGrid { grid-template-columns: minmax(0, 1fr); }
+.complianceParties .subheading { margin-bottom: 0.55rem; }
+
 .riskBackground { margin-top: 0.5rem; }
 .riskBackground summary {
   padding: 12px 0;

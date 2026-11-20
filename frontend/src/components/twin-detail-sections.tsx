@@ -310,6 +310,20 @@ const primaryFindings: Partial<Record<TwinSectionName, string[]>> = {
   risks: [screeningKey, "counterparty_identity"],
   compliance: ["market_product_compliance", "market_import_clearance", "market_import_research", "market_import"],
 };
+const complianceOwners = [
+  { id: "supplier", title: "我方合规" },
+  { id: "buyer", title: "买方合规" },
+] as const;
+
+function complianceOwner(finding: Finding): (typeof complianceOwners)[number]["id"] | undefined {
+  if (finding.check_key === "market_import_clearance") {
+    if (finding.kind === "buyer_import_clearance") return "buyer";
+    if (finding.kind === "seller_import_clearance") return "supplier";
+  }
+  if (finding.check_key === "market_product_compliance" || finding.kind === "export" ||
+    finding.check_key === "market_export") return "supplier";
+}
+
 const euMarkets = new Set(["DE", "EU", "GERMANY", "DEUTSCHLAND", "EUROPEAN UNION", "德国", "欧盟"]);
 const screeningDateFormatter = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "medium",
@@ -331,7 +345,7 @@ function findingAppearance(deal: DealDetail, finding: Finding) {
       return { title: "买方身份核实", icon: "file" };
     case "market_import_clearance":
       return {
-        title: finding.kind === "buyer_import_clearance" ? "买方进口清关" : "我方进口清关",
+        title: "进口申报主体及 EORI",
         asset: finding.zhihu_discovery_evidence_id ? "zhihu.png" : "trade.svg",
         icon: "external", light: !finding.zhihu_discovery_evidence_id,
       };
@@ -423,7 +437,7 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
             <span className={styles.riskDiscovery}>知乎发现 · 报价前必核</span>
           ) : null}
           {finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
-            ? <StatusPill tone="warn">{finding.kind === "buyer_import_clearance" ? "待买方提供" : "待我方提供"}</StatusPill>
+            ? <StatusPill tone="warn">{complianceOwner(finding) === "buyer" ? "待买方提供" : complianceOwner(finding) === "supplier" ? "待我方提供" : "待确认"}</StatusPill>
             : <FindingPill finding={finding} confirmedLabel={
               finding.check_key === "counterparty_identity" && demoIdentity ? "演练资料已核对" : "已确认"
             } />}
@@ -453,6 +467,32 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
         </> : null}
       </div>
     </article>;
+  }
+
+  if (section === "compliance") {
+    const ordered = [...primary, ...attention, ...secondary];
+    const unassigned = ordered.filter((finding) => !complianceOwner(finding));
+
+    return <>
+      <div className={styles.complianceParties}>
+        {complianceOwners.map(({ id, title }) => {
+          const items = ordered.filter((finding) => complianceOwner(finding) === id);
+          if (!items.length) return null;
+          return <section key={id} aria-labelledby={`compliance-${id}-heading`}>
+            <div className={styles.subheading}><h3 id={`compliance-${id}-heading`}>{title}</h3></div>
+            <div className={styles.riskGrid}>{items.map(findingCard)}</div>
+          </section>;
+        })}
+      </div>
+      {unassigned.length ? <details className={styles.riskBackground} open={unassigned.some((finding) =>
+        finding.check_key === initialFinding || attention.includes(finding) ||
+        (primary.includes(finding) && finding.status !== "not_applicable" &&
+          (finding.status !== "met" || finding.freshness !== "current"))
+      ) || undefined}>
+        <summary>其他合规记录（{unassigned.length}）</summary>
+        <div className={styles.riskGrid}>{unassigned.map(findingCard)}</div>
+      </details> : null}
+    </>;
   }
 
   return <>
