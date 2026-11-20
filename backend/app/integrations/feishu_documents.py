@@ -6,6 +6,7 @@ import hashlib
 import json
 import logging
 import re
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
@@ -635,6 +636,31 @@ def review_catalog_documents(
         }
 
 
+def _persist_trade_check(db: Session, twin: Deal, check: Check) -> Finding:
+    evidence = [
+        _research_evidence(db, twin, item, source)[0].id
+        for source in (check.source, *check.additional_sources)
+        if source is not None
+        for item in source.items
+    ]
+    finding = _new_finding(
+        db,
+        twin,
+        check=check.key,
+        kind=check.kind,
+        explanation=check.text,
+        status=check.status,
+        evidence=evidence,
+    )
+    if check.key == import_clearance.CHECK_KEY and check.status != "met":
+        db.add(Action(
+            id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+            finding_id=finding.id, title=import_clearance.label(check.kind),
+            action_type=FEISHU_REPORT_ACTION, state="open", dedupe_key=check.key,
+        ))
+    return finding
+
+
 def create_enquiry(
     db: Session,
     actor: Identity,
@@ -831,27 +857,7 @@ def create_enquiry(
     if checks is None:
         checks = [Check(SCREENING, "screening", "unresolved", "交易方身份和筛查仍待核实。")]
     for check in checks:
-        evidence = [
-            _research_evidence(db, twin, item, source)[0].id
-            for source in (check.source, *check.additional_sources)
-            if source is not None
-            for item in source.items
-        ]
-        finding = _new_finding(
-            db,
-            twin,
-            check=check.key,
-            kind=check.kind,
-            explanation=check.text,
-            status=check.status,
-            evidence=evidence,
-        )
-        if check.key == import_clearance.CHECK_KEY and check.status != "met":
-            db.add(Action(
-                id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
-                finding_id=finding.id, title=import_clearance.label(check.kind),
-                action_type=FEISHU_REPORT_ACTION, state="open", dedupe_key=check.key,
-            ))
+        finding = _persist_trade_check(db, twin, check)
         if check.key == "market_product_compliance" and simulated and catalog_product is not None:
             _attach_catalog_declaration(db, twin, finding, catalog_product)
             if finding.status == "met":
@@ -940,6 +946,61 @@ def _current_findings(db: Session, twin: Deal) -> dict[str, Finding]:
             Finding.is_current.is_(True),
         ))
     }
+
+
+def clearance_research_notice(db: Session, twin: Deal) -> str:
+    finding = _current_findings(db, twin).get(import_clearance.RESEARCH_KEY)
+    return finding.explanation if finding else ""
+
+
+def clearance_intake_note(db: Session, twin: Deal) -> str:
+    findings = _current_findings(db, twin)
+    if research := findings.get(import_clearance.RESEARCH_KEY):
+        return research.explanation
+    if (clearance := findings.get(import_clearance.CHECK_KEY)) and clearance.explanation.startswith(
+        "知乎发现"
+    ):
+        return "知乎发现需核对进口申报资料，已对照欧盟官方指引。"
+    return ""
+
+
+def retry_clearance_research(
+    db: Session, actor: Identity, twin: Deal, provider: ProviderClient,
+    download_enquiry: Callable[[], bytes],
+) -> None:
+    if not clearance_research_notice(db, twin):
+        return
+    opportunity = db.get(Opportunity, twin.opportunity_id) if twin.opportunity_id else None
+    manufacturer = db.get(Company, twin.manufacturer_company_id)
+    if (
+        not opportunity or not opportunity.market or not manufacturer
+        or not manufacturer.jurisdiction
+    ):
+        return
+    product = db.get(Product, twin.product_id) if twin.product_id else None
+    pdf = parse_enquiry_pdf(download_enquiry())
+    result = import_clearance.assess_clearance(
+        provider, manufacturer.jurisdiction, opportunity.market,
+        product.name if product else "", pdf.passage or "",
+    )
+    if not result or result.key != import_clearance.CHECK_KEY:
+        return
+    twin = lock_deal(db, actor, twin.id)
+    old = _current_findings(db, twin).get(import_clearance.RESEARCH_KEY)
+    if not old:
+        return
+    old.is_current = False
+    twin.revision += 1
+    twin.updated_at = utc_now()
+    finding = _persist_trade_check(db, twin, result)
+    demo = demo_input_labels(db, twin)
+    pending = pending_document_labels(db, twin) if demo is None else demo
+    twin.recommendation_state = "ready_for_next_step" if demo == [] else "clarify_and_prepare"
+    twin.recommendation_summary = result.text + (f"待补：{'、'.join(pending)}。" if pending else "")
+    twin.recommendation_main_blocker = "、".join(pending) if pending else None
+    _record_event(db, twin, actor, "import_clearance.discovered", {
+        "finding_id": str(finding.id), "summary": result.text,
+    })
 
 
 def clearance_labels(db: Session, twin: Deal) -> list[str]:
@@ -1106,7 +1167,7 @@ def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: boo
         "market_import": ("met", f"演练进口资料已备齐：{fields['Import dossier']}。"),
         RESEARCH: ("not_applicable", "市场研究来源供背景参考。"),
     }
-    if import_clearance.CHECK_KEY in findings:
+    if {import_clearance.CHECK_KEY, import_clearance.RESEARCH_KEY}.intersection(findings):
         background["market_import"] = (
             "not_applicable", "进口指南供参考，申报资料请查看进口清关核验。",
         )
@@ -1129,9 +1190,14 @@ def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: boo
         explanation=profile, evidence=[evidence.id],
     )
     labels = demo_input_labels(db, twin) or []
-    twin.recommendation_summary = f"待补：{'；'.join(labels)}。" if labels else "演练所需文件已齐。"
-    twin.recommendation_main_blocker = twin.recommendation_summary if labels else None
-    if not labels:
+    research_notice = clearance_research_notice(db, twin)
+    twin.recommendation_summary = (
+        f"待补：{'；'.join(labels)}。" if labels else research_notice or "演练所需文件已齐。"
+    )
+    twin.recommendation_main_blocker = (
+        twin.recommendation_summary if labels else research_notice or None
+    )
+    if not labels and import_clearance.RESEARCH_KEY not in findings:
         twin.recommendation_state = "ready_for_next_step"
     if not initial:
         _record_event(db, twin, actor, "demo.profile_added", {"summary": profile})
@@ -1193,6 +1259,8 @@ def remaining_risk(db: Session, twin: Deal) -> str:
     if (demo := demo_input_labels(db, twin)) is not None:
         remaining = [DEMO_DECLARATION] if DEMO_DECLARATION in demo else []
         remaining.extend(clearance_labels(db, twin))
+        if notice := clearance_research_notice(db, twin):
+            return notice
         return f"还需{'、'.join(remaining)}。" if remaining else ""
     status = db.scalar(
         select(Finding.status).where(
@@ -1526,7 +1594,10 @@ def _apply_simulated_declaration(
     next_step = f"待补：{'、'.join(pending)[:260]}。" if pending else ""
     twin.recommendation_summary = f"{explanation}{next_step}{remaining_risk(db, twin)}"
     twin.recommendation_main_blocker = next_step or remaining_risk(db, twin) or None
-    if demo_input_labels(db, twin) == []:
+    if (
+        demo_input_labels(db, twin) == []
+        and import_clearance.RESEARCH_KEY not in _current_findings(db, twin)
+    ):
         twin.recommendation_state = "ready_for_next_step"
     _record_event(
         db,
@@ -1681,7 +1752,10 @@ def apply_report(
     next_step = f"其余买方要求：{'、'.join(remaining)[:260]}。{risk}" if remaining else risk
     twin.recommendation_summary = f"{explanation}{next_step}"
     twin.recommendation_main_blocker = (next_step or None) if status == "met" else explanation
-    if demo_input_labels(db, twin) == []:
+    if (
+        demo_input_labels(db, twin) == []
+        and import_clearance.RESEARCH_KEY not in _current_findings(db, twin)
+    ):
         twin.recommendation_state = "ready_for_next_step"
     _record_event(
         db,

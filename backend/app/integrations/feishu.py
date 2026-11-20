@@ -820,6 +820,7 @@ def _enquiry(
         apply_demo_profile,
         create_enquiry,
         extract_enquiry,
+        retry_clearance_research,
         review_catalog_documents,
     )
     from app.integrations.feishu_p100 import FINDING, create_twin
@@ -832,6 +833,7 @@ def _enquiry(
         raise APIError(403, "feishu_enquiry_forbidden", "你没有创建商机的权限。")
     parent_id, file_key, filename = attachment or _enquiry_attachment(upstream, job)
     previous = _prior_enquiry(db, job, parent_id)
+    file: bytes | None = None
     if previous is None:
         file, filename = upstream.download_pdf(parent_id, file_key, filename)
         digest = hashlib.sha256(file).hexdigest()
@@ -839,7 +841,7 @@ def _enquiry(
         previous = _prior_enquiry(db, job, parent_id, digest)
     else:
         digest = previous.parameters.get("enquiry_sha256")
-    if previous is None:
+    if previous is None and file is not None:
         parsed = parse_enquiry_pdf(file)
         use_demo = demo and "Demo: P100 buyer enquiry" in (parsed.passage or "").splitlines()
         if not use_demo and (not agent or job.operation == "p100_demo"):
@@ -954,6 +956,13 @@ def _enquiry(
                 sections=(("当前情况", twin.recommendation_summary),),
                 compact=True,
             )
+        retry_clearance_research(
+            db, identity, twin, ProviderClient(upstream.client, settings),
+            lambda: (
+                file if file is not None
+                else upstream.download_pdf(parent_id, file_key, filename)[0]
+            ),
+        )
         if previous.parameters.get("simulated") is True:
             apply_demo_profile(db, identity, twin)
         return _document_intake_card(
@@ -1047,6 +1056,7 @@ def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | No
                         "market_export",
                         "market_import",
                         "market_import_clearance",
+                        "market_import_research",
                         "market_product_compliance",
                         "market_research_context",
                     )
@@ -1064,6 +1074,8 @@ def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | No
         labels.append(export.explanation + (" ⚠️" if "请补充" in export.explanation else ""))
     if clearance := checks.get("market_import_clearance"):
         labels.append(clearance.explanation + (" ⚠️" if clearance.status != "met" else ""))
+    elif import_research := checks.get("market_import_research"):
+        labels.append(import_research.explanation)
     elif market_import := checks.get("market_import"):
         labels.append(
             market_import.explanation + (" ⚠️" if "请补充" in market_import.explanation else "")
@@ -1086,24 +1098,23 @@ def _screening_card_section(db: Session, settings: Settings, twin: Deal) -> tupl
                 Finding.check_key.in_(
                     (
                         "counterparty_screening", "market_import", "market_import_clearance",
-                        "market_product_compliance",
+                        "market_import_research", "market_product_compliance",
                     )
                 ),
             )
         )
     }
+    import_key = next((key for key in (
+        "market_import_clearance", "market_import_research", "market_import",
+    ) if key in checks), None)
     buttons = [
         _button(label, {"type": "open_url", "default_url": link})
         for key, label in (
             ("counterparty_screening", "查看交易方筛查"),
-            (
-                "market_import_clearance"
-                if "market_import_clearance" in checks else "market_import",
-                "查看进口核验",
-            ),
+            (import_key, "查看进口核验"),
             ("market_product_compliance", "查看欧盟产品合规"),
         )
-        if key in checks and (link := _case_link(settings, twin.id, key))
+        if key and key in checks and (link := _case_link(settings, twin.id, key))
     ]
     screening = checks.get("counterparty_screening", "")
     if "OpenSanctions" in screening:
@@ -1125,7 +1136,11 @@ def _document_intake_card(
     intake_status: str = "商机已创建",
     simulated: bool = False,
 ) -> dict[str, Any]:
-    from app.integrations.feishu_documents import demo_input_labels, pending_document_labels
+    from app.integrations.feishu_documents import (
+        clearance_intake_note,
+        demo_input_labels,
+        pending_document_labels,
+    )
 
     opportunity = _deal_opportunity(db, twin)
     supplier = (
@@ -1189,7 +1204,8 @@ def _document_intake_card(
             ("交易方筛查", screening),
             (
                 "合规与待补资料",
-                _pending_risk_bullets(db, twin, opportunity) if demo_pending is None else "",
+                _pending_risk_bullets(db, twin, opportunity)
+                if demo_pending is None else clearance_intake_note(db, twin),
             ),
             ("提交方式", "请在此卡片的讨论中上传对应文件。" if pending else ""),
         ),
@@ -1391,7 +1407,10 @@ def _response_for(
         mode = job.parameters.get("mode")
         if job.operation == "conversation":
             from app.integrations.feishu_delivery import delivery_reply
-            from app.integrations.feishu_documents import demo_input_labels
+            from app.integrations.feishu_documents import (
+                clearance_research_notice,
+                demo_input_labels,
+            )
 
             if card and (message_id := _identifier(job.parameters.get("message_id"))):
                 result = delivery_reply(
@@ -1417,15 +1436,16 @@ def _response_for(
             next_step = bool(REPORT_NEXT_STEP.fullmatch(question.strip()))
             waiver = bool(REPORT_WAIVER.fullmatch(question.strip()))
             if next_step and (pending := demo_input_labels(db, deal)) is not None:
+                research_notice = clearance_research_notice(db, deal)
                 return _card(
-                    "还需补充" if pending else "文件已齐",
-                    "" if pending else "本次演练所需文件已齐。",
+                    "还需补充" if pending else "进口手续待调研" if research_notice else "文件已齐",
+                    research_notice or ("" if pending else "本次演练所需文件已齐。"),
                     _case_link(settings, deal.id),
                     sections=(
                         ("所需文件", _card_bullets(pending, needs_input=True)),
                         ("提交方式", "请在此讨论中上传。" if pending else ""),
                     ),
-                    template="orange" if pending else "green",
+                    template="orange" if pending or research_notice else "green",
                     compact=True,
                 )
             if (

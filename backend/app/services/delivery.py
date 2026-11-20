@@ -159,6 +159,7 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
     compliance_labels = {
         "market_product_compliance": "欧盟产品合规",
         "market_import_clearance": "进口清关资料",
+        "market_import_research": "目的地进口要求待调研",
     }
     checks.extend(
         (compliance_labels[finding.check_key], "applicable", finding)

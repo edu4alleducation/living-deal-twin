@@ -286,7 +286,7 @@ function RequirementsSection({
 }
 
 const screeningKey = "counterparty_screening";
-const primaryRisks = [screeningKey, "market_product_compliance", "market_import_clearance", "market_import", "counterparty_identity"];
+const primaryRisks = [screeningKey, "market_product_compliance", "market_import_clearance", "market_import_research", "market_import", "counterparty_identity"];
 const euMarkets = new Set(["DE", "EU", "GERMANY", "DEUTSCHLAND", "EUROPEAN UNION", "德国", "欧盟"]);
 const screeningDateFormatter = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "medium",
@@ -311,6 +311,8 @@ function riskAppearance(deal: DealDetail, finding: Finding) {
         title: finding.kind === "buyer_import_clearance" ? "买方进口清关" : "我方进口清关",
         asset: "trade.svg", icon: "external", light: true,
       };
+    case "market_import_research":
+      return { title: "知乎 · 进口手续调研", icon: "search" };
     case "market_import":
       return destination && euMarkets.has(destination.trim().toUpperCase())
         ? { title: "欧盟贸易资料", asset: "trade.svg", icon: "external", light: true }
@@ -356,7 +358,8 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
   const risks = deal.findings.filter((finding) =>
     finding.is_current && !isRequirementFinding(deal, finding) && finding.check_key !== "hualan_elbe_demo_profile"
       && !(finding.check_key === "market_import" && finding.status === "not_applicable"
-        && deal.findings.some((item) => item.is_current && item.check_key === "market_import_clearance")),
+        && deal.findings.some((item) => item.is_current
+          && ["market_import_clearance", "market_import_research"].includes(item.check_key))),
   );
   if (!risks.length) return <EmptySection icon="warning">当前没有可展示的判断。</EmptySection>;
 

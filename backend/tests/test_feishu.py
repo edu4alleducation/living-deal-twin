@@ -80,6 +80,7 @@ def webhooks(tmp_path, monkeypatch):
         analysis_requests=[],
         analysis_responses=[],
         document_results={},
+        clearance_lead=False,
         delivery_intents={},
         files={},
         messages={},
@@ -151,6 +152,12 @@ def webhooks(tmp_path, monkeypatch):
             ))
         if request.url.host == "developer.zhihu.com":
             if request.method == "GET":
+                if settings.clearance_lead and "申报人" in request.url.params.get("Query", ""):
+                    return httpx.Response(200, json={"Code": 0, "Data": {"Items": [{
+                        "Title": "德国清关资料", "Url": "https://example.test/clearance",
+                        "ContentText": "进口主体必须持有 DE 开头的 EORI。"
+                                       "准备进口申报主体及对应的EORI，并核对申报角色。",
+                    }]}})
                 if "验收员无法到场" in request.url.params.get("Query", ""):
                     if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
                         with httpx.Client(timeout=10, trust_env=False) as live:
@@ -1690,10 +1697,11 @@ def test_start_and_summary_use_visible_shortcuts(webhooks):
 
 
 @pytest.mark.parametrize(
-    ("matching_dossier", "clearance"), [(False, False), (True, False), (True, True)]
+    ("matching_dossier", "clearance", "lead_at_intake"),
+    [(False, False, False), (True, False, False), (True, True, True), (True, True, False)],
 )
 def test_eu_market_check_and_performance_resolve_independently_from_start(
-    webhooks, matching_dossier, clearance
+    webhooks, matching_dossier, clearance, lead_at_intake
 ):
     from app.services.documents import parse_enquiry_pdf
     from app.services.product_documents import ingest_product_document
@@ -1702,6 +1710,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
     settings.feishu_document_agent = True
     settings.feishu_due_diligence = True
     settings.zhihu_access_secret = SecretStr("stub-secret")
+    settings.clearance_lead = lead_at_intake
     maker = "Hualan Fire Systems Demo Ltd."
     sku = "HL-F160"
     with sessions.begin() as db:
@@ -1812,6 +1821,21 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             assert len(deal["requirements"]) == 1
         return deal
 
+    initial_revision = 1
+    if clearance and not lead_at_intake:
+        deal = assert_state(1, "unresolved", "met")
+        assert any(f["check_key"] == "market_import_research" for f in deal["findings"])
+        assert not any("EORI" in action["title"] for action in deal["actions"])
+        assert "目的地进口要求待调研" in intake["content"]
+        settings.clearance_lead = True
+        intake = reply("enquiry_eu_retry", data, "om_" + prompt["uuid"])
+        assert "已找到此询盘的商机" in intake["content"]
+        anchor = "om_" + intake["uuid"]
+        initial_revision = 2
+        deal = assert_state(initial_revision, "unresolved", "met")
+        assert any(f["check_key"] == "market_import_clearance" for f in deal["findings"])
+        assert any("EORI" in action["title"] for action in deal["actions"])
+
     def ask(label, warnings):
         if not matching_dossier:
             return
@@ -1825,10 +1849,14 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         else:
             assert "文件已齐" in result
 
+    if clearance:
+        assert "知乎发现需核对" in intake["content"]
+        assert "finding=market_import_clearance" in intake["content"]
+
     declaration_status = "met" if clearance else "unresolved"
-    assert_state(1, "unresolved", declaration_status)
+    assert_state(initial_revision, "unresolved", declaration_status)
     blocked = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
-        "base_revision": 1, "decision": "approve_quote",
+        "base_revision": initial_revision, "decision": "approve_quote",
     })
     assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "quote_blocked"
     ask("needed_at_intake", 2)
@@ -1842,10 +1870,10 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         result = reply(label, report, anchor)
         if pressure == 80:
             assert "80 psi" in result["content"] and "100 psi" in result["content"]
-            assert_state(1, "unresolved", declaration_status)
+            assert_state(initial_revision, "unresolved", declaration_status)
         else:
             assert "实测达标" in result["content"]
-            assert_state(2, "met", declaration_status)
+            assert_state(initial_revision + 1, "met", declaration_status)
             ask("needed_after_report", 1)
 
     if clearance:
@@ -1857,7 +1885,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             ]), anchor)["content"]
 
         blocked = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
-            "base_revision": 2, "decision": "approve_quote",
+            "base_revision": initial_revision + 1, "decision": "approve_quote",
         })
         assert blocked.status_code == 409
         assert "进口清关资料" in str(blocked.json())
@@ -1865,16 +1893,16 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         assert "登记名称与所报主体不一致" in submit_clearance(
             "different_company", "DE1122334", "Other GmbH",
         )
-        assert_state(2, "met", "met")
+        assert_state(initial_revision + 1, "met", "met")
         assert "进口清关资料已核对" in submit_clearance("approved_eori", "DE1122334")
-        deal = assert_state(3, "met", "met")
+        deal = assert_state(initial_revision + 2, "met", "met")
         finding = next(f for f in deal["findings"] if f["is_current"]
                        and f["check_key"] == "market_import_clearance")
         assert finding["kind"] == "buyer_import_clearance" and finding["status"] == "met"
         assert all(action["state"] == "completed" for action in deal["actions"])
         ask("needed_after_clearance", 0)
         approved = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
-            "base_revision": 3, "decision": "approve_quote",
+            "base_revision": initial_revision + 2, "decision": "approve_quote",
         })
         assert approved.status_code == 200 and approved.json()["phase"] == "awaiting_buyer"
         return
