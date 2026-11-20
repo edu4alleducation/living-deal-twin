@@ -99,7 +99,11 @@ def validate_eori(client: httpx.Client, details: ClearanceDetails) -> ProviderRe
             SERVICE,
             content=ET.tostring(envelope),
             timeout=8.0,
-            headers={"Content-Type": "text/xml; charset=utf-8", "SOAPAction": '""'},
+            headers={
+                "Content-Type": "text/xml; charset=utf-8",
+                "SOAPAction": '""',
+                "User-Agent": "LivingDealTwin/1.0",
+            },
         )
         response.raise_for_status()
         payload = response.content
