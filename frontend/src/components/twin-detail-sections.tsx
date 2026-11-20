@@ -332,7 +332,7 @@ const screeningDateFormatter = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "medium",
 });
 
-function findingAppearance(deal: DealDetail, finding: Finding) {
+function findingAppearance(deal: DealDetail, finding: Finding, demoIdentity: boolean) {
   const origin = deal.manufacturer.jurisdiction;
   const destination = deal.opportunity?.market;
   switch (finding.check_key) {
@@ -345,7 +345,9 @@ function findingAppearance(deal: DealDetail, finding: Finding) {
     case "market_product_compliance":
       return { title: "EUR-Lex 官方合规", asset: "eu.svg", icon: "shield" };
     case "counterparty_identity":
-      return { title: "买方身份核实", icon: "file" };
+      return { title: demoIdentity ? "演练买方档案" : "买方身份核实", icon: "file" };
+    case "adverse_news":
+      return { title: findingKindLabels.adverse_news, icon: "shield", asset: finding.zhihu_search_evidence_id ? "zhihu.png" : undefined };
     case "market_import_clearance":
       return {
         title: "进口申报主体及 EORI",
@@ -423,7 +425,7 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
   const demoIdentity = deal.findings.some((finding) => finding.is_current && finding.check_key === "hualan_elbe_demo_profile");
 
   function findingCard(finding: Finding) {
-    const { title, icon, asset, light } = findingAppearance(deal, finding);
+    const { title, icon, asset, light } = findingAppearance(deal, finding, demoIdentity);
     const open = expanded === finding.check_key;
     const detailId = `risk-${finding.id}`;
     const evidenceIds = finding.evidence_ids ?? [];
@@ -441,7 +443,7 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
           {finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
             ? <StatusPill tone="warn">{complianceOwner(finding) === "buyer" ? "待买方提供" : complianceOwner(finding) === "supplier" ? "待我方提供" : "待确认"}</StatusPill>
             : <FindingPill finding={finding} confirmedLabel={
-              finding.check_key === "counterparty_identity" && demoIdentity ? "演练资料已核对" :
+              finding.check_key === "counterparty_identity" && demoIdentity ? "资料已核对" :
               finding.check_key === "adverse_news" ? (demoIdentity ? "未发现同名线索" : undefined) : "已确认"
             } />}
         </span>
@@ -463,7 +465,8 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
             <div className={styles.sourceList}>{evidenceIds.map((id, index) =>
               <SourceButton key={id} id={id}
                 label={id === finding.zhihu_discovery_evidence_id
-                  ? "查看知乎来源" : sourceLabel(index, evidenceIds.length)}
+                  ? "查看知乎来源" : finding.check_key === "adverse_news" && id === finding.zhihu_search_evidence_id
+                    ? "查看知乎检索记录" : sourceLabel(index, evidenceIds.length)}
                 onClick={onEvidence} />
             )}</div>
           </div>

@@ -370,6 +370,33 @@ test('background market research is accessible in evidence and stays out of comp
   await expect(compliance.getByText(/其他合规记录|市场合规调研/)).toHaveCount(0);
 });
 
+test('the risk panel identifies demo records and brands the Zhihu news receipt', async ({ page }) => {
+  await page.goto('/twins');
+  const deal = await snapshot(page);
+  const template = deal.findings.find((finding) => finding.evidence_ids?.length)!;
+  const evidenceId = template.evidence_ids![0];
+  await page.route(`**/api/v1/deals/${dealId}`, route => route.fulfill({
+    json: {
+      ...deal,
+      findings: ['hualan_elbe_demo_profile', 'counterparty_identity', 'adverse_news'].map((key) => ({
+        ...template,
+        id: crypto.randomUUID(),
+        check_key: key,
+        requirement_id: null,
+        status: 'met',
+        zhihu_search_evidence_id: key === 'adverse_news' ? evidenceId : null,
+      })),
+    },
+  }));
+  await page.goto(`/twins/${dealId}?finding=adverse_news`);
+  const risk = page.getByRole('region', { name: '风险', exact: true });
+  await expect(risk.getByRole('button', { name: /演练买方档案.*资料已核对/ })).toBeVisible();
+  const news = risk.getByRole('button', { name: /企业负面新闻与监管记录/ });
+  await expect(news.locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
+  await expect(risk.getByRole('button', { name: '查看知乎检索记录', exact: true })).toBeVisible();
+  await expect(risk.getByText('知乎发现 · 报价前必核')).toHaveCount(0);
+});
+
 test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/twins/${dealId}`);

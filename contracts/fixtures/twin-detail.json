@@ -48,7 +48,8 @@
       "kind": "fit",
       "requirement_id": "00000000-0000-4000-8000-000000000050",
       "status": "unresolved",
-      "zhihu_discovery_evidence_id": null
+      "zhihu_discovery_evidence_id": null,
+      "zhihu_search_evidence_id": null
     },
     {
       "check_key": "lot_applicability",
@@ -61,7 +62,8 @@
       "kind": "requirement",
       "requirement_id": "00000000-0000-4000-8000-000000000051",
       "status": "unresolved",
-      "zhihu_discovery_evidence_id": null
+      "zhihu_discovery_evidence_id": null,
+      "zhihu_search_evidence_id": null
     },
     {
       "check_key": "screening_availability",
@@ -74,7 +76,8 @@
       "kind": "screening",
       "requirement_id": null,
       "status": "unresolved",
-      "zhihu_discovery_evidence_id": null
+      "zhihu_discovery_evidence_id": null,
+      "zhihu_search_evidence_id": null
     }
   ],
   "id": "10000000-0000-4000-8000-000000000001",

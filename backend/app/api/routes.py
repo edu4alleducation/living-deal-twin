@@ -284,16 +284,19 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         else {}
     )
 
-    discovery_evidence = {
-        item.id for item in evidence
-        if (item.summary or "").startswith("知乎发现 · ")
-        and (snapshot := snapshots.get(item.source_snapshot_id)) is not None
+    zhihu_evidence = {
+        item.id: item for item in evidence
+        if (snapshot := snapshots.get(item.source_snapshot_id)) is not None
         and snapshot.source_system in {"zhihu", "zhihu_global"}
         and snapshot.provenance == "live"
     }
+    zhihu_search_by_finding: dict[uuid.UUID, uuid.UUID] = {}
     zhihu_discovery_by_finding: dict[uuid.UUID, uuid.UUID] = {}
     for link in finding_evidence:
-        if link.evidence_id in discovery_evidence:
+        if (item := zhihu_evidence.get(link.evidence_id)) is None:
+            continue
+        zhihu_search_by_finding.setdefault(link.finding_id, link.evidence_id)
+        if (item.summary or "").startswith("知乎发现 · "):
             zhihu_discovery_by_finding.setdefault(link.finding_id, link.evidence_id)
 
     manufacturer = db.get(Company, deal.manufacturer_company_id)
@@ -388,6 +391,7 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
                 is_current=item.is_current,
                 evidence_ids=evidence_by_finding.get(item.id, []),
                 zhihu_discovery_evidence_id=zhihu_discovery_by_finding.get(item.id),
+                zhihu_search_evidence_id=zhihu_search_by_finding.get(item.id),
             )
             for item in findings
         ],

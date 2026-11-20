@@ -1268,6 +1268,8 @@ export interface components {
             status: components["schemas"]["FindingStatus"];
             /** Zhihu Discovery Evidence Id */
             zhihu_discovery_evidence_id?: string | null;
+            /** Zhihu Search Evidence Id */
+            zhihu_search_evidence_id?: string | null;
         };
         /**
          * FindingStatus

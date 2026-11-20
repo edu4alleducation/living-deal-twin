@@ -1870,6 +1870,18 @@
               }
             ],
             "title": "Zhihu Discovery Evidence Id"
+          },
+          "zhihu_search_evidence_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zhihu Search Evidence Id"
           }
         },
         "required": [

@@ -1825,6 +1825,8 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
                 assert news["status"] == "met"
                 assert "未发现同名线索" in news["explanation"]
                 receipt_id, = news["evidence_ids"]
+                assert news["zhihu_search_evidence_id"] == receipt_id
+                assert not news["zhihu_discovery_evidence_id"]
                 receipt = client.get(f"/api/v1/deals/{twin}/evidence/{receipt_id}").json()
                 assert receipt["provenance"]["source_system"] == "zhihu_global"
                 assert "标题同名 0 条" in receipt["summary"]
