@@ -7,6 +7,7 @@ import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate } from 
 import { productApi } from "@/lib/product-api/client";
 import type { Action, Capability, DealDetail, Evidence, Finding, Requirement } from "@/lib/product-api/types";
 
+import { BuyerClearanceEmail } from "@/components/buyer-clearance-email";
 import { TwinDocumentReview } from "@/components/twin-document-review";
 
 import styles from "./twin-detail-sections.module.css";
@@ -464,6 +465,8 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
                 onClick={onEvidence} />
             )}</div>
           </div>
+          {finding.check_key === "market_import_clearance" && finding.kind === "buyer_import_clearance"
+            && finding.status === "unresolved" && finding.freshness === "current" ? <BuyerClearanceEmail deal={deal} /> : null}
         </> : null}
       </div>
     </article>;

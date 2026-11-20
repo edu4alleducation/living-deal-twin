@@ -291,6 +291,54 @@ test('each Twin circle sends an orb to the mascot and the arrival briefly lights
   }
 });
 
+test('pending buyer clearance offers a localized copyable email', async ({ page, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.goto('/twins');
+  const deal = await snapshot(page);
+  let clearance: DealDetail['findings'][number] = {
+    ...deal.findings[0],
+    requirement_id: null,
+    check_key: 'market_import_clearance',
+    kind: 'buyer_import_clearance',
+    status: 'unresolved',
+    freshness: 'current',
+    is_current: true,
+    explanation: '待买方确认进口申报主体及 EORI。',
+  };
+  await page.route(`**/api/v1/deals/${dealId}`, route => route.fulfill({
+    json: {
+      ...deal,
+      opportunity: { ...deal.opportunity, market: 'Germany' },
+      findings: [clearance],
+    },
+  }));
+  const link = `/twins/${dealId}?finding=market_import_clearance`;
+  await page.goto(link);
+  const buyer = page.getByRole('region', { name: '买方合规', exact: true });
+  await buyer.getByText('起草邮件向买方索取', { exact: true }).click();
+  const language = buyer.getByLabel('邮件语言');
+  await expect(language).toHaveValue('de');
+  await expect(buyer.getByText(/EORI-Nummer, die für diese Einfuhranmeldung/)).toBeVisible();
+  await language.selectOption('en');
+  await expect(buyer.getByText(/full legal name of the company acting as the customs declarant/)).toBeVisible();
+  await buyer.getByRole('button', { name: '复制邮件', exact: true }).click();
+  await expect(buyer.getByRole('status')).toHaveText('已复制邮件');
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain('Subject: Import clearance details');
+  expect(copied).toContain('EORI number');
+  expect(copied).toContain(deal.manufacturer.legal_name);
+
+  clearance = { ...clearance, status: 'met' };
+  await page.reload();
+  await expect(buyer.getByRole('button', { name: /进口申报主体及 EORI.*已确认/ })).toBeVisible();
+  await expect(buyer.getByText('起草邮件向买方索取')).toHaveCount(0);
+  clearance = { ...clearance, kind: 'seller_import_clearance', status: 'unresolved' };
+  await page.reload();
+  const supplier = page.getByRole('region', { name: '我方合规', exact: true });
+  await expect(supplier.getByRole('button', { name: /进口申报主体及 EORI.*待我方提供/ })).toBeVisible();
+  await expect(supplier.getByText('起草邮件向买方索取')).toHaveCount(0);
+});
+
 test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/twins/${dealId}`);
