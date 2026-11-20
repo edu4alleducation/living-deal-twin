@@ -107,8 +107,10 @@ function isRequirementFinding(deal: DealDetail, finding: Finding) {
   return deal.requirements.some((requirement) => requirement.id === finding.requirement_id);
 }
 
+const backgroundResearchKey = "market_research_context";
+
 function findingPanel(deal: DealDetail, finding: Finding) {
-  if (finding.check_key === "hualan_elbe_demo_profile") return "evidence";
+  if (finding.check_key === "hualan_elbe_demo_profile" || finding.check_key === backgroundResearchKey) return "evidence";
   if (finding.kind === "fit" || isRequirementFinding(deal, finding)) return "requirements";
   if (finding.check_key.startsWith("market_") || finding.check_key === "p100_market_requirements"
     || finding.kind === "import" || finding.kind === "export") return "compliance";
@@ -357,7 +359,6 @@ function findingAppearance(deal: DealDetail, finding: Finding) {
         ? { title: "欧盟贸易资料", asset: "trade.svg", icon: "external", light: true }
         : { title: destination ? `${destination}进口合规` : "进口合规", icon: "external" };
     case "p100_market_requirements":
-    case "market_research_context":
       return { title: "市场合规调研", icon: "search" };
     case "p100_specification":
       return { title: "产品规格匹配", icon: "target" };
@@ -515,6 +516,8 @@ function EvidenceSection({
   const buyerFileEvidence = deal.findings.find((finding) =>
     finding.is_current && finding.check_key === "hualan_elbe_demo_profile",
   )?.evidence_ids?.[0];
+  const marketResearchIds = new Set(deal.findings.filter((finding) => finding.check_key === backgroundResearchKey)
+    .flatMap((finding) => finding.evidence_ids ?? []));
   const hasQuantityRule = deal.requirements.some((requirement) => requirement.rule_type === "minimum_quantity");
 
   return <div className={styles.evidenceContent}>
@@ -557,7 +560,11 @@ function EvidenceSection({
     </div>
     <div>
       <div className={styles.subheading}><h3>当前被引用的来源</h3><span>{evidenceIds.length}</span></div>
-      {evidenceIds.length ? <div className={styles.sourceArchive}>{evidenceIds.map((id, index) => <SourceButton key={id} id={id} label={id === buyerFileEvidence ? "演练买方档案" : sourceLabel(index, evidenceIds.length)} onClick={onEvidence} />)}</div> : <p className={styles.emptyInline}>当前判断没有绑定可见来源。</p>}
+      {evidenceIds.length ? <div className={styles.sourceArchive}>{evidenceIds.map((id, index) => {
+        const label = id === buyerFileEvidence ? "演练买方档案" : marketResearchIds.has(id)
+          ? `市场调研来源 ${index + 1}` : sourceLabel(index, evidenceIds.length);
+        return <SourceButton key={id} id={id} label={label} onClick={onEvidence} />;
+      })}</div> : <p className={styles.emptyInline}>当前判断没有绑定可见来源。</p>}
     </div>
   </div>;
 }

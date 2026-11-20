@@ -339,6 +339,37 @@ test('pending buyer clearance offers a localized copyable email', async ({ page,
   await expect(supplier.getByText('起草邮件向买方索取')).toHaveCount(0);
 });
 
+test('background market research is accessible in evidence and stays out of compliance', async ({ page }) => {
+  await page.goto('/twins');
+  const deal = await snapshot(page);
+  const source = deal.findings.find((finding) => finding.evidence_ids?.length)!;
+  await page.route(`**/api/v1/deals/${dealId}`, route => route.fulfill({
+    json: {
+      ...deal,
+      findings: [{
+        ...source,
+        check_key: 'market_research_context',
+        requirement_id: null,
+        status: 'not_applicable',
+        explanation: '市场研究来源供背景参考。',
+      }],
+    },
+  }));
+
+  await page.goto(`/twins/${dealId}?finding=market_research_context`);
+  const evidence = page.getByRole('region', { name: '证据档案', exact: true });
+  const research = evidence.getByRole('button', { name: /市场调研来源/ }).first();
+  await expect(research).toBeVisible();
+  await research.click();
+  await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
+  await page.keyboard.press('Escape');
+
+  await page.getByRole('button', { name: '查看合规', exact: true }).click();
+  const compliance = page.getByRole('region', { name: '合规', exact: true });
+  await expect(compliance.getByText('暂无合规记录。', { exact: true })).toBeVisible();
+  await expect(compliance.getByText(/其他合规记录|市场合规调研/)).toHaveCount(0);
+});
+
 test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/twins/${dealId}`);
