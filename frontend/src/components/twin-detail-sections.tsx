@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import Image from "next/image";
+import { useEffect, useState } from "react";
 
 import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate } from "@/components/ui";
-import type { Action, Capability, DealDetail, Finding, Requirement } from "@/lib/product-api/types";
+import { productApi } from "@/lib/product-api/client";
+import type { Action, Capability, DealDetail, Evidence, Finding, Requirement } from "@/lib/product-api/types";
 
 import { TwinDocumentReview } from "@/components/twin-document-review";
 
@@ -82,11 +84,12 @@ function freshnessLabel(value: Finding["freshness"]) {
   return "已过期";
 }
 
-function FindingPill({ finding }: { finding: Finding }) {
+function FindingPill({ finding, confirmedLabel }: { finding: Finding; confirmedLabel?: string }) {
   const pending = finding.freshness !== "current" && finding.status !== "not_applicable";
   const screened = finding.status === "met" && finding.check_key === "counterparty_screening";
   const researched = finding.status === "met" && finding.check_key === "adverse_news";
-  const label = screened ? "已筛查 · 未发现匹配" : researched ? "所查来源未发现记录" : findingLabel(finding.status);
+  const label = screened ? "未发现匹配" : researched ? "所查来源未发现记录" :
+    finding.status === "met" && confirmedLabel ? confirmedLabel : findingLabel(finding.status);
   return <StatusPill tone={pending ? "warn" : findingTone(finding.status)}>{pending ? freshnessLabel(finding.freshness) : label}</StatusPill>;
 }
 
@@ -282,56 +285,140 @@ function RequirementsSection({
   </>;
 }
 
+const screeningKey = "counterparty_screening";
+const primaryRisks = [screeningKey, "market_product_compliance", "market_import", "counterparty_identity"];
+const euMarkets = new Set(["DE", "EU", "GERMANY", "DEUTSCHLAND", "EUROPEAN UNION", "德国", "欧盟"]);
+const screeningDateFormatter = new Intl.DateTimeFormat("zh-CN", {
+  timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "medium",
+});
+
+function riskAppearance(deal: DealDetail, finding: Finding) {
+  const origin = deal.manufacturer.jurisdiction;
+  const destination = deal.opportunity?.market;
+  switch (finding.check_key) {
+    case screeningKey:
+      return {
+        title: deal.provenance.some((source) => source.source_system === "opensanctions" && source.provenance === "live")
+          ? "OpenSanctions 实时查询" : "OpenSanctions 筛查",
+        asset: "opensanctions.png", icon: "shield", light: true,
+      };
+    case "market_product_compliance":
+      return { title: "EUR-Lex 官方合规", asset: "eu.svg", icon: "shield" };
+    case "counterparty_identity":
+      return { title: "买方身份核实", icon: "file" };
+    case "market_import":
+      return destination && euMarkets.has(destination.trim().toUpperCase())
+        ? { title: "欧盟贸易资料", asset: "trade.svg", icon: "external", light: true }
+        : { title: destination ? `${destination}进口合规` : "进口合规", icon: "external" };
+    case "market_export":
+      return { title: origin ? `${origin === "CN" ? "中国" : origin}出口合规` : "出口合规", icon: "external" };
+    default:
+      return {
+        title: deal.requirements.find((requirement) => requirement.id === finding.requirement_id)?.label ??
+          findingKindLabels[finding.kind] ?? "当前判断",
+        icon: "shield",
+      };
+  }
+}
+
+function ScreeningRecord({ dealId, evidenceIds }: { dealId: string; evidenceIds: string[] }) {
+  const [sources, setSources] = useState<Evidence[] | null>(null);
+  useEffect(() => {
+    let active = true;
+    void Promise.allSettled(evidenceIds.map((id) => productApi.getEvidence(dealId, id))).then((results) => {
+      if (active) setSources(results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []));
+    });
+    return () => { active = false; };
+  }, [dealId, evidenceIds]);
+
+  if (!sources) return <p className={styles.mutedNote} role="status">正在读取筛查记录…</p>;
+  const screening = sources.find((evidence) => evidence.provenance.source_system === "opensanctions");
+  if (!screening) return null;
+
+  const { provenance } = screening;
+  const noCandidates = provenance.external_id?.startsWith("no-match-");
+  return <div className={styles.screeningRecord}>
+    <strong>筛查记录</strong>
+    <span>
+      {provenance.provenance === "live" ? "实时查询" : "历史来源"} · {screeningDateFormatter.format(new Date(provenance.retrieved_at))}（北京时间）
+    </span>
+    {noCandidates ? <span>返回 0 个候选匹配</span> : null}
+  </div>;
+}
+
 function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding">) {
-  const risks = deal.findings.filter((finding) => finding.is_current && !isRequirementFinding(deal, finding));
+  const [expanded, setExpanded] = useState(initialFinding);
+  const risks = deal.findings.filter((finding) =>
+    finding.is_current && !isRequirementFinding(deal, finding) && finding.check_key !== "hualan_elbe_demo_profile",
+  );
   if (!risks.length) return <EmptySection icon="warning">当前没有可展示的判断。</EmptySection>;
 
-  const profiledDemo = risks.some((finding) => finding.check_key === "hualan_elbe_demo_profile");
-  const ordered = risks.sort((a, b) => Number(b.check_key === initialFinding) - Number(a.check_key === initialFinding));
-  const background = profiledDemo ? ordered.filter((finding) =>
-    finding.status === "not_applicable" || (finding.status === "met" && finding.freshness === "current"),
-  ) : [];
-  const visible = ordered.filter((finding) => !background.includes(finding));
-  function riskRow(finding: Finding) {
-      const requirementLabel = deal.requirements.find((requirement) => requirement.id === finding.requirement_id)?.label;
-      const origin = deal.manufacturer.jurisdiction;
-      const destination = deal.opportunity?.market;
-      const label = finding.check_key === "market_export" && origin
-        ? `${origin === "CN" ? "中国" : origin}出口合规`
-        : finding.check_key === "market_import" && destination
-          ? `${destination}进口合规`
-          : finding.check_key === "market_product_compliance"
-            ? "欧盟产品合规"
-            : finding.check_key === "hualan_elbe_demo_profile"
-              ? "演练背景资料"
-              : requirementLabel;
-      const evidenceIds = finding.evidence_ids ?? [];
-      return <article key={finding.id} className={styles.riskRow}>
-        <div className={styles.rowHeader}>
-          <div className={styles.rowTitleGroup}><h3 className={styles.rowTitle}>{label ?? findingKindLabels[finding.kind] ?? "当前判断"}</h3></div>
-          <div className={styles.statuses}><FindingPill finding={finding} /></div>
-        </div>
-        <p className={styles.explanation}>{finding.explanation}</p>
-        {finding.comparison ? <div className={styles.measurement}><span>观测 {finding.comparison.observed ?? "未提供"}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span><span className={styles.measurementDivider}>/</span><span>要求 {finding.comparison.required}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span></div> : null}
-        <div className={styles.rowFooter}><span className={styles.mutedNote}>{finding.valid_until ? `有效至 ${formatDate(finding.valid_until)}` : `评估于 ${formatDate(finding.evaluated_at)}`}</span><div className={styles.sourceList}>{evidenceIds.map((id, index) => <SourceButton key={id} id={id} label={sourceLabel(index, evidenceIds.length)} onClick={onEvidence} />)}</div></div>
-      </article>;
+  const primary = primaryRisks.flatMap((key) => risks.filter((finding) => finding.check_key === key));
+  const other = risks.filter((finding) => !primaryRisks.includes(finding.check_key));
+  const attention = other.filter((finding) =>
+    finding.status !== "not_applicable" && (finding.status !== "met" || finding.freshness !== "current"),
+  );
+  const secondary = other.filter((finding) => !attention.includes(finding));
+  const demoIdentity = deal.findings.some((finding) => finding.is_current && finding.check_key === "hualan_elbe_demo_profile");
+
+  function riskCard(finding: Finding) {
+    const { title, icon, asset, light } = riskAppearance(deal, finding);
+    const open = expanded === finding.check_key;
+    const detailId = `risk-${finding.id}`;
+    const evidenceIds = finding.evidence_ids ?? [];
+    return <article key={finding.check_key} className={styles.riskCard} data-open={open}>
+      <button type="button" className={styles.riskToggle} aria-expanded={open} aria-controls={detailId}
+        onClick={() => setExpanded(open ? undefined : finding.check_key)}>
+        <span className={styles.riskMark} data-light={light}>
+          {asset ? <Image src={`/artwork/sources/${asset}`} alt="" width={32} height={32} unoptimized /> : <Icon name={icon} size={21} />}
+        </span>
+        <span className={styles.riskLabel}>
+          <strong>{title}</strong>
+          <FindingPill finding={finding} confirmedLabel={
+            finding.check_key === "counterparty_identity" && demoIdentity ? "演练资料已核对" : "已确认"
+          } />
+        </span>
+        <span className={styles.riskChevron}><Icon name="chevron" size={15} /></span>
+      </button>
+      <div id={detailId} className={styles.riskDetail} hidden={!open}>
+        {open ? <>
+          <p className={styles.explanation}>{finding.explanation}</p>
+          {finding.check_key === screeningKey && evidenceIds.length > 0 ? (
+            <ScreeningRecord key={evidenceIds.join(",")} dealId={deal.id} evidenceIds={evidenceIds} />
+          ) : null}
+          {finding.comparison ? <div className={styles.measurement}>
+            <span>观测 {finding.comparison.observed ?? "未提供"}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span>
+            <span className={styles.measurementDivider}>/</span>
+            <span>要求 {finding.comparison.required}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span>
+          </div> : null}
+          <div className={styles.rowFooter}>
+            <span className={styles.mutedNote}>{finding.valid_until ? `有效至 ${formatDate(finding.valid_until)}` : `评估于 ${formatDate(finding.evaluated_at)}`}</span>
+            <div className={styles.sourceList}>{evidenceIds.map((id, index) =>
+              <SourceButton key={id} id={id} label={sourceLabel(index, evidenceIds.length)} onClick={onEvidence} />
+            )}</div>
+          </div>
+        </> : null}
+      </div>
+    </article>;
   }
 
-  return <div className={styles.list}>
-    {visible.map(riskRow)}
-    {background.length ? (
-      <details className={styles.riskBackground} open={background.some((finding) => finding.check_key === initialFinding) || undefined}>
-        <summary>已完成与参考资料（{background.length}）</summary>
-        {background.map(riskRow)}
-      </details>
-    ) : null}
-  </div>;
+  return <>
+    <div className={styles.riskGrid}>{[...primary, ...attention].map(riskCard)}</div>
+    {secondary.length ? <details className={styles.riskBackground}
+      open={secondary.some((finding) => finding.check_key === initialFinding) || undefined}>
+      <summary>其他判断（{secondary.length}）</summary>
+      <div className={styles.riskGrid}>{secondary.map(riskCard)}</div>
+    </details> : null}
+  </>;
 }
 
 function EvidenceSection({
   deal, nativeEvidence, canReview, busyAction, reviewDocumentId, onEvidence, onDocument, onSelectDocumentReview, onReviewDocument,
 }: Pick<TwinSectionProps, "deal" | "nativeEvidence" | "busyAction" | "reviewDocumentId" | "onEvidence" | "onDocument" | "onSelectDocumentReview" | "onReviewDocument"> & { canReview: boolean }) {
   const evidenceIds = citedEvidenceIds(deal);
+  const buyerFileEvidence = deal.findings.find((finding) =>
+    finding.is_current && finding.check_key === "hualan_elbe_demo_profile",
+  )?.evidence_ids?.[0];
   const hasQuantityRule = deal.requirements.some((requirement) => requirement.rule_type === "minimum_quantity");
 
   return <div className={styles.evidenceContent}>
@@ -374,7 +461,7 @@ function EvidenceSection({
     </div>
     <div>
       <div className={styles.subheading}><h3>当前被引用的来源</h3><span>{evidenceIds.length}</span></div>
-      {evidenceIds.length ? <div className={styles.sourceArchive}>{evidenceIds.map((id, index) => <SourceButton key={id} id={id} label={sourceLabel(index, evidenceIds.length)} onClick={onEvidence} />)}</div> : <p className={styles.emptyInline}>当前判断没有绑定可见来源。</p>}
+      {evidenceIds.length ? <div className={styles.sourceArchive}>{evidenceIds.map((id, index) => <SourceButton key={id} id={id} label={id === buyerFileEvidence ? "演练买方档案" : sourceLabel(index, evidenceIds.length)} onClick={onEvidence} />)}</div> : <p className={styles.emptyInline}>当前判断没有绑定可见来源。</p>}
     </div>
   </div>;
 }

@@ -188,6 +188,15 @@
   padding: 0;
 }
 
+.riskGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14.5rem), 1fr));
+  align-items: start;
+  gap: 0.75rem;
+}
+
+.riskGrid:empty { display: none; }
+.riskBackground { margin-top: 0.5rem; }
 .riskBackground summary {
   padding: 12px 0;
   color: #aed4c7;
@@ -195,7 +204,79 @@
   cursor: pointer;
 }
 
-.riskRow,
+.riskCard {
+  min-width: 0;
+  border: 1px solid rgb(139 216 191 / .2);
+  border-radius: 14px;
+  background: rgb(139 216 191 / .035);
+}
+.riskCard[data-open="true"],
+.riskCard:hover {
+  border-color: rgb(139 216 191 / .43);
+}
+.riskToggle {
+  width: 100%;
+  min-height: 92px;
+  display: grid;
+  grid-template-columns: 46px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.75rem;
+  border-radius: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.riskToggle:focus-visible {
+  outline: 2px solid var(--mint, #a5e2cb);
+  outline-offset: 2px;
+}
+.riskMark {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border: 1px solid rgb(139 216 191 / .18);
+  border-radius: 10px;
+  color: #a5e2cb;
+  background: rgb(5 22 23 / .55);
+}
+.riskMark[data-light="true"] { background: #eef5f5; }
+.riskMark img { object-fit: contain; }
+.riskLabel {
+  display: grid;
+  justify-items: start;
+  gap: 0.35rem;
+  overflow-wrap: anywhere;
+}
+.riskLabel strong {
+  color: #edf5f2;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+.riskChevron {
+  color: #9cbdb1;
+  transition: transform 160ms ease;
+}
+.riskToggle[aria-expanded="true"] .riskChevron { transform: rotate(90deg); }
+.riskDetail {
+  padding: 0.8rem;
+  border-top: 1px solid rgb(139 216 191 / .14);
+}
+.riskDetail > :is(.explanation, .measurement, .rowFooter) { margin: 0; }
+.riskDetail > * + :is(.measurement, .rowFooter) { margin-top: 0.7rem; }
+.riskDetail .mutedNote { color: #9ab0a8; }
+.screeningRecord {
+  display: grid;
+  gap: 0.28rem;
+  margin: 0.65rem 0 0;
+  padding: 0.6rem;
+  border: 1px solid rgb(139 216 191 / .14);
+  border-radius: 8px;
+  color: #bdd5cc;
+  background: rgb(5 22 23 / .48);
+  font-size: 0.75rem;
+}
+
 .documentRow,
 .actionRow {
   position: relative;
@@ -204,22 +285,6 @@
   padding: 1.2rem 0;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
-
-.riskRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.6rem;
-}
-
-.riskRow > :is(.explanation, .measurement, .rowFooter) {
-  margin: 0;
-}
-
-.riskRow .mutedNote {
-  color: #9ab0a8;
-}
-
-.riskRow:last-child,
 .documentRow:last-child,
 .actionRow:last-child {
   border-bottom-color: transparent;
