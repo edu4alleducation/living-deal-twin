@@ -1084,7 +1084,10 @@ def _screening_card_section(db: Session, settings: Settings, twin: Deal) -> tupl
                 Finding.deal_id == twin.id,
                 Finding.is_current.is_(True),
                 Finding.check_key.in_(
-                    ("counterparty_screening", "market_import", "market_product_compliance")
+                    (
+                        "counterparty_screening", "market_import", "market_import_clearance",
+                        "market_product_compliance",
+                    )
                 ),
             )
         )
@@ -1093,7 +1096,11 @@ def _screening_card_section(db: Session, settings: Settings, twin: Deal) -> tupl
         _button(label, {"type": "open_url", "default_url": link})
         for key, label in (
             ("counterparty_screening", "查看交易方筛查"),
-            ("market_import", "查看进口核验"),
+            (
+                "market_import_clearance"
+                if "market_import_clearance" in checks else "market_import",
+                "查看进口核验",
+            ),
             ("market_product_compliance", "查看欧盟产品合规"),
         )
         if key in checks and (link := _case_link(settings, twin.id, key))
@@ -1154,7 +1161,8 @@ def _document_intake_card(
             Finding.workspace_id == twin.workspace_id,
             Finding.deal_id == twin.id,
             Finding.is_current.is_(True),
-            Finding.requirement_id.is_not(None),
+            Finding.requirement_id.is_not(None)
+            | (Finding.check_key == "market_product_compliance"),
         )
         .order_by(Finding.check_key)
     ).all()
