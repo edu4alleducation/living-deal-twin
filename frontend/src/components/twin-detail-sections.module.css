@@ -113,27 +113,6 @@
 }
 .contextTitle { margin: 0; color: #edf5f2; font-size: 1.35rem; line-height: 1.25; font-weight: 650; overflow-wrap: anywhere; }
 .contextDescription { margin: 10px 0 0; font-size: 0.82rem; color: #c2d1cc; line-height: 1.7; }
-.nextStep {
-  width: 100%;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  margin: 16px 0 0;
-  padding: 11px 13px;
-  text-align: left;
-  border: 1px solid #3e5d51;
-  border-radius: 8px;
-  background: #20322c;
-  color: #c4eddf;
-  cursor: pointer;
-}
-.nextStep:hover { background: #29443b; }
-.nextStep span { display: grid; gap: 4px; }
-.nextStep small { font-size: 0.71rem; }
-.nextStep strong { font-size: 0.84rem; overflow-wrap: anywhere; }
-.nextStep svg { flex: 0 0 auto; }
-.contextLinks { display: flex; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
 .companyFacts { margin-top: 16px; }
 .companyFacts > div {
   display: flex;

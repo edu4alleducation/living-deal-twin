@@ -35,7 +35,7 @@
   background: #202d27;
   color: #d8e5df;
 }
-.tools { display: flex; align-items: center; gap: 9px; }
+.tools { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 9px; }
 .tool {
   padding: 8px 11px;
   border: 1px solid #33423e;

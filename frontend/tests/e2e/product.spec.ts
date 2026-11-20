@@ -36,7 +36,6 @@ test('evidence review updates only the dependent finding and survives navigation
     expect(after.findings.find(f=>f.check_key===key)).toEqual(before.findings.find(f=>f.check_key===key));
   expect(after.recommendation.state).toBe('clarify_and_prepare');
   expect(after.actions.find(a=>a.resolution_mode==='evidence')?.state).toBe('completed');
-  await page.getByRole('button',{name:'查看 AI 建议',exact:true}).click();
   await page.getByRole('button',{name:'活动记录',exact:true}).click();
   await expect(page.getByRole('heading',{name:'活动记录',exact:true})).toBeVisible();
   await expect(page.getByText('已接受证据并更新关联判定。',{exact:true})).toBeVisible();
@@ -165,11 +164,11 @@ test('local logout and re-entry preserve the workspace without claiming Feishu a
   expect(invalidRedirect.status()).toBe(400);
 });
 
-test('the Twin shows requirements, company details, and recommendations in one workspace', async ({ page }) => {
+test('the Twin shows requirements, risk, compliance, and company details in one workspace', async ({ page }) => {
   await page.setViewportSize({ width: 1680, height: 960 });
   await page.goto(`/twins/${dealId}`);
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
-  const mascot = page.getByRole('button', { name: '查看 AI 建议', exact: true }).locator('img');
+  const mascot = page.locator('img[src$="liu-kanshan-laptop.webp"]');
   await expect(mascot).toHaveAttribute('src', '/artwork/liu-kanshan-laptop.webp');
   await expect.poll(() => mascot.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(230);
   const panel = page.getByRole('region', { name: '所选商机详情' });
@@ -182,6 +181,16 @@ test('the Twin shows requirements, company details, and recommendations in one w
   await expect(panel.getByRole('listitem').filter({ hasText: '流量达到 100 m³/h' })).toContainText('已有证据支持');
   await expect(panel.getByRole('listitem').filter({ hasText: '提供英文安装手册' })).toContainText('已有证据支持');
   const graph = page.getByRole('group', { name: '商机分身关联图' });
+  const circles = graph.locator('[data-node]');
+  await expect(circles).toHaveCount(4);
+  const [productBox, riskBox, complianceBox, evidenceBox] = await Promise.all(
+    Array.from({ length: 4 }, (_, index) => circles.nth(index).boundingBox()),
+  );
+  expect(productBox!.y).toBeCloseTo(riskBox!.y);
+  expect(complianceBox!.y).toBeCloseTo(evidenceBox!.y);
+  expect(productBox!.x).toBeCloseTo(complianceBox!.x);
+  expect(riskBox!.x).toBeCloseTo(evidenceBox!.x);
+  expect(productBox!.y + productBox!.height).toBeLessThan(complianceBox!.y);
   const graphBox = (await graph.boundingBox())!;
   const panelBox = (await panel.boundingBox())!;
   expect(panelBox.x).toBeGreaterThanOrEqual(graphBox.x + graphBox.width);
@@ -198,12 +207,13 @@ test('the Twin shows requirements, company details, and recommendations in one w
   await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
-  await page.getByRole('button', { name: '查看 AI 建议', exact: true }).click();
-  await expect(panel.getByRole('heading', { name: '澄清后准备' })).toBeVisible();
-  await page.getByRole('button', { name: '查看风险与判断', exact: true }).click();
-  await expect(panel.getByRole('heading', { name: '风险与判断' })).toBeVisible();
+  await expect(page.getByText('查看 AI 建议', { exact: true })).toHaveCount(0);
+  await graph.getByRole('button', { name: '查看合规', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: '合规', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '查看风险', exact: true }).click();
+  await expect(panel.getByRole('heading', { name: '风险' })).toBeVisible();
   const signals = graph.locator('circle:has(animateMotion)');
-  await expect(signals).toHaveCount(3);
+  await expect(signals).toHaveCount(4);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await expect(signals.first()).toBeHidden();
   await expect(graph.locator('[data-mascot-glow]')).toBeHidden();
@@ -229,8 +239,8 @@ test('each Twin circle sends an orb to the mascot and the arrival briefly lights
   const signals = graph.locator('circle:has(animateMotion)');
   for (const width of [1680, 390]) {
     await page.setViewportSize({ width, height: 900 });
-    await expect(signals).toHaveCount(3);
-    const mascot = graph.getByRole('button', { name: '查看 AI 建议', exact: true });
+    await expect(signals).toHaveCount(4);
+    const mascot = graph.locator('span:has(> img[src$="liu-kanshan-laptop.webp"])');
     await expect.poll(async () => {
       const bounds = (await mascot.boundingBox())!;
       const rim = (await graph.locator('[data-mascot-glow]').boundingBox())!;
@@ -280,10 +290,11 @@ test('each Twin circle sends an orb to the mascot and the arrival briefly lights
 test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/twins/${dealId}`);
-  await page.getByRole('button', { name: '查看风险与判断', exact: true }).click();
-  const panel = page.getByRole('region', { name: '风险与判断', exact: true });
-  const finding = panel.getByRole('article').filter({ has: page.getByRole('heading', { name: '交易方筛查', exact: true }) });
+  await page.getByRole('button', { name: '查看风险', exact: true }).click();
+  const panel = page.getByRole('region', { name: '风险', exact: true });
+  const finding = panel.getByRole('article').filter({ has: page.getByRole('button', { name: /OpenSanctions 筛查/ }) });
   await expect(finding).toBeVisible();
+  await finding.getByRole('button', { name: /OpenSanctions 筛查/ }).click();
   await expect(panel.getByText('流量达到 100 m³/h', { exact: true })).toHaveCount(0);
 
   for (const width of [1280, 1024, 390]) {
@@ -296,7 +307,7 @@ test('risk findings remain readable inside the Twin inspector', async ({ page })
       fitting: row.scrollWidth <= row.clientWidth + 1,
     }));
     expect(fitting, `finding width at ${width}px`).toBe(true);
-    expect(sections).toHaveLength(3);
+    expect(sections).toHaveLength(2);
     for (let index = 1; index < sections.length; index += 1) {
       expect(sections[index].top, `section ${index} at ${width}px`).toBeGreaterThanOrEqual(sections[index - 1].bottom - 1);
     }

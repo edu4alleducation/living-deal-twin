@@ -11,7 +11,7 @@ import { TwinDocumentReview } from "@/components/twin-document-review";
 
 import styles from "./twin-detail-sections.module.css";
 
-type TwinSectionName = "requirements" | "risks" | "evidence" | "actions" | "activity";
+type TwinSectionName = "requirements" | "risks" | "compliance" | "evidence" | "actions" | "activity";
 
 export type TwinSectionProps = {
   section: TwinSectionName;
@@ -33,7 +33,8 @@ export type TwinSectionProps = {
 
 const sectionCopy: Record<TwinSectionName, { title: string }> = {
   requirements: { title: "产品适配" },
-  risks: { title: "风险与判断" },
+  risks: { title: "风险" },
+  compliance: { title: "合规" },
   evidence: { title: "证据档案" },
   actions: { title: "下一步行动" },
   activity: { title: "活动记录" },
@@ -102,12 +103,20 @@ function findingForRequirement(deal: DealDetail, requirementId: string) {
 }
 
 function isRequirementFinding(deal: DealDetail, finding: Finding) {
-  return finding.kind === "requirement" && deal.requirements.some((requirement) => requirement.id === finding.requirement_id);
+  return deal.requirements.some((requirement) => requirement.id === finding.requirement_id);
+}
+
+function findingPanel(deal: DealDetail, finding: Finding) {
+  if (finding.check_key === "hualan_elbe_demo_profile") return "evidence";
+  if (finding.kind === "fit" || isRequirementFinding(deal, finding)) return "requirements";
+  if (finding.check_key.startsWith("market_") || finding.check_key === "p100_market_requirements"
+    || finding.kind === "import" || finding.kind === "export") return "compliance";
+  return "risks";
 }
 
 export function sectionForFinding(deal: DealDetail, checkKey: string | undefined) {
   const finding = deal.findings.find((item) => item.is_current && item.check_key === checkKey);
-  if (finding) return isRequirementFinding(deal, finding) ? "requirements" : "risks";
+  if (finding) return findingPanel(deal, finding);
 }
 
 function requirementSupported(requirement: Requirement, finding: Finding | undefined) {
@@ -128,11 +137,20 @@ export function getTwinOverviewCounts(deal: DealDetail) {
     requirement.review_status !== "rejected" && requirement.review_status !== "superseded" &&
     !requirementSupported(requirement, findingForRequirement(deal, requirement.id))
   ).length;
-  const pendingFindings = deal.findings.filter((finding) => finding.is_current && !isRequirementFinding(deal, finding) &&
+  const pending = deal.findings.filter((finding) => finding.is_current &&
     finding.status !== "not_applicable" && (finding.status !== "met" || finding.freshness !== "current")
-  ).length;
-  return { pendingRequirements, pendingFindings, sources: citedEvidenceIds(deal).length };
+  );
+  const count = (panel: TwinSectionName) => pending.filter((finding) => findingPanel(deal, finding) === panel).length;
+  return {
+    pendingRequirements: pendingRequirements + pending.filter((finding) =>
+      findingPanel(deal, finding) === "requirements" && !isRequirementFinding(deal, finding)).length,
+    pendingRisks: count("risks"),
+    pendingCompliance: count("compliance"),
+    sources: citedEvidenceIds(deal).length,
+  };
 }
+
+export type TwinOverviewCounts = ReturnType<typeof getTwinOverviewCounts>;
 
 function SourceButton({ id, label = "查看来源", onClick }: { id: string; label?: string; onClick: (id: string) => void }) {
   return <button type="button" className={styles.sourceButton} onClick={() => onClick(id)}><Icon name="quote" size={13} />{label}</button>;
@@ -156,7 +174,7 @@ export function TwinSection({
     <div className={styles.heading}>
       <div className={styles.headingText}>
         <h2 id={`${section}-heading`} className={styles.title}>
-          <span className={styles.headingIcon}><Icon name={{ requirements: "target", risks: "shield", evidence: "layers", actions: "arrow", activity: "activity" }[section]} size={18} /></span>
+          <span className={styles.headingIcon}><Icon name={{ requirements: "target", risks: "shield", compliance: "file", evidence: "layers", actions: "arrow", activity: "activity" }[section]} size={18} /></span>
           {copy.title}
         </h2>
       </div>
@@ -165,7 +183,9 @@ export function TwinSection({
     </div>
     <div className={styles.content}>
       {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} canUpload={canUpload} initialFinding={initialFinding} /> : null}
-      {section === "risks" ? <RisksSection deal={deal} onEvidence={onEvidence} initialFinding={initialFinding} /> : null}
+      {section === "requirements" || section === "risks" || section === "compliance" ? (
+        <FindingCards deal={deal} onEvidence={onEvidence} initialFinding={initialFinding} section={section} />
+      ) : null}
       {section === "evidence" ? (
         <EvidenceSection
           deal={deal}
@@ -286,13 +306,16 @@ function RequirementsSection({
 }
 
 const screeningKey = "counterparty_screening";
-const primaryRisks = [screeningKey, "market_product_compliance", "market_import_clearance", "market_import_research", "market_import", "counterparty_identity"];
+const primaryFindings: Partial<Record<TwinSectionName, string[]>> = {
+  risks: [screeningKey, "counterparty_identity"],
+  compliance: ["market_product_compliance", "market_import_clearance", "market_import_research", "market_import"],
+};
 const euMarkets = new Set(["DE", "EU", "GERMANY", "DEUTSCHLAND", "EUROPEAN UNION", "德国", "欧盟"]);
 const screeningDateFormatter = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "medium",
 });
 
-function riskAppearance(deal: DealDetail, finding: Finding) {
+function findingAppearance(deal: DealDetail, finding: Finding) {
   const origin = deal.manufacturer.jurisdiction;
   const destination = deal.opportunity?.market;
   switch (finding.check_key) {
@@ -318,6 +341,11 @@ function riskAppearance(deal: DealDetail, finding: Finding) {
       return destination && euMarkets.has(destination.trim().toUpperCase())
         ? { title: "欧盟贸易资料", asset: "trade.svg", icon: "external", light: true }
         : { title: destination ? `${destination}进口合规` : "进口合规", icon: "external" };
+    case "p100_market_requirements":
+    case "market_research_context":
+      return { title: "市场合规调研", icon: "search" };
+    case "p100_specification":
+      return { title: "产品规格匹配", icon: "target" };
     case "market_export":
       return { title: origin ? `${origin === "CN" ? "中国" : origin}出口合规` : "出口合规", icon: "external" };
     default:
@@ -354,26 +382,32 @@ function ScreeningRecord({ dealId, evidenceIds }: { dealId: string; evidenceIds:
   </div>;
 }
 
-function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding">) {
+function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding"> & {
+  section: "requirements" | "risks" | "compliance";
+}) {
   const [expanded, setExpanded] = useState(initialFinding);
-  const risks = deal.findings.filter((finding) =>
-    finding.is_current && !isRequirementFinding(deal, finding) && finding.check_key !== "hualan_elbe_demo_profile"
+  const findings = deal.findings.filter((finding) =>
+    finding.is_current && !isRequirementFinding(deal, finding) && findingPanel(deal, finding) === section
       && !(finding.check_key === "market_import" && finding.status === "not_applicable"
         && deal.findings.some((item) => item.is_current
           && ["market_import_clearance", "market_import_research"].includes(item.check_key))),
   );
-  if (!risks.length) return <EmptySection icon="warning">当前没有可展示的判断。</EmptySection>;
+  if (!findings.length) {
+    if (section === "requirements") return null;
+    return <EmptySection icon={section === "compliance" ? "file" : "shield"}>{"暂无" + sectionCopy[section].title + "记录。"}</EmptySection>;
+  }
 
-  const primary = primaryRisks.flatMap((key) => risks.filter((finding) => finding.check_key === key));
-  const other = risks.filter((finding) => !primaryRisks.includes(finding.check_key));
+  const primaryKeys = primaryFindings[section] ?? [];
+  const primary = primaryKeys.flatMap((key) => findings.filter((finding) => finding.check_key === key));
+  const other = findings.filter((finding) => !primaryKeys.includes(finding.check_key));
   const attention = other.filter((finding) =>
     finding.status !== "not_applicable" && (finding.status !== "met" || finding.freshness !== "current"),
   );
-  const secondary = other.filter((finding) => !attention.includes(finding));
+  const secondary = section === "requirements" ? [] : other.filter((finding) => !attention.includes(finding));
   const demoIdentity = deal.findings.some((finding) => finding.is_current && finding.check_key === "hualan_elbe_demo_profile");
 
-  function riskCard(finding: Finding) {
-    const { title, icon, asset, light } = riskAppearance(deal, finding);
+  function findingCard(finding: Finding) {
+    const { title, icon, asset, light } = findingAppearance(deal, finding);
     const open = expanded === finding.check_key;
     const detailId = `risk-${finding.id}`;
     const evidenceIds = finding.evidence_ids ?? [];
@@ -422,11 +456,11 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
   }
 
   return <>
-    <div className={styles.riskGrid}>{[...primary, ...attention].map(riskCard)}</div>
+    <div className={styles.riskGrid}>{(section === "requirements" ? findings : [...primary, ...attention]).map(findingCard)}</div>
     {secondary.length ? <details className={styles.riskBackground}
       open={secondary.some((finding) => finding.check_key === initialFinding) || undefined}>
-      <summary>其他判断（{secondary.length}）</summary>
-      <div className={styles.riskGrid}>{secondary.map(riskCard)}</div>
+      <summary>其他{sectionCopy[section].title}记录（{secondary.length}）</summary>
+      <div className={styles.riskGrid}>{secondary.map(findingCard)}</div>
     </details> : null}
   </>;
 }

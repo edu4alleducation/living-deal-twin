@@ -217,7 +217,7 @@ test("protected deep links return after sign-in and logout revokes the backend s
   await expect(edit).toBeEnabled();
   expect(new URL(page.url()).pathname).toBe(detailPath);
   expect(new URL(page.url()).searchParams.get("finding")).toBe("qualifying_reference_units");
-  await expect(page.getByRole("region", { name: "风险与判断", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "产品适配", exact: true })).toBeVisible();
 
   const session = await page.request.get("/api/v1/session");
   expectBackend(session);

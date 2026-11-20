@@ -10,7 +10,7 @@ import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Action, Claim, DealDetail, Evidence, Job, Requirement, Stage, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
-import { CounterpartyPanel, RecommendationPanel } from "@/components/twin-context-panels";
+import { CounterpartyPanel } from "@/components/twin-context-panels";
 import { TwinOverview, type TwinPanel } from "@/components/twin-overview";
 import { getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
 import styles from "./twin-detail-workspace.module.css";
@@ -406,6 +406,10 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
     <div className={styles.toolbar}>
       <Link href="/twins" className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>全部商机</Link>
       <div className={styles.tools}>
+        {deal.actions.length || deal.active_jobs.some((job) => job.status === "needs_review") ? (
+          <button type="button" className={styles.tool} onClick={() => selectSection("actions")}>待办</button>
+        ) : null}
+        {deal.activity.length ? <button type="button" className={styles.tool} onClick={() => selectSection("activity")}>活动记录</button> : null}
         <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />重新评估</button>
         <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("edit") || !sessionState.session?.capabilities.includes("deal_write")} onClick={() => { setDraftTitle(deal.title); setDraftStage(deal.commercial_stage); setEditing(true); }}><Icon name="edit" size={14} />编辑</button>
       </div>
@@ -426,12 +430,9 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
       panelRef={panelRef}
     >
       {panel === "delivery" ? (
-        <DeliveryTimeline order={schedule?.orders.find(order => order.deal_id === deal.id)} error={scheduleError}
-          onReview={() => selectSection("recommendation")} />
+        <DeliveryTimeline order={schedule?.orders.find(order => order.deal_id === deal.id)} error={scheduleError} />
       ) : panel === "counterparty" ? (
         <CounterpartyPanel deal={deal} onEvidence={(companyId, evidenceId) => void openEvidence(evidenceId, companyId)} />
-      ) : panel === "recommendation" ? (
-        <RecommendationPanel deal={deal} onActions={() => selectSection("actions")} onActivity={() => selectSection("activity")} />
       ) : (
         <TwinSection
           section={panel}

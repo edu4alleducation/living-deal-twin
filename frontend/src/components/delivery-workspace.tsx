@@ -164,9 +164,7 @@ function latenessLabel(seconds: number) {
   return `预计晚到 ${hours ? `${hours} 小时` : ""}${remainder ? `${hours ? " " : ""}${remainder} 分钟` : ""}`;
 }
 
-export function DeliveryTimeline({ order, error, onReview }: {
-  order?: Order; error: string; onReview: () => void;
-}) {
+export function DeliveryTimeline({ order, error }: { order?: Order; error: string }) {
   if (!order) return <div className="p-6">{error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />}</div>;
   const { assignment, record } = order;
   const changes = record.reschedules ?? [];
@@ -221,8 +219,7 @@ export function DeliveryTimeline({ order, error, onReview }: {
           {record.inputs ? <p className="mt-1 text-xs text-slate-300">买方期限 · {shortDate(record.inputs.due_at)}</p> : null}
         </TimelineEntry>
       </ol>
-      <div className="mt-4 flex flex-wrap justify-between gap-3 text-sm text-teal-200">
-        <button type="button" className="hover:underline" onClick={onReview}>查看 AI 建议</button>
+      <div className="mt-4 flex justify-end text-sm text-teal-200">
         <a href="#shared-bench-calendar" className="font-semibold hover:underline">跳到排程 ↓</a>
       </div>
     </div>

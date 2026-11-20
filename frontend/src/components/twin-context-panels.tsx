@@ -10,40 +10,6 @@ import type { CompanyDetail, DealDetail } from "@/lib/product-api/types";
 import { getCounterparties } from "./twin-overview";
 import styles from "./twin-detail-sections.module.css";
 
-const recommendationTitles: Record<DealDetail["recommendation"]["state"], string> = {
-  investigate: "先调查",
-  clarify_and_prepare: "澄清后准备",
-  ready_for_next_step: "准备下一步",
-  deprioritise: "暂缓推进",
-};
-
-export function RecommendationPanel({ deal, onActions, onActivity }: {
-  deal: DealDetail;
-  onActions: () => void;
-  onActivity: () => void;
-}) {
-  const { recommendation } = deal;
-  const nextAction = deal.actions.find((action) => action.state === "open");
-
-  return (
-    <div>
-      <p className={styles.panelLabel}><Icon name="spark" size={18} />AI 建议</p>
-      <h2 className={styles.contextTitle}>{recommendationTitles[recommendation.state]}</h2>
-      <p className={styles.contextDescription}>{recommendation.summary}</p>
-      {nextAction ? (
-        <button type="button" className={styles.nextStep} onClick={onActions}>
-          <span><small>下一步</small><strong>{nextAction.title}</strong></span>
-          <Icon name="arrow" size={17} />
-        </button>
-      ) : null}
-      <div className={styles.contextLinks}>
-        {deal.actions.length > 0 && !nextAction ? <button type="button" className={styles.sourceButton} onClick={onActions}>查看行动</button> : null}
-        <button type="button" className={styles.sourceButton} onClick={onActivity}><Icon name="activity" size={14} />活动记录</button>
-      </div>
-    </div>
-  );
-}
-
 export function CounterpartyPanel({ deal, onEvidence }: {
   deal: DealDetail;
   onEvidence: (companyId: string, evidenceId: string) => void;
