@@ -34,7 +34,7 @@ function useSchedule(enabled = true) {
     let active = true;
     let busy = false;
     async function read() {
-      if (busy || document.visibilityState === "hidden") return;
+      if (busy) return;
       busy = true;
       try {
         const value = await productApi.getSchedule();
@@ -49,12 +49,16 @@ function useSchedule(enabled = true) {
       }
     }
     void read();
-    const interval = window.setInterval(read, 3000);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === "visible") void read();
+    }, 3000);
     window.addEventListener("focus", read);
+    document.addEventListener("visibilitychange", read);
     return () => {
       active = false;
       window.clearInterval(interval);
       window.removeEventListener("focus", read);
+      document.removeEventListener("visibilitychange", read);
     };
   }, [enabled]);
   return { schedule, setSchedule, error };
