@@ -90,8 +90,8 @@ function FindingPill({ finding, confirmedLabel }: { finding: Finding; confirmedL
   const pending = finding.freshness !== "current" && finding.status !== "not_applicable";
   const screened = finding.status === "met" && finding.check_key === "counterparty_screening";
   const researched = finding.status === "met" && finding.check_key === "adverse_news";
-  const label = screened ? "未发现匹配" : researched ? "所查来源未发现记录" :
-    finding.status === "met" && confirmedLabel ? confirmedLabel : findingLabel(finding.status);
+  const label = screened ? "未发现匹配" : finding.status === "met" && confirmedLabel ? confirmedLabel :
+    researched ? "所查来源未发现记录" : findingLabel(finding.status);
   return <StatusPill tone={pending ? "warn" : findingTone(finding.status)}>{pending ? freshnessLabel(finding.freshness) : label}</StatusPill>;
 }
 
@@ -310,7 +310,7 @@ function RequirementsSection({
 
 const screeningKey = "counterparty_screening";
 const primaryFindings: Partial<Record<TwinSectionName, string[]>> = {
-  risks: [screeningKey, "counterparty_identity"],
+  risks: [screeningKey, "counterparty_identity", "adverse_news"],
   compliance: ["market_product_compliance", "market_import_clearance", "market_import_research", "market_import"],
 };
 const complianceOwners = [
@@ -441,7 +441,8 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
           {finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
             ? <StatusPill tone="warn">{complianceOwner(finding) === "buyer" ? "待买方提供" : complianceOwner(finding) === "supplier" ? "待我方提供" : "待确认"}</StatusPill>
             : <FindingPill finding={finding} confirmedLabel={
-              finding.check_key === "counterparty_identity" && demoIdentity ? "演练资料已核对" : "已确认"
+              finding.check_key === "counterparty_identity" && demoIdentity ? "演练资料已核对" :
+              finding.check_key === "adverse_news" ? (demoIdentity ? "未发现同名线索" : undefined) : "已确认"
             } />}
         </span>
         <span className={styles.riskChevron}><Icon name="chevron" size={15} /></span>

@@ -12,6 +12,7 @@ from app.integrations.due_diligence import (
     _market_check,
     adverse_records,
     assess,
+    demo_adverse_news,
     eu_fire_pump_conformity,
 )
 from app.integrations.providers import ProviderClient, ProviderItem, ProviderResult
@@ -70,6 +71,34 @@ def test_adverse_search_requires_exact_entity_attribution(
     assert company.status == expected
     assert bool(company.source and company.source.items) is has_source
     assert officers.status == "unresolved"
+
+
+@pytest.mark.parametrize(
+    ("status", "title", "expected"),
+    [
+        ("no_results", None, "met"),
+        ("ok", "Other Industrial Company", "met"),
+        ("ok", "Enforcement action involving Example Buyer", "unresolved"),
+        ("unavailable", None, "unresolved"),
+    ],
+)
+def test_demo_adverse_news_records_search_without_attributing_results(status, title, expected):
+    class Search:
+        def zhihu(self, query, limit, *, global_search):
+            assert '"Example Buyer"' in query and global_search
+            items = [ProviderItem("1", title, "digest", DOCKET)] if title else []
+            return ProviderResult("zhihu_global", status, "", datetime.now(UTC), items)
+
+    finding = demo_adverse_news(Search(), "Example Buyer")
+    assert finding.status == expected
+    if status == "unavailable":
+        assert finding.source is None
+    else:
+        receipt, = finding.source.items
+        assert receipt.source_url is None
+        assert "知乎全网检索" in receipt.summary
+        match_count = 1 if expected == "unresolved" else 0
+        assert f"标题同名 {match_count} 条" in receipt.summary
 
 
 def test_market_and_screening_results_remain_independent():

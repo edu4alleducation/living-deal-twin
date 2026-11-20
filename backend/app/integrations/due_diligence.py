@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -200,6 +200,30 @@ def _authority_excerpt(provider: ProviderClient, url: str, subject: str) -> tupl
         if match and not re.search(r"subsidiary|affiliate|branch|parent company", match[1]):
             return heading, excerpt[:800]
     return None
+
+
+def demo_adverse_news(provider: ProviderClient, name: str) -> Check:
+    """Record a name-only search without attributing any result to the fictional buyer."""
+    key = "adverse_news"
+    query = f'"{name}" bribery fraud enforcement prosecution'
+    result = provider.zhihu(query, 8, global_search=True)
+    if result.status not in {"ok", "no_results"}:
+        return Check(key, key, "unresolved", "知乎检索未完成，请重新提交询盘重试。")
+    matching_titles = sum(_title_contains(item.title, name) for item in result.items)
+    message = (
+        "所返回的标题含同名线索，演练主体为虚构，相关记录未归属。"
+        if matching_titles
+        else "所返回的标题中未发现同名线索。买方为虚构主体，仅核对询盘名称。"
+    )
+    receipt = f"知乎全网检索：{query}。返回 {len(result.items)} 条，标题同名 {matching_titles} 条。"
+    source = replace(result, items=[ProviderItem(
+        "adverse-name-search-" + payload_hash(query),
+        "知乎 · 负面新闻名称检索",
+        payload_hash({"receipt": receipt, "checked_at": result.retrieved_at.isoformat()}),
+        None,
+        summary=receipt,
+    )])
+    return Check(key, key, "unresolved" if matching_titles else "met", message, source)
 
 
 def adverse_records(provider: ProviderClient, name: str, jurisdiction: str) -> tuple[Check, Check]:
@@ -494,6 +518,7 @@ def assess(
     product: str,
     *,
     buyer_lei: str | None = None,
+    simulated: bool = False,
 ) -> list[Check]:
     with ThreadPoolExecutor(max_workers=3) as pool:
         incoming = pool.submit(_market_check, provider, market, product, False)
@@ -537,6 +562,13 @@ def assess(
             f"{message} · {name} · OpenSanctions · {result.retrieved_at.date()}。",
             result,
         )
+        if simulated:
+            news = demo_adverse_news(provider, buyer)
+            return [
+                identity, screened, news,
+                Check("people_adverse_news", "people_adverse_news", "not_applicable", "买方为虚构主体，未核验人员。"),
+                outgoing, incoming.result(),
+            ]
         if not record:
             return [
                 identity,

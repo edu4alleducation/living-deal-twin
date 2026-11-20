@@ -37,7 +37,7 @@ from app.db.models import (
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations import import_clearance
-from app.integrations.due_diligence import Check, market_key
+from app.integrations.due_diligence import Check, demo_adverse_news, market_key
 from app.integrations.providers import (
     ZHIDA_THINKING,
     ProviderClient,
@@ -1003,6 +1003,36 @@ def retry_clearance_research(
     })
 
 
+def retry_demo_adverse_news(
+    db: Session, actor: Identity, twin: Deal, provider: ProviderClient,
+) -> None:
+    def retryable(current: Finding | None) -> bool:
+        return bool(current and (
+            current.status == "not_applicable" or
+            (current.status == "unresolved" and current.explanation.startswith("知乎检索未完成"))
+        ))
+
+    if not retryable(_current_findings(db, twin).get("adverse_news")):
+        return
+    opportunity = db.get(Opportunity, twin.opportunity_id) if twin.opportunity_id else None
+    if not opportunity or not opportunity.buyer_label:
+        return
+    result = demo_adverse_news(provider, opportunity.buyer_label)
+    if result.source is None:
+        return
+    twin = lock_deal(db, actor, twin.id)
+    current = _current_findings(db, twin).get(result.key)
+    if current is None or not retryable(current):
+        return
+    current.is_current = False
+    twin.revision += 1
+    twin.updated_at = utc_now()
+    finding = _persist_trade_check(db, twin, result)
+    _record_event(db, twin, actor, "demo.adverse_news_searched", {
+        "finding_id": str(finding.id), "summary": result.text,
+    })
+
+
 def clearance_labels(db: Session, twin: Deal) -> list[str]:
     row = _current_findings(db, twin).get(import_clearance.CHECK_KEY)
     return [import_clearance.label(row.kind)] if row and row.status != "met" else []
@@ -1161,7 +1191,6 @@ def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: boo
         "counterparty_identity": (
             "met", f"演练买方名称、地址及内部编号已核对：{fields['Internal buyer record']}。",
         ),
-        "adverse_news": ("not_applicable", "买方为虚构主体，此演练不进行企业公开记录核验。"),
         "people_adverse_news": ("not_applicable", "买方为虚构主体，此演练不进行人员公开记录核验。"),
         "market_export": ("met", f"演练出口资料已备齐：{fields['Export dossier']}。"),
         "market_import": ("met", f"演练进口资料已备齐：{fields['Import dossier']}。"),

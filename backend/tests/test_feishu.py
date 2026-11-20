@@ -81,6 +81,7 @@ def webhooks(tmp_path, monkeypatch):
         analysis_responses=[],
         document_results={},
         clearance_lead=False,
+        adverse_news_available=True,
         delivery_intents={},
         files={},
         messages={},
@@ -152,6 +153,9 @@ def webhooks(tmp_path, monkeypatch):
             ))
         if request.url.host == "developer.zhihu.com":
             if request.method == "GET":
+                if (not settings.adverse_news_available
+                        and "bribery fraud enforcement prosecution" in request.url.params.get("Query", "")):
+                    return httpx.Response(503)
                 if settings.clearance_lead and "申报人" in request.url.params.get("Query", ""):
                     return httpx.Response(200, json={"Code": 0, "Data": {"Items": [{
                         "Title": "德国清关资料", "Url": "https://example.test/clearance",
@@ -1711,6 +1715,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
     settings.feishu_due_diligence = True
     settings.zhihu_access_secret = SecretStr("stub-secret")
     settings.clearance_lead = lead_at_intake
+    settings.adverse_news_available = not (clearance and not lead_at_intake)
     maker = "Hualan Fire Systems Demo Ltd."
     sku = "HL-F160"
     with sessions.begin() as db:
@@ -1815,7 +1820,17 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             assert findings["market_import"]["status"] == ("not_applicable" if clearance else "met")
             assert findings["market_export"]["status"] == "met"
             assert findings["counterparty_identity"]["status"] == "met"
-            assert findings["adverse_news"]["status"] == "not_applicable"
+            news = findings["adverse_news"]
+            if settings.adverse_news_available:
+                assert news["status"] == "met"
+                assert "未发现同名线索" in news["explanation"]
+                receipt_id, = news["evidence_ids"]
+                receipt = client.get(f"/api/v1/deals/{twin}/evidence/{receipt_id}").json()
+                assert receipt["provenance"]["source_system"] == "zhihu_global"
+                assert "标题同名 0 条" in receipt["summary"]
+            else:
+                assert news["status"] == "unresolved" and not news["evidence_ids"]
+            assert findings["people_adverse_news"]["status"] == "not_applicable"
             assert findings["counterparty_screening"]["status"] == "met"
         else:
             assert len(deal["requirements"]) == 1
@@ -1829,10 +1844,11 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         assert not any("EORI" in action["title"] for action in deal["actions"])
         assert "目的地进口要求待调研" in intake["content"]
         settings.clearance_lead = True
+        settings.adverse_news_available = True
         intake = reply("enquiry_eu_retry", data, "om_" + prompt["uuid"])
         assert "已找到此询盘的商机" in intake["content"]
         anchor = "om_" + intake["uuid"]
-        initial_revision = 2
+        initial_revision = 3
         deal = assert_state(initial_revision, "unresolved", "met")
         assert any(f["check_key"] == "market_import_clearance" for f in deal["findings"])
         assert any("EORI" in action["title"] for action in deal["actions"])

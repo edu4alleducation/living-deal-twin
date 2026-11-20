@@ -821,6 +821,7 @@ def _enquiry(
         create_enquiry,
         extract_enquiry,
         retry_clearance_research,
+        retry_demo_adverse_news,
         review_catalog_documents,
     )
     from app.integrations.feishu_p100 import FINDING, create_twin
@@ -919,6 +920,7 @@ def _enquiry(
                 enquiry.country,
                 product_description or "",
                 buyer_lei=next(iter(buyer_leis)).upper() if len(buyer_leis) == 1 else None,
+                simulated=simulated,
             )
             if clearance := assess_clearance(
                 provider, origin, enquiry.country, product_description or "", parsed.passage or ""
@@ -956,8 +958,9 @@ def _enquiry(
                 sections=(("当前情况", twin.recommendation_summary),),
                 compact=True,
             )
+        provider = ProviderClient(upstream.client, settings)
         retry_clearance_research(
-            db, identity, twin, ProviderClient(upstream.client, settings),
+            db, identity, twin, provider,
             lambda: (
                 file if file is not None
                 else upstream.download_pdf(parent_id, file_key, filename)[0]
@@ -965,6 +968,8 @@ def _enquiry(
         )
         if previous.parameters.get("simulated") is True:
             apply_demo_profile(db, identity, twin)
+            if getattr(settings, "feishu_due_diligence", True):
+                retry_demo_adverse_news(db, identity, twin, provider)
         return _document_intake_card(
             db,
             settings,
