@@ -1858,6 +1858,18 @@
           },
           "status": {
             "$ref": "#/components/schemas/FindingStatus"
+          },
+          "zhihu_discovery_evidence_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Zhihu Discovery Evidence Id"
           }
         },
         "required": [

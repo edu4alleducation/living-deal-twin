@@ -47,7 +47,8 @@
       "is_current": true,
       "kind": "fit",
       "requirement_id": "00000000-0000-4000-8000-000000000050",
-      "status": "unresolved"
+      "status": "unresolved",
+      "zhihu_discovery_evidence_id": null
     },
     {
       "check_key": "lot_applicability",
@@ -59,7 +60,8 @@
       "is_current": true,
       "kind": "requirement",
       "requirement_id": "00000000-0000-4000-8000-000000000051",
-      "status": "unresolved"
+      "status": "unresolved",
+      "zhihu_discovery_evidence_id": null
     },
     {
       "check_key": "screening_availability",
@@ -71,7 +73,8 @@
       "is_current": true,
       "kind": "screening",
       "requirement_id": null,
-      "status": "unresolved"
+      "status": "unresolved",
+      "zhihu_discovery_evidence_id": null
     }
   ],
   "id": "10000000-0000-4000-8000-000000000001",

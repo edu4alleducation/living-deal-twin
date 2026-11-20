@@ -1266,6 +1266,8 @@ export interface components {
             /** Requirement Id */
             requirement_id?: string | null;
             status: components["schemas"]["FindingStatus"];
+            /** Zhihu Discovery Evidence Id */
+            zhihu_discovery_evidence_id?: string | null;
         };
         /**
          * FindingStatus

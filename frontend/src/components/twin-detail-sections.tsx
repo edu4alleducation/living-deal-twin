@@ -309,7 +309,8 @@ function riskAppearance(deal: DealDetail, finding: Finding) {
     case "market_import_clearance":
       return {
         title: finding.kind === "buyer_import_clearance" ? "买方进口清关" : "我方进口清关",
-        asset: "trade.svg", icon: "external", light: true,
+        asset: finding.zhihu_discovery_evidence_id ? "zhihu.png" : "trade.svg",
+        icon: "external", light: !finding.zhihu_discovery_evidence_id,
       };
     case "market_import_research":
       return { title: "知乎 · 进口手续调研", icon: "search" };
@@ -384,6 +385,9 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
         </span>
         <span className={styles.riskLabel}>
           <strong>{title}</strong>
+          {finding.zhihu_discovery_evidence_id ? (
+            <span className={styles.riskDiscovery}>知乎发现 · 报价前必核</span>
+          ) : null}
           {finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
             ? <StatusPill tone="warn">{finding.kind === "buyer_import_clearance" ? "待买方提供" : "待我方提供"}</StatusPill>
             : <FindingPill finding={finding} confirmedLabel={
@@ -406,7 +410,10 @@ function RisksSection({ deal, onEvidence, initialFinding }: Pick<TwinSectionProp
           <div className={styles.rowFooter}>
             <span className={styles.mutedNote}>{finding.valid_until ? `有效至 ${formatDate(finding.valid_until)}` : `评估于 ${formatDate(finding.evaluated_at)}`}</span>
             <div className={styles.sourceList}>{evidenceIds.map((id, index) =>
-              <SourceButton key={id} id={id} label={sourceLabel(index, evidenceIds.length)} onClick={onEvidence} />
+              <SourceButton key={id} id={id}
+                label={id === finding.zhihu_discovery_evidence_id
+                  ? "查看知乎来源" : sourceLabel(index, evidenceIds.length)}
+                onClick={onEvidence} />
             )}</div>
           </div>
         </> : null}

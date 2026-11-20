@@ -110,6 +110,7 @@ class FindingResponse(StrictModel):
     created_revision: int = Field(ge=1)
     is_current: bool
     evidence_ids: list[uuid.UUID] = Field(default_factory=list)
+    zhihu_discovery_evidence_id: uuid.UUID | None = None
 
 
 FEISHU_REPORT_ACTION = "provide_performance_report"

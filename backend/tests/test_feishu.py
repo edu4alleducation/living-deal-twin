@@ -1825,6 +1825,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
     if clearance and not lead_at_intake:
         deal = assert_state(1, "unresolved", "met")
         assert any(f["check_key"] == "market_import_research" for f in deal["findings"])
+        assert not any(f["zhihu_discovery_evidence_id"] for f in deal["findings"])
         assert not any("EORI" in action["title"] for action in deal["actions"])
         assert "目的地进口要求待调研" in intake["content"]
         settings.clearance_lead = True
@@ -1899,6 +1900,11 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         finding = next(f for f in deal["findings"] if f["is_current"]
                        and f["check_key"] == "market_import_clearance")
         assert finding["kind"] == "buyer_import_clearance" and finding["status"] == "met"
+        source_id = finding["zhihu_discovery_evidence_id"]
+        assert source_id in finding["evidence_ids"]
+        source = client.get(f"/api/v1/deals/{twin}/evidence/{source_id}").json()
+        assert source["provenance"]["source_system"] == "zhihu"
+        assert "核对申报角色" in source["quote"]
         assert all(action["state"] == "completed" for action in deal["actions"])
         ask("needed_after_clearance", 0)
         approved = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
