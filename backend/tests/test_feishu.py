@@ -185,6 +185,8 @@ def webhooks(tmp_path, monkeypatch):
                     "intent": intent, "quote": quote,
                     "slot_reference": next(iter(reference), "unspecified"),
                 }
+                if len(reference) > 1:
+                    answer.update(reference[1])
             if source_prompt.get("question") == "这些交付材料有什么差异？":
                 answer["suggestions"] = [
                     {"kind": "verify_requirement", "text": item, "source_refs": ["S1"]}
@@ -1923,7 +1925,8 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
         saved = client.put(f"/api/v1/deals/{case}/delivery", json={
             "base_revision": confirmed["revision"],
             "inputs": {
-                "ready_at": at(23, 9), "due_at": at(due, 17), "test_minutes": 60,
+                "ready_at": at(23 if case == twin else 25, 9),
+                "due_at": at(due, 17), "test_minutes": 60,
                 "release_minutes": 120, "freight": freight,
             },
         })
@@ -1932,6 +1935,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     slots = [
         {"label": "周二 · 共享验收台", "start": at(24, 9), "end": at(24, 11)},
         {"label": "周三 · 共享验收台", "start": at(25, 9), "end": at(25, 11)},
+        {"label": "周三 11:00 · 共享验收台", "start": at(25, 11), "end": at(25, 13)},
     ]
     plan = client.put("/api/v1/delivery/calendar", json={"slots": slots, "previous_slots": []})
     assert plan.status_code == 200, plan.json()
@@ -2015,6 +2019,41 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     }
     assert intent_inputs["他们同意周二"]["factory_test_start"] == at(24, 9)
     assert intent_inputs["那边回了，照原计划走就行"]["factory_test_start"] == at(25, 9)
+
+    target, occupied = "周三11:00", "周三09:00"
+    agreed = f"验收双方已经确认改到{target}，按新的时间执行。"
+    conflicts = f"验收双方已经确认改到{occupied}，按新的时间执行。"
+    settings.delivery_intents.update({
+        agreed: ("reschedule", agreed, "different", {
+            "new_slot_start": at(25, 11), "new_time_quote": target,
+        }),
+        conflicts: ("reschedule", conflicts, "different", {
+            "new_slot_start": at(25, 9), "new_time_quote": occupied,
+        }),
+    })
+    update("tentative_move", "验收能改到周三11:00吗？")
+    assert client.get(f"/api/v1/deals/{twin}/delivery").json() == primary
+    assert "新时段已被其他订单占用" in update("occupied_move", conflicts)
+    assert client.get(f"/api/v1/deals/{twin}/delivery").json() == primary
+    moved = update("confirmed_move", agreed)
+    assert "验收改期已确认" in moved and "11-24 09:00" in moved and "11-25 11:00" in moved
+    updated_schedule = client.get("/api/v1/delivery/schedule").json()
+    orders = {row["deal_id"]: row for row in updated_schedule["orders"]}
+    assert orders[twin]["assignment"]["slot"]["start"] == at(25, 11)
+    assert orders[twin]["assignment"]["lateness_seconds"] == 19 * 60 * 60
+    assert orders[str(other)]["assignment"]["slot"]["start"] == at(25, 9)
+    assert all(row["assignment"]["slot"]["start"] != at(24, 9) for row in orders.values())
+    history = orders[twin]["record"]["reschedules"]
+    assert len(history) == 1 and history[0]["receipt"]["message_id"] == "om_confirmed_move"
+    assert history[0]["previous"]["start"] == at(24, 9)
+    assert history[0]["confirmed"]["start"] == at(25, 11)
+    assert history[0]["disruption"]["reported"]["message_id"] == "om_delivery_delay"
+    update("same_move_twice", agreed)
+    assert len(client.get(f"/api/v1/deals/{twin}/delivery").json()["record"]["reschedules"]) == 1
+    blocked = client.put(
+        "/api/v1/delivery/calendar", json={"slots": slots[:-1], "previous_slots": slots}
+    )
+    assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "confirmed_window"
 
 
 def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhooks):

@@ -1050,6 +1050,8 @@ export interface components {
             latest_update?: components["schemas"]["Receipt"] | null;
             order?: components["schemas"]["Receipt"] | null;
             quote?: components["schemas"]["Receipt"] | null;
+            /** Reschedules */
+            reschedules?: components["schemas"]["Reschedule"][];
         };
         /** DiscoverSearchRequest */
         DiscoverSearchRequest: {
@@ -1651,6 +1653,13 @@ export interface components {
             test_conditions?: string[];
             /** Type */
             type: string;
+        };
+        /** Reschedule */
+        Reschedule: {
+            confirmed: components["schemas"]["TestSlot"];
+            disruption?: components["schemas"]["Disruption"] | null;
+            previous: components["schemas"]["TestSlot"];
+            receipt: components["schemas"]["Receipt"];
         };
         /** ResearchAnalysis */
         ResearchAnalysis: {

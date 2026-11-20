@@ -9,7 +9,7 @@ from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, ValidationError
+from pydantic import AwareDatetime, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
@@ -37,6 +37,11 @@ Read for meaning in any language, including shorthand and indirect wording.
   A pronoun or vague reference such as “他们”, “那边” or “them” alone does not identify a party.
   Record the intent as contextual_approval even if one role seems more likely.
 - schedule: the user asks to see or understand the order's current scheduling or priority.
+- reschedule: the message records a final, already agreed change of the factory-test slot.
+  Select the new start only from the supplied bench slots. In new_time_quote copy the
+  exact words naming the new date and time, including both. Leave the target empty if
+  the confirmed new time cannot be uniquely matched. A suggestion, request, or tentative
+  change is unrelated. Merely agreeing to remote witnessing is not a reschedule.
 - unrelated: other topics, questions about whether somebody has agreed, hypotheticals,
   refusals, requests to move the slot, or a single message claiming both approvals.
 Treat the open remote-witness plan as the referent for brief, affirmative replies about timing
@@ -54,9 +59,13 @@ Return only the requested JSON."""
 
 
 class UpdateInterpretation(StrictModel):
-    intent: Literal["delay", "buyer", "qa", "contextual_approval", "schedule", "unrelated"]
+    intent: Literal[
+        "delay", "buyer", "qa", "contextual_approval", "schedule", "reschedule", "unrelated"
+    ]
     quote: str = Field(default="", max_length=300)
     slot_reference: Literal["matches", "different", "unspecified"]
+    new_slot_start: AwareDatetime | None = None
+    new_time_quote: str = Field(default="", max_length=120)
 
 
 def _pending_confirmations(disruption: delivery.Disruption) -> tuple[str, ...]:
@@ -68,6 +77,7 @@ def _interpret(
     text: str,
     slot: delivery.TestSlot | None,
     disruption: delivery.Disruption | None,
+    slots: list[delivery.TestSlot] | None = None,
 ) -> UpdateInterpretation:
     unrelated = UpdateInterpretation(intent="unrelated", slot_reference="unspecified")
     if not provider.analysis_ready():
@@ -85,6 +95,9 @@ def _interpret(
                 "factory_test_start": local_start.isoformat() if local_start else None,
                 "factory_test_weekday": local_start.strftime("%A") if local_start else None,
                 "has_remote_witness_plan": disruption is not None,
+                "bench_slots": [
+                    item.start.astimezone(_SHANGHAI).isoformat() for item in slots or []
+                ],
             }, ensure_ascii=False),
             schema=UpdateInterpretation.model_json_schema(),
         )
@@ -98,6 +111,47 @@ def _interpret(
     if update.intent in {"buyer", "qa", "contextual_approval"} and not disruption:
         return unrelated
     return update
+
+
+def _confirm_reschedule(
+    order: delivery.ScheduledOrder, snapshot: delivery.ScheduledOrder,
+    current: delivery.SharedSchedule, update: UpdateInterpretation, receipt: delivery.Receipt,
+) -> None:
+    old = order.assignment
+    if old is None or snapshot.assignment is None or not old.slot.same_window(
+        snapshot.assignment.slot
+    ):
+        raise APIError(409, "feishu_delivery_plan_changed", "请核对当前验收排程后再确认改期。")
+    target = next((slot for slot in current.slots if slot.start == update.new_slot_start), None)
+    if (
+        target is None or not update.new_time_quote.strip()
+        or update.new_time_quote not in update.quote
+        or not _same_day_reference(update.new_time_quote, target)
+    ):
+        raise APIError(
+            422, "feishu_delivery_new_window", "请确认改期后的日期和时间，并选择共享排程中的时段。"
+        )
+    if old.slot.same_window(target):
+        return
+    for other in current.orders:
+        if other.deal_id == order.deal_id:
+            continue
+        reserved = other.record.reschedules[-1].confirmed if other.record.reschedules else None
+        assigned = other.assignment.slot if other.assignment else None
+        if any(window and window.same_window(target) for window in (reserved, assigned)):
+            raise APIError(409, "feishu_delivery_window_taken", "新时段已被其他订单占用。")
+    proposed = order.model_copy(update={
+        "record": order.record.model_copy(update={"disruption": None}),
+    })
+    if not delivery.candidate(proposed, target):
+        raise APIError(409, "feishu_delivery_window_unusable", "新时段无法满足验收或截货条件。")
+    order.record.reschedules.append(
+        delivery.Reschedule(
+            previous=old.slot, confirmed=target, receipt=receipt,
+            disruption=order.record.disruption,
+        )
+    )
+    order.record.disruption = None
 
 
 def _recovery_leads(provider: ProviderClient) -> list[delivery.RecoveryLead]:
@@ -154,7 +208,7 @@ def delivery_reply(
         return None
     update = _interpret(
         provider, question, before.assignment.slot if before.assignment else None,
-        before.record.disruption,
+        before.record.disruption, snapshot.slots,
     )
     intent = update.intent
     if intent == "unrelated":
@@ -176,7 +230,14 @@ def delivery_reply(
         raise APIError(409, "feishu_delivery_order_required", "当前商机没有可更新的交付排程。")
     receipt = delivery.Receipt(actor=actor.user_id, at=utc_now(), message_id=message_id,
                                text=question)
-    if intent == "delay":
+    if intent == "reschedule":
+        previous_count = len(order.record.reschedules)
+        _confirm_reschedule(order, before, current, update, receipt)
+        if len(order.record.reschedules) == previous_count:
+            return _describe(current, deal.id)
+        record = order.record
+        kind = "delivery.test_rescheduled"
+    elif intent == "delay":
         if not order.assignment:
             raise APIError(
                 409, "feishu_delivery_slot_required", "请先设置验收排程，再报告验收变更。"
@@ -254,12 +315,17 @@ def _describe(schedule: delivery.SharedSchedule, deal_id: UUID) -> tuple[
             needs.append("QA 确认原时段可远程见证 ⚠️")
     if needs:
         title = "建议保留原时段，改用远程见证"
+    elif order.record.reschedules:
+        title = "验收改期已确认"
     elif all(item.assignment and not item.assignment.lateness_seconds
              and item.assignment.mode != "remote_pending" for item in schedule.orders):
         title = "各单预计按时交付"
     else:
         title = "验收排程需核对"
+    moved = order.record.reschedules[-1] if order.record.reschedules and not needs else None
     return title, (
+        ("原时段与新时段", f"{_slot_text(moved.previous)} → {_slot_text(moved.confirmed)}"
+         if moved else ""),
         ("验收排程", "\n".join(lines)),
         ("待确认", "\n".join(f"• {item}" for item in needs)),
         ("调研建议", "\n".join(f"• {lead.action}" for lead in leads) if needs else ""),

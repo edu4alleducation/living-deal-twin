@@ -88,12 +88,20 @@ class Disruption(StrictModel):
     leads: list[RecoveryLead] = Field(default_factory=list, max_length=3)
 
 
+class Reschedule(StrictModel):
+    previous: TestSlot
+    confirmed: TestSlot
+    receipt: Receipt
+    disruption: Disruption | None = None
+
+
 class DeliveryRecord(StrictModel):
     quote: Receipt | None = None
     approved_findings: list[UUID] = Field(default_factory=list)
     order: Receipt | None = None
     inputs: DeliveryInputs | None = None
     disruption: Disruption | None = None
+    reschedules: list[Reschedule] = Field(default_factory=list)
     latest_update: Receipt | None = None
 
 
@@ -238,7 +246,7 @@ def decide_quote(
     return case_view(db, deal)
 
 
-def _candidate(order: ScheduledOrder, slot: TestSlot) -> Assignment | None:
+def candidate(order: ScheduledOrder, slot: TestSlot) -> Assignment | None:
     record = order.record
     inputs = record.inputs
     if inputs is None or slot.start < inputs.ready_at:
@@ -277,11 +285,25 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
             orders.append(ScheduledOrder(
                 deal_id=deal.id, title=deal.title, record=record, revision=deal.revision
             ))
-    # Each bit represents one occupied test slot. Keep the best plan per subset.
+    reserved = {
+        order.record.reschedules[-1].confirmed.start: order.deal_id
+        for order in orders if order.record.reschedules
+    }
+    # Reserve explicitly confirmed windows before optimizing the remaining slots.
     plans = {0: ((0, 0, 0, 0, 0), [])}
     for order in orders:
-        candidates = [(1 << index, result) for index, slot in enumerate(slots)
-                      if (result := _candidate(order, slot))]
+        if order.record.reschedules:
+            fixed = order.record.reschedules[-1].confirmed
+            order.assignment = next(
+                (candidate(order, slot) for slot in slots if fixed.same_window(slot)), None
+            )
+            if order.assignment and not order.assignment.lateness_seconds:
+                order.latest_on_time_slot = order.assignment.slot
+            continue
+        candidates = [
+            (1 << index, result) for index, slot in enumerate(slots)
+            if slot.start not in reserved and (result := candidate(order, slot))
+        ]
         order.latest_on_time_slot = next(
             (result.slot for _, result in reversed(candidates) if not result.lateness_seconds), None
         )
@@ -299,6 +321,7 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                     following[mask | bit] = next_score, [*assignments, result]
         plans = following
     _, assignments = min(plans.values(), key=lambda plan: plan[0])
-    for order, assignment in zip(orders, assignments, strict=True):
+    movable = (order for order in orders if not order.record.reschedules)
+    for order, assignment in zip(movable, assignments, strict=True):
         order.assignment = assignment
     return SharedSchedule(slots=slots, orders=orders)

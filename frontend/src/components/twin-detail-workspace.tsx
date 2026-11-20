@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 
 import { useSession, WorkspaceShell } from "@/components/app-shell";
-import { DeliveryWorkflow } from "@/components/delivery-workspace";
+import { DeliveryTimeline, DeliveryWorkflow, SharedBenchCalendar, useDeliveryCase, useSchedule } from "@/components/delivery-workspace";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Action, Claim, DealDetail, Evidence, Job, Requirement, Stage, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
@@ -44,7 +44,7 @@ function stageOptions(): Array<{ value: Stage; label: string }> {
 type TwinDetailProps = { dealId: string; initialFinding?: string };
 
 export function TwinDetailWorkspace(props: TwinDetailProps) {
-  return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent {...props} /></WorkspaceShell>;
+  return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
 function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
@@ -54,7 +54,11 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const [panel, setPanel] = useState<TwinPanel>("requirements");
+  const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
+  const deliveryCase = useDeliveryCase(dealId, deal?.revision, nativeEvidence && deal?.status === "active");
+  const ongoing = deliveryCase.data?.phase === "ongoing";
+  const { schedule, error: scheduleError } = useSchedule(ongoing);
+  const panel = selectedPanel ?? (ongoing ? "delivery" : "requirements");
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftStage, setDraftStage] = useState<Stage>("evaluating");
@@ -408,19 +412,23 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
     </div>
     <header className={styles.heading}>
       <h1>{deal.title}</h1>
-      <div className={styles.meta}><span className={styles.stage}>{deal.activity.some(event => event.kind === "delivery.buyer_confirmed") ? "履约中" : stageLabel(deal.commercial_stage)}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+      <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : stageLabel(deal.commercial_stage)}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
     </header>
     {nativeEvidence && deal.status === "active" ? <DeliveryWorkflow key={deal.id} dealId={deal.id}
-      revision={deal.revision} onTransition={() => void loadDeal()} /> : null}
+      state={deliveryCase} onTransition={phase => { if (phase === "ongoing") setPanel("delivery"); void loadDeal(); }} /> : null}
     {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
     <TwinOverview
       deal={deal}
       selected={panel}
+      ongoing={ongoing}
       counts={getTwinOverviewCounts(deal)}
       onSelect={selectSection}
       panelRef={panelRef}
     >
-      {panel === "counterparty" ? (
+      {panel === "delivery" ? (
+        <DeliveryTimeline order={schedule?.orders.find(order => order.deal_id === deal.id)} error={scheduleError}
+          onReview={() => selectSection("recommendation")} />
+      ) : panel === "counterparty" ? (
         <CounterpartyPanel deal={deal} onEvidence={(companyId, evidenceId) => void openEvidence(evidenceId, companyId)} />
       ) : panel === "recommendation" ? (
         <RecommendationPanel deal={deal} onActions={() => selectSection("actions")} onActivity={() => selectSection("activity")} />
@@ -449,6 +457,8 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
         </div>
       ) : null}
     </TwinOverview>
+    {ongoing && schedule ? <SharedBenchCalendar schedule={schedule} dealId={deal.id}
+      onSelectCurrent={() => selectSection("delivery")} /> : null}
 
     {jobMessage ? <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{jobMessage}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{!nativeEvidence && job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("actions"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
 

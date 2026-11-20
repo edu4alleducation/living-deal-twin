@@ -1393,7 +1393,9 @@ def _response_for(
                         "type": "open_url", "default_url": str(lead.url),
                     }) for index, lead in enumerate(leads, 1))
                     return _card(title, deal.title, buttons=buttons, sections=sections,
-                                 template="green" if title == "各单预计按时交付" else "orange")
+                                 template="green" if title in {
+                                     "各单预计按时交付", "验收改期已确认",
+                                 } else "orange")
             next_step = bool(REPORT_NEXT_STEP.fullmatch(question.strip()))
             waiver = bool(REPORT_WAIVER.fullmatch(question.strip()))
             if next_step and (pending := demo_input_labels(db, deal)) is not None:

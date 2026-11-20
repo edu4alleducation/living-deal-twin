@@ -93,6 +93,11 @@ def update_calendar(
     current = delivery.BenchCalendar(slots=workspace.test_slots or [])
     if body.previous_slots != current.slots:
         raise APIError(409, "calendar_changed", "验收时段已更新，请重新打开编辑。")
+    for order in delivery.schedule(db, workspace).orders:
+        if order.record.reschedules:
+            fixed = order.record.reschedules[-1].confirmed
+            if not any(slot.same_window(fixed) for slot in body.slots):
+                raise APIError(409, "confirmed_window", "请先为订单确认新的验收时段。")
     workspace.test_slots = body.model_dump(mode="json")["slots"]
     result = delivery.schedule(db, workspace)
     db.commit()

@@ -251,3 +251,32 @@
   .node:hover { scale: 1; }
   .node[aria-pressed="true"]::after, .signals { display: none; }
 }
+
+.graph[data-ongoing="true"] { --center-y: 77.3333%; margin-bottom: 20px; }
+.accepted {
+  position: absolute;
+  z-index: 3;
+  top: 49%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  border: 1px solid #3e8379;
+  border-radius: 999px;
+  background: #123733;
+  color: #bef8e8;
+  padding: 4px 12px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mascot, .buyer { transition: top 240ms ease-out; }
+}
+@media (max-width: 960px) {
+  .graph[data-ongoing="true"] {
+    --center-y: calc((100% - 135px) * .773333);
+    min-height: 455px;
+    margin-bottom: 0;
+  }
+  .graph[data-ongoing="true"] .lines { height: calc(100% - 135px); }
+  .graph[data-ongoing="true"] .node { top: calc((100% - 135px) * .2); }
+  .accepted { top: calc((100% - 135px) * .49); }
+}

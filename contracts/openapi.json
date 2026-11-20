@@ -1215,6 +1215,13 @@
                 "type": "null"
               }
             ]
+          },
+          "reschedules": {
+            "items": {
+              "$ref": "#/components/schemas/Reschedule"
+            },
+            "title": "Reschedules",
+            "type": "array"
           }
         },
         "title": "DeliveryRecord",
@@ -2898,6 +2905,37 @@
           "rule_type"
         ],
         "title": "RequirementResponse",
+        "type": "object"
+      },
+      "Reschedule": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmed": {
+            "$ref": "#/components/schemas/TestSlot"
+          },
+          "disruption": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Disruption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous": {
+            "$ref": "#/components/schemas/TestSlot"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          }
+        },
+        "required": [
+          "previous",
+          "confirmed",
+          "receipt"
+        ],
+        "title": "Reschedule",
         "type": "object"
       },
       "ResearchAnalysis": {
