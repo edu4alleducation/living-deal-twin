@@ -80,6 +80,7 @@ def webhooks(tmp_path, monkeypatch):
         analysis_requests=[],
         analysis_responses=[],
         document_results={},
+        delivery_intents={},
         files={},
         messages={},
     )
@@ -176,6 +177,14 @@ def webhooks(tmp_path, monkeypatch):
             }
             if source_prompt.get("purpose") == "intent":
                 answer = {"action": "thinking"}
+            if source_prompt.get("purpose") == "delivery_intent":
+                intent, quote, *reference = settings.delivery_intents.get(
+                    source_prompt["message"], ("unrelated", "", "unspecified")
+                )
+                answer = {
+                    "intent": intent, "quote": quote,
+                    "slot_reference": next(iter(reference), "unspecified"),
+                }
             if source_prompt.get("question") == "这些交付材料有什么差异？":
                 answer["suggestions"] = [
                     {"kind": "verify_requirement", "text": item, "source_refs": ["S1"]}
@@ -1839,6 +1848,21 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
 def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     from app.db.models import Finding
 
+    settings.delivery_intents = {
+        "客户说验收员周二来不了，周五到货日期不变。": ("delay", "客户说验收员周二来不了"),
+        "买方同意周三远程见证。": ("buyer", "买方同意周三远程见证"),
+        "买方同意周二 15:00 远程见证。": ("buyer", "买方同意周二 15:00 远程见证"),
+        "他们同意周二": ("contextual_approval", "他们同意周二"),
+        "买方说周二没问题": ("buyer", "买方说周二没问题"),
+        "客户同意周二": ("buyer", "客户同意周二"),
+        "他们同意周三": ("contextual_approval", "他们同意周三"),
+        "周二能发货吗？": ("contextual_approval", "同意远程见证"),
+        "见证那位临时赶不过来了": ("delay", "见证那位临时赶不过来了"),
+        "质检说视频那边他们能接手": ("qa", "质检说视频那边他们能接手"),
+        "Friday works for them": ("contextual_approval", "Friday works for them", "different"),
+        "那边回了，照原计划走就行": ("contextual_approval", "照原计划走就行"),
+        "那我这单排在哪？": ("schedule", ""),
+    }
     other = uuid.uuid4()
     requirement = uuid.uuid4()
     with sessions.begin() as db:
@@ -1859,6 +1883,17 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
             id=uuid.uuid4(), workspace_id=existing.workspace_id, deal_id=other,
             requirement_id=requirement, kind="requirement", check_key="approved_spec",
             status="met", explanation="规格已核对。", evaluated_at=utc_now(), created_revision=1,
+        ))
+        intake = db.scalar(select(FeishuInbox).where(
+            FeishuInbox.parameters["sent_message_id"].as_string() == anchor
+        ))
+        other_anchor = "om_other_delivery_card"
+        db.add(FeishuInbox(
+            event_key=uuid.uuid4(), app_id=intake.app_id, tenant_key=intake.tenant_key,
+            chat_id=intake.chat_id, actor_open_id=intake.actor_open_id, user_id=intake.user_id,
+            workspace_id=intake.workspace_id, operation=intake.operation,
+            parameters={"deal_id": str(other), "sent_message_id": other_anchor},
+            received_at=utc_now(), available_at=utc_now(), finished_at=utc_now(),
         ))
 
     def decision(case, action, expected, code=200):
@@ -1915,12 +1950,14 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
         assert all(order["assignment"]["lateness_seconds"] == 0 for order in orders.values())
         return orders[twin]["record"]["disruption"]
 
-    def update(label, message):
+    def update(label, message, thread=anchor):
         event = _message(label, {"text": message})
-        event["event"]["message"]["root_id"] = anchor
+        event["event"]["message"]["root_id"] = thread
         return send(event)["content"]
 
     assert_schedule("onsite")
+    update("confirmation_without_plan", "他们同意周二")
+    assert assert_schedule("onsite") is None
     if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
         settings.zhihu_access_secret = get_settings().zhihu_access_secret
         assert settings.zhihu_access_secret
@@ -1936,12 +1973,48 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     assert not assert_schedule("remote_pending")["buyer"]
     update("wrong_time_consent", "买方同意周二 15:00 远程见证。")
     assert not assert_schedule("remote_pending")["buyer"]
-    update("buyer_consent", "买方已书面同意周二远程见证。")
+    ambiguous = update("ambiguous_consent", "他们同意周二")
+    assert "是买方同意远程见证，还是 QA 确认可在原时段配合" in ambiguous
+    record = assert_schedule("remote_pending")
+    assert not record["buyer"] and not record["qa"]
+    update("buyer_consent", "买方说周二没问题")
     record = assert_schedule("remote_pending")
     assert record["buyer"]["message_id"] == "om_buyer_consent" and not record["qa"]
-    final = update("qa_consent", "QA 确认周二原时段可做远程见证。")
+    update("buyer_repeat", "客户同意周二")
+    assert not assert_schedule("remote_pending")["qa"]
+    wrong_day = update("wrong_context_day", "他们同意周三")
+    assert "请核对远程见证时间" in wrong_day
+    assert not assert_schedule("remote_pending")["qa"]
+    update("negative_context", "他们还没同意周二")
+    assert not assert_schedule("remote_pending")["qa"]
+    update("unsupported_model_quote", "周二能发货吗？")
+    assert not assert_schedule("remote_pending")["qa"]
+    final = update("qa_consent", "他们同意周二")
     assert "各单预计按时交付" in final
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
+    update("confirm_again", "他们同意周二")
+    assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
+    primary = client.get(f"/api/v1/deals/{twin}/delivery").json()
+    other_path = f"/api/v1/deals/{other}/delivery"
+    assert "验收排程" in update("other_priority", "那我这单排在哪？", other_anchor)
+    assert "远程见证" in update("other_delay", "见证那位临时赶不过来了", other_anchor)
+    update("other_qa", "质检说视频那边他们能接手", other_anchor)
+    wrong_day = update("other_wrong_day", "Friday works for them", other_anchor)
+    assert "请核对远程见证时间" in wrong_day
+    other_disruption = client.get(other_path).json()["record"]["disruption"]
+    assert other_disruption["qa"]["message_id"] == "om_other_qa"
+    assert other_disruption["buyer"] is None
+    final = update("other_buyer", "那边回了，照原计划走就行", other_anchor)
+    assert "各单预计按时交付" in final
+    other_disruption = client.get(other_path).json()["record"]["disruption"]
+    assert other_disruption["buyer"]["message_id"] == "om_other_buyer"
+    assert client.get(f"/api/v1/deals/{twin}/delivery").json() == primary
+    intent_inputs = {
+        item["message"]: item for item in settings.analysis_requests
+        if item.get("purpose") == "delivery_intent"
+    }
+    assert intent_inputs["他们同意周二"]["factory_test_start"] == at(24, 9)
+    assert intent_inputs["那边回了，照原计划走就行"]["factory_test_start"] == at(25, 9)
 
 
 def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhooks):
