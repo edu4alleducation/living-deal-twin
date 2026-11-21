@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import backendTwin from '../../../contracts/fixtures/twin-detail.json';
 import type { DealDetail, Knowledge } from '../../src/lib/product-api/types';
 const dealId='10000000-0000-4000-8000-000000000001';
 async function snapshot(page:Page):Promise<DealDetail> {
@@ -654,4 +655,79 @@ test('owner deal reset requires confirmation and retries only unfinished file cl
     { confirmation: '清空商机', files_only: false },
     { confirmation: '清空商机', files_only: true },
   ]);
+});
+
+test('buyer confirmation opens blank delivery inputs before showing the shared schedule', async ({ page }) => {
+  const oldSlot = { label: '已有订单时段', start: '2026-11-24T09:00:00+08:00', end: '2026-11-24T10:00:00+08:00' };
+  const newSlot = { label: '本单验收时段', start: '2026-11-25T13:00:00+08:00', end: '2026-11-25T14:00:00+08:00' };
+  const receipt = { at: '2026-11-21T12:00:00+08:00' };
+  const freight = {
+    label: '陆运', cutoff: '2026-11-25T16:00:00+08:00',
+    departure: '2026-11-25T18:00:00+08:00', arrival: '2026-11-27T12:00:00+08:00', cost: 0,
+  };
+  let confirmed = false;
+  let saved = false;
+  const inputs = {
+    ready_at: newSlot.start, due_at: '2026-11-27T17:00:00+08:00',
+    test_minutes: 60, release_minutes: 30, freight: [freight],
+  };
+  const record = () => ({ order: confirmed ? receipt : null, inputs: saved ? inputs : null });
+  const delivery = () => ({ revision: 3, phase: confirmed ? 'ongoing' : 'awaiting_buyer', blockers: [], record: record() });
+  await page.route('**/api/v1/session', async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), 'x-data-source': 'backend' } });
+  });
+  await page.route(`**/api/v1/deals/${dealId}`, route => route.fulfill({
+    json: { ...backendTwin, commercial_stage: confirmed ? 'won' : 'preparing_quote' },
+  }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery/decision`, async route => {
+    expect(route.request().postDataJSON().decision).toBe('confirm_buyer');
+    confirmed = true;
+    await route.fulfill({ json: delivery() });
+  });
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, async route => {
+    if (route.request().method() === 'PUT') {
+      expect(route.request().postDataJSON()).toEqual({ base_revision: 3, inputs });
+      saved = true;
+    }
+    await route.fulfill({ json: delivery() });
+  });
+  await page.route('**/api/v1/delivery/schedule', route => route.fulfill({
+    json: { slots: [oldSlot, newSlot], orders: [
+      {
+        deal_id: '10000000-0000-4000-8000-000000000002', title: '已有排程的其他订单',
+        revision: 3, record: { order: receipt },
+        assignment: { slot: oldSlot, freight, mode: 'onsite', lateness_seconds: 0 },
+      },
+      ...(confirmed ? [{
+        deal_id: dealId, title: '本单验收', revision: 3, record: record(),
+        assignment: saved ? { slot: newSlot, freight, mode: 'onsite', lateness_seconds: 0 } : null,
+      }] : []),
+    ] },
+  }));
+
+  await page.goto(`/twins/${dealId}`);
+  await page.getByRole('button', { name: '确认买方已接受' }).click();
+  await expect(page.getByText('待填写交付条件')).toBeVisible();
+  const calendar = page.getByRole('region', { name: '共享验收排程' });
+  await expect(calendar).toHaveCount(0);
+  await expect(page.getByLabel('可开始验收')).toHaveValue('');
+  await expect(page.getByLabel('买方到货期限')).toHaveValue('');
+  await expect(page.getByLabel('验收时长（分钟）')).toHaveValue('');
+  await expect(page.getByLabel('验收后到可交运（分钟）')).toHaveValue('');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  expect(saved).toBe(false);
+  await page.getByLabel('可开始验收').fill('2026-11-25T13:00');
+  await page.getByLabel('买方到货期限').fill('2026-11-27T17:00');
+  await page.getByLabel('验收时长（分钟）').fill('60');
+  await page.getByLabel('验收后到可交运（分钟）').fill('30');
+  await page.getByLabel('运输方式').fill('陆运');
+  await page.getByLabel('截货', { exact: true }).fill('2026-11-25T16:00');
+  await page.getByLabel('计划发运').fill('2026-11-25T18:00');
+  await page.getByLabel('预计到货').fill('2026-11-27T12:00');
+  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(calendar).toBeVisible();
+  await expect(calendar.getByRole('link', { name: /13:00 · 本单/ })).toBeVisible();
+  await expect(calendar.getByRole('link', { name: /已有排程的其他订单/ })).toBeVisible();
+  await expect(page.getByText('待填写交付条件')).toHaveCount(0);
 });

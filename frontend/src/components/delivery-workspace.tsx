@@ -164,9 +164,17 @@ function latenessLabel(seconds: number) {
   return `预计晚到 ${hours ? `${hours} 小时` : ""}${remainder ? `${hours ? " " : ""}${remainder} 分钟` : ""}`;
 }
 
-export function DeliveryTimeline({ order, error }: { order?: Order; error: string }) {
+export function DeliveryTimeline({ order, error, refresh }: {
+  order?: Order;
+  error: string;
+  refresh: () => Promise<void>;
+}) {
+  const { session } = useSession();
+  const [editing, setEditing] = useState<boolean | null>(null);
   if (!order) return <div className="p-6">{error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />}</div>;
   const { assignment, record } = order;
+  const canWrite = session?.capabilities.includes("deal_write");
+  const editPlan = canWrite && (editing ?? !record.inputs);
   const changes = record.reschedules ?? [];
   const activity = changes.map(change => ({
     at: change.receipt.at,
@@ -205,23 +213,34 @@ export function DeliveryTimeline({ order, error }: { order?: Order; error: strin
     <header className="flex flex-wrap items-center gap-3 border-b border-teal-200/15 bg-teal-100/[.03] px-5 py-4">
       <Icon name="activity" size={21} />
       <h2 id="delivery-timeline-heading" className="text-xl font-semibold text-white">交付时间线</h2>
+      {!record.inputs ? <StatusPill tone="warn">待填写交付条件</StatusPill> : null}
       {assignment?.lateness_seconds ? <StatusPill tone="warn">{latenessLabel(assignment.lateness_seconds)}</StatusPill> : null}
       {assignment?.mode === "remote_pending" ? <StatusPill tone="warn">远程见证待确认</StatusPill> : null}
     </header>
     <div className="px-5 py-5 sm:px-6">
       <ol className="ml-1">
         <TimelineEntry completed><p className="font-medium text-white">{shortDate(record.order?.at)} · 订单已确认</p></TimelineEntry>
-        {activity.map(item => <TimelineEntry completed key={item.at}>{item.body}</TimelineEntry>)}
-        <TimelineEntry><p className="font-medium text-white">工厂验收 · {shortDate(assignment?.slot.start)}</p>
-          {assignment ? <p className="mt-1 text-xs text-slate-300">截货 {shortDate(assignment.freight.cutoff)} · 计划发运 {shortDate(assignment.freight.departure)}</p> : null}
-        </TimelineEntry>
-        <TimelineEntry><p className="font-medium text-white">预计到货 · {shortDate(assignment?.freight.arrival)}</p>
-          {record.inputs ? <p className="mt-1 text-xs text-slate-300">买方期限 · {shortDate(record.inputs.due_at)}</p> : null}
-        </TimelineEntry>
+        {record.inputs ? activity.map(item => <TimelineEntry completed key={item.at}>{item.body}</TimelineEntry>) : null}
+        {record.inputs ? <>
+          <TimelineEntry><p className="font-medium text-white">工厂验收 · {shortDate(assignment?.slot.start)}</p>
+            {assignment ? <p className="mt-1 text-xs text-slate-300">截货 {shortDate(assignment.freight.cutoff)} · 计划发运 {shortDate(assignment.freight.departure)}</p> : null}
+          </TimelineEntry>
+          <TimelineEntry><p className="font-medium text-white">预计到货 · {shortDate(assignment?.freight.arrival)}</p>
+            <p className="mt-1 text-xs text-slate-300">买方期限 · {shortDate(record.inputs.due_at)}</p>
+          </TimelineEntry>
+        </> : null}
       </ol>
-      <div className="mt-4 flex justify-end text-sm text-teal-200">
-        <a href="#shared-bench-calendar" className="font-semibold hover:underline">跳到排程 ↓</a>
+      {!record.inputs ? <p className="mb-3 text-sm text-slate-300">填写验收、到货期限和运输时间后，即可计算本单排程。</p> : null}
+      {editPlan ? <PlanEditor order={order} close={() => setEditing(false)} refresh={refresh} /> : null}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-teal-200">
+        {canWrite && !editPlan ? <Button tone="quiet" onClick={() => setEditing(true)}>
+          {record.inputs ? "编辑交付条件" : "填写交付条件"}
+        </Button> : null}
+        {record.inputs ? <a href="#shared-bench-calendar" className="ml-auto font-semibold hover:underline">查看共享排程 ↓</a> : null}
       </div>
+      {record.inputs && !assignment ? <p className="mt-3 text-sm text-slate-300">
+        暂无匹配时段。可在<Link href="/schedule" className="text-teal-200 underline">完整排程</Link>中补充或调整验收时段。
+      </p> : null}
     </div>
   </section>;
 }
@@ -384,13 +403,13 @@ function PlanEditor({ order, close, refresh }: { order: Order; close: () => void
     <div className="grid gap-2 sm:grid-cols-2">
       <Input label="可开始验收"><input name="ready" type="datetime-local" required className={fieldClass()} defaultValue={localDate(saved?.ready_at)} /></Input>
       <Input label="买方到货期限"><input name="due" type="datetime-local" required className={fieldClass()} defaultValue={localDate(saved?.due_at)} /></Input>
-      <Input label="验收时长（分钟）"><input name="test" type="number" min={1} max={1440} required className={fieldClass()} defaultValue={saved?.test_minutes ?? 60} /></Input>
-      <Input label="验收后到可交运（分钟）"><input name="release" type="number" min={0} max={10080} required className={fieldClass()} defaultValue={saved?.release_minutes ?? 0} /></Input>
+      <Input label="验收时长（分钟）"><input name="test" type="number" min={1} max={1440} required className={fieldClass()} defaultValue={saved?.test_minutes} /></Input>
+      <Input label="验收后到可交运（分钟）"><input name="release" type="number" min={0} max={10080} required className={fieldClass()} defaultValue={saved?.release_minutes} /></Input>
     </div>
     {rows.map(row => {
       const { key } = row;
       const option = "option" in row ? row.option : undefined;
-      return <div key={key} className="grid gap-2 border-t border-white/10 pt-3 sm:grid-cols-2 xl:grid-cols-5">
+      return <div key={key} className="grid gap-2 border-t border-white/10 pt-3 sm:grid-cols-2">
         <Input label="运输方式"><input name={`freight-${key}`} required maxLength={100} className={fieldClass()} defaultValue={option?.label} /></Input>
         <Input label="截货"><input name={`cutoff-${key}`} type="datetime-local" required className={fieldClass()} defaultValue={localDate(option?.cutoff)} /></Input>
         <Input label="计划发运"><input name={`departure-${key}`} type="datetime-local" required className={fieldClass()} defaultValue={localDate(option?.departure)} /></Input>

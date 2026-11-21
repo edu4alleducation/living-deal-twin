@@ -57,7 +57,8 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
   const deliveryCase = useDeliveryCase(dealId, deal?.revision, nativeEvidence && deal?.status === "active");
   const ongoing = deliveryCase.data?.phase === "ongoing";
-  const { schedule, error: scheduleError } = useSchedule(ongoing);
+  const { schedule, setSchedule, error: scheduleError } = useSchedule(ongoing);
+  const currentOrder = schedule?.orders.find(order => order.deal_id === dealId);
   const panel = selectedPanel ?? (ongoing ? "delivery" : "requirements");
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
@@ -430,7 +431,8 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
       panelRef={panelRef}
     >
       {panel === "delivery" ? (
-        <DeliveryTimeline order={schedule?.orders.find(order => order.deal_id === deal.id)} error={scheduleError} />
+        <DeliveryTimeline order={currentOrder} error={scheduleError}
+          refresh={async () => setSchedule(await productApi.getSchedule())} />
       ) : panel === "counterparty" ? (
         <CounterpartyPanel deal={deal} onEvidence={(companyId, evidenceId) => void openEvidence(evidenceId, companyId)} />
       ) : (
@@ -458,7 +460,7 @@ function TwinDetailContent({ dealId, initialFinding }: TwinDetailProps) {
         </div>
       ) : null}
     </TwinOverview>
-    {ongoing && schedule ? <SharedBenchCalendar schedule={schedule} dealId={deal.id}
+    {ongoing && schedule && currentOrder?.record.inputs ? <SharedBenchCalendar schedule={schedule} dealId={deal.id}
       onSelectCurrent={() => selectSection("delivery")} /> : null}
 
     {jobMessage ? <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{jobMessage}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{!nativeEvidence && job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("actions"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
