@@ -11,7 +11,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, Header, Query, Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -19,18 +19,16 @@ from sqlalchemy.orm import Session, aliased
 from starlette.concurrency import run_in_threadpool
 
 from app.api.routes import _detail, _get_deal
+from app.api.schemas import EVIDENCE_ACTION_TYPES, DealDetail, FindingResponse
 from app.auth import Identity
 from app.config import Settings, get_settings
 from app.db.models import (
     Action,
     Company,
     Deal,
-    Evidence,
     Finding,
     Membership,
-    Opportunity,
     Product,
-    SourceSnapshot,
     User,
     Workspace,
     utc_now,
@@ -496,15 +494,18 @@ def _card(
     sections: tuple[tuple[str, str], ...] = (),
     compact: bool = False,
     template: str = "blue",
+    full_sections: bool = False,
 ) -> dict[str, Any]:
     elements = []
     blocks = [(label, paragraph) for label, paragraph in [(None, text), *sections] if paragraph]
     limit = 1000 // max(len(blocks), 1)
     for label, paragraph in blocks:
         # Reserve space for the next step even when the assessment is long.
-        excerpt = paragraph if len(paragraph) <= limit else paragraph[: limit - 1].rstrip() + "…"
+        excerpt = (
+            paragraph if full_sections or len(paragraph) <= limit
+            else paragraph[: limit - 1].rstrip() + "…"
+        )
         if label and compact:
-            # P100's fixed copy includes a bold check mark inside the section text.
             content = "  \n".join([f"**{label}**", *excerpt.splitlines()])
             elements.append({"tag": "markdown", "content": content, "margin": "4px 0 0 0"})
             continue
@@ -665,13 +666,8 @@ def _attach_pdf(
         job.parameters = {**parameters, "reply_to": intake.parameters["sent_message_id"]}
         workflow = intake.parameters.get("workflow", "p100")
         if workflow == "performance":
-            from app.integrations.feishu_documents import (
-                apply_report,
-                demo_input_labels,
-                pending_document_labels,
-            )
+            from app.integrations.feishu_documents import apply_report
         else:
-            from app.integrations.feishu_p100 import REMAINING
             from app.integrations.feishu_p100 import apply_report as apply_demo_report
         allowed = (
             getattr(settings, "feishu_document_agent", False)
@@ -702,33 +698,8 @@ def _attach_pdf(
             title = "进口清关资料已核对"
         if finding.check_key == "market_product_compliance":
             title = "演练声明已核对"
-        if workflow == "p100":
-            pending = "\n".join(f"• {item.rstrip('。')}" for item in REMAINING.split("，"))
-            risks = ""
-            screening, buttons = "", []
-        else:
-            demo_pending = demo_input_labels(db, twin)
-            pending = _card_bullets(
-                pending_document_labels(db, twin) if demo_pending is None else demo_pending,
-                needs_input=True,
-            )
-            risks = (
-                _pending_risk_bullets(db, twin, _deal_opportunity(db, twin))
-                if demo_pending is None else ""
-            )
-            screening, buttons = _screening_card_section(db, settings, twin)
-        return _card(
-            title,
-            twin.title,
-            _case_link(settings, twin.id, finding.check_key),
-            buttons,
-            sections=(
-                ("核对结果", finding.explanation),
-                ("报价前待办", pending),
-                ("交易方筛查", screening),
-                ("其他核验", risks),
-            ),
-            compact=workflow == "p100",
+        return _verification_card(
+            db, settings, twin, title, result=finding.explanation,
             template="green" if finding.status == "met" else "orange",
         )
     if getattr(settings, "feishu_document_agent", False):
@@ -752,10 +723,8 @@ def _attach_pdf(
         idempotency_key=str(job.event_key),
         notify_feishu=False,
     )
-    return _card(
-        "已接收证据",
-        f"{deal.title}\n修订版本：{updated.result_revision}",
-        _case_link(settings, deal_id),
+    return _verification_card(
+        db, settings, deal, "已接收证据", result=f"修订版本：{updated.result_revision}",
     )
 
 
@@ -825,7 +794,7 @@ def _enquiry(
         retry_demo_adverse_news,
         review_catalog_documents,
     )
-    from app.integrations.feishu_p100 import FINDING, create_twin
+    from app.integrations.feishu_p100 import create_twin
     from app.integrations.import_clearance import assess_clearance
     from app.services.documents import parse_enquiry_pdf
 
@@ -940,25 +909,7 @@ def _enquiry(
         }
         intake_status = "已找到此询盘的商机"
         if job.parameters["workflow"] == "p100":
-            report = db.scalar(
-                select(Finding).where(
-                    Finding.workspace_id == identity.workspace_id,
-                    Finding.deal_id == twin.id,
-                    Finding.check_key == FINDING,
-                    Finding.is_current.is_(True),
-                )
-            )
-            if report is not None and report.status == "unresolved":
-                return _p100_intake_card(
-                    settings, twin.id, twin.title, FINDING, intake_status=intake_status
-                )
-            return _card(
-                twin.title,
-                intake_status,
-                _case_link(settings, twin.id, FINDING),
-                sections=(("当前情况", twin.recommendation_summary),),
-                compact=True,
-            )
+            return _document_intake_card(db, settings, twin, intake_status=intake_status)
         provider = ProviderClient(upstream.client, settings)
         retry_clearance_research(
             db, identity, twin, provider,
@@ -975,9 +926,7 @@ def _enquiry(
             db,
             settings,
             twin,
-            previous.parameters.get("finding_key", CHECK),
             intake_status=intake_status,
-            simulated=previous.parameters.get("simulated") is True,
         )
     if enquiry is not None and research is not None:
         twin = create_enquiry(
@@ -1002,10 +951,10 @@ def _enquiry(
             "finding_key": finding_key,
             "simulated": simulated,
         }
-        return _document_intake_card(db, settings, twin, finding_key, simulated=simulated)
+        return _document_intake_card(db, settings, twin)
     twin = create_twin(db, identity, job.event_key, file, filename)
     job.parameters = {**job.parameters, "deal_id": str(twin.id)}
-    return _p100_intake_card(settings, twin.id, twin.title, FINDING)
+    return _document_intake_card(db, settings, twin)
 
 
 def _card_bullets(items: list[str], *, needs_input: bool = False) -> str:
@@ -1037,218 +986,174 @@ def _quote_deadline(deadline: datetime | None) -> str:
     return f"{deadline.astimezone(timezone(timedelta(hours=8))):%Y-%m-%d %H:%M}（北京时间）"
 
 
-def _deal_opportunity(db: Session, twin: Deal) -> Opportunity | None:
-    if twin.opportunity_id is None:
-        return None
-    return db.scalar(
-        select(Opportunity).where(
-            Opportunity.id == twin.opportunity_id,
-            Opportunity.workspace_id == twin.workspace_id,
-        )
-    )
+_FINDING_TITLES = {
+    "counterparty_screening": "OpenSanctions 筛查",
+    "counterparty_identity": "买方身份核实",
+    "adverse_news": "企业负面新闻与监管记录",
+    "people_adverse_news": "管理层公开记录",
+    "market_product_compliance": "EUR-Lex 官方合规",
+    "market_import_clearance": "进口申报主体及 EORI",
+    "market_import_research": "知乎 · 进口手续调研",
+    "p100_market_requirements": "市场合规调研",
+    "p100_specification": "产品规格匹配",
+}
+_FINDING_KIND_TITLES = {
+    "requirement": "要求核验",
+    "screening": "交易方筛查",
+    "identity": "身份核实",
+    "fit": "商业匹配",
+    "commercial": "商业条款",
+    "adverse_news": "企业负面新闻与监管记录",
+    "people_adverse_news": "管理层公开记录",
+    "export": "出口合规",
+    "import": "进口合规",
+}
 
 
-def _pending_risk_bullets(db: Session, twin: Deal, opportunity: Opportunity | None) -> str:
-    checks = {
-        finding.check_key: finding
-        for finding in db.scalars(
-            select(Finding).where(
-                Finding.workspace_id == twin.workspace_id,
-                Finding.deal_id == twin.id,
-                Finding.is_current.is_(True),
-                Finding.check_key.in_(
-                    (
-                        "counterparty_identity",
-                        "market_export",
-                        "market_import",
-                        "market_import_clearance",
-                        "market_import_research",
-                        "market_product_compliance",
-                        "market_research_context",
-                    )
-                ),
-            )
-        )
+def _verification_item(label: str, status: str, explanation: str = "") -> str:
+    if status == "not_applicable":
+        heading = f"• {label} · 不适用"
+    else:
+        heading = f"• {label} {'✅' if status == 'met' else '⚠️'}"
+    return f"{heading}\n  {explanation}" if explanation else heading
+
+
+def _verification_finding_title(detail: DealDetail, finding: FindingResponse) -> str:
+    key = finding.check_key
+    if key == "counterparty_identity" and any(
+        item.check_key == "hualan_elbe_demo_profile" for item in detail.findings
+    ):
+        return "演练买方档案"
+    if key == "market_export":
+        origin = detail.manufacturer.jurisdiction if detail.manufacturer else None
+        return f"{'中国' if origin == 'CN' else origin or ''}出口合规"
+    if key == "market_import":
+        market = detail.opportunity.market if detail.opportunity else None
+        if market and market.strip().upper() in {
+            "DE", "EU", "GERMANY", "DEUTSCHLAND", "EUROPEAN UNION", "德国", "欧盟",
+        }:
+            return "欧盟贸易资料"
+        return f"{market or ''}进口合规"
+    return _FINDING_TITLES.get(key) or _FINDING_KIND_TITLES.get(finding.kind, "当前判断")
+
+
+def _verification_sections(detail: DealDetail) -> tuple[tuple[str, str], ...]:
+    groups: dict[str, list[str]] = {
+        "产品适配": [],
+        "风险": [],
+        "我方合规": [],
+        "买方合规": [],
+        "其他合规记录": [],
     }
-    labels = []
-    if (conformity := checks.get("market_product_compliance")) and conformity.status != "met":
-        labels.append(conformity.explanation + " ⚠️")
-    identity = checks.get("counterparty_identity")
-    if identity and identity.status != "met":
-        labels.append("补充买方注册编号或 LEI，确认公司主体 ⚠️")
-    if export := checks.get("market_export"):
-        labels.append(export.explanation + (" ⚠️" if "请补充" in export.explanation else ""))
-    if clearance := checks.get("market_import_clearance"):
-        labels.append(clearance.explanation + (" ⚠️" if clearance.status != "met" else ""))
-    elif import_research := checks.get("market_import_research"):
-        labels.append(import_research.explanation)
-    elif market_import := checks.get("market_import"):
-        labels.append(
-            market_import.explanation + (" ⚠️" if "请补充" in market_import.explanation else "")
-        )
-    elif "market_research_context" in checks:
-        market = market_label(opportunity.market or "") if opportunity else ""
-        market = market or "目的地"
-        labels.append(f"{market}进口：暂无产品适用性结论。")
-    return _card_bullets(labels)
+    linked = {item.requirement_id: item for item in detail.findings if item.requirement_id}
+    requirement_ids = {item.id for item in detail.requirements}
+    findings = {item.check_key for item in detail.findings}
+    for requirement in detail.requirements:
+        finding = linked.get(requirement.id)
+        status = requirement.applicability
+        if status == "applicable":
+            status = finding.status if finding else "unresolved"
+        details = []
+        if requirement.test_conditions:
+            details.append("测试条件 · " + "、".join(requirement.test_conditions))
+        if finding and finding.explanation:
+            details.append(finding.explanation)
+        groups["产品适配"].append(_verification_item(requirement.label, status, "。".join(details)))
+
+    for finding in detail.findings:
+        key = finding.check_key
+        if finding.requirement_id in requirement_ids or key in {
+            "hualan_elbe_demo_profile", "market_research_context",
+        }:
+            continue
+        if key == "market_import" and finding.status == "not_applicable" and findings.intersection(
+            {"market_import_clearance", "market_import_research"}
+        ):
+            continue
+        if finding.kind == "fit":
+            group = "产品适配"
+        elif key == "market_import_clearance" and finding.kind == "buyer_import_clearance":
+            group = "买方合规"
+        elif key in {"market_product_compliance", "market_export"} or finding.kind in {
+            "export", "seller_import_clearance",
+        }:
+            group = "我方合规"
+        elif (
+            key.startswith("market_")
+            or key == "p100_market_requirements"
+            or finding.kind == "import"
+        ):
+            group = "其他合规记录"
+        else:
+            group = "风险"
+        explanation = finding.explanation
+        if finding.zhihu_discovery_evidence_id:
+            explanation = f"知乎发现 · 报价前必核。{explanation}"
+        if key == "counterparty_screening" and "OpenSanctions" in explanation:
+            explanation = explanation.split(" · ", 1)[0]
+            if finding.explanation.startswith("已筛查 · 未发现匹配"):
+                explanation = "已筛查，未发现匹配"
+        groups[group].append(_verification_item(
+            _verification_finding_title(detail, finding), finding.status, explanation,
+        ))
+    return tuple((name, "\n".join(items)) for name, items in groups.items() if items)
 
 
-def _screening_card_section(db: Session, settings: Settings, twin: Deal) -> tuple[str, list]:
-    checks = {
-        finding.check_key: finding.explanation
-        for finding in db.scalars(
-            select(Finding).where(
-                Finding.workspace_id == twin.workspace_id,
-                Finding.deal_id == twin.id,
-                Finding.is_current.is_(True),
-                Finding.check_key.in_(
-                    (
-                        "counterparty_screening", "market_import", "market_import_clearance",
-                        "market_import_research", "market_product_compliance",
-                    )
-                ),
-            )
-        )
-    }
-    import_key = next((key for key in (
-        "market_import_clearance", "market_import_research", "market_import",
-    ) if key in checks), None)
-    buttons = [
-        _button(label, {"type": "open_url", "default_url": link})
-        for key, label in (
-            ("counterparty_screening", "查看交易方筛查"),
-            (import_key, "查看进口核验"),
-            ("market_product_compliance", "查看欧盟产品合规"),
-        )
-        if key and key in checks and (link := _case_link(settings, twin.id, key))
-    ]
-    screening = checks.get("counterparty_screening", "")
-    if "OpenSanctions" in screening:
-        result = (
-            "已筛查，未发现匹配"
-            if screening.startswith("已筛查 · 未发现匹配")
-            else screening.split(" · ", 1)[0]
-        )
-        screening = f"{result} (OpenSanctions)"
-    return screening, buttons
-
-
-def _document_intake_card(
+def _verification_card(
     db: Session,
     settings: Settings,
     twin: Deal,
-    finding_key: str,
+    title: str | None,
     *,
-    intake_status: str = "商机已创建",
-    simulated: bool = False,
+    note: str = "",
+    result: str = "",
+    template: str = "blue",
 ) -> dict[str, Any]:
-    from app.integrations.feishu_documents import (
-        clearance_intake_note,
-        demo_input_labels,
-        pending_document_labels,
+    detail = _detail(db, twin)
+    opportunity = detail.opportunity
+    subject = _discussion_title(twin.title, opportunity.market if opportunity else None)
+    heading = title or subject
+    product_sources = {
+        source.source_snapshot_id for source in detail.provenance
+        if source.source_system == "product_document"
+    }
+    materials = (
+        f"已关联 {len(product_sources)} 份我方产品资料。"
+        if product_sources else "暂无关联的我方产品资料。"
     )
-
-    opportunity = _deal_opportunity(db, twin)
-    supplier = (
-        db.scalar(
-            select(Company.legal_name).where(
-                Company.workspace_id == twin.workspace_id,
-                Company.id == twin.manufacturer_company_id,
-            )
-        )
-        if simulated
-        else None
-    )
-    demo_pending = demo_input_labels(db, twin)
-    pending = pending_document_labels(db, twin) if demo_pending is None else demo_pending
-    materials = "已收到买方询盘。"
-    company_documents = db.scalar(
-        select(func.count(Evidence.source_snapshot_id.distinct()))
-        .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
-        .where(
-            Evidence.workspace_id == twin.workspace_id,
-            Evidence.deal_id == twin.id,
-            SourceSnapshot.workspace_id == twin.workspace_id,
-            SourceSnapshot.source_system == "product_document",
-        )
-    )
-    if company_documents:
-        materials += f"已关联 {company_documents} 份我方产品资料。"
-    else:
-        materials += "暂无关联的我方产品资料。"
-    findings = db.scalars(
-        select(Finding)
-        .where(
-            Finding.workspace_id == twin.workspace_id,
-            Finding.deal_id == twin.id,
-            Finding.is_current.is_(True),
-            Finding.requirement_id.is_not(None)
-            | (Finding.check_key == "market_product_compliance"),
-        )
-        .order_by(Finding.check_key)
-    ).all()
-    supported = [finding.explanation for finding in findings if finding.status == "met"]
-    gaps = [
-        finding.explanation
-        for finding in findings
-        if finding.status == "unresolved" and finding.explanation.startswith("已有报告")
-    ]
-    if gaps:
-        materials += "\n" + _card_bullets(gaps)
-    screening, buttons = _screening_card_section(db, settings, twin)
+    if any(source.source_system == "feishu_pdf" for source in detail.provenance):
+        materials = "已收到买方询盘。" + materials
+    actions = [item for item in detail.actions if item.state == "open"]
+    pending = list(dict.fromkeys(item.title for item in actions))
+    accepts_upload = any(item.action_type in EVIDENCE_ACTION_TYPES for item in actions)
+    link = _case_link(settings, twin.id)
+    buttons = [_button("在网页中查看", {"type": "open_url", "default_url": link})] if link else []
     return _card(
-        _discussion_title(twin.title, opportunity.market if opportunity else None),
-        intake_status,
-        _case_link(settings, twin.id, finding_key),
-        buttons,
+        heading, note or subject, buttons=buttons,
         sections=(
-            ("供应商角色", supplier or ""),
+            ("核对结果", result),
+            ("供应商角色", detail.manufacturer.legal_name if detail.manufacturer else ""),
             ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
             ("已有资料", materials),
-            ("已满足", _card_bullets(supported)),
-            ("报价前还需", _card_bullets(pending, needs_input=True)),
-            ("交易方筛查", screening),
-            (
-                "合规与待补资料",
-                _pending_risk_bullets(db, twin, opportunity)
-                if demo_pending is None else clearance_intake_note(db, twin),
-            ),
-            ("提交方式", "请在此卡片的讨论中上传对应文件。" if pending else ""),
+            *_verification_sections(detail),
+            ("下一步", "\n".join(f"• {action}" for action in pending)),
+            ("提交方式", "请在此卡片的讨论中上传对应文件。" if accepts_upload else ""),
         ),
+        template=template,
+        full_sections=True,
     )
 
 
-def _p100_intake_card(
-    settings: Settings,
-    deal_id: uuid.UUID,
-    title: str,
-    finding_key: str,
-    *,
-    intake_status: str = "商机已创建",
+def _document_intake_card(
+    db: Session, settings: Settings, twin: Deal, *, intake_status: str = "商机已创建",
 ) -> dict[str, Any]:
-    return _card(
-        title,
-        intake_status,
-        _case_link(settings, deal_id, finding_key),
-        sections=(
-            ("报价截止", "2026-12-15 16:00（德国时间）"),
-            ("已有资料", "现有性能报告仅覆盖 P90。产品规格初步匹配。"),
-            (
-                "报价前还需",
-                "• 补充 P100 在 20°C 清水、30 米扬程下的实测报告 **✓**\n"
-                "• 核实交易方身份及筛查结果\n"
-                "• 确认德国市场合规要求",
-            ),
-            ("提交方式", "请在此卡片的讨论中上传报告。"),
-        ),
-        compact=True,
-    )
+    return _verification_card(db, settings, twin, None, note=intake_status)
 
 
 def _revise_enquiry(
     db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
 ) -> dict[str, Any]:
-    from app.integrations.feishu_documents import pending_document_labels, revise
+    from app.integrations.feishu_documents import revise
 
     if not getattr(settings, "feishu_document_agent", False) or identity.role not in {
         "owner",
@@ -1271,15 +1176,8 @@ def _revise_enquiry(
         db, identity, target.id, data, filename, ProviderClient(upstream.client, settings)
     )
     job.parameters = {**job.parameters, "workflow": "performance"}
-    return _card(
-        "要求已更新",
-        twin.title,
-        _case_link(settings, twin.id, finding.check_key),
-        sections=(
-            ("核对结果", finding.explanation),
-            ("报价前待办", _card_bullets(pending_document_labels(db, twin), needs_input=True)),
-            ("其他核验", _pending_risk_bullets(db, twin, _deal_opportunity(db, twin))),
-        ),
+    return _verification_card(
+        db, settings, twin, "要求已更新", result=finding.explanation,
         template="green" if finding.status == "met" else "orange",
     )
 
@@ -1338,7 +1236,9 @@ def _report_followup(
                         f"请在本讨论上传 {expected} 的实测报告。",
                         template="orange",
                     )
-            if not any(element.get("content") == "**依据**" for element in elements):
+            if not any(
+                element.get("content") in {"**依据**", "**产品适配**"} for element in elements
+            ):
                 if first_text.startswith(("• 报告型号", "报告型号")):
                     reason = first_text.removeprefix("• ").split("。", 1)[0].rstrip("。") + "。"
                     response = _card("报告未匹配", reason, template="orange")
@@ -1433,9 +1333,13 @@ def _response_for(
                         "type": "open_url", "default_url": schedule_url,
                     })] if schedule_url else []
                     sources = list(dict.fromkeys(str(lead.url) for lead in leads))
-                    buttons.extend(_button("查看知乎依据" if len(sources) == 1 else f"知乎依据 {index}", {
-                        "type": "open_url", "default_url": url,
-                    }) for index, url in enumerate(sources, 1))
+                    buttons.extend(
+                        _button(
+                            "查看知乎依据" if len(sources) == 1 else f"知乎依据 {index}",
+                            {"type": "open_url", "default_url": url},
+                        )
+                        for index, url in enumerate(sources, 1)
+                    )
                     return _card(title, deal.title, buttons=buttons, sections=sections,
                                  template="green" if title in {
                                      "视频验收已确认", "验收改期已确认",
@@ -1597,29 +1501,33 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                     error.code not in RETRYABLE_CHECKS or job.attempts < MAX_ATTEMPTS
                 ):
                     raise
+                card = None
                 if job.operation in {"attach", "conversation", "ask", "status"}:
                     if card := _thread_card(db, job, identity.workspace_id):
                         job.parameters = {
                             **job.parameters,
                             "reply_to": card.parameters["sent_message_id"],
                         }
-                response = (
-                    _card(
-                        "合规文件未匹配" if error.details.get("document_label") else "报告未匹配",
-                        error.message if error.details.get("sources") else "",
-                        sections=(
-                            ("核对结果", "" if error.details.get("sources") else error.message),
-                            ("下一步", error.details.get("next_step", "")),
-                            ("依据", error.details.get("sources", "")),
-                        ),
-                        template="orange",
-                    )
-                    if job.operation == "attach" and error.code == "feishu_report_mismatch"
-                    else _text(_user_error(error))
-                )
                 if job.operation == "attach" and error.code == "feishu_report_mismatch":
+                    title = (
+                        "合规文件未匹配" if error.details.get("document_label") else "报告未匹配"
+                    )
+                    deal_id = _uuid(card.parameters.get("deal_id")) if card else None
+                    if deal_id:
+                        response = _verification_card(
+                            db, settings, _get_deal(db, identity, deal_id), title,
+                            result=error.message, template="orange",
+                        )
+                    else:
+                        response = _card(
+                            title, error.message,
+                            sections=(("下一步", error.details.get("next_step", "")),),
+                            template="orange",
+                        )
                     if expected_model := error.details.get("expected_model"):
                         response["expected_report_model"] = expected_model
+                else:
+                    response = _text(_user_error(error))
             job.response = response
             db.commit()
         message_id = upstream.send(

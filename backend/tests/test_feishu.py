@@ -631,21 +631,10 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     intake_card = json.loads(deliveries[0]["content"])
     assert intake_card["header"]["title"]["content"] == "P100 工业泵 · 德国供货合作"
-    assert intake_card["body"]["vertical_spacing"] == "8px"
     assert "**已有资料**" in deliveries[0]["content"]
-    assert "现有性能报告仅覆盖 P90" in deliveries[0]["content"]
-    assert "**报价前还需**" in deliveries[0]["content"]
-    assert "✅" not in deliveries[0]["content"] and "⚠️" not in deliveries[0]["content"]
-    assert deliveries[0]["content"].count("• ") == 3
-    elements = intake_card["body"]["elements"]
-    assert all(section["margin"] == "4px 0 0 0" for section in elements[1:5])
-    assert [line.rstrip() for line in elements[3]["content"].splitlines()] == [
-        "**报价前还需**",
-        "• 补充 P100 在 20°C 清水、30 米扬程下的实测报告 **✓**",
-        "• 核实交易方身份及筛查结果",
-        "• 确认德国市场合规要求",
-    ]
-    assert elements[4]["content"] == "**提交方式**  \n请在此卡片的讨论中上传报告。"
+    assert "**产品适配**" in deliveries[0]["content"]
+    assert "提供 P100 型号专项测试报告 ⚠️" in deliveries[0]["content"]
+    assert "产品规格匹配 ✅" in deliveries[0]["content"]
     assert "演示案例" not in deliveries[0]["content"]
     assert "**可以接着问**" not in deliveries[0]["content"]
     clean_card_id = "om_" + deliveries[0]["uuid"]
@@ -655,7 +644,7 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
         twin_id = intake.parameters["deal_id"]
         assert intake.parameters["sent_message_id"] == clean_card_id
         assert db.get(Deal, uuid.UUID(twin_id)).commercial_stage == "evaluating"
-    assert f"/twins/{twin_id}?finding=p100_model_test_report" in deliveries[0]["content"]
+    assert f"/twins/{twin_id}" in deliveries[0]["content"]
     twin_url = f"/api/v1/deals/{twin_id}"
     response = client.get(twin_url)
     assert response.status_code == 200
@@ -694,15 +683,15 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     assert "实测达标" in deliveries[1]["content"]
     assert json.loads(deliveries[1]["content"])["header"]["template"] == "green"
     assert "演示案例" not in deliveries[1]["content"]
-    assert "**报价前待办**" in deliveries[1]["content"]
-    assert "✅" not in deliveries[1]["content"] and "⚠️" not in deliveries[1]["content"]
-    assert deliveries[1]["content"].count("• ") == 2
+    assert "**产品适配**" in deliveries[1]["content"]
+    assert "提供 P100 型号专项测试报告 ✅" in deliveries[1]["content"]
+    assert "产品规格匹配 ✅" in deliveries[1]["content"]
     assert "**可以接着问**" not in deliveries[1]["content"]
     assert deliveries[1]["reply_in_thread"] is True
     assert "实测流量为 108 m³/h" in deliveries[1]["content"]
     assert "交易方身份及筛查仍待核实" in deliveries[1]["content"]
     assert "德国市场合规要求仍待确认" in deliveries[1]["content"]
-    assert f"/twins/{twin_id}?finding=p100_model_test_report" in deliveries[1]["content"]
+    assert f"/twins/{twin_id}" in deliveries[1]["content"]
     updated = client.get(twin_url).json()
     assert updated["revision"] == before["revision"] + 1
     assert updated["commercial_stage"] == "evaluating"
@@ -724,8 +713,8 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     repeated["event"]["message"]["parent_id"] = enquiry_id
     assert client.post(f"{ROOT}/events", json=repeated).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
-    assert f"/twins/{twin_id}?" in deliveries[-1]["content"]
-    assert "性能证据缺口已解决" in deliveries[-1]["content"]
+    assert f"/twins/{twin_id}" in deliveries[-1]["content"]
+    assert "提供 P100 型号专项测试报告 ✅" in deliveries[-1]["content"]
     assert "请在此卡片" not in deliveries[-1]["content"]
     assert len(downloads) == 2
     with sessions() as db:
@@ -932,15 +921,15 @@ def test_document_workflow(
     assert "2026-12-18 16:00（北京时间）" in deliveries[-1]["content"]
     assert "**已有资料**" in deliveries[-1]["content"]
     assert "已关联 1 份我方产品资料" in deliveries[-1]["content"]
-    assert "**报价前还需**" in deliveries[-1]["content"]
-    assert f"• 补充 {sku} 实测报告" in deliveries[-1]["content"]
+    assert "**产品适配**" in deliveries[-1]["content"]
+    assert f"{sku} · {metric} ≥ {minimum} {unit} ⚠️" in deliveries[-1]["content"]
     assert condition in deliveries[-1]["content"]
-    assert "• 补充买方注册编号或 LEI" in deliveries[-1]["content"]
+    assert "买方身份核实 ⚠️" in deliveries[-1]["content"]
     assert f"尚未取得 {expected_market} 产品适用通知" in deliveries[-1]["content"]
     assert "按询盘名称筛查，未发现匹配" in deliveries[-1]["content"]
-    assert "**交易方筛查**" in deliveries[-1]["content"]
-    assert "finding=counterparty_screening" in deliveries[-1]["content"]
-    assert "finding=market_import" in deliveries[-1]["content"]
+    assert "**风险**" in deliveries[-1]["content"]
+    assert "OpenSanctions 筛查 ✅" in deliveries[-1]["content"]
+    assert "finding=" not in deliveries[-1]["content"]
     assert "**提交方式**" in deliveries[-1]["content"]
     with sessions() as db:
         intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
@@ -978,7 +967,7 @@ def test_document_workflow(
     assert evidence["provenance"]["source_url"] == "https://example.test/market-research"
     enquiry("om_ax_reuploaded", minimum)
     card = send(_message("ax_create_again", {"text": "/create-twin"}), "om_ax_reuploaded")
-    assert f"/twins/{twin_id}?" in deliveries[-1]["content"]
+    assert f"/twins/{twin_id}" in deliveries[-1]["content"]
     assert [request["kind"] for request in settings.analysis_requests] == ["enquiry", "report"]
 
     foreign_workspace, foreign_user = uuid.uuid4(), uuid.uuid4()
@@ -1053,14 +1042,15 @@ def test_document_workflow(
             header = mismatch_card["header"]
             assert header["title"]["content"] == "报告未匹配"
             assert header["template"] == "orange"
-            result, sources_heading, sources = mismatch_card["body"]["elements"]
-            assert mismatch_card["body"]["vertical_spacing"] == "4px"
+            result_heading, result = mismatch_card["body"]["elements"][1:3]
+            assert result_heading["content"] == "**核对结果**"
             assert result["text"]["content"] == (
                 f"报告型号（{incompatible}）和买方要求（{sku}）不一样。"
             )
-            assert sources_heading["content"] == "**依据**"
-            assert f"• 实测报告：{incompatible} at {condition}" in sources["text"]["content"]
-            assert f"• 买方询盘：Required product model {sku}" in sources["text"]["content"]
+            assert "**产品适配**" in mismatch_reply
+            assert "⚠️" in mismatch_reply
+            assert quote not in mismatch_reply
+            assert "买方询盘：" not in mismatch_reply
             request_count = len(settings.analysis_requests)
             for index, question in enumerate(("你自己看", "什么错了")):
                 previous_deliveries = len(deliveries)
@@ -1106,7 +1096,7 @@ def test_document_workflow(
     send(_message("ax_report", report, message_type="file"), card)
     assert "实测达标" in deliveries[-1]["content"], settings.analysis_responses
     assert f"{observed} {unit}" in deliveries[-1]["content"]
-    assert "• 补充买方注册编号或 LEI" in deliveries[-1]["content"]
+    assert "买方身份核实 ⚠️" in deliveries[-1]["content"]
     assert f"尚未取得 {expected_market} 产品适用通知" in deliveries[-1]["content"]
     after = state()
     assert after["revision"] == before["revision"] + 1
@@ -1380,7 +1370,7 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
     assert initial_statuses["enquiry_performance_3"] == "met"
     assert initial_statuses["enquiry_performance_2"] == "unresolved"
     assert len(initial["actions"]) == 2
-    assert "**已满足**" in deliveries[-1]["content"]
+    assert "**产品适配**" in deliveries[-1]["content"]
     assert "现有报告实测 11 bar" in deliveries[-1]["content"]
     assert "已有报告的测试条件是 20 m head，买方要求 30 m head" in deliveries[-1]["content"]
     assert "⚠️" in deliveries[-1]["content"]
@@ -1421,12 +1411,17 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
         card = deliveries[-1]
         if index in (0, 2):
             assert card["msg_type"] == "interactive"
-            assert quote in card["content"]
-            assert (power if index == 0 else flow) in card["content"]
+            assert quote not in card["content"]
+            assert (power if index == 0 else flow) not in card["content"]
         assert expected in card["content"]
         state = client.get(f"/api/v1/deals/{twin}").json()
         findings = {item["check_key"]: item["status"] for item in state["findings"]}
         assert (findings["enquiry_performance"], findings["enquiry_performance_2"]) == statuses
+        by_requirement = {item["requirement_id"]: item for item in state["findings"]}
+        for requirement in state["requirements"]:
+            status = by_requirement[requirement["id"]]["status"]
+            mark = "✅" if status == "met" else "⚠️"
+            assert f'• {requirement["label"]} {mark}' in card["content"]
 
 
 def test_manual_and_certificate_are_independent_requirements(webhooks):
@@ -1877,8 +1872,9 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             assert "文件已齐" in result
 
     if clearance:
-        assert "知乎发现需核对" in intake["content"]
-        assert "finding=market_import_clearance" in intake["content"]
+        assert "知乎发现 · 报价前必核" in intake["content"]
+        assert "进口申报主体及 EORI ⚠️" in intake["content"]
+        assert "finding=market_import_clearance" not in intake["content"]
 
     declaration_status = "met" if clearance else "unresolved"
     assert_state(initial_revision, "unresolved", declaration_status)
@@ -1927,7 +1923,10 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             "Buyer: Elbe Industrial Safety Test Buyers",
             "Import declarant: Example Customs GmbH", "EORI: DE1122334",
         ])
-        event = _message("approved_eori", {"file_key": "file_eu", "file_name": "approved_eori.pdf"}, message_type="file")
+        event = _message(
+            "approved_eori", {"file_key": "file_eu", "file_name": "approved_eori.pdf"},
+            message_type="file",
+        )
         event["event"]["message"]["parent_id"] = anchor
         before = len(deliveries)
         assert client.post(f"{ROOT}/events", json=event).status_code == 200
@@ -1937,6 +1936,18 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         _release_queued_retry(sessions, minimum_wait=10)
         assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
         assert "进口清关资料已核对" in deliveries[-1]["content"]
+        assert "进口申报主体及 EORI ✅" in deliveries[-1]["content"]
+        assert "进口申报主体及 EORI ⚠️" not in deliveries[-1]["content"]
+        for delivery in (intake, deliveries[-1]):
+            card_elements = json.loads(delivery["content"])["body"]["elements"]
+            buttons = [item for item in card_elements if item["tag"] == "button"]
+            assert len(buttons) == 1
+            assert buttons[0]["text"]["content"] == "在网页中查看"
+            assert buttons[0]["behaviors"][0]["default_url"].endswith(f"/twins/{twin}")
+            assert "查看来源" not in delivery["content"]
+            assert "OpenSanctions 筛查 ✅" in delivery["content"]
+            assert "**我方合规**" in delivery["content"]
+            assert "**买方合规**" in delivery["content"]
         deal = assert_state(initial_revision + 2, "met", "met")
         finding = next(f for f in deal["findings"] if f["is_current"]
                        and f["check_key"] == "market_import_clearance")
