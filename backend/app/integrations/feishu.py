@@ -1234,6 +1234,7 @@ def _verification_card(
     result: str = "",
     template: str = "blue",
 ) -> dict[str, Any]:
+    db.flush()
     detail = _detail(db, twin)
     opportunity = detail.opportunity
     subject = _discussion_title(twin.title, opportunity.market if opportunity else None)

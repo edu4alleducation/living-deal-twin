@@ -2723,7 +2723,9 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
         "Buyer: Elbe Industrial Safety Test Buyers", "Import declarant: Example Customs GmbH",
         "EORI: DE1122334", "Shipment reference: TEST-CRATE-001",
     ])
-    assert "进口清关资料已核对" in upload("confirmed_declarant", confirmation, thread)["content"]
+    ready = upload("confirmed_declarant", confirmation, thread)["content"]
+    assert "进口清关资料已核对" in ready
+    assert "核验已完成，请在网页批准报价" in ready
     approval = client.get(path + "/delivery").json()
     assert not approval["blockers"], approval
 
