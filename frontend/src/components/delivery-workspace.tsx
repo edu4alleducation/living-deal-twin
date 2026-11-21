@@ -501,8 +501,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
                   const time = benchTime.format(new Date(slot.start));
                   const proposalLabel = activeView === "video" ? "拟视频验收 · 待确认" :
                     activeView === "local" ? "拟委托现场代表 · 待核实" : "拟改期";
-                  const marker = proposed ? <p className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${activeView === "local" ?
-                    "border-amber-200/50 bg-amber-300/15 text-amber-100" : "border-emerald-200/55 bg-emerald-300/15 text-emerald-100"}`}>
+                  const marker = proposed ? <p className="rounded-lg border border-emerald-200/55 bg-emerald-300/15 px-2 py-1.5 text-xs font-semibold text-emerald-100">
                     {time} · {proposalLabel}
                   </p> : null;
                   if (current && awaitingReplacement) return <div key={slot.start} className="space-y-1.5">
