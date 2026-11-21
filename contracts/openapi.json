@@ -2804,6 +2804,49 @@
         "title": "RecommendationState",
         "type": "string"
       },
+      "RecoveryDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "current_start": {
+            "format": "date-time",
+            "title": "Current Start",
+            "type": "string"
+          },
+          "decision": {
+            "enum": [
+              "buyer",
+              "qa",
+              "reschedule"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "new_start": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Start"
+          }
+        },
+        "required": [
+          "base_revision",
+          "decision",
+          "current_start"
+        ],
+        "title": "RecoveryDecision",
+        "type": "object"
+      },
       "RecoveryLead": {
         "additionalProperties": false,
         "properties": {
@@ -2833,6 +2876,40 @@
           "action"
         ],
         "title": "RecoveryLead",
+        "type": "object"
+      },
+      "RecoveryWindow": {
+        "additionalProperties": false,
+        "properties": {
+          "assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Assignment"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "occupied_by": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Occupied By"
+          },
+          "slot": {
+            "$ref": "#/components/schemas/TestSlot"
+          }
+        },
+        "required": [
+          "slot"
+        ],
+        "title": "RecoveryWindow",
         "type": "object"
       },
       "RequirementApplicability": {
@@ -3306,6 +3383,13 @@
           },
           "record": {
             "$ref": "#/components/schemas/DeliveryRecord"
+          },
+          "recovery_windows": {
+            "items": {
+              "$ref": "#/components/schemas/RecoveryWindow"
+            },
+            "title": "Recovery Windows",
+            "type": "array"
           },
           "revision": {
             "title": "Revision",
@@ -5481,6 +5565,107 @@
           }
         },
         "summary": "Delivery Decision",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/recovery": {
+      "post": {
+        "operationId": "update_recovery_api_v1_deals__deal_id__delivery_recovery_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecoveryDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedSchedule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Recovery",
         "tags": [
           "delivery"
         ]

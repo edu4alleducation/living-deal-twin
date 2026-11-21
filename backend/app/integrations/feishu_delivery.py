@@ -134,32 +134,12 @@ def _confirm_reschedule(
         raise APIError(
             422, "feishu_delivery_new_window", "请确认改期后的日期和时间，并选择共享排程中的时段。"
         )
-    if old.slot.same_window(target):
-        return
-    for other in current.orders:
-        if other.deal_id == order.deal_id:
-            continue
-        reserved = other.record.reschedules[-1].confirmed if other.record.reschedules else None
-        assigned = other.assignment.slot if other.assignment else None
-        if any(window and window.same_window(target) for window in (reserved, assigned)):
-            raise APIError(409, "feishu_delivery_window_taken", "新时段已被其他订单占用。")
-    proposed = order.model_copy(update={
-        "record": order.record.model_copy(update={"disruption": None}),
-    })
-    if not delivery.candidate(proposed, target):
-        raise APIError(409, "feishu_delivery_window_unusable", "新时段无法满足验收或截货条件。")
-    order.record.reschedules.append(
-        delivery.Reschedule(
-            previous=old.slot, confirmed=target, receipt=receipt,
-            disruption=order.record.disruption,
-        )
-    )
-    order.record.disruption = None
+    delivery.confirm_reschedule(order, target, receipt)
 
 
 def _recovery_leads(provider: ProviderClient) -> list[delivery.RecoveryLead]:
     results = provider.zhihu(
-        "工业泵 工厂验收 FAT 验收员无法到场 远程实时见证 第三方检验", 5, global_search=True
+        "工业设备 工厂验收 FAT 验收员无法到场 远程实时见证 第三方检验", 5, global_search=True
     )
     leads = []
     options = (
@@ -282,12 +262,9 @@ def delivery_reply(
             if not previously_pending:
                 return _describe(current, deal.id)
             intent = previously_pending[0]
-        if intent not in pending:
+        if intent not in {"buyer", "qa"} or not delivery.confirm_remote(order, intent, receipt):
             return _describe(current, deal.id)
-        if intent == "buyer":
-            disruption.buyer = receipt
-        else:
-            disruption.qa = receipt
+        record = order.record
         kind = "delivery.remote_" + intent + "_confirmed"
     record.latest_update = receipt
     delivery.save(db, deal, record, receipt, kind)
@@ -330,12 +307,15 @@ def _describe(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_move: bo
     if disruption and plan.mode == "remote_pending":
         needs = []
         if not disruption.buyer:
-            needs.append("• 买方同意改用视频验收")
+            needs.append("• 买方同意改用视频验收 ⚠️")
         if not disruption.qa:
-            needs.append("• 我方质检确认能按原定时间安排视频验收")
+            needs.append("• 我方质检确认能按原定时间安排视频验收 ⚠️")
         return "建议改为视频验收", (
             ("本单安排（北京时间）", f"验收先保留 {time}。\n若按此时段验收，预计 {arrival} 到货，{impact}。"),
             ("请确认", "\n".join(needs)),
+            ("知乎调研建议", "可用实时视频见证替代现场到场。" if any(
+                _REMOTE.search(lead.title) or "直播" in lead.action for lead in disruption.leads
+            ) else "\n".join(lead.action for lead in disruption.leads)),
         ), disruption.leads
 
     title = "视频验收已确认" if plan.mode == "remote" else "本单验收排程"

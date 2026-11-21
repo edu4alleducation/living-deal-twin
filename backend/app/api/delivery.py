@@ -4,6 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
+from pydantic import AwareDatetime
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
@@ -30,6 +31,12 @@ class CalendarEdit(delivery.BenchCalendar):
     previous_slots: list[delivery.TestSlot]
 
 
+class RecoveryDecision(RevisionRequest):
+    decision: Literal["buyer", "qa", "reschedule"]
+    current_start: AwareDatetime
+    new_start: AwareDatetime | None = None
+
+
 @router.get("/deals/{deal_id}/delivery", response_model=delivery.DeliveryCase)
 def delivery_case(
     deal_id: UUID,
@@ -49,6 +56,41 @@ def delivery_decision(
     result = delivery.decide_quote(db, identity, deal_id, body.base_revision, body.decision)
     db.commit()
     return result
+
+
+@router.post("/deals/{deal_id}/delivery/recovery", response_model=delivery.SharedSchedule)
+def update_recovery(
+    deal_id: UUID,
+    body: RecoveryDecision,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> delivery.SharedSchedule:
+    workspace = delivery.lock_workspace(db, identity)
+    deal = lock_deal(db, identity, deal_id)
+    require_revision(deal, body.base_revision)
+    schedule = delivery.schedule(db, workspace)
+    order = next((item for item in schedule.orders if item.deal_id == deal_id), None)
+    if not order or not order.assignment or order.assignment.slot.start != body.current_start:
+        raise APIError(409, "delivery_plan_changed", "验收排程已变更，请刷新后再确认。")
+    receipt = delivery.Receipt(actor=identity.user_id, at=utc_now())
+    if body.decision == "reschedule":
+        target = next((slot for slot in schedule.slots if slot.start == body.new_start), None)
+        if target is None:
+            raise APIError(422, "delivery_new_window_required", "请选择共享排程中的新时段。")
+        receipt.text = "已记录买方和我方质检同意改期现场验收"
+        changed = delivery.confirm_reschedule(order, target, receipt)
+        kind = "delivery.test_rescheduled"
+    else:
+        party = "买方" if body.decision == "buyer" else "我方质检"
+        receipt.text = f"已记录{party}确认视频验收"
+        changed = delivery.confirm_remote(order, body.decision, receipt)
+        kind = f"delivery.remote_{body.decision}_confirmed"
+    if changed:
+        order.record.latest_update = receipt
+        delivery.save(db, deal, order.record, receipt, kind)
+        schedule = delivery.schedule(db, workspace)
+    db.commit()
+    return schedule
 
 
 @router.put("/deals/{deal_id}/delivery", response_model=delivery.DeliveryCase)
@@ -94,8 +136,7 @@ def update_calendar(
     if body.previous_slots != current.slots:
         raise APIError(409, "calendar_changed", "验收时段已更新，请重新打开编辑。")
     for order in delivery.schedule(db, workspace).orders:
-        if order.record.reschedules:
-            fixed = order.record.reschedules[-1].confirmed
+        if fixed := delivery.fixed_slot(order):
             if not any(slot.same_window(fixed) for slot in body.slots):
                 raise APIError(409, "confirmed_window", "请先为订单确认新的验收时段。")
     workspace.test_slots = body.model_dump(mode="json")["slots"]

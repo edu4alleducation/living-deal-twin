@@ -120,6 +120,12 @@ class Assignment(StrictModel):
     lateness_seconds: int
 
 
+class RecoveryWindow(StrictModel):
+    slot: TestSlot
+    occupied_by: str | None = None
+    assignment: Assignment | None = None
+
+
 class ScheduledOrder(StrictModel):
     deal_id: UUID
     title: str
@@ -127,6 +133,7 @@ class ScheduledOrder(StrictModel):
     record: DeliveryRecord
     assignment: Assignment | None = None
     latest_on_time_slot: TestSlot | None = None
+    recovery_windows: list[RecoveryWindow] = Field(default_factory=list)
 
 
 class SharedSchedule(StrictModel):
@@ -280,6 +287,40 @@ def candidate(order: ScheduledOrder, slot: TestSlot) -> Assignment | None:
     )
 
 
+def confirm_remote(order: ScheduledOrder, party: Literal["buyer", "qa"], receipt: Receipt) -> bool:
+    disruption = order.record.disruption
+    if not disruption or not order.assignment or not disruption.slot.same_window(order.assignment.slot):
+        raise APIError(409, "feishu_delivery_no_remote_plan", "当前没有可确认的视频验收计划。")
+    if getattr(disruption, party):
+        return False
+    setattr(disruption, party, receipt)
+    return True
+
+
+def confirm_reschedule(order: ScheduledOrder, target: TestSlot, receipt: Receipt) -> bool:
+    old = order.assignment
+    if old is None:
+        raise APIError(409, "feishu_delivery_plan_changed", "请核对当前验收排程后再确认改期。")
+    if old.slot.same_window(target):
+        return False
+    window = next((item for item in order.recovery_windows if item.slot.same_window(target)), None)
+    if window and window.occupied_by:
+        raise APIError(409, "feishu_delivery_window_taken", "新时段已被其他订单占用。")
+    if not window or not window.assignment:
+        raise APIError(409, "feishu_delivery_window_unusable", "新时段无法满足验收或截货条件。")
+    order.record.reschedules.append(
+        Reschedule(previous=old.slot, confirmed=target, receipt=receipt, disruption=order.record.disruption)
+    )
+    order.record.disruption = None
+    return True
+
+
+def fixed_slot(order: ScheduledOrder) -> TestSlot | None:
+    if order.record.reschedules:
+        return order.record.reschedules[-1].confirmed
+    return order.record.disruption.slot if order.record.disruption else None
+
+
 def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
     slots = BenchCalendar(slots=workspace.test_slots or []).slots
     orders = []
@@ -292,15 +333,12 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
             orders.append(ScheduledOrder(
                 deal_id=deal.id, title=deal.title, record=record, revision=deal.revision
             ))
-    reserved = {
-        order.record.reschedules[-1].confirmed.start: order.deal_id
-        for order in orders if order.record.reschedules
-    }
+    fixed_slots = {order.deal_id: slot for order in orders if (slot := fixed_slot(order))}
+    reserved = {slot.start for slot in fixed_slots.values()}
     # Reserve explicitly confirmed windows before optimizing the remaining slots.
     plans = {0: ((0, 0, 0, 0, 0), [])}
     for order in orders:
-        if order.record.reschedules:
-            fixed = order.record.reschedules[-1].confirmed
+        if fixed := fixed_slots.get(order.deal_id):
             order.assignment = next(
                 (candidate(order, slot) for slot in slots if fixed.same_window(slot)), None
             )
@@ -328,7 +366,23 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                     following[mask | bit] = next_score, [*assignments, result]
         plans = following
     _, assignments = min(plans.values(), key=lambda plan: plan[0])
-    movable = (order for order in orders if not order.record.reschedules)
+    movable = (order for order in orders if order.deal_id not in fixed_slots)
     for order, assignment in zip(movable, assignments, strict=True):
         order.assignment = assignment
+    occupied = {
+        slot.start: order for order in orders
+        if (slot := (order.assignment.slot if order.assignment else fixed_slots.get(order.deal_id)))
+    }
+    for order in orders:
+        if not order.assignment:
+            continue
+        onsite = order.model_copy(update={"record": order.record.model_copy(update={"disruption": None})})
+        for slot in slots:
+            if slot.same_window(order.assignment.slot):
+                continue
+            other = occupied.get(slot.start)
+            order.recovery_windows.append(RecoveryWindow(
+                slot=slot, occupied_by=other.title if other else None,
+                assignment=None if other else candidate(onsite, slot),
+            ))
     return SharedSchedule(slots=slots, orders=orders)

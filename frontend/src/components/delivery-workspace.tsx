@@ -190,7 +190,7 @@ export function DeliveryTimeline({ order, error, refresh }: {
         <div className="rounded-lg border border-teal-200/35 bg-teal-200/10 p-2.5"><p className="text-xs text-teal-100">新时段</p><time dateTime={change.confirmed.start} className="mt-1 block text-sm font-semibold tabular-nums text-teal-100">{shortDate(change.confirmed.start)}</time></div>
       </div>
       {change.disruption?.reported.text ? <p className="text-xs leading-relaxed text-slate-300">改期原因 · {change.disruption.reported.text}</p> : null}
-      {change.receipt.text ? <p className="text-xs leading-relaxed text-slate-300">飞书确认 · {change.receipt.text}</p> : null}
+      {change.receipt.text ? <p className="text-xs leading-relaxed text-slate-300">{change.receipt.message_id ? "飞书" : "网页"}确认 · {change.receipt.text}</p> : null}
     </div>,
   }));
   const disruption = record.disruption;
@@ -201,7 +201,7 @@ export function DeliveryTimeline({ order, error, refresh }: {
       <p className="text-sm text-slate-300">{disruption.reported.text}</p>
       <p className="text-xs text-teal-100">买方{disruption.buyer ? "已同意" : "待确认"} · QA {disruption.qa ? "已确认" : "待确认"}</p>
       {disruption.leads?.length ? <details className="signal-inset p-3 text-sm">
-        <summary className="cursor-pointer text-teal-100">查看决策依据</summary>
+        <summary className="cursor-pointer text-teal-100">知乎调研建议</summary>
         <ul className="mt-2 space-y-2">{disruption.leads.map(lead => <li key={lead.action}>
           <p>{lead.action}</p><a href={lead.url} target="_blank" rel="noreferrer" className="text-teal-200 underline">知乎搜索 · {lead.title}</a>
         </li>)}</ul>
@@ -259,12 +259,62 @@ function weekOf(date: string) {
   return day.toISOString().slice(0, 10);
 }
 
-export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent }: {
-  schedule: Schedule; dealId: string; onSelectCurrent: () => void;
+export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdate }: {
+  schedule: Schedule; dealId: string; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void;
 }) {
-  const occupied = new Map(schedule.orders.flatMap(order => order.assignment
-    ? [[Date.parse(order.assignment.slot.start), order] as const] : []));
+  const { session } = useSession();
+  const [view, setView] = useState<"current" | "video" | "onsite">("current");
+  const [targetStart, setTargetStart] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
   const focus = schedule.orders.find(order => order.deal_id === dealId);
+  const assignment = focus?.assignment;
+  const disruption = focus?.record.disruption;
+  const windows = focus?.recovery_windows ?? [];
+  const defaultWindow = windows.flatMap(window => window.assignment ? [{ ...window, assignment: window.assignment }] : [])
+    .sort((a, b) => a.assignment.lateness_seconds - b.assignment.lateness_seconds ||
+      a.assignment.freight.cost - b.assignment.freight.cost)[0];
+  const target = windows.find(window => window.slot.start === targetStart) ?? defaultWindow ?? windows[0];
+  const activeView = disruption && assignment ? view : "current";
+  const preview = activeView === "onsite" ? target?.assignment : assignment;
+  const bestOnsite = defaultWindow?.assignment;
+  const recommendVideo = Boolean(assignment && (!bestOnsite ||
+    assignment.lateness_seconds < bestOnsite.lateness_seconds ||
+    (assignment.lateness_seconds === bestOnsite.lateness_seconds && assignment.freight.cost <= bestOnsite.freight.cost)));
+  const occupied = new Map(schedule.orders.flatMap(order => {
+    const slot = (order.deal_id === dealId && activeView === "onsite" && preview
+      ? preview : order.assignment)?.slot;
+    return slot ? [[Date.parse(slot.start), order] as const] : [];
+  }));
+  const canWrite = session?.capabilities.includes("deal_write");
+
+  async function recordDecision(decision: "buyer" | "qa" | "reschedule") {
+    if (!focus || !assignment || busy) return;
+    setBusy(true);
+    setNotice("");
+    setError("");
+    try {
+      const updated = await productApi.decideRecovery(dealId, {
+        base_revision: focus.revision, decision, current_start: assignment.slot.start,
+        new_start: decision === "reschedule" ? target?.slot.start : null,
+      });
+      onUpdate(updated);
+      if (decision === "reschedule") {
+        setTargetStart("");
+        setView("current");
+        setNotice("验收改期已确认，日历和交付时间线已更新。");
+      } else {
+        const mode = updated.orders.find(order => order.deal_id === dealId)?.assignment?.mode;
+        setNotice(mode === "remote" ? "视频验收已确认。" : "已记录本方确认。");
+      }
+    } catch (reason) {
+      setError(errorText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const changes = focus?.record.reschedules ?? [];
   const lastChange = changes.at(-1);
   const previous = lastChange?.previous.start;
@@ -279,6 +329,62 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent }: {
       <span className="text-xs text-slate-300">北京时间</span>
       <Link href="/schedule" className="ml-auto text-sm text-teal-200 hover:underline">查看完整排程 →</Link>
     </header>
+    {disruption && assignment ? <div className="signal-inset mb-4 space-y-4 rounded-xl p-4">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="排程方案">
+        {([
+          ["current", "当前排程"], ["video", "视频验收"], ["onsite", "改期现场验收"],
+        ] as const).map(([key, label]) => <Button key={key} tone={activeView === key ? "default" : "quiet"}
+          aria-pressed={activeView === key} onClick={() => { setView(key); setError(""); setNotice(""); }}>
+          {label}
+          {(key === "video" && recommendVideo) || (key === "onsite" && !recommendVideo) ?
+            <StatusPill tone="good">推荐</StatusPill> : null}
+        </Button>)}
+      </div>
+      <div className="space-y-2 text-sm text-slate-200">
+        {activeView === "current" && assignment.mode === "remote_pending" ?
+          <p>买方验收员无法到场，原时段 {shortDate(assignment.slot.start)} 暂保留。</p> : null}
+        {activeView === "onsite" && windows.length ? <label className="flex flex-wrap items-center gap-2">
+          <span>预览新时段</span>
+          <select className={fieldClass()} value={target?.slot.start ?? ""}
+            onChange={event => { setTargetStart(event.target.value); setError(""); }}>
+            {windows.map(window => <option key={window.slot.start} value={window.slot.start}>
+              {shortDate(window.slot.start)} · {window.occupied_by ? "其他订单占用" : window.assignment ? "可安排" : "不满足验收或截货条件"}
+            </option>)}
+          </select>
+        </label> : null}
+        {activeView === "onsite" && !preview ? <p>
+          {target?.occupied_by ? `该时段由 ${target.occupied_by} 占用。请选择其他时段。` : "这个方案暂无可安排的时段。"}
+        </p> : null}
+        {preview ? <p>
+          {activeView === "onsite" ? `拟从 ${shortDate(assignment.slot.start)} 改到 ` : "验收 "}
+          <strong className="text-white">{shortDate(preview.slot.start)}</strong>
+          {" · "}预计 {shortDate(preview.freight.arrival)} 到货
+          {" · "}<span className={preview.lateness_seconds ? "text-amber-200" : "text-emerald-200"}>
+            {preview.lateness_seconds ? latenessLabel(preview.lateness_seconds) : "预计按时"}
+          </span>
+          {preview.freight.cost ? ` · 额外运费 €${preview.freight.cost}` : null}
+        </p> : null}
+      </div>
+      {activeView === "video" ? <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+        <span>{disruption.buyer ? "✅ 买方已同意" : "⚠️ 待买方同意"}</span>
+        {canWrite && !disruption.buyer ? <Button disabled={busy} onClick={() => void recordDecision("buyer")}>记录买方同意</Button> : null}
+        <span>{disruption.qa ? "✅ 我方质检已确认" : "⚠️ 待我方质检确认可视频验收"}</span>
+        {canWrite && !disruption.qa ? <Button disabled={busy} onClick={() => void recordDecision("qa")}>记录质检确认</Button> : null}
+      </div> : null}
+      {activeView === "onsite" && preview && canWrite ? <div className="space-y-2">
+        <p className="text-xs text-slate-300">收到买方和我方质检对新时段的同意后，即可更新排程。</p>
+        <Button disabled={busy} onClick={() => void recordDecision("reschedule")}>双方已同意，确认改期</Button>
+      </div> : null}
+      {disruption.leads?.length ? <details className="text-sm">
+        <summary className="cursor-pointer font-semibold text-teal-100">知乎调研建议</summary>
+        <ul className="mt-2 space-y-2">{disruption.leads.map(lead => <li key={lead.url}>
+          <p>{lead.action}</p>
+          <a href={lead.url} target="_blank" rel="noreferrer" className="text-teal-200 underline">{lead.title}</a>
+        </li>)}</ul>
+      </details> : null}
+    </div> : null}
+    {notice ? <p className="mb-3 text-sm text-emerald-200" role="status">{notice}</p> : null}
+    {error ? <p className="mb-3 text-sm text-rose-200" role="alert">{error}</p> : null}
     {!weeks.length ? <p className="text-sm text-slate-300">暂无可用验收时段。</p> : null}
     {weeks.map(week => {
       const monday = new Date(`${week}T00:00:00Z`);
@@ -301,19 +407,25 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent }: {
                 {slots.map(slot => {
                   const order = occupied.get(Date.parse(slot.start));
                   const current = order?.deal_id === dealId;
+                  const isPreviewTarget = activeView === "onsite" && target && Date.parse(target.slot.start) === Date.parse(slot.start);
+                  const freedInPreview = activeView === "onsite" && preview && assignment &&
+                    Date.parse(assignment.slot.start) === Date.parse(slot.start);
                   const released = previous && Date.parse(previous) === Date.parse(slot.start);
                   if (!order) return <p key={slot.start} className="px-2 py-1.5 text-xs text-slate-300">
-                    {benchTime.format(new Date(slot.start))} · {released ? "原时段已释放" : "可用"}
+                    {benchTime.format(new Date(slot.start))} · {freedInPreview ? "改期后释放" : released ? "原时段已释放" : "可用"}
                   </p>;
                   const mode = order.assignment?.mode;
-                  const status = mode === "remote_pending" ? "远程见证待确认" : mode === "remote" ? "远程见证已确认" : order.record.reschedules?.length ? "改期已确认" : "现场验收";
+                  const status = current && activeView === "onsite" ? "改期预览" :
+                    current && activeView === "current" && mode === "remote_pending" ? "验收员无法到场" :
+                    mode === "remote_pending" ? "视频验收待确认" : mode === "remote" ? "视频验收已确认" : order.record.reschedules?.length ? "改期已确认" : "现场验收";
+                  const cutoff = current && preview ? preview.freight.cutoff : order.assignment?.freight.cutoff;
                   return <Link key={slot.start} href={current ? "#twin-inspector" : `/twins/${order.deal_id}`}
                     onClick={current ? onSelectCurrent : undefined}
                     aria-current={current ? "true" : undefined}
-                    className={`block rounded-lg border px-2.5 py-2 hover:border-teal-200 ${current ? "border-teal-200/65 bg-teal-400/15" : "border-teal-200/25 bg-teal-200/[.05]"}`}>
-                    <span className="block text-xs font-semibold tabular-nums text-teal-100">{benchTime.format(new Date(slot.start))} · {current ? "本单" : status}</span>
+                    className={`block rounded-lg border px-2.5 py-2 hover:border-teal-200 ${current ? "border-teal-200/65 bg-teal-400/15" : isPreviewTarget ? "border-amber-300/60 bg-amber-300/10" : "border-teal-200/25 bg-teal-200/[.05]"}`}>
+                    <span className="block text-xs font-semibold tabular-nums text-teal-100">{benchTime.format(new Date(slot.start))} · {current ? "本单" : isPreviewTarget ? "时段冲突" : "其他订单"}</span>
                     <span className="mt-1 block break-words text-sm font-medium text-white">{order.title}</span>
-                    <span className="mt-1 block text-xs text-slate-300">{current ? status : ""}{order.assignment ? `${current ? " · " : ""}${benchTime.format(new Date(order.assignment.freight.cutoff))} 截货` : ""}</span>
+                    <span className="mt-1 block text-xs text-slate-300">{status}{cutoff ? ` · ${benchTime.format(new Date(cutoff))} 截货` : ""}</span>
                   </Link>;
                 })}
                 {oldDay && !oldSlotRepresented ? <p className="px-2 text-xs text-slate-300">原时段已释放</p> : null}
@@ -481,7 +593,7 @@ export function DeliverySchedule() {
             买方同意{disruption.buyer ? ` · ${shortDate(disruption.buyer.at)}` : "待确认"} · QA{disruption.qa ? `已确认 ${shortDate(disruption.qa.at)}` : "待确认"}
           </p> : null}
           {disruption.leads?.map(lead => <div key={lead.action}>
-            <p>{lead.action}</p><a href={lead.url} target="_blank" rel="noreferrer" className="break-words text-xs text-teal-200 underline">{lead.title}</a>
+            <p>{lead.action}</p><a href={lead.url} target="_blank" rel="noreferrer" className="break-words text-xs text-teal-200 underline">知乎调研建议 · {lead.title}</a>
           </div>)}
         </div> : null}
       </section>;

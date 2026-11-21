@@ -214,6 +214,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/recovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update Recovery */
+        post: operations["update_recovery_api_v1_deals__deal_id__delivery_recovery_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/documents": {
         parameters: {
             query?: never;
@@ -1616,6 +1633,23 @@ export interface components {
          * @enum {string}
          */
         RecommendationState: "investigate" | "clarify_and_prepare" | "ready_for_next_step" | "deprioritise";
+        /** RecoveryDecision */
+        RecoveryDecision: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Current Start
+             * Format: date-time
+             */
+            current_start: string;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "buyer" | "qa" | "reschedule";
+            /** New Start */
+            new_start?: string | null;
+        };
         /** RecoveryLead */
         RecoveryLead: {
             /** Action */
@@ -1627,6 +1661,13 @@ export interface components {
              * Format: uri
              */
             url: string;
+        };
+        /** RecoveryWindow */
+        RecoveryWindow: {
+            assignment?: components["schemas"]["Assignment"] | null;
+            /** Occupied By */
+            occupied_by?: string | null;
+            slot: components["schemas"]["TestSlot"];
         };
         /**
          * RequirementApplicability
@@ -1779,6 +1820,8 @@ export interface components {
             deal_id: string;
             latest_on_time_slot?: components["schemas"]["TestSlot"] | null;
             record: components["schemas"]["DeliveryRecord"];
+            /** Recovery Windows */
+            recovery_windows?: components["schemas"]["RecoveryWindow"][];
             /** Revision */
             revision: number;
             /** Title */
@@ -2729,6 +2772,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_recovery_api_v1_deals__deal_id__delivery_recovery_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecoveryDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedSchedule"];
                 };
             };
             /** @description Validation Error */

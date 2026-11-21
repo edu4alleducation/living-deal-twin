@@ -2141,7 +2141,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     assert "预计 11-27（周五）12:00 到货，预计按时" in delay
     assert "买方同意改用视频验收" in delay and "我方质检确认" in delay
     assert "11-25（周三）09:00" not in delay
-    assert "知乎依据" in delay and "/schedule" in delay
+    assert "知乎调研建议" in delay and "知乎依据" in delay and "#shared-bench-calendar" in delay
     disrupted = assert_schedule("remote_pending")
     assert disrupted["reported"]["message_id"] == "om_delivery_delay"
     assert disrupted["leads"]
@@ -2155,11 +2155,26 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     assert "是买方同意视频验收，还是我方质检确认能在原定时间配合" in ambiguous
     record = assert_schedule("remote_pending")
     assert not record["buyer"] and not record["qa"]
+    recovery_url = f"/api/v1/deals/{twin}/delivery/recovery"
+    primary = client.get(f"/api/v1/deals/{twin}/delivery").json()
+    body = {"base_revision": primary["revision"], "current_start": at(24, 9)}
+    response = client.post(recovery_url, json={
+        **body, "decision": "reschedule", "new_start": at(25, 9),
+    })
+    assert response.status_code == 409
+    response = client.post(recovery_url, json={**body, "decision": "buyer"})
+    assert response.status_code == 200, response.json()
+    (order,) = [item for item in response.json()["orders"] if item["deal_id"] == twin]
+    windows = {item["slot"]["start"]: item for item in order["recovery_windows"]}
+    assert windows[at(25, 9)]["occupied_by"] == "A 单 · 已核验泵组订单"
+    assert windows[at(25, 11)]["assignment"]["lateness_seconds"] == 19 * 60 * 60
+    assert client.post(recovery_url, json={**body, "decision": "qa"}).status_code == 409
     one_pending = update("buyer_consent", "买方说周二没问题")
     assert "我方质检确认" in one_pending
     assert "买方同意改用视频验收" not in one_pending
     record = assert_schedule("remote_pending")
-    assert record["buyer"]["message_id"] == "om_buyer_consent" and not record["qa"]
+    assert record["buyer"]["actor"] == str(DEMO_USER_ID)
+    assert record["buyer"]["message_id"] is None and not record["qa"]
     update("buyer_repeat", "客户同意周二")
     assert not assert_schedule("remote_pending")["qa"]
     wrong_day = update("wrong_context_day", "他们同意周三")

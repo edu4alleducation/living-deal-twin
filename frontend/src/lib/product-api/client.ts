@@ -93,6 +93,8 @@ export const productApi = {
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/decision`, json("POST", body)),
     updateDelivery: (dealId: string, body: Schemas["DeliveryPlanEdit"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`, json("PUT", body)),
+    decideRecovery: (dealId: string, body: Schemas["RecoveryDecision"]) =>
+        request<Schemas["SharedSchedule"]>(`/deals/${id(dealId)}/delivery/recovery`, json("POST", body)),
     getSchedule: () => request<Schemas["SharedSchedule"]>("/delivery/schedule"),
     updateCalendar: (body: Schemas["CalendarEdit"]) =>
         request<Schemas["SharedSchedule"]>("/delivery/calendar", json("PUT", body)),

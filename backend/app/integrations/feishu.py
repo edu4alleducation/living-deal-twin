@@ -1320,9 +1320,7 @@ def _response_for(
                 if result:
                     title, sections, leads = result
                     twin_url = _case_link(settings, deal.id)
-                    schedule_url = (
-                        twin_url.rsplit("/twins/", 1)[0] + "/schedule" if twin_url else ""
-                    )
+                    schedule_url = twin_url + "#shared-bench-calendar" if twin_url else ""
                     buttons = [_button("查看交付排程", {
                         "type": "open_url", "default_url": schedule_url,
                     })] if schedule_url else []
