@@ -1093,11 +1093,10 @@ def _quote_deadline(deadline: datetime | None) -> str:
 
 
 _FINDING_TITLES = {
-    "counterparty_screening": "OpenSanctions 买方主体筛查",
-    "counterparty_person_screening": "OpenSanctions 买方联系人筛查",
+    **SCREENING_LABELS,
     "counterparty_identity": "买方身份核实",
-    "adverse_news": "企业负面新闻",
-    "people_adverse_news": "负责人负面新闻",
+    "adverse_news": "知乎负面新闻 · 买方企业",
+    "people_adverse_news": "知乎负面新闻 · 买方联系人",
     "market_product_compliance": "EUR-Lex 官方合规",
     "market_import_clearance": "进口申报主体及 EORI",
     "market_import_research": "知乎 · 进口手续调研",
@@ -1110,8 +1109,8 @@ _FINDING_KIND_TITLES = {
     "identity": "身份核实",
     "fit": "商业匹配",
     "commercial": "商业条款",
-    "adverse_news": "企业负面新闻",
-    "people_adverse_news": "负责人负面新闻",
+    "adverse_news": "知乎负面新闻 · 买方企业",
+    "people_adverse_news": "知乎负面新闻 · 买方联系人",
     "export": "出口合规",
     "import": "进口合规",
 }
@@ -1126,10 +1125,8 @@ def _verification_item(label: str, status: str) -> str:
 
 def _verification_finding_title(detail: DealDetail, finding: FindingResponse) -> str:
     key = finding.check_key
-    if key == "counterparty_screening" and finding.status == "met":
-        return "OpenSanctions 筛查未发现匹配"
-    if key == "counterparty_person_screening" and finding.status == "met":
-        return "OpenSanctions 买方联系人筛查未发现匹配"
+    if key in SCREENING_LABELS and finding.status == "met":
+        return f"{SCREENING_LABELS[key]} · 未发现匹配"
     if key == "counterparty_identity" and any(
         item.check_key == "hualan_elbe_demo_profile" for item in detail.findings
     ):

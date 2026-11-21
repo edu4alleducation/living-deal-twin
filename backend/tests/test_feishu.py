@@ -957,7 +957,7 @@ def test_document_workflow(
     assert "买方身份核实 ⚠️" in deliveries[-1]["content"]
     assert f"{country}进口合规 ⚠️" in deliveries[-1]["content"]
     assert "**风险**" in deliveries[-1]["content"]
-    assert "OpenSanctions 筛查未发现匹配 ✅" in deliveries[-1]["content"]
+    assert "OpenSanctions 筛查 · 买方企业 · 未发现匹配 ✅" in deliveries[-1]["content"]
     assert "finding=" not in deliveries[-1]["content"]
     assert "**提交方式**" in deliveries[-1]["content"]
     with sessions() as db:
@@ -1857,7 +1857,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
             news = findings["adverse_news"]
             if settings.adverse_news_available:
                 assert news["status"] == "met"
-                assert "同名的线索" in news["explanation"]
+                assert "未发现同名线索" in news["explanation"]
                 receipt_id, = news["evidence_ids"]
                 assert news["zhihu_search_evidence_id"] == receipt_id
                 assert not news["zhihu_discovery_evidence_id"]
@@ -1978,7 +1978,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
             assert "仅核对询盘名称" not in delivery["content"]
             assert "公司资料确认可提供" not in delivery["content"]
             assert "演练出口资料已备齐" not in delivery["content"]
-            assert "OpenSanctions 筛查未发现匹配 ✅" in delivery["content"]
+            assert "OpenSanctions 筛查 · 买方企业 · 未发现匹配 ✅" in delivery["content"]
             assert "**我方合规**" in delivery["content"]
             assert "**买方合规**" in delivery["content"]
         deal = assert_state(initial_revision + 2, "met", "met")
@@ -2442,7 +2442,7 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
         "score": 0.98,
         "match": True,
         "datasets": ["test_sanctions"],
-        "properties": {"topics": ["sanction"]},
+        "properties": {"topics": ["sanction.counter", "role.pep", "role.pol"]},
     }]
     settings.risk_articles["Lin Example"] = {
         "Title": "Lin Example sworn in as minister",
@@ -2461,8 +2461,9 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
         },
     })
     assert "暂停报价" in card["content"] and "Lin Example" in card["content"]
-    assert "企业负面新闻 ✅" in card["content"]
-    assert "负责人负面新闻 · 政治关联线索 ⚠️" in card["content"]
+    assert "反制裁名单、政治公众人物 PEP" in card["content"]
+    assert "知乎负面新闻 · 买方企业 ✅" in card["content"]
+    assert "知乎负面新闻 · 买方联系人 · 政治关联线索 ⚠️" in card["content"]
     for subject in ("Alden Industrial Buyers", "Lin Example"):
         queries = [query for query in settings.risk_queries if subject in query]
         assert len(queries) == 2

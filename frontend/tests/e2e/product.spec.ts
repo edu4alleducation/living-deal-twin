@@ -379,20 +379,23 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
   await page.route(`**/api/v1/deals/${dealId}`, route => route.fulfill({
     json: {
       ...deal,
-      findings: ['hualan_elbe_demo_profile', 'counterparty_identity', 'adverse_news'].map((key) => ({
+      findings: ['hualan_elbe_demo_profile', 'counterparty_identity', 'adverse_news', 'people_adverse_news', 'counterparty_screening', 'counterparty_person_screening'].map((key) => ({
         ...template,
         id: crypto.randomUUID(),
         check_key: key,
         requirement_id: null,
         status: 'met',
-        zhihu_search_evidence_id: key === 'adverse_news' ? evidenceId : null,
+        zhihu_search_evidence_id: key.endsWith('adverse_news') ? evidenceId : null,
       })),
     },
   }));
   await page.goto(`/twins/${dealId}?finding=adverse_news`);
   const risk = page.getByRole('region', { name: '风险', exact: true });
   await expect(risk.getByRole('button', { name: /演练买方档案.*资料已核对/ })).toBeVisible();
-  const news = risk.getByRole('button', { name: /企业负面新闻/ });
+  const news = risk.getByRole('button', { name: /知乎负面新闻 · 买方企业/ });
+  await expect(risk.getByRole('button', { name: /知乎负面新闻 · 买方联系人/ })).toBeVisible();
+  await expect(risk.getByRole('button', { name: /OpenSanctions 筛查 · 买方企业/ })).toBeVisible();
+  await expect(risk.getByRole('button', { name: /OpenSanctions 筛查 · 买方联系人/ })).toBeVisible();
   await expect(news.locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
   await expect(risk.getByRole('button', { name: '查看知乎检索记录', exact: true })).toBeVisible();
   await expect(risk.getByText('知乎发现 · 报价前必核')).toHaveCount(0);

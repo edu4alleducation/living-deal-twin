@@ -205,7 +205,7 @@ def _authority_excerpt(provider: ProviderClient, url: str, subject: str) -> tupl
 
 def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = False) -> Check:
     key = "people_adverse_news" if person else "adverse_news"
-    role = "负责人" if person else "企业"
+    role = "买方联系人" if person else "买方企业"
     legal_terms = (
         "bribery fraud enforcement prosecution blacklist criminal conviction 法院判决 处罚 犯罪 黑名单"
         if person else
@@ -240,7 +240,7 @@ def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = Fal
     ]
     message = (
         f"{'、'.join(categories) or '同名报道'} · {len(leads)} 条待核对。"
-        if leads else f"知乎本次未发现与该{role}同名的线索。"
+        if leads else f"知乎本次未发现同名线索（{role}）。"
     )
     partial = len(completed) != len(queries)
     if partial:
@@ -588,8 +588,20 @@ def _screen_subject(
         )
     elif result.status == "ok":
         status = "unresolved"
-        candidates = "、".join(item.title for item in result.items[:2])
-        message = f"发现候选匹配：{candidates}。请核对身份和名单记录"
+        candidates = []
+        for item in result.items[:2]:
+            topics = (item.metadata or {}).get("topics") or []
+            labels = []
+            if "sanction" in topics:
+                labels.append("制裁名单")
+            if "sanction.counter" in topics:
+                labels.append("反制裁名单")
+            if "role.pep" in topics:
+                labels.append("政治公众人物 PEP")
+            elif "role.pol" in topics:
+                labels.append("政治人物")
+            candidates.append(f"{item.title}（{'、'.join(labels)}）" if labels else item.title)
+        message = f"发现候选匹配：{'、'.join(candidates)}。请核对身份和名单记录"
         if result.response is not None:
             result = replace(result, items=[*result.items, ProviderItem(
                 "screening-response-" + payload_hash({"name": name, "person": person}),

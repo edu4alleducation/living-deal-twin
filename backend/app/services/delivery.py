@@ -177,8 +177,8 @@ def record_for(deal: Deal) -> DeliveryRecord:
 
 
 SCREENING_LABELS = {
-    "counterparty_screening": "OpenSanctions 买方主体筛查",
-    "counterparty_person_screening": "OpenSanctions 买方联系人筛查",
+    "counterparty_screening": "OpenSanctions 筛查 · 买方企业",
+    "counterparty_person_screening": "OpenSanctions 筛查 · 买方联系人",
 }
 
 

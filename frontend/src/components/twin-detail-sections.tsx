@@ -47,8 +47,8 @@ const findingKindLabels: Record<string, string> = {
   identity: "身份核实",
   fit: "商业匹配",
   commercial: "商业条款",
-  adverse_news: "企业负面新闻",
-  people_adverse_news: "负责人负面新闻",
+  adverse_news: "知乎负面新闻 · 买方企业",
+  people_adverse_news: "知乎负面新闻 · 买方联系人",
   export: "出口合规",
   import: "进口合规",
 };
@@ -341,12 +341,11 @@ function findingAppearance(deal: DealDetail, finding: Finding, demoIdentity: boo
   switch (finding.check_key) {
     case screeningKey:
       return {
-        title: deal.provenance.some((source) => source.source_system === "opensanctions" && source.provenance === "live")
-          ? "OpenSanctions 实时查询" : "OpenSanctions 筛查",
+        title: "OpenSanctions 筛查 · 买方企业",
         asset: "opensanctions.png", icon: "shield", light: true,
       };
     case personScreeningKey:
-      return { title: "OpenSanctions 买方联系人筛查", asset: "opensanctions.png", icon: "shield", light: true };
+      return { title: "OpenSanctions 筛查 · 买方联系人", asset: "opensanctions.png", icon: "shield", light: true };
     case "market_product_compliance":
       return { title: "EUR-Lex 官方合规", asset: "eu.svg", icon: "shield" };
     case "counterparty_identity":
