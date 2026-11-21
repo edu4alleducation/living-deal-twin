@@ -765,11 +765,16 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
 
   disrupted = true;
   await page.reload();
+  await expect(calendar.getByRole('heading', { name: '现场验收无法进行，待确认新方案' })).toBeVisible();
+  await expect(calendar.getByRole('link', { name: /13:00 · 原时段暂留/ })).toBeVisible();
+  await expect(calendar.getByRole('link', { name: /当前安排/ })).toHaveCount(0);
   await expect(calendar.getByRole('button', { name: /视频验收 推荐/ })).toContainText('预计按时');
+  await calendar.getByRole('button', { name: /视频验收 推荐/ }).click();
+  await expect(calendar.getByRole('link', { name: /拟视频验收 · 待确认/ })).toBeVisible();
   await calendar.getByRole('button', { name: /改期现场验收/ }).click();
   await expect(calendar.getByRole('option', { name: /09:00 · 已占用/ })).toHaveAttribute('disabled', '');
-  await expect(calendar.getByText(/13:00 · 原验收时段/)).toBeVisible();
+  await expect(calendar.getByText(/13:00 · 原时段暂留/)).toBeVisible();
   await expect(calendar.getByRole('link', { name: /13:00 · 拟改期/ })).toBeVisible();
   await expect(calendar.getByRole('button', { name: /改期现场验收/ })).toContainText('预计晚到 19 小时');
-  await expect(page.getByText('工厂验收 · 11/25 13:00', { exact: true })).toBeVisible();
+  await expect(page.getByText('原时段暂留 · 11/25 13:00', { exact: true })).toBeVisible();
 });

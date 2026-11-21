@@ -184,6 +184,7 @@ export function DeliveryTimeline({ order, error, refresh }: {
   const [editing, setEditing] = useState<boolean | null>(null);
   if (!order) return <div className="p-6">{error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />}</div>;
   const { assignment, record } = order;
+  const awaitingReplacement = assignment?.mode === "remote_pending";
   const canWrite = session?.capabilities.includes("deal_write");
   const editPlan = canWrite && (editing ?? !record.inputs);
   const changes = record.reschedules ?? [];
@@ -222,15 +223,18 @@ export function DeliveryTimeline({ order, error, refresh }: {
       <Icon name="activity" size={21} />
       <h2 id="delivery-timeline-heading" className="text-xl font-semibold text-white">交付时间线</h2>
       {!record.inputs ? <StatusPill tone="warn">待填写交付条件</StatusPill> : null}
-      {assignment?.lateness_seconds ? <StatusPill tone="warn">{latenessLabel(assignment.lateness_seconds)}</StatusPill> : null}
-      {assignment?.mode === "remote_pending" ? <StatusPill tone="warn">远程见证待确认</StatusPill> : null}
+      {!awaitingReplacement && assignment?.lateness_seconds ? <StatusPill tone="warn">{latenessLabel(assignment.lateness_seconds)}</StatusPill> : null}
+      {awaitingReplacement ? <StatusPill tone="warn">验收待重新确认</StatusPill> : null}
     </header>
     <div className="px-5 py-5 sm:px-6">
       <ol className="ml-1">
         <TimelineEntry completed><p className="font-medium text-white">{shortDate(record.order?.at)} · 订单已确认</p></TimelineEntry>
         {record.inputs ? activity.map(item => <TimelineEntry completed key={item.at}>{item.body}</TimelineEntry>) : null}
-        {record.inputs ? <>
-          <TimelineEntry><p className="font-medium text-white">工厂验收 · {shortDate(assignment?.slot.start)}</p>
+        {record.inputs && awaitingReplacement ? <>
+          <TimelineEntry><p className="font-medium text-amber-100">原时段暂留 · {shortDate(assignment.slot.start)}</p></TimelineEntry>
+          <TimelineEntry><p className="font-medium text-white">到货期限 · {shortDate(record.inputs.due_at)}</p></TimelineEntry>
+        </> : record.inputs ? <>
+          <TimelineEntry><p className="font-medium text-white">{assignment?.mode === "remote" ? "视频验收已确认" : "工厂验收"} · {shortDate(assignment?.slot.start)}</p>
             {assignment ? <p className="mt-1 text-xs text-slate-300">截货 {shortDate(assignment.freight.cutoff)} · 计划发运 {shortDate(assignment.freight.departure)}</p> : null}
           </TimelineEntry>
           <TimelineEntry><p className="font-medium text-white">预计到货 · {shortDate(assignment?.freight.arrival)}</p>
@@ -244,7 +248,9 @@ export function DeliveryTimeline({ order, error, refresh }: {
         {canWrite && !editPlan ? <Button tone="quiet" onClick={() => setEditing(true)}>
           {record.inputs ? "编辑交付条件" : "填写交付条件"}
         </Button> : null}
-        {record.inputs ? <a href="#shared-bench-calendar" className="ml-auto font-semibold hover:underline">查看共享排程 ↓</a> : null}
+        {record.inputs ? <a href="#shared-bench-calendar" className="ml-auto font-semibold hover:underline">
+          {awaitingReplacement ? "比较验收方案 ↓" : "查看共享排程 ↓"}
+        </a> : null}
       </div>
       {record.inputs && !assignment ? <p className="mt-3 text-sm text-slate-300">
         暂无匹配时段。可在<Link href="/schedule" className="text-teal-200 underline">完整排程</Link>中补充或调整验收时段。
@@ -286,6 +292,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const focus = schedule.orders.find(order => order.deal_id === dealId);
   const assignment = focus?.assignment;
   const disruption = focus?.record.disruption;
+  const awaitingReplacement = assignment?.mode === "remote_pending";
   const windows = focus?.recovery_windows ?? [];
   const defaultWindow = windows.flatMap(window => window.assignment ? [{ ...window, assignment: window.assignment }] : [])
     .sort((a, b) => a.assignment.lateness_seconds - b.assignment.lateness_seconds ||
@@ -341,16 +348,20 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
       <Link href="/schedule" className="ml-auto text-sm text-teal-200 hover:underline">查看完整排程 →</Link>
     </header>
     {disruption && assignment ? <div className="mb-5 space-y-4">
-      {assignment.mode === "remote_pending" ? <p className="border-l-2 border-amber-300 pl-3 text-sm font-medium text-amber-100">
-        买方验收员无法到场。{focus?.record.inputs ? `到货期限 ${shortDate(focus.record.inputs.due_at)}。` : ""}
-      </p> : <p className="text-sm font-medium text-emerald-200">视频验收已确认。</p>}
+      {awaitingReplacement ? <div className="space-y-1 border-l-2 border-amber-300 pl-3">
+        <h3 className="text-base font-semibold text-amber-100">现场验收无法进行，待确认新方案</h3>
+        <p className="text-sm text-slate-300">买方验收员无法到场，原时段先保留以便改用视频。
+          {focus?.record.inputs ? ` 到货期限 ${shortDate(focus.record.inputs.due_at)}。` : ""}
+        </p>
+      </div> : null}
       <div className="grid gap-3 sm:grid-cols-2" role="group" aria-label="排程方案">
         <div className="rounded-xl border border-emerald-200/25 bg-emerald-300/[.06]">
           <button type="button" aria-pressed={activeView === "video"}
             onClick={() => { setView(activeView === "video" ? "current" : "video"); setError(""); setNotice(""); }}
             className="grid w-full gap-1.5 rounded-xl p-3 text-left text-sm hover:bg-emerald-300/10 aria-pressed:bg-emerald-300/15 aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-emerald-300">
             <span className="flex flex-wrap items-center gap-2 font-semibold text-white">
-              视频验收 {focus?.recommended_recovery === "video" ? <StatusPill tone="good">推荐</StatusPill> : null}
+              视频验收 {assignment.mode === "remote" ? <StatusPill tone="good">已确认</StatusPill> :
+                focus?.recommended_recovery === "video" ? <StatusPill tone="good">推荐</StatusPill> : null}
             </span>
             <span className="text-slate-300">保留 {shortDate(assignment.slot.start)}</span>
             <ArrivalImpact plan={assignment} />
@@ -361,15 +372,15 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
           onClick={() => { setView(activeView === "onsite" ? "current" : "onsite"); setError(""); setNotice(""); }}
           className="grid content-start gap-1.5 rounded-xl border border-sky-200/25 bg-sky-300/[.05] p-3 text-left text-sm hover:bg-sky-300/10 aria-pressed:bg-sky-300/15 aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-sky-300 disabled:cursor-not-allowed disabled:opacity-60">
           <span className="flex flex-wrap items-center gap-2 font-semibold text-white">
-            改期现场验收 {focus?.recommended_recovery === "onsite" ? <StatusPill tone="good">推荐</StatusPill> : null}
+            改期现场验收 {awaitingReplacement && focus?.recommended_recovery === "onsite" ? <StatusPill tone="good">推荐</StatusPill> : null}
           </span>
           {target?.assignment ? <>
-            <span className="text-slate-300">改到 {shortDate(target.slot.start)}</span>
+            <span className="text-slate-300">可改到 {shortDate(target.slot.start)}</span>
             <ArrivalImpact plan={target.assignment} />
           </> : <span className="text-slate-300">暂无可用时段</span>}
         </button>
       </div>
-      {activeView === "video" ? <div className="flex flex-wrap items-center gap-2 text-sm">
+      {activeView === "video" && awaitingReplacement ? <div className="flex flex-wrap items-center gap-2 text-sm">
         {([
           ["buyer", disruption.buyer, "买方已同意", "记录买方同意", "待买方同意"],
           ["qa", disruption.qa, "质检已确认", "记录质检确认", "待质检确认"],
@@ -423,15 +434,20 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
                   const released = previous && Date.parse(previous) === Date.parse(slot.start);
                   const time = benchTime.format(new Date(slot.start));
                   if (isOriginalSlot) return <p key={slot.start} className="rounded-lg border border-dashed border-slate-300/30 px-2 py-1.5 text-xs text-slate-200">
-                    {time} · 原验收时段
+                    {time} · {awaitingReplacement ? "原时段暂留" : "已确认的视频验收"}
                   </p>;
+                  const unusable = awaitingReplacement && windows.some(window =>
+                    window.slot.start === slot.start && !window.assignment && !window.occupied_by);
                   if (!order) return <p key={slot.start} className="px-2 py-1.5 text-xs text-slate-300">
-                    {time} · {released ? "原时段已释放" : "空闲"}
+                    {time} · {released ? "原时段已释放" : unusable ? "本单不可用" : "空闲"}
                   </p>;
                   const proposed = current && activeView === "onsite";
-                  const label = proposed ? "拟改期" : current ? "当前安排" : "已占用";
+                  const held = current && awaitingReplacement && !proposed;
+                  const label = proposed ? "拟改期" : held ? (activeView === "video" ? "拟视频验收 · 待确认" : "原时段暂留") :
+                    current ? (assignment?.mode === "remote" ? "视频验收已确认" : "当前安排") : "已占用";
                   const style = proposed ? "border-sky-300/70 bg-sky-400/15 text-sky-100" :
-                    current ? "border-teal-200/60 bg-teal-400/15 text-teal-100" :
+                    held ? "border-dashed border-amber-200/50 bg-amber-300/[.06] text-amber-100" :
+                      current ? "border-teal-200/60 bg-teal-400/15 text-teal-100" :
                       "border-amber-300/35 bg-amber-400/[.08] text-amber-100";
                   return <Link key={slot.start} href={current ? "#twin-inspector" : `/twins/${order.deal_id}`}
                     onClick={current ? onSelectCurrent : undefined}
