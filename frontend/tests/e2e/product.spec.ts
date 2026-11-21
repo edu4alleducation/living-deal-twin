@@ -709,6 +709,27 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await page.goto(`/twins/${dealId}`);
   await page.getByRole('button', { name: '确认买方已接受' }).click();
   await expect(page.getByText('待填写交付条件')).toBeVisible();
+  const graph = page.getByRole('group', { name: '商机分身关联图' });
+  const rim = graph.locator('[data-mascot-glow]');
+  const deliveryMascot = graph.locator('span:has(> img[src$="liu-kanshan-clipboard.webp"])');
+  await expect.poll(async () => {
+    const mascotBounds = (await deliveryMascot.boundingBox())!;
+    const rimBounds = (await rim.boundingBox())!;
+    return Math.abs(mascotBounds.width - rimBounds.width) / 2;
+  }).toBeLessThan(1.5);
+  const glow = await rim.evaluate(element => {
+    const light = element as SVGEllipseElement;
+    const svg = light.ownerSVGElement!;
+    svg.pauseAnimations();
+    svg.setCurrentTime(1.34);
+    const before = Number(getComputedStyle(light).opacity);
+    svg.setCurrentTime(1.36);
+    const after = Number(getComputedStyle(light).opacity);
+    svg.unpauseAnimations();
+    return { before, after };
+  });
+  expect(glow.before).toBe(0);
+  expect(glow.after).toBeGreaterThan(0.6);
   const calendar = page.getByRole('region', { name: '共享验收排程' });
   await expect(calendar).toHaveCount(0);
   await expect(page.getByLabel('可开始验收')).toHaveValue('');

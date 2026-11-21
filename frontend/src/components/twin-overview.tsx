@@ -182,7 +182,7 @@ export function TwinOverview({ deal, selected, ongoing, counts, onSelect, panelR
           {mascot}
           <span className={styles.mascotLabel}>履约中</span>
         </button> : <div className={styles.mascot} aria-hidden="true">{mascot}</div>}
-        <TravelingSignals mascotRef={mascotRef} center={center} />
+        <TravelingSignals key={ongoing ? "delivery" : "review"} mascotRef={mascotRef} center={center} />
 
         <button
           type="button"
