@@ -689,8 +689,8 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     assert "**可以接着问**" not in deliveries[1]["content"]
     assert deliveries[1]["reply_in_thread"] is True
     assert "实测流量为 108 m³/h" in deliveries[1]["content"]
-    assert "交易方身份及筛查仍待核实" in deliveries[1]["content"]
-    assert "德国市场合规要求仍待确认" in deliveries[1]["content"]
+    assert "**风险**" in deliveries[1]["content"]
+    assert "市场合规调研 ⚠️" in deliveries[1]["content"]
     assert f"/twins/{twin_id}" in deliveries[1]["content"]
     updated = client.get(twin_url).json()
     assert updated["revision"] == before["revision"] + 1
@@ -922,13 +922,12 @@ def test_document_workflow(
     assert "**已有资料**" in deliveries[-1]["content"]
     assert "已关联 1 份我方产品资料" in deliveries[-1]["content"]
     assert "**产品适配**" in deliveries[-1]["content"]
-    assert f"{sku} · {metric} ≥ {minimum} {unit} ⚠️" in deliveries[-1]["content"]
+    assert f"{sku} · {metric} ≥ {minimum} {unit}（{condition}） ⚠️" in deliveries[-1]["content"]
     assert condition in deliveries[-1]["content"]
     assert "买方身份核实 ⚠️" in deliveries[-1]["content"]
-    assert f"尚未取得 {expected_market} 产品适用通知" in deliveries[-1]["content"]
-    assert "按询盘名称筛查，未发现匹配" in deliveries[-1]["content"]
+    assert f"{country}进口合规 ⚠️" in deliveries[-1]["content"]
     assert "**风险**" in deliveries[-1]["content"]
-    assert "OpenSanctions 筛查 ✅" in deliveries[-1]["content"]
+    assert "OpenSanctions 筛查未发现匹配 ✅" in deliveries[-1]["content"]
     assert "finding=" not in deliveries[-1]["content"]
     assert "**提交方式**" in deliveries[-1]["content"]
     with sessions() as db:
@@ -1097,7 +1096,7 @@ def test_document_workflow(
     assert "实测达标" in deliveries[-1]["content"], settings.analysis_responses
     assert f"{observed} {unit}" in deliveries[-1]["content"]
     assert "买方身份核实 ⚠️" in deliveries[-1]["content"]
-    assert f"尚未取得 {expected_market} 产品适用通知" in deliveries[-1]["content"]
+    assert f"{country}进口合规 ⚠️" in deliveries[-1]["content"]
     after = state()
     assert after["revision"] == before["revision"] + 1
     assert after["actions"][0]["state"] == "completed"
@@ -1371,8 +1370,8 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
     assert initial_statuses["enquiry_performance_2"] == "unresolved"
     assert len(initial["actions"]) == 2
     assert "**产品适配**" in deliveries[-1]["content"]
-    assert "现有报告实测 11 bar" in deliveries[-1]["content"]
-    assert "已有报告的测试条件是 20 m head，买方要求 30 m head" in deliveries[-1]["content"]
+    assert "现有报告实测 11 bar" not in deliveries[-1]["content"]
+    assert "30 m head） ⚠️" in deliveries[-1]["content"]
     assert "⚠️" in deliveries[-1]["content"]
 
     for index, (model, metric, value, unit, condition, expected, statuses) in enumerate(
@@ -1421,7 +1420,9 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
         for requirement in state["requirements"]:
             status = by_requirement[requirement["id"]]["status"]
             mark = "✅" if status == "met" else "⚠️"
-            assert f'• {requirement["label"]} {mark}' in card["content"]
+            conditions = requirement["test_conditions"]
+            condition_label = f"（{'、'.join(conditions)}）" if conditions else ""
+            assert f'• {requirement["label"]}{condition_label} {mark}' in card["content"]
 
 
 def test_manual_and_certificate_are_independent_requirements(webhooks):
@@ -1797,7 +1798,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
     prompt = send(_message("start_eu", {"text": "/start"}))
     intake = reply("enquiry_eu", data, "om_" + prompt["uuid"])
     if not matching_dossier:
-        assert "2023/1230" in intake["content"]
+        assert "EUR-Lex 官方合规 ⚠️" in intake["content"]
     anchor = "om_" + intake["uuid"]
     card = json.loads(intake["content"])
     url = next(
@@ -1847,7 +1848,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         assert any(f["check_key"] == "market_import_research" for f in deal["findings"])
         assert not any(f["zhihu_discovery_evidence_id"] for f in deal["findings"])
         assert not any("EORI" in action["title"] for action in deal["actions"])
-        assert "目的地进口要求待调研" in intake["content"]
+        assert "知乎 · 进口手续调研 ⚠️" in intake["content"]
         settings.clearance_lead = True
         settings.adverse_news_available = True
         intake = reply("enquiry_eu_retry", data, "om_" + prompt["uuid"])
@@ -1872,7 +1873,6 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             assert "文件已齐" in result
 
     if clearance:
-        assert "知乎发现 · 报价前必核" in intake["content"]
         assert "进口申报主体及 EORI ⚠️" in intake["content"]
         assert "finding=market_import_clearance" not in intake["content"]
 
@@ -1945,7 +1945,10 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             assert buttons[0]["text"]["content"] == "在网页中查看"
             assert buttons[0]["behaviors"][0]["default_url"].endswith(f"/twins/{twin}")
             assert "查看来源" not in delivery["content"]
-            assert "OpenSanctions 筛查 ✅" in delivery["content"]
+            assert "仅核对询盘名称" not in delivery["content"]
+            assert "公司资料确认可提供" not in delivery["content"]
+            assert "演练出口资料已备齐" not in delivery["content"]
+            assert "OpenSanctions 筛查未发现匹配 ✅" in delivery["content"]
             assert "**我方合规**" in delivery["content"]
             assert "**买方合规**" in delivery["content"]
         deal = assert_state(initial_revision + 2, "met", "met")
@@ -1989,7 +1992,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             assert "HL-F180" in result["content"] and sku in result["content"]
             assert_state(2, "met", "unresolved")
         else:
-            assert "演练声明已核对" in result["content"]
+            assert "符合性声明范围已核对" in result["content"]
             deal = assert_state(3, "met", "met")
             assert all(action["state"] == "completed" for action in deal["actions"])
             ask("needed_after_declaration", 0)

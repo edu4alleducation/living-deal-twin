@@ -696,10 +696,12 @@ def _attach_pdf(
             title = "文件已核验"
         if finding.check_key == "market_import_clearance":
             title = "进口清关资料已核对"
+        result = finding.explanation
         if finding.check_key == "market_product_compliance":
-            title = "演练声明已核对"
+            title = "符合性声明范围已核对"
+            result = ""
         return _verification_card(
-            db, settings, twin, title, result=finding.explanation,
+            db, settings, twin, title, result=result,
             template="green" if finding.status == "met" else "orange",
         )
     if getattr(settings, "feishu_document_agent", False):
@@ -1010,20 +1012,21 @@ _FINDING_KIND_TITLES = {
 }
 
 
-def _verification_item(label: str, status: str, explanation: str = "") -> str:
+def _verification_item(label: str, status: str) -> str:
+    label = " ".join(label.split())
     if status == "not_applicable":
-        heading = f"• {label} · 不适用"
-    else:
-        heading = f"• {label} {'✅' if status == 'met' else '⚠️'}"
-    return f"{heading}\n  {explanation}" if explanation else heading
+        return f"• {label} · 不适用"
+    return f"• {label} {'✅' if status == 'met' else '⚠️'}"
 
 
 def _verification_finding_title(detail: DealDetail, finding: FindingResponse) -> str:
     key = finding.check_key
+    if key == "counterparty_screening" and finding.status == "met":
+        return "OpenSanctions 筛查未发现匹配"
     if key == "counterparty_identity" and any(
         item.check_key == "hualan_elbe_demo_profile" for item in detail.findings
     ):
-        return "演练买方档案"
+        return "买方资料"
     if key == "market_export":
         origin = detail.manufacturer.jurisdiction if detail.manufacturer else None
         return f"{'中国' if origin == 'CN' else origin or ''}出口合规"
@@ -1053,12 +1056,10 @@ def _verification_sections(detail: DealDetail) -> tuple[tuple[str, str], ...]:
         status = requirement.applicability
         if status == "applicable":
             status = finding.status if finding else "unresolved"
-        details = []
+        label = requirement.label
         if requirement.test_conditions:
-            details.append("测试条件 · " + "、".join(requirement.test_conditions))
-        if finding and finding.explanation:
-            details.append(finding.explanation)
-        groups["产品适配"].append(_verification_item(requirement.label, status, "。".join(details)))
+            label += "（" + "、".join(requirement.test_conditions) + "）"
+        groups["产品适配"].append(_verification_item(label, status))
 
     for finding in detail.findings:
         key = finding.check_key
@@ -1086,15 +1087,8 @@ def _verification_sections(detail: DealDetail) -> tuple[tuple[str, str], ...]:
             group = "其他合规记录"
         else:
             group = "风险"
-        explanation = finding.explanation
-        if finding.zhihu_discovery_evidence_id:
-            explanation = f"知乎发现 · 报价前必核。{explanation}"
-        if key == "counterparty_screening" and "OpenSanctions" in explanation:
-            explanation = explanation.split(" · ", 1)[0]
-            if finding.explanation.startswith("已筛查 · 未发现匹配"):
-                explanation = "已筛查，未发现匹配"
         groups[group].append(_verification_item(
-            _verification_finding_title(detail, finding), finding.status, explanation,
+            _verification_finding_title(detail, finding), finding.status,
         ))
     return tuple((name, "\n".join(items)) for name, items in groups.items() if items)
 
