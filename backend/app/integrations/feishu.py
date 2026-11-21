@@ -1639,7 +1639,7 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         if job.operation == RECOVERY_RESEARCH:
             from app.integrations.feishu_delivery import active_research_disruption
 
-            deal = db.get(Deal, uuid.UUID(job.parameters["deal_id"]))
+            deal = db.get(Deal, uuid.UUID(job.parameters["deal_id"]), populate_existing=True)
             if not active_research_disruption(deal, job.parameters["report_id"]):
                 _finish_job(db, job)
                 return "skipped"
