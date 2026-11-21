@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     supabase_secret_key: SecretStr | None = None
     evidence_bucket: str = "deal-evidence"
     zhihu_access_secret: SecretStr | None = None
+    zhihu_backup_access_secret: SecretStr | None = None
     zhihu_knowledge_base_id: str | None = None
     zhihu_knowledge_base_workspace_id: uuid.UUID | None = None
     opensanctions_api_key: SecretStr | None = None

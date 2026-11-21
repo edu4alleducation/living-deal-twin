@@ -346,3 +346,70 @@ def test_eping_distinguishes_missing_credentials_empty_results_and_invalid_respo
             WTO_API_KEY=SecretStr("test-placeholder"),
         )
         assert client.eping("test", 1).status == expected
+
+
+def test_zhida_uses_backup_until_next_beijing_quota_day(monkeypatch):
+    from datetime import date
+
+    today = date(2026, 11, 21)
+    monkeypatch.setattr("app.integrations.providers._zhihu_quota_day", lambda: today)
+    requests = []
+    def respond(request):
+        secret = request.headers["Authorization"]
+        requests.append(secret)
+        if secret == "Bearer chat-primary" and today.day == 21:
+            return httpx.Response(429, json={"error": {"code": "insufficient_quota"}})
+        return httpx.Response(200, json={"choices": [
+            {"finish_reason": "stop", "message": {"content": "你好"}}
+        ]})
+
+    client = providers(respond, zhihu_access_secret=SecretStr("chat-primary"),
+                       zhihu_backup_access_secret=SecretStr("chat-backup"))
+    assert client.zhida_completion("zhida-fast-1p5", "Greet", "hello") == "你好"
+    # Separate provider instances in the same worker reuse the quota result.
+    assert ProviderClient(client.client, client.settings).zhida_completion(
+        "zhida-thinking-1p5", "Greet", "hello"
+    ) == "你好"
+    today = date(2026, 11, 22)
+    assert client.zhida_completion("zhida-fast-1p5", "Greet", "hello") == "你好"
+    assert requests == ["Bearer chat-primary", "Bearer chat-backup", "Bearer chat-backup", "Bearer chat-primary"]
+
+
+def test_zhihu_quota_failover_is_scoped_to_the_exhausted_capability(monkeypatch):
+    from datetime import date
+
+    monkeypatch.setattr("app.integrations.providers._zhihu_quota_day", lambda: date(2026, 11, 21))
+    requests = []
+    def respond(request):
+        secret = request.headers["Authorization"]
+        endpoint = request.url.path.rsplit("/", 1)[-1]
+        requests.append((endpoint, secret))
+        exhausted = endpoint == "global_search" and secret == "Bearer search-primary"
+        return httpx.Response(200, json={"Code": 30002 if exhausted else 0, "Data": {"Items": []}})
+
+    client = providers(respond, zhihu_access_secret=SecretStr("search-primary"),
+                       zhihu_backup_access_secret=SecretStr("search-backup"))
+    assert client.zhihu("test", 1, global_search=True).status == "no_results"
+    assert client.zhihu("test", 1).status == "no_results"
+    assert requests == [
+        ("global_search", "Bearer search-primary"),
+        ("global_search", "Bearer search-backup"),
+        ("zhihu_search", "Bearer search-primary"),
+    ]
+
+
+def test_zhihu_transient_rate_limit_keeps_existing_retry_behavior():
+    from app.integrations.providers import ProviderRateLimit
+    import pytest
+
+    requests = []
+    def respond(request):
+        requests.append(request.headers["Authorization"])
+        return httpx.Response(429, headers={"Retry-After": "45"})
+
+    client = providers(respond, zhihu_access_secret=SecretStr("throttle-primary"),
+                       zhihu_backup_access_secret=SecretStr("throttle-backup"))
+    with pytest.raises(ProviderRateLimit) as error:
+        client.zhihu("test", 1, global_search=True, defer_rate_limit=True)
+    assert error.value.retry_after == 45
+    assert requests == ["Bearer throttle-primary"]

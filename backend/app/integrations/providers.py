@@ -7,9 +7,11 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from email.utils import parsedate_to_datetime
+from threading import Lock
 from time import sleep
 from typing import Any, Literal
 from urllib.parse import quote, urlencode, urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx
 from pydantic import SecretStr
@@ -42,6 +44,10 @@ EPING_DOCUMENT_ENDPOINT = "https://eping.wto.org/en/DOL/GetDocument"
 ZHIDA_FAST = "zhida-fast-1p5"
 ZHIDA_THINKING = "zhida-thinking-1p5"
 ZHIDA_AGENT = "zhida-agent"
+_ZHIHU_TIMEZONE = ZoneInfo("Asia/Shanghai")
+_zhihu_quota_lock = Lock()
+_zhihu_exhausted: dict[tuple[str, str], date] = {}
+
 TED_FIELDS = [
     "publication-number",
     "notice-title",
@@ -114,6 +120,26 @@ class ProviderRateLimit(UpstreamError):
             self.retry_after = min(3600, max(1, seconds))
         except (ValueError, TypeError, OverflowError):
             pass
+
+
+class ProviderQuotaExceeded(ProviderRateLimit):
+    pass
+
+
+def _zhihu_quota_day() -> date:
+    return datetime.now(_ZHIHU_TIMEZONE).date()
+
+
+def _check_zhihu_http_quota(response: httpx.Response) -> None:
+    if response.status_code not in {402, 429}:
+        return
+    try:
+        payload = response.json()
+    except ValueError:
+        return
+    error = payload.get("error") if isinstance(payload, dict) else None
+    if isinstance(error, dict) and error.get("code") == "insufficient_quota":
+        raise ProviderQuotaExceeded(response.headers.get("Retry-After"))
 
 
 def payload_hash(value: Any) -> str:
@@ -312,10 +338,12 @@ class ProviderClient:
 
     def _request(
         self, method: str, url: str, *, retry_rate_limit: bool = False,
-        defer_rate_limit: bool = False, **kwargs: Any,
+        defer_rate_limit: bool = False, zhihu: bool = False, **kwargs: Any,
     ) -> JsonObject:
         try:
             response = self.client.request(method, url, **kwargs)
+            if zhihu:
+                _check_zhihu_http_quota(response)
             if defer_rate_limit and response.status_code == 429:
                 raise ProviderRateLimit(response.headers.get("Retry-After"))
             if retry_rate_limit and response.status_code == 429:
@@ -324,6 +352,8 @@ class ProviderClient:
                 if wait <= 3:
                     sleep(wait)
                     response = self.client.request(method, url, **kwargs)
+                    if zhihu:
+                        _check_zhihu_http_quota(response)
                     if response.status_code == 429:
                         raise ProviderRateLimit(response.headers.get("Retry-After"))
                 else:
@@ -536,16 +566,45 @@ class ProviderClient:
             metadata=metadata,
         )
 
-    def _zhihu_headers(self) -> dict[str, str]:
-        secret = _secret(self.settings.zhihu_access_secret)
+    def _zhihu_keys(self) -> list[str]:
+        primary = _secret(self.settings.zhihu_access_secret)
+        backup = _secret(getattr(self.settings, "zhihu_backup_access_secret", None))
+        return list(dict.fromkeys(key for key in (primary, backup) if key))
+
+    def _zhihu_headers(self, secret: str | None = None) -> dict[str, str]:
+        if secret is None:
+            secret = _secret(self.settings.zhihu_access_secret)
         return {
             "Authorization": f"Bearer {secret}",
             "X-Request-Timestamp": str(int(datetime.now(UTC).timestamp())),
             "Content-Type": "application/json",
         }
 
+    def _zhihu_request(self, method: str, path: str, capability: str, **kwargs: Any) -> JsonObject:
+        keys = self._zhihu_keys()
+        if not keys:
+            raise UpstreamError("Zhihu is unconfigured.")
+        for key in keys:
+            quota_key = (hashlib.sha256(key.encode()).hexdigest(), capability)
+            today = _zhihu_quota_day()
+            with _zhihu_quota_lock:
+                if _zhihu_exhausted.get(quota_key) == today:
+                    continue
+            try:
+                response = self._request(
+                    method, ZHIHU_ENDPOINT + path, headers=self._zhihu_headers(key),
+                    zhihu=True, **kwargs,
+                )
+                if response.get("Code") == 30002:
+                    raise ProviderQuotaExceeded(None)
+                return response
+            except ProviderQuotaExceeded:
+                with _zhihu_quota_lock:
+                    _zhihu_exhausted[quota_key] = today
+        raise ProviderQuotaExceeded(None)
+
     def analysis_ready(self) -> bool:
-        return bool(_secret(self.settings.zhihu_access_secret))
+        return bool(self._zhihu_keys())
 
     def analysis_completion(
         self, model: str, instructions: str, content: str, *, schema: JsonObject
@@ -558,10 +617,8 @@ class ProviderClient:
     def zhida_completion(self, model: str, instructions: str, content: str) -> str:
         prompt = f"{instructions}\n\n<input_json>\n{content}\n</input_json>"
         read_timeout = {ZHIDA_FAST: 20.0, ZHIDA_THINKING: 35.0, ZHIDA_AGENT: 45.0}[model]
-        payload = self._request(
-            "POST",
-            ZHIHU_ENDPOINT + "/v1/chat/completions",
-            headers=self._zhihu_headers(),
+        payload = self._zhihu_request(
+            "POST", "/v1/chat/completions", "zhida_openai",
             timeout=httpx.Timeout(read_timeout, connect=5.0),
             retry_rate_limit=True,
             json={
@@ -582,12 +639,10 @@ class ProviderClient:
         self, method: str, path: str, *, defer_rate_limit: bool = False,
         include_envelope: bool = False, **kwargs: Any,
     ) -> JsonObject:
-        payload = self._request(
-            method, ZHIHU_ENDPOINT + path, headers=self._zhihu_headers(),
-            defer_rate_limit=defer_rate_limit, **kwargs,
-        )
+        capability = "knowledge" if path.startswith("/api/v1/knowledge/") else path.rsplit("/", 1)[-1]
+        payload = self._zhihu_request(method, path, capability, defer_rate_limit=defer_rate_limit, **kwargs)
         code = payload.get("Code")
-        if code == 30001 or code == 30002:
+        if code == 30001:
             if defer_rate_limit:
                 raise ProviderRateLimit(None)
             raise UpstreamError("Zhihu quota or rate limit was reached.")
@@ -603,7 +658,7 @@ class ProviderClient:
         defer_rate_limit: bool = False,
     ) -> ProviderResult[ProviderItem]:
         provider = "zhihu_global" if global_search else "zhihu"
-        if not _secret(self.settings.zhihu_access_secret):
+        if not self.analysis_ready():
             return self.unconfigured(provider, "Zhihu search is unconfigured.")
         endpoint = "global_search" if global_search else "zhihu_search"
         try:
@@ -620,8 +675,10 @@ class ProviderClient:
                 if not (source_url or global_search):
                     continue
                 items.append(self._zhihu_result(record, global_search))
-        except ProviderRateLimit:
-            raise
+        except ProviderRateLimit as exc:
+            if defer_rate_limit:
+                raise
+            return self.unavailable(provider, exc)
         except UpstreamError as exc:
             return self.unavailable(provider, exc)
         return self._success(
@@ -654,7 +711,7 @@ class ProviderClient:
 
     def zhihu_rag(self, query: str, limit: int) -> ProviderResult[ProviderItem]:
         base_id = _text(self.settings.zhihu_knowledge_base_id)
-        if not _secret(self.settings.zhihu_access_secret) or not re.fullmatch(r"[0-9]+", base_id):
+        if not self.analysis_ready() or not re.fullmatch(r"[0-9]+", base_id):
             return self.unconfigured(
                 "zhihu_rag", "A dedicated Zhihu knowledge base is unconfigured."
             )
