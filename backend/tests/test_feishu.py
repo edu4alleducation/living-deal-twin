@@ -2141,7 +2141,9 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     assert "是买方同意视频验收，还是我方质检确认能在原定时间配合" in ambiguous
     record = assert_schedule("remote_pending")
     assert not record["buyer"] and not record["qa"]
-    update("buyer_consent", "买方说周二没问题")
+    one_pending = update("buyer_consent", "买方说周二没问题")
+    assert "我方质检确认" in one_pending
+    assert "买方同意改用视频验收" not in one_pending
     record = assert_schedule("remote_pending")
     assert record["buyer"]["message_id"] == "om_buyer_consent" and not record["qa"]
     update("buyer_repeat", "客户同意周二")
@@ -2199,6 +2201,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     assert "验收改期已确认" in moved
     assert "原定 11-24（周二）09:00 → 改为 11-25（周三）11:00" in moved
     assert "预计 11-28（周六）12:00 到货，比买方要求晚 19 小时" in moved
+    assert "请先核对能否提前发运" in moved
     updated_schedule = client.get("/api/v1/delivery/schedule").json()
     orders = {row["deal_id"]: row for row in updated_schedule["orders"]}
     assert orders[twin]["assignment"]["slot"]["start"] == at(25, 11)

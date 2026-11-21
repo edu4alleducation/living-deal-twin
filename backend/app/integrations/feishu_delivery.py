@@ -318,11 +318,13 @@ def _describe(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_move: bo
         impact = "预计按时"
 
     time = _card_time(plan.slot.start)
+    late_action = "请先核对能否提前发运。若仍会晚到，请与买方确认新的到货时间。" if plan.lateness_seconds else ""
     moved = order.record.reschedules[-1] if show_move and order.record.reschedules else None
     if moved:
         return "验收改期已确认", (
             ("验收时间（北京时间）", f"原定 {_card_time(moved.previous.start)} → 改为 {time}"),
             ("到货影响", f"预计 {arrival} 到货，{impact}。"),
+            ("下一步", late_action),
         ), []
 
     if disruption and plan.mode == "remote_pending":
@@ -339,4 +341,5 @@ def _describe(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_move: bo
     title = "视频验收已确认" if plan.mode == "remote" else "本单验收排程"
     return title, (
         ("本单安排（北京时间）", f"验收 {time}。\n预计 {arrival} 到货，{impact}。"),
+        ("下一步", late_action),
     ), []
