@@ -2570,3 +2570,12 @@ def test_short_reschedule_asks_only_when_multiple_eligible_windows_match():
     order.recovery_windows[1].occupied_by = "Other order"
     _confirm_reschedule(order, order, snapshot, update, receipt)
     assert order.record.reschedules[-1].confirmed == slots[1]
+
+
+def test_explicit_calendar_command_is_available_without_zhida():
+    from types import SimpleNamespace
+    from app.integrations.feishu_delivery import _interpret
+
+    unavailable = SimpleNamespace(analysis_ready=lambda: False)
+    assert _interpret(unavailable, "改到周三11点", None, None).intent == "reschedule"
+    assert _interpret(unavailable, "改到周三11点可以吗？", None, None).intent == "unrelated"
