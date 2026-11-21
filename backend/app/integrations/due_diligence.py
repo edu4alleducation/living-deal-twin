@@ -222,13 +222,13 @@ def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = Fal
     if not completed:
         return Check(key, key, "unresolved", "知乎检索未完成，重新提交同一份询盘可重试。")
 
-    titles = {item.source_url: item for result in completed for item in result.items
-              if item.source_url and _title_contains(item.title, name)}
+    titles = {item.source_url or item.external_id: item for result in completed
+              for item in result.items if _title_contains(item.title, name)}
     leads = dict(titles)
     for result in completed:
         for item in result.items:
-            if item.source_url and item.quote and _title_contains(item.quote, name):
-                leads.setdefault(item.source_url, item)
+            if item.quote and _title_contains(item.quote, name):
+                leads.setdefault(item.source_url or item.external_id, item)
 
     excerpts = " ".join(f"{item.title} {item.quote or ''}" for item in leads.values())
     categories = [

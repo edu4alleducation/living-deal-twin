@@ -612,10 +612,14 @@ class ProviderClient:
                 defer_rate_limit=defer_rate_limit, include_envelope=True,
             )
             data = _object(payload.get("Data"))
-            items = [
-                self._zhihu_result(_object(record), global_search)
-                for record in _array(data.get("Items"))[:limit]
-            ]
+            items = []
+            for record in _array(data.get("Items"))[:limit]:
+                if not isinstance(record, dict) or not _plain(record.get("Title")):
+                    continue
+                source_url = _web_url(record.get("Url"))
+                if not (source_url or global_search):
+                    continue
+                items.append(self._zhihu_result(record, global_search))
         except ProviderRateLimit:
             raise
         except UpstreamError as exc:
@@ -631,9 +635,7 @@ class ProviderClient:
     def _zhihu_result(self, record: JsonObject, global_search: bool) -> ProviderItem:
         title = _plain(record.get("Title"))
         source_url = _web_url(record.get("Url"))
-        if not title or not source_url:
-            raise UpstreamError()
-        identifier = _text(record.get("ContentID")) or payload_hash(source_url)
+        identifier = _text(record.get("ContentID")) or payload_hash(source_url or record)
         author = _plain(record.get("AuthorName"))
         return ProviderItem(
             external_id=identifier[:255],

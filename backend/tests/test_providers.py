@@ -220,6 +220,21 @@ def test_zhihu_uses_documented_get_contract_and_retains_original_link():
     assert result.items[0].published_at is None  # Provider date may actually be an edit date.
 
 
+def test_zhihu_global_keeps_successful_response_with_http_only_article():
+    items = [
+        {"Title": "Contact name in government record", "Url": "http://example.gov/record"},
+        {"Title": "Secure article", "Url": "https://example.org/news"},
+    ]
+    raw = {"Code": 0, "Data": {"Items": items}}
+    result = providers(
+        lambda request: httpx.Response(200, json=raw),
+        zhihu_access_secret=SecretStr("test-secret"),
+    ).zhihu("contact name", 6, global_search=True)
+    assert result.status == "ok"
+    assert [item.source_url for item in result.items] == [None, items[1]["Url"]]
+    assert result.response == raw
+
+
 def test_zhihu_rag_search_is_confined_to_the_configured_knowledge_base():
     def respond(request):
         assert request.url.path == "/api/v1/knowledge/search"
