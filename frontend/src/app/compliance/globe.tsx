@@ -1,0 +1,382 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { geoCentroid, geoContains, geoEquirectangular, geoGraticule10, geoPath } from "d3-geo";
+import { feature, mesh } from "topojson-client";
+import type { Feature, Geometry } from "geojson";
+import type { GeometryCollection, Topology } from "topojson-specification";
+import * as THREE from "three";
+
+import { Icon } from "@/components/ui";
+import { homeMarket, markets, type Market } from "./markets";
+import styles from "./workspace.module.css";
+
+type Country = Feature<Geometry, { name: string }>;
+type Atlas = Topology<{ countries: GeometryCollection<{ name: string }> }>;
+type Command = "in" | "out" | "reset";
+type GlobeController = { focus: (market: Market) => void; command: (command: Command) => void };
+const pointMarkets = new Set(["SG", "HK", "MO", "LI", "MC", "SM", "VA", "AD", "LU", "MT"]);
+
+const vertex = `
+varying vec2 mapUV;
+varying vec3 worldNormal;
+void main() {
+  mapUV = uv;
+  worldNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+}`;
+const fragment = `
+uniform sampler2D earth;
+uniform sampler2D borders;
+uniform sampler2D selection;
+varying vec2 mapUV;
+varying vec3 worldNormal;
+void main() {
+  vec3 n = normalize(worldNormal);
+  vec3 base = texture2D(earth, mapUV).rgb;
+  vec4 line = texture2D(borders, mapUV);
+  vec4 selected = texture2D(selection, mapUV);
+  float light = smoothstep(-0.28, .85, dot(n, normalize(vec3(-.57,.45,.77))));
+  float rim = pow(1.0 - max(n.z, 0.0), 3.2);
+  float neutral = dot(base, vec3(.2126,.7152,.0722));
+  vec3 color = mix(base, vec3(neutral), .18) * vec3(.72,.96,1.01);
+  color = color * (.28 + .83 * light) + vec3(.009,.026,.042);
+  color = mix(color, vec3(.28,.85,.73), line.a * (.40 + .46 * light));
+  color = mix(color, vec3(.18,1.0,.71), selected.a * .85);
+  color += vec3(.09,.44,.76) * rim * (.26 + .37 * light);
+  gl_FragColor = vec4(color, 1.0);
+  #include <colorspace_fragment>
+}`;
+const atmosphere = `
+varying vec3 worldNormal;
+void main() {
+  vec3 n = normalize(worldNormal);
+  float ring = pow(max(0.0, 1.0 + n.z), 7.0);
+  float light = .36 + .64 * smoothstep(-.7,.75, dot(n, vec3(-.7,.55,.3)));
+  gl_FragColor = vec4(.25,.73,1., ring * light * .52);
+}`;
+
+function vector([lon, lat]: readonly [number, number]) {
+  const phi = THREE.MathUtils.degToRad(lat);
+  const theta = THREE.MathUtils.degToRad(lon);
+  return new THREE.Vector3(Math.sin(theta) * Math.cos(phi), Math.sin(phi), Math.cos(theta) * Math.cos(phi));
+}
+
+function makeLayer() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 4096;
+  canvas.height = 2048;
+  const context = canvas.getContext("2d")!;
+  const projection = geoEquirectangular().scale(canvas.width / (2 * Math.PI)).translate([2048, 1024]).precision(.4);
+  const texture = new THREE.CanvasTexture(canvas);
+  const path = geoPath(projection, context);
+  return { context, path, texture, projection };
+}
+
+function findMarket(country: Country) {
+  if (country.id != null && country.id !== "-99") {
+    return markets.find(({ numeric }) => numeric === String(country.id).padStart(3, "0"));
+  }
+  return markets.find(({ english }) => english === country.properties.name);
+}
+
+export function ComplianceGlobe({ selected, onSelect }: { selected: Market; onSelect: (market: Market) => void }) {
+  const surface = useRef<HTMLDivElement>(null);
+  const pin = useRef<HTMLDivElement>(null);
+  const controller = useRef<GlobeController | null>(null);
+  const current = useRef(selected);
+  const select = useRef(onSelect);
+  const [state, setState] = useState<"loading" | "ready" | "unavailable">("loading");
+
+  useEffect(() => { select.current = onSelect; }, [onSelect]);
+  useEffect(() => {
+    current.current = selected;
+    controller.current?.focus(selected);
+  }, [selected]);
+
+  useEffect(() => {
+    const host = surface.current;
+    const label = pin.current;
+    if (!host || !label) return;
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: "low-power" });
+    } catch {
+      const timer = window.requestAnimationFrame(() => setState("unavailable"));
+      return () => window.cancelAnimationFrame(timer);
+    }
+
+    const abort = new AbortController();
+    const canvas = renderer.domElement;
+    canvas.setAttribute("aria-label", "交互式 3D 地球");
+    canvas.setAttribute("role", "img");
+    host.appendChild(canvas);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.75));
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, .1, 20);
+    camera.position.z = 5;
+    const geometry = new THREE.SphereGeometry(1, 96, 64).rotateY(-Math.PI / 2);
+    const border = makeLayer();
+    const highlight = makeLayer();
+    const loader = new THREE.TextureLoader();
+    const earth = loader.load("/compliance/blue-marble.jpg", () => {
+      if (!abort.signal.aborted) requestRender();
+    }, undefined, () => {
+      if (!abort.signal.aborted) setState("unavailable");
+    });
+    earth.colorSpace = THREE.SRGBColorSpace;
+    earth.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+    const material = new THREE.ShaderMaterial({
+      vertexShader: vertex, fragmentShader: fragment,
+      uniforms: { earth: { value: earth }, borders: { value: border.texture }, selection: { value: highlight.texture } },
+    });
+    const globe = new THREE.Mesh(geometry, material);
+    scene.add(globe);
+    const glowMaterial = new THREE.ShaderMaterial({
+      vertexShader: vertex, fragmentShader: atmosphere,
+      side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    const glow = new THREE.Mesh(geometry, glowMaterial);
+    glow.scale.setScalar(1.038);
+    scene.add(glow);
+
+    const ray = new THREE.Raycaster();
+    const xAxis = new THREE.Vector3(1, 0, 0);
+    const yAxis = new THREE.Vector3(0, 1, 0);
+    const pitch = new THREE.Quaternion();
+    const cameraFacing = new THREE.Vector3();
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const byCode = new Map<string, Country>();
+    const centers = new Map<string, readonly [number, number]>();
+    for (const market of markets) if (market.center) centers.set(market.code, market.center);
+    let longitude = 10.4;
+    let latitude = 45;
+    let targetLongitude = longitude;
+    let targetLatitude = latitude;
+    let zoom = 1;
+    let targetZoom = zoom;
+    let frame = 0;
+    let width = 0;
+    let height = 0;
+    let active = current.current;
+    let drag: { x: number; y: number; lon: number; lat: number; moved: boolean } | null = null;
+
+    function requestRender() {
+      if (!frame) frame = window.requestAnimationFrame(draw);
+    }
+    function draw() {
+      frame = 0;
+      const factor = reduceMotion ? 1 : .16;
+      longitude = THREE.MathUtils.lerp(longitude, targetLongitude, factor);
+      latitude = THREE.MathUtils.lerp(latitude, targetLatitude, factor);
+      zoom = THREE.MathUtils.lerp(zoom, targetZoom, factor);
+      globe.quaternion.setFromAxisAngle(yAxis, -THREE.MathUtils.degToRad(longitude))
+        .premultiply(pitch.setFromAxisAngle(xAxis, THREE.MathUtils.degToRad(latitude)));
+      camera.zoom = zoom;
+      camera.updateProjectionMatrix();
+      renderer.render(scene, camera);
+
+      const center = centers.get(active.code);
+      if (center && label) {
+        cameraFacing.copy(vector(center)).applyQuaternion(globe.quaternion);
+        const visible = cameraFacing.z > .24;
+        cameraFacing.project(camera);
+        const x = (cameraFacing.x / 2 + .5) * width;
+        const y = (.5 - cameraFacing.y / 2) * height;
+        label.hidden = !visible || x < 22 || x > width - 22 || y < 34 || y > height - 15;
+        label.style.left = `${x}px`;
+        label.style.top = `${y}px`;
+        label.dataset.side = x > width - 125 ? "left" : "right";
+      }
+      if (Math.abs(longitude - targetLongitude) + Math.abs(latitude - targetLatitude) > .005 ||
+          Math.abs(zoom - targetZoom) > .0004) requestRender();
+    }
+    function resize() {
+      if (!host) return;
+      width = host.clientWidth;
+      height = host.clientHeight;
+      const scale = Math.min(width, height) / 2.20;
+      if (!scale) return;
+      camera.left = -width / (2 * scale);
+      camera.right = -camera.left;
+      camera.top = height / (2 * scale);
+      camera.bottom = -camera.top;
+      renderer.setSize(width, height);
+      requestRender();
+    }
+    function focus(market: Market) {
+      active = market;
+      highlight.context.clearRect(0, 0, 4096, 2048);
+      const shape = byCode.get(market.code);
+      if (shape) {
+        highlight.context.beginPath();
+        highlight.path(shape);
+        highlight.context.fillStyle = "rgba(255,255,255,.46)";
+        highlight.context.fill();
+        highlight.context.strokeStyle = "white";
+        highlight.context.lineWidth = 3.5;
+        highlight.context.stroke();
+      }
+      highlight.texture.needsUpdate = true;
+      const center = centers.get(market.code);
+      if (center) {
+        const [lon, lat] = center;
+        const delta = THREE.MathUtils.euclideanModulo(lon - longitude + 180, 360) - 180;
+        targetLongitude = longitude + delta;
+        targetLatitude = lat * .85;
+      }
+      requestRender();
+    }
+    function zoomBy(factor: number) {
+      targetZoom = THREE.MathUtils.clamp(targetZoom * factor, .78, 2.65);
+      requestRender();
+    }
+    function pick(event: PointerEvent) {
+      const bounds = canvas.getBoundingClientRect();
+      const click = new THREE.Vector2((event.clientX - bounds.left) / width * 2 - 1, 1 - (event.clientY - bounds.top) / height * 2);
+      ray.setFromCamera(click, camera);
+      const hit = ray.intersectObject(globe)[0];
+      if (!hit?.uv) return undefined;
+      const coords: [number, number] = [hit.uv.x * 360 - 180, hit.uv.y * 180 - 90];
+      const small = markets.filter(({ code }) => !byCode.has(code) || pointMarkets.has(code));
+      const nearest = small.flatMap((market) => {
+        const center = centers.get(market.code);
+        if (!center) return [];
+        const projected = vector(center).applyQuaternion(globe.quaternion);
+        if (projected.z < .35) return [];
+        projected.project(camera);
+        const distance = Math.hypot((projected.x - click.x) * width / 2, (projected.y - click.y) * height / 2);
+        return distance < 6 ? [{ market, distance }] : [];
+      }).sort((a, b) => a.distance - b.distance)[0];
+      return nearest?.market ?? markets.find(({ code }) => {
+        const country = byCode.get(code);
+        return country && geoContains(country, coords);
+      });
+    }
+
+    function pointerDown(event: PointerEvent) {
+      if (!event.isPrimary || event.button !== 0) return;
+      canvas.setPointerCapture(event.pointerId);
+      canvas.classList.add(styles.dragging);
+      drag = { x: event.clientX, y: event.clientY, lon: longitude, lat: latitude, moved: false };
+    }
+    function pointerMove(event: PointerEvent) {
+      if (!event.isPrimary) return;
+      if (!drag) {
+        canvas.style.cursor = pick(event) ? "pointer" : "grab";
+        return;
+      }
+      const dx = event.clientX - drag.x;
+      const dy = event.clientY - drag.y;
+      if (Math.hypot(dx, dy) > 4) drag.moved = true;
+      if (!drag.moved) return;
+      const sensitivity = 150 / (Math.min(width, height) * zoom);
+      targetLongitude = drag.lon - dx * sensitivity;
+      targetLatitude = THREE.MathUtils.clamp(drag.lat + dy * sensitivity, -85, 85);
+      requestRender();
+    }
+    function pointerUp(event: PointerEvent) {
+      if (!event.isPrimary) return;
+      if (drag && !drag.moved && event.type === "pointerup") {
+        const market = pick(event);
+        if (market) select.current(market);
+      }
+      drag = null;
+      canvas.classList.remove(styles.dragging);
+    }
+    function wheel(event: WheelEvent) {
+      event.preventDefault();
+      zoomBy(Math.exp(-Math.sign(event.deltaY) * .11));
+    }
+
+    controller.current = {
+      focus,
+      command: (command) => {
+        if (command === "reset") {
+          targetZoom = 1;
+          focus(active);
+        } else zoomBy(command === "in" ? 1.22 : 1 / 1.22);
+      },
+    };
+    canvas.addEventListener("pointerdown", pointerDown);
+    canvas.addEventListener("pointermove", pointerMove);
+    canvas.addEventListener("pointerup", pointerUp);
+    canvas.addEventListener("pointercancel", pointerUp);
+    canvas.addEventListener("lostpointercapture", pointerUp);
+    canvas.addEventListener("wheel", wheel, { passive: false });
+    const observer = new ResizeObserver(resize);
+    observer.observe(host);
+
+    fetch("/compliance/countries.json", { signal: abort.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error("Country geography could not be loaded");
+        return response.json() as Promise<Atlas>;
+      })
+      .then((atlas) => {
+        if (abort.signal.aborted) return;
+        for (const country of feature(atlas, atlas.objects.countries).features) {
+          const market = findMarket(country);
+          if (!market) continue;
+          byCode.set(market.code, country);
+          if (!centers.has(market.code)) centers.set(market.code, geoCentroid(country));
+        }
+        border.context.beginPath();
+        border.path(geoGraticule10());
+        border.context.lineWidth = 1;
+        border.context.strokeStyle = "rgba(255,255,255,.13)";
+        border.context.stroke();
+        border.context.beginPath();
+        border.path(mesh(atlas, atlas.objects.countries));
+        border.context.strokeStyle = "rgba(255,255,255,.7)";
+        border.context.lineWidth = 1.45;
+        border.context.stroke();
+        border.context.fillStyle = "rgba(255,255,255,.88)";
+        for (const code of pointMarkets) {
+          const location = centers.get(code);
+          const projected = location && border.projection([...location]);
+          if (!projected) continue;
+          border.context.beginPath();
+          border.context.arc(projected[0], projected[1], 4.5, 0, Math.PI * 2);
+          border.context.fill();
+        }
+        border.texture.needsUpdate = true;
+        focus(current.current);
+        setState("ready");
+      })
+      .catch(() => { if (!abort.signal.aborted) setState("unavailable"); });
+    resize();
+
+    return () => {
+      abort.abort();
+      observer.disconnect();
+      window.cancelAnimationFrame(frame);
+      controller.current = null;
+      canvas.remove();
+      geometry.dispose();
+      earth.dispose();
+      border.texture.dispose();
+      highlight.texture.dispose();
+      material.dispose();
+      glowMaterial.dispose();
+      renderer.dispose();
+    };
+  }, []);
+
+  return <>
+    <div className={styles.orbit} aria-hidden="true"><i /><i /></div>
+    <div className={styles.surface} ref={surface} data-ready={state === "ready"} hidden={state === "unavailable"}>
+      <div className={styles.pin} ref={pin} hidden aria-hidden="true"><span>{selected.name}</span></div>
+    </div>
+    {state !== "ready" ? <div className={styles.fallback} aria-hidden="true" /> : null}
+    <div className={styles.globeFooter}>
+      <span>{state === "unavailable" ? "使用搜索或市场列表选择国家或地区" : "拖动旋转 · 滚动缩放"}</span>
+      {state === "ready" ? <div className={styles.controls}>
+        <button type="button" title="重置视角" aria-label="重置视角" onClick={() => controller.current?.command("reset")}><Icon name="refresh" size={16} /></button>
+        <button type="button" aria-label="缩小" onClick={() => controller.current?.command("out")}>−</button>
+        <button type="button" aria-label="放大" onClick={() => controller.current?.command("in")}>+</button>
+      </div> : null}
+    </div>
+    <span className={styles.srOnly}>默认视角为{homeMarket.name}。可使用上方市场选择控件操作。</span>
+  </>;
+}

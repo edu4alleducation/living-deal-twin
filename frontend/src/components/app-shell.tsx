@@ -28,6 +28,7 @@ const navItems = [
   { href: "/schedule", label: "交付排程", icon: "grid" },
   { href: "/companies", label: "公司", icon: "building" },
   { href: "/knowledge", label: "我们公司", icon: "building" },
+  { href: "/compliance", label: "全球合规", icon: "location" },
 ] as const;
 
 function matchesPath(pathname: string, href: string) {
