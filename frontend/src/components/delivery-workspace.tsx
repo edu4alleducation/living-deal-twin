@@ -282,6 +282,11 @@ function ArrivalImpact({ plan }: { plan: Schemas["Assignment"] }) {
 
 type RecoveryView = "current" | "video" | "local" | "onsite";
 
+function compareRecoveryPlans(a: Schemas["Assignment"], b: Schemas["Assignment"]) {
+  return Date.parse(a.freight.arrival) - Date.parse(b.freight.arrival) ||
+    Date.parse(a.test_end) - Date.parse(b.test_end) || a.freight.cost - b.freight.cost;
+}
+
 export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdate }: {
   schedule: Schedule; dealId: string; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void;
 }) {
@@ -301,9 +306,11 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const activeView = disruption && assignment && (view !== "local" || localSources?.length) ? view : "current";
   const moving = activeView === "onsite" || activeView === "local";
   const defaultWindow = windows.flatMap(window => window.assignment ? [{ ...window, assignment: window.assignment }] : [])
-    .sort((a, b) => Date.parse(a.assignment.freight.arrival) - Date.parse(b.assignment.freight.arrival) ||
-      Date.parse(a.assignment.test_end) - Date.parse(b.assignment.test_end) ||
-      a.assignment.freight.cost - b.assignment.freight.cost)[0];
+    .sort((a, b) => compareRecoveryPlans(a.assignment, b.assignment))[0];
+  const selectedOnsite = windows.find(window => window.slot.start === targetStarts.onsite);
+  const recommended = assignment && selectedOnsite
+    ? selectedOnsite.assignment && compareRecoveryPlans(selectedOnsite.assignment, assignment) < 0 ? "onsite" : "video"
+    : focus?.recommended_recovery;
   const originalWindow = assignment ? { slot: assignment.slot, assignment, occupied_by: null } : undefined;
   const selectableWindows = windows.filter(window => window.assignment || window.occupied_by);
   const options = activeView === "local" && originalWindow ? [originalWindow, ...selectableWindows] : selectableWindows;
@@ -371,7 +378,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
           aria-pressed={activeView === key} onClick={() => { setView(key); setError(""); setNotice(""); }}>
           {label}
           {key === "video" && assignment.mode === "remote" ? <StatusPill tone="good">已确认</StatusPill> :
-            awaitingReplacement && focus?.recommended_recovery === key ? <StatusPill tone="good">推荐</StatusPill> : null}
+            awaitingReplacement && recommended === key ? <StatusPill tone="good">推荐</StatusPill> : null}
         </Button>)}
       </div>
       {activeView !== "current" ? <div className="space-y-3 rounded-xl border border-white/10 bg-white/[.025] p-3 sm:p-4">
@@ -381,7 +388,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
             <ArrivalImpact plan={preview} />
           </> : target?.occupied_by ? <span className="font-semibold text-rose-200">时段冲突 · {target.occupied_by}</span> :
             <span className="text-slate-300">暂无匹配时段</span>}
-          {awaitingReplacement && focus?.recommended_recovery === activeView && preview ?
+          {awaitingReplacement && recommended === activeView && preview ?
             <span className="text-xs text-emerald-200">预计最早到货</span> : null}
         </div>
         {moving && options.length ? <div className="flex flex-wrap items-end gap-3">
