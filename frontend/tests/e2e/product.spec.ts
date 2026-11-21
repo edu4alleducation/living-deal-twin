@@ -824,4 +824,22 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByRole('link', { name: '13:00 · 现场验收已恢复' })).toBeVisible();
   await expect(calendar.getByRole('group', { name: '排程方案' })).toHaveCount(0);
   await expect(page.getByText(/11\/21 16:52 · 现场验收已恢复/)).toBeVisible();
+
+  await page.clock.setFixedTime(new Date('2026-11-21T18:30:00+08:00'));
+  await page.goto('/schedule');
+  const fourWeeks = page.getByRole('group', { name: '四周验收日历' });
+  await expect(fourWeeks.getByRole('button')).toHaveCount(28);
+  await expect(fourWeeks.getByText('周日', { exact: true })).toBeVisible();
+  await fourWeeks.getByRole('button', { name: /11\/25周三，1 项验收/ }).click();
+  const dayDetails = page.getByRole('dialog', { name: /11\/25周三/ });
+  await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toHaveAttribute('href', `/twins/${dealId}`);
+  await expect(dayDetails.getByText('预计到货 11/28 05:00')).toBeVisible();
+  await expect(dayDetails.getByRole('button', { name: '编辑交付条件' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(dayDetails).toHaveCount(0);
+  await page.getByRole('button', { name: '后四周' }).click();
+  await expect(page.getByRole('heading', { name: '2026-12-14 至 2027-01-10' })).toBeVisible();
+  await page.getByRole('button', { name: '今天', exact: true }).click();
+  await fourWeeks.getByRole('button', { name: /11\/23周一，无排程/ }).click();
+  await expect(page.getByRole('dialog').getByText('当天没有验收时段。')).toBeVisible();
 });

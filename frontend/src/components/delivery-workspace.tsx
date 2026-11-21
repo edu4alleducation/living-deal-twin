@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
@@ -71,24 +71,6 @@ export function useSchedule(enabled = true) {
     };
   }, [enabled]);
   return { schedule, setSchedule, error };
-}
-
-function Timeline({ order }: { order: Order }) {
-  const { assignment, record } = order;
-  const items = [
-    ["订单确认", record.order?.at],
-    ["工厂验收", assignment?.slot.start],
-    ["截货", assignment?.freight.cutoff],
-    ["计划发运", assignment?.freight.departure],
-    ["预计到货", assignment?.freight.arrival],
-    ["买方到货期限", record.inputs?.due_at],
-  ];
-  return <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-    {items.map(([label, value]) => <div key={label} className="signal-inset min-w-0 p-3">
-      <dt className="text-xs text-slate-400">{label}</dt>
-      <dd className="mt-1 text-sm font-medium tabular-nums text-slate-100">{shortDate(value)}</dd>
-    </div>)}
-  </dl>;
 }
 
 export function useDeliveryCase(dealId: string, revision: number | undefined, enabled: boolean) {
@@ -661,70 +643,164 @@ function PlanEditor({ order, close, refresh }: { order: Order; close: () => void
   </Editor>;
 }
 
+const workweekLabels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
+const calendarDayCount = 28;
+
+function shiftDay(day: string, step: number) {
+  const date = new Date(`${day}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + step);
+  return date.toISOString().slice(0, 10);
+}
+
+function scheduleStatus(order: Order) {
+  if (order.assignment?.mode === "remote_pending") return { label: "验收待确认", tone: "warn" } as const;
+  if (order.assignment?.lateness_seconds) return { label: latenessLabel(order.assignment.lateness_seconds), tone: "warn" } as const;
+  if (order.assignment?.mode === "remote") return { label: "视频验收", tone: "good" } as const;
+  return { label: "现场验收", tone: "teal" } as const;
+}
+
+function DeliveryCalendar({ schedule, canWrite, refresh }: {
+  schedule: Schedule; canWrite: boolean; refresh: () => Promise<void>;
+}) {
+  const [today] = useState(() => benchDay.format(new Date()));
+  const [rangeStart, setRangeStart] = useState(() => weekOf(today));
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [editingOrder, setEditingOrder] = useState<string | null>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const days = Array.from({ length: calendarDayCount }, (_, index) => shiftDay(rangeStart, index));
+  const rangeEnd = days[days.length - 1];
+  const ordersByStart = new Map(schedule.orders.flatMap(order =>
+    order.assignment ? [[Date.parse(order.assignment.slot.start), order] as const] : [],
+  ));
+  const slotsByDay = new Map<string, Slot[]>();
+  for (const slot of schedule.slots) {
+    const day = benchDay.format(new Date(slot.start));
+    const slots = slotsByDay.get(day);
+    if (slots) slots.push(slot);
+    else slotsByDay.set(day, [slot]);
+  }
+  const selectedSlots = selectedDay ? slotsByDay.get(selectedDay) ?? [] : [];
+
+  function openDay(day: string) {
+    setSelectedDay(day);
+    dialog.current?.showModal();
+  }
+
+  return <>
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <h3 className="font-semibold tabular-nums text-white" aria-live="polite">{rangeStart} 至 {rangeEnd}</h3>
+      <div className="flex gap-2">
+        <Button tone="quiet" aria-label="前四周" onClick={() => setRangeStart(day => shiftDay(day, -calendarDayCount))}>←</Button>
+        <Button tone="quiet" onClick={() => setRangeStart(weekOf(benchDay.format(new Date())))}>今天</Button>
+        <Button tone="quiet" aria-label="后四周" onClick={() => setRangeStart(day => shiftDay(day, calendarDayCount))}>→</Button>
+      </div>
+    </div>
+    <div className="overflow-x-auto rounded-xl border border-teal-200/20">
+      <div className="grid min-w-[18rem] grid-cols-7" role="group" aria-label="四周验收日历">
+        {workweekLabels.map(label => <div key={label}
+          className="border-b border-teal-200/15 bg-teal-200/[.04] p-2 text-center text-xs font-medium text-teal-50">
+          {label}
+        </div>)}
+        {days.map((day, index) => {
+          const slots = slotsByDay.get(day) ?? [];
+          const bookings = slots.flatMap(slot => {
+            const order = ordersByStart.get(Date.parse(slot.start));
+            return order ? [{ slot, order }] : [];
+          });
+          const available = slots.length - bookings.length;
+          const dateLabel = dayName.format(new Date(`${day}T00:00:00Z`));
+          const summary = [bookings.length ? `${bookings.length} 项验收` : "", available ? `${available} 个可用时段` : ""].filter(Boolean).join("，");
+          return <button key={day} type="button" aria-current={day === today ? "date" : undefined}
+            aria-haspopup="dialog" aria-label={summary ? `${dateLabel}，${summary}` : `${dateLabel}，无排程`} onClick={() => openDay(day)}
+            className={`flex min-h-24 min-w-0 flex-col items-start gap-1 border-b border-r border-teal-200/10 p-1 text-left transition hover:bg-teal-200/10 focus-visible:z-10 focus-visible:outline focus-visible:outline-teal-200 sm:min-h-28 sm:p-2 ${index % 7 > 4 ? "bg-white/[.025]" : ""} ${day === today ? "bg-teal-200/[.07]" : ""}`}>
+            <time dateTime={day} className={`inline-flex min-w-6 items-center justify-center rounded-md px-1 py-0.5 text-xs tabular-nums sm:text-sm ${day === today ? "bg-teal-200 text-[#0b2322]" : "text-slate-200"}`}>
+              {Number(day.slice(-2))}
+            </time>
+            {bookings.slice(0, 2).map(({ slot, order }) => <span key={slot.start}
+              className={`block w-full truncate rounded px-1 py-0.5 text-[11px] tabular-nums ${scheduleStatus(order).tone === "warn" ?
+                "bg-amber-300/15 text-amber-100" : "bg-emerald-300/10 text-emerald-100"}`}>
+              {benchTime.format(new Date(slot.start))}<span className="hidden lg:inline"> · {order.title}</span>
+            </span>)}
+            {bookings.length > 2 ? <span className="block text-[10px] text-slate-300">+{bookings.length - 2} 项</span> : null}
+            {available ? <span className="block truncate text-[10px] text-slate-300">可用 {available}</span> : null}
+          </button>;
+        })}
+      </div>
+    </div>
+    <dialog ref={dialog} aria-labelledby={titleId}
+      onClose={() => { setSelectedDay(null); setEditingOrder(null); }}
+      className="m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-2xl border border-teal-200/25 bg-[#102322] p-4 text-slate-100 backdrop:bg-black/65 sm:p-6">
+      <header className="mb-4 flex items-center justify-between gap-3">
+        <h3 id={titleId} className="text-lg font-semibold text-white">
+          {selectedDay ? dayName.format(new Date(`${selectedDay}T00:00:00Z`)) : "时段详情"}
+        </h3>
+        <Button tone="quiet" onClick={() => dialog.current?.close()}>关闭</Button>
+      </header>
+      {!selectedSlots.length ? <p className="text-sm text-slate-300">当天没有验收时段。</p> : <ul className="space-y-2">
+        {selectedSlots.map(slot => {
+          const order = ordersByStart.get(Date.parse(slot.start));
+          const assignment = order?.assignment;
+          const status = order ? scheduleStatus(order) : { tone: "muted", label: "可用" } as const;
+          return <li key={slot.start} className="signal-inset grid gap-2 rounded-xl p-3 text-sm">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-semibold tabular-nums text-white">{benchTime.format(new Date(slot.start))}–{benchTime.format(new Date(slot.end))}</span>
+              <StatusPill tone={status.tone}>{status.label}</StatusPill>
+            </div>
+            {order && assignment ? <>
+              <Link href={`/twins/${order.deal_id}`} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+                <span>截货 {shortDate(assignment.freight.cutoff)}</span>
+                <span>{assignment.mode === "remote_pending" ? "按原时段预计到货" : "预计到货"} {shortDate(assignment.freight.arrival)}</span>
+                {order.record.inputs ? <span>到货期限 {shortDate(order.record.inputs.due_at)}</span> : null}
+              </div>
+              {canWrite && editingOrder !== order.deal_id ? <Button tone="quiet" className="justify-self-start"
+                onClick={() => setEditingOrder(order.deal_id)}>编辑交付条件</Button> : null}
+              {editingOrder === order.deal_id ? <PlanEditor order={order} close={() => setEditingOrder(null)} refresh={refresh} /> : null}
+            </> : <span className="text-xs text-slate-300">{slot.label}</span>}
+          </li>;
+        })}
+      </ul>}
+    </dialog>
+  </>;
+}
+
 export function DeliverySchedule() {
   const { session, source } = useSession();
   const { schedule, setSchedule, error } = useSchedule(source === "backend");
   const [calendarDraft, setCalendarDraft] = useState<Slot[] | null>(null);
-  const [draftOrder, setDraftOrder] = useState<Order | null>(null);
-  const canWrite = session?.capabilities.includes("deal_write");
+  const [draftOrder, setDraftOrder] = useState<string | null>(null);
+  const canWrite = Boolean(session?.capabilities.includes("deal_write"));
   if (source === "fixtures") return <p>请连接业务服务后查看交付排程。</p>;
   if (!schedule) return error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />;
-  const orders = schedule.orders;
-  const planned = orders.length > 0 && orders.every(order =>
-    order.assignment && order.assignment.lateness_seconds === 0 && order.assignment.mode !== "remote_pending",
-  );
+  const unscheduled = schedule.orders.filter(order => !order.assignment);
+  const refresh = async () => setSchedule(await productApi.getSchedule());
   return <div className="space-y-5">
     <section className="glass-panel space-y-4 rounded-2xl p-4 sm:p-6" aria-label="共享验收台">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h2 className="text-lg font-semibold text-white">共享验收台</h2><p className="mt-1 text-xs text-slate-400">建议排程 · 北京时间</p></div>
-        {orders.length > 0 && <StatusPill tone={planned ? "good" : "warn"}>{planned ? "各单预计按时交付" : "排程待确认"}</StatusPill>}
+        <div className="flex flex-wrap items-center gap-3">
+          <h2 className="text-lg font-semibold text-white">共享验收台</h2>
+          <span className="text-xs text-slate-300">北京时间</span>
+        </div>
         {canWrite && !calendarDraft ? <Button tone="quiet" onClick={() => setCalendarDraft(schedule.slots)}>编辑时段</Button> : null}
       </div>
       {calendarDraft ? <CalendarEditor slots={calendarDraft} close={() => setCalendarDraft(null)}
         save={async slots => setSchedule(await productApi.updateCalendar({ slots, previous_slots: calendarDraft }))} /> : null}
-      {schedule.slots.length ? <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {schedule.slots.map(slot => {
-          const order = orders.find(item => item.assignment?.slot.start === slot.start);
-          return <article key={slot.start} className="signal-inset min-w-0 space-y-2 p-4">
-            <p className="text-xs text-teal-200">{slot.label} · {shortDate(slot.start)}</p>
-            {order ? <Link href={`/twins/${order.deal_id}`} className="break-words font-semibold text-white hover:underline">{order.title}</Link>
-              : <p className="text-sm text-slate-400">可用</p>}
-            {order?.assignment?.mode === "remote_pending" ? <StatusPill tone="warn">远程见证待确认</StatusPill> : null}
-            {order?.assignment?.mode === "remote" ? <StatusPill tone="good">远程见证已确认</StatusPill> : null}
-          </article>;
-        })}
-      </div> : <p className="text-sm text-slate-400">添加验收时段后可计算排程。</p>}
+      <DeliveryCalendar schedule={schedule} canWrite={canWrite} refresh={refresh} />
     </section>
-    {!orders.length ? <p className="text-sm text-slate-400">买方已接受的订单会出现在这里。</p> : null}
-    {orders.map(order => {
-      const disruption = order.record.disruption;
-      const assignment = order.assignment;
-      return <section key={order.deal_id} className="glass-panel space-y-4 rounded-2xl p-4 sm:p-6">
-        <header className="flex flex-wrap items-center gap-3">
-          <Link href={`/twins/${order.deal_id}`} className="min-w-0 flex-1 break-words font-semibold text-white hover:underline">{order.title}</Link>
-          {order.record.inputs && !assignment ? <StatusPill tone="warn">暂无可用安排</StatusPill> : null}
-          {assignment && assignment.lateness_seconds > 0 ? <StatusPill tone="warn">预计晚于买方期限</StatusPill> : null}
-          {canWrite && draftOrder?.deal_id !== order.deal_id ? <Button tone="quiet" onClick={() => setDraftOrder(order)}>编辑交付条件</Button> : null}
-        </header>
-        <Timeline order={order} />
-        {order.latest_on_time_slot ? <p className="text-xs text-teal-200">
-          最晚可按时交付的验收时段 · {shortDate(order.latest_on_time_slot.start)}
-        </p> : null}
-        {assignment ? <p className="text-xs text-slate-300">{assignment.freight.label}{assignment.freight.cost ? ` · 额外运费 €${assignment.freight.cost}` : ""}</p> : null}
-        {draftOrder?.deal_id === order.deal_id ? <PlanEditor order={draftOrder} close={() => setDraftOrder(null)}
-          refresh={async () => setSchedule(await productApi.getSchedule())} /> : null}
-        {disruption ? <div className="signal-inset space-y-2 p-4 text-sm">
-          <h3 className="font-medium text-teal-100">飞书更新</h3>
-          <p className="break-words text-slate-300">{disruption.reported.text} · {shortDate(disruption.reported.at)}</p>
-          {assignment?.mode === "remote_pending" || assignment?.mode === "remote" ? <p className="text-slate-300">
-            买方同意{disruption.buyer ? ` · ${shortDate(disruption.buyer.at)}` : "待确认"} · QA{disruption.qa ? `已确认 ${shortDate(disruption.qa.at)}` : "待确认"}
-          </p> : null}
-          {disruption.leads?.map(lead => <div key={lead.action}>
-            <p>{lead.action}</p><a href={lead.url} target="_blank" rel="noreferrer" className="break-words text-xs text-teal-200 underline">知乎调研建议 · {lead.title}</a>
-          </div>)}
-        </div> : null}
-      </section>;
-    })}
+    {unscheduled.length ? <section className="glass-panel space-y-3 rounded-2xl p-4 sm:p-6">
+      <h2 className="text-lg font-semibold text-white">待安排</h2>
+      {unscheduled.map(order => <div key={order.deal_id} className="space-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Link href={`/twins/${order.deal_id}`} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
+          <StatusPill tone="warn">{order.record.inputs ? "暂无可用时段" : "待填写交付条件"}</StatusPill>
+          {canWrite && draftOrder !== order.deal_id ? <Button tone="quiet" onClick={() => setDraftOrder(order.deal_id)}>
+            {order.record.inputs ? "编辑交付条件" : "填写交付条件"}
+          </Button> : null}
+        </div>
+        {draftOrder === order.deal_id ? <PlanEditor order={order} close={() => setDraftOrder(null)} refresh={refresh} /> : null}
+      </div>)}
+    </section> : null}
     {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : null}
   </div>;
 }
