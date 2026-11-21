@@ -16,7 +16,7 @@ from app.api.schemas import StrictModel
 from app.auth import Identity
 from app.db.models import Deal, Workspace, utc_now
 from app.errors import APIError
-from app.integrations.providers import ZHIDA_FAST, ProviderClient, UpstreamError
+from app.integrations.providers import ZHIDA_FAST, ProviderClient, ProviderRateLimit, UpstreamError
 from app.integrations.zhida import _bare_json
 from app.services import delivery
 from app.services.mutations import lock_deal
@@ -102,6 +102,9 @@ def _interpret(
             schema=UpdateInterpretation.model_json_schema(),
         )
         update = UpdateInterpretation.model_validate_json(_bare_json(value))
+    except ProviderRateLimit as exc:
+        raise APIError(503, "feishu_analysis_retry", "验收消息暂未处理，请稍后重发。",
+                       {"retry_after": exc.retry_after}) from exc
     except (UpstreamError, ValidationError):
         return unrelated
     if update.intent not in {"unrelated", "schedule"} and (

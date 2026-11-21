@@ -42,6 +42,7 @@ from app.integrations.providers import (
     ZHIDA_THINKING,
     ProviderClient,
     ProviderItem,
+    ProviderRateLimit,
     ProviderResult,
     UpstreamError,
 )
@@ -186,6 +187,9 @@ def _model_result(
             json.dumps({"kind": kind, "excerpt": parsed.passage}, ensure_ascii=False),
             schema=(EnquiryResult if kind == "enquiry" else ReportResult).model_json_schema(),
         )
+    except ProviderRateLimit as exc:
+        raise APIError(503, "feishu_analysis_retry", "文件核验暂未完成，请稍后重新提交。",
+                       {"retry_after": exc.retry_after}) from exc
     except UpstreamError as exc:
         raise _as_text_error("暂时无法处理此文件。请保留原件并稍后重新提交。") from exc
     return _bare_json(completion)

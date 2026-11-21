@@ -259,6 +259,8 @@ def verify_submission(
             422, "feishu_clearance_incomplete", "请在文件中注明进口申报主体及对应的 EORI。"
         )
     checked = validate_eori(client, details)
+    if checked.status == "unavailable":
+        raise APIError(503, "feishu_clearance_retry", "EORI 核验暂未完成，请稍后重新提交同一份文件。")
     if checked.status != "ok":
         raise APIError(422, "feishu_clearance_unverified", checked.message)
     return details, checked

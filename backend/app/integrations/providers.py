@@ -6,6 +6,7 @@ import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
+from email.utils import parsedate_to_datetime
 from time import sleep
 from typing import Any, Literal
 from urllib.parse import quote, urlencode, urlsplit
@@ -94,6 +95,23 @@ class ProviderResult[Item: ProviderItem]:
 class UpstreamError(Exception):
     def __init__(self, message: str = "The provider returned an unexpected response."):
         self.message = message
+
+
+class ProviderRateLimit(UpstreamError):
+    def __init__(self, retry_after: str | None):
+        super().__init__("The provider quota or rate limit was reached.")
+        self.retry_after = None
+        if not retry_after:
+            return
+        try:
+            if retry_after.isascii() and retry_after.isdecimal():
+                seconds = int(retry_after)
+            else:
+                until = parsedate_to_datetime(retry_after)
+                seconds = int((until.astimezone(UTC) - datetime.now(UTC)).total_seconds()) + 1
+            self.retry_after = min(3600, max(1, seconds))
+        except (ValueError, TypeError, OverflowError):
+            pass
 
 
 def payload_hash(value: Any) -> str:
@@ -296,10 +314,15 @@ class ProviderClient:
         try:
             response = self.client.request(method, url, **kwargs)
             if retry_rate_limit and response.status_code == 429:
-                wait = response.headers.get("Retry-After", "1")
-                if wait.isdecimal() and 0 <= int(wait) <= 3:
-                    sleep(max(1, int(wait)))
+                retry = ProviderRateLimit(response.headers.get("Retry-After"))
+                wait = retry.retry_after or 1
+                if wait <= 3:
+                    sleep(wait)
                     response = self.client.request(method, url, **kwargs)
+                    if response.status_code == 429:
+                        raise ProviderRateLimit(response.headers.get("Retry-After"))
+                else:
+                    raise retry
             response.raise_for_status()
             return _object(response.json())
         except httpx.HTTPStatusError as exc:

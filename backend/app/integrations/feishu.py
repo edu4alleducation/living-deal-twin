@@ -81,6 +81,7 @@ REPORT_WAIVER = re.compile(
 )
 LEASE = timedelta(minutes=3)
 MAX_ATTEMPTS = 6
+RETRYABLE_CHECKS = {"feishu_analysis_retry", "feishu_clearance_retry"}
 INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
 THREAD_OPERATIONS = (*INTAKE_OPERATIONS, "open_deal", "status")
 HELP = (
@@ -1591,7 +1592,9 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                 response = _response_for(db, settings, upstream, job, identity)
             except APIError as error:
                 db.rollback()
-                if error.status_code >= 500:
+                if error.status_code >= 500 and (
+                    error.code not in RETRYABLE_CHECKS or job.attempts < MAX_ATTEMPTS
+                ):
                     raise
                 if job.operation in {"attach", "conversation", "ask", "status"}:
                     if card := _thread_card(db, job, identity.workspace_id):
@@ -1629,13 +1632,16 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
             if not _identifier(message_id):
                 raise FeishuUpstreamError()
             job.parameters = {**job.parameters, "sent_message_id": message_id}
-    except (httpx.HTTPError, FeishuUpstreamError, APIError):
+    except (httpx.HTTPError, FeishuUpstreamError, APIError) as error:
         db.rollback()
         if job.attempts >= MAX_ATTEMPTS:
             _finish_job(db, job, "delivery_failed")
             return "failed"
         job.last_error = "retry_pending"
-        job.available_at = utc_now() + timedelta(seconds=15 * 2 ** (job.attempts - 1))
+        wait = 15 * 2 ** (job.attempts - 1)
+        if isinstance(error, APIError) and error.code == "feishu_analysis_retry":
+            wait = max(wait, (error.details or {}).get("retry_after") or 30)
+        job.available_at = utc_now() + timedelta(seconds=wait)
         db.commit()
         return "retrying"
     _finish_job(db, job)

@@ -76,6 +76,8 @@ def webhooks(tmp_path, monkeypatch):
         job_secret="mock-job-secret",
         local_fixture_access=True,
         mock_delivery_failures=0,
+        eori_timeouts=0,
+        delivery_rate_limits=0,
         zhihu_access_secret=None,
         analysis_requests=[],
         analysis_responses=[],
@@ -136,6 +138,9 @@ def webhooks(tmp_path, monkeypatch):
         if request.url.host == "api.opensanctions.org":
             return httpx.Response(200, json={"responses": {"subject": {"results": []}}})
         if request.url.host == "ec.europa.eu" and request.method == "POST":
+            if settings.eori_timeouts:
+                settings.eori_timeouts -= 1
+                raise httpx.ReadTimeout("Fixture registry timeout", request=request)
             from xml.etree import ElementTree
 
             number = next(node.text for node in ElementTree.fromstring(request.content).iter()
@@ -190,9 +195,12 @@ def webhooks(tmp_path, monkeypatch):
             _, _, prompt_data = message.partition("\n\n<input_json>\n")
             source_prompt = json.loads(prompt_data.removesuffix("\n</input_json>"))
             settings.analysis_requests.append(source_prompt)
+            if source_prompt.get("purpose") == "delivery_intent" and settings.delivery_rate_limits:
+                settings.delivery_rate_limits -= 1
+                return httpx.Response(429, headers={"Retry-After": "45"})
             if os.getenv("FEISHU_LIVE_ZHIDA") == "1":
                 if "Simulated transport outage" in source_prompt.get("excerpt", ""):
-                    return httpx.Response(429, headers={"Retry-After": "4"})
+                    return httpx.Response(502)
                 with httpx.Client(timeout=50, trust_env=False) as live:
                     response = live.send(request)
                 settings.analysis_responses.append(response.status_code)
@@ -227,7 +235,7 @@ def webhooks(tmp_path, monkeypatch):
                 }
             if "kind" in source_prompt:
                 if source_prompt["excerpt"] not in settings.document_results:
-                    return httpx.Response(429, headers={"Retry-After": "4"})
+                    return httpx.Response(502)
                 answer = settings.document_results[source_prompt["excerpt"]]
             return httpx.Response(
                 200,
@@ -1913,7 +1921,22 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             "different_company", "DE1122334", "Other GmbH",
         )
         assert_state(initial_revision + 1, "met", "met")
-        assert "进口清关资料已核对" in submit_clearance("approved_eori", "DE1122334")
+        settings.eori_timeouts = 1
+        # The same Feishu event stays queued and is processed automatically after retry.
+        settings.files["/open-apis/im/v1/messages/om_approved_eori/resources/file_eu"] = _text_pdf([
+            "Buyer: Elbe Industrial Safety Test Buyers",
+            "Import declarant: Example Customs GmbH", "EORI: DE1122334",
+        ])
+        event = _message("approved_eori", {"file_key": "file_eu", "file_name": "approved_eori.pdf"}, message_type="file")
+        event["event"]["message"]["parent_id"] = anchor
+        before = len(deliveries)
+        assert client.post(f"{ROOT}/events", json=event).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["retrying"] == 1
+        assert len(deliveries) == before
+        assert_state(initial_revision + 1, "met", "met")
+        _release_queued_retry(sessions, minimum_wait=10)
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+        assert "进口清关资料已核对" in deliveries[-1]["content"]
         deal = assert_state(initial_revision + 2, "met", "met")
         finding = next(f for f in deal["findings"] if f["is_current"]
                        and f["check_key"] == "market_import_clearance")
@@ -1961,6 +1984,15 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             ask("needed_after_declaration", 0)
             if matching_dossier:
                 _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send)
+
+
+def _release_queued_retry(sessions, *, minimum_wait):
+    with sessions.begin() as db:
+        (job,) = db.scalars(select(FeishuInbox).where(FeishuInbox.finished_at.is_(None))).all()
+        assert job.response is None and job.last_error == "retry_pending"
+        wait = job.available_at.replace(tzinfo=utc_now().tzinfo) - utc_now()
+        assert wait.total_seconds() >= minimum_wait
+        job.available_at = utc_now()
 
 
 def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
@@ -2081,7 +2113,15 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
         settings.zhihu_access_secret = get_settings().zhihu_access_secret
         assert settings.zhihu_access_secret
-    delay = update("delivery_delay", "客户说验收员周二来不了，周五到货日期不变。")
+    settings.delivery_rate_limits = 1
+    event = _message("delivery_delay", {"text": "客户说验收员周二来不了，周五到货日期不变。"})
+    event["event"]["message"]["root_id"] = anchor
+    assert client.post(f"{ROOT}/events", json=event).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["retrying"] == 1
+    assert assert_schedule("onsite") is None
+    _release_queued_retry(sessions, minimum_wait=40)
+    # Replay the callback before draining to confirm it deduplicates to the queued job.
+    delay = send(event)["content"]
     assert "远程见证" in delay and "买方同意" in delay and "QA 确认" in delay
     assert "调研来源" in delay and "/schedule" in delay
     disrupted = assert_schedule("remote_pending")
