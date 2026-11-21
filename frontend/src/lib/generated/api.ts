@@ -1065,6 +1065,8 @@ export interface components {
             disruption?: components["schemas"]["Disruption"] | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
             latest_update?: components["schemas"]["Receipt"] | null;
+            /** Onsite Restorations */
+            onsite_restorations?: components["schemas"]["OnsiteRestoration"][];
             order?: components["schemas"]["Receipt"] | null;
             quote?: components["schemas"]["Receipt"] | null;
             /** Reschedules */
@@ -1443,6 +1445,11 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** OnsiteRestoration */
+        OnsiteRestoration: {
+            disruption: components["schemas"]["Disruption"];
+            receipt: components["schemas"]["Receipt"];
+        };
         /** OpportunityList */
         OpportunityList: {
             /** Items */
@@ -1646,7 +1653,7 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "buyer" | "qa" | "reschedule";
+            decision: "buyer" | "qa" | "reschedule" | "restore_onsite";
             /** New Start */
             new_start?: string | null;
         };

@@ -106,6 +106,11 @@ class Reschedule(StrictModel):
     disruption: Disruption | None = None
 
 
+class OnsiteRestoration(StrictModel):
+    disruption: Disruption
+    receipt: Receipt
+
+
 class DeliveryRecord(StrictModel):
     quote: Receipt | None = None
     approved_findings: list[UUID] = Field(default_factory=list)
@@ -113,6 +118,7 @@ class DeliveryRecord(StrictModel):
     inputs: DeliveryInputs | None = None
     disruption: Disruption | None = None
     reschedules: list[Reschedule] = Field(default_factory=list)
+    onsite_restorations: list[OnsiteRestoration] = Field(default_factory=list)
     latest_update: Receipt | None = None
 
 
@@ -252,7 +258,7 @@ def case_view(db: Session, deal: Deal) -> DeliveryCase:
 def decide_quote(
     db: Session, identity: Identity, deal_id: UUID, revision: int,
     decision: Literal["approve_quote", "confirm_buyer"],
-) -> DeliveryCase:
+) -> tuple[DeliveryCase, str | None]:
     lock_workspace(db, identity)
     deal = lock_deal(db, identity, deal_id)
     current = case_view(db, deal)
@@ -260,7 +266,7 @@ def decide_quote(
     if current.phase == "ongoing" or (
         decision == "approve_quote" and current.phase == "awaiting_buyer"
     ):
-        return current
+        return current, None
     require_revision(deal, revision)
     if current.blockers:
         raise APIError(409, "quote_blocked", "请先完成报价前的核验。", {"items": current.blockers})
@@ -279,7 +285,7 @@ def decide_quote(
         deal.commercial_stage = "won"
         kind = "delivery.buyer_confirmed"
     save(db, deal, record, receipt, kind)
-    return case_view(db, deal)
+    return case_view(db, deal), kind
 
 
 def candidate(order: ScheduledOrder, slot: TestSlot, *, fastest: bool = False) -> Assignment | None:
@@ -294,7 +300,7 @@ def candidate(order: ScheduledOrder, slot: TestSlot, *, fastest: bool = False) -
     freight = [option for option in inputs.freight if available <= option.cutoff]
     if not freight:
         return None
-    if fastest or record.disruption or record.reschedules:
+    if fastest or record.disruption or record.reschedules or record.onsite_restorations:
         chosen = min(freight, key=lambda option: (option.arrival, option.cost))
     else:
         chosen = min(freight, key=lambda option: (
@@ -340,10 +346,25 @@ def confirm_reschedule(order: ScheduledOrder, target: TestSlot, receipt: Receipt
     return True
 
 
+def restore_onsite(order: ScheduledOrder, receipt: Receipt) -> bool:
+    disruption = order.record.disruption
+    if disruption is None:
+        return False
+    if not order.assignment or not disruption.slot.same_window(order.assignment.slot):
+        raise APIError(409, "feishu_delivery_plan_changed", "验收安排已更新，请先核对当前排程。")
+    order.record.onsite_restorations.append(OnsiteRestoration(disruption=disruption, receipt=receipt))
+    order.record.disruption = None
+    return True
+
+
 def fixed_slot(order: ScheduledOrder) -> TestSlot | None:
     if order.record.reschedules:
         return order.record.reschedules[-1].confirmed
-    return order.record.disruption.slot if order.record.disruption else None
+    if order.record.disruption:
+        return order.record.disruption.slot
+    if order.record.onsite_restorations:
+        return order.record.onsite_restorations[-1].disruption.slot
+    return None
 
 
 def schedule(db: Session, workspace: Workspace) -> SharedSchedule:

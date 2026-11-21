@@ -6,12 +6,12 @@ import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, Header, Query, Request
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -37,6 +37,9 @@ from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.due_diligence import market_label
 from app.integrations.feishu_answers import answer_from_public_evidence, classify_question
+
+if TYPE_CHECKING:
+    from app.services.delivery import RecoveryLead, SharedSchedule
 from app.integrations.feishu_http import (
     FeishuClient,
     FeishuUpstreamError,
@@ -329,17 +332,22 @@ def enqueue_case_update(db: Session, settings: Settings, deal: Deal) -> None:
     subscriber = _active_subscriber(db, settings, deal.workspace_id, deal.id)
     if subscriber is None:
         return
-    parameters = {"deal_id": str(deal.id), "revision": deal.revision}
+    _enqueue_outbound(db, subscriber, "case_update", {"deal_id": str(deal.id), "revision": deal.revision})
+
+
+def _enqueue_outbound(
+    db: Session, recipient: FeishuInbox | FeishuSelection, operation: str, parameters: dict[str, Any],
+) -> None:
     event_key = uuid.uuid5(
         uuid.NAMESPACE_URL,
         json.dumps(
             [
                 "feishu",
-                "case_update",
-                subscriber.app_id,
-                subscriber.tenant_key,
-                subscriber.chat_id,
-                str(deal.workspace_id),
+                operation,
+                recipient.app_id,
+                recipient.tenant_key,
+                recipient.chat_id,
+                str(recipient.workspace_id),
                 parameters,
             ],
             sort_keys=True,
@@ -351,19 +359,63 @@ def enqueue_case_update(db: Session, settings: Settings, deal: Deal) -> None:
         insert(FeishuInbox)
         .values(
             event_key=event_key,
-            app_id=subscriber.app_id,
-            tenant_key=subscriber.tenant_key,
-            chat_id=subscriber.chat_id,
-            actor_open_id=subscriber.actor_open_id,
-            user_id=subscriber.user_id,
-            workspace_id=deal.workspace_id,
-            operation="case_update",
+            app_id=recipient.app_id,
+            tenant_key=recipient.tenant_key,
+            chat_id=recipient.chat_id,
+            actor_open_id=recipient.actor_open_id,
+            user_id=recipient.user_id,
+            workspace_id=recipient.workspace_id,
+            operation=operation,
             parameters=parameters,
             received_at=now,
             available_at=now,
         )
         .on_conflict_do_nothing(index_elements=[FeishuInbox.event_key])
     )
+
+
+def enqueue_delivery_update(
+    db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID,
+    revision: int, kind: str,
+) -> None:
+    """Post website changes to the deal's existing authorized Feishu thread."""
+    if not settings.feishu_app_id or workspace_id != settings.feishu_workspace_id:
+        return
+    cards = db.scalars(select(FeishuInbox).where(
+        FeishuInbox.workspace_id == workspace_id,
+        FeishuInbox.app_id == settings.feishu_app_id,
+        FeishuInbox.chat_id == settings.feishu_test_chat_id,
+        FeishuInbox.tenant_key == settings.feishu_tenant_key,
+        FeishuInbox.operation.in_(THREAD_OPERATIONS),
+        FeishuInbox.parameters["deal_id"].as_string() == str(deal_id),
+        FeishuInbox.parameters["sent_message_id"].as_string().is_not(None),
+        FeishuInbox.finished_at.is_not(None),
+        FeishuInbox.last_error.is_(None),
+    ).order_by(
+        case((FeishuInbox.operation.in_(INTAKE_OPERATIONS), 0), else_=1),
+        FeishuInbox.finished_at.desc(), FeishuInbox.event_key,
+    ))
+    for card in cards:
+        if (root_message := _identifier(card.parameters.get("sent_message_id"))) and _identity(db, settings, card):
+            parameters = {
+                "deal_id": str(deal_id), "revision": revision, "kind": kind,
+                "reply_to": root_message,
+            }
+            # Workspace calendar edits can change assignments without changing deal revisions.
+            if kind == "calendar_updated":
+                parameters["calendar_event"] = str(uuid.uuid4())
+            _enqueue_outbound(db, card, "delivery_update", parameters)
+            return
+
+
+def enqueue_changed_delivery_orders(
+    db: Session, settings: Settings, workspace_id: uuid.UUID,
+    before: SharedSchedule, after: SharedSchedule, *, exclude: uuid.UUID | None = None,
+) -> None:
+    previous = {order.deal_id: order.assignment for order in before.orders}
+    for order in after.orders:
+        if order.deal_id != exclude and previous.get(order.deal_id) != order.assignment:
+            enqueue_delivery_update(db, settings, workspace_id, order.deal_id, order.revision, "calendar_updated")
 
 
 def _ack_callback(
@@ -1239,6 +1291,64 @@ def _report_followup(
     return response
 
 
+def _delivery_card(
+    settings: Settings, deal: Deal,
+    result: tuple[str, tuple[tuple[str, str], ...], list[RecoveryLead]],
+) -> dict[str, Any]:
+    title, sections, leads = result
+    twin_url = _case_link(settings, deal.id)
+    buttons = [_button("查看交付排程", {
+        "type": "open_url", "default_url": twin_url + "#shared-bench-calendar",
+    })] if twin_url else []
+    sources = list(dict.fromkeys(str(lead.url) for lead in leads))
+    buttons.extend(
+        _button(
+            "查看知乎依据" if len(sources) == 1 else f"知乎依据 {index}",
+            {"type": "open_url", "default_url": url},
+        )
+        for index, url in enumerate(sources, 1)
+    )
+    confirmed = {
+        "视频验收已确认", "验收改期已确认", "现场验收已恢复", "验收排程已确定",
+    }
+    return _card(title, deal.title, buttons=buttons, sections=sections,
+                 template="green" if title in confirmed else "orange", compact=True)
+
+
+def _delivery_notification(
+    db: Session, settings: Settings, deal: Deal, job: FeishuInbox,
+) -> dict[str, Any]:
+    from app.integrations.feishu_delivery import describe_schedule
+    from app.services import delivery
+
+    case_view = delivery.case_view(db, deal)
+    if case_view.phase == "review":
+        return _card("报价待审批", deal.title, _case_link(settings, deal.id))
+    if case_view.phase == "awaiting_buyer":
+        return _card("报价已批准", deal.title, _case_link(settings, deal.id),
+                     sections=(("下一步", "收到买方同意后，请在网页确认买方已接受。"),))
+    if not case_view.record.inputs:
+        return _card("买方已接受", deal.title, _case_link(settings, deal.id),
+                     sections=(("下一步", "请填写交付条件。"),))
+    workspace = db.get(Workspace, deal.workspace_id)
+    snapshot = delivery.schedule(db, workspace)
+    kind = job.parameters["kind"]
+    current_revision = job.parameters["revision"] == deal.revision
+    title, sections, leads = describe_schedule(
+        snapshot, deal.id, show_move=current_revision and kind == "delivery.test_rescheduled",
+    )
+    if title == "本单验收排程":
+        title = "验收排程已确定"
+    if current_revision and title.startswith("建议"):
+        update = {
+            "delivery.remote_buyer_confirmed": "已记录买方同意视频验收。",
+            "delivery.remote_qa_confirmed": "已记录我方质检确认。",
+        }.get(kind)
+        if update:
+            sections = (("网页更新", update), *sections)
+    return _delivery_card(settings, deal, (title, sections, leads))
+
+
 def _response_for(
     db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
 ) -> dict[str, Any]:
@@ -1288,6 +1398,8 @@ def _response_for(
         else _selected_deal(db, job)
     )
     deal = _get_deal(db, identity, deal_id)
+    if job.operation == "delivery_update":
+        return _delivery_notification(db, settings, deal, job)
     if job.operation == "case_update":
         return _card(
             "商机已更新",
@@ -1318,24 +1430,7 @@ def _response_for(
                     question, message_id,
                 )
                 if result:
-                    title, sections, leads = result
-                    twin_url = _case_link(settings, deal.id)
-                    schedule_url = twin_url + "#shared-bench-calendar" if twin_url else ""
-                    buttons = [_button("查看交付排程", {
-                        "type": "open_url", "default_url": schedule_url,
-                    })] if schedule_url else []
-                    sources = list(dict.fromkeys(str(lead.url) for lead in leads))
-                    buttons.extend(
-                        _button(
-                            "查看知乎依据" if len(sources) == 1 else f"知乎依据 {index}",
-                            {"type": "open_url", "default_url": url},
-                        )
-                        for index, url in enumerate(sources, 1)
-                    )
-                    return _card(title, deal.title, buttons=buttons, sections=sections,
-                                 template="green" if title in {
-                                     "视频验收已确认", "验收改期已确认",
-                                 } else "orange", compact=True)
+                    return _delivery_card(settings, deal, result)
             next_step = bool(REPORT_NEXT_STEP.fullmatch(question.strip()))
             waiver = bool(REPORT_WAIVER.fullmatch(question.strip()))
             if next_step and (pending := demo_input_labels(db, deal)) is not None:

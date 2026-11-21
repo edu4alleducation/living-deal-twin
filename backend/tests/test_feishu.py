@@ -221,7 +221,18 @@ def webhooks(tmp_path, monkeypatch):
                     "slot_reference": next(iter(reference), "unspecified"),
                 }
                 if len(reference) > 1:
-                    answer.update(reference[1])
+                    answer.update({key: value for key, value in reference[1].items() if key != "tentative"})
+            if source_prompt.get("purpose") == "delivery_restoration_review":
+                _, _, *reference = settings.delivery_intents[source_prompt["message"]]
+                answer = {
+                    "availability": "confirmed", "slot_reference": "unspecified",
+                    "confirms_onsite_switch": False,
+                }
+                if len(reference) > 1:
+                    details = reference[1]
+                    answer["confirms_onsite_switch"] = details.get("confirms_onsite_switch", False)
+                    if details.get("tentative"):
+                        answer["availability"] = "tentative"
             if source_prompt.get("question") == "这些交付材料有什么差异？":
                 answer["suggestions"] = [
                     {"kind": "verify_requirement", "text": item, "source_refs": ["S1"]}
@@ -1997,7 +2008,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
             assert all(action["state"] == "completed" for action in deal["actions"])
             ask("needed_after_declaration", 0)
             if matching_dossier:
-                _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send)
+                _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, deliveries)
 
 
 def _release_queued_retry(sessions, *, minimum_wait):
@@ -2009,7 +2020,7 @@ def _release_queued_retry(sessions, *, minimum_wait):
         job.available_at = utc_now()
 
 
-def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
+def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, deliveries):
     from app.db.models import Finding
 
     settings.delivery_intents = {
@@ -2071,6 +2082,18 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
         assert key == expected, response.json()
         return response.json()
 
+    def web_notice(title, thread=anchor):
+        start = len(deliveries)
+        result = client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()
+        assert result["delivered"] == 1, result
+        assert len(deliveries) == start + 1
+        assert title in deliveries[-1]["content"]
+        with sessions() as db:
+            sent = db.scalar(select(FeishuInbox).where(
+                FeishuInbox.operation == "delivery_update", FeishuInbox.finished_at.is_not(None),
+            ).order_by(FeishuInbox.finished_at.desc()).limit(1))
+            assert sent.parameters["reply_to"] == thread
+
     decision(twin, "confirm_buyer", "quote_approval_required", 409)
     def at(day, hour):
         return f"2026-11-{day:02d}T{hour:02d}:00:00+08:00"
@@ -2081,10 +2104,13 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     ]), (str(other), 26, [
         {"label": "周三截货", "cutoff": at(25, 14), "departure": at(25, 17), "arrival": at(26, 12)},
     ])):
+        thread = anchor if case == twin else other_anchor
         approved = decision(case, "approve_quote", "awaiting_buyer")
         assert approved["record"]["quote"]["actor"] == str(DEMO_USER_ID)
+        web_notice("报价已批准", thread)
         confirmed = decision(case, "confirm_buyer", "ongoing")
         assert confirmed["record"]["order"]["actor"] == str(DEMO_USER_ID)
+        web_notice("买方已接受", thread)
         saved = client.put(f"/api/v1/deals/{case}/delivery", json={
             "base_revision": confirmed["revision"],
             "inputs": {
@@ -2094,6 +2120,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
             },
         })
         assert saved.status_code == 200, saved.json()
+        web_notice("验收待安排", thread)
 
     slots = [
         {"label": "周二 · 共享验收台", "start": at(24, 9), "end": at(24, 11)},
@@ -2102,6 +2129,9 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     ]
     plan = client.put("/api/v1/delivery/calendar", json={"slots": slots, "previous_slots": []})
     assert plan.status_code == 200, plan.json()
+    offset = len(deliveries)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
+    assert all("验收排程已确定" in item["content"] for item in deliveries[offset:])
     assert client.put(
         "/api/v1/delivery/calendar", json={"slots": [], "previous_slots": []},
     ).status_code == 409
@@ -2169,6 +2199,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     assert response.status_code == 409
     response = client.post(recovery_url, json={**body, "decision": "buyer"})
     assert response.status_code == 200, response.json()
+    web_notice("已记录买方同意视频验收")
     (order,) = [item for item in response.json()["orders"] if item["deal_id"] == twin]
     assert order["recommended_recovery"] == "video"
     windows = {item["slot"]["start"]: item for item in order["recovery_windows"]}
@@ -2254,6 +2285,50 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
         "/api/v1/delivery/calendar", json={"slots": slots[:-1], "previous_slots": slots}
     )
     assert blocked.status_code == 409 and blocked.json()["error"]["code"] == "confirmed_window"
+
+    pending_delay = "买家说周三11点的现场验员赶不过来了。"
+    wrong_time = "周三9的验员又能到了。"
+    clear_reversal = "周三11的验员又可以来了"
+    available_only = "周三验收那位又能到现场了。"
+    confirmed_switch = "买方和质检确认周三9点改回现场验收，视频取消。"
+    tentative = "验收员可能又能来，晚点再确定。"
+    settings.delivery_intents.update({
+        pending_delay: ("delay", pending_delay),
+        wrong_time: ("restore_onsite", wrong_time),
+        clear_reversal: ("restore_onsite", clear_reversal),
+        available_only: ("restore_onsite", available_only),
+        confirmed_switch: ("restore_onsite", confirmed_switch, "matches", {"confirms_onsite_switch": True}),
+        tentative: ("restore_onsite", "可能又能来", "unspecified", {"tentative": True}),
+    })
+    assert "请确认" in update("delay_after_move", pending_delay)
+    assert "请核对原验收时间" in update("restoration_wrong_time", wrong_time)
+    assert "待确认验收员能否到场" in update("tentative_restoration", tentative)
+    before_restore = client.get(f"/api/v1/deals/{twin}/delivery").json()
+    assert before_restore["record"]["disruption"]["reported"]["message_id"] == "om_delay_after_move"
+    restored = update("restore_onsite", clear_reversal)
+    assert "现场验收已恢复" in restored and "按原时段 11-25（周三）11:00 现场验收" in restored
+    assert "知乎调研建议" not in restored
+    orders = {row["deal_id"]: row for row in client.get("/api/v1/delivery/schedule").json()["orders"]}
+    recovered = orders[twin]
+    assert recovered["assignment"]["mode"] == "onsite"
+    assert recovered["assignment"]["slot"]["start"] == at(25, 11)
+    assert recovered["record"]["disruption"] is None
+    assert recovered["record"]["onsite_restorations"][0]["receipt"]["message_id"] == "om_restore_onsite"
+    update("repeated_restoration", clear_reversal)
+    assert client.get(f"/api/v1/deals/{twin}/delivery").json()["revision"] == recovered["revision"]
+
+    reply = update("availability_after_confirmation", available_only, other_anchor)
+    assert "视频验收已确认" in reply and "如双方同意改回现场验收" in reply
+    assert client.get(other_path).json()["record"]["disruption"]["buyer"]
+    assert "现场验收已恢复" in update("explicit_onsite_switch", confirmed_switch, other_anchor)
+    assert client.get(other_path).json()["record"]["disruption"] is None
+    update("delay_before_website_restoration", pending_delay)
+    current = client.get(f"/api/v1/deals/{twin}/delivery").json()
+    response = client.post(recovery_url, json={
+        "base_revision": current["revision"], "decision": "restore_onsite", "current_start": at(25, 11),
+    })
+    assert response.status_code == 200, response.json()
+    web_notice("现场验收已恢复")
 
 
 def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhooks):

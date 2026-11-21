@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
@@ -218,6 +219,17 @@ export function DeliveryTimeline({ order, error, refresh }: {
     </div>,
   }));
   const disruption = record.disruption;
+  for (const restoration of record.onsite_restorations ?? []) activity.push({
+    at: restoration.receipt.at,
+    body: <div className="space-y-2">
+      <p className="font-semibold text-emerald-200">{shortDate(restoration.receipt.at)} · 现场验收已恢复</p>
+      <p className="text-sm text-slate-300">按原时段 {shortDate(restoration.disruption.slot.start)} 现场验收。</p>
+      {restoration.receipt.message_id && restoration.receipt.text ? <details className="text-xs text-slate-300">
+        <summary className="cursor-pointer text-teal-200">飞书原文</summary>
+        <p className="mt-1">{restoration.receipt.text}</p>
+      </details> : null}
+    </div>,
+  });
   if (disruption) activity.push({
     at: disruption.reported.at,
     body: <div className="space-y-2">
@@ -314,6 +326,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const focus = schedule.orders.find(order => order.deal_id === dealId);
   const assignment = focus?.assignment;
   const disruption = focus?.record.disruption;
+  const restoration = focus?.record.onsite_restorations?.at(-1);
   const awaitingReplacement = assignment?.mode === "remote_pending";
   const windows = focus?.recovery_windows ?? [];
   const videoSource = disruption?.leads?.find(lead => lead.technique === "video");
@@ -337,7 +350,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
     ? [[Date.parse(order.assignment.slot.start), order] as const] : []));
   const canWrite = session?.capabilities.includes("deal_write");
 
-  async function recordDecision(decision: "buyer" | "qa" | "reschedule") {
+  async function recordDecision(decision: Schemas["RecoveryDecision"]["decision"]) {
     if (!focus || !assignment || busy || (decision === "reschedule" && (activeView !== "onsite" || !target?.assignment))) return;
     setBusy(true);
     setNotice("");
@@ -348,10 +361,10 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         new_start: decision === "reschedule" ? target?.slot.start : null,
       });
       onUpdate(updated);
-      if (decision === "reschedule") {
+      if (decision === "reschedule" || decision === "restore_onsite") {
         setTargetStarts({ onsite: "", local: "" });
         setView("current");
-        setNotice("验收改期已确认，日历和交付时间线已更新。");
+        setNotice(decision === "restore_onsite" ? "现场验收已恢复。" : "验收改期已确认。");
       } else {
         const mode = updated.orders.find(order => order.deal_id === dealId)?.assignment?.mode;
         setNotice(mode === "remote" ? "视频验收已确认。" : "已记录本方确认。");
@@ -401,12 +414,16 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
             </Button>
             {source ? <a href={source.url} target="_blank" rel="noreferrer" title={source.title}
               aria-label={`${label} · 知乎调研`}
-              className="inline-flex items-center gap-1 rounded-r-xl border-l border-sky-200/20 bg-sky-300/[.06] px-2.5 text-xs font-medium text-sky-200 hover:bg-sky-300/15 hover:underline">
-              知乎调研 <span aria-hidden="true">↗</span>
+              className="inline-flex min-w-9 items-center justify-center rounded-r-xl border-l border-sky-200/20 bg-sky-300/[.06] px-2 hover:bg-sky-300/15">
+              <Image src="/artwork/sources/zhihu.png" width={20} height={20} alt="" className="rounded" unoptimized />
             </a> : null}
           </span>;
         })}
       </div>
+      {canWrite && activeView === "current" ? <Button tone="quiet" disabled={busy}
+        onClick={() => void recordDecision("restore_onsite")}>
+        {awaitingReplacement ? "验收员可到场，恢复现场验收" : "双方已同意改回现场验收"}
+      </Button> : null}
       <ZhihuRecoverySources leads={otherSources} />
       {activeView !== "current" ? <div className="space-y-3 rounded-xl border border-white/10 bg-white/[.025] p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
@@ -498,7 +515,9 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
                   if (!order) return <p key={slot.start} className="px-2 py-1.5 text-xs text-slate-300">
                     {time} · {released ? "原时段已释放" : unusable ? "本单不可用" : "空闲"}
                   </p>;
-                  const label = current ? (assignment?.mode === "remote" ? "视频验收已确认" : "当前安排") : "已占用";
+                  const restored = restoration && focus?.record.latest_update?.at === restoration.receipt.at;
+                  const label = current ? (assignment?.mode === "remote" ? "视频验收已确认" :
+                    restored ? "现场验收已恢复" : "当前安排") : "已占用";
                   return <Link key={slot.start} href={current ? "#twin-inspector" : `/twins/${order.deal_id}`}
                     onClick={current ? onSelectCurrent : undefined}
                     aria-current={current ? "true" : undefined}

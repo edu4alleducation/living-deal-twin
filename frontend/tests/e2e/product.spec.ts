@@ -676,11 +676,17 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
       { technique: 'local_representative', action: '确认现场代表', title: '现场代表来源', url: 'https://zhuanlan.zhihu.com/p/2' },
     ],
   };
+  let restored = false;
+  const restorationReceipt = { at: '2026-11-21T16:52:00+08:00', text: '验收员又能来了。' };
   const inputs = {
     ready_at: newSlot.start, due_at: '2026-11-28T17:00:00+08:00',
     test_minutes: 60, release_minutes: 30, freight: [freight],
   };
-  const record = () => ({ order: confirmed ? receipt : null, inputs: saved ? inputs : null, disruption: disrupted ? disruption : null });
+  const record = () => ({
+    order: confirmed ? receipt : null, inputs: saved ? inputs : null, disruption: disrupted ? disruption : null,
+    onsite_restorations: restored ? [{ disruption, receipt: restorationReceipt }] : [],
+    latest_update: restored ? restorationReceipt : null,
+  });
   const delivery = () => ({ revision: 3, phase: confirmed ? 'ongoing' : 'awaiting_buyer', blockers: [], record: record() });
   await page.route('**/api/v1/session', async route => {
     const response = await route.fetch();
@@ -785,6 +791,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /当前安排/ })).toHaveCount(0);
   await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' })).toHaveAttribute('href', 'https://zhuanlan.zhihu.com/p/1');
+  await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' }).locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
   await expect(calendar.getByRole('link', { name: '委托现场代表 · 知乎调研' })).toHaveAttribute('href', 'https://zhuanlan.zhihu.com/p/2');
   await expect(calendar.getByRole('link', { name: '改期现场验收 · 知乎调研' })).toHaveCount(0);
   await calendar.getByRole('button', { name: /视频验收 推荐/ }).click();
@@ -803,4 +810,10 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await picker.selectOption(oldSlot.start);
   await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
   await expect(page.getByText('原时段暂留 · 11/25 13:00', { exact: true })).toBeVisible();
+  disrupted = false;
+  restored = true;
+  await page.reload();
+  await expect(calendar.getByRole('link', { name: '13:00 · 现场验收已恢复' })).toBeVisible();
+  await expect(calendar.getByRole('group', { name: '排程方案' })).toHaveCount(0);
+  await expect(page.getByText(/11\/21 16:52 · 现场验收已恢复/)).toBeVisible();
 });

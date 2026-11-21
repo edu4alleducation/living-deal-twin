@@ -10,9 +10,11 @@ from sqlalchemy.orm import Session
 from app.api.routes import _get_deal
 from app.api.workflows import RevisionRequest
 from app.auth import Identity, get_current_identity
+from app.config import Settings, get_settings
 from app.db.models import Workspace, utc_now
 from app.db.session import get_db
 from app.errors import APIError
+from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_delivery_update
 from app.services import delivery
 from app.services.mutations import lock_deal, require_revision
 
@@ -32,7 +34,7 @@ class CalendarEdit(delivery.BenchCalendar):
 
 
 class RecoveryDecision(RevisionRequest):
-    decision: Literal["buyer", "qa", "reschedule"]
+    decision: Literal["buyer", "qa", "reschedule", "restore_onsite"]
     current_start: AwareDatetime
     new_start: AwareDatetime | None = None
 
@@ -52,8 +54,11 @@ def delivery_decision(
     body: QuoteDecision,
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
 ) -> delivery.DeliveryCase:
-    result = delivery.decide_quote(db, identity, deal_id, body.base_revision, body.decision)
+    result, kind = delivery.decide_quote(db, identity, deal_id, body.base_revision, body.decision)
+    if kind:
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
     db.commit()
     return result
 
@@ -64,6 +69,7 @@ def update_recovery(
     body: RecoveryDecision,
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
 ) -> delivery.SharedSchedule:
     workspace = delivery.lock_workspace(db, identity)
     deal = lock_deal(db, identity, deal_id)
@@ -80,6 +86,10 @@ def update_recovery(
         receipt.text = "已记录买方和我方质检同意改期现场验收"
         changed = delivery.confirm_reschedule(order, target, receipt)
         kind = "delivery.test_rescheduled"
+    elif body.decision == "restore_onsite":
+        receipt.text = "已确认验收员可到场，恢复原时段现场验收"
+        changed = delivery.restore_onsite(order, receipt)
+        kind = "delivery.onsite_restored"
     else:
         party = "买方" if body.decision == "buyer" else "我方质检"
         receipt.text = f"已记录{party}确认视频验收"
@@ -88,7 +98,10 @@ def update_recovery(
     if changed:
         order.record.latest_update = receipt
         delivery.save(db, deal, order.record, receipt, kind)
-        schedule = delivery.schedule(db, workspace)
+        updated = delivery.schedule(db, workspace)
+        enqueue_delivery_update(db, settings, workspace.id, deal.id, deal.revision, kind)
+        enqueue_changed_delivery_orders(db, settings, workspace.id, schedule, updated, exclude=deal.id)
+        schedule = updated
     db.commit()
     return schedule
 
@@ -99,16 +112,22 @@ def update_delivery(
     body: DeliveryPlanEdit,
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
 ) -> delivery.DeliveryCase:
-    delivery.lock_workspace(db, identity)
+    workspace = delivery.lock_workspace(db, identity)
     case = lock_deal(db, identity, deal_id)
     require_revision(case, body.base_revision)
     record = delivery.record_for(case)
     if not record.order or case.commercial_stage != "won":
         raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
+    if record.inputs == body.inputs:
+        return delivery.case_view(db, case)
+    before = delivery.schedule(db, workspace)
     record.inputs = body.inputs
     receipt = delivery.Receipt(actor=identity.user_id, at=utc_now(), text="已更新交付条件")
     delivery.save(db, case, record, receipt, "delivery.inputs_updated")
+    enqueue_delivery_update(db, settings, workspace.id, case.id, case.revision, "delivery.inputs_updated")
+    enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace), exclude=case.id)
     result = delivery.case_view(db, case)
     db.commit()
     return result
@@ -130,16 +149,19 @@ def update_calendar(
     body: CalendarEdit,
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
 ) -> delivery.SharedSchedule:
     workspace = delivery.lock_workspace(db, identity)
     current = delivery.BenchCalendar(slots=workspace.test_slots or [])
     if body.previous_slots != current.slots:
         raise APIError(409, "calendar_changed", "验收时段已更新，请重新打开编辑。")
-    for order in delivery.schedule(db, workspace).orders:
+    before = delivery.schedule(db, workspace)
+    for order in before.orders:
         if fixed := delivery.fixed_slot(order):
             if not any(slot.same_window(fixed) for slot in body.slots):
                 raise APIError(409, "confirmed_window", "请先为订单确认新的验收时段。")
     workspace.test_slots = body.model_dump(mode="json")["slots"]
     result = delivery.schedule(db, workspace)
+    enqueue_changed_delivery_orders(db, settings, workspace.id, before, result)
     db.commit()
     return result
