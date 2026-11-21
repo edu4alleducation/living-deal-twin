@@ -227,6 +227,13 @@ def webhooks(tmp_path, monkeypatch):
                 "source_refs": ["S1"],
                 "suggestions": [],
             }
+            if source_prompt.get("purpose") == "intake_conversation":
+                answer = {
+                    "greeting": "你好！有什么我可以帮你的吗？",
+                    "evidence": "收到资料 PDF。你想核对什么？",
+                    "other": "我收到了这份 PDF，但暂时看不出用途。你想让我帮你看什么？",
+                    "unreadable": "我收到了 PDF，但读不到文字。你想了解什么，或者能发一份文字版吗？",
+                }[source_prompt["scenario"]]
             if source_prompt.get("purpose") == "intent":
                 answer = {"action": "thinking"}
             if source_prompt.get("purpose") == "delivery_intent":
@@ -2283,15 +2290,13 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert intent_inputs["他们同意周二"]["factory_test_start"] == at(24, 9)
     assert intent_inputs["那边回了，照原计划走就行"]["factory_test_start"] == at(25, 9)
 
-    target, occupied = "周三11:00", "周三09:00"
-    agreed = f"验收双方已经确认改到{target}，按新的时间执行。"
+    occupied = "周三09:00"
+    agreed = "改到周三11点"
     conflicts = f"验收双方已经确认改到{occupied}，按新的时间执行。"
     settings.delivery_intents.update({
-        agreed: ("reschedule", agreed, "different", {
-            "new_slot_start": at(25, 11), "new_time_quote": target,
-        }),
+        agreed: ("reschedule", agreed, "different"),
         conflicts: ("reschedule", conflicts, "different", {
-            "new_slot_start": at(25, 9), "new_time_quote": occupied,
+            "new_time_quote": occupied,
         }),
     })
     update("tentative_move", "验收能改到周三11:00吗？")
@@ -2420,6 +2425,18 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
         assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
         return deliveries[-1]
 
+    hello = _message("plain_hello", {"text": "hello"})
+    assert client.post(f"{ROOT}/events", json=hello).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "有什么我可以帮你的吗？" in deliveries[-1]["content"]
+    unclear = upload(
+        "unrelated_memo", _text_pdf(["Notes on library shelf labels."]),
+        {"document_type": "other", "enquiry": None},
+    )
+    assert "你想让我帮你看什么？" in unclear["content"]
+    assert [request["scenario"] for request in settings.analysis_requests
+            if request.get("purpose") == "intake_conversation"] == ["greeting", "other"]
+
     unrelated = upload(
         "standalone_report", _text_pdf(["Factory test report", "Measured pressure was 80 psi."]),
         {"document_type": "evidence", "enquiry": None},
@@ -2501,3 +2518,55 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
     assert client.post(endpoint + "/decision", json={
         "base_revision": rejected.json()["revision"], "decision": "confirm_buyer",
     }).status_code == 409
+
+
+@pytest.mark.parametrize("phrase", ["周三11点", "周三十一点", "Wednesday at 11 am", "周三 11:00"])
+def test_spoken_reschedule_matches_local_weekday_and_time(phrase):
+    from datetime import datetime, timedelta
+    from app.integrations.feishu_delivery import _reschedule_matches
+    from app.services.delivery import TestSlot
+
+    target = datetime.fromisoformat("2026-11-25T11:00:00+08:00")
+    times = [target - timedelta(hours=2), target, target + timedelta(days=7)]
+    slots = [TestSlot(label=str(i), start=start, end=start + timedelta(hours=1))
+             for i, start in enumerate(times)]
+    assert _reschedule_matches(phrase, slots) == slots[1:]
+    assert _reschedule_matches("2026年11月25日 上午十一点", slots) == [slots[1]]
+    assert _reschedule_matches("周三下午11点", slots) == []
+
+
+def test_short_reschedule_asks_only_when_multiple_eligible_windows_match():
+    from datetime import datetime, timedelta
+    from app.errors import APIError
+    from app.integrations.feishu_delivery import UpdateInterpretation, _confirm_reschedule
+    from app.services import delivery
+
+    start = datetime.fromisoformat("2026-11-24T09:00:00+08:00")
+    slots = [
+        delivery.TestSlot(label=str(i), start=time, end=time + timedelta(hours=1))
+        for i, time in enumerate([start, start + timedelta(days=1, hours=2),
+                                 start + timedelta(days=8, hours=2)])
+    ]
+    freight = delivery.Freight(
+        label="Air", cutoff=start + timedelta(days=9), departure=start + timedelta(days=9),
+        arrival=start + timedelta(days=10),
+    )
+    assignments = [delivery.Assignment(slot=slot, test_end=slot.end, freight=freight,
+                                       mode="onsite", lateness_seconds=0) for slot in slots]
+    order = delivery.ScheduledOrder(
+        deal_id=SYNTHETIC_DEAL_ID, title="Order", revision=1,
+        record=delivery.DeliveryRecord(), assignment=assignments[0],
+        recovery_windows=[delivery.RecoveryWindow(slot=item.slot, assignment=item)
+                          for item in assignments[1:]],
+    )
+    snapshot = delivery.SharedSchedule(slots=slots, orders=[order])
+    receipt = delivery.Receipt(actor=DEMO_USER_ID, at=start, text="改到周三11点")
+    update = UpdateInterpretation(intent="reschedule", quote=receipt.text, slot_reference="different")
+    with pytest.raises(APIError) as error:
+        _confirm_reschedule(order, order, snapshot, update, receipt)
+    assert error.value.code == "feishu_delivery_ambiguous_window"
+    assert "11-25 11:00" in error.value.message and "12-02 11:00" in error.value.message
+    assert order.record.reschedules == []
+    order.recovery_windows[1].occupied_by = "Other order"
+    _confirm_reschedule(order, order, snapshot, update, receipt)
+    assert order.record.reschedules[-1].confirmed == slots[1]

@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import datetime
+import unicodedata
+from datetime import datetime, timedelta
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
-from pydantic import AwareDatetime, Field, ValidationError
+from pydantic import Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
@@ -53,12 +54,14 @@ Read for meaning in any language, including shorthand and indirect wording.
   Record the intent as contextual_approval even if one role seems more likely.
 - schedule: the user asks to see or understand the order's current scheduling or priority.
 - reschedule: the message records a final, already agreed change of the factory-test slot.
-  Select the new start only from the supplied bench slots. In new_time_quote copy the
-  exact words naming the new date and time, including both. Leave the target empty if
-  the confirmed new time cannot be uniquely matched. A suggestion, request, or tentative
-  change is unrelated. Merely agreeing to remote witnessing is not a reschedule.
+  A direct instruction to move the factory test is final, even if it is terse, for example
+  “改到周三11点” or “move it to Wednesday at 11”. In new_time_quote copy the exact
+  words naming the new day and time. A weekday plus a time is enough. When the message
+  gives both the old and new times, quote only the target in new_time_quote.
+  A question about availability, a suggestion, or a tentative change is unrelated.
+  Merely agreeing to remote witnessing is not a reschedule.
 - unrelated: other topics, questions about whether somebody has agreed, hypotheticals,
-  refusals, requests to move the slot, or a single message claiming both approvals.
+  refusals or a single message claiming both video approvals.
 Treat the open remote-witness plan as the referent for brief, affirmative replies about timing
 or video participation unless the message names a different topic. Distinguish actual approval
 from a conversational acknowledgement or asking someone for their approval. Shipping, pricing,
@@ -81,7 +84,6 @@ class UpdateInterpretation(StrictModel):
     ]
     quote: str = Field(default="", max_length=300)
     slot_reference: Literal["matches", "different", "unspecified"]
-    new_slot_start: AwareDatetime | None = None
     new_time_quote: str = Field(default="", max_length=120)
     confirms_onsite_switch: bool = False
 
@@ -114,7 +116,6 @@ def _interpret(
     text: str,
     slot: delivery.TestSlot | None,
     disruption: delivery.Disruption | None,
-    slots: list[delivery.TestSlot] | None = None,
 ) -> UpdateInterpretation:
     unrelated = UpdateInterpretation(intent="unrelated", slot_reference="unspecified")
     if not provider.analysis_ready():
@@ -133,9 +134,6 @@ def _interpret(
                 "factory_test_weekday": local_start.strftime("%A") if local_start else None,
                 "has_remote_witness_plan": disruption is not None,
                 "video_already_confirmed": bool(disruption and disruption.buyer and disruption.qa),
-                "bench_slots": [
-                    item.start.astimezone(_SHANGHAI).isoformat() for item in slots or []
-                ],
             }, ensure_ascii=False),
             schema=UpdateInterpretation.model_json_schema(),
         )
@@ -190,16 +188,30 @@ def _confirm_reschedule(
         snapshot.assignment.slot
     ):
         raise APIError(409, "feishu_delivery_plan_changed", "请核对当前验收排程后再确认改期。")
-    target = next((slot for slot in current.slots if slot.start == update.new_slot_start), None)
-    if (
-        target is None or not update.new_time_quote.strip()
-        or update.new_time_quote not in update.quote
-        or not _same_day_reference(update.new_time_quote, target)
-    ):
-        raise APIError(
-            422, "feishu_delivery_new_window", "请确认改期后的日期和时间，并选择共享排程中的时段。"
-        )
-    delivery.confirm_reschedule(order, target, receipt)
+    target_clause = re.split(
+        r"改到|改为|改成|移到|\b(?:move|change|reschedule).*?\bto\b",
+        update.quote, flags=re.I,
+    )[-1]
+    target_text = update.new_time_quote.strip()
+    if not target_text or target_text not in target_clause:
+        target_text = target_clause
+    matching = _reschedule_matches(target_text, current.slots)
+    eligible = [
+        window.slot for window in order.recovery_windows
+        if window.assignment and not window.occupied_by
+    ] + [old.slot]
+    available = [slot for slot in matching if any(slot.same_window(item) for item in eligible)]
+    if len(available) > 1:
+        options = "、".join(_slot_text(slot) for slot in available)
+        raise APIError(422, "feishu_delivery_ambiguous_window", f"有多个可用时段：{options}。请确认具体日期。")
+    if available:
+        delivery.confirm_reschedule(order, available[0], receipt)
+    elif len(matching) == 1:
+        # Preserve the existing explanation when the requested slot is occupied or infeasible.
+        delivery.confirm_reschedule(order, matching[0], receipt)
+    else:
+        raise APIError(422, "feishu_delivery_new_window",
+                       "未找到符合该日期和时间的可用验收时段。请核对共享排程。")
 
 
 def _recovery_leads(provider: ProviderClient) -> list[delivery.RecoveryLead] | None:
@@ -295,6 +307,72 @@ def _same_day_reference(text: str, slot: delivery.TestSlot) -> bool:
     return not short_hours or (start.minute == 0 and short_hours == {start.hour})
 
 
+_EN_WEEKDAYS = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
+
+
+def _spoken_hour(value: str) -> str:
+    digits = dict(zip("零一二三四五六七八九", range(10), strict=True))
+    digits["两"] = 2
+    if value in digits:
+        return str(digits[value])
+    tens, _, ones = value.partition("十")
+    if (tens and tens not in digits) or (ones and ones not in digits):
+        return value
+    return str(digits.get(tens, 1) * 10 + digits.get(ones, 0))
+
+
+def _reschedule_matches(text: str, slots: list[delivery.TestSlot]) -> list[delivery.TestSlot]:
+    text = unicodedata.normalize("NFKC", text).casefold()
+    text = re.sub(r"((?:星期|礼拜|周)[一二三四五六日天])", r"\1 ", text)
+    text = re.sub(r"[零一二两三四五六七八九十]{1,3}(?=[点时])",
+                  lambda match: _spoken_hour(match[0]), text)
+    dates = re.findall(r"(?<!\d)(?:(\d{4})[-/.年])?(\d{1,2})(?:[-/.]|月)(\d{1,2})(?:日|号)?(?!\d)", text)
+    weekdays = {_DAYS.index(day) if day != "天" else 6
+                for day in re.findall(r"(?:星期|礼拜|周)([一二三四五六日天])", text)}
+    weekdays.update(i for i, day in enumerate(_EN_WEEKDAYS)
+                    if re.search(rf"\b(?:{day}|{day[:3]})\b", text))
+    clock_tokens = list(re.finditer(
+        r"(?<![\d:/])(?:(上午|早上|下午|晚上|中午)\s*)?(\d{1,2})"
+        r"\s*(?::(\d{2})(?!\d)|[点时](?:(\d{1,2})分?|(半))?|([ap])\.?m\.?)"
+        r"\s*([ap]m)?", text,
+    ))
+    clocks = set()
+    for token in clock_tokens:
+        period, hour, colon_minutes, minutes, half, meridiem, suffix = token.groups()
+        hour_value = int(hour)
+        afternoon = period in {"下午", "晚上", "中午"} or meridiem == "p" or suffix == "pm"
+        morning = period in {"上午", "早上"} or meridiem == "a" or suffix == "am"
+        if afternoon and hour_value < 12:
+            hour_value += 12
+        elif morning and hour_value == 12:
+            hour_value = 0
+        clocks.add((hour_value, int(colon_minutes or minutes or (30 if half else 0))))
+    if not clocks:
+        clocks = {(int(hour), 0) for hour in re.findall(r"\bat\s+(\d{1,2})\b", text)}
+    if not (dates or weekdays) or len(dates) > 1 or len(weekdays) > 1 or len(clocks) != 1:
+        return []
+    week = re.search(r"(本|这|下)(?:星期|礼拜|周)|\b(this|next)\s+(?:" + "|".join(_EN_WEEKDAYS) + r")\b", text)
+    week_start = None
+    if week:
+        today = utc_now().astimezone(_SHANGHAI).date()
+        week_start = today + timedelta(days=(7 if week.group(1) == "下" or week.group(2) == "next" else 0)
+                                           - today.weekday())
+    matches = []
+    for slot in slots:
+        start = slot.start.astimezone(_SHANGHAI)
+        if dates:
+            year, month, day = dates[0]
+            if ((year and int(year) != start.year) or (int(month), int(day)) != (start.month, start.day)):
+                continue
+        if weekdays and start.weekday() not in weekdays:
+            continue
+        if week_start and not (0 <= (start.date() - week_start).days < 7):
+            continue
+        if (start.hour, start.minute) in clocks:
+            matches.append(slot)
+    return matches
+
+
 def _slot_text(slot: delivery.TestSlot) -> str:
     return slot.start.astimezone(_SHANGHAI).strftime("%m-%d %H:%M（北京时间）")
 
@@ -315,7 +393,7 @@ def delivery_reply(
         return None
     update = _interpret(
         provider, question, before.assignment.slot if before.assignment else None,
-        before.record.disruption, snapshot.slots,
+        before.record.disruption,
     )
     intent = update.intent
     if intent == "unrelated":
