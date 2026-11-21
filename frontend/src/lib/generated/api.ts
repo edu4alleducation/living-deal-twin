@@ -1819,6 +1819,8 @@ export interface components {
              */
             deal_id: string;
             latest_on_time_slot?: components["schemas"]["TestSlot"] | null;
+            /** Recommended Recovery */
+            recommended_recovery?: ("video" | "onsite") | null;
             record: components["schemas"]["DeliveryRecord"];
             /** Recovery Windows */
             recovery_windows?: components["schemas"]["RecoveryWindow"][];

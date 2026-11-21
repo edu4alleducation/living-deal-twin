@@ -3381,6 +3381,21 @@
               }
             ]
           },
+          "recommended_recovery": {
+            "anyOf": [
+              {
+                "enum": [
+                  "video",
+                  "onsite"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommended Recovery"
+          },
           "record": {
             "$ref": "#/components/schemas/DeliveryRecord"
           },

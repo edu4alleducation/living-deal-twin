@@ -164,6 +164,17 @@ function latenessLabel(seconds: number) {
   return `预计晚到 ${hours ? `${hours} 小时` : ""}${remainder ? `${hours ? " " : ""}${remainder} 分钟` : ""}`;
 }
 
+function ZhihuRecoverySources({ leads }: { leads?: Schemas["RecoveryLead"][] }) {
+  if (!leads?.length) return null;
+  return <details className="text-sm">
+    <summary className="cursor-pointer font-semibold text-teal-100">知乎调研建议</summary>
+    <ul className="mt-2 space-y-2">{leads.map(lead => <li key={lead.action}>
+      <p>{lead.action}</p>
+      <a href={lead.url} target="_blank" rel="noreferrer" className="text-teal-200 underline">{lead.title}</a>
+    </li>)}</ul>
+  </details>;
+}
+
 export function DeliveryTimeline({ order, error, refresh }: {
   order?: Order;
   error: string;
@@ -191,6 +202,7 @@ export function DeliveryTimeline({ order, error, refresh }: {
       </div>
       {change.disruption?.reported.text ? <p className="text-xs leading-relaxed text-slate-300">改期原因 · {change.disruption.reported.text}</p> : null}
       {change.receipt.text ? <p className="text-xs leading-relaxed text-slate-300">{change.receipt.message_id ? "飞书" : "网页"}确认 · {change.receipt.text}</p> : null}
+      <ZhihuRecoverySources leads={change.disruption?.leads} />
     </div>,
   }));
   const disruption = record.disruption;
@@ -200,12 +212,7 @@ export function DeliveryTimeline({ order, error, refresh }: {
       <p className="font-medium text-white">{shortDate(disruption.reported.at)} · 飞书更新</p>
       <p className="text-sm text-slate-300">{disruption.reported.text}</p>
       <p className="text-xs text-teal-100">买方{disruption.buyer ? "已同意" : "待确认"} · QA {disruption.qa ? "已确认" : "待确认"}</p>
-      {disruption.leads?.length ? <details className="signal-inset p-3 text-sm">
-        <summary className="cursor-pointer text-teal-100">知乎调研建议</summary>
-        <ul className="mt-2 space-y-2">{disruption.leads.map(lead => <li key={lead.action}>
-          <p>{lead.action}</p><a href={lead.url} target="_blank" rel="noreferrer" className="text-teal-200 underline">知乎搜索 · {lead.title}</a>
-        </li>)}</ul>
-      </details> : null}
+      <ZhihuRecoverySources leads={disruption.leads} />
     </div>,
   });
   activity.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
@@ -278,10 +285,6 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const target = windows.find(window => window.slot.start === targetStart) ?? defaultWindow ?? windows[0];
   const activeView = disruption && assignment ? view : "current";
   const preview = activeView === "onsite" ? target?.assignment : assignment;
-  const bestOnsite = defaultWindow?.assignment;
-  const recommendVideo = Boolean(assignment && (!bestOnsite ||
-    assignment.lateness_seconds < bestOnsite.lateness_seconds ||
-    (assignment.lateness_seconds === bestOnsite.lateness_seconds && assignment.freight.cost <= bestOnsite.freight.cost)));
   const occupied = new Map(schedule.orders.flatMap(order => {
     const slot = (order.deal_id === dealId && activeView === "onsite" && preview
       ? preview : order.assignment)?.slot;
@@ -336,7 +339,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         ] as const).map(([key, label]) => <Button key={key} tone={activeView === key ? "default" : "quiet"}
           aria-pressed={activeView === key} onClick={() => { setView(key); setError(""); setNotice(""); }}>
           {label}
-          {(key === "video" && recommendVideo) || (key === "onsite" && !recommendVideo) ?
+          {focus?.recommended_recovery === key ?
             <StatusPill tone="good">推荐</StatusPill> : null}
         </Button>)}
       </div>
@@ -375,13 +378,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         <p className="text-xs text-slate-300">收到买方和我方质检对新时段的同意后，即可更新排程。</p>
         <Button disabled={busy} onClick={() => void recordDecision("reschedule")}>双方已同意，确认改期</Button>
       </div> : null}
-      {disruption.leads?.length ? <details className="text-sm">
-        <summary className="cursor-pointer font-semibold text-teal-100">知乎调研建议</summary>
-        <ul className="mt-2 space-y-2">{disruption.leads.map(lead => <li key={lead.url}>
-          <p>{lead.action}</p>
-          <a href={lead.url} target="_blank" rel="noreferrer" className="text-teal-200 underline">{lead.title}</a>
-        </li>)}</ul>
-      </details> : null}
+      <ZhihuRecoverySources leads={disruption.leads} />
     </div> : null}
     {notice ? <p className="mb-3 text-sm text-emerald-200" role="status">{notice}</p> : null}
     {error ? <p className="mb-3 text-sm text-rose-200" role="alert">{error}</p> : null}

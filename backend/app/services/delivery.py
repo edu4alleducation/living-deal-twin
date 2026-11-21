@@ -134,6 +134,14 @@ class ScheduledOrder(StrictModel):
     assignment: Assignment | None = None
     latest_on_time_slot: TestSlot | None = None
     recovery_windows: list[RecoveryWindow] = Field(default_factory=list)
+    recommended_recovery: Literal["video", "onsite"] | None = None
+
+    def best_onsite_alternative(self) -> Assignment | None:
+        return min(
+            (window.assignment for window in self.recovery_windows if window.assignment),
+            key=lambda plan: (plan.lateness_seconds, plan.freight.cost, plan.slot.start),
+            default=None,
+        )
 
 
 class SharedSchedule(StrictModel):
@@ -385,4 +393,10 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                 slot=slot, occupied_by=other.title if other else None,
                 assignment=None if other else candidate(onsite, slot),
             ))
+        if order.record.disruption:
+            current = order.assignment
+            alternative = order.best_onsite_alternative()
+            order.recommended_recovery = "onsite" if alternative and (
+                alternative.lateness_seconds, alternative.freight.cost
+            ) < (current.lateness_seconds, current.freight.cost) else "video"
     return SharedSchedule(slots=slots, orders=orders)

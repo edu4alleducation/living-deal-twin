@@ -310,9 +310,14 @@ def _describe(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_move: bo
             needs.append("• 买方同意改用视频验收 ⚠️")
         if not disruption.qa:
             needs.append("• 我方质检确认能按原定时间安排视频验收 ⚠️")
-        return "建议改为视频验收", (
+        alternative = order.best_onsite_alternative() if order.recommended_recovery == "onsite" else None
+        title = "建议改期现场验收" if alternative else "建议改为视频验收"
+        return title, (
             ("本单安排（北京时间）", f"验收先保留 {time}。\n若按此时段验收，预计 {arrival} 到货，{impact}。"),
-            ("请确认", "\n".join(needs)),
+            ("建议时段（北京时间）", (
+                f"{_card_time(alternative.slot.start)} 现场验收，预计 {_card_time(alternative.freight.arrival)} 到货。"
+            ) if alternative else ""),
+            ("请确认", "请买方和我方质检确认新时段，再记录改期。" if alternative else "\n".join(needs)),
             ("知乎调研建议", "可用实时视频见证替代现场到场。" if any(
                 _REMOTE.search(lead.title) or "直播" in lead.action for lead in disruption.leads
             ) else "\n".join(lead.action for lead in disruption.leads)),

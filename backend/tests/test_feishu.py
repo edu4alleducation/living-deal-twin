@@ -2165,6 +2165,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     response = client.post(recovery_url, json={**body, "decision": "buyer"})
     assert response.status_code == 200, response.json()
     (order,) = [item for item in response.json()["orders"] if item["deal_id"] == twin]
+    assert order["recommended_recovery"] == "video"
     windows = {item["slot"]["start"]: item for item in order["recovery_windows"]}
     assert windows[at(25, 9)]["occupied_by"] == "A 单 · 已核验泵组订单"
     assert windows[at(25, 11)]["assignment"]["lateness_seconds"] == 19 * 60 * 60
