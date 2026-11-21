@@ -202,28 +202,61 @@ def _authority_excerpt(provider: ProviderClient, url: str, subject: str) -> tupl
     return None
 
 
-def demo_adverse_news(provider: ProviderClient, name: str) -> Check:
-    """Record a name-only search without attributing any result to the fictional buyer."""
-    key = "adverse_news"
-    query = f'"{name}" bribery fraud enforcement prosecution'
-    result = provider.zhihu(query, 8, global_search=True)
-    if result.status not in {"ok", "no_results"}:
-        return Check(key, key, "unresolved", "知乎检索未完成，请重新提交询盘重试。")
-    matching_titles = sum(_title_contains(item.title, name) for item in result.items)
-    message = (
-        "所返回的标题含同名线索，演练主体为虚构，相关记录未归属。"
-        if matching_titles
-        else "所返回的标题中未发现同名线索。买方为虚构主体，仅核对询盘名称。"
+def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = False) -> Check:
+    key = "people_adverse_news" if person else "adverse_news"
+    role = "负责人" if person else "企业"
+    legal_terms = (
+        "bribery fraud enforcement prosecution blacklist criminal conviction 法院判决 处罚 犯罪 黑名单"
+        if person else
+        "bribery fraud enforcement prosecution blacklist procurement debarment criminal conviction 行政处罚 犯罪 黑名单"
     )
-    receipt = f"知乎全网检索：{query}。返回 {len(result.items)} 条，标题同名 {matching_titles} 条。"
-    source = replace(result, items=[ProviderItem(
-        "adverse-name-search-" + payload_hash(query),
-        "知乎 · 负面新闻名称检索",
-        payload_hash({"receipt": receipt, "checked_at": result.retrieved_at.isoformat()}),
-        None,
-        summary=receipt,
-    )])
-    return Check(key, key, "unresolved" if matching_titles else "met", message, source)
+    political_terms = (
+        "politically exposed government appointment party official public office 公职 政治关联"
+        if person else
+        "politically exposed beneficial owner state ownership government ties 公职 政治关联"
+    )
+    queries = (f'"{name}" {legal_terms}', f'"{name}" {political_terms}')
+    searches = [provider.zhihu(query, 6, global_search=True) for query in queries]
+    completed = [result for result in searches if result.status in {"ok", "no_results"}]
+    if not completed:
+        return Check(key, key, "unresolved", "知乎检索未完成，重新提交同一份询盘可重试。")
+
+    titles = {item.source_url: item for result in completed for item in result.items
+              if item.source_url and _title_contains(item.title, name)}
+    leads = dict(titles)
+    for result in completed:
+        for item in result.items:
+            if item.source_url and item.quote and _title_contains(item.quote, name):
+                leads.setdefault(item.source_url, item)
+
+    message = (
+        f"知乎发现 {len(leads)} 条含该{role}名称的线索，待核对主体和原文。"
+        if leads else f"知乎本次未发现与该{role}同名的线索。"
+    )
+    partial = len(completed) != len(queries)
+    if partial:
+        message += "部分查询未完成，重新提交同一份询盘可重试。"
+    latest = max(completed, key=lambda result: result.retrieved_at)
+    receipt = (
+        f"知乎全网检索：{name}。范围：黑名单、刑事与监管记录、负面新闻、政治关联。"
+        f"完成 {len(completed)}/{len(queries)} 个查询，返回 "
+        f"{sum(len(result.items) for result in completed)} 条，标题同名 {len(titles)} 条。"
+        "\n" + "\n".join(
+            f"{query} · {'已完成' if result in completed else '未完成'}"
+            for query, result in zip(queries, searches, strict=True)
+        )
+    )
+    source = replace(latest, items=[
+        ProviderItem(
+            f"adverse-name-search-{payload_hash({'name': name, 'person': person})}",
+            f"知乎 · {role}负面新闻检索",
+            payload_hash({"receipt": receipt, "checked_at": latest.retrieved_at.isoformat()}),
+            None,
+            summary=receipt,
+        ),
+        *list(leads.values())[:4],
+    ])
+    return Check(key, key, "unresolved" if partial or leads else "met", message, source)
 
 
 def adverse_records(provider: ProviderClient, name: str, jurisdiction: str) -> tuple[Check, Check]:
@@ -560,39 +593,45 @@ def assess(
     simulated: bool = False,
     buyer_contact: str | None = None,
 ) -> list[Check]:
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=4) as pool:
         incoming = pool.submit(_market_check, provider, market, product, False)
         identity, record = _identified_company(provider, buyer, buyer_lei)
         outgoing = _market_check(provider, origin, product, True)
         name = record.title if record else buyer
         jurisdiction = str(record.metadata["jurisdiction"]) if record else None
-        screened = _screen_subject(
-            provider, name, jurisdiction=jurisdiction, lei=record.external_id if record else None,
+        screened = pool.submit(
+            _screen_subject, provider, name, jurisdiction=jurisdiction,
+            lei=record.external_id if record else None,
         )
-        screening = [screened]
-        if buyer_contact:
-            screening.append(_screen_subject(provider, buyer_contact, person=True))
-        if simulated:
-            news = demo_adverse_news(provider, buyer)
-            return [
-                identity, *screening, news,
-                Check("people_adverse_news", "people_adverse_news", "not_applicable", "买方为虚构主体，未核验人员。"),
-                outgoing, incoming.result(),
-            ]
-        if not record:
-            return [
-                identity,
-                *screening,
-                Check("adverse_news", "adverse_news", "unresolved", "主体待核实，监管记录待查。"),
-                Check(
-                    "people_adverse_news",
-                    "people_adverse_news",
-                    "unresolved",
-                    "主体待核实，人员记录待查。",
-                ),
-                outgoing,
-                incoming.result(),
-            ]
-        adverse = pool.submit(adverse_records, provider, record.title, jurisdiction)
-        company_news, people_news = adverse.result()
-        return [identity, *screening, company_news, people_news, outgoing, incoming.result()]
+        contact_screen = (
+            pool.submit(_screen_subject, provider, buyer_contact, person=True)
+            if buyer_contact else None
+        )
+        company_news = pool.submit(zhihu_risk_search, provider, name)
+        people_news = (
+            pool.submit(zhihu_risk_search, provider, buyer_contact, person=True)
+            if buyer_contact else None
+        )
+        company = company_news.result()
+        if record and not simulated and jurisdiction:
+            official_company, official_people = adverse_records(provider, name, jurisdiction)
+            if official_company.source:
+                company = replace(
+                    company, status="unresolved", text=company.text + " " + official_company.text,
+                    additional_sources=(official_company.source,),
+                )
+        else:
+            official_people = None
+        if people_news:
+            people = people_news.result()
+        elif official_people and official_people.source:
+            people = official_people
+        else:
+            people = Check(
+                "people_adverse_news", "people_adverse_news", "not_applicable" if simulated else "unresolved",
+                "询盘未提供具名负责人，无法按人名检索。",
+            )
+        screening = [screened.result()]
+        if contact_screen:
+            screening.append(contact_screen.result())
+        return [identity, *screening, company, people, outgoing, incoming.result()]

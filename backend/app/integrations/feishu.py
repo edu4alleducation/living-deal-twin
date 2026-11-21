@@ -54,6 +54,7 @@ from app.integrations.feishu_http import (
 from app.integrations.feishu_models import FeishuInbox, FeishuSelection
 from app.integrations.providers import ProviderClient
 from app.integrations.zhida import UNANSWERABLE
+from app.services.delivery import SCREENING_LABELS, case_view
 
 router = APIRouter(prefix="/integrations/feishu", include_in_schema=False)
 MESSAGE_EVENT = "im.message.receive_v1"
@@ -880,7 +881,7 @@ def _enquiry(
         create_enquiry,
         extract_enquiry,
         retry_clearance_research,
-        retry_demo_adverse_news,
+        retry_risk_searches,
         review_catalog_documents,
     )
     from app.integrations.feishu_p100 import create_twin
@@ -1024,8 +1025,8 @@ def _enquiry(
         )
         if previous.parameters.get("simulated") is True:
             apply_demo_profile(db, identity, twin)
-            if getattr(settings, "feishu_due_diligence", True):
-                retry_demo_adverse_news(db, identity, twin, provider)
+        if getattr(settings, "feishu_due_diligence", True):
+            retry_risk_searches(db, identity, twin, provider, previous.parameters.get("buyer_contact"))
         return _document_intake_card(
             db,
             settings,
@@ -1054,6 +1055,7 @@ def _enquiry(
             "workflow": "performance",
             "finding_key": finding_key,
             "simulated": simulated,
+            "buyer_contact": enquiry.buyer_contact,
         }
         return _document_intake_card(db, settings, twin)
     twin = create_twin(db, identity, job.event_key, file, filename)
@@ -1094,8 +1096,8 @@ _FINDING_TITLES = {
     "counterparty_screening": "OpenSanctions 买方主体筛查",
     "counterparty_person_screening": "OpenSanctions 买方联系人筛查",
     "counterparty_identity": "买方身份核实",
-    "adverse_news": "企业负面新闻与监管记录",
-    "people_adverse_news": "管理层公开记录",
+    "adverse_news": "企业负面新闻",
+    "people_adverse_news": "负责人负面新闻",
     "market_product_compliance": "EUR-Lex 官方合规",
     "market_import_clearance": "进口申报主体及 EORI",
     "market_import_research": "知乎 · 进口手续调研",
@@ -1108,8 +1110,8 @@ _FINDING_KIND_TITLES = {
     "identity": "身份核实",
     "fit": "商业匹配",
     "commercial": "商业条款",
-    "adverse_news": "企业负面新闻与监管记录",
-    "people_adverse_news": "管理层公开记录",
+    "adverse_news": "企业负面新闻",
+    "people_adverse_news": "负责人负面新闻",
     "export": "出口合规",
     "import": "进口合规",
 }
@@ -1225,7 +1227,6 @@ def _verification_card(
     actions = [item for item in detail.actions if item.state == "open"]
     pending = list(dict.fromkeys(item.title for item in actions))
     accepts_upload = any(item.action_type in EVIDENCE_ACTION_TYPES for item in actions)
-    from app.services.delivery import SCREENING_LABELS
 
     screening = next(
         (item for item in detail.findings
@@ -1234,6 +1235,12 @@ def _verification_card(
     )
     if screening:
         template = "orange"
+        pending = ["在网页查看筛查详情，核对后再决定是否拒绝商机。"]
+        accepts_upload = False
+    elif not pending:
+        approval = case_view(db, twin)
+        if approval.phase == "review" and not approval.blockers:
+            pending = ["核验已完成，请在网页批准报价。"]
     link = _case_link(settings, twin.id, screening.check_key if screening else None)
     buttons = [_button("在网页中查看", {"type": "open_url", "default_url": link})] if link else []
     return _card(

@@ -86,6 +86,7 @@ def webhooks(tmp_path, monkeypatch):
         document_results={},
         screening_results={},
         screening_subjects=[],
+        risk_queries=[],
         clearance_lead=False,
         adverse_news_available=True,
         delivery_intents={},
@@ -165,9 +166,11 @@ def webhooks(tmp_path, monkeypatch):
             ))
         if request.url.host == "developer.zhihu.com":
             if request.method == "GET":
-                if (not settings.adverse_news_available
-                        and "bribery fraud enforcement prosecution" in request.url.params.get("Query", "")):
-                    return httpx.Response(503)
+                query = request.url.params.get("Query", "")
+                if "犯罪 黑名单" in query or "公职 政治关联" in query:
+                    settings.risk_queries.append(query)
+                    if not settings.adverse_news_available:
+                        return httpx.Response(503)
                 if settings.clearance_lead and "申报人" in request.url.params.get("Query", ""):
                     return httpx.Response(200, json={"Code": 0, "Data": {"Items": [{
                         "Title": "德国清关资料", "Url": "https://example.test/clearance",
@@ -1851,7 +1854,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
             news = findings["adverse_news"]
             if settings.adverse_news_available:
                 assert news["status"] == "met"
-                assert "未发现同名线索" in news["explanation"]
+                assert "同名的线索" in news["explanation"]
                 receipt_id, = news["evidence_ids"]
                 assert news["zhihu_search_evidence_id"] == receipt_id
                 assert not news["zhihu_discovery_evidence_id"]
@@ -2451,6 +2454,12 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
         },
     })
     assert "暂停报价" in card["content"] and "Lin Example" in card["content"]
+    assert "企业负面新闻 ✅" in card["content"] and "负责人负面新闻 ✅" in card["content"]
+    for subject in ("Alden Industrial Buyers", "Lin Example"):
+        queries = [query for query in settings.risk_queries if subject in query]
+        assert len(queries) == 2
+        assert any("criminal conviction" in query for query in queries)
+        assert any("politically exposed" in query for query in queries)
     assert settings.screening_subjects[-1] == {
         "schema": "Person", "properties": {"name": ["Lin Example"]},
     }

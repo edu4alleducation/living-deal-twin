@@ -392,7 +392,7 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
   await page.goto(`/twins/${dealId}?finding=adverse_news`);
   const risk = page.getByRole('region', { name: '风险', exact: true });
   await expect(risk.getByRole('button', { name: /演练买方档案.*资料已核对/ })).toBeVisible();
-  const news = risk.getByRole('button', { name: /企业负面新闻与监管记录/ });
+  const news = risk.getByRole('button', { name: /企业负面新闻/ });
   await expect(news.locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
   await expect(risk.getByRole('button', { name: '查看知乎检索记录', exact: true })).toBeVisible();
   await expect(risk.getByText('知乎发现 · 报价前必核')).toHaveCount(0);

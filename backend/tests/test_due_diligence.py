@@ -12,7 +12,7 @@ from app.integrations.due_diligence import (
     _market_check,
     adverse_records,
     assess,
-    demo_adverse_news,
+    zhihu_risk_search,
     eu_fire_pump_conformity,
 )
 from app.integrations.providers import ProviderClient, ProviderItem, ProviderResult
@@ -82,23 +82,25 @@ def test_adverse_search_requires_exact_entity_attribution(
         ("unavailable", None, "unresolved"),
     ],
 )
-def test_demo_adverse_news_records_search_without_attributing_results(status, title, expected):
+def test_zhihu_risk_search_records_search_without_attributing_results(status, title, expected):
     class Search:
         def zhihu(self, query, limit, *, global_search):
             assert '"Example Buyer"' in query and global_search
             items = [ProviderItem("1", title, "digest", DOCKET)] if title else []
             return ProviderResult("zhihu_global", status, "", datetime.now(UTC), items)
 
-    finding = demo_adverse_news(Search(), "Example Buyer")
+    finding = zhihu_risk_search(Search(), "Example Buyer", person=True)
     assert finding.status == expected
     if status == "unavailable":
         assert finding.source is None
     else:
-        receipt, = finding.source.items
+        receipt = finding.source.items[0]
         assert receipt.source_url is None
         assert "知乎全网检索" in receipt.summary
         match_count = 1 if expected == "unresolved" else 0
         assert f"标题同名 {match_count} 条" in receipt.summary
+        assert "政治关联" in receipt.summary
+        assert len(finding.source.items) == 1 + match_count
 
 
 def test_market_and_screening_results_remain_independent():
@@ -118,6 +120,9 @@ def test_market_and_screening_results_remain_independent():
     ]
 
     class OfflineProvider:
+        def zhihu(self, query, limit, *, global_search):
+            return ProviderResult("zhihu_global", "unavailable", "", now, [])
+
         def analysis_ready(self):
             return False
 
@@ -156,6 +161,9 @@ def test_name_screening_runs_without_registry_match(provider_status, expected_st
     now = datetime.now(UTC)
 
     class OfflineProvider:
+        def zhihu(self, query, limit, *, global_search):
+            return ProviderResult("zhihu_global", "unavailable", "", now, [])
+
         def gleif(self, name, limit):
             return ProviderResult("gleif", "no_results", "", now, [])
 

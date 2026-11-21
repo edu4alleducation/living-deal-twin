@@ -47,8 +47,8 @@ const findingKindLabels: Record<string, string> = {
   identity: "身份核实",
   fit: "商业匹配",
   commercial: "商业条款",
-  adverse_news: "企业负面新闻与监管记录",
-  people_adverse_news: "管理层公开记录",
+  adverse_news: "企业负面新闻",
+  people_adverse_news: "负责人负面新闻",
   export: "出口合规",
   import: "进口合规",
 };
@@ -89,7 +89,7 @@ function freshnessLabel(value: Finding["freshness"]) {
 function FindingPill({ finding, confirmedLabel }: { finding: Finding; confirmedLabel?: string }) {
   const pending = finding.freshness !== "current" && finding.status !== "not_applicable";
   const screened = finding.status === "met" && screeningKeys.has(finding.check_key);
-  const researched = finding.status === "met" && finding.check_key === "adverse_news";
+  const researched = finding.status === "met" && newsKeys.has(finding.check_key);
   const label = screened ? "未发现匹配" : finding.status === "met" && confirmedLabel ? confirmedLabel :
     researched ? "所查来源未发现记录" : findingLabel(finding.status);
   return <StatusPill tone={pending ? "warn" : findingTone(finding.status)}>{pending ? freshnessLabel(finding.freshness) : label}</StatusPill>;
@@ -311,8 +311,9 @@ function RequirementsSection({
 const screeningKey = "counterparty_screening";
 const personScreeningKey = "counterparty_person_screening";
 const screeningKeys = new Set([screeningKey, personScreeningKey]);
+const newsKeys = new Set(["adverse_news", "people_adverse_news"]);
 const primaryFindings: Partial<Record<TwinSectionName, string[]>> = {
-  risks: [screeningKey, personScreeningKey, "counterparty_identity", "adverse_news"],
+  risks: [screeningKey, personScreeningKey, "counterparty_identity", "adverse_news", "people_adverse_news"],
   compliance: ["market_product_compliance", "market_import_clearance", "market_import_research", "market_import"],
 };
 const complianceOwners = [
@@ -351,7 +352,8 @@ function findingAppearance(deal: DealDetail, finding: Finding, demoIdentity: boo
     case "counterparty_identity":
       return { title: demoIdentity ? "演练买方档案" : "买方身份核实", icon: "file" };
     case "adverse_news":
-      return { title: findingKindLabels.adverse_news, icon: "shield", asset: finding.zhihu_search_evidence_id ? "zhihu.png" : undefined };
+    case "people_adverse_news":
+      return { title: findingKindLabels[finding.check_key], icon: "shield", asset: finding.zhihu_search_evidence_id ? "zhihu.png" : undefined };
     case "market_import_clearance":
       return {
         title: "进口申报主体及 EORI",
@@ -455,7 +457,7 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
             ? <StatusPill tone="warn">{complianceOwner(finding) === "buyer" ? "待买方提供" : complianceOwner(finding) === "supplier" ? "待我方提供" : "待确认"}</StatusPill>
             : <FindingPill finding={finding} confirmedLabel={
               finding.check_key === "counterparty_identity" && demoIdentity ? "资料已核对" :
-              finding.check_key === "adverse_news" ? (demoIdentity ? "未发现同名线索" : undefined) : "已确认"
+              newsKeys.has(finding.check_key) ? (finding.zhihu_search_evidence_id ? "未发现同名线索" : undefined) : "已确认"
             } />}
         </span>
         <span className={styles.riskChevron}><Icon name="chevron" size={15} /></span>
@@ -476,7 +478,7 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
             <div className={styles.sourceList}>{evidenceIds.map((id, index) =>
               <SourceButton key={id} id={id}
                 label={id === finding.zhihu_discovery_evidence_id
-                  ? "查看知乎来源" : finding.check_key === "adverse_news" && id === finding.zhihu_search_evidence_id
+                  ? "查看知乎来源" : newsKeys.has(finding.check_key) && id === finding.zhihu_search_evidence_id
                     ? "查看知乎检索记录" : sourceLabel(index, evidenceIds.length)}
                 onClick={onEvidence} />
             )}</div>
