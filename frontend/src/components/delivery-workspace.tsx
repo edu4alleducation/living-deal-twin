@@ -434,17 +434,17 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         date.setUTCDate(date.getUTCDate() + index);
         return date;
       });
-      const columns = weekDates.filter(date => days.has(date.toISOString().slice(0, 10)));
+      const columns = weekDates.filter((date, index) => index < 5 || days.has(date.toISOString().slice(0, 10)));
       return <div key={week} className="mb-3 overflow-x-auto rounded-xl border border-teal-200/20 last:mb-0">
-        <div className="grid" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(8rem, 1fr))` }}>
+        <div className="grid" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(3rem, 1fr))` }}>
           {columns.map(date => {
             const day = date.toISOString().slice(0, 10);
             const slots = schedule.slots.filter(slot => benchDay.format(new Date(slot.start)) === day);
             const oldDay = previous && benchDay.format(new Date(previous)) === day;
             const oldSlotRepresented = previous && slots.some(slot => Date.parse(slot.start) === Date.parse(previous));
             return <section key={day} className="min-w-0 border-r border-teal-200/15 last:border-r-0" aria-label={dayName.format(date)}>
-              <h3 className="border-b border-teal-200/20 bg-teal-200/[.04] p-2 text-center text-sm font-semibold text-white">{dayName.format(date)}</h3>
-              <div className="space-y-2 p-2">
+              <h3 className="border-b border-teal-200/20 bg-teal-200/[.04] px-1 py-2 text-center text-xs font-semibold text-white sm:text-sm">{dayName.format(date)}</h3>
+              <div className="space-y-2 break-words p-1 sm:p-2">
                 {slots.map(slot => {
                   const order = occupied.get(Date.parse(slot.start));
                   const current = order?.deal_id === dealId;
@@ -486,6 +486,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
                   </Link>;
                 })}
                 {oldDay && !oldSlotRepresented ? <p className="px-2 text-xs text-slate-300">原时段已释放</p> : null}
+                {!slots.length && !oldDay ? <p className="text-center text-xs text-slate-400" aria-label="无排程">—</p> : null}
               </div>
             </section>;
           })}

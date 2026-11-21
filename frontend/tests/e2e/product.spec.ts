@@ -767,6 +767,9 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await page.getByLabel('预计到货').fill('2026-11-27T12:00');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(calendar).toBeVisible();
+  await expect(calendar.getByRole('heading', { level: 3 })).toHaveCount(5);
+  await expect(calendar.getByRole('heading', { name: /11\/23.*周一/ })).toBeVisible();
+  await expect(calendar.getByRole('heading', { name: /11\/27.*周五/ })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /13:00 · 当前安排/ })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /已有排程的其他订单/ })).toBeVisible();
   await expect(page.getByText('待填写交付条件')).toHaveCount(0);
