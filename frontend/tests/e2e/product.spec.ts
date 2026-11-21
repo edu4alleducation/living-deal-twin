@@ -784,14 +784,15 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByRole('heading', { name: '现场验收无法进行，待确认新方案' })).toBeVisible();
   await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /当前安排/ })).toHaveCount(0);
+  await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' })).toHaveAttribute('href', 'https://zhuanlan.zhihu.com/p/1');
+  await expect(calendar.getByRole('link', { name: '委托现场代表 · 知乎调研' })).toHaveAttribute('href', 'https://zhuanlan.zhihu.com/p/2');
+  await expect(calendar.getByRole('link', { name: '改期现场验收 · 知乎调研' })).toHaveCount(0);
   await calendar.getByRole('button', { name: /视频验收 推荐/ }).click();
   await expect(calendar.getByText(/拟视频验收 · 待确认/)).toBeVisible();
   await expect(calendar.getByText('11/28 05:00 到货 · 预计提前 12 小时')).toBeVisible();
   await expect(calendar.getByText('预计最早到货')).toBeVisible();
   await calendar.getByRole('button', { name: '委托现场代表' }).click();
   await expect(calendar.getByText(/拟委托现场代表 · 待核实/)).toBeVisible();
-  await calendar.getByText('知乎调研建议', { exact: true }).click();
-  await expect(calendar.getByRole('link', { name: '现场代表来源' })).toBeVisible();
   const picker = calendar.getByLabel('预览验收时段');
   await picker.selectOption(oldSlot.start);
   await expect(calendar.getByText('09:00 · 时段冲突', { exact: true })).toBeVisible();

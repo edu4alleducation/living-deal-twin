@@ -316,9 +316,10 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const disruption = focus?.record.disruption;
   const awaitingReplacement = assignment?.mode === "remote_pending";
   const windows = focus?.recovery_windows ?? [];
-  const videoSources = disruption?.leads?.filter(lead => lead.technique === "video");
-  const localSources = disruption?.leads?.filter(lead => lead.technique === "local_representative");
-  const activeView = disruption && assignment && (view !== "local" || localSources?.length) ? view : "current";
+  const videoSource = disruption?.leads?.find(lead => lead.technique === "video");
+  const localSource = disruption?.leads?.find(lead => lead.technique === "local_representative");
+  const otherSources = disruption?.leads?.filter(lead => !lead.technique);
+  const activeView = disruption && assignment && (view !== "local" || localSource) ? view : "current";
   const moving = activeView === "onsite" || activeView === "local";
   const defaultWindow = windows.flatMap(window => window.assignment ? [{ ...window, assignment: window.assignment }] : [])
     .sort((a, b) => compareRecoveryPlans(a.assignment, b.assignment))[0];
@@ -387,15 +388,26 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         {([
           ["current", "原排程"],
           ["video", "视频验收"],
-          ...(localSources?.length ? [["local", "委托现场代表"]] as const : []),
+          ...(localSource ? [["local", "委托现场代表"]] as const : []),
           ["onsite", "改期现场验收"],
-        ] as const).map(([key, label]) => <Button key={key} tone={activeView === key ? "default" : "quiet"}
-          aria-pressed={activeView === key} onClick={() => { setView(key); setError(""); setNotice(""); }}>
-          {label}
-          {key === "video" && assignment.mode === "remote" ? <StatusPill tone="good">已确认</StatusPill> :
-            awaitingReplacement && recommended === key ? <StatusPill tone="good">推荐</StatusPill> : null}
-        </Button>)}
+        ] as const).map(([key, label]) => {
+          const source = key === "video" ? videoSource : key === "local" ? localSource : undefined;
+          return <span key={key} className={`inline-flex items-stretch ${source ? "rounded-xl border border-sky-200/20" : ""}`}>
+            <Button tone={activeView === key ? "default" : "quiet"} className={source ? "rounded-r-none border-0" : ""}
+              aria-pressed={activeView === key} onClick={() => { setView(key); setError(""); setNotice(""); }}>
+              {label}
+              {key === "video" && assignment.mode === "remote" ? <StatusPill tone="good">已确认</StatusPill> :
+                awaitingReplacement && recommended === key ? <StatusPill tone="good">推荐</StatusPill> : null}
+            </Button>
+            {source ? <a href={source.url} target="_blank" rel="noreferrer" title={source.title}
+              aria-label={`${label} · 知乎调研`}
+              className="inline-flex items-center gap-1 rounded-r-xl border-l border-sky-200/20 bg-sky-300/[.06] px-2.5 text-xs font-medium text-sky-200 hover:bg-sky-300/15 hover:underline">
+              知乎调研 <span aria-hidden="true">↗</span>
+            </a> : null}
+          </span>;
+        })}
       </div>
+      <ZhihuRecoverySources leads={otherSources} />
       {activeView !== "current" ? <div className="space-y-3 rounded-xl border border-white/10 bg-white/[.025] p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           {preview ? <>
@@ -421,12 +433,10 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
             双方已同意，确认改期
           </Button> : null}
         </div> : null}
-        {activeView === "local" ? <>
+        {activeView === "local" ?
           <p className="text-xs text-amber-200">待买方授权并确认代表档期 · 到货时间为预估</p>
-          <ZhihuRecoverySources leads={localSources} />
-        </> : null}
-        {activeView === "video" ? <>
-          {awaitingReplacement ? <div className="flex flex-wrap items-center gap-2 text-sm">
+          : null}
+        {activeView === "video" && awaitingReplacement ? <div className="flex flex-wrap items-center gap-2 text-sm">
             {([
               ["buyer", disruption.buyer, "买方已同意", "记录买方同意", "待买方同意"],
               ["qa", disruption.qa, "质检已确认", "记录质检确认", "待质检确认"],
@@ -434,10 +444,8 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
               receipt ? <StatusPill key={key} tone="good">{confirmed}</StatusPill> :
                 canWrite ? <Button key={key} disabled={busy} onClick={() => void recordDecision(key)}>{action}</Button> :
                   <StatusPill key={key} tone="warn">{pending}</StatusPill>)}
-          </div> : null}
-          <ZhihuRecoverySources leads={videoSources} />
-        </> : null}
-      </div> : <ZhihuRecoverySources leads={disruption.leads} />}
+        </div> : null}
+      </div> : null}
     </div> : null}
     {notice ? <p className="mb-3 text-sm text-emerald-200" role="status">{notice}</p> : null}
     {error ? <p className="mb-3 text-sm text-rose-200" role="alert">{error}</p> : null}
