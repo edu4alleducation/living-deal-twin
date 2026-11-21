@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 
 import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
@@ -25,6 +25,14 @@ const shortDate = (value?: string | null) => value ? dates.format(new Date(value
 const localDate = (value?: string) => value ? localDates.format(new Date(value)).replace(" ", "T") : "";
 const fromLocal = (value: FormDataEntryValue | null) => `${value}:00+08:00`;
 const errorText = (error: unknown) => error instanceof ApiError ? error.message : "暂时无法更新，请重试。";
+const hourMs = 60 * 60 * 1000;
+
+function transitArrival(departure: FormDataEntryValue | null, transit: FormDataEntryValue | null) {
+  const hours = Number(transit);
+  if (hours <= 0) return undefined;
+  const arrival = new Date(Date.parse(fromLocal(departure)) + hours * hourMs);
+  return Number.isFinite(arrival.getTime()) ? arrival.toISOString() : undefined;
+}
 
 export function useSchedule(enabled = true) {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
@@ -157,11 +165,14 @@ function TimelineEntry({ children, completed = false }: { children: ReactNode; c
   </li>;
 }
 
-function latenessLabel(seconds: number) {
-  const minutes = Math.ceil(seconds / 60);
+function durationLabel(minutes: number) {
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
-  return `预计晚到 ${hours ? `${hours} 小时` : ""}${remainder ? `${hours ? " " : ""}${remainder} 分钟` : ""}`;
+  return [hours ? `${hours} 小时` : "", remainder ? `${remainder} 分钟` : ""].filter(Boolean).join(" ");
+}
+
+function latenessLabel(seconds: number) {
+  return `预计晚到 ${durationLabel(Math.ceil(seconds / 60))}`;
 }
 
 function ZhihuRecoverySources({ leads }: { leads?: Schemas["RecoveryLead"][] }) {
@@ -273,9 +284,13 @@ function weekOf(date: string) {
   return day.toISOString().slice(0, 10);
 }
 
-function ArrivalImpact({ plan }: { plan: Schemas["Assignment"] }) {
+function ArrivalImpact({ plan, dueAt }: { plan: Schemas["Assignment"]; dueAt?: string }) {
+  const earlyMs = dueAt ? Date.parse(dueAt) - Date.parse(plan.freight.arrival) : 0;
+  const earlyMinutes = Math.floor(earlyMs / (hourMs / 60));
+  const impact = plan.lateness_seconds ? latenessLabel(plan.lateness_seconds) :
+    earlyMs > 0 ? `预计提前${earlyMinutes ? ` ${durationLabel(earlyMinutes)}` : "不到 1 分钟"}` : "预计按时";
   return <span className={plan.lateness_seconds ? "text-amber-200" : "text-emerald-200"}>
-    {shortDate(plan.freight.arrival)} 到货 · {plan.lateness_seconds ? latenessLabel(plan.lateness_seconds) : "预计按时"}
+    {shortDate(plan.freight.arrival)} 到货 · {impact}
     {plan.freight.cost ? ` · 额外运费 €${plan.freight.cost}` : ""}
   </span>;
 }
@@ -385,7 +400,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           {preview ? <>
             <span className="font-semibold text-white">验收结束 {shortDate(preview.test_end)}</span>
-            <ArrivalImpact plan={preview} />
+            <ArrivalImpact plan={preview} dueAt={focus?.record.inputs?.due_at} />
           </> : target?.occupied_by ? <span className="font-semibold text-rose-200">时段冲突 · {target.occupied_by}</span> :
             <span className="text-slate-300">暂无匹配时段</span>}
           {awaitingReplacement && recommended === activeView && preview ?
@@ -552,6 +567,26 @@ function CalendarEditor({ slots, save, close }: {
   </Editor>;
 }
 
+function FreightTiming({ rowKey, option }: { rowKey: string; option?: Schemas["Freight"] }) {
+  const arrivalLabel = useId();
+  const [departure, setDeparture] = useState(() => localDate(option?.departure));
+  const [transit, setTransit] = useState(() => option
+    ? String((Date.parse(option.arrival) - Date.parse(option.departure)) / hourMs) : "");
+  const arrival = transitArrival(departure, transit);
+  return <>
+    <Input label="计划发运"><input name={`departure-${rowKey}`} type="datetime-local" required className={fieldClass()}
+      value={departure} onChange={event => setDeparture(event.target.value)} /></Input>
+    <Input label="预计运输时长（小时）"><input name={`transit-${rowKey}`} type="number" min={0} step="any" required className={fieldClass()}
+      value={transit} onChange={event => setTransit(event.target.value)} /></Input>
+    <div className="grid gap-1.5 text-xs text-slate-300">
+      <span id={arrivalLabel}>预计到货</span>
+      <output aria-labelledby={arrivalLabel} className="rounded-lg border border-white/10 bg-white/[.03] px-3 py-2.5 text-sm text-teal-100">
+        {arrival ? shortDate(arrival) : "填写发运时间和运输时长后自动计算"}
+      </output>
+    </div>
+  </>;
+}
+
 function PlanEditor({ order, close, refresh }: { order: Order; close: () => void; refresh: () => Promise<void> }) {
   const saved = order.record.inputs;
   const [rows, setRows] = useState(() => saved?.freight.map((option, index) => ({ key: String(index), option })) ?? [{ key: "first" }]);
@@ -559,11 +594,15 @@ function PlanEditor({ order, close, refresh }: { order: Order; close: () => void
     const inputs: Plan = {
       ready_at: fromLocal(data.get("ready")), due_at: fromLocal(data.get("due")),
       test_minutes: Number(data.get("test")), release_minutes: Number(data.get("release")),
-      freight: rows.map(({ key }) => ({
-        label: String(data.get(`freight-${key}`)), cutoff: fromLocal(data.get(`cutoff-${key}`)),
-        departure: fromLocal(data.get(`departure-${key}`)), arrival: fromLocal(data.get(`arrival-${key}`)),
-        cost: Number(data.get(`cost-${key}`)),
-      })),
+      freight: rows.map(({ key }) => {
+        const departure = data.get(`departure-${key}`);
+        const arrival = transitArrival(departure, data.get(`transit-${key}`));
+        if (!arrival) throw new ApiError(422, "invalid_transit", "请输入有效且大于 0 的预计运输时长。");
+        return {
+          label: String(data.get(`freight-${key}`)), cutoff: fromLocal(data.get(`cutoff-${key}`)),
+          departure: fromLocal(departure), arrival, cost: Number(data.get(`cost-${key}`)),
+        };
+      }),
     };
     await productApi.updateDelivery(order.deal_id, { base_revision: order.revision, inputs });
     await refresh();
@@ -581,8 +620,7 @@ function PlanEditor({ order, close, refresh }: { order: Order; close: () => void
       return <div key={key} className="grid gap-2 border-t border-white/10 pt-3 sm:grid-cols-2">
         <Input label="运输方式"><input name={`freight-${key}`} required maxLength={100} className={fieldClass()} defaultValue={option?.label} /></Input>
         <Input label="截货"><input name={`cutoff-${key}`} type="datetime-local" required className={fieldClass()} defaultValue={localDate(option?.cutoff)} /></Input>
-        <Input label="计划发运"><input name={`departure-${key}`} type="datetime-local" required className={fieldClass()} defaultValue={localDate(option?.departure)} /></Input>
-        <Input label="预计到货"><input name={`arrival-${key}`} type="datetime-local" required className={fieldClass()} defaultValue={localDate(option?.arrival)} /></Input>
+        <FreightTiming rowKey={key} option={option} />
         <Input label="额外运费（EUR）"><input name={`cost-${key}`} type="number" min={0} className={fieldClass()} defaultValue={option?.cost ?? 0} /></Input>
         {rows.length > 1 ? <Button type="button" tone="quiet" onClick={() => setRows(values => values.filter(value => value.key !== key))}>移除</Button> : null}
       </div>;

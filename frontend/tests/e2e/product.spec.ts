@@ -664,7 +664,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   const receipt = { at: '2026-11-21T12:00:00+08:00' };
   const freight = {
     label: '陆运', cutoff: '2026-11-25T16:00:00+08:00',
-    departure: '2026-11-25T18:00:00+08:00', arrival: '2026-11-27T12:00:00+08:00', cost: 0,
+    departure: '2026-11-25T17:00:00+08:00', arrival: '2026-11-27T21:00:00.000Z', cost: 0,
   };
   let confirmed = false;
   let saved = false;
@@ -677,7 +677,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
     ],
   };
   const inputs = {
-    ready_at: newSlot.start, due_at: '2026-11-27T17:00:00+08:00',
+    ready_at: newSlot.start, due_at: '2026-11-28T17:00:00+08:00',
     test_minutes: 60, release_minutes: 30, freight: [freight],
   };
   const record = () => ({ order: confirmed ? receipt : null, inputs: saved ? inputs : null, disruption: disrupted ? disruption : null });
@@ -717,8 +717,8 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
         recovery_windows: [
           { slot: oldSlot, occupied_by: '已有排程的其他订单' },
           { slot: alternativeSlot, assignment: {
-            slot: alternativeSlot, test_end: alternativeSlot.end, mode: 'onsite', lateness_seconds: 19 * 3600,
-            freight: { ...freight, arrival: '2026-11-28T12:00:00+08:00' },
+            slot: alternativeSlot, test_end: alternativeSlot.end, mode: 'onsite', lateness_seconds: 12 * 3600,
+            freight: { ...freight, arrival: '2026-11-29T05:00:00+08:00' },
           } },
         ],
       }] : []),
@@ -755,16 +755,21 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(page.getByLabel('买方到货期限')).toHaveValue('');
   await expect(page.getByLabel('验收时长（分钟）')).toHaveValue('');
   await expect(page.getByLabel('验收后到可交运（分钟）')).toHaveValue('');
+  await expect(page.getByLabel('预计运输时长（小时）')).toHaveValue('');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   expect(saved).toBe(false);
   await page.getByLabel('可开始验收').fill('2026-11-25T13:00');
-  await page.getByLabel('买方到货期限').fill('2026-11-27T17:00');
+  await page.getByLabel('买方到货期限').fill('2026-11-28T17:00');
   await page.getByLabel('验收时长（分钟）').fill('60');
   await page.getByLabel('验收后到可交运（分钟）').fill('30');
   await page.getByLabel('运输方式').fill('陆运');
   await page.getByLabel('截货', { exact: true }).fill('2026-11-25T16:00');
-  await page.getByLabel('计划发运').fill('2026-11-25T18:00');
-  await page.getByLabel('预计到货').fill('2026-11-27T12:00');
+  await page.getByLabel('预计运输时长（小时）').fill('60');
+  await page.getByLabel('计划发运').fill('2026-11-25T17:00');
+  await expect(page.locator('output')).toHaveText('11/28 05:00');
+  await page.getByLabel('计划发运').fill('2026-11-25T17:30');
+  await expect(page.locator('output')).toHaveText('11/28 05:30');
+  await page.getByLabel('计划发运').fill('2026-11-25T17:00');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(calendar).toBeVisible();
   await expect(calendar.getByRole('heading', { level: 3 })).toHaveCount(5);
@@ -781,6 +786,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByRole('link', { name: /当前安排/ })).toHaveCount(0);
   await calendar.getByRole('button', { name: /视频验收 推荐/ }).click();
   await expect(calendar.getByText(/拟视频验收 · 待确认/)).toBeVisible();
+  await expect(calendar.getByText('11/28 05:00 到货 · 预计提前 12 小时')).toBeVisible();
   await expect(calendar.getByText('预计最早到货')).toBeVisible();
   await calendar.getByRole('button', { name: '委托现场代表' }).click();
   await expect(calendar.getByText(/拟委托现场代表 · 待核实/)).toBeVisible();
@@ -792,7 +798,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await calendar.getByRole('button', { name: /改期现场验收/ }).click();
   await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
   await expect(calendar.getByText('13:00 · 拟改期', { exact: true })).toBeVisible();
-  await expect(calendar.getByText(/预计晚到 19 小时/)).toBeVisible();
+  await expect(calendar.getByText('11/29 05:00 到货 · 预计晚到 12 小时')).toBeVisible();
   await picker.selectOption(oldSlot.start);
   await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
   await expect(page.getByText('原时段暂留 · 11/25 13:00', { exact: true })).toBeVisible();
