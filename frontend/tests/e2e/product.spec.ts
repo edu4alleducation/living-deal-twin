@@ -660,6 +660,7 @@ test('owner deal reset requires confirmation and retries only unfinished file cl
 test('buyer confirmation opens blank delivery inputs before showing the shared schedule', async ({ page }) => {
   const oldSlot = { label: '已有订单时段', start: '2026-11-24T09:00:00+08:00', end: '2026-11-24T10:00:00+08:00' };
   const newSlot = { label: '本单验收时段', start: '2026-11-25T13:00:00+08:00', end: '2026-11-25T14:00:00+08:00' };
+  const alternativeSlot = { label: '备选验收时段', start: '2026-11-26T13:00:00+08:00', end: '2026-11-26T14:00:00+08:00' };
   const receipt = { at: '2026-11-21T12:00:00+08:00' };
   const freight = {
     label: '陆运', cutoff: '2026-11-25T16:00:00+08:00',
@@ -667,11 +668,13 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   };
   let confirmed = false;
   let saved = false;
+  let disrupted = false;
+  const disruption = { slot: newSlot, reported: { ...receipt, text: '买方验收员来不了了。' } };
   const inputs = {
     ready_at: newSlot.start, due_at: '2026-11-27T17:00:00+08:00',
     test_minutes: 60, release_minutes: 30, freight: [freight],
   };
-  const record = () => ({ order: confirmed ? receipt : null, inputs: saved ? inputs : null });
+  const record = () => ({ order: confirmed ? receipt : null, inputs: saved ? inputs : null, disruption: disrupted ? disruption : null });
   const delivery = () => ({ revision: 3, phase: confirmed ? 'ongoing' : 'awaiting_buyer', blockers: [], record: record() });
   await page.route('**/api/v1/session', async route => {
     const response = await route.fetch();
@@ -693,7 +696,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
     await route.fulfill({ json: delivery() });
   });
   await page.route('**/api/v1/delivery/schedule', route => route.fulfill({
-    json: { slots: [oldSlot, newSlot], orders: [
+    json: { slots: [oldSlot, newSlot, alternativeSlot], orders: [
       {
         deal_id: '10000000-0000-4000-8000-000000000002', title: '已有排程的其他订单',
         revision: 3, record: { order: receipt },
@@ -701,7 +704,15 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
       },
       ...(confirmed ? [{
         deal_id: dealId, title: '本单验收', revision: 3, record: record(),
-        assignment: saved ? { slot: newSlot, freight, mode: 'onsite', lateness_seconds: 0 } : null,
+        assignment: saved ? { slot: newSlot, freight, mode: disrupted ? 'remote_pending' : 'onsite', lateness_seconds: 0 } : null,
+        recommended_recovery: disrupted ? 'video' : null,
+        recovery_windows: [
+          { slot: oldSlot, occupied_by: '已有排程的其他订单' },
+          { slot: alternativeSlot, assignment: {
+            slot: alternativeSlot, mode: 'onsite', lateness_seconds: 19 * 3600,
+            freight: { ...freight, arrival: '2026-11-28T12:00:00+08:00' },
+          } },
+        ],
       }] : []),
     ] },
   }));
@@ -748,7 +759,17 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await page.getByLabel('预计到货').fill('2026-11-27T12:00');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(calendar).toBeVisible();
-  await expect(calendar.getByRole('link', { name: /13:00 · 本单/ })).toBeVisible();
+  await expect(calendar.getByRole('link', { name: /13:00 · 当前安排/ })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /已有排程的其他订单/ })).toBeVisible();
   await expect(page.getByText('待填写交付条件')).toHaveCount(0);
+
+  disrupted = true;
+  await page.reload();
+  await expect(calendar.getByRole('button', { name: /视频验收 推荐/ })).toContainText('预计按时');
+  await calendar.getByRole('button', { name: /改期现场验收/ }).click();
+  await expect(calendar.getByRole('option', { name: /09:00 · 已占用/ })).toHaveAttribute('disabled', '');
+  await expect(calendar.getByText(/13:00 · 原验收时段/)).toBeVisible();
+  await expect(calendar.getByRole('link', { name: /13:00 · 拟改期/ })).toBeVisible();
+  await expect(calendar.getByRole('button', { name: /改期现场验收/ })).toContainText('预计晚到 19 小时');
+  await expect(page.getByText('工厂验收 · 11/25 13:00', { exact: true })).toBeVisible();
 });
