@@ -1654,6 +1654,8 @@ export interface components {
         RecoveryLead: {
             /** Action */
             action: string;
+            /** Technique */
+            technique?: ("video" | "local_representative") | null;
             /** Title */
             title: string;
             /**

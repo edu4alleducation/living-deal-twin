@@ -142,16 +142,16 @@ def _recovery_leads(provider: ProviderClient) -> list[delivery.RecoveryLead]:
         "工业设备 工厂验收 FAT 验收员无法到场 远程实时见证 第三方检验", 5, global_search=True
     )
     leads = []
-    options = (
-        (_REMOTE, "请 QA 确认原时段能否直播，并由 BD 取得买方对远程见证的同意。"),
-        (_LOCAL, "若远程方案不可用，请 BD 确认买方是否接受现场代表及其档期。"),
+    options: tuple[tuple[Literal["video", "local_representative"], re.Pattern[str], str], ...] = (
+        ("video", _REMOTE, "请 QA 确认原时段能否直播，并由 BD 取得买方对远程见证的同意。"),
+        ("local_representative", _LOCAL, "请确认买方是否接受现场代表，以及代表能否在所选时段到场。"),
     )
-    for pattern, action in options:
+    for technique, pattern, action in options:
         for item in results.items:
             text = f"{item.title}\n{item.quote or ''}"
             if item.source_url and pattern.search(text):
                 leads.append(delivery.RecoveryLead(title=item.title[:150], url=item.source_url,
-                                                   action=action))
+                                                   action=action, technique=technique))
                 break
     return leads
 
@@ -318,9 +318,11 @@ def _describe(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_move: bo
                 f"{_card_time(alternative.slot.start)} 现场验收，预计 {_card_time(alternative.freight.arrival)} 到货。"
             ) if alternative else ""),
             ("请确认", "请买方和我方质检确认新时段，再记录改期。" if alternative else "\n".join(needs)),
-            ("知乎调研建议", "可用实时视频见证替代现场到场。" if any(
-                _REMOTE.search(lead.title) or "直播" in lead.action for lead in disruption.leads
-            ) else "\n".join(lead.action for lead in disruption.leads)),
+            ("知乎调研建议", "\n".join(dict.fromkeys(
+                "• 改用实时视频见证。" if lead.technique == "video" else
+                "• 委托现场代表，先确认买方同意及人员档期。" if lead.technique == "local_representative"
+                else lead.action for lead in disruption.leads
+            ))),
         ), disruption.leads
 
     title = "视频验收已确认" if plan.mode == "remote" else "本单验收排程"

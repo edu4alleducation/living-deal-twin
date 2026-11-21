@@ -78,6 +78,17 @@ class RecoveryLead(StrictModel):
     title: str = Field(min_length=1, max_length=150)
     url: HttpUrl
     action: str = Field(min_length=1, max_length=180)
+    technique: Literal["video", "local_representative"] | None = None
+
+    @model_validator(mode="after")
+    def identify_legacy_technique(self):
+        # Older persisted recommendations only stored their display text.
+        if self.technique is None:
+            if "现场代表" in self.action:
+                self.technique = "local_representative"
+            elif "直播" in self.action:
+                self.technique = "video"
+        return self
 
 
 class Disruption(StrictModel):
@@ -119,6 +130,9 @@ class Assignment(StrictModel):
     mode: Literal["onsite", "remote", "remote_pending"]
     lateness_seconds: int
 
+    def recovery_priority(self) -> tuple[datetime, datetime, int]:
+        return self.freight.arrival, self.test_end, self.freight.cost
+
 
 class RecoveryWindow(StrictModel):
     slot: TestSlot
@@ -139,7 +153,7 @@ class ScheduledOrder(StrictModel):
     def best_onsite_alternative(self) -> Assignment | None:
         return min(
             (window.assignment for window in self.recovery_windows if window.assignment),
-            key=lambda plan: (plan.lateness_seconds, plan.freight.cost, plan.slot.start),
+            key=Assignment.recovery_priority,
             default=None,
         )
 
@@ -268,7 +282,7 @@ def decide_quote(
     return case_view(db, deal)
 
 
-def candidate(order: ScheduledOrder, slot: TestSlot) -> Assignment | None:
+def candidate(order: ScheduledOrder, slot: TestSlot, *, fastest: bool = False) -> Assignment | None:
     record = order.record
     inputs = record.inputs
     if inputs is None or slot.start < inputs.ready_at:
@@ -280,9 +294,12 @@ def candidate(order: ScheduledOrder, slot: TestSlot) -> Assignment | None:
     freight = [option for option in inputs.freight if available <= option.cutoff]
     if not freight:
         return None
-    chosen = min(freight, key=lambda option: (
-        max(timedelta(), option.arrival - inputs.due_at), option.cost, option.arrival,
-    ))
+    if fastest or record.disruption or record.reschedules:
+        chosen = min(freight, key=lambda option: (option.arrival, option.cost))
+    else:
+        chosen = min(freight, key=lambda option: (
+            max(timedelta(), option.arrival - inputs.due_at), option.cost, option.arrival,
+        ))
     mode = "onsite"
     if record.disruption:
         # A change to the bench calendar cannot establish new witness availability.
@@ -391,12 +408,12 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
             other = occupied.get(slot.start)
             order.recovery_windows.append(RecoveryWindow(
                 slot=slot, occupied_by=other.title if other else None,
-                assignment=None if other else candidate(onsite, slot),
+                assignment=None if other else candidate(onsite, slot, fastest=True),
             ))
         if order.record.disruption:
             current = order.assignment
             alternative = order.best_onsite_alternative()
             order.recommended_recovery = "onsite" if alternative and (
-                alternative.lateness_seconds, alternative.freight.cost
-            ) < (current.lateness_seconds, current.freight.cost) else "video"
+                alternative.recovery_priority() < current.recovery_priority()
+            ) else "video"
     return SharedSchedule(slots=slots, orders=orders)

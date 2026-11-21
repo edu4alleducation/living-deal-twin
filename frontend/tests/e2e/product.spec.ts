@@ -669,7 +669,13 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   let confirmed = false;
   let saved = false;
   let disrupted = false;
-  const disruption = { slot: newSlot, reported: { ...receipt, text: '买方验收员来不了了。' } };
+  const disruption = {
+    slot: newSlot, reported: { ...receipt, text: '买方验收员来不了了。' },
+    leads: [
+      { technique: 'video', action: '确认视频验收', title: '视频见证来源', url: 'https://zhuanlan.zhihu.com/p/1' },
+      { technique: 'local_representative', action: '确认现场代表', title: '现场代表来源', url: 'https://zhuanlan.zhihu.com/p/2' },
+    ],
+  };
   const inputs = {
     ready_at: newSlot.start, due_at: '2026-11-27T17:00:00+08:00',
     test_minutes: 60, release_minutes: 30, freight: [freight],
@@ -704,12 +710,14 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
       },
       ...(confirmed ? [{
         deal_id: dealId, title: '本单验收', revision: 3, record: record(),
-        assignment: saved ? { slot: newSlot, freight, mode: disrupted ? 'remote_pending' : 'onsite', lateness_seconds: 0 } : null,
+        assignment: saved ? {
+          slot: newSlot, test_end: newSlot.end, freight, mode: disrupted ? 'remote_pending' : 'onsite', lateness_seconds: 0,
+        } : null,
         recommended_recovery: disrupted ? 'video' : null,
         recovery_windows: [
           { slot: oldSlot, occupied_by: '已有排程的其他订单' },
           { slot: alternativeSlot, assignment: {
-            slot: alternativeSlot, mode: 'onsite', lateness_seconds: 19 * 3600,
+            slot: alternativeSlot, test_end: alternativeSlot.end, mode: 'onsite', lateness_seconds: 19 * 3600,
             freight: { ...freight, arrival: '2026-11-28T12:00:00+08:00' },
           } },
         ],
@@ -766,15 +774,23 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   disrupted = true;
   await page.reload();
   await expect(calendar.getByRole('heading', { name: '现场验收无法进行，待确认新方案' })).toBeVisible();
-  await expect(calendar.getByRole('link', { name: /13:00 · 原时段暂留/ })).toBeVisible();
+  await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /当前安排/ })).toHaveCount(0);
-  await expect(calendar.getByRole('button', { name: /视频验收 推荐/ })).toContainText('预计按时');
   await calendar.getByRole('button', { name: /视频验收 推荐/ }).click();
-  await expect(calendar.getByRole('link', { name: /拟视频验收 · 待确认/ })).toBeVisible();
+  await expect(calendar.getByText(/拟视频验收 · 待确认/)).toBeVisible();
+  await expect(calendar.getByText('预计最早到货')).toBeVisible();
+  await calendar.getByRole('button', { name: '委托现场代表' }).click();
+  await expect(calendar.getByText(/拟委托现场代表 · 待核实/)).toBeVisible();
+  await calendar.getByText('知乎调研建议', { exact: true }).click();
+  await expect(calendar.getByRole('link', { name: '现场代表来源' })).toBeVisible();
+  const picker = calendar.getByLabel('预览验收时段');
+  await picker.selectOption(oldSlot.start);
+  await expect(calendar.getByText('09:00 · 时段冲突', { exact: true })).toBeVisible();
   await calendar.getByRole('button', { name: /改期现场验收/ }).click();
-  await expect(calendar.getByRole('option', { name: /09:00 · 已占用/ })).toHaveAttribute('disabled', '');
-  await expect(calendar.getByText(/13:00 · 原时段暂留/)).toBeVisible();
-  await expect(calendar.getByRole('link', { name: /13:00 · 拟改期/ })).toBeVisible();
-  await expect(calendar.getByRole('button', { name: /改期现场验收/ })).toContainText('预计晚到 19 小时');
+  await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
+  await expect(calendar.getByText('13:00 · 拟改期', { exact: true })).toBeVisible();
+  await expect(calendar.getByText(/预计晚到 19 小时/)).toBeVisible();
+  await picker.selectOption(oldSlot.start);
+  await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
   await expect(page.getByText('原时段暂留 · 11/25 13:00', { exact: true })).toBeVisible();
 });

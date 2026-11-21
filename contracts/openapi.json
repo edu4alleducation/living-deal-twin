@@ -2856,6 +2856,21 @@
             "title": "Action",
             "type": "string"
           },
+          "technique": {
+            "anyOf": [
+              {
+                "enum": [
+                  "video",
+                  "local_representative"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Technique"
+          },
           "title": {
             "maxLength": 150,
             "minLength": 1,

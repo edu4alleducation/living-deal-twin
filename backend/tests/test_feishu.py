@@ -2076,6 +2076,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
         return f"2026-11-{day:02d}T{hour:02d}:00:00+08:00"
     for case, due, freight in ((twin, 27, [
         {"label": "周二截货", "cutoff": at(24, 14), "departure": at(24, 17), "arrival": at(27, 12)},
+        {"label": "优先发运", "cutoff": at(24, 14), "departure": at(24, 16), "arrival": at(27, 11), "cost": 120},
         {"label": "下一班", "cutoff": at(25, 14), "departure": at(25, 17), "arrival": at(28, 12)},
     ]), (str(other), 26, [
         {"label": "周三截货", "cutoff": at(25, 14), "departure": at(25, 17), "arrival": at(26, 12)},
@@ -2111,6 +2112,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
         orders = {item["deal_id"]: item for item in response.json()["orders"]}
         assert orders[twin]["assignment"]["slot"]["start"] == at(24, 9)
         assert orders[twin]["assignment"]["mode"] == mode
+        assert orders[twin]["assignment"]["freight"]["label"] == ("周二截货" if mode == "onsite" else "优先发运")
         assert orders[twin]["latest_on_time_slot"]["start"] == at(24, 9)
         assert orders[str(other)]["assignment"]["slot"]["start"] == at(25, 9)
         assert all(order["assignment"]["lateness_seconds"] == 0 for order in orders.values())
@@ -2138,13 +2140,16 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     delay = send(event)["content"]
     assert "建议改为视频验收" in delay
     assert "验收先保留 11-24（周二）09:00" in delay
-    assert "预计 11-27（周五）12:00 到货，预计按时" in delay
+    assert "预计 11-27（周五）11:00 到货，预计按时" in delay
     assert "买方同意改用视频验收" in delay and "我方质检确认" in delay
     assert "11-25（周三）09:00" not in delay
     assert "知乎调研建议" in delay and "知乎依据" in delay and "#shared-bench-calendar" in delay
     disrupted = assert_schedule("remote_pending")
     assert disrupted["reported"]["message_id"] == "om_delivery_delay"
     assert disrupted["leads"]
+    if os.getenv("FEISHU_LIVE_RECOVERY") != "1":
+        assert {lead["technique"] for lead in disrupted["leads"]} == {"video", "local_representative"}
+        assert "委托现场代表" in delay
     if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
         assert all("example.test" not in lead["url"] for lead in disrupted["leads"])
     update("wrong_slot_consent", "买方同意周三远程见证。")
