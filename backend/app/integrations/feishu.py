@@ -85,6 +85,7 @@ MAX_ATTEMPTS = 6
 RETRYABLE_CHECKS = {"feishu_analysis_retry", "feishu_clearance_retry"}
 INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
 THREAD_OPERATIONS = (*INTAKE_OPERATIONS, "open_deal", "status")
+RECOVERY_RESEARCH = "delivery_research"
 HELP = (
     "发送「商机列表」查看商机，发送「打开 商机ID」选择一个商机，发送「状态」查看当前状态。"
     "在商机讨论中直接提问，或发送「/summary」查看摘要。"
@@ -372,6 +373,12 @@ def _enqueue_outbound(
         )
         .on_conflict_do_nothing(index_elements=[FeishuInbox.event_key])
     )
+
+
+def enqueue_recovery_research(db: Session, job: FeishuInbox, deal_id: uuid.UUID, report_id: str) -> None:
+    _enqueue_outbound(db, job, RECOVERY_RESEARCH, {
+        "deal_id": str(deal_id), "report_id": report_id, "reply_to": job.parameters["reply_to"],
+    })
 
 
 def enqueue_delivery_update(
@@ -1351,7 +1358,7 @@ def _delivery_notification(
 
 def _response_for(
     db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox, identity: Identity
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     intake_enabled = getattr(settings, "feishu_document_agent", False) or getattr(
         settings, "feishu_p100_demo", False
     )
@@ -1398,6 +1405,14 @@ def _response_for(
         else _selected_deal(db, job)
     )
     deal = _get_deal(db, identity, deal_id)
+    if job.operation == RECOVERY_RESEARCH:
+        from app.integrations.feishu_delivery import refresh_recovery_research
+
+        result = refresh_recovery_research(
+            db, identity, deal, ProviderClient(upstream.client, settings),
+            job.parameters["report_id"], exhausted=job.attempts >= MAX_ATTEMPTS,
+        )
+        return _delivery_card(settings, deal, result) if result else None
     if job.operation == "delivery_update":
         return _delivery_notification(db, settings, deal, job)
     if job.operation == "case_update":
@@ -1427,7 +1442,7 @@ def _response_for(
             if card and (message_id := _identifier(job.parameters.get("message_id"))):
                 result = delivery_reply(
                     db, identity, deal, ProviderClient(upstream.client, settings),
-                    question, message_id,
+                    question, message_id, job,
                 )
                 if result:
                     return _delivery_card(settings, deal, result)
@@ -1518,6 +1533,7 @@ def _claim(db: Session) -> FeishuInbox | None:
             earlier.chat_id == FeishuInbox.chat_id,
             earlier.user_id == FeishuInbox.user_id,
             earlier.finished_at.is_(None),
+            earlier.operation != RECOVERY_RESEARCH,
             earlier.id < FeishuInbox.id,
         )
         .exists()
@@ -1529,7 +1545,7 @@ def _claim(db: Session) -> FeishuInbox | None:
             FeishuInbox.available_at <= now,
             ~prior_actor_job,
         )
-        .order_by(FeishuInbox.id)
+        .order_by(case((FeishuInbox.operation == RECOVERY_RESEARCH, 1), else_=0), FeishuInbox.id)
         .limit(1)
         .with_for_update(skip_locked=True)
     )
@@ -1615,8 +1631,18 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                         response["expected_report_model"] = expected_model
                 else:
                     response = _text(_user_error(error))
+            if response is None:
+                _finish_job(db, job)
+                return "skipped"
             job.response = response
             db.commit()
+        if job.operation == RECOVERY_RESEARCH:
+            from app.integrations.feishu_delivery import active_research_disruption
+
+            deal = db.get(Deal, uuid.UUID(job.parameters["deal_id"]))
+            if not active_research_disruption(deal, job.parameters["report_id"]):
+                _finish_job(db, job)
+                return "skipped"
         message_id = upstream.send(
             job.chat_id, job.event_key, job.response, reply_to=job.parameters.get("reply_to")
         )
@@ -1635,7 +1661,9 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
             return "failed"
         job.last_error = "retry_pending"
         wait = 15 * 2 ** (job.attempts - 1)
-        if isinstance(error, APIError) and error.code == "feishu_analysis_retry":
+        if isinstance(error, APIError) and error.code in {
+            "feishu_analysis_retry", "feishu_recovery_research_retry",
+        }:
             wait = max(wait, (error.details or {}).get("retry_after") or 30)
         job.available_at = utc_now() + timedelta(seconds=wait)
         db.commit()
@@ -1654,7 +1682,9 @@ def drain_pending(db: Session, settings: Settings, *, limit: int = 5) -> dict[st
             job = _claim(db)
             if job is None:
                 break
-            results[_run_job(db, settings, upstream, job)] += 1
+            outcome = _run_job(db, settings, upstream, job)
+            if outcome != "skipped":
+                results[outcome] += 1
     return results
 
 

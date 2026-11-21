@@ -1143,6 +1143,8 @@ export interface components {
             leads?: components["schemas"]["RecoveryLead"][];
             qa?: components["schemas"]["Receipt"] | null;
             reported: components["schemas"]["Receipt"];
+            /** Research Status */
+            research_status?: ("pending" | "ready" | "unavailable") | null;
             slot: components["schemas"]["TestSlot"];
         };
         /** DocumentList */

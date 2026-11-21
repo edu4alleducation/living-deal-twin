@@ -669,6 +669,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   let confirmed = false;
   let saved = false;
   let disrupted = false;
+  let researchReady = false;
   const disruption = {
     slot: newSlot, reported: { ...receipt, text: '买方验收员来不了了。' },
     leads: [
@@ -683,7 +684,10 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
     test_minutes: 60, release_minutes: 30, freight: [freight],
   };
   const record = () => ({
-    order: confirmed ? receipt : null, inputs: saved ? inputs : null, disruption: disrupted ? disruption : null,
+    order: confirmed ? receipt : null, inputs: saved ? inputs : null, disruption: disrupted ? {
+      ...disruption, research_status: researchReady ? 'ready' : 'pending',
+      leads: researchReady ? disruption.leads : [],
+    } : null,
     onsite_restorations: restored ? [{ disruption, receipt: restorationReceipt }] : [],
     latest_update: restored ? restorationReceipt : null,
   });
@@ -790,7 +794,11 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByRole('heading', { name: '现场验收无法进行，待确认新方案' })).toBeVisible();
   await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /当前安排/ })).toHaveCount(0);
+  await expect(calendar.getByText('知乎调研中 · 结果会自动显示')).toBeVisible();
+  await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' })).toHaveCount(0);
+  researchReady = true;
   await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' })).toHaveAttribute('href', 'https://zhuanlan.zhihu.com/p/1');
+  await expect(calendar.getByText('知乎调研中 · 结果会自动显示')).toHaveCount(0);
   await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' }).locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
   await expect(calendar.getByRole('link', { name: '委托现场代表 · 知乎调研' })).toHaveAttribute('href', 'https://zhuanlan.zhihu.com/p/2');
   await expect(calendar.getByRole('link', { name: '改期现场验收 · 知乎调研' })).toHaveCount(0);

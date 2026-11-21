@@ -309,10 +309,13 @@ class ProviderClient:
         self.settings = settings
 
     def _request(
-        self, method: str, url: str, *, retry_rate_limit: bool = False, **kwargs: Any
+        self, method: str, url: str, *, retry_rate_limit: bool = False,
+        defer_rate_limit: bool = False, **kwargs: Any,
     ) -> JsonObject:
         try:
             response = self.client.request(method, url, **kwargs)
+            if defer_rate_limit and response.status_code == 429:
+                raise ProviderRateLimit(response.headers.get("Retry-After"))
             if retry_rate_limit and response.status_code == 429:
                 retry = ProviderRateLimit(response.headers.get("Retry-After"))
                 wait = retry.retry_after or 1
@@ -567,12 +570,17 @@ class ProviderClient:
             raise UpstreamError("Zhihu Zhida did not return a usable analysis.")
         return content
 
-    def zhihu_data(self, method: str, path: str, **kwargs: Any) -> JsonObject:
+    def zhihu_data(
+        self, method: str, path: str, *, defer_rate_limit: bool = False, **kwargs: Any,
+    ) -> JsonObject:
         payload = self._request(
-            method, ZHIHU_ENDPOINT + path, headers=self._zhihu_headers(), **kwargs
+            method, ZHIHU_ENDPOINT + path, headers=self._zhihu_headers(),
+            defer_rate_limit=defer_rate_limit, **kwargs,
         )
         code = payload.get("Code")
         if code == 30001 or code == 30002:
+            if defer_rate_limit:
+                raise ProviderRateLimit(None)
             raise UpstreamError("Zhihu quota or rate limit was reached.")
         if code == 20001:
             raise UpstreamError("Zhihu denied access to this capability.")
@@ -581,7 +589,8 @@ class ProviderClient:
         return _object(payload.get("Data"))
 
     def zhihu(
-        self, query: str, limit: int, *, global_search: bool = False
+        self, query: str, limit: int, *, global_search: bool = False,
+        defer_rate_limit: bool = False,
     ) -> ProviderResult[ProviderItem]:
         provider = "zhihu_global" if global_search else "zhihu"
         if not _secret(self.settings.zhihu_access_secret):
@@ -589,12 +598,15 @@ class ProviderClient:
         endpoint = "global_search" if global_search else "zhihu_search"
         try:
             data = self.zhihu_data(
-                "GET", f"/api/v1/content/{endpoint}", params={"Query": query, "Count": limit}
+                "GET", f"/api/v1/content/{endpoint}", params={"Query": query, "Count": limit},
+                defer_rate_limit=defer_rate_limit,
             )
             items = [
                 self._zhihu_result(_object(record), global_search)
                 for record in _array(data.get("Items"))[:limit]
             ]
+        except ProviderRateLimit:
+            raise
         except UpstreamError as exc:
             return self.unavailable(provider, exc)
         return self._success(

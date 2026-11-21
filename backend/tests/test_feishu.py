@@ -78,6 +78,8 @@ def webhooks(tmp_path, monkeypatch):
         mock_delivery_failures=0,
         eori_timeouts=0,
         delivery_rate_limits=0,
+        research_rate_limits=0,
+        research_searches=0,
         zhihu_access_secret=None,
         analysis_requests=[],
         analysis_responses=[],
@@ -168,7 +170,11 @@ def webhooks(tmp_path, monkeypatch):
                                        "准备进口申报主体及对应的EORI，并核对申报角色。",
                     }]}})
                 if "验收员无法到场" in request.url.params.get("Query", ""):
-                    if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
+                    settings.research_searches += 1
+                    if settings.research_rate_limits:
+                        settings.research_rate_limits -= 1
+                        return httpx.Response(429, headers={"Retry-After": "45"})
+                    if os.getenv("FEISHU_LIVE_RECOVERY") == "1" and settings.research_searches == 2:
                         with httpx.Client(timeout=10, trust_env=False) as live:
                             return live.send(request)
                     return httpx.Response(200, json={"Code": 0, "Data": {"Items": [
@@ -1791,7 +1797,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
     def send(event):
         previous = len(deliveries)
         assert client.post(f"{ROOT}/events", json=event).status_code == 200
-        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+        assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
         return next(item for item in deliveries[previous:] if item["msg_type"] != "file")
 
     def reply(label, content, parent):
@@ -2084,7 +2090,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
 
     def web_notice(title, thread=anchor):
         start = len(deliveries)
-        result = client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()
+        result = client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()
         assert result["delivered"] == 1, result
         assert len(deliveries) == start + 1
         assert title in deliveries[-1]["content"]
@@ -2173,13 +2179,28 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "预计 11-27（周五）11:00 到货，预计按时" in delay
     assert "买方同意改用视频验收" in delay and "我方质检确认" in delay
     assert "11-25（周三）09:00" not in delay
-    assert "知乎调研建议" in delay and "知乎依据" in delay and "#shared-bench-calendar" in delay
+    assert "知乎调研中" in delay and "知乎依据" not in delay and "#shared-bench-calendar" in delay
     disrupted = assert_schedule("remote_pending")
     assert disrupted["reported"]["message_id"] == "om_delivery_delay"
+    assert disrupted["research_status"] == "pending" and not disrupted["leads"]
+    assert settings.research_searches == 0
+    settings.research_rate_limits = 1
+    before_search = len(deliveries)
+    result = client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()
+    assert result["retrying"] == 1 and len(deliveries) == before_search
+    assert assert_schedule("remote_pending") == disrupted
+    assert "知乎调研中" in update("priority_during_research", "那我这单排在哪？")
+    assert settings.research_searches == 1
+    _release_queued_retry(sessions, minimum_wait=40)
+    assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
+    followup = deliveries[-1]["content"]
+    assert "知乎调研建议" in followup and "知乎依据" in followup
+    disrupted = assert_schedule("remote_pending")
+    assert disrupted["research_status"] == "ready"
     assert disrupted["leads"]
     if os.getenv("FEISHU_LIVE_RECOVERY") != "1":
         assert {lead["technique"] for lead in disrupted["leads"]} == {"video", "local_representative"}
-        assert "委托现场代表" in delay
+        assert "委托现场代表" in followup
     if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
         assert all("example.test" not in lead["url"] for lead in disrupted["leads"])
     update("wrong_slot_consent", "买方同意周三远程见证。")
@@ -2230,6 +2251,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     other_path = f"/api/v1/deals/{other}/delivery"
     assert "本单验收排程" in update("other_priority", "那我这单排在哪？", other_anchor)
     assert "建议改为视频验收" in update("other_delay", "见证那位临时赶不过来了", other_anchor)
+    assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
     update("other_qa", "质检说视频那边他们能接手", other_anchor)
     wrong_day = update("other_wrong_day", "Friday works for them", other_anchor)
     assert "请核对远程见证时间" in wrong_day
@@ -2314,6 +2336,10 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert recovered["assignment"]["slot"]["start"] == at(25, 11)
     assert recovered["record"]["disruption"] is None
     assert recovered["record"]["onsite_restorations"][0]["receipt"]["message_id"] == "om_restore_onsite"
+    search_count = settings.research_searches
+    delivered_count = len(deliveries)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    assert settings.research_searches == search_count and len(deliveries) == delivered_count
     update("repeated_restoration", clear_reversal)
     assert client.get(f"/api/v1/deals/{twin}/delivery").json()["revision"] == recovered["revision"]
 
@@ -2329,6 +2355,21 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     })
     assert response.status_code == 200, response.json()
     web_notice("现场验收已恢复")
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    assert settings.research_searches == search_count
+
+    update("delay_before_research_exhausted", pending_delay)
+    from app.integrations.feishu import MAX_ATTEMPTS, RECOVERY_RESEARCH
+    with sessions.begin() as db:
+        pending = db.scalar(select(FeishuInbox).where(
+            FeishuInbox.operation == RECOVERY_RESEARCH, FeishuInbox.finished_at.is_(None),
+        ))
+        pending.attempts = MAX_ATTEMPTS - 1
+    settings.research_rate_limits = 1
+    assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "知乎调研暂不可用" in deliveries[-1]["content"]
+    failed = client.get(f"/api/v1/deals/{twin}/delivery").json()["record"]["disruption"]
+    assert failed["research_status"] == "unavailable" and not failed["leads"]
 
 
 def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhooks):

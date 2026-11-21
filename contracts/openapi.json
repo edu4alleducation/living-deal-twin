@@ -1446,6 +1446,22 @@
           "reported": {
             "$ref": "#/components/schemas/Receipt"
           },
+          "research_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "pending",
+                  "ready",
+                  "unavailable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Research Status"
+          },
           "slot": {
             "$ref": "#/components/schemas/TestSlot"
           }

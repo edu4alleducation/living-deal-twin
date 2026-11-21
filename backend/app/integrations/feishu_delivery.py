@@ -16,6 +16,7 @@ from app.api.schemas import StrictModel
 from app.auth import Identity
 from app.db.models import Deal, Workspace, utc_now
 from app.errors import APIError
+from app.integrations.feishu_models import FeishuInbox
 from app.integrations.providers import (
     ZHIDA_FAST,
     ZHIDA_THINKING,
@@ -201,10 +202,15 @@ def _confirm_reschedule(
     delivery.confirm_reschedule(order, target, receipt)
 
 
-def _recovery_leads(provider: ProviderClient) -> list[delivery.RecoveryLead]:
+def _recovery_leads(provider: ProviderClient) -> list[delivery.RecoveryLead] | None:
     results = provider.zhihu(
-        "工业设备 工厂验收 FAT 验收员无法到场 远程实时见证 第三方检验", 5, global_search=True
+        "工业设备 工厂验收 FAT 验收员无法到场 远程实时见证 第三方检验",
+        5, global_search=True, defer_rate_limit=True,
     )
+    if results.status == "not_configured":
+        return None
+    if results.status == "unavailable":
+        raise UpstreamError(results.message)
     leads = []
     options: tuple[tuple[Literal["video", "local_representative"], re.Pattern[str], str], ...] = (
         ("video", _REMOTE, "请 QA 确认原时段能否直播，并由 BD 取得买方对远程见证的同意。"),
@@ -218,6 +224,55 @@ def _recovery_leads(provider: ProviderClient) -> list[delivery.RecoveryLead]:
                                                    action=action, technique=technique))
                 break
     return leads
+
+
+def active_research_disruption(deal: Deal | None, report_id: str) -> delivery.Disruption | None:
+    if not deal or deal.lifecycle_state != "active" or deal.commercial_stage != "won":
+        return None
+    disruption = delivery.record_for(deal).disruption
+    return disruption if disruption and disruption.reported.message_id == report_id else None
+
+
+def research_summary(leads: list[delivery.RecoveryLead]) -> str:
+    return "\n".join(dict.fromkeys(
+        "• 改用实时视频见证。" if lead.technique == "video" else
+        "• 委托现场代表，先确认买方同意及人员档期。" if lead.technique == "local_representative"
+        else lead.action for lead in leads
+    ))
+
+
+def refresh_recovery_research(
+    db: Session, actor: Identity, deal: Deal, provider: ProviderClient, report_id: str,
+    *, exhausted: bool,
+) -> tuple[str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]] | None:
+    disruption = active_research_disruption(deal, report_id)
+    if not disruption or disruption.research_status != "pending":
+        return None
+    try:
+        leads = _recovery_leads(provider)
+    except UpstreamError as exc:
+        if not exhausted:
+            raise APIError(
+                503, "feishu_recovery_research_retry", "知乎调研稍后自动重试。",
+                {"retry_after": exc.retry_after if isinstance(exc, ProviderRateLimit) else None},
+            ) from exc
+        leads = None
+    # A later message or a website update may have resolved this while we were searching.
+    delivery.lock_workspace(db, actor)
+    deal = lock_deal(db, actor, deal.id)
+    current = active_research_disruption(deal, report_id)
+    if not current or current.research_status != "pending":
+        return None
+    record = delivery.record_for(deal)
+    assert record.disruption is not None
+    record.disruption.research_status = "ready" if leads is not None else "unavailable"
+    record.disruption.leads = leads or []
+    text = "知乎调研已完成" if leads is not None else "知乎调研暂不可用"
+    receipt = delivery.Receipt(actor=actor.user_id, at=utc_now(), text=text)
+    delivery.save(db, deal, record, receipt, "delivery.recovery_research_updated")
+    if leads:
+        return "知乎调研建议", (("可考虑的方案", research_summary(leads)),), leads
+    return text, (("", "暂未找到相关建议。" if leads is not None else "可继续按网页排程确认。"),), []
 
 
 def _same_day_reference(text: str, slot: delivery.TestSlot) -> bool:
@@ -246,7 +301,7 @@ def _slot_text(slot: delivery.TestSlot) -> str:
 
 def delivery_reply(
     db: Session, actor: Identity, deal: Deal, provider: ProviderClient,
-    question: str, message_id: str,
+    question: str, message_id: str, job: FeishuInbox,
 ) -> tuple[str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]] | None:
     record = delivery.record_for(deal)
     if not record.order or deal.commercial_stage != "won":
@@ -273,8 +328,6 @@ def delivery_reply(
         ), []
 
     delivery.require_editor(actor)
-    # Search before taking the schedule lock. Recheck the current assignment under the lock.
-    leads = _recovery_leads(provider) if intent == "delay" else []
     workspace = delivery.lock_workspace(db, actor)
     deal = lock_deal(db, actor, deal.id)
     record = delivery.record_for(deal)
@@ -307,7 +360,7 @@ def delivery_reply(
             )
         if record.disruption and record.disruption.slot.same_window(slot):
             return describe_schedule(current, deal.id)
-        record.disruption = delivery.Disruption(slot=slot, reported=receipt, leads=leads)
+        record.disruption = delivery.Disruption(slot=slot, reported=receipt, research_status="pending")
         kind = "delivery.inspector_unavailable"
     elif intent == "restore_onsite":
         disruption = record.disruption
@@ -358,7 +411,9 @@ def delivery_reply(
     record.latest_update = receipt
     delivery.save(db, deal, record, receipt, kind)
     updated = delivery.schedule(db, workspace)
-    from app.integrations.feishu import enqueue_changed_delivery_orders
+    from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_recovery_research
+    if kind == "delivery.inspector_unavailable":
+        enqueue_recovery_research(db, job, deal.id, message_id)
     enqueue_changed_delivery_orders(db, provider.settings, deal.workspace_id, current, updated, exclude=deal.id)
     return describe_schedule(updated, deal.id, show_move=kind == "delivery.test_rescheduled")
 
@@ -408,11 +463,8 @@ def describe_schedule(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_
                 f"{_card_time(alternative.slot.start)} 现场验收，预计 {_card_time(alternative.freight.arrival)} 到货。"
             ) if alternative else ""),
             ("请确认", "请买方和我方质检确认新时段，再记录改期。" if alternative else "\n".join(needs)),
-            ("知乎调研建议", "\n".join(dict.fromkeys(
-                "• 改用实时视频见证。" if lead.technique == "video" else
-                "• 委托现场代表，先确认买方同意及人员档期。" if lead.technique == "local_representative"
-                else lead.action for lead in disruption.leads
-            ))),
+            ("知乎调研建议", research_summary(disruption.leads)),
+            ("知乎调研中", "建议找到后会发在本讨论。" if disruption.research_status == "pending" else ""),
         ), disruption.leads
 
     restored = order.record.onsite_restorations[-1] if order.record.onsite_restorations else None

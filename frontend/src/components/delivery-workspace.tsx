@@ -424,6 +424,12 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         onClick={() => void recordDecision("restore_onsite")}>
         {awaitingReplacement ? "验收员可到场，恢复现场验收" : "双方已同意改回现场验收"}
       </Button> : null}
+      {disruption.research_status === "pending" || disruption.research_status === "unavailable" ||
+        (disruption.research_status === "ready" && !disruption.leads?.length) ?
+        <p role="status" className="text-xs text-slate-300">
+          {disruption.research_status === "pending" ? "知乎调研中 · 结果会自动显示" :
+            disruption.research_status === "unavailable" ? "知乎调研暂不可用" : "知乎暂未找到相关建议"}
+        </p> : null}
       <ZhihuRecoverySources leads={otherSources} />
       {activeView !== "current" ? <div className="space-y-3 rounded-xl border border-white/10 bg-white/[.025] p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">

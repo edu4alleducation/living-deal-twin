@@ -97,6 +97,7 @@ class Disruption(StrictModel):
     buyer: Receipt | None = None
     qa: Receipt | None = None
     leads: list[RecoveryLead] = Field(default_factory=list, max_length=3)
+    research_status: Literal["pending", "ready", "unavailable"] | None = None
 
 
 class Reschedule(StrictModel):
