@@ -84,6 +84,7 @@ def webhooks(tmp_path, monkeypatch):
         analysis_requests=[],
         analysis_responses=[],
         document_results={},
+        document_purposes={},
         screening_results={},
         screening_subjects=[],
         risk_queries=[],
@@ -230,7 +231,6 @@ def webhooks(tmp_path, monkeypatch):
             if source_prompt.get("purpose") == "intake_conversation":
                 answer = {
                     "greeting": "你好！有什么我可以帮你的吗？",
-                    "evidence": "收到资料 PDF。你想核对什么？",
                     "other": "我收到了这份 PDF，但暂时看不出用途。你想让我帮你看什么？",
                     "unreadable": "我收到了 PDF，但读不到文字。你想了解什么，或者能发一份文字版吗？",
                 }[source_prompt["scenario"]]
@@ -268,7 +268,9 @@ def webhooks(tmp_path, monkeypatch):
                     "source_refs": [],
                     "suggestions": [],
                 }
-            if "kind" in source_prompt:
+            if source_prompt.get("kind") == "purpose":
+                answer = settings.document_purposes[source_prompt["excerpt"]]
+            elif "kind" in source_prompt:
                 if source_prompt["excerpt"] not in settings.document_results:
                     return httpx.Response(502)
                 answer = settings.document_results[source_prompt["excerpt"]]
@@ -1797,8 +1799,9 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
 
     market = "Buyer: Elbe Industrial Safety Test Buyers. Destination: Germany."
     criterion = f"{sku} must deliver water flow of at least 250 gpm at 100 psi."
+    request = f"Please provide a quotation for one {sku} assembly."
     data = _text_pdf([
-        "SIMULATED BUYER ENQUIRY", market,
+        "SIMULATED BUYER ENQUIRY", market, request,
         "Supplied configuration: complete, ready-to-operate fire pump assembly.",
         "The pricing scope includes the pump, electric drive, controller and base.",
         "Planned first placing on the EU market: 2027-03-01.",
@@ -1809,7 +1812,9 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
         "model": sku, "metric": "water flow", "value": 250, "unit": "gpm",
         "conditions": ["100 psi"], "quote": criterion,
     }
-    settings.document_results[parse_enquiry_pdf(data).passage] = {"enquiry": {
+    passage = parse_enquiry_pdf(data).passage
+    settings.document_purposes[passage] = {"document_type": "enquiry", "purpose_quote": request}
+    settings.document_results[passage] = {"enquiry": {
         "buyer": "Elbe Industrial Safety Test Buyers", "country": "Germany",
         "market_quote": market, "criterion": measurement,
     }}
@@ -2417,8 +2422,11 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
     settings.feishu_due_diligence = True
     settings.zhihu_access_secret = SecretStr("stub-secret")
 
-    def upload(key, data, result):
-        settings.document_results[parse_enquiry_pdf(data).passage] = result
+    def upload(key, data, purpose, enquiry=None):
+        passage = parse_enquiry_pdf(data).passage
+        settings.document_purposes[passage] = purpose
+        if enquiry is not None:
+            settings.document_results[passage] = enquiry
         settings.files[f"/open-apis/im/v1/messages/om_{key}/resources/file_auto"] = data
         event = _message(key, {"file_key": "file_auto", "file_name": f"{key}.pdf"}, message_type="file")
         assert client.post(f"{ROOT}/events", json=event).status_code == 200
@@ -2431,17 +2439,26 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
     assert "有什么我可以帮你的吗？" in deliveries[-1]["content"]
     unclear = upload(
         "unrelated_memo", _text_pdf(["Notes on library shelf labels."]),
-        {"document_type": "other", "enquiry": None},
+        {"document_type": "other", "purpose_quote": None},
     )
     assert "你想让我帮你看什么？" in unclear["content"]
     assert [request["scenario"] for request in settings.analysis_requests
             if request.get("purpose") == "intake_conversation"] == ["greeting", "other"]
 
-    unrelated = upload(
-        "standalone_report", _text_pdf(["Factory test report", "Measured pressure was 80 psi."]),
-        {"document_type": "evidence", "enquiry": None},
+    for index, heading in enumerate(("Factory test report", "Import clearance confirmation")):
+        unrelated = upload(
+            f"standalone_evidence_{index}",
+            _text_pdf([heading, "Project RFQ-789. Buyer requires 100 psi. Measured pressure was 80 psi."]),
+            {"document_type": "evidence", "purpose_quote": heading},
+        )
+        assert "收到资料 PDF" in unrelated["content"]
+        assert "对应哪笔商机" in unrelated["content"]
+    ambiguous = upload(
+        "unverified_rfq", _text_pdf(["Reference: RFQ-789. Observations for archival use."]),
+        {"document_type": "enquiry", "purpose_quote": "Please send us a quote"},
     )
-    assert "收到资料 PDF" in unrelated["content"]
+    assert "你想让我帮你看什么？" in ambiguous["content"]
+    assert not any(request.get("kind") == "enquiry" for request in settings.analysis_requests)
     question = _message("ask_about_report", {"text": "这个测了多少？"})
     question["event"]["message"]["parent_id"] = "om_" + unrelated["uuid"]
     assert client.post(f"{ROOT}/events", json=question).status_code == 200
@@ -2465,8 +2482,11 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
         "Title": "Lin Example sworn in as minister",
         "Url": "https://example.test/political-office",
     }
-    enquiry = _text_pdf(["Request for quotation", market, contact, criterion])
+    request = "Please quote one HL-F160 pump assembly."
+    enquiry = _text_pdf(["Request for quotation", market, contact, request, criterion])
     card = upload("flagged_rfq", enquiry, {
+        "document_type": "enquiry", "purpose_quote": request,
+    }, {
         "document_type": "enquiry",
         "enquiry": {
             "buyer": "Alden Industrial Buyers", "country": "Germany", "market_quote": market,

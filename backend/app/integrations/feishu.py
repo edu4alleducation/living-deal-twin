@@ -913,9 +913,13 @@ def _enquiry(
             raise APIError(422, "feishu_enquiry_file", "请回复 P100 买方的询盘 PDF。")
         provider = ProviderClient(upstream.client, settings)
         if auto_detect and not use_demo:
-            document_type, enquiry = classify_upload(provider, parsed) if parsed.passage else ("unreadable", None)
+            document_type, enquiry = (
+                classify_upload(provider, parsed) if parsed.passage else ("unreadable", None)
+            )
             if document_type != "enquiry":
                 job.parameters = {**job.parameters, "document_context": True}
+                if document_type == "evidence":
+                    return _text("收到资料 PDF。请问对应哪笔商机？你也可以在对应商机的讨论中提交这份文件。")
                 return _intake_reply(provider, document_type, filename or "PDF")
         else:
             enquiry = None if use_demo else extract_enquiry(provider, parsed)
@@ -1426,7 +1430,6 @@ def _delivery_notification(
 def _intake_reply(provider: ProviderClient, purpose: str, detail: str) -> dict[str, Any]:
     guidance = {
         "greeting": "Greet the user in Chinese and ask what you can help with.",
-        "evidence": "Acknowledge the supporting PDF. Ask what to check or suggest replying in the deal thread to submit it.",
         "other": "Acknowledge the PDF, say its purpose is unclear, and ask what the user wants help with.",
         "unreadable": "Acknowledge the PDF. Say you couldn't read its text and ask what the user needs or for a readable copy.",
     }
