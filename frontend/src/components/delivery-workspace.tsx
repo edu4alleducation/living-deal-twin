@@ -98,19 +98,22 @@ export function DeliveryWorkflow({ dealId, state, onTransition }: {
   const { session } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [rejecting, setRejecting] = useState(false);
+  const [rejectionReason, setRejectionReason] = useState("");
   const { data, setData, retry } = state;
   if (!data) return state.error ? <p role="alert">{state.error}</p> : null;
   if (data.phase === "ongoing") return null;
   const canWrite = session?.capabilities.includes("deal_write");
 
-  async function advance() {
+  async function advance(decision: Schemas["QuoteDecision"]["decision"]) {
     if (!data || busy) return;
     setBusy(true);
     setError("");
     try {
       const result = await productApi.decideDelivery(dealId, {
         base_revision: data.revision,
-        decision: data.phase === "review" ? "approve_quote" : "confirm_buyer",
+        decision,
+        reason: decision === "reject_deal" ? rejectionReason.trim() : undefined,
       });
       setData(result);
       onTransition(result.phase);
@@ -126,14 +129,35 @@ export function DeliveryWorkflow({ dealId, state, onTransition }: {
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-base font-semibold text-white">报价审批</h2>
-        <StatusPill tone={data.blockers.length ? "warn" : "good"}>
-          {data.phase === "awaiting_buyer" ? "待买方确认" : data.blockers.length ? "待核验" : "文件已齐 · 待审批"}
+        <StatusPill tone={data.blockers.length || data.phase === "rejected" ? "warn" : "good"}>
+          {data.phase === "rejected" ? "已拒绝" : data.screening_hold ? "暂停报价" :
+            data.phase === "awaiting_buyer" ? "待买方确认" : data.blockers.length ? "待核验" : "文件已齐 · 待审批"}
         </StatusPill>
       </div>
-      {canWrite ? <Button disabled={busy || data.blockers.length > 0} onClick={() => void advance()}>
-        {data.phase === "review" ? "批准报价" : "确认买方已接受"}
-      </Button> : null}
+      {canWrite && data.phase !== "rejected" ? <div className="flex flex-wrap gap-2">
+        <Button disabled={busy || data.blockers.length > 0}
+          onClick={() => void advance(data.phase === "review" ? "approve_quote" : "confirm_buyer")}>
+          {data.phase === "review" ? "批准报价" : "确认买方已接受"}
+        </Button>
+        {data.screening_hold && !rejecting ? <Button tone="quiet" disabled={busy} onClick={() => setRejecting(true)}>
+          拒绝商机
+        </Button> : null}
+      </div> : null}
     </div>
+    {data.screening_hold ? <p className="text-sm text-amber-100">请在「风险」中核对 OpenSanctions 筛查记录。</p> : null}
+    {data.record.rejected?.text ? <p className="text-sm text-slate-200">{data.record.rejected.text}</p> : null}
+    {rejecting && canWrite && data.phase !== "rejected" ? <form className="space-y-3"
+      onSubmit={event => { event.preventDefault(); void advance("reject_deal"); }}>
+      <label className="block space-y-1 text-sm">
+        <span>拒绝原因</span>
+        <textarea className={fieldClass()} rows={2} required maxLength={500}
+          value={rejectionReason} onChange={event => setRejectionReason(event.target.value)} />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy || !rejectionReason.trim()}>确认拒绝</Button>
+        <Button tone="quiet" type="button" disabled={busy} onClick={() => setRejecting(false)}>取消</Button>
+      </div>
+    </form> : null}
     {data.blockers.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
       {data.blockers.map(item => <li key={item}>{item}</li>)}
     </ul> : null}

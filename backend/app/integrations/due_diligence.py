@@ -510,6 +510,45 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
     return Check(key, kind, "unresolved", message, scoped, (official,) if official else ())
 
 
+def _screen_subject(
+    provider: ProviderClient, name: str, *, jurisdiction: str | None = None,
+    lei: str | None = None, person: bool = False,
+) -> Check:
+    result = (
+        provider.opensanctions(name, 5, person=True) if person
+        else provider.opensanctions(name, 5, jurisdiction, lei=lei)
+    )
+    if result.status == "no_results":
+        status, message = "met", "按询盘姓名筛查，未发现匹配" if person else (
+            "未发现匹配" if lei else "按询盘名称筛查，未发现匹配"
+        )
+        receipt = f"OpenSanctions 制裁名单查询：{name}。{message}。"
+        result = ProviderResult(
+            result.provider, result.status, result.message, result.retrieved_at,
+            [
+                ProviderItem(
+                    "no-match-" + payload_hash({"name": name, "lei": lei, "person": person}),
+                    "OpenSanctions · 筛查结果",
+                    payload_hash({"result": receipt, "date": result.retrieved_at.isoformat()}),
+                    None, summary=receipt,
+                )
+            ],
+        )
+    elif result.status == "ok":
+        status = "unresolved"
+        candidates = "、".join(item.title for item in result.items[:2])
+        message = f"发现候选匹配：{candidates}。请核对身份和名单记录"
+    else:
+        status, message = "unresolved", "筛查服务未返回结果，待重试"
+    return Check(
+        "counterparty_person_screening" if person else "counterparty_screening",
+        "screening",
+        status,
+        f"{message} · 查询对象 {name} · OpenSanctions · {result.retrieved_at.date()}。",
+        result,
+    )
+
+
 def assess(
     provider: ProviderClient,
     buyer: str,
@@ -519,6 +558,7 @@ def assess(
     *,
     buyer_lei: str | None = None,
     simulated: bool = False,
+    buyer_contact: str | None = None,
 ) -> list[Check]:
     with ThreadPoolExecutor(max_workers=3) as pool:
         incoming = pool.submit(_market_check, provider, market, product, False)
@@ -526,53 +566,23 @@ def assess(
         outgoing = _market_check(provider, origin, product, True)
         name = record.title if record else buyer
         jurisdiction = str(record.metadata["jurisdiction"]) if record else None
-        result = provider.opensanctions(
-            name, 5, jurisdiction, lei=record.external_id if record else None
+        screened = _screen_subject(
+            provider, name, jurisdiction=jurisdiction, lei=record.external_id if record else None,
         )
-        if result.status == "no_results":
-            status = "met"
-            message = "未发现匹配" if record else "按询盘名称筛查，未发现匹配"
-            receipt = f"OpenSanctions 制裁名单查询：{name}。{message}。"
-            result = ProviderResult(
-                result.provider,
-                result.status,
-                result.message,
-                result.retrieved_at,
-                [
-                    ProviderItem(
-                        "no-match-"
-                        + payload_hash(
-                            {"name": name, "lei": record.external_id if record else None}
-                        ),
-                        "OpenSanctions · 筛查结果",
-                        payload_hash({"result": receipt, "date": result.retrieved_at.isoformat()}),
-                        None,
-                        summary=receipt,
-                    )
-                ],
-            )
-        elif result.status == "ok":
-            status, message = "unresolved", "发现候选匹配，待核对主体"
-        else:
-            status, message = "unresolved", "筛查服务未返回结果，待重试"
-        screened = Check(
-            "counterparty_screening",
-            "screening",
-            status,
-            f"{message} · {name} · OpenSanctions · {result.retrieved_at.date()}。",
-            result,
-        )
+        screening = [screened]
+        if buyer_contact:
+            screening.append(_screen_subject(provider, buyer_contact, person=True))
         if simulated:
             news = demo_adverse_news(provider, buyer)
             return [
-                identity, screened, news,
+                identity, *screening, news,
                 Check("people_adverse_news", "people_adverse_news", "not_applicable", "买方为虚构主体，未核验人员。"),
                 outgoing, incoming.result(),
             ]
         if not record:
             return [
                 identity,
-                screened,
+                *screening,
                 Check("adverse_news", "adverse_news", "unresolved", "主体待核实，监管记录待查。"),
                 Check(
                     "people_adverse_news",
@@ -585,4 +595,4 @@ def assess(
             ]
         adverse = pool.submit(adverse_records, provider, record.title, jurisdiction)
         company_news, people_news = adverse.result()
-        return [identity, screened, company_news, people_news, outgoing, incoming.result()]
+        return [identity, *screening, company_news, people_news, outgoing, incoming.result()]

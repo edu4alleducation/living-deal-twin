@@ -1025,10 +1025,15 @@ export interface components {
              * Phase
              * @enum {string}
              */
-            phase: "review" | "awaiting_buyer" | "ongoing";
+            phase: "review" | "awaiting_buyer" | "ongoing" | "rejected";
             record: components["schemas"]["DeliveryRecord"];
             /** Revision */
             revision: number;
+            /**
+             * Screening Hold
+             * @default false
+             */
+            screening_hold: boolean;
         };
         /** DeliveryInputs */
         DeliveryInputs: {
@@ -1069,6 +1074,7 @@ export interface components {
             onsite_restorations?: components["schemas"]["OnsiteRestoration"][];
             order?: components["schemas"]["Receipt"] | null;
             quote?: components["schemas"]["Receipt"] | null;
+            rejected?: components["schemas"]["Receipt"] | null;
             /** Reschedules */
             reschedules?: components["schemas"]["Reschedule"][];
         };
@@ -1610,7 +1616,9 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "approve_quote" | "confirm_buyer";
+            decision: "approve_quote" | "confirm_buyer" | "reject_deal";
+            /** Reason */
+            reason?: string | null;
         };
         /** Receipt */
         Receipt: {

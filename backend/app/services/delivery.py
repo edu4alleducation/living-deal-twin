@@ -116,6 +116,7 @@ class DeliveryRecord(StrictModel):
     quote: Receipt | None = None
     approved_findings: list[UUID] = Field(default_factory=list)
     order: Receipt | None = None
+    rejected: Receipt | None = None
     inputs: DeliveryInputs | None = None
     disruption: Disruption | None = None
     reschedules: list[Reschedule] = Field(default_factory=list)
@@ -125,8 +126,9 @@ class DeliveryRecord(StrictModel):
 
 class DeliveryCase(StrictModel):
     revision: int
-    phase: Literal["review", "awaiting_buyer", "ongoing"]
+    phase: Literal["review", "awaiting_buyer", "ongoing", "rejected"]
     blockers: list[str]
+    screening_hold: bool = False
     record: DeliveryRecord
 
 
@@ -172,6 +174,24 @@ class SharedSchedule(StrictModel):
 
 def record_for(deal: Deal) -> DeliveryRecord:
     return DeliveryRecord.model_validate(deal.delivery or {})
+
+
+SCREENING_LABELS = {
+    "counterparty_screening": "OpenSanctions 买方主体筛查",
+    "counterparty_person_screening": "OpenSanctions 买方联系人筛查",
+}
+
+
+def _screening_blockers(db: Session, deal: Deal) -> list[str]:
+    findings = db.scalars(select(Finding).where(
+        Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
+        Finding.is_current.is_(True), Finding.check_key.in_(SCREENING_LABELS),
+    ))
+    now = utc_now()
+    return [
+        SCREENING_LABELS[finding.check_key] for finding in findings
+        if finding.status != "met" or (finding.valid_until and _utc(finding.valid_until) <= now)
+    ]
 
 
 def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
@@ -248,22 +268,46 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
 
 def case_view(db: Session, deal: Deal) -> DeliveryCase:
     record = record_for(deal)
+    if deal.commercial_stage == "lost" or record.rejected:
+        return DeliveryCase(revision=deal.revision, phase="rejected", blockers=[], record=record)
     blockers, checks = quote_checks(db, deal) if not record.order else ([], [])
+    screening = _screening_blockers(db, deal) if not record.order else []
+    blockers = [*screening, *blockers]
     approved = bool(record.quote and not blockers and checks == record.approved_findings)
     phase = "ongoing" if record.order else "awaiting_buyer" if approved else "review"
-    if deal.lifecycle_state != "active" or deal.commercial_stage == "lost":
+    if deal.lifecycle_state != "active":
         blockers = ["当前商机无法确认订单。"]
-    return DeliveryCase(revision=deal.revision, phase=phase, blockers=blockers, record=record)
+    return DeliveryCase(
+        revision=deal.revision, phase=phase, blockers=blockers,
+        screening_hold=bool(screening), record=record,
+    )
 
 
 def decide_quote(
     db: Session, identity: Identity, deal_id: UUID, revision: int,
-    decision: Literal["approve_quote", "confirm_buyer"],
+    decision: Literal["approve_quote", "confirm_buyer", "reject_deal"],
+    reason: str | None = None,
 ) -> tuple[DeliveryCase, str | None]:
     lock_workspace(db, identity)
     deal = lock_deal(db, identity, deal_id)
     current = case_view(db, deal)
     record = current.record
+    if current.phase == "rejected":
+        if decision == "reject_deal":
+            return current, None
+        raise APIError(409, "deal_rejected", "此商机已关闭。")
+    if decision == "reject_deal":
+        require_revision(deal, revision)
+        if current.phase == "ongoing" or deal.lifecycle_state != "active":
+            raise APIError(409, "deal_cannot_be_rejected", "只能拒绝尚未确认订单的有效商机。")
+        if not reason or not reason.strip() or len(reason.strip()) > 500:
+            raise APIError(422, "rejection_reason_required", "请填写拒绝原因（最多 500 字）。")
+        receipt = Receipt(actor=identity.user_id, at=utc_now(), text=reason.strip())
+        record.rejected = receipt
+        deal.commercial_stage = "lost"
+        kind = "delivery.deal_rejected"
+        save(db, deal, record, receipt, kind)
+        return case_view(db, deal), kind
     if current.phase == "ongoing" or (
         decision == "approve_quote" and current.phase == "awaiting_buyer"
     ):

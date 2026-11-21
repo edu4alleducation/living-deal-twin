@@ -4,7 +4,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, Field
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
@@ -22,7 +22,8 @@ router = APIRouter(prefix="/api/v1", tags=["delivery"])
 
 
 class QuoteDecision(RevisionRequest):
-    decision: Literal["approve_quote", "confirm_buyer"]
+    decision: Literal["approve_quote", "confirm_buyer", "reject_deal"]
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class DeliveryPlanEdit(RevisionRequest):
@@ -56,7 +57,9 @@ def delivery_decision(
     identity: Identity = Depends(get_current_identity),
     settings: Settings = Depends(get_settings),
 ) -> delivery.DeliveryCase:
-    result, kind = delivery.decide_quote(db, identity, deal_id, body.base_revision, body.decision)
+    result, kind = delivery.decide_quote(
+        db, identity, deal_id, body.base_revision, body.decision, body.reason,
+    )
     if kind:
         enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
     db.commit()

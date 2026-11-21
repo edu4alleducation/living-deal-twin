@@ -236,6 +236,29 @@ def _thread_card(
     return None
 
 
+def _uploaded_document(
+    db: Session, context: Callback | FeishuInbox, workspace_id: uuid.UUID,
+) -> FeishuInbox | None:
+    references = [
+        message_id for field in ("root_id", "parent_id")
+        if (message_id := context.parameters.get(field))
+    ]
+    if not references:
+        return None
+    return db.scalar(select(FeishuInbox).where(
+        FeishuInbox.workspace_id == workspace_id,
+        FeishuInbox.app_id == context.app_id,
+        FeishuInbox.tenant_key == context.tenant_key,
+        FeishuInbox.chat_id == context.chat_id,
+        FeishuInbox.operation == "attach",
+        FeishuInbox.parameters["document_context"].as_boolean().is_(True),
+        or_(
+            FeishuInbox.parameters["message_id"].as_string().in_(references),
+            FeishuInbox.parameters["sent_message_id"].as_string().in_(references),
+        ),
+    ).order_by(FeishuInbox.id.desc()).limit(1))
+
+
 def _parse_callback(payload: dict[str, Any], event_type: str) -> Callback | None:
     header = json_object(payload.get("header"))
     event = json_object(payload.get("event"))
@@ -447,6 +470,7 @@ def _ack_callback(
         callback.operation == "conversation"
         and not callback.parameters["addressed"]
         and not _thread_card(db, callback, identity.workspace_id)
+        and not _uploaded_document(db, callback, identity.workspace_id)
     ):
         return {}
     if callback.operation == "p100_demo" and not demo:
@@ -455,14 +479,12 @@ def _ack_callback(
         return {}
     if callback.operation == "revise_enquiry" and not agent:
         return {}
-    if (
-        agent
-        and callback.operation == "attach"
-        and not (callback.parameters.get("parent_id") or callback.parameters.get("root_id"))
+    if callback.operation == "attach" and (
+        (filename := callback.parameters.get("filename")) and not filename.casefold().endswith(".pdf")
     ):
         return {}
     if (
-        getattr(settings, "feishu_p100_demo", False)
+        demo and not agent
         and callback.operation == "attach"
         and not (callback.parameters.get("parent_id") or callback.parameters.get("root_id"))
         and callback.parameters.get("filename")
@@ -764,7 +786,11 @@ def _attach_pdf(
             template="green" if finding.status == "met" else "orange",
         )
     if getattr(settings, "feishu_document_agent", False):
-        raise APIError(422, "feishu_report_thread", "请在对应商机的机器人卡片下回复实测报告。")
+        return _enquiry(
+            db, settings, upstream, job, identity,
+            attachment=(parameters["message_id"], parameters["file_key"], parameters["filename"]),
+            auto_detect=True,
+        )
     deal_id = _uuid(parameters.get("deal_id")) or _selected_deal(db, job)
     deal = _get_deal(db, identity, deal_id)
     if "base_revision" not in parameters:
@@ -844,11 +870,13 @@ def _enquiry(
     identity: Identity,
     *,
     attachment: tuple[str, str, str | None] | None = None,
+    auto_detect: bool = False,
 ) -> dict[str, Any]:
     from app.integrations.due_diligence import assess, eu_fire_pump_conformity
     from app.integrations.feishu_documents import (
         CHECK,
         apply_demo_profile,
+        classify_upload,
         create_enquiry,
         extract_enquiry,
         retry_clearance_research,
@@ -864,6 +892,7 @@ def _enquiry(
     if not (demo or agent) or identity.role not in {"owner", "editor"}:
         raise APIError(403, "feishu_enquiry_forbidden", "你没有创建商机的权限。")
     parent_id, file_key, filename = attachment or _enquiry_attachment(upstream, job)
+    job.parameters = {**job.parameters, "parent_id": parent_id}
     previous = _prior_enquiry(db, job, parent_id)
     file: bytes | None = None
     if previous is None:
@@ -879,7 +908,18 @@ def _enquiry(
         if not use_demo and (not agent or job.operation == "p100_demo"):
             raise APIError(422, "feishu_enquiry_file", "请回复 P100 买方的询盘 PDF。")
         provider = ProviderClient(upstream.client, settings)
-        enquiry = None if use_demo else extract_enquiry(provider, parsed)
+        if auto_detect and not use_demo:
+            document_type, enquiry = classify_upload(provider, parsed) if parsed.passage else ("unreadable", None)
+            prompt = {
+                "unreadable": "收到 PDF。文件没有可读取的文字，请发送文字版 PDF。",
+                "evidence": "收到资料 PDF。可以回复我想核对的问题，或在对应商机卡片下提交这份证据。",
+                "other": "收到 PDF。请回复你想核对的问题。",
+            }.get(document_type)
+            if prompt:
+                job.parameters = {**job.parameters, "document_context": True}
+                return _text(prompt)
+        else:
+            enquiry = None if use_demo else extract_enquiry(provider, parsed)
         product = ""
         if enquiry:
             product = next(
@@ -952,6 +992,7 @@ def _enquiry(
                 product_description or "",
                 buyer_lei=next(iter(buyer_leis)).upper() if len(buyer_leis) == 1 else None,
                 simulated=simulated,
+                buyer_contact=enquiry.buyer_contact,
             )
             if clearance := assess_clearance(
                 provider, origin, enquiry.country, product_description or "", parsed.passage or ""
@@ -961,6 +1002,8 @@ def _enquiry(
                 checks.append(conformity)
         db.execute(select(Workspace.id).where(Workspace.id == job.workspace_id).with_for_update())
         previous = _prior_enquiry(db, job, parent_id, digest)
+    if auto_detect:
+        job.operation = "create_enquiry"
     if previous:
         twin = _get_deal(db, identity, uuid.UUID(previous.parameters["deal_id"]))
         job.parameters = {
@@ -1004,7 +1047,7 @@ def _enquiry(
             catalog_product=catalog_product,
             simulated=simulated,
         )
-        finding_key = CHECK if enquiry.criterion else "buyer_document_1"
+        finding_key = CHECK if enquiry.criterion else "buyer_document_1" if enquiry.documents else None
         job.parameters = {
             **job.parameters,
             "deal_id": str(twin.id),
@@ -1048,7 +1091,8 @@ def _quote_deadline(deadline: datetime | None) -> str:
 
 
 _FINDING_TITLES = {
-    "counterparty_screening": "OpenSanctions 筛查",
+    "counterparty_screening": "OpenSanctions 买方主体筛查",
+    "counterparty_person_screening": "OpenSanctions 买方联系人筛查",
     "counterparty_identity": "买方身份核实",
     "adverse_news": "企业负面新闻与监管记录",
     "people_adverse_news": "管理层公开记录",
@@ -1082,6 +1126,8 @@ def _verification_finding_title(detail: DealDetail, finding: FindingResponse) ->
     key = finding.check_key
     if key == "counterparty_screening" and finding.status == "met":
         return "OpenSanctions 筛查未发现匹配"
+    if key == "counterparty_person_screening" and finding.status == "met":
+        return "OpenSanctions 买方联系人筛查未发现匹配"
     if key == "counterparty_identity" and any(
         item.check_key == "hualan_elbe_demo_profile" for item in detail.findings
     ):
@@ -1179,11 +1225,21 @@ def _verification_card(
     actions = [item for item in detail.actions if item.state == "open"]
     pending = list(dict.fromkeys(item.title for item in actions))
     accepts_upload = any(item.action_type in EVIDENCE_ACTION_TYPES for item in actions)
-    link = _case_link(settings, twin.id)
+    from app.services.delivery import SCREENING_LABELS
+
+    screening = next(
+        (item for item in detail.findings
+         if item.check_key in SCREENING_LABELS and item.status == "unresolved"),
+        None,
+    )
+    if screening:
+        template = "orange"
+    link = _case_link(settings, twin.id, screening.check_key if screening else None)
     buttons = [_button("在网页中查看", {"type": "open_url", "default_url": link})] if link else []
     return _card(
         heading, note or subject, buttons=buttons,
         sections=(
+            ("OpenSanctions · 暂停报价", screening.explanation if screening else ""),
             ("核对结果", result),
             ("供应商角色", detail.manufacturer.legal_name if detail.manufacturer else ""),
             ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
@@ -1329,6 +1385,12 @@ def _delivery_notification(
     from app.services import delivery
 
     case_view = delivery.case_view(db, deal)
+    if case_view.phase == "rejected":
+        receipt = case_view.record.rejected
+        return _card(
+            "商机已拒绝", deal.title, _case_link(settings, deal.id),
+            sections=(("拒绝原因", receipt.text if receipt and receipt.text else ""),),
+        )
     if case_view.phase == "review":
         return _card("报价待审批", deal.title, _case_link(settings, deal.id))
     if case_view.phase == "awaiting_buyer":
@@ -1378,7 +1440,7 @@ def _response_for(
     if job.operation in {"help", "start"}:
         if intake_enabled:
             return _text(
-                "1. 发送「/start」，在提示消息的讨论中上传买方询盘 PDF。\n"
+                "1. 直接在群里发送买方询盘 PDF，机器人会识别并创建商机。\n"
                 "2. 在商机卡片的讨论中补充实测报告。\n"
                 "3. 发「/summary」查看摘要，也可以直接问问题。\n\n"
                 "发「商机列表」可查看已有商机。"
@@ -1399,6 +1461,18 @@ def _response_for(
                 "deal_id": card.parameters["deal_id"],
                 "reply_to": card.parameters["sent_message_id"],
             }
+    if job.operation in {"conversation", "ask"} and "deal_id" not in job.parameters:
+        if document := _uploaded_document(db, job, identity.workspace_id):
+            from app.integrations.feishu_documents import answer_upload
+
+            upload = document.parameters
+            file, _ = upstream.download_pdf(upload["message_id"], upload["file_key"], upload["filename"])
+            job.parameters = {
+                **job.parameters, "reply_to": upload.get("sent_message_id") or upload["message_id"],
+            }
+            return _text(answer_upload(
+                ProviderClient(upstream.client, settings), file, job.parameters["question"],
+            ))
     deal_id = (
         uuid.UUID(job.parameters["deal_id"])
         if "deal_id" in job.parameters
@@ -1646,7 +1720,7 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         message_id = upstream.send(
             job.chat_id, job.event_key, job.response, reply_to=job.parameters.get("reply_to")
         )
-        if job.operation == "enquiry_prompt" or (
+        if job.operation == "enquiry_prompt" or job.parameters.get("document_context") or (
             job.operation in THREAD_OPERATIONS
             and "deal_id" in job.parameters
             and job.response["msg_type"] == "interactive"

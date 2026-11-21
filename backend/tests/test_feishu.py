@@ -84,6 +84,8 @@ def webhooks(tmp_path, monkeypatch):
         analysis_requests=[],
         analysis_responses=[],
         document_results={},
+        screening_results={},
+        screening_subjects=[],
         clearance_lead=False,
         adverse_news_available=True,
         delivery_intents={},
@@ -138,7 +140,10 @@ def webhooks(tmp_path, monkeypatch):
         if request.url.host == "api.gleif.org":
             return httpx.Response(200, json={"data": []})
         if request.url.host == "api.opensanctions.org":
-            return httpx.Response(200, json={"responses": {"subject": {"results": []}}})
+            subject = json.loads(request.content)["queries"]["subject"]
+            settings.screening_subjects.append(subject)
+            candidates = settings.screening_results.get(subject["schema"], [])
+            return httpx.Response(200, json={"responses": {"subject": {"results": candidates}}})
         if request.url.host == "ec.europa.eu" and request.method == "POST":
             if settings.eori_timeouts:
                 settings.eori_timeouts -= 1
@@ -254,11 +259,13 @@ def webhooks(tmp_path, monkeypatch):
                 if source_prompt["excerpt"] not in settings.document_results:
                     return httpx.Response(502)
                 answer = settings.document_results[source_prompt["excerpt"]]
+            if "excerpt" in source_prompt and "question" in source_prompt:
+                answer = "报告记录的测试压力为 80 psi。"
             return httpx.Response(
                 200,
                 json={
                     "choices": [
-                        {"message": {"content": json.dumps(answer)}, "finish_reason": "stop"}
+                        {"message": {"content": answer if isinstance(answer, str) else json.dumps(answer)}, "finish_reason": "stop"}
                     ]
                 },
             )
@@ -1725,7 +1732,7 @@ def test_start_and_summary_use_visible_shortcuts(webhooks):
     ("matching_dossier", "clearance", "lead_at_intake"),
     [(False, False, False), (True, False, False), (True, True, True), (True, True, False)],
 )
-def test_eu_market_check_and_performance_resolve_independently_from_start(
+def test_eu_market_check_and_performance_resolve_independently_from_upload(
     webhooks, matching_dossier, clearance, lead_at_intake
 ):
     from app.services.documents import parse_enquiry_pdf
@@ -1809,11 +1816,11 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         }
         settings.files[f"/open-apis/im/v1/messages/{message_id}/resources/file_eu"] = content
         event = _message(label, descriptor, message_type="file")
-        event["event"]["message"]["parent_id"] = parent
+        if parent:
+            event["event"]["message"]["parent_id"] = parent
         return send(event)
 
-    prompt = send(_message("start_eu", {"text": "/start"}))
-    intake = reply("enquiry_eu", data, "om_" + prompt["uuid"])
+    intake = reply("enquiry_eu", data, None)
     if not matching_dossier:
         assert "EUR-Lex 官方合规 ⚠️" in intake["content"]
     anchor = "om_" + intake["uuid"]
@@ -1868,7 +1875,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_start(
         assert "知乎 · 进口手续调研 ⚠️" in intake["content"]
         settings.clearance_lead = True
         settings.adverse_news_available = True
-        intake = reply("enquiry_eu_retry", data, "om_" + prompt["uuid"])
+        intake = reply("enquiry_eu_retry", data, None)
         assert "已找到此询盘的商机" in intake["content"]
         anchor = "om_" + intake["uuid"]
         initial_revision = 3
@@ -2389,3 +2396,80 @@ def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhook
     assert deliveries[-1]["msg_type"] == "text"
     assert json.loads(deliveries[-1]["content"]) == {"text": "请在此消息的讨论中上传买方询盘 PDF。"}
     assert downloads == []
+
+
+def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
+    from app.services.documents import parse_enquiry_pdf
+
+    client, settings, deliveries, _, sessions = webhooks
+    settings.feishu_document_agent = True
+    settings.feishu_due_diligence = True
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+
+    def upload(key, data, result):
+        settings.document_results[parse_enquiry_pdf(data).passage] = result
+        settings.files[f"/open-apis/im/v1/messages/om_{key}/resources/file_auto"] = data
+        event = _message(key, {"file_key": "file_auto", "file_name": f"{key}.pdf"}, message_type="file")
+        assert client.post(f"{ROOT}/events", json=event).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+        return deliveries[-1]
+
+    unrelated = upload(
+        "standalone_report", _text_pdf(["Factory test report", "Measured pressure was 80 psi."]),
+        {"document_type": "evidence", "enquiry": None},
+    )
+    assert "收到资料 PDF" in unrelated["content"]
+    question = _message("ask_about_report", {"text": "这个测了多少？"})
+    question["event"]["message"]["parent_id"] = "om_" + unrelated["uuid"]
+    assert client.post(f"{ROOT}/events", json=question).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "80 psi" in deliveries[-1]["content"]
+    with sessions() as db:
+        assert db.scalar(select(Deal).where(Deal.id != SYNTHETIC_DEAL_ID)) is None
+
+    market = "Buyer: Alden Industrial Buyers. Destination: Germany."
+    contact = "Buyer procurement contact: Lin Example."
+    criterion = "HL-F160 must deliver water flow of at least 250 gpm at 100 psi."
+    settings.screening_results["Person"] = [{
+        "id": "test-sanction-record",
+        "caption": "Lin Example",
+        "score": 0.98,
+        "match": True,
+        "datasets": ["test_sanctions"],
+        "properties": {"topics": ["sanction"]},
+    }]
+    enquiry = _text_pdf(["Request for quotation", market, contact, criterion])
+    card = upload("flagged_rfq", enquiry, {
+        "document_type": "enquiry",
+        "enquiry": {
+            "buyer": "Alden Industrial Buyers", "country": "Germany", "market_quote": market,
+            "buyer_contact": "Lin Example", "buyer_contact_quote": contact,
+            "criterion": {
+                "model": "HL-F160", "metric": "water flow", "value": 250, "unit": "gpm",
+                "conditions": ["100 psi"], "quote": criterion,
+            },
+        },
+    })
+    assert "暂停报价" in card["content"] and "Lin Example" in card["content"]
+    assert settings.screening_subjects[-1] == {
+        "schema": "Person", "properties": {"name": ["Lin Example"]},
+    }
+    with sessions() as db:
+        job = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
+        deal_id = job.parameters["deal_id"]
+    endpoint = f"/api/v1/deals/{deal_id}/delivery"
+    state = client.get(endpoint).json()
+    assert state["screening_hold"]
+    body = {"base_revision": state["revision"]}
+    assert client.post(endpoint + "/decision", json={**body, "decision": "approve_quote"}).status_code == 409
+    assert client.post(endpoint + "/decision", json={**body, "decision": "reject_deal"}).status_code == 422
+    rejected = client.post(endpoint + "/decision", json={
+        **body, "decision": "reject_deal", "reason": "名单候选身份无法排除",
+    })
+    assert rejected.status_code == 200
+    assert rejected.json()["phase"] == "rejected"
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "商机已拒绝" in deliveries[-1]["content"] and "名单候选身份无法排除" in deliveries[-1]["content"]
+    assert client.post(endpoint + "/decision", json={
+        "base_revision": rejected.json()["revision"], "decision": "confirm_buyer",
+    }).status_code == 409

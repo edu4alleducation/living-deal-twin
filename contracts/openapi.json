@@ -1069,7 +1069,8 @@
             "enum": [
               "review",
               "awaiting_buyer",
-              "ongoing"
+              "ongoing",
+              "rejected"
             ],
             "title": "Phase",
             "type": "string"
@@ -1080,6 +1081,11 @@
           "revision": {
             "title": "Revision",
             "type": "integer"
+          },
+          "screening_hold": {
+            "default": false,
+            "title": "Screening Hold",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1214,6 +1220,16 @@
             ]
           },
           "quote": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rejected": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Receipt"
@@ -2755,10 +2771,23 @@
           "decision": {
             "enum": [
               "approve_quote",
-              "confirm_buyer"
+              "confirm_buyer",
+              "reject_deal"
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "required": [

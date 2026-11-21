@@ -456,14 +456,15 @@ class ProviderClient:
         )
 
     def opensanctions(
-        self, query: str, limit: int, jurisdiction: str | None = None, *, lei: str | None = None
+        self, query: str, limit: int, jurisdiction: str | None = None, *,
+        lei: str | None = None, person: bool = False
     ) -> ProviderResult[ProviderItem]:
         api_key = _secret(self.settings.opensanctions_api_key)
         if not api_key:
             return self.unconfigured("opensanctions", "OpenSanctions screening is unconfigured.")
         properties = {"name": [query]}
         if jurisdiction:
-            properties["jurisdiction"] = [jurisdiction]
+            properties["country" if person else "jurisdiction"] = [jurisdiction]
         if lei:
             properties["leiCode"] = [lei]
         try:
@@ -471,7 +472,9 @@ class ProviderClient:
                 "POST",
                 OPENSANCTIONS_ENDPOINT,
                 params={"limit": limit},
-                json={"queries": {"subject": {"schema": "Organization", "properties": properties}}},
+                json={"queries": {"subject": {
+                    "schema": "Person" if person else "Organization", "properties": properties,
+                }}},
                 headers={"Authorization": f"ApiKey {api_key}"},
             )
             response = _object(_object(payload.get("responses")).get("subject"))

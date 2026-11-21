@@ -88,7 +88,7 @@ function freshnessLabel(value: Finding["freshness"]) {
 
 function FindingPill({ finding, confirmedLabel }: { finding: Finding; confirmedLabel?: string }) {
   const pending = finding.freshness !== "current" && finding.status !== "not_applicable";
-  const screened = finding.status === "met" && finding.check_key === "counterparty_screening";
+  const screened = finding.status === "met" && screeningKeys.has(finding.check_key);
   const researched = finding.status === "met" && finding.check_key === "adverse_news";
   const label = screened ? "未发现匹配" : finding.status === "met" && confirmedLabel ? confirmedLabel :
     researched ? "所查来源未发现记录" : findingLabel(finding.status);
@@ -309,8 +309,10 @@ function RequirementsSection({
 }
 
 const screeningKey = "counterparty_screening";
+const personScreeningKey = "counterparty_person_screening";
+const screeningKeys = new Set([screeningKey, personScreeningKey]);
 const primaryFindings: Partial<Record<TwinSectionName, string[]>> = {
-  risks: [screeningKey, "counterparty_identity", "adverse_news"],
+  risks: [screeningKey, personScreeningKey, "counterparty_identity", "adverse_news"],
   compliance: ["market_product_compliance", "market_import_clearance", "market_import_research", "market_import"],
 };
 const complianceOwners = [
@@ -342,6 +344,8 @@ function findingAppearance(deal: DealDetail, finding: Finding, demoIdentity: boo
           ? "OpenSanctions 实时查询" : "OpenSanctions 筛查",
         asset: "opensanctions.png", icon: "shield", light: true,
       };
+    case personScreeningKey:
+      return { title: "OpenSanctions 买方联系人筛查", asset: "opensanctions.png", icon: "shield", light: true };
     case "market_product_compliance":
       return { title: "EUR-Lex 官方合规", asset: "eu.svg", icon: "shield" };
     case "counterparty_identity":
@@ -386,7 +390,8 @@ function ScreeningRecord({ dealId, evidenceIds }: { dealId: string; evidenceIds:
   }, [dealId, evidenceIds]);
 
   if (!sources) return <p className={styles.mutedNote} role="status">正在读取筛查记录…</p>;
-  const screening = sources.find((evidence) => evidence.provenance.source_system === "opensanctions");
+  const records = sources.filter((evidence) => evidence.provenance.source_system === "opensanctions");
+  const screening = records[0];
   if (!screening) return null;
 
   const { provenance } = screening;
@@ -396,7 +401,13 @@ function ScreeningRecord({ dealId, evidenceIds }: { dealId: string; evidenceIds:
     <span>
       {provenance.provenance === "live" ? "实时查询" : "历史来源"} · {screeningDateFormatter.format(new Date(provenance.retrieved_at))}（北京时间）
     </span>
-    {noCandidates ? <span>返回 0 个候选匹配</span> : null}
+    {noCandidates ? <span>返回 0 个候选匹配</span> : <ul className="space-y-2">
+      {records.map((record) => <li key={record.id}>
+        <a href={record.provenance.source_url ?? undefined} target="_blank" rel="noreferrer"
+          className="text-teal-200 underline">查看 OpenSanctions 候选记录 {record.provenance.external_id}</a>
+        {record.summary ? <p className={styles.mutedNote}>{record.summary}</p> : null}
+      </li>)}
+    </ul>}
   </div>;
 }
 
@@ -452,7 +463,7 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
       <div id={detailId} className={styles.riskDetail} hidden={!open}>
         {open ? <>
           <p className={styles.explanation}>{finding.explanation}</p>
-          {finding.check_key === screeningKey && evidenceIds.length > 0 ? (
+          {screeningKeys.has(finding.check_key) && evidenceIds.length > 0 ? (
             <ScreeningRecord key={evidenceIds.join(",")} dealId={deal.id} evidenceIds={evidenceIds} />
           ) : null}
           {finding.comparison ? <div className={styles.measurement}>
