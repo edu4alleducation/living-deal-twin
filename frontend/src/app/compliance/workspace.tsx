@@ -1,10 +1,11 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useId, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
 import { Icon } from "@/components/ui";
-import { entriesFor, industries, reviewedOn, type Industry } from "./catalog";
+import { productApi } from "@/lib/product-api/client";
+import { industries, type Industry, type MarketCatalog } from "./catalog";
 import { groupLabels, homeMarket, markets, type Market } from "./markets";
 import styles from "./workspace.module.css";
 
@@ -26,13 +27,27 @@ export function ComplianceWorkspace() {
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [active, setActive] = useState(-1);
+  const [catalog, setCatalog] = useState<{ key: string; data?: MarketCatalog }>();
+  const [retry, setRetry] = useState(0);
   const resultsId = useId();
   const term = query.trim().toLowerCase();
   const results = alphabetized.filter(({ name, english, code, aliases }) =>
     [name, english, code, ...aliases].some((item) => item.toLowerCase().includes(term)));
-  const entries = entriesFor(market, industry);
+  const selection = `${market.code}:${industry}`;
+  const current = catalog?.key === selection ? catalog : undefined;
+  const entries = current?.data?.entries ?? [];
   const hasIndustryRules = entries.some((entry) => !entry.kind);
   const hasCustomsRules = entries.some((entry) => entry.kind === "customs");
+
+  useEffect(() => {
+    let active = true;
+    productApi.getComplianceCatalog(market.code, industry).then((data) => {
+      if (active) setCatalog({ key: selection, data });
+    }).catch(() => {
+      if (active) setCatalog({ key: selection });
+    });
+    return () => { active = false; };
+  }, [market.code, industry, selection, retry]);
 
   function choose(next: Market) {
     setMarket({ ...next });
@@ -112,12 +127,15 @@ export function ComplianceWorkspace() {
         </div>
         <div className={styles.listHeading}>
           <h3>合规要求</h3>
-          <span>{hasIndustryRules ? "已整理行业条目" : hasCustomsRules ? "通用海关要求" : "官方查询入口"}</span>
+          {current?.data ? <span>{hasIndustryRules ? "已整理行业条目" : hasCustomsRules ? "通用海关要求" : "官方查询入口"}</span> : null}
         </div>
         <div className={styles.cards} key={`${market.code}-${industry}`}>
+          {!current ? <p role="status">正在读取合规库…</p> : !current.data ? <p role="alert">
+            暂时无法读取合规库。 <button type="button" onClick={() => { setCatalog(undefined); setRetry((value) => value + 1); }}>重试</button>
+          </p> : null}
           {entries.map((entry) => <details key={entry.title} className={styles.card}>
             <summary>
-              <div><h4>{entry.title}</h4><p><span>{entry.kind === "guide" ? "查询指引" : entry.responsibility}</span><span>{entry.source[0].split(" · ")[0]}</span></p></div>
+              <div><h4>{entry.title}</h4><p><span>{entry.kind === "guide" ? "查询指引" : entry.responsibility}</span><span>{entry.source[0].split(" · ")[0]}</span>{entry.discoveredBy ? <span>知乎发现</span> : null}</p></div>
               <span className={styles.chevron} aria-hidden="true"><Icon name="chevron" size={18} /></span>
             </summary>
             <div className={styles.details}>
@@ -126,16 +144,16 @@ export function ComplianceWorkspace() {
               <h5>需核对的资料</h5>
               <ul>{entry.documents.map((document) => <li key={document}>{document}</li>)}</ul>
               <div className={styles.sources}>
-                {[entry.source, ...(entry.alternate ? [entry.alternate] : [])].map(([name, url]) =>
+                {[entry.source, ...(entry.alternate ? [entry.alternate] : []), ...(entry.discoveredBy ? [entry.discoveredBy] : [])].map(([name, url]) =>
                   <a key={url} href={url} target="_blank" rel="noreferrer"><Icon name="arrow" size={15} />{name}</a>)}
               </div>
             </div>
           </details>)}
         </div>
-        <footer className={styles.libraryFooter}>
-          <span>资料整理于 <time dateTime={reviewedOn}>{reviewedOn}</time></span>
+        {current?.data ? <footer className={styles.libraryFooter}>
+          <span>默认资料整理于 <time dateTime={current.data.reviewedOn}>{current.data.reviewedOn}</time></span>
           <p>{hasIndustryRules ? "具体要求按商品、用途和交易条件核对。" : "此行业提供官方查询入口，具体法规条目待补充。"}</p>
-        </footer>
+        </footer> : null}
       </section>
     </div>
   </div>;

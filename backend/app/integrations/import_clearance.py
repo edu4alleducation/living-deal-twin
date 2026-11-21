@@ -93,6 +93,26 @@ def clearance_document(text: str) -> bool:
     return bool(DECLARANT.search(text)) or bool(NUMBER.search(text))
 
 
+def proposed_declarant(text: str) -> ClearanceDetails | None:
+    lines = re.findall(r"(?im)^Proposed ((?:import declarant|EORI):[^\r\n]+)$", text)
+    return submission("\n".join(lines)) if len(lines) == 2 else None
+
+
+def verify_proposal_confirmation(text: str, enquiry: str) -> None:
+    candidate = proposed_declarant(enquiry)
+    if candidate is None:
+        return
+    supplied = submission(text)
+    if supplied is None or supplied.number != candidate.number or (
+        name_key(supplied.declarant) != name_key(candidate.declarant)
+    ):
+        raise APIError(422, "feishu_clearance_wrong_deal", "确认文件中的申报主体或 EORI 与询盘拟用资料不符。")
+    references = re.findall(r"(?im)^Packing unit reference:[ \t]*([A-Z0-9-]{3,45})[ \t]*$", enquiry)
+    received = re.findall(r"(?im)^Shipment reference:[ \t]*([A-Z0-9-]{3,45})[ \t]*$", text)
+    if references and received != references:
+        raise APIError(422, "feishu_clearance_wrong_deal", "请注明与询盘一致的本批货物编号。")
+
+
 def validate_eori(client: httpx.Client, details: ClearanceDetails) -> ProviderResult:
     soap = "http://schemas.xmlsoap.org/soap/envelope/"
     ns = "http://eori.ws.eos.dds.s/"
@@ -197,6 +217,14 @@ def assess_clearance(
     kind = TERMS[term]
     destination = market_label(market)
     owner = "买方" if kind == BUYER else "供应商"
+    if proposed := proposed_declarant(enquiry):
+        checked = validate_eori(provider.client, proposed)
+        prefix = checked.message if checked.status == "ok" else "拟用 EORI 尚待核验。"
+        return Check(
+            CHECK_KEY, kind, "unresolved",
+            f"{prefix} 请{owner}确认 {proposed.declarant} 将使用该 EORI 办理本批货物清关。",
+            checked if checked.status == "ok" else None,
+        )
     research = provider.zhihu(f"{destination} 进口报关 {owner} 申报人 需要提供什么", 5)
     relevant = _clearance_leads(research)
     if not relevant:

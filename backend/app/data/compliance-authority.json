@@ -1,0 +1,22 @@
+[
+  {
+    "key": "eu.wood-packaging.ispm15",
+    "title": "欧盟进口 · 木质包装（ISPM 15）",
+    "scope": "从欧盟以外输入欧盟的受管制实木包装及垫木",
+    "responsibility": "我方包装负责人",
+    "detail": "受管制实木木箱、托盘和垫木须按 ISPM 15 处理、去皮并加施官方 IPPC 标识。完全由经加工木材制成的包装及厚度不超过 6 毫米的木材适用豁免。",
+    "documents": ["本批包装单元编号", "同一包装单元上可读的 IPPC 标识及处理代码"],
+    "source": ["欧盟委员会 · 木质包装和垫木", "https://food.ec.europa.eu/plants/plant-health-and-biosecurity/trade-plants-plant-products-non-eu-countries/requirements-wood-packaging-dunnage_en"],
+    "standard": ["IPPC · ISPM 15", "https://www.ippc.int/en/publications/regulation-wood-packaging-material-in-international-trade-0/"],
+    "official_excerpt": "EU requirements for wood packaging material are based on the 2002 FAO International Standard for Phytosanitary Measures (ISPM) n° 15.",
+    "jurisdiction": "EU",
+    "external_origin": true,
+    "lead_pattern": "ISPM[ -]*15|IPPC.{0,28}(?:标[识志记]|mark)",
+    "fact_pattern": "(?i)^Packing components:[ \\t]*(?:.*[;,][ \\t]*)?(?:untreated |treated )?(?:solid|raw)[ -]wood (?:crate|pallet|dunnage)\\b",
+    "unit_pattern": "(?im)^Packing unit reference:[ \\t]*([A-Z0-9-]{3,45})[ \\t]*$",
+    "evidence_pattern": "(?im)^Packing mark:[ \\t]*IPPC[ \\t]+(?:[A-Z]{2})-[A-Z0-9]+[ \\t]+(?:HT|DH|MB|SF)[ \\t]*$",
+    "evidence_prompt": "上传与本批木质包装编号一致、IPPC 标识及处理代码清晰可读的装箱检查资料",
+    "missing_message": "文件未显示可读的 IPPC 标识和处理代码。请补拍同一包装单元上的完整标识。",
+    "accepted_message": "包装单元编号与询盘一致，资料中可核对 IPPC 标识及处理代码。"
+  }
+]

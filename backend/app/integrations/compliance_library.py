@@ -1,0 +1,476 @@
+"""Turn cited research into deal checks using a protected official reference library."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+from dataclasses import dataclass, replace
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.providers import _research_evidence
+from app.api.schemas import FEISHU_REPORT_ACTION
+from app.auth import Identity
+from app.db.models import (
+    Action,
+    Company,
+    ComplianceLibrary,
+    Deal,
+    Evidence,
+    Finding,
+    FindingEvidence,
+    Opportunity,
+    Product,
+    Workspace,
+    utc_now,
+)
+from app.db.workflows import EvidenceDocument
+from app.errors import APIError
+from app.integrations.due_diligence import market_label
+from app.integrations.import_clearance import EU, TERM_LINE, TERMS, _is_eu
+from app.integrations.providers import (
+    API_RESPONSE_LOCATOR,
+    ProviderClient,
+    ProviderItem,
+    ProviderResult,
+    payload_hash,
+)
+from app.services.documents import ParsedEvidence, parse_enquiry_pdf
+from app.services.findings import replace_finding
+from app.services.mutations import lock_deal
+
+SUPPLIER_EVIDENCE = "supplier_compliance_evidence"
+DEMO_PROOF = "SIMULATED PACKING INSPECTION"
+DISCOVERY_CHECK = "market_compliance_gap_scan"
+
+
+@dataclass(frozen=True)
+class Gap:
+    authority: dict[str, Any]
+    case_quote: str
+    unit: str
+    search: ProviderResult | None
+    lead: ProviderItem | None
+
+
+@dataclass(frozen=True)
+class Scan:
+    gaps: list[Gap]
+    complete: bool
+
+
+def _applies(rule: dict[str, Any], origin: str, market: str) -> bool:
+    return (
+        rule["jurisdiction"] == "EU"
+        and _is_eu(market)
+        and (not rule["external_origin"] or bool(origin and not _is_eu(origin)))
+    )
+
+
+def _check_key(rule: dict[str, Any]) -> str:
+    return "market_compliance_" + hashlib.sha256(rule["key"].encode()).hexdigest()[:24]
+
+
+def _learned_id(workspace_id: UUID, rule: dict[str, Any]) -> str:
+    return "learned:" + str(workspace_id) + ":" + hashlib.sha256(rule["key"].encode()).hexdigest()
+
+
+def scan(
+    db: Session,
+    actor: Identity,
+    provider: ProviderClient,
+    origin: str,
+    market: str,
+    product: str,
+    passage: str,
+) -> Scan | None:
+    authorities = db.scalars(
+        select(ComplianceLibrary).where(
+            ComplianceLibrary.kind == "authority",
+            ComplianceLibrary.workspace_id.is_(None),
+        )
+    ).all()
+    eligible = [row.payload for row in authorities if _applies(row.payload, origin, market)]
+    if not eligible:
+        return None
+    candidates = []
+    for rule in eligible:
+        fact = re.search(rule["fact_pattern"], passage, re.MULTILINE)
+        unit = re.search(rule["unit_pattern"], passage)
+        if fact and unit:
+            candidates.append((rule, fact[0], unit[1]))
+    if not candidates:
+        # Intake still performs its existing general market search for these enquiries.
+        return None
+    known = {
+        row.payload["key"]
+        for row in db.scalars(
+            select(ComplianceLibrary).where(
+                ComplianceLibrary.workspace_id == actor.workspace_id,
+                ComplianceLibrary.kind == "learned",
+            )
+        )
+    }
+    destination = market_label(market)
+    trade_terms = sorted(
+        set(re.findall(r"\b[A-Z]{3}\b", " ".join(TERM_LINE.findall(passage)))) & TERMS.keys()
+    )
+    material = " ".join(quote.partition(":")[2].strip() for _, quote, _ in candidates)[:100]
+    queries = (
+        f"{origin} 出口{destination} {product[:60]} 商用设备 运输包装 进口资料 合规",
+        f"{origin}出口{destination} 工业设备 包装 合规 出口商 {' '.join(trade_terms)} {material}",
+        f"{origin}工业机械设备出口{destination} 企业采购 运输包装 进口商 出口方 合规",
+    )
+    pending = {rule["key"] for rule, _, _ in candidates if rule["key"] not in known}
+    matches: dict[str, tuple[ProviderResult, ProviderItem]] = {}
+    for query in queries:
+        result = provider.zhihu(query, 5)
+        for rule, _, _ in candidates:
+            if rule["key"] not in pending:
+                continue
+            for item in result.items:
+                if item.source_url and re.search(
+                    rule["lead_pattern"],
+                    f"{item.title}\n{item.quote or ''}",
+                    re.IGNORECASE,
+                ):
+                    matches[rule["key"]] = (result, item)
+                    pending.remove(rule["key"])
+                    break
+        if not pending:
+            break
+    gaps = []
+    for rule, quote, unit in candidates:
+        if rule["key"] in matches:
+            result, lead = matches[rule["key"]]
+            gaps.append(Gap(rule, quote, unit, result, lead))
+        elif rule["key"] in known:
+            gaps.append(Gap(rule, quote, unit, None, None))
+    # Even a successful result with no sufficiently grounded lead leaves the fact unverified.
+    return Scan(gaps, not pending)
+
+
+def attach_scan(db: Session, deal: Deal, scan_result: Scan, enquiry: Evidence) -> None:
+    from app.integrations.feishu_documents import _current_findings, _new_finding
+
+    findings = _current_findings(db, deal)
+    for gap in scan_result.gaps:
+        rule = gap.authority
+        if _check_key(rule) in findings:
+            continue
+        identifier = _learned_id(deal.workspace_id, rule)
+        stored = db.get(ComplianceLibrary, identifier)
+        learned_now = not stored and gap.search is not None and gap.lead is not None
+        if learned_now:
+            db.add(
+                ComplianceLibrary(
+                    id=identifier,
+                    workspace_id=deal.workspace_id,
+                    kind="learned",
+                    payload={
+                        **rule,
+                        "zhihu_url": gap.lead.source_url,
+                        "zhihu_title": gap.lead.title,
+                        "zhihu_excerpt": gap.lead.quote,
+                        "zhihu_result_id": gap.lead.external_id,
+                        "learned_at": utc_now().isoformat(),
+                    },
+                )
+            )
+        official = ProviderItem(
+            rule["key"],
+            rule["source"][0],
+            payload_hash(rule),
+            rule["source"][1],
+            quote=rule["official_excerpt"],
+            summary=rule["detail"],
+        )
+        reference = ProviderResult("eu_trade", "ok", "", utc_now(), [official])
+        official_evidence = _research_evidence(db, deal, official, reference)[0]
+        evidence = Evidence(
+            id=uuid4(),
+            workspace_id=deal.workspace_id,
+            deal_id=deal.id,
+            source_snapshot_id=enquiry.source_snapshot_id,
+            quote=gap.case_quote,
+            summary="包装单元 · " + gap.unit,
+            locator=rule["key"],
+        )
+        db.add(evidence)
+        db.flush()
+        evidence_ids = [official_evidence.id, evidence.id]
+        if gap.search and gap.lead:
+            source = replace(
+                gap.lead,
+                external_id="compliance:" + gap.lead.external_id[:240],
+                summary="知乎发现 · " + gap.lead.title,
+            )
+            evidence_ids.append(_research_evidence(db, deal, source, gap.search)[0].id)
+            if gap.search.response is not None:
+                receipt = ProviderItem(
+                    rule["key"] + ":receipt",
+                    "知乎 · 运输包装调研 API 响应",
+                    payload_hash(gap.search.response),
+                    None,
+                    quote=json.dumps(gap.search.response, ensure_ascii=False),
+                    summary="知乎检索返回的原始结果",
+                    locator=API_RESPONSE_LOCATOR,
+                )
+                evidence_ids.append(_research_evidence(db, deal, receipt, gap.search)[0].id)
+        finding = _new_finding(
+            db,
+            deal,
+            check=_check_key(rule),
+            kind=SUPPLIER_EVIDENCE,
+            explanation=rule["title"]
+            + "｜"
+            + ("知乎发现，已核对官方来源。" if learned_now else "已引用合规库规则。")
+            + rule["evidence_prompt"]
+            + "。",
+            evidence=evidence_ids,
+        )
+        db.add(
+            Action(
+                id=uuid4(),
+                workspace_id=deal.workspace_id,
+                deal_id=deal.id,
+                finding_id=finding.id,
+                title=rule["evidence_prompt"],
+                action_type=FEISHU_REPORT_ACTION,
+                state="open",
+                dedupe_key=finding.check_key,
+            )
+        )
+    if scan_result.complete and DISCOVERY_CHECK in findings:
+        findings[DISCOVERY_CHECK].is_current = False
+    elif not scan_result.complete and DISCOVERY_CHECK not in findings:
+        _new_finding(
+            db,
+            deal,
+            check=DISCOVERY_CHECK,
+            kind="market_compliance_review",
+            explanation="仍有包装合规线索待核对，请重新上传此询盘重试。",
+        )
+
+
+def retry_scan(db: Session, actor: Identity, deal: Deal, provider: ProviderClient) -> None:
+    from app.integrations.feishu_documents import _current_findings, demo_input_labels
+
+    if DISCOVERY_CHECK not in _current_findings(db, deal):
+        return
+    document = db.scalar(
+        select(EvidenceDocument)
+        .where(
+            EvidenceDocument.workspace_id == actor.workspace_id,
+            EvidenceDocument.deal_id == deal.id,
+        )
+        .order_by(EvidenceDocument.created_at, EvidenceDocument.id)
+        .limit(1)
+    )
+    opportunity = db.get(Opportunity, deal.opportunity_id)
+    manufacturer = db.get(Company, deal.manufacturer_company_id)
+    product = db.get(Product, deal.product_id) if deal.product_id else None
+    if (
+        document is None
+        or not document.local_bytes
+        or opportunity is None
+        or not opportunity.market
+        or manufacturer is None
+        or not manufacturer.jurisdiction
+    ):
+        return
+    result = scan(
+        db,
+        actor,
+        provider,
+        manufacturer.jurisdiction,
+        opportunity.market,
+        product.name if product else deal.title,
+        parse_enquiry_pdf(document.local_bytes).passage or "",
+    )
+    if result is None or not result.complete:
+        return
+    db.execute(select(Workspace.id).where(Workspace.id == actor.workspace_id).with_for_update())
+    deal = lock_deal(db, actor, deal.id)
+    if DISCOVERY_CHECK not in _current_findings(db, deal):
+        return
+    deal.revision += 1
+    deal.updated_at = utc_now()
+    attach_scan(db, deal, result, db.get(Evidence, document.id))
+    pending = demo_input_labels(db, deal) or []
+    deal.recommendation_state = "clarify_and_prepare" if pending else "ready_for_next_step"
+    deal.recommendation_summary = (
+        f"待补：{'；'.join(pending)}。" if pending else "演练所需文件已齐。"
+    )
+    deal.recommendation_main_blocker = deal.recommendation_summary if pending else None
+
+
+def pending_labels(db: Session, deal: Deal) -> list[str]:
+    return list(
+        db.scalars(
+            select(Action.title)
+            .join(Finding, Finding.id == Action.finding_id)
+            .where(
+                Action.workspace_id == deal.workspace_id,
+                Action.deal_id == deal.id,
+                Action.state == "open",
+                Finding.kind == SUPPLIER_EVIDENCE,
+                Finding.is_current.is_(True),
+            )
+        )
+    )
+
+
+def apply_proof(
+    db: Session,
+    actor: Identity,
+    twin: Deal,
+    data: bytes,
+    filename: str,
+    parsed: ParsedEvidence,
+) -> tuple[Deal, Finding]:
+    from app.integrations.feishu_documents import (
+        _current_findings,
+        _pdf,
+        _record_event,
+        demo_input_labels,
+    )
+
+    twin = lock_deal(db, actor, twin.id)
+    rules = db.scalars(
+        select(ComplianceLibrary).where(
+            ComplianceLibrary.kind == "learned",
+            ComplianceLibrary.workspace_id == actor.workspace_id,
+        )
+    )
+    findings = _current_findings(db, twin)
+    passage = parsed.passage or ""
+    scoped = [
+        (row.payload, findings[_check_key(row.payload)])
+        for row in rules
+        if _check_key(row.payload) in findings
+    ]
+    if "hualan_elbe_demo_profile" not in findings or not scoped:
+        raise APIError(422, "feishu_document_clarification", "此文件需要对应的演练包装合规事项。")
+    matching = []
+    for rule, finding in scoped:
+        uploaded = re.search(rule["unit_pattern"], passage)
+        if uploaded is None:
+            continue
+        expected = db.scalar(
+            select(Evidence.summary)
+            .join(
+                FindingEvidence,
+                FindingEvidence.evidence_id == Evidence.id,
+            )
+            .where(
+                FindingEvidence.finding_id == finding.id,
+                Evidence.locator == rule["key"],
+                Evidence.workspace_id == actor.workspace_id,
+                Evidence.deal_id == twin.id,
+            )
+        )
+        if expected == "包装单元 · " + uploaded[1]:
+            matching.append((rule, finding, uploaded[1]))
+    if len(matching) != 1:
+        raise APIError(
+            422,
+            "feishu_report_mismatch",
+            "包装单元编号与本商机不一致。",
+            {
+                "document_label": "包装检查资料",
+            },
+        )
+    rule, old, unit = matching[0]
+    if old.status == "met":
+        raise APIError(409, "feishu_report_resolved", "此包装资料已核对。")
+    mark = re.search(rule["evidence_pattern"], passage)
+    if mark is None:
+        raise APIError(
+            422,
+            "feishu_report_mismatch",
+            rule["missing_message"],
+            {
+                "document_label": rule["title"],
+                "next_step": rule["evidence_prompt"],
+            },
+        )
+    explanation = rule["title"] + "｜" + rule["accepted_message"] + "（演练资料）"
+    source = _pdf(
+        db,
+        twin,
+        data,
+        filename,
+        parsed,
+        quote=mark[0].strip(),
+        summary=explanation,
+        provenance="synthetic",
+    )
+    twin.revision += 1
+    twin.updated_at = utc_now()
+    current = replace_finding(
+        db,
+        twin,
+        old,
+        status="met",
+        explanation=explanation,
+        added_evidence=(source.id, "supports"),
+    )
+    pending = demo_input_labels(db, twin) or []
+    twin.recommendation_state = "clarify_and_prepare" if pending else "ready_for_next_step"
+    twin.recommendation_summary = (
+        f"待补：{'；'.join(pending)}。" if pending else "演练所需文件已齐。"
+    )
+    twin.recommendation_main_blocker = twin.recommendation_summary if pending else None
+    _record_event(
+        db,
+        twin,
+        actor,
+        "evidence.accepted",
+        {
+            "finding_id": str(current.id),
+            "evidence_id": str(source.id),
+            "packing_unit": unit,
+            "summary": explanation,
+        },
+    )
+    return twin, current
+
+
+def catalog(db: Session, workspace_id: UUID, market: str, industry: str) -> dict:
+    baseline = db.get(ComplianceLibrary, "baseline:v1")
+    if baseline is None:
+        raise APIError(503, "compliance_library_unavailable", "合规库尚未初始化。")
+    entries = list(baseline.payload["entries"].get(f"{market}:{industry}", []))
+    for row in db.scalars(
+        select(ComplianceLibrary)
+        .where(
+            ComplianceLibrary.workspace_id == workspace_id,
+            ComplianceLibrary.kind == "learned",
+        )
+        .order_by(ComplianceLibrary.id)
+    ):
+        rule = row.payload
+        if rule["jurisdiction"] == "EU" and market in EU:
+            entries.append(
+                {
+                    **{
+                        key: rule[key]
+                        for key in (
+                            "title",
+                            "scope",
+                            "responsibility",
+                            "detail",
+                            "documents",
+                            "source",
+                        )
+                    },
+                    "alternate": rule["standard"],
+                    "discoveredBy": ["知乎发现", rule["zhihu_url"]],
+                }
+            )
+    return {"entries": entries, "reviewedOn": baseline.payload["reviewedOn"]}

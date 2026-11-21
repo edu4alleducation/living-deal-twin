@@ -79,7 +79,7 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
         <p id="deal-reset-description" className="text-sm leading-6 text-slate-300">
           {pendingFiles
             ? `商机已从数据库移除，还有 ${pendingFiles} 个附件待清理。可以单独重试附件清理。`
-            : `将永久删除「${workspaceName}」中的所有商机（含已归档）、商机附件及飞书商机关联。此操作无法撤销。`}
+            : `将永久删除「${workspaceName}」中的所有商机、商机附件、飞书商机关联及本工作区发现的合规规则。默认合规规则会保留。此操作无法撤销。`}
         </p>
         {!pendingFiles ? <label className="block text-sm">
           输入「{resetConfirmation}」确认

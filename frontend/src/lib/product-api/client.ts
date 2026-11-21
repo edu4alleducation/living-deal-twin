@@ -1,4 +1,5 @@
 import type { components } from "@/lib/generated/api";
+import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
 import type { Session, Page, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
 type Schemas = components["schemas"];
@@ -59,6 +60,8 @@ async function inBackendMode() {
 }
 
 export const productApi = {
+    getComplianceCatalog: (market: string, industry: Industry) =>
+        request<MarketCatalog>(`/compliance/${id(market)}/${id(industry)}`),
     resetWorkspaceDeals(filesOnly: boolean) {
         return request<Schemas["DealResetResult"]>('/workspace/deals/reset', {
             method: 'POST', body: JSON.stringify({ confirmation: '清空商机', files_only: filesOnly }),

@@ -7,6 +7,7 @@ from app.auth import Identity
 from app.config import Settings
 from app.db.models import (
     Action,
+    ComplianceLibrary,
     Deal,
     Evidence,
     Finding,
@@ -76,6 +77,9 @@ def reset_deals(
 
         for model in (Action, Finding, Requirement, Evidence):
             db.execute(delete(model).where(model.workspace_id == workspace))
+        db.execute(delete(ComplianceLibrary).where(
+            ComplianceLibrary.workspace_id == workspace, ComplianceLibrary.kind == "learned",
+        ))
         removed = db.execute(delete(Deal).where(Deal.workspace_id == workspace)).rowcount
         db.execute(delete(Opportunity).where(*manual, Opportunity.id.in_(manual_ids)))
         db.execute(

@@ -36,7 +36,7 @@ from app.db.models import (
 )
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
-from app.integrations import import_clearance
+from app.integrations import compliance_library, import_clearance
 from app.integrations.due_diligence import Check, market_key, zhihu_risk_search
 from app.integrations.providers import (
     ZHIDA_FAST,
@@ -505,9 +505,14 @@ def _explicit_report(
             rf" (?:at|under) (?P<condition>.+?)\.?",
             re.IGNORECASE,
         )
+        alternate = re.compile(
+            rf"{model} at (?P<condition>[^:]+): (?:measured|recorded|observed) {metric}"
+            rf" was (?P<value>\d+(?:\.\d+)?)\s*{unit}\.?",
+            re.IGNORECASE,
+        )
         for line in (parsed.passage or "").splitlines():
             quote = " ".join(line.split())
-            match = sentence.fullmatch(quote)
+            match = sentence.fullmatch(quote) or alternate.fullmatch(quote)
             if not match:
                 continue
             try:
@@ -701,7 +706,8 @@ def _measurement_threshold(criterion: Measurement) -> str:
 
 
 def review_catalog_documents(
-    db: Session, actor: Identity, product_id: UUID, client: ProviderClient
+    db: Session, actor: Identity, product_id: UUID, client: ProviderClient,
+    *, criteria: tuple[Measurement, ...] = (),
 ) -> dict[UUID, Measurement | DocumentClause]:
     documents = current_documents(db, actor.workspace_id, product_id)
     excerpts = [
@@ -714,7 +720,7 @@ def review_catalog_documents(
 
     def review(excerpt: ParsedEvidence) -> Measurement | DocumentClause | None:
         try:
-            return extract_report(client, excerpt)
+            return _explicit_report(excerpt, criteria) or extract_report(client, excerpt, criteria=criteria)
         except APIError as error:
             if error.code != "feishu_document_clarification":
                 raise
@@ -750,9 +756,12 @@ def _persist_trade_check(
         evidence=[*evidence, input_evidence.id] if input_evidence else evidence,
     )
     if check.key == import_clearance.CHECK_KEY and check.status != "met":
+        action_title = import_clearance.label(check.kind)
+        if check.text.startswith("欧盟 EORI 登记库已核对"):
+            action_title = "确认本批实际使用该 EORI 的申报主体"
         db.add(Action(
             id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
-            finding_id=finding.id, title=import_clearance.label(check.kind),
+            finding_id=finding.id, title=action_title,
             action_type=FEISHU_REPORT_ACTION, state="open", dedupe_key=check.key,
         ))
     return finding
@@ -772,6 +781,7 @@ def create_enquiry(
     catalog_reports: dict[UUID, Measurement | DocumentClause] | None = None,
     catalog_product: Product | None = None,
     simulated: bool = False,
+    compliance_scan: compliance_library.Scan | None = None,
 ) -> Deal:
     require_editor(actor)
     criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
@@ -990,6 +1000,8 @@ def create_enquiry(
                 )
             )
 
+    if compliance_scan:
+        compliance_library.attach_scan(db, twin, compliance_scan, source)
     sources = [_research_evidence(db, twin, item, result)[0].id for item in result.items]
     _new_finding(
         db,
@@ -1171,7 +1183,7 @@ def demo_input_labels(db: Session, twin: Deal) -> list[str] | None:
     labels = pending_document_labels(db, twin)
     if findings["market_product_compliance"].status != "met":
         labels.append(DEMO_DECLARATION)
-    return [*labels, *clearance_labels(db, twin)]
+    return [*labels, *clearance_labels(db, twin), *compliance_library.pending_labels(db, twin)]
 
 
 PRODUCT_FIT_CLAUSES = (
@@ -1778,6 +1790,13 @@ def _apply_clearance(
         )
     opportunity = db.get(Opportunity, twin.opportunity_id) if twin.opportunity_id else None
     buyer = opportunity.buyer_label if opportunity else None
+    enquiry = db.scalar(select(EvidenceDocument.local_bytes).where(
+        EvidenceDocument.workspace_id == twin.workspace_id, EvidenceDocument.deal_id == twin.id,
+    ).order_by(EvidenceDocument.created_at, EvidenceDocument.id).limit(1))
+    if enquiry:
+        import_clearance.verify_proposal_confirmation(
+            parsed.passage or "", parse_enquiry_pdf(enquiry).passage or "",
+        )
     details, checked = import_clearance.verify_submission(
         client.client, parsed.passage or "", buyer or "",
     )
@@ -1830,6 +1849,8 @@ def apply_report(
     )
     if twin is None:
         raise APIError(404, "not_found", "Opportunity not found")
+    if compliance_library.DEMO_PROOF in (parsed.passage or "").splitlines():
+        return compliance_library.apply_proof(db, actor, twin, data, filename, parsed)
     if import_clearance.clearance_document(parsed.passage or ""):
         return _apply_clearance(db, actor, twin, data, filename, parsed, client)
     specimen = _declaration_specimen(parsed)

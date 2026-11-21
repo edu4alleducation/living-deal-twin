@@ -61,6 +61,18 @@ ERROR_RESPONSES = {
 }
 
 
+@router.get("/compliance/{market}/{industry}")
+def compliance_catalog(
+    market: str,
+    industry: str,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> dict:
+    from app.integrations.compliance_library import catalog
+
+    return catalog(db, identity.workspace_id, market, industry)
+
+
 def _utc(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value.replace(tzinfo=UTC)

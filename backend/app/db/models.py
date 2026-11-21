@@ -526,3 +526,22 @@ class DealEvent(Base):
     actor_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"))
     payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class ComplianceLibrary(Base):
+    __tablename__ = "compliance_library"
+    __table_args__ = (
+        CheckConstraint(
+            "(workspace_id IS NULL AND kind IN ('baseline', 'authority')) "
+            "OR (workspace_id IS NOT NULL AND kind = 'learned')",
+            name="ck_compliance_library_scope",
+        ),
+        Index("ix_compliance_library_workspace", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    workspace_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE")
+    )
+    kind: Mapped[str] = mapped_column(String(12), nullable=False)
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)

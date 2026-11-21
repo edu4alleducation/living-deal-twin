@@ -327,6 +327,7 @@ function complianceOwner(finding: Finding): (typeof complianceOwners)[number]["i
     if (finding.kind === "seller_import_clearance") return "supplier";
   }
   if (finding.check_key === "market_product_compliance" || finding.kind === "export" ||
+    finding.kind === "supplier_compliance_evidence" ||
     finding.check_key === "market_export") return "supplier";
 }
 
@@ -338,6 +339,9 @@ const screeningDateFormatter = new Intl.DateTimeFormat("zh-CN", {
 function findingAppearance(deal: DealDetail, finding: Finding, demoIdentity: boolean) {
   const origin = deal.manufacturer.jurisdiction;
   const destination = deal.opportunity?.market;
+  if (finding.kind === "supplier_compliance_evidence") return {
+    title: finding.explanation.split("｜")[0], icon: "file", asset: finding.zhihu_discovery_evidence_id ? "zhihu.png" : undefined,
+  };
   switch (finding.check_key) {
     case screeningKey:
       return {

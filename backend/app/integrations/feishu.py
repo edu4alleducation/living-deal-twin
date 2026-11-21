@@ -781,6 +781,8 @@ def _attach_pdf(
             title = "文件已核验"
         if finding.check_key == "market_import_clearance":
             title = "进口清关资料已核对"
+        if finding.kind == "supplier_compliance_evidence":
+            title = "包装合规资料已核对"
         result = finding.explanation
         if finding.check_key == "market_product_compliance":
             title = "符合性声明范围已核对"
@@ -876,6 +878,7 @@ def _enquiry(
     attachment: tuple[str, str, str | None] | None = None,
     auto_detect: bool = False,
 ) -> dict[str, Any]:
+    from app.integrations import compliance_library
     from app.integrations.due_diligence import assess, eu_fire_pump_conformity
     from app.integrations.feishu_documents import (
         CHECK,
@@ -906,6 +909,7 @@ def _enquiry(
         previous = _prior_enquiry(db, job, parent_id, digest)
     else:
         digest = previous.parameters.get("enquiry_sha256")
+    compliance_scan = None
     if previous is None and file is not None:
         parsed = parse_enquiry_pdf(file)
         use_demo = demo and "Demo: P100 buyer enquiry" in (parsed.passage or "").splitlines()
@@ -961,7 +965,10 @@ def _enquiry(
         catalog_reports = {}
         if catalog_product is not None:
             product_description = product_description or catalog_product.name
-            catalog_reports = review_catalog_documents(db, identity, catalog_product.id, provider)
+            measurements = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
+            catalog_reports = review_catalog_documents(
+                db, identity, catalog_product.id, provider, criteria=tuple(measurements),
+            )
         research = (
             provider.zhihu(
                 f"{enquiry.country} {product_description or product} 进口 产品合规及测试文件", 3
@@ -1003,6 +1010,11 @@ def _enquiry(
                 checks.append(clearance)
             if conformity := eu_fire_pump_conformity(enquiry.country, parsed.passage or ""):
                 checks.append(conformity)
+            if simulated:
+                compliance_scan = compliance_library.scan(
+                    db, identity, provider, origin, enquiry.country,
+                    product_description or product, parsed.passage or "",
+                )
         db.execute(select(Workspace.id).where(Workspace.id == job.workspace_id).with_for_update())
         previous = _prior_enquiry(db, job, parent_id, digest)
     if auto_detect:
@@ -1018,6 +1030,8 @@ def _enquiry(
         if job.parameters["workflow"] == "p100":
             return _document_intake_card(db, settings, twin, intake_status=intake_status)
         provider = ProviderClient(upstream.client, settings)
+        if previous.parameters.get("simulated") is True:
+            compliance_library.retry_scan(db, identity, twin, provider)
         retry_clearance_research(
             db, identity, twin, provider,
             lambda: (
@@ -1049,6 +1063,7 @@ def _enquiry(
             catalog_reports=catalog_reports,
             catalog_product=catalog_product,
             simulated=simulated,
+            compliance_scan=compliance_scan,
         )
         finding_key = CHECK if enquiry.criterion else "buyer_document_1" if enquiry.documents else None
         job.parameters = {
@@ -1102,10 +1117,12 @@ _FINDING_TITLES = {
     "market_product_compliance": "EUR-Lex 官方合规",
     "market_import_clearance": "进口申报主体及 EORI",
     "market_import_research": "知乎 · 进口手续调研",
+    "market_compliance_gap_scan": "运输包装合规待调研",
     "p100_market_requirements": "市场合规调研",
     "p100_specification": "产品规格匹配",
 }
 _FINDING_KIND_TITLES = {
+    "supplier_compliance_evidence": "运输包装资料",
     "requirement": "要求核验",
     "screening": "交易方筛查",
     "identity": "身份核实",
@@ -1127,6 +1144,11 @@ def _verification_item(label: str, status: str) -> str:
 
 def _verification_finding_title(detail: DealDetail, finding: FindingResponse) -> str:
     key = finding.check_key
+    if finding.kind == "supplier_compliance_evidence":
+        title = finding.explanation.partition("｜")[0]
+        return f"知乎发现 · {title}" if finding.zhihu_discovery_evidence_id else title
+    if key == "market_import_clearance" and finding.explanation.startswith("欧盟 EORI 登记库已核对"):
+        return "EORI 已核验 · 确认本批实际申报主体"
     if key in SCREENING_LABELS and finding.status == "met":
         return f"{SCREENING_LABELS[key]} · 未发现匹配"
     if key == "counterparty_identity" and any(
@@ -1185,7 +1207,7 @@ def _verification_sections(detail: DealDetail) -> tuple[tuple[str, str], ...]:
         elif key == "market_import_clearance" and finding.kind == "buyer_import_clearance":
             group = "买方合规"
         elif key in {"market_product_compliance", "market_export"} or finding.kind in {
-            "export", "seller_import_clearance",
+            "export", "seller_import_clearance", "supplier_compliance_evidence",
         }:
             group = "我方合规"
         elif (

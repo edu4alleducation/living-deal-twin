@@ -1,17 +1,30 @@
 import { expect, test } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
-import { entriesFor, industries, type Industry } from "../../src/app/compliance/catalog";
+import { industries, type Entry } from "../../src/app/compliance/catalog";
 import { markets } from "../../src/app/compliance/markets";
 
 test.use({ launchOptions: { args: ["--enable-unsafe-swiftshader"] } });
+const baseline = JSON.parse(readFileSync(resolve(__dirname, "../../../backend/app/data/compliance-baseline.json"), "utf8")) as {
+  reviewedOn: string;
+  entries: Record<string, Entry[]>;
+};
+
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/v1/compliance/*/*", (route) => {
+    const [, market, industry] = new URL(route.request().url()).pathname.split("/").slice(-3);
+    return route.fulfill({ json: { entries: baseline.entries[`${market}:${industry}`], reviewedOn: baseline.reviewedOn } });
+  });
+});
 
 test("each covered market has official material for all three industries", () => {
   expect(markets.filter(({ group }) => group === "eu")).toHaveLength(27);
   expect(markets.filter(({ group }) => group === "asean")).toHaveLength(11);
   expect(new Set(markets.map(({ code }) => code)).size).toBe(markets.length);
   for (const market of markets) {
-    for (const industry of Object.keys(industries) as Industry[]) {
-      const entries = entriesFor(market, industry);
+    for (const industry of Object.keys(industries)) {
+      const entries = baseline.entries[`${market.code}:${industry}`];
       expect(entries.length, `${market.code}/${industry}`).toBeGreaterThan(0);
       for (const entry of entries) expect(entry.source[1]).toMatch(/^https:\/\//);
     }

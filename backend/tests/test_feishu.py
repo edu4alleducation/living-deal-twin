@@ -90,6 +90,8 @@ def webhooks(tmp_path, monkeypatch):
         risk_queries=[],
         risk_articles={},
         clearance_lead=False,
+        packaging_queries=[],
+        packaging_lead=False,
         adverse_news_available=True,
         delivery_intents={},
         files={},
@@ -169,6 +171,14 @@ def webhooks(tmp_path, monkeypatch):
         if request.url.host == "developer.zhihu.com":
             if request.method == "GET":
                 query = request.url.params.get("Query", "")
+                if "运输包装" in query:
+                    settings.packaging_queries.append(query)
+                    if settings.packaging_lead:
+                        return httpx.Response(200, json={"Code": 0, "Data": {"Items": [{
+                            "Title": "出口木箱检疫和标识",
+                            "Url": "https://example.test/packing",
+                            "ContentText": "实木包装通常需要核对 ISPM 15。",
+                        }]}})
                 if "犯罪 黑名单" in query or "公职 政治关联" in query:
                     settings.risk_queries.append(query)
                     if not settings.adverse_news_available:
@@ -2599,3 +2609,144 @@ def test_explicit_calendar_command_is_available_without_zhida():
     unavailable = SimpleNamespace(analysis_ready=lambda: False)
     assert _interpret(unavailable, "改到周三11点", None, None).intent == "reschedule"
     assert _interpret(unavailable, "改到周三11点可以吗？", None, None).intent == "unrelated"
+
+
+def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
+    from app.db.models import ComplianceLibrary
+    from app.integrations.compliance_library import SUPPLIER_EVIDENCE
+    from app.services.documents import parse_enquiry_pdf
+    from app.services.product_documents import ingest_product_document
+
+    client, settings, deliveries, _, sessions = webhooks
+    settings.feishu_document_agent = True
+    settings.feishu_due_diligence = True
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    settings.packaging_lead = True
+    data_path = Path(__file__).parents[1] / "app" / "data"
+    authority = json.loads((data_path / "compliance-authority.json").read_text())[0]
+    default_rule = {"title": "进口申报与 EORI"}
+    with sessions.begin() as db:
+        db.add(ComplianceLibrary(id="baseline:v1", kind="baseline", payload={
+            "entries": {"DE:machinery": [default_rule]}, "reviewedOn": "2026-11-22",
+        }))
+        db.add(ComplianceLibrary(id="authority:packing", kind="authority", payload=authority))
+        maker = "Hualan Fire Systems Demo Ltd."
+        company_id, product_id = uuid.uuid4(), uuid.uuid4()
+        db.add(Company(id=company_id, workspace_id=DEMO_WORKSPACE_ID, legal_name=maker,
+                       jurisdiction="CN"))
+        db.flush()
+        db.add(Product(
+            id=product_id, workspace_id=DEMO_WORKSPACE_ID, manufacturer_company_id=company_id,
+            sku="HL-F160", name="Fire pump assembly", attributes_json={"feishu_simulation": True},
+        ))
+        db.flush()
+        actor = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "test")
+        for label, lines in (
+            ("report", ["HL-F160 at 100 psi net pressure: measured water flow was 258 gpm."]),
+            ("dossier", (Path(__file__).parents[1] / "demo" / "hl-f160-trade-dossier.txt")
+             .read_text().splitlines()),
+            ("declaration", [
+                "SIMULATED CONFORMITY DECLARATION - DEMO ONLY",
+                f"Manufacturer: {maker}", "Address: Example Works Road",
+                "Product: Fire pump assembly", "Configuration: Complete fire pump assembly",
+                "Model: HL-F160", "Serial number: HL-F160-001",
+                "Legislation: Regulation (EU) 2023/1230", "Place and date: Ningbo, 2027-02-25",
+                "Signed for: Demo signatory",
+            ]),
+        ):
+            ingest_product_document(db, actor, product_id, label, f"{label}.pdf", _text_pdf(lines))
+
+    market = "Buyer: Elbe Industrial Safety Test Buyers. Destination: Germany."
+    criterion = "HL-F160 must deliver water flow of at least 250 gpm at 100 psi net pressure."
+    request = "Please quote one complete fire pump assembly."
+    baseline_path = "/api/v1/compliance/DE/machinery"
+
+    def upload(label, data, parent=None):
+        message_id = "om_" + label
+        document = {"file_key": "file_compliance", "file_name": f"{label}.pdf"}
+        settings.files[f"/open-apis/im/v1/messages/{message_id}/resources/file_compliance"] = data
+        event = _message(label, document, message_type="file")
+        if parent:
+            event["event"]["message"]["parent_id"] = parent
+        assert client.post(f"{ROOT}/events", json=event).status_code == 200
+        assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
+        return deliveries[-1]
+
+    def intake(label):
+        file = _text_pdf([
+            "SIMULATED BUYER ENQUIRY", market, request,
+            "Supplied configuration: complete, ready-to-operate fire pump assembly.",
+            "The pricing scope includes the pump, electric drive, controller and base.",
+            "Delivery basis: DAP Hamburg, Incoterms 2020",
+            "Planned first placing on the EU market: 2027-03-01.",
+            "Packing unit reference: TEST-CRATE-001", "Packing components: solid-wood crate",
+            "Proposed import declarant: Example Customs GmbH", "Proposed EORI: DE1122334",
+            criterion, f"Tracking reference: {label}",
+        ])
+        passage = parse_enquiry_pdf(file).passage
+        settings.document_purposes[passage] = {"document_type": "enquiry", "purpose_quote": request}
+        settings.document_results[passage] = {"enquiry": {
+            "buyer": "Elbe Industrial Safety Test Buyers", "country": "Germany",
+            "market_quote": market, "request_quote": request,
+            "criterion": {"model": "HL-F160", "metric": "water flow", "value": 250,
+                          "unit": "gpm", "conditions": ["100 psi net pressure"], "quote": criterion},
+        }}
+        card = upload(label, file)
+        assert "商机已创建" in card["content"]
+        with sessions() as db:
+            row = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry")
+                            .order_by(FeishuInbox.id.desc()).limit(1))
+            return row.parameters["deal_id"], "om_" + card["uuid"]
+
+    assert client.get(baseline_path).json()["entries"] == [default_rule]
+    deal, thread = intake("packing_demo")
+    path = f"/api/v1/deals/{deal}"
+    before = client.get(path).json()
+    current = {row["check_key"]: row for row in before["findings"] if row["is_current"]}
+    assert current["enquiry_performance"]["status"] == "met"
+    assert current["market_import_clearance"]["status"] == "unresolved"
+    assert "登记库已核对" in current["market_import_clearance"]["explanation"]
+    packing = next(row for row in current.values() if row["kind"] == SUPPLIER_EVIDENCE)
+    assert packing["status"] == "unresolved" and packing["zhihu_discovery_evidence_id"]
+    assert client.get(baseline_path).json()["entries"][1]["discoveredBy"][1] == "https://example.test/packing"
+
+    def proof(label, mark, crate="TEST-CRATE-001"):
+        return upload(label, _text_pdf([
+            "SIMULATED PACKING INSPECTION", f"Packing unit reference: {crate}",
+            f"Packing mark: {mark}",
+        ]), thread)["content"]
+
+    assert "未显示可读" in proof("wrong_crate_mark", "Unreadable")
+    assert "编号" in proof("wrong_crate_unit", "IPPC XX-DEMO1 HT", "WRONG-CRATE")
+    assert "包装合规资料已核对" in proof("right_crate_mark", "IPPC XX-DEMO1 HT")
+    confirmation = _text_pdf([
+        "Buyer: Elbe Industrial Safety Test Buyers", "Import declarant: Example Customs GmbH",
+        "EORI: DE1122334", "Shipment reference: TEST-CRATE-001",
+    ])
+    assert "进口清关资料已核对" in upload("confirmed_declarant", confirmation, thread)["content"]
+    approval = client.get(path + "/delivery").json()
+    assert not approval["blockers"], approval
+
+    settings.packaging_lead = False
+    repeated, _ = intake("known_packing_demo")
+    assert len(settings.packaging_queries) >= 2
+    again = client.get(f"/api/v1/deals/{repeated}").json()
+    assert any(row["kind"] == SUPPLIER_EVIDENCE and not row["zhihu_discovery_evidence_id"]
+               and "已引用合规库规则" in row["explanation"] for row in again["findings"])
+    foreign_workspace = uuid.uuid4()
+    with sessions.begin() as db:
+        db.add(Workspace(id=foreign_workspace, name="Independent exporter"))
+        db.flush()
+        db.add(ComplianceLibrary(id="foreign-discovery", kind="learned",
+                                workspace_id=foreign_workspace, payload={"key": "other"}))
+
+    reset = client.post("/api/v1/workspace/deals/reset", json={"confirmation": "清空商机"})
+    assert reset.status_code == 200, reset.json()
+    assert client.get(baseline_path).json()["entries"] == [default_rule]
+    with sessions() as db:
+        assert db.get(ComplianceLibrary, "authority:packing") is not None
+        [foreign] = db.scalars(select(ComplianceLibrary).where(ComplianceLibrary.kind == "learned")).all()
+        assert foreign.workspace_id == foreign_workspace
+    settings.packaging_lead = True
+    intake("rediscovered_packing_demo")
+    assert len(client.get(baseline_path).json()["entries"]) == 2
