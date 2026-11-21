@@ -155,8 +155,8 @@ export function getTwinOverviewCounts(deal: DealDetail) {
 
 export type TwinOverviewCounts = ReturnType<typeof getTwinOverviewCounts>;
 
-function SourceButton({ id, label = "查看来源", onClick }: { id: string; label?: string; onClick: (id: string) => void }) {
-  return <button type="button" className={styles.sourceButton} onClick={() => onClick(id)}><Icon name="quote" size={13} />{label}</button>;
+function SourceButton({ id, label = "查看来源", icon = "quote", onClick }: { id: string; label?: string; icon?: string; onClick: (id: string) => void }) {
+  return <button type="button" className={styles.sourceButton} onClick={() => onClick(id)}><Icon name={icon} size={13} />{label}</button>;
 }
 
 function EmptySection({ icon, children }: { icon: string; children: string }) {
@@ -393,7 +393,7 @@ function ScreeningRecord({ dealId, evidenceIds }: { dealId: string; evidenceIds:
 
   if (!sources) return <p className={styles.mutedNote} role="status">正在读取筛查记录…</p>;
   const records = sources.filter((evidence) => evidence.provenance.source_system === "opensanctions");
-  const screening = records[0];
+  const screening = records.find((record) => record.provenance.external_id?.startsWith("no-match-")) ?? records[0];
   if (!screening) return null;
 
   const { provenance } = screening;
@@ -404,7 +404,7 @@ function ScreeningRecord({ dealId, evidenceIds }: { dealId: string; evidenceIds:
       {provenance.provenance === "live" ? "实时查询" : "历史来源"} · {screeningDateFormatter.format(new Date(provenance.retrieved_at))}（北京时间）
     </span>
     {noCandidates ? <span>返回 0 个候选匹配</span> : <ul className="space-y-2">
-      {records.map((record) => <li key={record.id}>
+      {records.filter((record) => record.provenance.source_url).map((record) => <li key={record.id}>
         <a href={record.provenance.source_url ?? undefined} target="_blank" rel="noreferrer"
           className="text-teal-200 underline">查看 OpenSanctions 候选记录 {record.provenance.external_id}</a>
         {record.summary ? <p className={styles.mutedNote}>{record.summary}</p> : null}
@@ -475,11 +475,14 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
           </div> : null}
           <div className={styles.rowFooter}>
             <span className={styles.mutedNote}>{finding.valid_until ? `有效至 ${formatDate(finding.valid_until)}` : `评估于 ${formatDate(finding.evaluated_at)}`}</span>
-            <div className={styles.sourceList}>{evidenceIds.map((id, index) =>
+            <div className={styles.sourceList}>
+              {finding.provider_response_evidence_id ? <SourceButton id={finding.provider_response_evidence_id}
+                label="查看 API 响应" icon="file" onClick={onEvidence} /> : null}
+              {evidenceIds.filter((id) => id !== finding.provider_response_evidence_id).map((id, index, sources) =>
               <SourceButton key={id} id={id}
                 label={id === finding.zhihu_discovery_evidence_id
                   ? "查看知乎来源" : newsKeys.has(finding.check_key) && id === finding.zhihu_search_evidence_id
-                    ? "查看知乎检索记录" : sourceLabel(index, evidenceIds.length)}
+                    ? "查看知乎检索记录" : sourceLabel(index, sources.length)}
                 onClick={onEvidence} />
             )}</div>
           </div>

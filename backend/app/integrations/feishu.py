@@ -1144,7 +1144,10 @@ def _verification_finding_title(detail: DealDetail, finding: FindingResponse) ->
         }:
             return "欧盟贸易资料"
         return f"{market or ''}进口合规"
-    return _FINDING_TITLES.get(key) or _FINDING_KIND_TITLES.get(finding.kind, "当前判断")
+    title = _FINDING_TITLES.get(key) or _FINDING_KIND_TITLES.get(finding.kind, "当前判断")
+    if key in {"adverse_news", "people_adverse_news"} and "条待核对。" in finding.explanation:
+        return f"{title} · {finding.explanation.split(' · ', 1)[0]}"
+    return title
 
 
 def _verification_sections(detail: DealDetail) -> tuple[tuple[str, str], ...]:

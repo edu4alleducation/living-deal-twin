@@ -49,6 +49,7 @@ from app.db.models import (
 from app.db.session import get_db
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
+from app.integrations.providers import API_RESPONSE_LOCATOR
 
 router = APIRouter(prefix="/api/v1", tags=["deals"])
 
@@ -290,9 +291,13 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         and snapshot.source_system in {"zhihu", "zhihu_global"}
         and snapshot.provenance == "live"
     }
+    response_evidence_ids = {item.id for item in evidence if item.locator == API_RESPONSE_LOCATOR}
+    provider_response_by_finding: dict[uuid.UUID, uuid.UUID] = {}
     zhihu_search_by_finding: dict[uuid.UUID, uuid.UUID] = {}
     zhihu_discovery_by_finding: dict[uuid.UUID, uuid.UUID] = {}
     for link in finding_evidence:
+        if link.evidence_id in response_evidence_ids:
+            provider_response_by_finding.setdefault(link.finding_id, link.evidence_id)
         if (item := zhihu_evidence.get(link.evidence_id)) is None:
             continue
         zhihu_search_by_finding.setdefault(link.finding_id, link.evidence_id)
@@ -392,6 +397,7 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
                 evidence_ids=evidence_by_finding.get(item.id, []),
                 zhihu_discovery_evidence_id=zhihu_discovery_by_finding.get(item.id),
                 zhihu_search_evidence_id=zhihu_search_by_finding.get(item.id),
+                provider_response_evidence_id=provider_response_by_finding.get(item.id),
             )
             for item in findings
         ],

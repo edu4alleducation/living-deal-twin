@@ -112,6 +112,7 @@ class FindingResponse(StrictModel):
     evidence_ids: list[uuid.UUID] = Field(default_factory=list)
     zhihu_discovery_evidence_id: uuid.UUID | None = None
     zhihu_search_evidence_id: uuid.UUID | None = None
+    provider_response_evidence_id: uuid.UUID | None = None
 
 
 FEISHU_REPORT_ACTION = "provide_performance_report"

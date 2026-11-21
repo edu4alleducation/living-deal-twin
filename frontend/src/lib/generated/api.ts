@@ -1290,6 +1290,8 @@ export interface components {
             is_current: boolean;
             /** Kind */
             kind: string;
+            /** Provider Response Evidence Id */
+            provider_response_evidence_id?: string | null;
             /** Requirement Id */
             requirement_id?: string | null;
             status: components["schemas"]["FindingStatus"];

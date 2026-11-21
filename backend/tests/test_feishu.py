@@ -87,6 +87,7 @@ def webhooks(tmp_path, monkeypatch):
         screening_results={},
         screening_subjects=[],
         risk_queries=[],
+        risk_articles={},
         clearance_lead=False,
         adverse_news_available=True,
         delivery_intents={},
@@ -171,6 +172,8 @@ def webhooks(tmp_path, monkeypatch):
                     settings.risk_queries.append(query)
                     if not settings.adverse_news_available:
                         return httpx.Response(503)
+                    articles = [article for term, article in settings.risk_articles.items() if term in query]
+                    return httpx.Response(200, json={"Code": 0, "Data": {"Items": articles}})
                 if settings.clearance_lead and "申报人" in request.url.params.get("Query", ""):
                     return httpx.Response(200, json={"Code": 0, "Data": {"Items": [{
                         "Title": "德国清关资料", "Url": "https://example.test/clearance",
@@ -2441,6 +2444,10 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
         "datasets": ["test_sanctions"],
         "properties": {"topics": ["sanction"]},
     }]
+    settings.risk_articles["Lin Example"] = {
+        "Title": "Lin Example sworn in as minister",
+        "Url": "https://example.test/political-office",
+    }
     enquiry = _text_pdf(["Request for quotation", market, contact, criterion])
     card = upload("flagged_rfq", enquiry, {
         "document_type": "enquiry",
@@ -2454,18 +2461,29 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
         },
     })
     assert "暂停报价" in card["content"] and "Lin Example" in card["content"]
-    assert "企业负面新闻 ✅" in card["content"] and "负责人负面新闻 ✅" in card["content"]
+    assert "企业负面新闻 ✅" in card["content"]
+    assert "负责人负面新闻 · 政治关联线索 ⚠️" in card["content"]
     for subject in ("Alden Industrial Buyers", "Lin Example"):
         queries = [query for query in settings.risk_queries if subject in query]
         assert len(queries) == 2
         assert any("criminal conviction" in query for query in queries)
         assert any("politically exposed" in query for query in queries)
-    assert settings.screening_subjects[-1] == {
-        "schema": "Person", "properties": {"name": ["Lin Example"]},
-    }
+    assert {"schema": "Person", "properties": {"name": ["Lin Example"]}} in settings.screening_subjects
     with sessions() as db:
         job = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
         deal_id = job.parameters["deal_id"]
+    detail = client.get(f"/api/v1/deals/{deal_id}").json()
+    findings = {item["check_key"]: item for item in detail["findings"] if item["is_current"]}
+    assert "政治关联线索" in findings["people_adverse_news"]["explanation"]
+    for key in ("counterparty_person_screening", "adverse_news", "people_adverse_news"):
+        evidence_id = findings[key]["provider_response_evidence_id"]
+        raw = client.get(f"/api/v1/deals/{deal_id}/evidence/{evidence_id}").json()
+        assert raw["locator"] == "provider_api_response"
+        response = json.loads(raw["quote"])
+        if key == "counterparty_person_screening":
+            assert response["responses"]["subject"]["results"][0]["caption"] == "Lin Example"
+        else:
+            assert len(response) == 2 and response[0]["response"]["Code"] == 0
     endpoint = f"/api/v1/deals/{deal_id}/delivery"
     state = client.get(endpoint).json()
     assert state["screening_hold"]

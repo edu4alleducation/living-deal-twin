@@ -31,6 +31,7 @@ ProviderName = Literal[
 ]
 ProviderStatus = Literal["ok", "no_results", "not_configured", "unavailable"]
 JsonObject = dict[str, Any]
+API_RESPONSE_LOCATOR = "provider_api_response"
 
 TED_ENDPOINT = "https://api.ted.europa.eu/v3/notices/search"
 GLEIF_ENDPOINT = "https://api.gleif.org/api/v1/lei-records"
@@ -90,6 +91,7 @@ class ProviderResult[Item: ProviderItem]:
     message: str
     retrieved_at: datetime
     items: list[Item]
+    response: JsonObject | None = None
 
 
 class UpstreamError(Exception):
@@ -341,7 +343,8 @@ class ProviderClient:
             raise UpstreamError() from None
 
     def _success[Item: ProviderItem](
-        self, provider: ProviderName, items: list[Item], found: str, empty: str
+        self, provider: ProviderName, items: list[Item], found: str, empty: str,
+        *, response: JsonObject | None = None,
     ) -> ProviderResult[Item]:
         return ProviderResult(
             provider,
@@ -349,6 +352,7 @@ class ProviderClient:
             found if items else empty,
             datetime.now(UTC),
             items,
+            response,
         )
 
     def unavailable(self, provider: ProviderName, error: UpstreamError) -> ProviderResult:
@@ -493,6 +497,7 @@ class ProviderClient:
             "Verify identity and scope.",
             "OpenSanctions returned no candidates from its sanctions dataset. "
             "Screening coverage and clearance remain unverified.",
+            response=payload,
         )
 
     def _screen_candidate(self, record: JsonObject) -> ProviderItem:
@@ -574,7 +579,8 @@ class ProviderClient:
         return content
 
     def zhihu_data(
-        self, method: str, path: str, *, defer_rate_limit: bool = False, **kwargs: Any,
+        self, method: str, path: str, *, defer_rate_limit: bool = False,
+        include_envelope: bool = False, **kwargs: Any,
     ) -> JsonObject:
         payload = self._request(
             method, ZHIHU_ENDPOINT + path, headers=self._zhihu_headers(),
@@ -589,7 +595,8 @@ class ProviderClient:
             raise UpstreamError("Zhihu denied access to this capability.")
         if code != 0:
             raise UpstreamError("Zhihu could not complete the request.")
-        return _object(payload.get("Data"))
+        data = _object(payload.get("Data"))
+        return payload if include_envelope else data
 
     def zhihu(
         self, query: str, limit: int, *, global_search: bool = False,
@@ -600,10 +607,11 @@ class ProviderClient:
             return self.unconfigured(provider, "Zhihu search is unconfigured.")
         endpoint = "global_search" if global_search else "zhihu_search"
         try:
-            data = self.zhihu_data(
+            payload = self.zhihu_data(
                 "GET", f"/api/v1/content/{endpoint}", params={"Query": query, "Count": limit},
-                defer_rate_limit=defer_rate_limit,
+                defer_rate_limit=defer_rate_limit, include_envelope=True,
             )
+            data = _object(payload.get("Data"))
             items = [
                 self._zhihu_result(_object(record), global_search)
                 for record in _array(data.get("Items"))[:limit]
@@ -617,6 +625,7 @@ class ProviderClient:
             items,
             "Zhihu returned research leads. Verify substantive claims against their sources.",
             "Zhihu returned no leads for this search.",
+            response=payload,
         )
 
     def _zhihu_result(self, record: JsonObject, global_search: bool) -> ProviderItem:

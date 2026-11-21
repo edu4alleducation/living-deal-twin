@@ -14,6 +14,7 @@ from pydantic import Field, ValidationError
 
 from app.api.schemas import StrictModel
 from app.integrations.providers import (
+    API_RESPONSE_LOCATOR,
     ZHIDA_THINKING,
     ProviderClient,
     ProviderItem,
@@ -229,8 +230,16 @@ def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = Fal
             if item.source_url and item.quote and _title_contains(item.quote, name):
                 leads.setdefault(item.source_url, item)
 
+    excerpts = " ".join(f"{item.title} {item.quote or ''}" for item in leads.values())
+    categories = [
+        label for label, pattern in (
+            ("黑名单线索", r"blacklist|debarment|sanctions list|黑名单|列入制裁"),
+            ("司法与监管线索", r"prosecution|convict|indict|criminal|court|fraud|bribery|判决|刑事|处罚|贿赂"),
+            ("政治关联线索", r"politically exposed|minister|public office|party official|政治|议员|部长|公职"),
+        ) if re.search(pattern, excerpts, re.I)
+    ]
     message = (
-        f"知乎发现 {len(leads)} 条含该{role}名称的线索，待核对主体和原文。"
+        f"{'、'.join(categories) or '同名报道'} · {len(leads)} 条待核对。"
         if leads else f"知乎本次未发现与该{role}同名的线索。"
     )
     partial = len(completed) != len(queries)
@@ -246,13 +255,20 @@ def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = Fal
             for query, result in zip(queries, searches, strict=True)
         )
     )
+    responses = [
+        {"query": query, "retrieved_at": result.retrieved_at.isoformat(),
+         "status": result.status, "response": result.response}
+        for query, result in zip(queries, searches, strict=True)
+    ]
     source = replace(latest, items=[
         ProviderItem(
             f"adverse-name-search-{payload_hash({'name': name, 'person': person})}",
             f"知乎 · {role}负面新闻检索",
-            payload_hash({"receipt": receipt, "checked_at": latest.retrieved_at.isoformat()}),
+            payload_hash({"receipt": receipt, "queries": responses}),
             None,
             summary=receipt,
+            quote=json.dumps(responses, ensure_ascii=False, indent=2),
+            locator=API_RESPONSE_LOCATOR,
         ),
         *list(leads.values())[:4],
     ])
@@ -564,6 +580,9 @@ def _screen_subject(
                     "OpenSanctions · 筛查结果",
                     payload_hash({"result": receipt, "date": result.retrieved_at.isoformat()}),
                     None, summary=receipt,
+                    quote=json.dumps(result.response, ensure_ascii=False, indent=2)
+                    if result.response is not None else None,
+                    locator=API_RESPONSE_LOCATOR if result.response is not None else None,
                 )
             ],
         )
@@ -571,6 +590,15 @@ def _screen_subject(
         status = "unresolved"
         candidates = "、".join(item.title for item in result.items[:2])
         message = f"发现候选匹配：{candidates}。请核对身份和名单记录"
+        if result.response is not None:
+            result = replace(result, items=[*result.items, ProviderItem(
+                "screening-response-" + payload_hash({"name": name, "person": person}),
+                "OpenSanctions · API 响应",
+                payload_hash({"response": result.response, "retrieved_at": result.retrieved_at.isoformat()}),
+                None, summary=f"OpenSanctions · {name} · {len(result.items)} 个候选",
+                quote=json.dumps(result.response, ensure_ascii=False, indent=2),
+                locator=API_RESPONSE_LOCATOR,
+            )])
     else:
         status, message = "unresolved", "筛查服务未返回结果，待重试"
     return Check(

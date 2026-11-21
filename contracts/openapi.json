@@ -1883,6 +1883,18 @@
             "title": "Kind",
             "type": "string"
           },
+          "provider_response_evidence_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Response Evidence Id"
+          },
           "requirement_id": {
             "anyOf": [
               {
