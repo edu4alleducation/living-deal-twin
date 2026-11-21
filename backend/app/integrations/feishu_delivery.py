@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import timedelta
+from datetime import datetime
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -277,7 +277,7 @@ def delivery_reply(
             previously_pending = _pending_confirmations(before.record.disruption)
             if len(previously_pending) == 2 and pending:
                 return "请确认是哪一方", (
-                    ("远程见证", "是买方同意远程见证，还是 QA 确认可在原时段配合？"),
+                    ("视频验收", "是买方同意视频验收，还是我方质检确认能在原定时间配合？"),
                 ), []
             if not previously_pending:
                 return _describe(current, deal.id)
@@ -291,45 +291,52 @@ def delivery_reply(
         kind = "delivery.remote_" + intent + "_confirmed"
     record.latest_update = receipt
     delivery.save(db, deal, record, receipt, kind)
-    return _describe(delivery.schedule(db, workspace), deal.id)
+    return _describe(
+        delivery.schedule(db, workspace), deal.id, show_move=kind == "delivery.test_rescheduled",
+    )
 
 
-def _describe(schedule: delivery.SharedSchedule, deal_id: UUID) -> tuple[
+def _card_time(value: datetime) -> str:
+    local = value.astimezone(_SHANGHAI)
+    return f"{local:%m-%d}（周{_DAYS[local.weekday()]}）{local:%H:%M}"
+
+
+def _describe(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_move: bool = False) -> tuple[
     str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]
 ]:
     order = next((item for item in schedule.orders if item.deal_id == deal_id), None)
     if not order or not order.assignment:
         return "验收待安排", (("所需资料", "请补充可用验收时段、订单交付要求和运输安排。"),), []
-    lines = []
-    for item in sorted(schedule.orders, key=lambda item: (
-        item.assignment.slot.start if item.assignment else utc_now() + timedelta(days=3650)
-    )):
-        plan = item.assignment
-        name = item.title[:35]
-        lines.append(f"• {name} · {_slot_text(plan.slot)}"
-                     if plan else f"• {name} · 待安排")
+    plan = order.assignment
     disruption = order.record.disruption
-    needs = []
-    leads = disruption.leads if disruption else []
-    if disruption and order.assignment.mode == "remote_pending":
-        if not disruption.buyer:
-            needs.append("买方同意 ⚠️")
-        if not disruption.qa:
-            needs.append("QA 确认原时段可远程见证 ⚠️")
-    if needs:
-        title = "建议保留原时段，改用远程见证"
-    elif order.record.reschedules:
-        title = "验收改期已确认"
-    elif all(item.assignment and not item.assignment.lateness_seconds
-             and item.assignment.mode != "remote_pending" for item in schedule.orders):
-        title = "各单预计按时交付"
+    arrival = _card_time(plan.freight.arrival)
+    if plan.lateness_seconds:
+        hours, minutes = divmod((plan.lateness_seconds + 59) // 60, 60)
+        duration = (f"{hours} 小时" if hours else "") + (f" {minutes} 分钟" if minutes else "")
+        impact = f"比买方要求晚 {duration.strip()}"
     else:
-        title = "验收排程需核对"
-    moved = order.record.reschedules[-1] if order.record.reschedules and not needs else None
+        impact = "预计按时"
+
+    time = _card_time(plan.slot.start)
+    moved = order.record.reschedules[-1] if show_move and order.record.reschedules else None
+    if moved:
+        return "验收改期已确认", (
+            ("验收时间（北京时间）", f"原定 {_card_time(moved.previous.start)} → 改为 {time}"),
+            ("到货影响", f"预计 {arrival} 到货，{impact}。"),
+        ), []
+
+    if disruption and plan.mode == "remote_pending":
+        needs = []
+        if not disruption.buyer:
+            needs.append("• 买方同意改用视频验收")
+        if not disruption.qa:
+            needs.append("• 我方质检确认能按原定时间安排视频验收")
+        return "建议改为视频验收", (
+            ("本单安排（北京时间）", f"验收先保留 {time}。\n若按此时段验收，预计 {arrival} 到货，{impact}。"),
+            ("请确认", "\n".join(needs)),
+        ), disruption.leads
+
+    title = "视频验收已确认" if plan.mode == "remote" else "本单验收排程"
     return title, (
-        ("原时段与新时段", f"{_slot_text(moved.previous)} → {_slot_text(moved.confirmed)}"
-         if moved else ""),
-        ("验收排程", "\n".join(lines)),
-        ("待确认", "\n".join(f"• {item}" for item in needs)),
-        ("调研建议", "\n".join(f"• {lead.action}" for lead in leads) if needs else ""),
-    ), leads if needs else []
+        ("本单安排（北京时间）", f"验收 {time}。\n预计 {arrival} 到货，{impact}。"),
+    ), []

@@ -2122,8 +2122,12 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     _release_queued_retry(sessions, minimum_wait=40)
     # Replay the callback before draining to confirm it deduplicates to the queued job.
     delay = send(event)["content"]
-    assert "远程见证" in delay and "买方同意" in delay and "QA 确认" in delay
-    assert "调研来源" in delay and "/schedule" in delay
+    assert "建议改为视频验收" in delay
+    assert "验收先保留 11-24（周二）09:00" in delay
+    assert "预计 11-27（周五）12:00 到货，预计按时" in delay
+    assert "买方同意改用视频验收" in delay and "我方质检确认" in delay
+    assert "11-25（周三）09:00" not in delay
+    assert "知乎依据" in delay and "/schedule" in delay
     disrupted = assert_schedule("remote_pending")
     assert disrupted["reported"]["message_id"] == "om_delivery_delay"
     assert disrupted["leads"]
@@ -2134,7 +2138,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     update("wrong_time_consent", "买方同意周二 15:00 远程见证。")
     assert not assert_schedule("remote_pending")["buyer"]
     ambiguous = update("ambiguous_consent", "他们同意周二")
-    assert "是买方同意远程见证，还是 QA 确认可在原时段配合" in ambiguous
+    assert "是买方同意视频验收，还是我方质检确认能在原定时间配合" in ambiguous
     record = assert_schedule("remote_pending")
     assert not record["buyer"] and not record["qa"]
     update("buyer_consent", "买方说周二没问题")
@@ -2150,14 +2154,14 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     update("unsupported_model_quote", "周二能发货吗？")
     assert not assert_schedule("remote_pending")["qa"]
     final = update("qa_consent", "他们同意周二")
-    assert "各单预计按时交付" in final
+    assert "视频验收已确认" in final and "预计按时" in final
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
     update("confirm_again", "他们同意周二")
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
     primary = client.get(f"/api/v1/deals/{twin}/delivery").json()
     other_path = f"/api/v1/deals/{other}/delivery"
-    assert "验收排程" in update("other_priority", "那我这单排在哪？", other_anchor)
-    assert "远程见证" in update("other_delay", "见证那位临时赶不过来了", other_anchor)
+    assert "本单验收排程" in update("other_priority", "那我这单排在哪？", other_anchor)
+    assert "建议改为视频验收" in update("other_delay", "见证那位临时赶不过来了", other_anchor)
     update("other_qa", "质检说视频那边他们能接手", other_anchor)
     wrong_day = update("other_wrong_day", "Friday works for them", other_anchor)
     assert "请核对远程见证时间" in wrong_day
@@ -2165,7 +2169,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     assert other_disruption["qa"]["message_id"] == "om_other_qa"
     assert other_disruption["buyer"] is None
     final = update("other_buyer", "那边回了，照原计划走就行", other_anchor)
-    assert "各单预计按时交付" in final
+    assert "视频验收已确认" in final and "预计按时" in final
     other_disruption = client.get(other_path).json()["record"]["disruption"]
     assert other_disruption["buyer"]["message_id"] == "om_other_buyer"
     assert client.get(f"/api/v1/deals/{twin}/delivery").json() == primary
@@ -2192,7 +2196,9 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send):
     assert "新时段已被其他订单占用" in update("occupied_move", conflicts)
     assert client.get(f"/api/v1/deals/{twin}/delivery").json() == primary
     moved = update("confirmed_move", agreed)
-    assert "验收改期已确认" in moved and "11-24 09:00" in moved and "11-25 11:00" in moved
+    assert "验收改期已确认" in moved
+    assert "原定 11-24（周二）09:00 → 改为 11-25（周三）11:00" in moved
+    assert "预计 11-28（周六）12:00 到货，比买方要求晚 19 小时" in moved
     updated_schedule = client.get("/api/v1/delivery/schedule").json()
     orders = {row["deal_id"]: row for row in updated_schedule["orders"]}
     assert orders[twin]["assignment"]["slot"]["start"] == at(25, 11)

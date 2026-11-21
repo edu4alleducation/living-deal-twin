@@ -1432,13 +1432,14 @@ def _response_for(
                     buttons = [_button("查看交付排程", {
                         "type": "open_url", "default_url": schedule_url,
                     })] if schedule_url else []
-                    buttons.extend(_button(f"调研来源 {index}", {
-                        "type": "open_url", "default_url": str(lead.url),
-                    }) for index, lead in enumerate(leads, 1))
+                    sources = list(dict.fromkeys(str(lead.url) for lead in leads))
+                    buttons.extend(_button("查看知乎依据" if len(sources) == 1 else f"知乎依据 {index}", {
+                        "type": "open_url", "default_url": url,
+                    }) for index, url in enumerate(sources, 1))
                     return _card(title, deal.title, buttons=buttons, sections=sections,
                                  template="green" if title in {
-                                     "各单预计按时交付", "验收改期已确认",
-                                 } else "orange")
+                                     "视频验收已确认", "验收改期已确认",
+                                 } else "orange", compact=True)
             next_step = bool(REPORT_NEXT_STEP.fullmatch(question.strip()))
             waiver = bool(REPORT_WAIVER.fullmatch(question.strip()))
             if next_step and (pending := demo_input_labels(db, deal)) is not None:
