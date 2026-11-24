@@ -2299,6 +2299,22 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     final = update("qa_consent", "他们同意周二")
     assert "视频验收已确认" in final and "预计按时" in final
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
+    advice = "如果来验货的人赶不过来，还有别的验收办法吗？"
+    topic = "工厂验收 买方无法到场 远程见证 第三方检验"
+    settings.workspace_plans[advice] = {
+        "sources": [], "terms": [], "portfolio": False,
+        "date_order": "updated", "public_topic": topic,
+    }
+    settings.workspace_research[topic] = [{
+        "Title": "远程验收与见证",
+        "Url": "https://zhuanlan.zhihu.com/p/251009",
+        "ContentText": "双方同意后可尝试实时视频见证。",
+    }]
+    settings.delivery_intents[advice] = ("schedule", "")
+    before_advice = client.get(f"/api/v1/deals/{twin}/delivery").json()
+    advice_reply = update("inspection_advice", advice)
+    assert "工作区问答" in advice_reply and "https://zhuanlan.zhihu.com/p/251009" in advice_reply
+    assert client.get(f"/api/v1/deals/{twin}/delivery").json() == before_advice
     update("confirm_again", "他们同意周二")
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
     primary = client.get(f"/api/v1/deals/{twin}/delivery").json()

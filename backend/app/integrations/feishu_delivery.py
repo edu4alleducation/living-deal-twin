@@ -61,7 +61,9 @@ Read for meaning in any language, including shorthand and indirect wording.
 - contextual_approval: clear assent to the plan with no identifiable party.
   A pronoun or vague reference such as “他们”, “那边” or “them” alone does not identify a party.
   Record the intent as contextual_approval even if one role seems more likely.
-- schedule: the user asks to see or understand the order's current scheduling or priority.
+- schedule: the user asks for the order's already stored inspection date, time, or priority.
+  Questions about how to handle a problem, alternatives, or what could work are unrelated,
+  even if the same message mentions a scheduling issue.
 - reschedule: the message records a final, already agreed change of the factory-test slot.
   A direct instruction to move the factory test is final, even if it is terse, for example
   “改到周三11点” or “move it to Wednesday at 11”. In new_time_quote copy the exact
@@ -393,7 +395,7 @@ def _slot_text(slot: delivery.TestSlot) -> str:
 
 def delivery_reply(
     db: Session, actor: Identity, deal: Deal, provider: ProviderClient,
-    question: str, message_id: str, job: FeishuInbox,
+    question: str, message_id: str, job: FeishuInbox, *, allow_changes: bool = True,
 ) -> tuple[str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]] | None:
     record = delivery.record_for(deal)
     if not record.order or deal.commercial_stage != "won":
@@ -414,6 +416,8 @@ def delivery_reply(
         return None
     if intent == "schedule":
         return describe_schedule(snapshot, deal.id)
+    if not allow_changes:
+        return None
     if intent == "restoration_pending":
         return "待确认验收员能否到场", (
             ("下一步", "验收员确认能按原时段到场后，请在本讨论回复。"),

@@ -1609,13 +1609,6 @@ def _response_for(
                 demo_input_labels,
             )
 
-            if card and (message_id := _identifier(job.parameters.get("message_id"))):
-                result = delivery_reply(
-                    db, identity, deal, ProviderClient(upstream.client, settings),
-                    question, message_id, job,
-                )
-                if result:
-                    return _delivery_card(settings, deal, result)
             next_step = bool(REPORT_NEXT_STEP.fullmatch(question.strip()))
             waiver = bool(REPORT_WAIVER.fullmatch(question.strip()))
             if next_step and (pending := demo_input_labels(db, deal)) is not None:
@@ -1643,6 +1636,17 @@ def _response_for(
                 return _workspace_answer_card(
                     db, settings, upstream, identity, question, thread=deal, plan=plan,
                 )
+            # An inquiry must never authorize a delivery update, including when the
+            # language provider cannot produce a usable read-only plan.
+            is_question = bool(re.search(r"[?？]", question))
+            if card and (plan is not None or not is_question):
+                if message_id := _identifier(job.parameters.get("message_id")):
+                    result = delivery_reply(
+                        db, identity, deal, provider, question, message_id, job,
+                        allow_changes=not is_question,
+                    )
+                    if result:
+                        return _delivery_card(settings, deal, result)
             mode = classify_question(provider, question)
             if mode == "status":
                 return _status_card(db, settings, deal)

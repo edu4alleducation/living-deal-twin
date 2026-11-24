@@ -100,7 +100,11 @@ for those questions. Add names to deal_subjects only when asking about explicitl
 Independently assess every business question for useful public research. Without waiting for
 the user to name Zhihu or request a search, provide a public_topic when industry practice,
 options, regulation, or market guidance can help. Use research alone for a generic hypothetical.
-A request for alternatives does not change any inspection or deal record.
+Asking for help, an explanation, or alternative options is read-only, even when the first
+part of the message reports a problem. For a standalone operational update or explicit instruction
+to change a deal or its schedule, leave sources empty and public_topic null. A scheduled inspection
+may be reported as confirmed only if the sources establish a confirmation. When asked how an
+inspection could be carried out, propose options even if a prior schedule exists.
 Set public_topic=null for private factual lookups (status, existing documents, actual numbers
 or commitments), unless there is a distinct public question that would improve the answer.
 Remove company/person names, private dates, contact details, identifiers, prices and other
