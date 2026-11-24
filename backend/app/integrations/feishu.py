@@ -470,13 +470,11 @@ def enqueue_recovery_research(db: Session, job: FeishuInbox, deal_id: uuid.UUID,
     })
 
 
-def enqueue_delivery_update(
+def _delivery_thread(
     db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID,
-    revision: int, kind: str, *, notify: bool = True,
-) -> None:
-    """Queue calendar reconciliation and optionally a reply in the authorized deal thread."""
+) -> FeishuInbox | None:
     if not settings.feishu_app_id or workspace_id != settings.feishu_workspace_id:
-        return
+        return None
     cards = db.scalars(select(FeishuInbox).where(
         FeishuInbox.workspace_id == workspace_id,
         FeishuInbox.app_id == settings.feishu_app_id,
@@ -491,22 +489,31 @@ def enqueue_delivery_update(
         case((FeishuInbox.operation.in_(INTAKE_OPERATIONS), 0), else_=1),
         FeishuInbox.finished_at.desc(), FeishuInbox.event_key,
     ))
-    for card in cards:
-        if (root_message := _identifier(card.parameters.get("sent_message_id"))) and _identity(db, settings, card):
-            parameters = {
-                "deal_id": str(deal_id), "revision": revision, "kind": kind,
-                "reply_to": root_message,
-            }
-            # Workspace calendar edits can change assignments without changing deal revisions.
-            if kind == "calendar_updated":
-                parameters["calendar_event"] = str(uuid.uuid4())
-            if notify:
-                _enqueue_outbound(db, card, "delivery_update", parameters)
-            if settings.feishu_calendar_id:
-                _enqueue_outbound(db, card, CALENDAR_SYNC, {
-                    **parameters, "calendar_id": settings.feishu_calendar_id,
-                })
-            return
+    return next((card for card in cards if (
+        _identifier(card.parameters.get("sent_message_id")) and _identity(db, settings, card)
+    )), None)
+
+
+def enqueue_delivery_update(
+    db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID,
+    revision: int, kind: str, *, notify: bool = True,
+) -> None:
+    """Queue calendar reconciliation and optionally a reply in the authorized deal thread."""
+    if not (card := _delivery_thread(db, settings, workspace_id, deal_id)):
+        return
+    parameters = {
+        "deal_id": str(deal_id), "revision": revision, "kind": kind,
+        "reply_to": card.parameters["sent_message_id"],
+    }
+    # Workspace calendar edits can change assignments without changing deal revisions.
+    if kind == "calendar_updated":
+        parameters["calendar_event"] = str(uuid.uuid4())
+    if notify:
+        _enqueue_outbound(db, card, "delivery_update", parameters)
+    if settings.feishu_calendar_id:
+        _enqueue_outbound(db, card, CALENDAR_SYNC, {
+            **parameters, "calendar_id": settings.feishu_calendar_id,
+        })
 
 
 def enqueue_changed_delivery_orders(
@@ -1673,8 +1680,11 @@ def _delivery_card(
     confirmed = {
         "视频验收已确认", "验收改期已确认", "现场验收已恢复", "验收排程已确定",
     }
-    return _card(title, deal.title, buttons=buttons, sections=sections,
-                 template="green" if title in confirmed else "orange", compact=True)
+    return {
+        **_card(title, deal.title, buttons=buttons, sections=sections,
+                template="green" if title in confirmed else "orange", compact=True),
+        "delivery_context": True,
+    }
 
 
 def _delivery_notification(
@@ -1839,6 +1849,24 @@ def _response_for(
     if job.operation == "delivery_recovery":
         from app.integrations.feishu_delivery import apply_recovery_action
 
+        source_id = job.parameters["reply_to"]
+        parent = db.scalar(select(FeishuInbox).where(
+            FeishuInbox.workspace_id == identity.workspace_id,
+            FeishuInbox.app_id == job.app_id,
+            FeishuInbox.tenant_key == job.tenant_key,
+            FeishuInbox.chat_id == job.chat_id,
+            FeishuInbox.response["delivery_context"].as_boolean().is_(True),
+            FeishuInbox.parameters["deal_id"].as_string() == str(deal.id),
+            FeishuInbox.parameters["sent_message_id"].as_string() == source_id,
+            FeishuInbox.finished_at.is_not(None),
+            FeishuInbox.last_error.is_(None),
+        ).limit(1))
+        if parent and (anchor := _identifier(parent.parameters.get("reply_to"))):
+            job.parameters = {**job.parameters, "reply_to": anchor, "source_card_id": source_id}
+        elif thread := _delivery_thread(db, settings, identity.workspace_id, deal.id):
+            job.parameters = {
+                **job.parameters, "reply_to": thread.parameters["sent_message_id"], "source_card_id": source_id,
+            }
         result = apply_recovery_action(db, settings, identity, deal, job)
         db.refresh(deal)
         return _delivery_card(settings, deal, result)
@@ -2127,6 +2155,8 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
             reply_to = _identifier(job.parameters.get("root_id") or job.parameters.get("message_id"))
         message_id = upstream.send(job.chat_id, job.event_key, job.response, reply_to=reply_to)
         if job.operation == "enquiry_prompt" or job.parameters.get("document_context") or (
+            job.response.get("delivery_context") and job.parameters.get("deal_id")
+        ) or (
             job.parameters.get("answer_deals")
         ) or (
             job.operation in THREAD_OPERATIONS

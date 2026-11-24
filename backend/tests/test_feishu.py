@@ -2522,7 +2522,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         "schema": "2.0", "header": _header("qa-time-button", "card.action.trigger"),
         "event": {
             "operator": {"open_id": ACTOR, "tenant_key": TENANT},
-            "host": "im_message", "context": {"open_chat_id": CHAT, "open_message_id": other_anchor},
+            "host": "im_message", "context": {"open_chat_id": CHAT, "open_message_id": "om_nested_recovery_card"},
             "action": {"value": button["behaviors"][0]["value"]},
         },
     }
@@ -2532,7 +2532,10 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "视频验收已确认" in deliveries[-1]["content"]
     other_disruption = client.get(other_path).json()["record"]["disruption"]
     assert other_disruption["buyer"]["message_id"] == "om_other_buyer"
-    assert other_disruption["qa_time"]["message_id"] == other_anchor
+    assert other_disruption["qa_time"]["message_id"] == "om_nested_recovery_card"
+    with sessions() as db:
+        callback = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "delivery_recovery"))
+        assert callback.parameters["reply_to"] == other_anchor
     assert client.get(f"/api/v1/deals/{twin}/delivery").json() == primary
     intent_inputs = {
         item["message"]: item for item in settings.analysis_requests

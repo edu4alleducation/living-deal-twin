@@ -775,7 +775,8 @@ def apply_recovery_action(
     if party.startswith("qa_") and order.record.disruption.qa_receipt(party[3:]):
         return describe_schedule(before, deal.id)
     receipt = delivery.Receipt(
-        actor=actor.user_id, at=utc_now(), message_id=job.parameters["reply_to"],
+        actor=actor.user_id, at=utc_now(),
+        message_id=job.parameters.get("source_card_id") or job.parameters["reply_to"],
         text={
             "buyer": "买方同意视频验收",
             "qa_time": "质检档期无法配合" if decline else "质检档期已确认",
