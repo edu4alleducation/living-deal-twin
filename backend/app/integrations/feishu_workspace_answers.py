@@ -48,6 +48,7 @@ class WorkspaceQuery(StrictModel):
     deal_subjects: list[Term] = Field(default_factory=list, max_length=5)
     document_focus: bool = False
     refers_to_thread: bool = False
+    current_fact: Literal["none", "inspection", "quote"] = "none"
     quote_state: Literal["any", "blocked", "ready"] = "any"
     portfolio: bool
     date_order: Literal["updated", "deadline", "schedule", "arrival"]
@@ -67,6 +68,7 @@ class Source:
     evidence: AnalysisEvidence
     path: str
     label: str
+    direct_answer: str | None = None
 
 
 @dataclass(frozen=True)
@@ -85,6 +87,9 @@ Deal_subjects limits the portfolio to named companies, deal names, markets, or m
 written in the question. Return [] for all-workspace requests. Do not use words for stages,
 blockers, dates, or actions as deal_subjects.
 Use deals for specific or multiple opportunities, blockers, statuses, owners and schedules.
+If a single deal question asks only for the existing inspection time or quote readiness,
+set current_fact to inspection or quote. Use none for alternatives, comparisons, explanations
+or speculative requests. Set refers_to_thread for a request about the current discussion.
 Use knowledge for company information, product capabilities and document contents.
 Set document_focus=true if the user asks for a report, file or original record.
 Select both deals and knowledge only if the question asks to compare buyer needs with company
@@ -218,7 +223,7 @@ def _deal_sources(
         .where(*where)
     )
     orders = {}
-    if plan.date_order in {"schedule", "arrival"}:
+    if plan.date_order in {"schedule", "arrival"} or plan.current_fact == "inspection":
         workspace = db.get(Workspace, identity.workspace_id)
         if workspace:
             orders = {order.deal_id: order for order in schedule(db, workspace).orders}
@@ -276,8 +281,14 @@ def _deal_sources(
         assignment = order.assignment if order else None
         if order is not None and not assignment:
             facts.append("Inspection slot: unassigned.")
-        if order is not None and order.record.disruption is not None:
-            facts.append("Inspection has an open disruption. Treat suggestions as pending.")
+        disruption = order.record.disruption if order else None
+        if disruption and disruption.buyer and disruption.qa:
+            facts.append("Buyer and QA confirmations for remote witnessing are on record.")
+        elif disruption:
+            facts.append("Inspection disruption is pending the remaining approvals.")
+        if order and order.record.reschedules:
+            confirmed = order.record.reschedules[-1].confirmed.start.astimezone(BEIJING)
+            facts.append(f"Latest confirmed reschedule: {confirmed.isoformat()}")
         if assignment:
             starts_at = assignment.slot.start.astimezone(BEIJING).isoformat()
             facts.append(f"Current scheduled inspection: {starts_at} · {assignment.mode}")
@@ -324,11 +335,15 @@ def _deal_sources(
                 ),
             )
             facts.extend(f"{row.status}: {row.explanation[:180]}" for row in relevant[:3])
+        direct = None
+        if not plan.portfolio and plan.current_fact != "none":
+            direct = _recorded_fact(plan.current_fact, delivery, order, question)
         sources.append(
             Source(
                 AnalysisEvidence(deal.id, deal.title, "\n".join(facts)),
                 f"/twins/{deal.id}",
                 deal.title,
+                direct_answer=direct,
             )
         )
     if plan.portfolio:
@@ -361,6 +376,48 @@ def _deal_sources(
             ),
         ]
     return sources
+
+
+def _recorded_fact(kind: str, delivery, order, question: str) -> str:
+    chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if kind == "quote":
+        if delivery.phase == "rejected":
+            return "该商机已拒绝。" if chinese else "This deal was rejected."
+        if delivery.phase in {"ongoing", "awaiting_buyer"}:
+            return "报价已批准。" if chinese else "The quote was approved."
+        if delivery.blockers:
+            blockers = "；".join(dict.fromkeys(delivery.blockers))[:450]
+            return (
+                f"报价审批还有以下事项需处理：{blockers}。"
+                if chinese
+                else (f"Quote approval is blocked by: {blockers}.")
+            )
+        return (
+            "这单可以提交报价审批，当前没有待处理的报价阻塞项。"
+            if chinese
+            else ("This deal is ready for quote approval. There are no open quote blockers.")
+        )
+    if order is None or order.assignment is None:
+        return "这单暂无验收排程。" if chinese else "This deal has no inspection slot."
+    assignment = order.assignment
+    local = assignment.slot.start.astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
+    if assignment.mode == "remote":
+        return (
+            f"视频验收已确认，时间是 {local}（北京时间）。"
+            if chinese
+            else (f"Remote inspection is confirmed for {local} Beijing time.")
+        )
+    if assignment.mode == "remote_pending":
+        return (
+            f"暂保留 {local}（北京时间），视频验收待确认。"
+            if chinese
+            else (f"The slot is held for {local} Beijing time, pending remote inspection approval.")
+        )
+    return (
+        f"当前排程为 {local}（北京时间）现场验收。"
+        if chinese
+        else (f"The current on-site inspection slot is {local} Beijing time.")
+    )
 
 
 def _in_window(day: date, plan: WorkspaceQuery) -> bool:
@@ -566,6 +623,8 @@ def answer_workspace(
     sources = [source for group in zip_longest(*grouped) for source in group if source is not None][
         :6
     ]
+    if len(sources) == 1 and sources[0].direct_answer and not plan.public_topic:
+        return WorkspaceAnswer(sources[0].direct_answer, sources=(sources[0],))
     result = synthesize(
         provider,
         question,

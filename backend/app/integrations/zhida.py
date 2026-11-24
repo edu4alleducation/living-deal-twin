@@ -175,7 +175,11 @@ def synthesize(
         instructions += (
             "\nUse case and catalog excerpts for workspace facts. Label external research as "
             "suggestions. Cite public research only when directly relevant and when it adds "
-            "a useful fact or option. Omit irrelevant search results. Never transfer industry- "
+            "a useful fact or option. Prefer the smallest directly relevant set, usually one "
+            "or two references. Omit tangential examples from other industries, especially when "
+            "the same method is already supported by a directly relevant article. "
+            "Distinguish alternative methods that can perform the inspection from supporting "
+            "records such as inspection photos or digital files. Never transfer industry- "
             "or contract-specific obligations to another deal. Use conditional language for "
             "approval, third-party presence, or witnessing requirements absent a binding source. "
             "Distinguish quote deadlines, inspections, and estimated arrivals. "
