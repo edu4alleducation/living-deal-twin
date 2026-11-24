@@ -2139,8 +2139,13 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         "他们同意周二": ("contextual_approval", "他们同意周二"),
         "买方说周二没问题": ("buyer", "买方说周二没问题"),
         "客户同意周二": ("buyer", "客户同意周二"),
-        "客户那边说视频这条路不行。": ("buyer_video_declined", "客户那边说视频这条路不行"),
-        "买方不接受周三视频验收。": ("buyer_video_declined", "买方不接受周三视频验收"),
+        "客户那边说视频这条路不行。": ("video_refusal", "客户那边说视频这条路不行", "unspecified", {
+            "video_refusal": {"quote": "客户那边说视频这条路不行", "party": "buyer", "attribution": "客户"},
+        }),
+        "买方不接受周三视频验收。": ("video_refusal", "买方不接受周三视频验收", "different", {
+            "video_refusal": {"quote": "买方不接受周三视频验收", "party": "buyer", "attribution": "买方",
+                              "slot_reference": "different"},
+        }),
         "他们同意周三": ("contextual_approval", "他们同意周三"),
         "周二能发货吗？": ("contextual_approval", "同意远程见证"),
         "见证那位临时赶不过来了": ("delay", "见证那位临时赶不过来了"),
@@ -2355,6 +2360,24 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "视频验收已确认" in final and "预计按时" in final
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
     assert "请核对远程见证时间" in update("wrong_refusal_slot", "买方不接受周三视频验收。")
+    vague = "那边说这次不能开视频。"
+    settings.delivery_intents[vague] = ("video_refusal", vague, "unspecified", {
+        "video_refusal": {"quote": vague, "party": "unknown"},
+    })
+    assert "请确认是哪一方" in update("vague_refusal", vague)
+    assert not assert_schedule("remote")["buyer_video_declined"]
+    clarification = "是买方，质检那边可以。"
+    settings.delivery_intents[clarification] = ("video_refusal", clarification, "unspecified", {
+        "video_refusal": {"quote": vague, "party": "buyer", "attribution": "买方", "quote_from_prior": True},
+    })
+    assert "买方已拒绝视频验收" in update("clarify_buyer_refusal", clarification)
+    assert settings.analysis_requests[-1]["prior_message"] == vague
+    refused_case = client.get(f"/api/v1/deals/{twin}/delivery").json()
+    recovery_url = f"/api/v1/deals/{twin}/delivery/recovery"
+    assert client.post(recovery_url, json={
+        "base_revision": refused_case["revision"], "current_start": at(24, 9), "decision": "reopen_video",
+    }).status_code == 200
+    web_notice("视频验收已确认")
     refusal_text = "客户那边说视频这条路不行。"
     settings.workspace_plans[refusal_text] = {
         "sources": ["deals"], "terms": [], "portfolio": False, "refers_to_thread": True,
@@ -2532,6 +2555,18 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     web_notice("现场验收已恢复")
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
     assert settings.research_searches == search_count
+
+    combined = "买家说周三11点那位赶不过来了，也不同意视频见证。"
+    settings.delivery_intents[combined] = ("delay", "买家说周三11点那位赶不过来了", "matches", {
+        "video_refusal": {"quote": "也不同意视频见证", "party": "buyer", "attribution": "买家"},
+    })
+    settings.workspace_plans[combined] = settings.workspace_plans[refusal_text]
+    combined_reply = update("combined_delay_and_refusal", combined)
+    assert "买方已拒绝视频验收" in combined_reply and "知乎调研中" in combined_reply
+    combined_record = client.get(f"/api/v1/deals/{twin}/delivery").json()["record"]["disruption"]
+    assert combined_record["reported"] == combined_record["buyer_video_declined"]
+    assert "现场验收已恢复" in update("restore_after_combined", clear_reversal)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
 
     update("delay_before_research_exhausted", pending_delay)
     from app.integrations.feishu import MAX_ATTEMPTS, RECOVERY_RESEARCH

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Literal
 from urllib.parse import quote
 
@@ -233,7 +233,7 @@ def _record_manual_lead(
         market=lead.market,
         buyer_label=lead.counterparty_name,
         counterparty_role=lead.counterparty_role,
-        deadline_at=deadline,
+        deadline_at=deadline.astimezone(UTC) if deadline and deadline.tzinfo else deadline,
     )
     db.add(opportunity)
     db.flush()
