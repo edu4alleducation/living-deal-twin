@@ -2877,7 +2877,14 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
             manufacturer_company_id=original.manufacturer_company_id,
             sku="OX-728", name="Portable blower",
         ))
+        thread_product = uuid.uuid4()
+        db.add(Product(
+            id=thread_product, workspace_id=DEMO_WORKSPACE_ID,
+            manufacturer_company_id=original.manufacturer_company_id,
+            sku="OX-32", name="Bench fan",
+        ))
         db.flush()
+        original.product_id = thread_product
         ingest_product_document(
             db, Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "test"),
             local_product, "test-record", "blower-bench.pdf",
@@ -2936,7 +2943,7 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
         ("missing", "发下 OX-728 的防爆证书", [], "没找到"),
     ):
         settings.workspace_document_matches[question] = matches
-        ask("file_" + label, question, file_plan)
+        ask("file_" + label, question, {**file_plan, "refers_to_thread": True}, in_thread=True)
         content = deliveries[-1]["content"]
         assert expected in content
         for name in ("blower-bench.pdf", "blower-installation.pdf"):
@@ -2958,6 +2965,10 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
                 assert response.status_code == 200
                 assert response.content.startswith(b"%PDF-")
                 assert any(name in response.headers["Content-Disposition"] for name in matches)
+    failed_plan = "能给我 OX-728 的实测 PDF 链接吗？"
+    settings.workspace_document_matches[failed_plan] = ["blower-bench.pdf"]
+    ask("file_router_failure", failed_plan, None, in_thread=True)
+    assert "blower-bench.pdf" in deliveries[-1]["content"]
     with sessions() as db:
         assert db.get(Deal, second).revision == 1
         assert db.scalar(select(FeishuSelection)).deal_id == SYNTHETIC_DEAL_ID
