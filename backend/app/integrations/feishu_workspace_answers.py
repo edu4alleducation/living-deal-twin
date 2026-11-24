@@ -524,6 +524,16 @@ def _priority_sources(
             detail += "，已过期" if chinese else ", overdue"
         if pending:
             detail += f"。待处理：{pending}" if chinese else f". Open blockers: {pending}"
+        elif milestone in {"截货", "Freight cutoff"}:
+            detail += (
+                "。先确认货物和交接文件能否在截货前交运"
+                if chinese else ". Confirm the shipment and handoff documents can meet cutoff"
+            )
+        elif milestone in {"工厂验收", "Factory inspection"}:
+            detail += (
+                "。先核对验收人员、方式和工厂准备情况"
+                if chinese else ". Check the witnesses, inspection mode and factory readiness"
+            )
         views.append((matched, detail))
     if len(tied) == 1:
         direct = (
@@ -591,7 +601,7 @@ def _recorded_fact(
     if kind == "summary":
         successor = aliased(Requirement)
         requirements = db.scalars(
-            select(Requirement.label).where(
+            select(Requirement).where(
                 Requirement.workspace_id == deal.workspace_id,
                 Requirement.deal_id == deal.id,
                 Requirement.type.in_(("evidence", "technical", "commercial")),
@@ -604,7 +614,14 @@ def _recorded_fact(
             lines.append(("目的地 · " if chinese else "Destination · ") + opportunity.market)
         if requirements:
             label = "买方要求 · " if chinese else "Buyer requirements · "
-            lines.append(label + " / ".join(requirements))
+            entries = []
+            for requirement in requirements:
+                conditions = requirement.rule_inputs_json.get("conditions")
+                conditions = conditions if isinstance(conditions, list) else []
+                labels = [item for item in conditions if isinstance(item, str)]
+                suffix = f" ({', '.join(labels)})" if labels else ""
+                entries.append(requirement.label + suffix)
+            lines.append(label + " / ".join(entries))
         lines.append(_recorded_fact(db, "quote", deal, opportunity, delivery, order, question))
         if delivery.phase == "ongoing":
             lines.append("订单履约中。" if chinese else "Order is in fulfillment.")
