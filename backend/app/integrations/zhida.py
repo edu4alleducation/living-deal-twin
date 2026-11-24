@@ -174,7 +174,11 @@ def synthesize(
     if workspace_answer:
         instructions += (
             "\nUse case and catalog excerpts for workspace facts. Label external research as "
-            "suggestions. Distinguish quote deadlines, inspections, and estimated arrivals. "
+            "suggestions. Cite public research only when directly relevant and when it adds "
+            "a useful fact or option. Omit irrelevant search results. Never transfer industry- "
+            "or contract-specific obligations to another deal. Use conditional language for "
+            "approval, third-party presence, or witnessing requirements absent a binding source. "
+            "Distinguish quote deadlines, inspections, and estimated arrivals. "
             "Keep unassigned tasks unassigned. Use the workspace count from the coverage "
             "record, and do not generalize a sample of cases to all cases. "
             "Do not mention source reference codes in the prose. The card links sources."

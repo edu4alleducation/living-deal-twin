@@ -47,6 +47,7 @@ class WorkspaceQuery(StrictModel):
     terms: list[Term] = Field(max_length=8)
     deal_subjects: list[Term] = Field(default_factory=list, max_length=5)
     document_focus: bool = False
+    refers_to_thread: bool = False
     quote_state: Literal["any", "blocked", "ready"] = "any"
     portfolio: bool
     date_order: Literal["updated", "deadline", "schedule", "arrival"]
@@ -93,14 +94,18 @@ quote_state=ready when asked which deals can proceed to quote approval. Use any 
 questions and for comparisons between blocked and ready deals.
 Use portfolio=true for cross-deal lists, counts, and priorities. For a workspace-wide question
 leave terms empty. Use terms to narrow only to named subjects or records useful for matching.
-For a question in a deal thread, use deals when the question refers to that deal implicitly.
-Use research for explicit requests to look up public sources or when external practices,
-rules, or options could answer the question. Use research alone for a generic hypothetical.
-A request for research about an alternative does not change an inspection or other deal fact.
-Do not use research to retrieve internal facts. From public_topic remove company/person names,
-deal IDs, product
-IDs, contact information, prices, private dates, or other confidential details. Use generic
-product category, jurisdiction, and issue. Return null if you cannot safely generalize.
+In a deal thread, set refers_to_thread=true for "this deal" or an implicit reference to
+the case being discussed, even if described by product or market. Leave deal_subjects empty
+for those questions. Add names to deal_subjects only when asking about explicitly different cases.
+Independently assess every business question for useful public research. Without waiting for
+the user to name Zhihu or request a search, provide a public_topic when industry practice,
+options, regulation, or market guidance can help. Use research alone for a generic hypothetical.
+A request for alternatives does not change any inspection or deal record.
+Set public_topic=null for private factual lookups (status, existing documents, actual numbers
+or commitments), unless there is a distinct public question that would improve the answer.
+Remove company/person names, private dates, contact details, identifiers, prices and other
+confidential details from public_topic. Use generic product category, jurisdiction, and issue.
+Return null when the topic cannot be safely generalized.
 Use date_order=deadline for quote deadlines, schedule for inspections, and arrival for
 delivery arrival. When the question specifies a calendar period, return window_start and
 window_end as inclusive ISO dates using the supplied Beijing calendar date as context.
@@ -158,7 +163,11 @@ def _deal_sources(
     thread: Deal | None,
     question: str,
 ) -> list[Source]:
-    subjects = [term for term in plan.deal_subjects if term.casefold() in question.casefold()]
+    subjects = [
+        term
+        for term in plan.deal_subjects
+        if term.casefold() in question.casefold() and not (thread and plan.refers_to_thread)
+    ]
     query_terms = subjects if plan.portfolio or thread is not None else plan.terms
     matches = _matches(
         query_terms,
@@ -531,7 +540,7 @@ def answer_workspace(
     plan = plan or plan_workspace_question(provider, question, thread is not None)
     if plan is None:
         return WorkspaceAnswer("工作区问答暂时不可用，请稍后重试。")
-    if not plan.sources:
+    if not plan.sources and not plan.public_topic:
         return WorkspaceAnswer(
             "我暂时无法根据工作区资料回答。可以提供商机名称、产品型号或想核对的事项。"
         )
@@ -548,7 +557,7 @@ def answer_workspace(
                 documents_only=plan.document_focus,
             )
         )
-    if "research" in plan.sources:
+    if plan.public_topic:
         grouped.append(_research_sources(db, identity, provider, plan.public_topic))
     sources = [source for group in zip_longest(*grouped) for source in group if source is not None][
         :6

@@ -1639,7 +1639,7 @@ def _response_for(
                 return _report_followup(db, job, next_step=next_step, waiver=waiver)
             provider = ProviderClient(upstream.client, settings)
             plan = plan_workspace_question(provider, question, card is not None)
-            if plan and plan.sources:
+            if plan and (plan.sources or plan.public_topic):
                 return _workspace_answer_card(
                     db, settings, upstream, identity, question, thread=deal, plan=plan,
                 )

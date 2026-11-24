@@ -2901,7 +2901,7 @@ def test_feishu_workspace_public_search_uses_only_a_neutral_topic(webhooks):
 
     def ask(event, question, topic):
         settings.workspace_plans[question] = {
-            "sources": ["research"], "terms": [], "portfolio": False, "date_order": "updated",
+            "sources": [], "terms": [], "portfolio": False, "date_order": "updated",
             "public_topic": topic,
         }
         message = _message(event, {"text": "@_user_1 " + question})
