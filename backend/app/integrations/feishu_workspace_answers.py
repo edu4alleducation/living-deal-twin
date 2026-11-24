@@ -61,7 +61,8 @@ class WorkspaceQuery(StrictModel):
     file_lookup: Literal["none", "one", "list"] = "none"
     refers_to_thread: bool = False
     current_fact: Literal[
-        "none", "inspection", "quote", "missing", "summary", "deadline", "timeline"
+        "none", "inspection", "quote", "missing", "summary", "deadline", "timeline",
+        "quote_overview",
     ] = "none"
     quote_state: Literal["any", "blocked", "ready"] = "any"
     portfolio: bool
@@ -110,6 +111,8 @@ For a concise single-deal recap set current_fact=summary; for what evidence is m
 blocking quotation use missing; for the quotation deadline use deadline; for the inspection and
 delivery dates together or the expected arrival alone use timeline. For a question asking
 which deal to handle first or which is most urgent, set portfolio=true and priority=true.
+For a single question asking both when a quote is due and whether it can proceed, set
+current_fact=quote_overview to answer both parts.
 Do not interpret "today" in a priority question as a request to exclude later deadlines unless
 the user explicitly asks for events due today. Requests for an actual update remain read-only
 queries only if the user is asking to see existing information, not to make the update.
@@ -193,6 +196,11 @@ def plan_workspace_question(
                     fallback.current_fact != "none" and plan.current_fact == "none"
                     and not plan.portfolio and plan.sources == ["deals"]
                 )
+                or (
+                    fallback.current_fact == "quote_overview"
+                    and plan.current_fact in {"quote", "deadline"}
+                    and not plan.portfolio and plan.sources == ["deals"]
+                )
             ):
                 return fallback if not plan.sources else plan.model_copy(update={
                     "priority": fallback.priority,
@@ -217,6 +225,18 @@ def _deal_question_fallback(question: str, has_thread: bool) -> WorkspaceQuery |
     ))
     current_fact = "none"
     if has_thread and not priority:
+        deadline = re.search(
+            r"截止|最迟|最后期限|\b(?:deadline|due)\b", value,
+        )
+        readiness = re.search(
+            r"(?:能|可以|可否).{0,4}报价|\b(?:can|ready).{0,18}\bquote\b", value,
+        )
+        quote = re.search(r"报价|\bquote\b", value)
+        if deadline and readiness and quote:
+            return WorkspaceQuery(
+                sources=["deals"], terms=[], refers_to_thread=True, portfolio=False,
+                date_order="updated", current_fact="quote_overview",
+            )
         for kind, cue in (
             ("missing", r"还(?:差|缺|要补)什么|还(?:差|缺)哪些|what.{0,12}(?:missing|outstanding)"),
             ("summary", r"总结|捋一下|简报|summari[sz]e|give me (?:a|the) rundown"),
@@ -574,6 +594,11 @@ def _recorded_fact(
     question: str,
 ) -> str:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if kind == "quote_overview":
+        return "\n".join(
+            _recorded_fact(db, item, deal, opportunity, delivery, order, question)
+            for item in ("deadline", "quote")
+        )
     if kind == "deadline":
         if opportunity and opportunity.deadline_at:
             local = _local_time(opportunity.deadline_at)

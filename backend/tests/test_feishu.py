@@ -2946,6 +2946,11 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     assert "North Pier equipment" not in deliveries[-1]["content"]
     ask("workspace_summary", "这单帮我总结一下", None, in_thread=True)
     assert "North Pier equipment" in deliveries[-1]["content"]
+    ask("workspace_deadline_and_quote", "这笔报价最迟什么时候交？现在能报价了吗？", {
+        **plan, "portfolio": False, "current_fact": "quote_overview",
+    }, in_thread=True)
+    assert "2026-12-22" in deliveries[-1]["content"]
+    assert "报价审批" in deliveries[-1]["content"]
     narrowed = ask("workspace_market", "Only show jobs for Germany", {
         **plan, "deal_subjects": ["Germany"],
     })
