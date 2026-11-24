@@ -37,6 +37,7 @@ from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.due_diligence import market_label
 from app.integrations.feishu_answers import answer_from_public_evidence, classify_question
+from app.integrations.feishu_workspace_answers import WorkspaceQuery, plan_workspace_question
 
 if TYPE_CHECKING:
     from app.services.delivery import RecoveryLead, SharedSchedule
@@ -645,12 +646,12 @@ def _open_deal(db: Session, job: FeishuInbox, deal_id: uuid.UUID) -> None:
 
 def _workspace_answer_card(
     db: Session, settings: Settings, upstream: FeishuClient, identity: Identity, question: str,
-    *, thread: Deal | None = None,
+    *, thread: Deal | None = None, plan: WorkspaceQuery | None = None,
 ) -> dict[str, Any]:
     from app.integrations.feishu_workspace_answers import answer_workspace
 
     answer = answer_workspace(
-        db, identity, ProviderClient(upstream.client, settings), question, thread=thread,
+        db, identity, ProviderClient(upstream.client, settings), question, thread=thread, plan=plan,
     )
     if not answer.sources:
         return _text(answer.text)
@@ -1636,7 +1637,13 @@ def _response_for(
                 and (next_step or waiver or REPORT_FOLLOWUP.fullmatch(question.strip()))
             ):
                 return _report_followup(db, job, next_step=next_step, waiver=waiver)
-            mode = classify_question(ProviderClient(upstream.client, settings), question)
+            provider = ProviderClient(upstream.client, settings)
+            plan = plan_workspace_question(provider, question, card is not None)
+            if plan and plan.sources:
+                return _workspace_answer_card(
+                    db, settings, upstream, identity, question, thread=deal, plan=plan,
+                )
+            mode = classify_question(provider, question)
             if mode == "status":
                 return _status_card(db, settings, deal)
             if mode == "workspace":

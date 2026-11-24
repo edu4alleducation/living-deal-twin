@@ -113,6 +113,7 @@ def synthesize(
     destination: str | None = None,
     compact: bool = False,
     workspace_answer: bool = False,
+    requested_document: bool = False,
 ) -> ResearchAnalysis:
     requested_model = MODELS[mode]
     model = requested_model
@@ -177,6 +178,12 @@ def synthesize(
             "Keep unassigned tasks unassigned. Use the workspace count from the coverage "
             "record, and do not generalize a sample of cases to all cases. "
             "Do not mention source reference codes in the prose. The card links sources."
+        )
+    if requested_document:
+        instructions += (
+            "\nFor a request for a document or its measurements, cite only the matching "
+            "document(s). Mention whether a source explicitly labels the result as a "
+            "test, demonstration or example. Skip generic next steps if the file is available."
         )
     try:
         content = client.analysis_completion(

@@ -280,7 +280,10 @@ def webhooks(tmp_path, monkeypatch):
                     answer["confirms_onsite_switch"] = details.get("confirms_onsite_switch", False)
                     if details.get("tentative"):
                         answer["availability"] = "tentative"
-            if source_prompt.get("question") == "这些交付材料有什么差异？":
+            if (
+                source_prompt.get("question") == "这些交付材料有什么差异？"
+                and "sources" in source_prompt
+            ):
                 answer["suggestions"] = [
                     {"kind": "verify_requirement", "text": item, "source_refs": ["S1"]}
                     for item in ("核对型号", "核对数量", "核对验收日期")
@@ -1218,7 +1221,9 @@ def test_feishu_analysis_mode_delivers_cited_card(webhooks, question, mode, labe
     message["event"]["message"]["root_id"] = "om_" + deliveries[-1]["uuid"]
     client.post(f"{ROOT}/events", json=message)
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
-    assert len(settings.analysis_requests) == (1 if mode == "fast" else 2)
+    calls = [item for item in settings.analysis_requests
+             if item.get("purpose") != "workspace_query"]
+    assert len(calls) == (1 if mode == "fast" else 2)
     header = json.loads(deliveries[-1]["content"])["header"]
     assert header["title"]["content"] == label
     assert header["template"] == "purple"
@@ -1296,8 +1301,9 @@ def test_natural_language_followup_uses_old_case_thread_and_fast_router(webhooks
     followup["event"]["message"].update(root_id=anchor, parent_id="om_intervening_reply")
     client.post(f"{ROOT}/events", json=followup)
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
-    assert settings.analysis_requests[0]["purpose"] == "intent"
-    assert len(settings.analysis_requests) == 2
+    assert [item.get("purpose") for item in settings.analysis_requests] == [
+        "workspace_query", "intent", None,
+    ]
     assert json.loads(deliveries[-1]["content"])["header"]["title"]["content"] == "证据对比"
     if live:
         assert "基于当前商机" in deliveries[-1]["content"]
@@ -2847,17 +2853,24 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
             _text_pdf(["The OX-728 delivered a measured static pressure of 28 kPa."]),
         )
 
-    def ask(event, question, plan):
+    assert client.post(f"{ROOT}/events", json=_message("workspace_anchor")).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    thread = "om_" + deliveries[-1]["uuid"]
+
+    def ask(event, question, plan, *, in_thread=False):
         settings.workspace_plans[question] = plan
         message = _message(event, {"text": "@_user_1 " + question})
         message["event"]["message"]["mentions"] = [{"key": "@_user_1", "name": "商机分身"}]
+        if in_thread:
+            message = _message(event, {"text": question})
+            message["event"]["message"]["root_id"] = thread
         assert client.post(f"{ROOT}/events", json=message).status_code == 200
         assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
         return settings.analysis_requests[-1]
 
     plan = {"sources": ["deals"], "terms": ["quotation readiness"], "portfolio": True,
             "date_order": "deadline", "public_topic": None}
-    request = ask("workspace_deals", "Which jobs should the team deal with first?", plan)
+    request = ask("workspace_deals", "Which jobs should the team deal with first?", plan, in_thread=True)
     assert {s["title"] for s in request["sources"]} >= {
         "North Pier equipment", "South Dock equipment",
     }
@@ -2877,7 +2890,7 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     assert f"/knowledge/products/{local_product}/documents/" in deliveries[-1]["content"]
     with sessions() as db:
         assert db.get(Deal, second).revision == 1
-        assert not db.scalars(select(FeishuSelection)).all()
+        assert db.scalar(select(FeishuSelection)).deal_id == SYNTHETIC_DEAL_ID
 
 def test_feishu_workspace_public_search_uses_only_a_neutral_topic(webhooks):
     client, settings, deliveries, _, sessions = webhooks

@@ -46,6 +46,8 @@ class WorkspaceQuery(StrictModel):
     sources: list[SourceKind] = Field(max_length=3)
     terms: list[Term] = Field(max_length=8)
     deal_subjects: list[Term] = Field(default_factory=list, max_length=5)
+    document_focus: bool = False
+    quote_state: Literal["any", "blocked", "ready"] = "any"
     portfolio: bool
     date_order: Literal["updated", "deadline", "schedule", "arrival"]
     public_topic: str | None = Field(default=None, max_length=100)
@@ -83,12 +85,20 @@ written in the question. Return [] for all-workspace requests. Do not use words 
 blockers, dates, or actions as deal_subjects.
 Use deals for specific or multiple opportunities, blockers, statuses, owners and schedules.
 Use knowledge for company information, product capabilities and document contents.
-Select both sources when a question asks to compare buyer needs with company evidence.
+Set document_focus=true if the user asks for a report, file or original record.
+Select both deals and knowledge only if the question asks to compare buyer needs with company
+evidence. Requests for an existing company report alone use knowledge.
+For portfolio queries use quote_state=blocked when asked which deals are blocked. Use
+quote_state=ready when asked which deals can proceed to quote approval. Use any for single-deal
+questions and for comparisons between blocked and ready deals.
 Use portfolio=true for cross-deal lists, counts, and priorities. For a workspace-wide question
 leave terms empty. Use terms to narrow only to named subjects or records useful for matching.
 For a question in a deal thread, use deals when the question refers to that deal implicitly.
-Use research only when external practices, rules, or options could answer the question, never
-to retrieve internal facts. For public_topic remove all company/person names, deal IDs, product
+Use research for explicit requests to look up public sources or when external practices,
+rules, or options could answer the question. Use research alone for a generic hypothetical.
+A request for research about an alternative does not change an inspection or other deal fact.
+Do not use research to retrieve internal facts. From public_topic remove company/person names,
+deal IDs, product
 IDs, contact information, prices, private dates, or other confidential details. Use generic
 product category, jurisdiction, and issue. Return null if you cannot safely generalize.
 Use date_order=deadline for quote deadlines, schedule for inspections, and arrival for
@@ -101,27 +111,36 @@ Return just JSON.
 """.strip()
 
 
-def _plan(provider: ProviderClient, question: str, has_thread: bool) -> WorkspaceQuery | None:
+def plan_workspace_question(
+    provider: ProviderClient,
+    question: str,
+    has_thread: bool,
+) -> WorkspaceQuery | None:
     if not provider.analysis_ready():
         return None
-    try:
-        output = provider.analysis_completion(
-            ZHIDA_FAST,
-            ROUTER,
-            json.dumps(
-                {
-                    "purpose": "workspace_query",
-                    "question": question,
-                    "in_deal_thread": has_thread,
-                    "today_beijing": utc_now().astimezone(BEIJING).date().isoformat(),
-                },
-                ensure_ascii=False,
-            ),
-            schema=WorkspaceQuery.model_json_schema(),
-        )
-        return WorkspaceQuery.model_validate_json(_bare_json(output))
-    except (UpstreamError, ValidationError):
-        return None
+    request = json.dumps(
+        {
+            "purpose": "workspace_query",
+            "question": question,
+            "in_deal_thread": has_thread,
+            "today_beijing": utc_now().astimezone(BEIJING).date().isoformat(),
+        },
+        ensure_ascii=False,
+    )
+    for correction in ("", "\nReturn only a JSON object matching the schema."):
+        try:
+            output = provider.analysis_completion(
+                ZHIDA_FAST,
+                ROUTER + correction,
+                request,
+                schema=WorkspaceQuery.model_json_schema(),
+            )
+            return WorkspaceQuery.model_validate_json(_bare_json(output))
+        except ValidationError:
+            continue
+        except UpstreamError:
+            return None
+    return None
 
 
 def _matches(terms: list[str], *columns):
@@ -139,11 +158,8 @@ def _deal_sources(
     thread: Deal | None,
     question: str,
 ) -> list[Source]:
-    query_terms = plan.terms
-    if plan.portfolio:
-        query_terms = [
-            term for term in plan.deal_subjects if term.casefold() in question.casefold()
-        ]
+    subjects = [term for term in plan.deal_subjects if term.casefold() in question.casefold()]
+    query_terms = subjects if plan.portfolio or thread is not None else plan.terms
     matches = _matches(
         query_terms,
         Deal.title,
@@ -161,7 +177,10 @@ def _deal_sources(
         where.append(or_(*matches))
     elif not plan.portfolio:
         return []
+    filtered = plan.portfolio and plan.quote_state != "any"
     priorities = []
+    if filtered:
+        where.append(Deal.commercial_stage.not_in(("won", "lost")))
     if matches:
         priorities.append(_score(matches).desc())
     if plan.date_order == "deadline":
@@ -208,10 +227,21 @@ def _deal_sources(
                 key: index for index, key in enumerate(sorted(times, key=times.__getitem__))
             }
             priorities.append(case(ordering, value=Deal.id, else_=len(times)))
-    rows = db.execute(query.order_by(*priorities, Deal.updated_at.desc(), Deal.id).limit(6)).all()
-    sources = []
-    for deal, opportunity in rows:
+    scan_limit = 32 if filtered else 6
+    rows = db.execute(
+        query.order_by(*priorities, Deal.updated_at.desc(), Deal.id).limit(scan_limit + 1)
+    ).all()
+    scan_truncated = len(rows) > scan_limit
+    candidates = []
+    for deal, opportunity in rows[:scan_limit]:
         delivery = case_view(db, deal)
+        if filtered and (
+            delivery.phase != "review" or bool(delivery.blockers) != (plan.quote_state == "blocked")
+        ):
+            continue
+        candidates.append((deal, opportunity, delivery))
+    sources = []
+    for deal, opportunity, delivery in candidates[:6]:
         facts = [
             f"Case title: {deal.title}",
             f"Stage: {deal.commercial_stage}",
@@ -289,12 +319,17 @@ def _deal_sources(
             )
         )
     if plan.portfolio:
-        count = db.scalar(query.with_only_columns(func.count()).order_by(None)) or 0
+        count = (
+            len(candidates)
+            if filtered
+            else db.scalar(query.with_only_columns(func.count()).order_by(None)) or 0
+        )
+        count_label = "At least" if filtered and scan_truncated else "Exact total:"
         # Reserve one citation slot for the exact aggregate.
         shown = sources[:5]
         coverage = (
             "There may be fewer deal excerpts than matches when other source types are included."
-            if len(set(plan.sources)) > 1
+            if len(set(plan.sources)) > 1 or (filtered and scan_truncated)
             else "All matching cases are included in the deal excerpts."
             if len(shown) == count
             else "The bounded deal excerpts omit some matching cases."
@@ -305,7 +340,7 @@ def _deal_sources(
                 AnalysisEvidence(
                     uuid5(NAMESPACE_URL, f"feishu-deals:{identity.workspace_id}"),
                     "Workspace deal coverage",
-                    f"Exact total: {count} active workspace deals matching the query and period. "
+                    f"{count_label} {count} active workspace deals matching the query and period. "
                     + coverage,
                 ),
                 "/twins",
@@ -334,7 +369,13 @@ def _passage_excerpt(text: str, terms: list[str]) -> str:
     return text[:1090]
 
 
-def _knowledge_sources(db: Session, identity: Identity, terms: list[str]) -> list[Source]:
+def _knowledge_sources(
+    db: Session,
+    identity: Identity,
+    terms: list[str],
+    *,
+    documents_only: bool = False,
+) -> list[Source]:
     product_scope = Product.workspace_id == identity.workspace_id
     matches = _matches(
         terms, Product.sku, Product.name, ProductDocument.filename, ProductDocument.passage
@@ -379,6 +420,8 @@ def _knowledge_sources(db: Session, identity: Identity, terms: list[str]) -> lis
         )
         for doc, product in documents
     ]
+    if documents_only:
+        return result
     product_matches = _matches(terms, Product.sku, Product.name)
     if product_matches:
         products = db.scalars(
@@ -483,8 +526,9 @@ def answer_workspace(
     question: str,
     *,
     thread: Deal | None = None,
+    plan: WorkspaceQuery | None = None,
 ) -> WorkspaceAnswer:
-    plan = _plan(provider, question, thread is not None)
+    plan = plan or plan_workspace_question(provider, question, thread is not None)
     if plan is None:
         return WorkspaceAnswer("工作区问答暂时不可用，请稍后重试。")
     if not plan.sources:
@@ -496,7 +540,14 @@ def answer_workspace(
     if "deals" in plan.sources:
         grouped.append(_deal_sources(db, identity, plan, thread, question))
     if "knowledge" in plan.sources:
-        grouped.append(_knowledge_sources(db, identity, plan.terms))
+        grouped.append(
+            _knowledge_sources(
+                db,
+                identity,
+                plan.terms,
+                documents_only=plan.document_focus,
+            )
+        )
     if "research" in plan.sources:
         grouped.append(_research_sources(db, identity, provider, plan.public_topic))
     sources = [source for group in zip_longest(*grouped) for source in group if source is not None][
@@ -509,6 +560,7 @@ def answer_workspace(
         mode="thinking",
         compact=True,
         workspace_answer=True,
+        requested_document=plan.document_focus,
     )
     if result.status == "unavailable":
         return WorkspaceAnswer("工作区问答暂时不可用，请稍后重试。")
