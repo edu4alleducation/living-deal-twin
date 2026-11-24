@@ -98,9 +98,13 @@ cp -R "$frontend/../docs/api-examples" "$run_dir/docs"
 ln -s "$frontend/node_modules" "$project/node_modules"
 cd "$frontend"
 unset NODE_ENV VERCEL VERCEL_ENV
-PLAYWRIGHT_LIVE_WEB_URL="$web_url" PLAYWRIGHT_LIVE_API_URL="$api_url" PLAYWRIGHT_LIVE_PROJECT="$project" \
-  PLAYWRIGHT_LIVE_BACKEND_PID="$backend_pid" \
-  "$playwright" test --config playwright.live.config.ts
+run_browser_tests() {
+  PLAYWRIGHT_LIVE_WEB_URL="$web_url" PLAYWRIGHT_LIVE_API_URL="$api_url" PLAYWRIGHT_LIVE_PROJECT="$project" \
+    PLAYWRIGHT_LIVE_BACKEND_PID="$backend_pid" \
+    "$playwright" test --config playwright.live.config.ts "$@"
+}
+reset_test='owner clears company data and publishes a new workflow from a PDF'
+run_browser_tests --grep-invert "$reset_test"
 
 saved_case=$(psql "$db_origin/live_browser_test" -X -v ON_ERROR_STOP=1 -At <<'SQL'
 SELECT deal.revision, deal.title, document.review_state, document.reference_id, document.units
@@ -112,5 +116,20 @@ SQL
 )
 if [[ "$saved_case" != '5|Reviewed 800-unit reference portfolio|accepted|DEMO-PLUS-200|200' ]]; then
   printf 'Expected PostgreSQL to hold the edited revision and the reviewed quantity.\n' >&2
+  exit 1
+fi
+
+# Reset deliberately deletes the records checked above. Run it after the persistence assertions.
+run_browser_tests --grep "$reset_test"
+reopened=$(psql "$db_origin/live_browser_test" -X -v ON_ERROR_STOP=1 -At <<'SQL'
+SELECT (SELECT count(*) FROM deals), company.legal_name, product.sku,
+       (SELECT count(*) FROM compliance_library WHERE kind = 'baseline')
+FROM companies AS company
+JOIN products AS product ON product.manufacturer_company_id = company.id
+WHERE company.is_our_company;
+SQL
+)
+if [[ "$reopened" != '0|Rehearsal Equipment Co. Ltd.|RX-320|1' ]]; then
+  printf 'Expected the new profile and the default compliance baseline after the reset.\n' >&2
   exit 1
 fi
