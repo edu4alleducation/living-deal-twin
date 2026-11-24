@@ -749,8 +749,17 @@ def _recorded_fact(
         return "\n".join(lines)
     if kind == "timeline":
         inspection = _recorded_fact(db, "inspection", deal, opportunity, delivery, order, question)
-        if order and order.assignment and order.assignment.mode != "remote_declined":
-            arrival = _local_time(order.assignment.freight.arrival)
+        assignment = order.assignment if order else None
+        if assignment and assignment.mode == "remote_declined":
+            alternative = order.best_onsite_alternative()
+            if alternative:
+                arrival = _local_time(alternative.freight.arrival)
+                return inspection + (
+                    f"若按该方案，预计 {arrival} 到货（北京时间）。"
+                    if chinese else f" Under that proposal, estimated arrival is {arrival} Beijing time."
+                )
+        elif assignment:
+            arrival = _local_time(assignment.freight.arrival)
             return inspection + (
                 f"预计 {arrival} 到货（北京时间）。"
                 if chinese else f" Estimated arrival is {arrival} Beijing time."

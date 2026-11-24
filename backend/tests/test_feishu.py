@@ -2415,6 +2415,15 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         assert "委托现场代表" in refused and "买方授权" in refused
     declined = assert_schedule("remote_declined")
     assert declined["buyer_video_declined"]["message_id"] == "om_buyer_refuses_video"
+    timeline_question = "那现在验收和预计到货分别是什么时候？"
+    settings.workspace_plans[timeline_question] = {
+        "sources": ["deals"], "terms": [], "refers_to_thread": True,
+        "current_fact": "timeline", "portfolio": False, "date_order": "arrival",
+    }
+    timeline = update("declined_timeline_question", timeline_question)
+    assert "2026-11-25 11:00" in timeline and "待双方确认" in timeline
+    assert "若按该方案，预计 2026-11-28 12:00 到货" in timeline
+    assert assert_schedule("remote_declined") == declined
     update("ambiguous_after_refusal", "他们同意周二")
     assert assert_schedule("remote_declined") == declined
     recovery_url = f"/api/v1/deals/{twin}/delivery/recovery"
