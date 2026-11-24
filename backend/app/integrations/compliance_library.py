@@ -47,12 +47,48 @@ SUPPLIER_EVIDENCE = "supplier_compliance_evidence"
 DEMO_PROOF = "SIMULATED PACKING INSPECTION"
 DISCOVERY_CHECK = "market_compliance_gap_scan"
 
+PACKING_UNIT = re.compile(
+    r"(?im)^[ \t]*(?:packing unit(?: reference| ID| no\.?)?"
+    r"|(?:crate|pallet|package)[ \t]*(?:ID|no\.?|number|reference)|"
+    r"Kisten(?:nummer|[- ]?Nr\.?)|Packstücknummer|(?:木箱|托盘|包装单元)编号)"
+    r"[ \t]*[:：#]?[ \t]*([A-Z0-9][A-Z0-9.-]{2,44})[ \t]*$"
+)
+SOLID_WOOD = re.compile(
+    r"(?im)^([^\n]{0,100}(?:solid[ -]wood|raw[ -]wood|Massivholz|实木)[ -]*"
+    r"(?:crate|pallet|dunnage|kiste|palette|木箱|箱|托盘|垫木)[^\n]{0,100})$"
+)
+PACKING_TOPIC = re.compile(
+    r"ISPM[ -]*15|\bIPPC\b|wood[ -]packaging|(?:crate|pallet|warehouse|packing) inspection"
+    r"|Verpackungsprüfung|(?:木箱|托盘|包装)(?:检验|检查|处理|标识)",
+    re.I,
+)
+OBSERVED_MARK = re.compile(
+    r"(?im)^[ \t]*(?:(?:observed|recorded|verified|applied)[ \t]+(?:IPPC|ISPM[ -]*15)"
+    r"[ \t]+(?:mark(?:ing)?|stamp)|(?:IPPC|ISPM[ -]*15)[ \t]+"
+    r"(?:mark(?:ing)?|stamp)[ \t]+(?:observed|recorded|verified|applied)"
+    r"|vorgefundene[ \t]+IPPC[- ]Kennzeichnung"
+    r"|(?:实测|现场记录|现场核对)(?:的)?[ \t]*IPPC[ \t]*标识)"
+    r"[ \t]*[:：][ \t]*(?:IPPC[ \t]+)?([A-Z]{2}[-–][A-Z0-9]{2,18})"
+    r"[ \t]+(HT|DH|MB|SF)[ \t]*$"
+)
+UNCERTAIN = re.compile(
+    r"\[unclear\]|\b(?:unreadable|illegible|unclear|unverified|example|specimen|"
+    r"template|sample mark|expected mark|required mark|planned mark|"
+    r"not (?:observed|verified|applied)|"
+    r"missing mark)\b|示例标识|未(?:见|核验|加施)|不可辨|无法辨",
+    re.I,
+)
+
+
+def packing_units(text: str) -> set[str]:
+    return {match[1].upper() for match in PACKING_UNIT.finditer(text)}
+
 
 @dataclass(frozen=True)
 class Gap:
     authority: dict[str, Any]
     case_quote: str
-    unit: str
+    unit: str | None
     search: ProviderResult | None
     lead: ProviderItem | None
 
@@ -99,10 +135,12 @@ def scan(
         return None
     candidates = []
     for rule in eligible:
-        fact = re.search(rule["fact_pattern"], passage, re.MULTILINE)
-        unit = re.search(rule["unit_pattern"], passage)
-        if fact and unit:
-            candidates.append((rule, fact[0], unit[1]))
+        facts = re.search(rule["fact_pattern"], passage, re.MULTILINE) or SOLID_WOOD.search(passage)
+        units = packing_units(passage)
+        if facts:
+            candidates.append(
+                (rule, facts[0].strip(), next(iter(units)) if len(units) == 1 else None)
+            )
     if not candidates:
         # Intake still performs its existing general market search for these enquiries.
         return None
@@ -197,7 +235,7 @@ def attach_scan(db: Session, deal: Deal, scan_result: Scan, enquiry: Evidence) -
             deal_id=deal.id,
             source_snapshot_id=enquiry.source_snapshot_id,
             quote=gap.case_quote,
-            summary="包装单元 · " + gap.unit,
+            summary="包装单元 · " + (gap.unit or "询盘未明确"),
             locator=rule["key"],
         )
         db.add(evidence)
@@ -325,90 +363,144 @@ def pending_labels(db: Session, deal: Deal) -> list[str]:
     )
 
 
-def apply_proof(
+def _packing_checks(db: Session, twin: Deal) -> dict[str, Finding]:
+    return {
+        row.check_key: row
+        for row in db.scalars(
+            select(Finding).where(
+                Finding.workspace_id == twin.workspace_id,
+                Finding.deal_id == twin.id,
+                Finding.kind == SUPPLIER_EVIDENCE,
+                Finding.is_current.is_(True),
+            )
+        )
+    }
+
+
+def _expected_unit(db: Session, finding: Finding, rule: dict[str, Any]) -> str | None:
+    summary = db.scalar(
+        select(Evidence.summary)
+        .join(FindingEvidence, FindingEvidence.evidence_id == Evidence.id)
+        .where(
+            FindingEvidence.finding_id == finding.id,
+            Evidence.locator == rule["key"],
+            Evidence.workspace_id == finding.workspace_id,
+            Evidence.deal_id == finding.deal_id,
+        )
+    )
+    return (
+        summary.removeprefix("包装单元 · ")
+        if summary and summary != "包装单元 · 询盘未明确"
+        else None
+    )
+
+
+def _sync_check_summary(db: Session, twin: Deal) -> None:
+    from app.integrations.feishu_documents import demo_input_labels
+    from app.services.delivery import quote_checks
+
+    db.flush()
+    pending = demo_input_labels(db, twin)
+    if pending is None:
+        pending, _ = quote_checks(db, twin)
+    twin.recommendation_state = "clarify_and_prepare" if pending else "ready_for_next_step"
+    twin.recommendation_summary = (
+        f"待补：{'；'.join(pending)}。" if pending else "报价所需文件已齐。"
+    )
+    twin.recommendation_main_blocker = twin.recommendation_summary if pending else None
+
+
+def try_proof(
     db: Session,
     actor: Identity,
     twin: Deal,
     data: bytes,
     filename: str,
     parsed: ParsedEvidence,
-) -> tuple[Deal, Finding]:
-    from app.integrations.feishu_documents import (
-        _current_findings,
-        _pdf,
-        _record_event,
-        demo_input_labels,
-    )
+) -> tuple[Deal, Finding] | None:
+    from app.integrations.feishu_documents import _current_findings, _pdf, _record_event
 
+    passage = parsed.passage or ""
+    units = packing_units(passage)
+    demo = DEMO_PROOF in passage.splitlines()
+    if passage and not (demo or PACKING_TOPIC.search(passage) or units):
+        return None
+    if not _packing_checks(db, twin):
+        return None
     twin = lock_deal(db, actor, twin.id)
+    checks = _packing_checks(db, twin)
     rules = db.scalars(
         select(ComplianceLibrary).where(
             ComplianceLibrary.kind == "learned",
             ComplianceLibrary.workspace_id == actor.workspace_id,
         )
     )
-    findings = _current_findings(db, twin)
-    passage = parsed.passage or ""
     scoped = [
-        (row.payload, findings[_check_key(row.payload)])
+        (row.payload, checks[_check_key(row.payload)])
         for row in rules
-        if _check_key(row.payload) in findings
+        if _check_key(row.payload) in checks
     ]
-    if "hualan_elbe_demo_profile" not in findings or not scoped:
-        raise APIError(422, "feishu_document_clarification", "此文件需要对应的演练包装合规事项。")
-    matching = []
-    for rule, finding in scoped:
-        uploaded = re.search(rule["unit_pattern"], passage)
-        if uploaded is None:
-            continue
-        expected = db.scalar(
-            select(Evidence.summary)
-            .join(
-                FindingEvidence,
-                FindingEvidence.evidence_id == Evidence.id,
-            )
-            .where(
-                FindingEvidence.finding_id == finding.id,
-                Evidence.locator == rule["key"],
-                Evidence.workspace_id == actor.workspace_id,
-                Evidence.deal_id == twin.id,
-            )
-        )
-        if expected == "包装单元 · " + uploaded[1]:
-            matching.append((rule, finding, uploaded[1]))
-    if len(matching) != 1:
-        raise APIError(
-            422,
-            "feishu_report_mismatch",
-            "包装单元编号与本商机不一致。",
-            {
-                "document_label": "包装检查资料",
-            },
-        )
-    rule, old, unit = matching[0]
+    if len(scoped) != 1:
+        return None
+    rule, old = scoped[0]
     if old.status == "met":
+        if not passage:
+            return None
         raise APIError(409, "feishu_report_resolved", "此包装资料已核对。")
-    mark = re.search(rule["evidence_pattern"], passage)
-    if mark is None:
-        raise APIError(
-            422,
-            "feishu_report_mismatch",
-            rule["missing_message"],
-            {
-                "document_label": rule["title"],
-                "next_step": rule["evidence_prompt"],
-            },
+    expected = _expected_unit(db, old, rule)
+    simulated = "hualan_elbe_demo_profile" in _current_findings(db, twin)
+    quote = ""
+    accepted = False
+    mismatch = bool(expected and len(units) == 1 and expected not in units)
+    if not expected or units != {expected}:
+        reason = "包装单元编号与本商机不一致或无法唯一确认。"
+    elif demo and simulated:
+        mark = re.search(rule["evidence_pattern"], passage)
+        accepted = mark is not None
+        quote = mark[0].strip() if mark else ""
+        reason = rule["missing_message"]
+    else:
+        marks = [
+            match[0].strip()
+            for page_index, page in parsed.pages
+            if page_index not in parsed.ocr_pages and packing_units(page) == {expected}
+            for match in OBSERVED_MARK.finditer(page)
+        ]
+        accepted = len(set(marks)) == 1 and not UNCERTAIN.search(passage)
+        quote = marks[0] if marks else ""
+        reason = "未能核对同一包装单元上的完整 IPPC 标识。请在网页查看原件。"
+    status = "met" if accepted else "not_met" if mismatch else "unresolved"
+    explanation = (
+        rule["title"]
+        + "｜"
+        + (
+            rule["accepted_message"] + ("（演练资料）" if simulated else "")
+            if accepted
+            else ("需补交资料。" if mismatch else "待人工复核。") + reason
         )
-    explanation = rule["title"] + "｜" + rule["accepted_message"] + "（演练资料）"
+    )
+    if not quote:
+        quote = next(
+            (
+                line.strip()
+                for _, page in parsed.pages
+                for line in page.splitlines()
+                if PACKING_TOPIC.search(line)
+            ),
+            next((match[0].strip() for match in PACKING_UNIT.finditer(passage)), ""),
+        )[:500]
+    if expected and not accepted:
+        explanation += f" 询盘包装编号 {expected}。"
     source = _pdf(
         db,
         twin,
         data,
         filename,
         parsed,
-        quote=mark[0].strip(),
+        quote=quote,
         summary=explanation,
-        provenance="synthetic",
+        provenance="synthetic" if simulated else "provided",
+        review_state="accepted" if accepted else "rejected" if mismatch else "pending",
     )
     twin.revision += 1
     twin.updated_at = utc_now()
@@ -416,29 +508,56 @@ def apply_proof(
         db,
         twin,
         old,
-        status="met",
+        status=status,
         explanation=explanation,
-        added_evidence=(source.id, "supports"),
+        added_evidence=(
+            source.id,
+            "supports" if accepted else "contradicts" if mismatch else "context",
+        ),
     )
-    pending = demo_input_labels(db, twin) or []
-    twin.recommendation_state = "clarify_and_prepare" if pending else "ready_for_next_step"
-    twin.recommendation_summary = (
-        f"待补：{'；'.join(pending)}。" if pending else "演练所需文件已齐。"
-    )
-    twin.recommendation_main_blocker = twin.recommendation_summary if pending else None
+    _sync_check_summary(db, twin)
     _record_event(
         db,
         twin,
         actor,
-        "evidence.accepted",
-        {
-            "finding_id": str(current.id),
-            "evidence_id": str(source.id),
-            "packing_unit": unit,
-            "summary": explanation,
-        },
+        "evidence." + ("accepted" if accepted else "rejected" if mismatch else "needs_review"),
+        {"finding_id": str(current.id), "evidence_id": str(source.id), "summary": explanation},
     )
     return twin, current
+
+
+def review_proof(db: Session, twin: Deal, document: EvidenceDocument, accept: bool) -> bool:
+    finding = db.scalar(
+        select(Finding)
+        .join(FindingEvidence, FindingEvidence.finding_id == Finding.id)
+        .where(
+            Finding.workspace_id == twin.workspace_id,
+            Finding.deal_id == twin.id,
+            Finding.kind == SUPPLIER_EVIDENCE,
+            Finding.is_current.is_(True),
+            FindingEvidence.evidence_id == document.id,
+            FindingEvidence.relation == "context",
+        )
+    )
+    if finding is None:
+        return False
+    if finding.status != "met":
+        title = finding.explanation.partition("｜")[0]
+        explanation = (
+            "已人工核对本批包装编号及 IPPC 标识。"
+            if accept
+            else "包装资料复核未通过，请补交可核对的文件。"
+        )
+        replace_finding(
+            db,
+            twin,
+            finding,
+            status="met" if accept else "unresolved",
+            explanation=f"{title}｜{explanation}",
+            added_evidence=(document.id, "supports" if accept else "contradicts"),
+        )
+        _sync_check_summary(db, twin)
+    return True
 
 
 def catalog(db: Session, workspace_id: UUID, market: str, industry: str) -> dict:

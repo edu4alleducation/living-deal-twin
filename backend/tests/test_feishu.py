@@ -2718,7 +2718,22 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
 
     assert "未显示可读" in proof("wrong_crate_mark", "Unreadable")
     assert "编号" in proof("wrong_crate_unit", "IPPC XX-DEMO1 HT", "WRONG-CRATE")
-    assert "包装合规资料已核对" in proof("right_crate_mark", "IPPC XX-DEMO1 HT")
+    unclear = upload("packing_review", _text_pdf([
+        "Warehouse inspection record", "Crate ID: TEST-CRATE-001",
+        "IPPC mark status: Insufficient image quality",
+    ]), thread)
+    assert "待人工复核" in unclear["content"]
+    detail = client.get(path).json()
+    pending = next(doc for doc in detail["documents"] if doc["filename"] == "packing_review.pdf")
+    assert pending["review_state"] == "pending"
+    review_url = f"{path}/documents/{pending['id']}/review"
+    assert client.post(review_url, json={"base_revision": detail["revision"], "decision": "reject"}).status_code == 200
+    assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "包装资料复核未通过" in deliveries[-1]["content"]
+    assert "包装合规资料已核对" in upload("warehouse_record", _text_pdf([
+        "Warehouse release inspection", "Crate ID: TEST-CRATE-001",
+        "Observed IPPC stamp: CN-QA001 HT",
+    ]), thread)["content"]
     confirmation = _text_pdf([
         "Buyer: Elbe Industrial Safety Test Buyers", "Import declarant: Example Customs GmbH",
         "EORI: DE1122334", "Shipment reference: TEST-CRATE-001",
@@ -2730,11 +2745,29 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
     assert not approval["blockers"], approval
 
     settings.packaging_lead = False
-    repeated, _ = intake("known_packing_demo")
+    repeated, repeat_thread = intake("known_packing_demo")
     assert len(settings.packaging_queries) >= 2
     again = client.get(f"/api/v1/deals/{repeated}").json()
     assert any(row["kind"] == SUPPLIER_EVIDENCE and not row["zhihu_discovery_evidence_id"]
                and "已引用合规库规则" in row["explanation"] for row in again["findings"])
+    # The report refers to the mark without recording the actual codes.
+    upload("manual_packing_review", _text_pdf([
+        "Inspection notes", "Kistennummer: TEST-CRATE-001",
+        "Photograph shows the IPPC mark, see attached inspection photo",
+    ]), repeat_thread)
+    repeat_path = f"/api/v1/deals/{repeated}"
+    detail = client.get(repeat_path).json()
+    pending = next(doc for doc in detail["documents"] if doc["filename"] == "manual_packing_review.pdf")
+    assert pending["review_state"] == "pending"
+    assert client.post(f"{repeat_path}/documents/{pending['id']}/review", json={
+        "base_revision": detail["revision"], "decision": "accept",
+    }).status_code == 200
+    assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "包装资料复核通过" in deliveries[-1]["content"]
+    verified = client.get(repeat_path).json()
+    assert any(row["kind"] == SUPPLIER_EVIDENCE and row["is_current"] and row["status"] == "met"
+               for row in verified["findings"])
+
     foreign_workspace = uuid.uuid4()
     with sessions.begin() as db:
         db.add(Workspace(id=foreign_workspace, name="Independent exporter"))

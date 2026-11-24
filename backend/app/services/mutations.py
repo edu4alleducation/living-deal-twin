@@ -572,6 +572,9 @@ def review_pdf(
     deal.revision += 1
     deal.updated_at = utc_now()
     db.flush()
+    from app.integrations.compliance_library import review_proof
+
+    packing_review = review_proof(db, deal, doc, decision == "accept")
     changed = _update_quantity(db, deal, doc.id) if doc.units is not None else None
     _event(
         db,
@@ -585,6 +588,13 @@ def review_pdf(
         },
         notify=changed is not None,
     )
+    if packing_review:
+        from app.integrations.feishu import enqueue_delivery_update
+
+        enqueue_delivery_update(
+            db, get_settings(), deal.workspace_id, deal.id, deal.revision,
+            f"packing_review_{doc.review_state}",
+        )
     return _record_job(db, deal, identity, "review", idempotency_key, digest, "succeeded", doc.id)
 
 

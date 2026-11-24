@@ -34,6 +34,7 @@ class ParsedEvidence:
     reference_id: str | None
     units: int | None
     pages: tuple[tuple[int, str], ...] = ()
+    ocr_pages: frozenset[int] = frozenset()
 
 
 def _pdf_pages(data: bytes) -> list[str]:
@@ -105,9 +106,11 @@ def _ocr_page(data: bytes, index: int) -> str:
 def parse_enquiry_pdf(data: bytes) -> ParsedEvidence:
     pages = _pdf_pages(data)
     blank_pages = [index for index, page in enumerate(pages) if not page.strip()]
+    ocr_pages = set()
     for index in blank_pages[:3]:
         try:
             pages[index] = _ocr_page(data, index)
+            ocr_pages.add(index)
         except (OSError, ValueError, subprocess.SubprocessError):
             # Keep extracted text when the OCR runtime or a scanned page is unavailable.
             break
@@ -123,7 +126,9 @@ def parse_enquiry_pdf(data: bytes) -> ParsedEvidence:
     if not excerpts:
         return ParsedEvidence(None, None, None, None)
     passage = "\n\n".join(text for _, text in excerpts)
-    return ParsedEvidence(passage, excerpts[0][0], None, None, tuple(excerpts))
+    return ParsedEvidence(
+        passage, excerpts[0][0], None, None, tuple(excerpts), frozenset(ocr_pages),
+    )
 
 
 class PrivateStorage:

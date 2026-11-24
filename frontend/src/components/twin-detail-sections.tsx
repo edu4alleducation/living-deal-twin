@@ -542,6 +542,9 @@ function EvidenceSection({
   const marketResearchIds = new Set(deal.findings.filter((finding) => finding.check_key === backgroundResearchKey)
     .flatMap((finding) => finding.evidence_ids ?? []));
   const hasQuantityRule = deal.requirements.some((requirement) => requirement.rule_type === "minimum_quantity");
+  const packingEvidenceIds = new Set(deal.findings.filter((finding) =>
+    finding.is_current && finding.kind === "supplier_compliance_evidence",
+  ).flatMap((finding) => finding.evidence_ids ?? []));
 
   return <div className={styles.evidenceContent}>
     <div>
@@ -550,6 +553,7 @@ function EvidenceSection({
         const version = document.latest_version;
         const reviewState = nativeEvidence ? document.review_state : undefined;
         const pending = reviewState === "pending";
+        const packing = packingEvidenceIds.has(document.id);
         const reviewOpen = pending && canReview && reviewDocumentId === document.id;
         return <article key={document.id} className={styles.documentRow}>
           <div className={styles.documentIcon}><Icon name="file" size={17} /></div>
@@ -572,7 +576,7 @@ function EvidenceSection({
                   <button type="button" className={styles.openButton} onClick={() => onDocument(version.id)}><Icon name="external" size={13} />下载原文件</button>
                   {pending && canReview && !reviewOpen ? <button type="button" className={styles.openButton} disabled={busyAction !== null} onClick={() => onSelectDocumentReview(document.id)}><Icon name="shield" size={13} />复核文件</button> : null}
                 </div>
-                {reviewOpen ? <TwinDocumentReview title={document.title} busy={busyAction === document.id} disabled={busyAction !== null} hasQuantityRule={hasQuantityRule}
+                {reviewOpen ? <TwinDocumentReview title={document.title} busy={busyAction === document.id} disabled={busyAction !== null} hasQuantityRule={hasQuantityRule && !packing} packing={packing}
                   onSubmit={(decision, referenceId, units) => onReviewDocument(document.id, decision, referenceId, units)}
                   onCancel={() => onSelectDocumentReview(null)} /> : null}
               </>

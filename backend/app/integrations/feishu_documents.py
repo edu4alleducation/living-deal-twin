@@ -607,6 +607,7 @@ def _pdf(
     summary: str,
     provenance: str = "provided",
     source_system: str = "feishu_pdf",
+    review_state: str = "accepted",
 ) -> Evidence:
     digest = hashlib.sha256(data).hexdigest()
     existing = db.scalar(
@@ -637,7 +638,7 @@ def _pdf(
         quote=quote,
         summary=summary,
         locator=filename[:180],
-        page_index=_quote_page(parsed, quote),
+        page_index=_quote_page(parsed, quote) if quote else None,
     )
     db.add(item)
     db.flush()
@@ -649,7 +650,7 @@ def _pdf(
             digest=digest,
             filename=filename[:180],
             local_bytes=data,
-            review_state="accepted",
+            review_state=review_state,
         )
     )
     return item
@@ -1849,10 +1850,10 @@ def apply_report(
     )
     if twin is None:
         raise APIError(404, "not_found", "Opportunity not found")
-    if compliance_library.DEMO_PROOF in (parsed.passage or "").splitlines():
-        return compliance_library.apply_proof(db, actor, twin, data, filename, parsed)
     if import_clearance.clearance_document(parsed.passage or ""):
         return _apply_clearance(db, actor, twin, data, filename, parsed, client)
+    if packing := compliance_library.try_proof(db, actor, twin, data, filename, parsed):
+        return packing
     specimen = _declaration_specimen(parsed)
     if SIMULATED_DECLARATION in (parsed.passage or "").splitlines() or specimen:
         return _apply_simulated_declaration(

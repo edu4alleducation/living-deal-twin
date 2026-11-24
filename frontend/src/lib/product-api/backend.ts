@@ -9,6 +9,7 @@ const activityLabels: Record<string, string> = {
   "action.completed": "确认行动",
   "action.dismissed": "关闭行动",
   "evidence.uploaded": "上传证据",
+  "evidence.needs_review": "证据待人工复核",
   "evidence.accepted": "接受证据",
   "evidence.rejected": "拒绝证据",
   "source.changed": "来源有更新",

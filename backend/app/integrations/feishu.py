@@ -782,7 +782,10 @@ def _attach_pdf(
         if finding.check_key == "market_import_clearance":
             title = "进口清关资料已核对"
         if finding.kind == "supplier_compliance_evidence":
-            title = "包装合规资料已核对"
+            title = {
+                "met": "包装合规资料已核对",
+                "not_met": "包装编号不匹配",
+            }.get(finding.status, "包装资料待人工复核")
         result = finding.explanation
         if finding.check_key == "market_product_compliance":
             title = "符合性声明范围已核对"
@@ -790,6 +793,7 @@ def _attach_pdf(
         return _verification_card(
             db, settings, twin, title, result=result,
             template="green" if finding.status == "met" else "orange",
+            evidence_review=title == "包装资料待人工复核",
         )
     if getattr(settings, "feishu_document_agent", False):
         return _enquiry(
@@ -1010,11 +1014,10 @@ def _enquiry(
                 checks.append(clearance)
             if conformity := eu_fire_pump_conformity(enquiry.country, parsed.passage or ""):
                 checks.append(conformity)
-            if simulated:
-                compliance_scan = compliance_library.scan(
-                    db, identity, provider, origin, enquiry.country,
-                    product_description or product, parsed.passage or "",
-                )
+            compliance_scan = compliance_library.scan(
+                db, identity, provider, origin, enquiry.country,
+                product_description or product, parsed.passage or "",
+            )
         db.execute(select(Workspace.id).where(Workspace.id == job.workspace_id).with_for_update())
         previous = _prior_enquiry(db, job, parent_id, digest)
     if auto_detect:
@@ -1030,8 +1033,7 @@ def _enquiry(
         if job.parameters["workflow"] == "p100":
             return _document_intake_card(db, settings, twin, intake_status=intake_status)
         provider = ProviderClient(upstream.client, settings)
-        if previous.parameters.get("simulated") is True:
-            compliance_library.retry_scan(db, identity, twin, provider)
+        compliance_library.retry_scan(db, identity, twin, provider)
         retry_clearance_research(
             db, identity, twin, provider,
             lambda: (
@@ -1233,6 +1235,7 @@ def _verification_card(
     note: str = "",
     result: str = "",
     template: str = "blue",
+    evidence_review: bool = False,
 ) -> dict[str, Any]:
     db.flush()
     detail = _detail(db, twin)
@@ -1267,7 +1270,9 @@ def _verification_card(
         if approval.phase == "review" and not approval.blockers:
             pending = ["核验已完成，请在网页批准报价。"]
     link = _case_link(settings, twin.id, screening.check_key if screening else None)
-    buttons = [_button("在网页中查看", {"type": "open_url", "default_url": link})] if link else []
+    if evidence_review and link:
+        link = _case_link(settings, twin.id) + "?view=evidence"
+    buttons = [_button("在网页中复核" if evidence_review else "在网页中查看", {"type": "open_url", "default_url": link})] if link else []
     return _card(
         heading, note or subject, buttons=buttons,
         sections=(
@@ -1545,6 +1550,13 @@ def _response_for(
         )
         return _delivery_card(settings, deal, result) if result else None
     if job.operation == "delivery_update":
+        if job.parameters.get("kind") in {"packing_review_accepted", "packing_review_rejected"}:
+            accepted = job.parameters["kind"] == "packing_review_accepted"
+            return _verification_card(
+                db, settings, deal,
+                "包装资料复核通过" if accepted else "包装资料复核未通过",
+                template="green" if accepted else "orange",
+            )
         return _delivery_notification(db, settings, deal, job)
     if job.operation == "case_update":
         return _card(
