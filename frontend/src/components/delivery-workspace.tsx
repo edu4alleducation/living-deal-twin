@@ -334,6 +334,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const disruption = focus?.record.disruption;
   const restoration = focus?.record.onsite_restorations?.at(-1);
   const videoDeclined = Boolean(disruption?.buyer_video_declined);
+  const qaBlocked = Boolean(disruption?.qa_blocked?.time || disruption?.qa_blocked?.video);
   const awaitingReplacement = assignment?.mode === "remote_pending" || assignment?.mode === "remote_declined";
   const windows = focus?.recovery_windows ?? [];
   const videoSource = disruption?.leads?.find(lead => lead.technique === "video");
@@ -347,7 +348,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const defaultWindow = windows.flatMap(window => window.assignment ? [{ ...window, assignment: window.assignment }] : [])
     .sort((a, b) => compareRecoveryPlans(a.assignment, b.assignment))[0];
   const selectedOnsite = windows.find(window => window.slot.start === targetStarts.onsite);
-  const recommended = !videoDeclined && assignment && selectedOnsite
+  const recommended = !videoDeclined && !qaBlocked && assignment && selectedOnsite
     ? selectedOnsite.assignment && compareRecoveryPlans(selectedOnsite.assignment, assignment) < 0 ? "onsite" : "video"
     : focus?.recommended_recovery;
   const originalWindow = assignment ? { slot: assignment.slot, assignment, occupied_by: null } : undefined;
@@ -480,12 +481,19 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
           : null}
         {activeView === "video" && awaitingReplacement ? <div className="flex flex-wrap items-center gap-2 text-sm">
             {([
-              ["buyer", disruption.buyer, "买方已同意", "记录买方同意", "待买方同意"],
-              ["qa", disruption.qa, "质检已确认", "记录质检确认", "待质检确认"],
-            ] as const).map(([key, receipt, confirmed, action, pending]) =>
-              receipt ? <StatusPill key={key} tone="good">{confirmed}</StatusPill> :
-                canWrite ? <Button key={key} disabled={busy} onClick={() => void recordDecision(key)}>{action}</Button> :
-                  <StatusPill key={key} tone="warn">{pending}</StatusPill>)}
+              ["buyer", disruption.buyer, "买方已同意", "记录买方同意", "待买方同意", null, null],
+              ["qa_time", disruption.qa_time ?? disruption.qa, "质检档期已确认", "确认时间", "质检档期待确认", "time", "时间无法配合"],
+              ["qa_video", disruption.qa_video ?? disruption.qa, "视频见证能力已确认", "确认视频", "视频见证能力待确认", "video", "视频无法配合"],
+            ] as const).map(([key, receipt, confirmed, action, pending, check, decline]) => {
+              if (receipt) return <StatusPill key={key} tone="good">{confirmed}</StatusPill>;
+              const blocked = check && disruption.qa_blocked?.[check];
+              return <div key={key} className="flex flex-wrap items-center gap-2">
+                <StatusPill tone="warn">{blocked ? decline : pending}</StatusPill>
+                {canWrite ? <Button disabled={busy} onClick={() => void recordDecision(key)}>{action}</Button> : null}
+                {canWrite && check && !blocked ? <Button tone="quiet" disabled={busy}
+                  onClick={() => void recordDecision(check === "time" ? "decline_qa_time" : "decline_qa_video")}>{decline}</Button> : null}
+              </div>;
+            })}
         </div> : null}
         {activeView === "video" && canWrite ? <Button tone="quiet" disabled={busy} onClick={() => void recordDecision("decline_video")}>
           记录买方拒绝视频验收

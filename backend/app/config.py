@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     feishu_verification_token: SecretStr | None = None
     feishu_encrypt_key: SecretStr | None = None
     feishu_tenant_key: str | None = None
+    feishu_calendar_id: str | None = None
     feishu_workspace_id: uuid.UUID | None = None
     feishu_user_bindings: dict[str, uuid.UUID] = Field(default_factory=dict)
     feishu_p100_demo: bool = False

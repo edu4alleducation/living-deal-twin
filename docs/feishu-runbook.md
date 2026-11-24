@@ -33,12 +33,15 @@ Permit Feishu to reach these HTTPS URLs directly. Each endpoint handles Feishu's
 | `FEISHU_VERIFICATION_TOKEN`, `FEISHU_ENCRYPT_KEY` | Values from the app's encryption settings |
 | `FEISHU_TEST_CHAT_ID`, `FEISHU_TENANT_KEY` | The allowed test chat and tenant |
 | `FEISHU_WORKSPACE_ID` | Internal workspace UUID |
+| `FEISHU_CALENDAR_ID` | Optional private shared Feishu calendar owned by the app |
 | `FEISHU_USER_BINDINGS` | JSON object mapping the app's Feishu user `open_id` values to internal user UUIDs |
 | `WEB_BASE_URL` | Frontend HTTPS origin used for signed-in case links |
 | `JOB_SECRET` | Secret for a scheduler or operator invoking the protected inbox drain |
 | `ZHIHU_ACCESS_SECRET` | Enables optional Zhida questions about a selected case |
 
-Each linked user needs a membership in the configured workspace. Attachments require an owner or editor role. Remove stale user bindings when access changes.
+Each linked user needs a membership in the configured workspace. Attachments and inspection confirmation buttons require an owner or editor role. Remove stale user bindings when access changes.
+
+For calendar sync, enable the app's tenant Calendar scope and share the dedicated calendar with the intended Feishu readers. Set the calendar ID for both the API and worker. Confirmed inspections linked to the private group are added on the next schedule update. The worker updates the same event as the time or mode changes. A pending replacement marks an existing event as tentative. Removing the assignment or resetting the workspace removes the synced event. Record changes through the app or the authorized Feishu thread. [Feishu Calendar API](https://open.feishu.cn/document/server-docs/calendar-v4/overview)
 
 ## Run the inbox worker
 

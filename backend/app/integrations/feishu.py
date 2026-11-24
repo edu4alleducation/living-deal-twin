@@ -93,6 +93,8 @@ RETRYABLE_CHECKS = {"feishu_analysis_retry", "feishu_clearance_retry", WORKSPACE
 INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
 THREAD_OPERATIONS = (*INTAKE_OPERATIONS, "open_deal", "status")
 RECOVERY_RESEARCH = "delivery_research"
+CALENDAR_SYNC = "calendar_sync"
+RECOVERY_ACTIONS = {"buyer", "qa_time", "qa_video", "decline_qa_time", "decline_qa_video"}
 WEB_REPORT = "web_report"
 HELP = (
     "发送「商机列表」查看商机，发送「打开 商机ID」选择一个商机，发送「状态」查看当前状态。"
@@ -307,6 +309,15 @@ def _parse_callback(payload: dict[str, Any], event_type: str) -> Callback | None
                 command = ("open_deal", {"deal_id": str(deal_id)})
             if operation == "select_action" and action_id:
                 command = ("select_action", {"deal_id": str(deal_id), "action_id": str(action_id)})
+            if operation == "delivery_recovery" and (
+                isinstance(value.get("decision"), str) and value["decision"] in RECOVERY_ACTIONS
+                and isinstance(value.get("proposal"), str) and len(value["proposal"]) <= 40
+                and (reply_to := _identifier(json_object(event.get("context")).get("open_message_id")))
+            ):
+                command = ("delivery_recovery", {
+                    "deal_id": str(deal_id), "decision": value["decision"],
+                    "proposal": value["proposal"], "reply_to": reply_to,
+                })
     if not all((chat_id, actor, delivery_id)) or command is None:
         return None
     if actor_tenant is not None and actor_tenant != tenant_key:
@@ -461,9 +472,9 @@ def enqueue_recovery_research(db: Session, job: FeishuInbox, deal_id: uuid.UUID,
 
 def enqueue_delivery_update(
     db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID,
-    revision: int, kind: str,
+    revision: int, kind: str, *, notify: bool = True,
 ) -> None:
-    """Post website changes to the deal's existing authorized Feishu thread."""
+    """Queue calendar reconciliation and optionally a reply in the authorized deal thread."""
     if not settings.feishu_app_id or workspace_id != settings.feishu_workspace_id:
         return
     cards = db.scalars(select(FeishuInbox).where(
@@ -489,7 +500,12 @@ def enqueue_delivery_update(
             # Workspace calendar edits can change assignments without changing deal revisions.
             if kind == "calendar_updated":
                 parameters["calendar_event"] = str(uuid.uuid4())
-            _enqueue_outbound(db, card, "delivery_update", parameters)
+            if notify:
+                _enqueue_outbound(db, card, "delivery_update", parameters)
+            if settings.feishu_calendar_id:
+                _enqueue_outbound(db, card, CALENDAR_SYNC, {
+                    **parameters, "calendar_id": settings.feishu_calendar_id,
+                })
             return
 
 
@@ -519,6 +535,8 @@ def _ack_callback(
             if (event_type == CARD_EVENT)
             else {}
         )
+    if callback.operation == "delivery_recovery" and identity.role not in {"owner", "editor"}:
+        return {"toast": {"type": "error", "content": "只有商机编辑者可以记录验收确认。"}}
     demo = getattr(settings, "feishu_p100_demo", False)
     agent = getattr(settings, "feishu_document_agent", False)
     if (
@@ -599,8 +617,8 @@ def _plain_text(text: str) -> dict[str, str]:
     return {"tag": "plain_text", "content": text.replace("【演示案例】P100 工业泵", "P100 工业泵")}
 
 
-def _button(label: str, behavior: dict[str, Any]) -> dict[str, Any]:
-    return {"tag": "button", "text": _plain_text(label[:60]), "behaviors": [behavior]}
+def _button(label: str, behavior: dict[str, Any], style: str = "default") -> dict[str, Any]:
+    return {"tag": "button", "type": style, "text": _plain_text(label[:60]), "behaviors": [behavior]}
 
 
 def _case_link(settings: Settings, deal_id: uuid.UUID, finding_key: str | None = None) -> str:
@@ -1614,11 +1632,36 @@ def _delivery_card(
     settings: Settings, deal: Deal,
     result: tuple[str, tuple[tuple[str, str], ...], list[RecoveryLead]],
 ) -> dict[str, Any]:
+    from app.integrations.feishu_delivery import proposal_key
+    from app.services.delivery import record_for
+
     title, sections, leads = result
     twin_url = _case_link(settings, deal.id)
-    buttons = [_button("查看交付排程", {
-        "type": "open_url", "default_url": twin_url + "#shared-bench-calendar",
-    })] if twin_url else []
+    buttons = []
+    disruption = record_for(deal).disruption
+    if disruption and not disruption.buyer_video_declined and title in {
+        "待质检确认", "建议改为视频验收", "建议改期现场验收", "质检暂无法配合",
+    }:
+        def action(label: str, decision: str, style: str) -> dict[str, Any]:
+            return _button(label, {"type": "callback", "value": {
+                "operation": "delivery_recovery", "deal_id": str(deal.id),
+                "decision": decision, "proposal": proposal_key(disruption),
+            }}, style)
+
+        if not disruption.buyer:
+            buttons.append(action("记录买方同意", "buyer", "primary_filled"))
+        for check, label, decline_label in (
+            ("time", "确认时间", "时间无法配合"),
+            ("video", "确认视频", "视频无法配合"),
+        ):
+            if not disruption.qa_receipt(check):
+                buttons.append(action(label, f"qa_{check}", "primary_filled"))
+                if check not in disruption.qa_blocked:
+                    buttons.append(action(decline_label, f"decline_qa_{check}", "danger"))
+    if twin_url:
+        buttons.append(_button("查看排程", {
+            "type": "open_url", "default_url": twin_url + "#shared-bench-calendar",
+        }))
     sources = list(dict.fromkeys(str(lead.url) for lead in leads))
     buttons.extend(
         _button(
@@ -1664,10 +1707,12 @@ def _delivery_notification(
     )
     if title == "本单验收排程":
         title = "验收排程已确定"
-    if current_revision and title.startswith("建议"):
+    if current_revision and title in {"待质检确认", "质检暂无法配合", "建议改为视频验收", "建议改期现场验收"}:
         update = {
             "delivery.remote_buyer_confirmed": "已记录买方同意视频验收。",
             "delivery.remote_qa_confirmed": "已记录我方质检确认。",
+            "delivery.remote_qa_time_confirmed": "已确认质检档期。",
+            "delivery.remote_qa_video_confirmed": "已确认视频见证能力。",
         }.get(kind)
         if update:
             sections = (("网页更新", update), *sections)
@@ -1791,6 +1836,12 @@ def _response_for(
         else:
             raise APIError(409, "feishu_workflow_disabled", "此商机的文件处理流程未启用。")
         return _report_result_card(db, settings, updated, finding)
+    if job.operation == "delivery_recovery":
+        from app.integrations.feishu_delivery import apply_recovery_action
+
+        result = apply_recovery_action(db, settings, identity, deal, job)
+        db.refresh(deal)
+        return _delivery_card(settings, deal, result)
     if job.operation == RECOVERY_RESEARCH:
         from app.integrations.feishu_delivery import refresh_recovery_research
 
@@ -1868,6 +1919,7 @@ def _response_for(
                         allow_changes=not is_question, video_decision_only=has_answer_plan,
                     )
                     if result:
+                        db.refresh(deal)
                         return _delivery_card(settings, deal, result)
             if has_answer_plan:
                 return _workspace_answer_card(
@@ -1943,7 +1995,7 @@ def _claim(db: Session) -> FeishuInbox | None:
             earlier.chat_id == FeishuInbox.chat_id,
             earlier.user_id == FeishuInbox.user_id,
             earlier.finished_at.is_(None),
-            earlier.operation != RECOVERY_RESEARCH,
+            earlier.operation.not_in((RECOVERY_RESEARCH, CALENDAR_SYNC)),
             earlier.last_error.is_distinct_from(WORKSPACE_REPLY_RETRY),
             earlier.id < FeishuInbox.id,
         )
@@ -1956,7 +2008,7 @@ def _claim(db: Session) -> FeishuInbox | None:
             FeishuInbox.available_at <= now,
             ~prior_actor_job,
         )
-        .order_by(case((FeishuInbox.operation == RECOVERY_RESEARCH, 1), else_=0), FeishuInbox.id)
+        .order_by(case((FeishuInbox.operation.in_((RECOVERY_RESEARCH, CALENDAR_SYNC)), 1), else_=0), FeishuInbox.id)
         .limit(1)
         .with_for_update(skip_locked=True)
     )
@@ -2008,6 +2060,12 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         _finish_job(db, job, "lease_expired")
         return "failed"
     try:
+        if job.operation == CALENDAR_SYNC:
+            from app.integrations.feishu_calendar import reconcile_calendar
+
+            reconcile_calendar(db, settings, upstream, job)
+            _finish_job(db, job)
+            return "delivered"
         if job.response is None:
             try:
                 response = _response_for(db, settings, upstream, job, identity)

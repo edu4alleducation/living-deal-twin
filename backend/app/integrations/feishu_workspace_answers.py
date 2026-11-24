@@ -452,7 +452,7 @@ def _deal_sources(
         disruption = order.record.disruption if order else None
         if disruption and disruption.buyer_video_declined:
             facts.append("The buyer declined remote witnessing. The original slot is held pending a replacement.")
-        elif disruption and disruption.buyer and disruption.qa:
+        elif disruption and disruption.buyer and not disruption.pending_qa():
             facts.append("Buyer and QA confirmations for remote witnessing are on record.")
         elif disruption:
             facts.append("Inspection disruption is pending the remaining approvals.")

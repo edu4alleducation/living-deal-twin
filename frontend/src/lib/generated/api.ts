@@ -1188,6 +1188,12 @@ export interface components {
             /** Leads */
             leads?: components["schemas"]["RecoveryLead"][];
             qa?: components["schemas"]["Receipt"] | null;
+            /** Qa Blocked */
+            qa_blocked?: {
+                [key: string]: components["schemas"]["Receipt"];
+            };
+            qa_time?: components["schemas"]["Receipt"] | null;
+            qa_video?: components["schemas"]["Receipt"] | null;
             reported: components["schemas"]["Receipt"];
             /** Research Status */
             research_status?: ("pending" | "ready" | "unavailable") | null;
@@ -1705,7 +1711,7 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "buyer" | "qa" | "reschedule" | "restore_onsite" | "decline_video" | "reopen_video";
+            decision: "buyer" | "qa" | "qa_time" | "qa_video" | "decline_qa_time" | "decline_qa_video" | "reschedule" | "restore_onsite" | "decline_video" | "reopen_video";
             /** New Start */
             new_start?: string | null;
         };

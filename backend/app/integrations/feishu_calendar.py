@@ -1,0 +1,88 @@
+"""Mirror the authoritative inspection assignment onto the designated Feishu calendar."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from uuid import NAMESPACE_URL, UUID, uuid5
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import Settings
+from app.db.models import Workspace
+from app.integrations.feishu_http import FeishuClient
+from app.integrations.feishu_models import FeishuInbox
+from app.services import delivery
+
+
+def reconcile_calendar(db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox) -> None:
+    # Re-read under the same lock as schedule changes. A delayed job always sees the latest plan.
+    calendar_id = job.parameters["calendar_id"]
+    if calendar_id != settings.feishu_calendar_id:
+        return
+    workspace = db.scalar(select(Workspace).where(Workspace.id == job.workspace_id).with_for_update())
+    if workspace is None:
+        return
+    deal_id = UUID(job.parameters["deal_id"])
+    previous = db.scalar(select(FeishuInbox).where(
+        FeishuInbox.operation == job.operation,
+        FeishuInbox.workspace_id == job.workspace_id,
+        FeishuInbox.parameters["deal_id"].as_string() == str(deal_id),
+        FeishuInbox.parameters["calendar_id"].as_string() == calendar_id,
+        FeishuInbox.finished_at.is_not(None),
+        FeishuInbox.last_error.is_(None),
+        FeishuInbox.response.is_not(None),
+    ).order_by(FeishuInbox.finished_at.desc(), FeishuInbox.id.desc()).limit(1))
+    state = previous.response if previous and previous.response else {}
+    event_id = state.get("event_id")
+    generation = state.get("generation", 0)
+    order = next((item for item in delivery.schedule(db, workspace).orders if item.deal_id == deal_id), None)
+    plan = order.assignment if order else None
+    if not plan:
+        if event_id:
+            upstream.remove_calendar_event(calendar_id, event_id)
+            job.response = {"generation": generation + 1}
+        return
+    confirmed = plan.mode in {"onsite", "remote"}
+    if not confirmed and not event_id:
+        return
+    mode = {"onsite": "现场验收", "remote": "视频验收"}.get(plan.mode, "验收调整待确认")
+    title = f"{mode} · {order.title}"[:180]
+    from app.integrations.feishu import _case_link
+
+    description = _case_link(settings, deal_id)
+    fingerprint = hashlib.sha256(json.dumps([
+        title, description, plan.slot.start.isoformat(), plan.test_end.isoformat(), confirmed,
+    ], ensure_ascii=False).encode()).hexdigest()
+    if state.get("fingerprint") != fingerprint:
+        event_id = upstream.put_calendar_event(
+            calendar_id, event_id,
+            uuid5(NAMESPACE_URL, f"feishu-calendar/{calendar_id}/{deal_id}/{generation}"),
+            title, description, plan.slot.start, plan.test_end, busy=confirmed,
+        )
+    job.response = {"event_id": event_id, "fingerprint": fingerprint, "generation": generation}
+
+
+def enqueue_calendar_reset(db: Session, settings: Settings, workspace_id: UUID) -> None:
+    """Keep event references until the normal worker can remove the workspace's bookings."""
+    from app.integrations.feishu import CALENDAR_SYNC, _enqueue_outbound, _identity
+
+    rows = db.scalars(select(FeishuInbox).where(
+        FeishuInbox.operation == CALENDAR_SYNC,
+        FeishuInbox.workspace_id == workspace_id,
+        FeishuInbox.parameters["calendar_id"].as_string() == settings.feishu_calendar_id,
+        FeishuInbox.finished_at.is_not(None),
+        FeishuInbox.last_error.is_(None),
+        FeishuInbox.response.is_not(None),
+    ).order_by(FeishuInbox.finished_at.desc(), FeishuInbox.id.desc()))
+    seen = set()
+    for row in rows:
+        deal_id = row.parameters["deal_id"]
+        if deal_id in seen:
+            continue
+        seen.add(deal_id)
+        if row.response.get("event_id") and _identity(db, settings, row):
+            _enqueue_outbound(db, row, CALENDAR_SYNC, {
+                "calendar_id": settings.feishu_calendar_id, "deal_id": deal_id, "reset": True,
+            })

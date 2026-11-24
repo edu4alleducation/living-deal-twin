@@ -94,12 +94,18 @@ def reset_deals(
                 .exists(),
             )
         )
+        from app.integrations.feishu import CALENDAR_SYNC
+        from app.integrations.feishu_calendar import enqueue_calendar_reset
+
+        if settings.feishu_calendar_id:
+            enqueue_calendar_reset(db, settings, workspace)
         # Retain event IDs for replay protection and remove old cards from routing and dedupe.
         db.execute(
             update(FeishuInbox)
             .where(
                 FeishuInbox.workspace_id == workspace,
                 FeishuInbox.finished_at.is_not(None),
+                FeishuInbox.operation != CALENDAR_SYNC,
             )
             .values(parameters={}, response=None)
         )

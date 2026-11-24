@@ -65,6 +65,7 @@ def webhooks(tmp_path, monkeypatch):
         feishu_verification_token=TOKEN,
         feishu_encrypt_key=None,
         feishu_tenant_key=TENANT,
+        feishu_calendar_id=None,
         feishu_workspace_id=DEMO_WORKSPACE_ID,
         feishu_user_bindings={ACTOR: DEMO_USER_ID},
         feishu_p100_demo=False,
@@ -76,6 +77,7 @@ def webhooks(tmp_path, monkeypatch):
         job_secret="mock-job-secret",
         local_fixture_access=True,
         mock_delivery_failures=0,
+        calendar_calls=[],
         eori_timeouts=0,
         delivery_rate_limits=0,
         research_rate_limits=0,
@@ -340,6 +342,11 @@ def webhooks(tmp_path, monkeypatch):
         if request.url.path.endswith("/tenant_access_token/internal"):
             return httpx.Response(200, json={"code": 0, "tenant_access_token": "tenant-token"})
         assert request.headers["Authorization"] == "Bearer tenant-token"
+        if "/calendar/v4/calendars/" in request.url.path:
+            settings.calendar_calls.append(request)
+            if request.method == "POST":
+                return httpx.Response(200, json={"code": 0, "data": {"event": {"event_id": "feishu-event"}}})
+            return httpx.Response(200, json={"code": 0})
         if "/resources/" in request.url.path:
             downloads.append(request.url)
             return httpx.Response(200, content=settings.files.get(request.url.path, PDF))
@@ -2171,7 +2178,9 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         "他们同意周三": ("contextual_approval", "他们同意周三"),
         "周二能发货吗？": ("contextual_approval", "同意远程见证"),
         "见证那位临时赶不过来了": ("delay", "见证那位临时赶不过来了"),
-        "质检说视频那边他们能接手": ("qa", "质检说视频那边他们能接手"),
+        "质检说视频那边他们能接手": ("qa", "质检说视频那边他们能接手", "unspecified", {
+            "qa_checks": {"video": {"decision": "confirm", "quote": "视频那边他们能接手"}},
+        }),
         "Friday works for them": ("contextual_approval", "Friday works for them", "different"),
         "那边回了，照原计划走就行": ("contextual_approval", "照原计划走就行"),
         "那我这单排在哪？": ("schedule", ""),
@@ -2313,7 +2322,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "建议改为视频验收" in delay
     assert "验收先保留 11-24（周二）09:00" in delay
     assert "预计 11-27（周五）11:00 到货，预计按时" in delay
-    assert "买方同意改用视频验收" in delay and "我方质检确认" in delay
+    assert "买方同意改用视频验收" in delay and "质检档期" in delay
     assert "11-25（周三）09:00" not in delay
     assert "知乎调研中" in delay and "知乎依据" not in delay and "#shared-bench-calendar" in delay
     disrupted = assert_schedule("remote_pending")
@@ -2344,7 +2353,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     update("wrong_time_consent", "买方同意周二 15:00 远程见证。")
     assert not assert_schedule("remote_pending")["buyer"]
     ambiguous = update("ambiguous_consent", "他们同意周二")
-    assert "是买方同意视频验收，还是我方质检确认能在原定时间配合" in ambiguous
+    assert "是买方同意视频验收，还是我方质检确认" in ambiguous
     record = assert_schedule("remote_pending")
     assert not record["buyer"] and not record["qa"]
     recovery_url = f"/api/v1/deals/{twin}/delivery/recovery"
@@ -2364,8 +2373,8 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert windows[at(25, 11)]["assignment"]["lateness_seconds"] == 19 * 60 * 60
     assert client.post(recovery_url, json={**body, "decision": "qa"}).status_code == 409
     one_pending = update("buyer_consent", "买方说周二没问题")
-    assert "我方质检确认" in one_pending
-    assert "买方同意改用视频验收" not in one_pending
+    assert "质检档期" in one_pending and "视频见证能力" in one_pending
+    assert "买方同意改用视频验收 ✅" in one_pending
     record = assert_schedule("remote_pending")
     assert record["buyer"]["actor"] == str(DEMO_USER_ID)
     assert record["buyer"]["message_id"] is None and not record["qa"]
@@ -2378,9 +2387,21 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert not assert_schedule("remote_pending")["qa"]
     update("unsupported_model_quote", "周二能发货吗？")
     assert not assert_schedule("remote_pending")["qa"]
-    final = update("qa_consent", "他们同意周二")
+    ambiguous = update("qa_consent", "他们同意周二")
+    assert "请确认质检事项" in ambiguous
+    assert not assert_schedule("remote_pending")["qa"]
+    partial = "质检说时间可以，视频还要等答复。"
+    settings.delivery_intents[partial] = ("qa", partial, "matches", {
+        "qa_checks": {"time": {"decision": "confirm", "quote": "时间可以"}},
+    })
+    partial_reply = update("qa_time", partial)
+    assert "质检档期已确认" in partial_reply
+    assert "确认视频" in partial_reply and "确认时间" not in partial_reply
+    record = assert_schedule("remote_pending")
+    assert record["qa_time"]["message_id"] == "om_qa_time" and not record["qa"]
+    final = update("qa_video", "那边回了，照原计划走就行")
     assert "视频验收已确认" in final and "预计按时" in final
-    assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
+    assert assert_schedule("remote")["qa_video"]["message_id"] == "om_qa_video"
     assert "请核对远程见证时间" in update("wrong_refusal_slot", "买方不接受周三视频验收。")
     vague = "那边说这次不能开视频。"
     settings.delivery_intents[vague] = ("video_refusal", vague, "unspecified", {
@@ -2472,7 +2493,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert f"/twins/{twin}" in urgency_reply
     assert f"/twins/{other}" in urgency_reply
     update("confirm_again", "他们同意周二")
-    assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
+    assert assert_schedule("remote")["qa_video"]["message_id"] == "om_qa_video"
     primary = client.get(f"/api/v1/deals/{twin}/delivery").json()
     other_path = f"/api/v1/deals/{other}/delivery"
     assert "本单验收排程" in update("other_priority", "那我这单排在哪？", other_anchor)
@@ -2482,19 +2503,41 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     wrong_day = update("other_wrong_day", "Friday works for them", other_anchor)
     assert "请核对远程见证时间" in wrong_day
     other_disruption = client.get(other_path).json()["record"]["disruption"]
-    assert other_disruption["qa"]["message_id"] == "om_other_qa"
+    assert other_disruption["qa_video"]["message_id"] == "om_other_qa"
     assert other_disruption["buyer"] is None
-    final = update("other_buyer", "那边回了，照原计划走就行", other_anchor)
-    assert "视频验收已确认" in final and "预计按时" in final
+    ambiguous = update("other_ambiguous", "那边回了，照原计划走就行", other_anchor)
+    assert "请确认是哪一方" in ambiguous
+    buyer_text = "买方同意这次视频验收。"
+    settings.delivery_intents[buyer_text] = ("buyer", buyer_text)
+    buyer_card = update("other_buyer", buyer_text, other_anchor)
+    assert "待质检确认" in buyer_card and "确认时间" in buyer_card
+    button = next(
+        component for component in json.loads(buyer_card)["body"]["elements"]
+        if component.get("text", {}).get("content") == "确认时间"
+    )
+    assert button["type"] == "primary_filled"
+    action = {
+        "schema": "2.0", "header": _header("qa-time-button", "card.action.trigger"),
+        "event": {
+            "operator": {"open_id": ACTOR, "tenant_key": TENANT},
+            "host": "im_message", "context": {"open_chat_id": CHAT, "open_message_id": other_anchor},
+            "action": {"value": button["behaviors"][0]["value"]},
+        },
+    }
+    for _ in range(2):
+        assert client.post(f"{ROOT}/cards", json=action).json()["toast"]["type"] == "info"
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "视频验收已确认" in deliveries[-1]["content"]
     other_disruption = client.get(other_path).json()["record"]["disruption"]
     assert other_disruption["buyer"]["message_id"] == "om_other_buyer"
+    assert other_disruption["qa_time"]["message_id"] == other_anchor
     assert client.get(f"/api/v1/deals/{twin}/delivery").json() == primary
     intent_inputs = {
         item["message"]: item for item in settings.analysis_requests
         if item.get("purpose") == "delivery_intent"
     }
     assert intent_inputs["他们同意周二"]["factory_test_start"] == at(24, 9)
-    assert intent_inputs["那边回了，照原计划走就行"]["factory_test_start"] == at(25, 9)
+    assert intent_inputs[buyer_text]["factory_test_start"] == at(25, 9)
 
     web_refusal = client.post(recovery_url, json={
         "base_revision": primary["revision"], "current_start": at(24, 9), "decision": "decline_video",
@@ -2554,7 +2597,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         confirmed_switch: ("restore_onsite", confirmed_switch, "matches", {"confirms_onsite_switch": True}),
         tentative: ("restore_onsite", "可能又能来", "unspecified", {"tentative": True}),
     })
-    assert "请确认" in update("delay_after_move", pending_delay)
+    assert "确认进度" in update("delay_after_move", pending_delay)
     assert "请核对原验收时间" in update("restoration_wrong_time", wrong_time)
     assert "待确认验收员能否到场" in update("tentative_restoration", tentative)
     before_restore = client.get(f"/api/v1/deals/{twin}/delivery").json()
@@ -2614,6 +2657,27 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "知乎调研暂不可用" in deliveries[-1]["content"]
     failed = client.get(f"/api/v1/deals/{twin}/delivery").json()["record"]["disruption"]
     assert failed["research_status"] == "unavailable" and not failed["leads"]
+
+    settings.feishu_calendar_id = "bench@group.calendar.feishu.cn"
+    assert "现场验收已恢复" in update("calendar_initial_onsite", clear_reversal)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert [request.method for request in settings.calendar_calls] == ["POST"]
+    assert "现场验收" in json.loads(settings.calendar_calls[0].content)["summary"]
+    update("calendar_disruption", pending_delay)
+    client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
+    assert json.loads(settings.calendar_calls[-1].content)["free_busy_status"] == "free"
+
+    for action in ("buyer", "qa_time", "qa_video"):
+        current = client.get(f"/api/v1/deals/{twin}/delivery").json()
+        result = client.post(recovery_url, json={
+            "base_revision": current["revision"], "decision": action, "current_start": at(25, 11),
+        })
+        assert result.status_code == 200, result.json()
+        client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
+    requests = settings.calendar_calls
+    assert [request.method for request in requests] == ["POST", "PATCH", "PATCH"]
+    assert requests[-1].url.path.endswith("/events/feishu-event")
+    assert "视频验收" in json.loads(requests[-1].content)["summary"]
 
 
 def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhooks):

@@ -8,8 +8,10 @@ import json
 import time
 import uuid
 from collections.abc import Mapping
+from datetime import datetime
 from email.message import Message
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from cryptography.hazmat.primitives import padding
@@ -185,6 +187,41 @@ class FeishuClient:
             )
         message_id = json_object(result.get("data")).get("message_id")
         return message_id if isinstance(message_id, str) else None
+
+    def put_calendar_event(
+        self, calendar_id: str, event_id: str | None, create_key: uuid.UUID,
+        title: str, description: str, start: datetime, end: datetime, *, busy: bool = True,
+    ) -> str:
+        path = f"/open-apis/calendar/v4/calendars/{quote(calendar_id, safe='')}/events"
+        payload = {
+            "summary": title,
+            "description": description,
+            "start_time": {"timestamp": str(int(start.timestamp())), "timezone": "Asia/Shanghai"},
+            "end_time": {"timestamp": str(int(end.timestamp())), "timezone": "Asia/Shanghai"},
+            "visibility": "default",
+            "free_busy_status": "busy" if busy else "free",
+        }
+        headers = self._headers()
+        if event_id:
+            self._response_json(self.client.patch(
+                f"{path}/{quote(event_id, safe='')}", headers=headers, json=payload,
+            ))
+            return event_id
+        data = self._response_json(self.client.post(
+            path, headers=headers, params={"idempotency_key": str(create_key)}, json=payload,
+        ))
+        event = json_object(json_object(data.get("data")).get("event"))
+        result = event.get("event_id")
+        if not isinstance(result, str) or not result:
+            raise FeishuUpstreamError()
+        return result
+
+    def remove_calendar_event(self, calendar_id: str, event_id: str) -> None:
+        path = f"/open-apis/calendar/v4/calendars/{quote(calendar_id, safe='')}/events"
+        result = self.client.delete(f"{path}/{quote(event_id, safe='')}", headers=self._headers())
+        if result.status_code == 404 and parse_json(result.content).get("code") == 193001:
+            return  # Feishu has already removed the event.
+        self._response_json(result)
 
     def get_message(self, message_id: str) -> dict[str, Any]:
         result = self._response_json(

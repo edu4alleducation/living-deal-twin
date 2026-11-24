@@ -91,14 +91,28 @@ class RecoveryLead(StrictModel):
         return self
 
 
+QACheck = Literal["time", "video"]
+QA_CHECKS: tuple[QACheck, ...] = ("time", "video")
+RemoteParty = Literal["buyer", "qa", "qa_time", "qa_video"]
+
+
 class Disruption(StrictModel):
     slot: TestSlot
     reported: Receipt
     buyer: Receipt | None = None
     qa: Receipt | None = None
+    qa_time: Receipt | None = None
+    qa_video: Receipt | None = None
+    qa_blocked: dict[QACheck, Receipt] = Field(default_factory=dict)
     buyer_video_declined: Receipt | None = None
     leads: list[RecoveryLead] = Field(default_factory=list, max_length=3)
     research_status: Literal["pending", "ready", "unavailable"] | None = None
+
+    def qa_receipt(self, check: QACheck) -> Receipt | None:
+        return (self.qa_time if check == "time" else self.qa_video) or self.qa
+
+    def pending_qa(self) -> tuple[QACheck, ...]:
+        return tuple(check for check in QA_CHECKS if not self.qa_receipt(check))
 
 
 class Reschedule(StrictModel):
@@ -361,7 +375,7 @@ def candidate(order: ScheduledOrder, slot: TestSlot, *, fastest: bool = False) -
         if record.disruption.buyer_video_declined:
             mode = "remote_declined"
         else:
-            mode = "remote" if record.disruption.buyer and record.disruption.qa else "remote_pending"
+            mode = "remote" if record.disruption.buyer and not record.disruption.pending_qa() else "remote_pending"
     return Assignment(
         slot=slot, test_end=end, freight=chosen, mode=mode,
         lateness_seconds=max(0, int((chosen.arrival - inputs.due_at).total_seconds())),
@@ -380,7 +394,8 @@ def decline_remote(order: ScheduledOrder, receipt: Receipt) -> bool:
 
 
 def confirm_remote(
-    order: ScheduledOrder, party: Literal["buyer", "qa"], receipt: Receipt, *, reopen: bool = False,
+    order: ScheduledOrder, party: RemoteParty, receipt: Receipt, *, reopen: bool = False,
+    decline_qa: bool = False,
 ) -> bool:
     disruption = order.record.disruption
     if not disruption or not order.assignment or not disruption.slot.same_window(order.assignment.slot):
@@ -391,10 +406,30 @@ def confirm_remote(
         disruption.buyer_video_declined = None
     elif reopen:
         raise APIError(409, "delivery_video_not_declined", "当前视频验收无需重新开启。")
-    if getattr(disruption, party):
-        return False
-    setattr(disruption, party, receipt)
-    return True
+    if party == "buyer":
+        if disruption.buyer:
+            return False
+        disruption.buyer = receipt
+        return True
+    checks = QA_CHECKS if party == "qa" else ("time",) if party == "qa_time" else ("video",)
+    if disruption.qa and decline_qa:
+        disruption.qa_time = disruption.qa_receipt("time")
+        disruption.qa_video = disruption.qa_receipt("video")
+        disruption.qa = None
+    changed = False
+    for check in checks:
+        if decline_qa:
+            if check in disruption.qa_blocked:
+                continue
+            disruption.qa_blocked[check] = receipt
+            setattr(disruption, f"qa_{check}", None)
+        else:
+            if disruption.qa_receipt(check):
+                continue
+            disruption.qa_blocked.pop(check, None)
+            setattr(disruption, f"qa_{check}", receipt)
+        changed = True
+    return changed
 
 
 def confirm_reschedule(order: ScheduledOrder, target: TestSlot, receipt: Receipt) -> bool:
@@ -504,7 +539,7 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
         if order.record.disruption:
             current = order.assignment
             alternative = order.best_onsite_alternative()
-            if current.mode == "remote_declined":
+            if current.mode == "remote_declined" or order.record.disruption.qa_blocked:
                 order.recommended_recovery = "onsite" if alternative else None
             else:
                 order.recommended_recovery = "onsite" if alternative and (

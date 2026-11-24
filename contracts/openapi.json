@@ -1484,6 +1484,39 @@
               }
             ]
           },
+          "qa_blocked": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Receipt"
+            },
+            "propertyNames": {
+              "enum": [
+                "time",
+                "video"
+              ]
+            },
+            "title": "Qa Blocked",
+            "type": "object"
+          },
+          "qa_time": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "qa_video": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "reported": {
             "$ref": "#/components/schemas/Receipt"
           },
@@ -2927,6 +2960,10 @@
             "enum": [
               "buyer",
               "qa",
+              "qa_time",
+              "qa_video",
+              "decline_qa_time",
+              "decline_qa_video",
               "reschedule",
               "restore_onsite",
               "decline_video",
