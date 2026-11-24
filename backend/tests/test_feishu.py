@@ -3108,6 +3108,12 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     assert f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
     ask("workspace_summary", "这单帮我总结一下", None, in_thread=True)
     assert "North Pier equipment" in deliveries[-1]["content"]
+    ask("workspace_summary_and_missing", "给我一个简短摘要，现在还缺什么？", {
+        **plan, "portfolio": False, "current_fact": "missing", "refers_to_thread": True,
+    }, in_thread=True)
+    combined = deliveries[-1]["content"]
+    assert "North Pier equipment" in combined
+    assert "报价前还需处理" in combined or "没有待补的报价核验项" in combined
     ask("workspace_deadline_and_quote", "这笔报价最迟什么时候交？现在能报价了吗？", {
         **plan, "portfolio": False, "current_fact": "quote_overview",
     }, in_thread=True)

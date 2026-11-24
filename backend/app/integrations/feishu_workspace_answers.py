@@ -77,6 +77,10 @@ MEASURED_RESULT = re.compile(r"实测|测得|录得|\b(?:measured|recorded|achie
 EXCLUDED_MEASUREMENT = re.compile(
     r"未测|未达到|不适用|仅校准|\b(?:no|not|without|calibration only)\b", re.I,
 )
+MISSING_REQUIREMENT = re.compile(
+    r"还(?:差|缺|要补)什么|还(?:差|缺)哪些|what.{0,12}(?:missing|outstanding)", re.I,
+)
+DEAL_SUMMARY = re.compile(r"总结|捋一下|摘要|简报|summari[sz]e|give me (?:a|the) rundown", re.I)
 
 
 class WorkspaceQuery(StrictModel):
@@ -138,8 +142,9 @@ Use deals for specific or multiple opportunities, blockers, statuses, owners and
 If a single deal question asks only for the existing inspection time or quote readiness,
 set current_fact to inspection or quote. Use none for alternatives, comparisons, explanations
 or speculative requests. Set refers_to_thread for a request about the current discussion.
-For a concise single-deal recap set current_fact=summary; for what evidence is missing or
-blocking quotation use missing; for the quotation deadline use deadline; for the inspection and
+For a concise single-deal recap set current_fact=summary, including a recap that also asks
+what is missing. For a question only about missing or blocking evidence use missing.
+For the quotation deadline use deadline; for the inspection and
 delivery dates together or the expected arrival alone use timeline. For a question asking
 which deal to handle first or which is most urgent, set portfolio=true and priority=true.
 For a single question asking both when a quote is due and whether it can proceed, set
@@ -250,6 +255,11 @@ def plan_workspace_question(
                     and plan.current_fact in {"quote", "deadline"}
                     and not plan.portfolio and plan.sources == ["deals"]
                 )
+                or (
+                    fallback.current_fact == "summary"
+                    and plan.current_fact == "missing" and MISSING_REQUIREMENT.search(question)
+                    and not plan.portfolio and plan.sources == ["deals"]
+                )
             ):
                 return fallback if not plan.sources else plan.model_copy(update={
                     "priority": fallback.priority,
@@ -291,8 +301,8 @@ def _deal_question_fallback(question: str, has_thread: bool) -> WorkspaceQuery |
                 date_order="updated", current_fact="quote_overview",
             )
         for kind, cue in (
-            ("missing", r"还(?:差|缺|要补)什么|还(?:差|缺)哪些|what.{0,12}(?:missing|outstanding)"),
-            ("summary", r"总结|捋一下|简报|summari[sz]e|give me (?:a|the) rundown"),
+            ("summary", DEAL_SUMMARY),
+            ("missing", MISSING_REQUIREMENT),
             ("deadline", r"报价.{0,10}(?:截止|最后期限).{0,12}(?:[?？]|哪|几)|quote deadline"),
             ("timeline", r"预计到货.{0,12}(?:[?？]|哪|几)|什么时候到货|expected arrival"),
         ):
@@ -746,6 +756,8 @@ def _recorded_fact(
             lines.append(
                 _recorded_fact(db, "deadline", deal, opportunity, delivery, order, question),
             )
+        if MISSING_REQUIREMENT.search(question):
+            lines.append(_recorded_fact(db, "missing", deal, opportunity, delivery, order, question))
         return "\n".join(lines)
     if kind == "timeline":
         inspection = _recorded_fact(db, "inspection", deal, opportunity, delivery, order, question)
