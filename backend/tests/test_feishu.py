@@ -1176,7 +1176,31 @@ def test_document_workflow(
 
     quote = f"{sku} at {condition}: observed {metric} was {observed} {unit}."
     report = file("om_ax_report", [quote], {"report": measurement(observed, quote)})
-    send(_message("ax_report", report, message_type="file"), card)
+    if os.getenv("FEISHU_LIVE_ZHIDA") == "1":
+        send(_message("ax_report", report, message_type="file"), card)
+    else:
+        def web_upload(label, pdf):
+            body = {"file": (label, pdf, "application/pdf")}
+            response = client.post(f"{url}/feishu-evidence", files=body)
+            assert response.status_code == 202, response.text
+            assert client.post(f"{url}/feishu-evidence", files=body).status_code == 202
+            assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+            assert deliveries[-1]["reply_in_thread"] is True
+            with sessions() as db:
+                queued = db.scalars(select(FeishuInbox).where(
+                    FeishuInbox.operation == "web_report",
+                ).order_by(FeishuInbox.id.desc())).first()
+                assert queued.finished_at is not None
+                assert queued.parameters["reply_to"] == initial_card
+                assert "upload_data" not in queued.parameters
+
+        assert f"/twins/{twin_id}?view=upload" in deliveries[0]["content"]
+        initial_card = "om_" + deliveries[0]["uuid"]
+        wrong = settings.files["/open-apis/im/v1/messages/om_mismatch/resources/file_source"]
+        web_upload("wrong.pdf", wrong)
+        assert "报告未匹配" in deliveries[-1]["content"]
+        assert state()["revision"] == before["revision"]
+        web_upload("matching.pdf", _text_pdf([quote]))
     assert "实测达标" in deliveries[-1]["content"], settings.analysis_responses
     assert f"{observed} {unit}" in deliveries[-1]["content"]
     assert "买方身份核实 ⚠️" in deliveries[-1]["content"]
@@ -1217,7 +1241,7 @@ def test_document_workflow(
             uuid.UUID(twin_id)
         ]
     assert state()["revision"] == final["revision"]
-    assert len(downloads) == (9 if os.getenv("FEISHU_LIVE_ZHIDA") == "1" else 10)
+    assert len(downloads) == 9
 
 
 @pytest.mark.parametrize(
@@ -2032,8 +2056,11 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
             card_elements = json.loads(delivery["content"])["body"]["elements"]
             buttons = [item for item in card_elements if item["tag"] == "button"]
             assert len(buttons) == 1
-            assert buttons[0]["text"]["content"] == "在网页中查看"
-            assert buttons[0]["behaviors"][0]["default_url"].endswith(f"/twins/{twin}")
+            uploading = delivery is intake
+            assert buttons[0]["text"]["content"] == ("上传资料" if uploading else "在网页中查看")
+            assert buttons[0]["behaviors"][0]["default_url"].endswith(
+                f"/twins/{twin}" + ("?view=upload" if uploading else "")
+            )
             assert "查看来源" not in delivery["content"]
             assert "仅核对询盘名称" not in delivery["content"]
             assert "公司资料确认可提供" not in delivery["content"]
@@ -2100,6 +2127,9 @@ def _release_queued_retry(sessions, *, minimum_wait):
 
 
 def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, deliveries):
+    from datetime import datetime
+    from unittest.mock import patch
+
     from app.db.models import Finding
 
     settings.delivery_intents = {
@@ -2342,6 +2372,19 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     schedule_reply = update("recorded_inspection", schedule_question)
     assert "视频验收已确认" in schedule_reply and "2026-11-24 09:00" in schedule_reply
     assert f"/twins/{twin}" in schedule_reply
+    urgency = "现在哪一单最急？"
+    settings.workspace_plans[urgency] = {
+        "sources": ["deals"], "terms": [], "portfolio": True, "priority": True,
+        "date_order": "updated",
+    }
+    with patch(
+        "app.integrations.feishu_workspace_answers.utc_now",
+        return_value=datetime.fromisoformat(at(24, 15)),
+    ):
+        urgency_reply = update("overdue_cutoff_priority", urgency)
+    assert "截货 2026-11-24 14:00 已过，需核实实际发运" in urgency_reply
+    assert f"/twins/{twin}" in urgency_reply
+    assert f"/twins/{other}" in urgency_reply
     update("confirm_again", "他们同意周二")
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
     primary = client.get(f"/api/v1/deals/{twin}/delivery").json()
@@ -2944,6 +2987,19 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     assert "2026-12-20" in deliveries[-1]["content"]
     assert f"/twins/{second}" in deliveries[-1]["content"]
     assert "North Pier equipment" not in deliveries[-1]["content"]
+    ask("workspace_priority_reason", "为什么先做这单？", None, in_thread=True)
+    assert "South Dock equipment" in deliveries[-1]["content"]
+    assert "2026-12-20" in deliveries[-1]["content"]
+    ask("workspace_followup", "那还差啥？", None, in_thread=True)
+    assert f"/twins/{second}" in deliveries[-1]["content"]
+    with sessions.begin() as db:
+        opportunity = db.get(Opportunity, db.get(Deal, second).opportunity_id)
+        opportunity.deadline_at = datetime(2026, 12, 22, 8, tzinfo=UTC)
+    ask("workspace_priority_tie", "哪笔最急？", {**plan, "priority": True}, in_thread=True)
+    ask("workspace_ambiguous_followup", "那还缺什么？", None, in_thread=True)
+    assert "你问的是哪一笔" in deliveries[-1]["content"]
+    assert f"/twins/{second}" in deliveries[-1]["content"]
+    assert f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
     ask("workspace_summary", "这单帮我总结一下", None, in_thread=True)
     assert "North Pier equipment" in deliveries[-1]["content"]
     ask("workspace_deadline_and_quote", "这笔报价最迟什么时候交？现在能报价了吗？", {

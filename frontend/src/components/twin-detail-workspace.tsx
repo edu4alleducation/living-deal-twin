@@ -41,13 +41,18 @@ function stageOptions(): Array<{ value: Stage; label: string }> {
   ];
 }
 
-type TwinDetailProps = { dealId: string; initialFinding?: string; initialEvidence?: boolean };
+type TwinDetailProps = {
+  dealId: string;
+  initialFinding?: string;
+  initialEvidence?: boolean;
+  feishuUpload?: boolean;
+};
 
 export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-function TwinDetailContent({ dealId, initialFinding, initialEvidence }: TwinDetailProps) {
+function TwinDetailContent({ dealId, initialFinding, initialEvidence, feishuUpload }: TwinDetailProps) {
   const sessionState = useSession();
   const nativeEvidence = sessionState.source === "backend";
   const [deal, setDeal] = useState<DealDetail | null>(null);
@@ -77,7 +82,7 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence }: TwinDeta
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [reviewDocumentId, setReviewDocumentId] = useState<string | null>(null);
-  const uploadIntent = useRef<{ actionId?: string } | null>(null);
+  const uploadIntent = useRef<{ actionId?: string; feishu?: boolean } | null>(null);
   const evidenceRequest = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -296,9 +301,9 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence }: TwinDeta
     }
   }
 
-  function beginUpload(actionId?: string) {
+  function beginUpload(actionId?: string, feishu = false) {
     if (!deal || busyAction || saving || !sessionState.session?.capabilities.includes("evidence_upload") || !deal.allowed_commands.includes("upload_evidence")) return;
-    uploadIntent.current = { actionId };
+    uploadIntent.current = { actionId, feishu };
     fileInputRef.current?.click();
   }
 
@@ -322,6 +327,12 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence }: TwinDeta
     setJob(null);
     setJobMessage("正在上传 PDF…");
     try {
+      if (intent.feishu) {
+        await productApi.submitFeishuEvidence(deal.id, file);
+        setToast("已提交核验。结果将发送到此商机的原飞书讨论。");
+        setJobMessage(null);
+        return;
+      }
       const accepted = await productApi.uploadDocument({
         subject: { type: "deal", id: deal.id, base_revision: deal.revision },
         file,
@@ -419,6 +430,15 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence }: TwinDeta
       <h1>{deal.title}</h1>
       <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : stageLabel(deal.commercial_stage)}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
     </header>
+    {feishuUpload ? <div className={styles.notice}>
+      <span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span>
+      <Button disabled={!nativeEvidence || busyAction !== null || saving ||
+        !sessionState.session?.capabilities.includes("evidence_upload") ||
+        !deal.allowed_commands.includes("upload_evidence")}
+      onClick={() => beginUpload(undefined, true)}>
+        上传资料
+      </Button>
+    </div> : null}
     {nativeEvidence && deal.status === "active" ? <DeliveryWorkflow key={deal.id} dealId={deal.id}
       state={deliveryCase} onTransition={phase => { if (phase === "ongoing") setPanel("delivery"); void loadDeal(); }} /> : null}
     {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}

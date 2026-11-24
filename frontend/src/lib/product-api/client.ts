@@ -187,6 +187,11 @@ export const productApi = {
         const init = json("POST", { base_revision: revision, command, reason });
         return await inBackendMode() ? backendDeal(await request<Schemas["DealDetail"]>(path, init)) : request<DealDetail>(path, init);
     },
+    async submitFeishuEvidence(dealId: string, file: File): Promise<void> {
+        const form = new FormData();
+        form.append("file", file);
+        await request(`/deals/${id(dealId)}/feishu-evidence`, { method: "POST", body: form });
+    },
     async uploadDocument(input: {
         subject: VersionedSubject;
         file: File;

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -40,6 +41,7 @@ from app.integrations.feishu_answers import answer_from_public_evidence, classif
 from app.integrations.feishu_workspace_answers import WorkspaceQuery, plan_workspace_question
 
 if TYPE_CHECKING:
+    from app.integrations.feishu_workspace_answers import WorkspaceAnswer
     from app.services.delivery import RecoveryLead, SharedSchedule
 from app.integrations.feishu_http import (
     FeishuClient,
@@ -56,6 +58,7 @@ from app.integrations.feishu_models import FeishuInbox, FeishuSelection
 from app.integrations.providers import ZHIDA_FAST, ProviderClient, ProviderRateLimit, UpstreamError
 from app.integrations.zhida import UNANSWERABLE
 from app.services.delivery import SCREENING_LABELS, case_view
+from app.services.mutations import require_editor
 
 router = APIRouter(prefix="/integrations/feishu", include_in_schema=False)
 MESSAGE_EVENT = "im.message.receive_v1"
@@ -89,6 +92,7 @@ RETRYABLE_CHECKS = {"feishu_analysis_retry", "feishu_clearance_retry"}
 INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
 THREAD_OPERATIONS = (*INTAKE_OPERATIONS, "open_deal", "status")
 RECOVERY_RESEARCH = "delivery_research"
+WEB_REPORT = "web_report"
 HELP = (
     "发送「商机列表」查看商机，发送「打开 商机ID」选择一个商机，发送「状态」查看当前状态。"
     "在商机讨论中直接提问，或发送「/summary」查看摘要。"
@@ -364,8 +368,53 @@ def enqueue_case_update(db: Session, settings: Settings, deal: Deal) -> None:
     _enqueue_outbound(db, subscriber, "case_update", {"deal_id": str(deal.id), "revision": deal.revision})
 
 
+def enqueue_web_report(
+    db: Session, settings: Settings, actor: Identity, deal_id: uuid.UUID, data: bytes, filename: str,
+) -> None:
+    require_editor(actor)
+    deal = _get_deal(db, actor, deal_id)
+    if deal.lifecycle_state != "active" or case_view(db, deal).phase == "rejected":
+        raise APIError(409, "feishu_case_closed", "此商机当前无法提交文件。")
+    if not settings.feishu_app_id or actor.workspace_id != settings.feishu_workspace_id:
+        raise APIError(404, "feishu_thread_unavailable", "此商机没有可用的飞书核验讨论。")
+    cards = db.scalars(select(FeishuInbox).where(
+        FeishuInbox.workspace_id == actor.workspace_id,
+        FeishuInbox.app_id == settings.feishu_app_id,
+        FeishuInbox.tenant_key == settings.feishu_tenant_key,
+        FeishuInbox.chat_id == settings.feishu_test_chat_id,
+        FeishuInbox.operation.in_(INTAKE_OPERATIONS),
+        FeishuInbox.parameters["deal_id"].as_string() == str(deal_id),
+        FeishuInbox.parameters["sent_message_id"].as_string().is_not(None),
+        FeishuInbox.finished_at.is_not(None),
+        FeishuInbox.last_error.is_(None),
+    ).order_by(FeishuInbox.finished_at.asc(), FeishuInbox.id))
+    for card in cards:
+        workflow = card.parameters.get("workflow", "p100")
+        enabled = settings.feishu_document_agent if workflow == "performance" else (
+            settings.feishu_p100_demo
+        )
+        if enabled and _identity(db, settings, card) and (
+            thread := _identifier(card.parameters.get("sent_message_id"))
+        ):
+            _enqueue_outbound(
+                db, card, WEB_REPORT,
+                {
+                    "deal_id": str(deal_id), "reply_to": thread, "workflow": workflow,
+                    "uploader_id": str(actor.user_id), "revision": deal.revision,
+                    "digest": hashlib.sha256(data).hexdigest(),
+                },
+                payload={
+                    "upload_data": base64.b64encode(data).decode("ascii"),
+                    "filename": filename.replace("\\", "/").rsplit("/", 1)[-1][:180],
+                },
+            )
+            return
+    raise APIError(404, "feishu_thread_unavailable", "此商机没有可用的飞书核验讨论。")
+
+
 def _enqueue_outbound(
     db: Session, recipient: FeishuInbox | FeishuSelection, operation: str, parameters: dict[str, Any],
+    *, payload: dict[str, Any] | None = None,
 ) -> None:
     event_key = uuid.uuid5(
         uuid.NAMESPACE_URL,
@@ -395,7 +444,7 @@ def _enqueue_outbound(
             user_id=recipient.user_id,
             workspace_id=recipient.workspace_id,
             operation=operation,
-            parameters=parameters,
+            parameters={**parameters, **(payload or {})},
             received_at=now,
             available_at=now,
         )
@@ -646,25 +695,159 @@ def _open_deal(db: Session, job: FeishuInbox, deal_id: uuid.UUID) -> None:
 
 def _workspace_answer_card(
     db: Session, settings: Settings, upstream: FeishuClient, identity: Identity, question: str,
-    *, thread: Deal | None = None, plan: WorkspaceQuery | None = None,
+    *, job: FeishuInbox, thread: Deal | None = None, plan: WorkspaceQuery | None = None,
 ) -> dict[str, Any]:
     from app.integrations.feishu_workspace_answers import answer_workspace
 
     answer = answer_workspace(
         db, identity, ProviderClient(upstream.client, settings), question, thread=thread, plan=plan,
     )
+    deal_ids = [
+        source.path.removeprefix("/twins/") for source in answer.sources
+        if source.for_followup and source.path.startswith("/twins/")
+        and _uuid(source.path.removeprefix("/twins/"))
+    ]
+    if deal_ids:
+        job.parameters = {
+            **job.parameters,
+            "answer_deals": list(dict.fromkeys(deal_ids)),
+            "answer_scope": _answer_scope(job),
+            "priority_reason": answer.text.partition("\n")[0][:500] if answer.priority else None,
+        }
+    upload_deal = None
+    if (
+        thread and plan and plan.current_fact in {"missing", "quote_overview"}
+        and identity.role in {"owner", "editor"}
+        and deal_ids == [str(thread.id)]
+        and db.scalar(select(Action.id).where(
+            Action.workspace_id == identity.workspace_id, Action.deal_id == thread.id,
+            Action.state == "open", Action.action_type.in_(EVIDENCE_ACTION_TYPES),
+        ).limit(1))
+    ):
+        upload_deal = thread.id
+    return _render_workspace_answer(settings, identity, answer, upload_deal=upload_deal)
+
+
+def _render_workspace_answer(
+    settings: Settings, identity: Identity, answer: WorkspaceAnswer,
+    *, upload_deal: uuid.UUID | None = None,
+) -> dict[str, Any]:
     if not answer.sources:
         return _text(answer.text)
     root = _case_link(settings, identity.workspace_id).partition("/twins/")[0]
-    buttons = [
-        _button(source.label, {"type": "open_url", "default_url": url})
-        for source in answer.sources
-        if (url := source.path if source.path.startswith("https://")
-            else root + source.path if root else "")
-    ]
+    buttons = []
+    for source in answer.sources:
+        url = source.path if source.path.startswith("https://") else root + source.path if root else ""
+        if url:
+            upload = upload_deal and source.path == f"/twins/{upload_deal}"
+            buttons.append(_button(
+                "上传资料" if upload else source.label,
+                {"type": "open_url", "default_url": url + "?view=upload" if upload else url},
+            ))
     return _card(
         "工作区问答", answer.text, buttons=buttons, template="purple",
         sections=(("下一步", "\n".join("• " + step for step in answer.steps)),),
+    )
+
+
+def _answer_scope(job: FeishuInbox) -> str:
+    return job.parameters.get("root_id") or job.parameters.get("reply_to") or (
+        job.parameters.get("parent_id") or ""
+    )
+
+
+def _contextual_workspace_reply(
+    db: Session, settings: Settings, upstream: FeishuClient, identity: Identity, job: FeishuInbox,
+) -> dict[str, Any] | None:
+    from app.integrations.feishu_workspace_answers import Source, WorkspaceAnswer
+    from app.integrations.zhida import AnalysisEvidence
+
+    question = job.parameters["question"]
+    reason = re.search(
+        r"(?:为啥|为什么|怎么).{0,10}(?:优先|先做|先处理|最急)|why.{0,24}(?:first|urgent)",
+        question, re.I,
+    )
+    # Follow strong reference cues automatically. An explicit reply can omit them.
+    cue = re.search(
+        r"^\s*(?:那(?:还|这|它|么|[，, ])|所以|then\b|and\b)|\b(?:that one|it)\b",
+        question, re.I,
+    )
+    missing = re.search(
+        r"(?:还)?(?:差|缺|要补)(?:什么|啥|哪些)|(?:什么|哪些).{0,8}没齐"
+        r"|what.{0,24}(?:missing|outstanding|still need)",
+        question, re.I,
+    )
+    if not (reason or missing):
+        return None
+    parent = job.parameters.get("parent_id")
+    scope = _answer_scope(job)
+    previous = list(db.scalars(select(FeishuInbox).where(
+        FeishuInbox.id < job.id,
+        FeishuInbox.app_id == job.app_id, FeishuInbox.tenant_key == job.tenant_key,
+        FeishuInbox.chat_id == job.chat_id, FeishuInbox.workspace_id == identity.workspace_id,
+        FeishuInbox.user_id == identity.user_id,
+        FeishuInbox.finished_at >= utc_now() - timedelta(minutes=20),
+        FeishuInbox.last_error.is_(None),
+        FeishuInbox.parameters["answer_deals"].as_string().is_not(None),
+        or_(
+            FeishuInbox.parameters["answer_scope"].as_string() == scope,
+            FeishuInbox.parameters["sent_message_id"].as_string() == parent if parent else False,
+        ),
+    ).order_by(FeishuInbox.id.desc()).limit(10)))
+    replied = next(
+        (item for item in previous if parent and item.parameters.get("sent_message_id") == parent),
+        None,
+    )
+    prior = replied or (previous[0] if previous and (cue or reason) else None)
+    if prior is None:
+        return None
+    deals = list(db.scalars(select(Deal).where(
+        Deal.workspace_id == identity.workspace_id, Deal.lifecycle_state == "active",
+        Deal.id.in_([key for value in prior.parameters["answer_deals"] if (key := _uuid(value))]),
+    ).order_by(Deal.title, Deal.id)))
+    if not deals:
+        return None
+    # An explicitly named case can select among the referenced cases.
+    named = [
+        deal for deal in db.scalars(select(Deal).where(
+            Deal.workspace_id == identity.workspace_id, Deal.lifecycle_state == "active",
+        ))
+        if deal.title.casefold() in question.casefold()
+    ]
+    if named:
+        named_ids = {item.id for item in named}
+        deals = [deal for deal in deals if deal.id in named_ids]
+        if not deals:
+            return None
+    chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if len(deals) > 1:
+        answer = WorkspaceAnswer(
+            "刚才提到多笔商机。你问的是哪一笔？"
+            if chinese else "We discussed several deals. Which one do you mean?",
+            sources=tuple(Source(
+                AnalysisEvidence(deal.id, deal.title, ""), f"/twins/{deal.id}", deal.title,
+            ) for deal in deals),
+        )
+        return _render_workspace_answer(settings, identity, answer)
+    deal = deals[0]
+    if reason and (prior_reason := prior.parameters.get("priority_reason")):
+        reason_text = ("刚才的排序依据 " if chinese else "The previous ranking was based on this. ")
+        answer = WorkspaceAnswer(
+            reason_text + prior_reason,
+            sources=(Source(AnalysisEvidence(deal.id, deal.title, ""), f"/twins/{deal.id}",
+                            deal.title),),
+        )
+        return _render_workspace_answer(settings, identity, answer)
+    if not missing:
+        return None
+    plan = WorkspaceQuery(
+        sources=["deals"], terms=[], portfolio=False, date_order="updated",
+        current_fact="missing", refers_to_thread=True,
+    )
+    if anchor := prior.parameters.get("answer_scope"):
+        job.parameters = {**job.parameters, "reply_to": anchor}
+    return _workspace_answer_card(
+        db, settings, upstream, identity, question, job=job, thread=deal, plan=plan,
     )
 
 
@@ -801,25 +984,7 @@ def _attach_pdf(
             )
         else:
             twin, finding = apply_demo_report(db, identity, target.id, file, filename)
-        title = "实测达标" if finding.status == "met" else "实测未达标"
-        if finding.check_key.startswith("buyer_document_"):
-            title = "文件已核验"
-        if finding.check_key == "market_import_clearance":
-            title = "进口清关资料已核对"
-        if finding.kind == "supplier_compliance_evidence":
-            title = {
-                "met": "包装合规资料已核对",
-                "not_met": "包装编号不匹配",
-            }.get(finding.status, "包装资料待人工复核")
-        result = finding.explanation
-        if finding.check_key == "market_product_compliance":
-            title = "符合性声明范围已核对"
-            result = ""
-        return _verification_card(
-            db, settings, twin, title, result=result,
-            template="green" if finding.status == "met" else "orange",
-            evidence_review=title == "包装资料待人工复核",
-        )
+        return _report_result_card(db, settings, twin, finding)
     if getattr(settings, "feishu_document_agent", False):
         return _enquiry(
             db, settings, upstream, job, identity,
@@ -1288,8 +1453,7 @@ def _verification_card(
     )
     if screening:
         template = "orange"
-        pending = ["在网页查看筛查详情，核对后再决定是否拒绝商机。"]
-        accepts_upload = False
+        pending.insert(0, "在网页查看筛查详情，核对后再决定是否拒绝商机。")
     elif not pending:
         approval = case_view(db, twin)
         if approval.phase == "review" and not approval.blockers:
@@ -1297,7 +1461,11 @@ def _verification_card(
     link = _case_link(settings, twin.id, screening.check_key if screening else None)
     if evidence_review and link:
         link = _case_link(settings, twin.id) + "?view=evidence"
-    buttons = [_button("在网页中复核" if evidence_review else "在网页中查看", {"type": "open_url", "default_url": link})] if link else []
+    button_label = "在网页中复核" if evidence_review else "在网页中查看"
+    if accepts_upload and not evidence_review and (upload_link := _case_link(settings, twin.id)):
+        button_label = "上传资料"
+        link = upload_link + "?view=upload"
+    buttons = [_button(button_label, {"type": "open_url", "default_url": link})] if link else []
     return _card(
         heading, note or subject, buttons=buttons,
         sections=(
@@ -1312,6 +1480,30 @@ def _verification_card(
         ),
         template=template,
         full_sections=True,
+    )
+
+
+def _report_result_card(
+    db: Session, settings: Settings, deal: Deal, finding: Finding,
+) -> dict[str, Any]:
+    title = "实测达标" if finding.status == "met" else "实测未达标"
+    if finding.check_key.startswith("buyer_document_"):
+        title = "文件已核验"
+    if finding.check_key == "market_import_clearance":
+        title = "进口清关资料已核对"
+    if finding.kind == "supplier_compliance_evidence":
+        title = {
+            "met": "包装合规资料已核对",
+            "not_met": "包装编号不匹配",
+        }.get(finding.status, "包装资料待人工复核")
+    result = finding.explanation
+    if finding.check_key == "market_product_compliance":
+        title = "符合性声明范围已核对"
+        result = ""
+    return _verification_card(
+        db, settings, deal, title, result=result,
+        template="green" if finding.status == "met" else "orange",
+        evidence_review=title == "包装资料待人工复核",
     )
 
 
@@ -1548,6 +1740,9 @@ def _response_for(
                 "deal_id": card.parameters["deal_id"],
                 "reply_to": card.parameters["sent_message_id"],
             }
+    if job.operation == "conversation":
+        if contextual := _contextual_workspace_reply(db, settings, upstream, identity, job):
+            return contextual
     if job.operation in {"conversation", "ask"} and "deal_id" not in job.parameters:
         if document := _uploaded_document(db, job, identity.workspace_id):
             from app.integrations.feishu_documents import answer_upload
@@ -1561,13 +1756,39 @@ def _response_for(
                 ProviderClient(upstream.client, settings), file, job.parameters["question"],
             ))
         if job.operation == "conversation":
-            return _workspace_answer_card(db, settings, upstream, identity, job.parameters["question"])
+            return _workspace_answer_card(
+                db, settings, upstream, identity, job.parameters["question"], job=job,
+            )
     deal_id = (
         uuid.UUID(job.parameters["deal_id"])
         if "deal_id" in job.parameters
         else _selected_deal(db, job)
     )
     deal = _get_deal(db, identity, deal_id)
+    if job.operation == WEB_REPORT:
+        uploader = _uuid(job.parameters["uploader_id"])
+        member = db.get(Membership, (job.workspace_id, uploader))
+        user = db.get(User, uploader)
+        if member is None or user is None or member.role not in {"owner", "editor"}:
+            raise APIError(403, "feishu_upload_forbidden", "你没有上传证据的权限。")
+        if deal.lifecycle_state != "active" or case_view(db, deal).phase == "rejected":
+            raise APIError(409, "feishu_case_closed", "此商机当前无法提交文件。")
+        actor = Identity(user.id, job.workspace_id, member.role, user.auth_subject)
+        data = base64.b64decode(job.parameters["upload_data"], validate=True)
+        filename = job.parameters["filename"]
+        if job.parameters["workflow"] == "performance" and settings.feishu_document_agent:
+            from app.integrations.feishu_documents import apply_report
+
+            updated, finding = apply_report(
+                db, actor, deal.id, data, filename, ProviderClient(upstream.client, settings),
+            )
+        elif job.parameters["workflow"] == "p100" and settings.feishu_p100_demo:
+            from app.integrations.feishu_p100 import apply_report as apply_demo_report
+
+            updated, finding = apply_demo_report(db, actor, deal.id, data, filename)
+        else:
+            raise APIError(409, "feishu_workflow_disabled", "此商机的文件处理流程未启用。")
+        return _report_result_card(db, settings, updated, finding)
     if job.operation == RECOVERY_RESEARCH:
         from app.integrations.feishu_delivery import refresh_recovery_research
 
@@ -1634,7 +1855,7 @@ def _response_for(
             plan = plan_workspace_question(provider, question, card is not None)
             if plan and (plan.sources or plan.public_topic):
                 return _workspace_answer_card(
-                    db, settings, upstream, identity, question, thread=deal, plan=plan,
+                    db, settings, upstream, identity, question, job=job, thread=deal, plan=plan,
                 )
             # An inquiry must never authorize a delivery update, including when the
             # language provider cannot produce a usable read-only plan.
@@ -1651,7 +1872,9 @@ def _response_for(
             if mode == "status":
                 return _status_card(db, settings, deal)
             if mode == "workspace":
-                return _workspace_answer_card(db, settings, upstream, identity, question, thread=deal)
+                return _workspace_answer_card(
+                    db, settings, upstream, identity, question, job=job, thread=deal,
+                )
         sections, finding_key = answer_from_public_evidence(
             db,
             upstream.client,
@@ -1741,6 +1964,8 @@ def _claim(db: Session) -> FeishuInbox | None:
 
 
 def _finish_job(db: Session, job: FeishuInbox, error: str | None = None) -> None:
+    if job.operation == WEB_REPORT:
+        job.parameters = {k: v for k, v in job.parameters.items() if k != "upload_data"}
     job.last_error = error
     job.finished_at = utc_now()
     db.commit()
@@ -1793,11 +2018,11 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                             **job.parameters,
                             "reply_to": card.parameters["sent_message_id"],
                         }
-                if job.operation == "attach" and error.code == "feishu_report_mismatch":
+                if job.operation in {"attach", WEB_REPORT} and error.code == "feishu_report_mismatch":
                     title = (
                         "合规文件未匹配" if error.details.get("document_label") else "报告未匹配"
                     )
-                    deal_id = _uuid(card.parameters.get("deal_id")) if card else None
+                    deal_id = _uuid((card or job).parameters.get("deal_id"))
                     if deal_id:
                         response = _verification_card(
                             db, settings, _get_deal(db, identity, deal_id), title,
@@ -1817,6 +2042,8 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                 _finish_job(db, job)
                 return "skipped"
             job.response = response
+            if job.operation == WEB_REPORT:
+                job.parameters = {k: v for k, v in job.parameters.items() if k != "upload_data"}
             db.commit()
         if job.operation == RECOVERY_RESEARCH:
             from app.integrations.feishu_delivery import active_research_disruption
@@ -1829,6 +2056,8 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
             job.chat_id, job.event_key, job.response, reply_to=job.parameters.get("reply_to")
         )
         if job.operation == "enquiry_prompt" or job.parameters.get("document_context") or (
+            job.parameters.get("answer_deals")
+        ) or (
             job.operation in THREAD_OPERATIONS
             and "deal_id" in job.parameters
             and job.response["msg_type"] == "interactive"

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from itertools import zip_longest
 from typing import Annotated, Literal
@@ -86,6 +86,7 @@ class Source:
     label: str
     direct_answer: str | None = None
     product_sku: str | None = None
+    for_followup: bool = True
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class WorkspaceAnswer:
     text: str
     steps: tuple[str, ...] = ()
     sources: tuple[Source, ...] = ()
+    priority: bool = False
 
 
 ROUTER = """
@@ -495,6 +497,7 @@ def _priority_sources(
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
     now = utc_now()
     milestones = []
+    dispatch_checks = []
     for deal, opportunity in db.execute(query):
         record = record_for(deal)
         if deal.commercial_stage == "lost" or record.rejected:
@@ -503,6 +506,9 @@ def _priority_sources(
             if order := orders.get(deal.id):
                 assignment = order.assignment
                 if assignment:
+                    cutoff = assignment.freight.cutoff
+                    if cutoff < now and _in_window(cutoff.astimezone(BEIJING).date(), plan):
+                        dispatch_checks.append((cutoff, deal))
                     for moment, labels in (
                         (assignment.slot.start, ("工厂验收", "Factory inspection")),
                         (assignment.freight.cutoff, ("截货", "Freight cutoff")),
@@ -528,8 +534,26 @@ def _priority_sources(
             continue
         if _in_window(moment.astimezone(BEIJING).date(), plan):
             milestones.append((moment, deal, labels[0 if chinese else 1]))
+    checks = sorted(dispatch_checks, key=lambda row: (row[0], row[1].id), reverse=True)[:3]
+    warnings = []
+    for cutoff, target in checks:
+        label = (
+            f"{target.title} · 截货 {_local_time(cutoff)} 已过，需核实实际发运"
+            if chinese else
+            f"{target.title} · Cutoff {_local_time(cutoff)} passed. Verify actual dispatch."
+        )
+        warnings.append(Source(
+            AnalysisEvidence(target.id, target.title, label), f"/twins/{target.id}",
+            target.title, for_followup=False,
+        ))
     if not milestones:
-        return []
+        if not warnings:
+            return []
+        reason = (
+            "暂无记录的待办节点。以下发运状态仍需核实（北京时间）。"
+            if chinese else "No next milestone is recorded. Verify these dispatches (Beijing time)."
+        )
+        return _with_priority_warnings([], warnings, reason)
     earliest, deal, label = min(milestones, key=lambda row: (row[0], row[1].id))
     tied = [row for row in milestones if row[0] == earliest]
     views = []
@@ -569,11 +593,23 @@ def _priority_sources(
             )
         )
         direct += "\n" + "\n".join(f"• {match.title} · {detail}" for match, detail in views)
-    return [
+    sources = [
         Source(AnalysisEvidence(match.id, match.title, detail), f"/twins/{match.id}", match.title,
                direct_answer=direct if index == 0 else None)
         for index, (match, detail) in enumerate(views)
     ]
+    return _with_priority_warnings(sources, warnings, direct)
+
+
+def _with_priority_warnings(
+    sources: list[Source], warnings: list[Source], reason: str,
+) -> list[Source]:
+    if not warnings:
+        return sources
+    note = reason + "\n" + "\n".join(f"• {warning.evidence.excerpt}" for warning in warnings)
+    existing = {source.path for source in sources}
+    combined = [*sources, *(warning for warning in warnings if warning.path not in existing)]
+    return [replace(combined[0], direct_answer=note), *combined[1:6]]
 
 
 def _aware(value: datetime) -> datetime:
@@ -1057,16 +1093,16 @@ def answer_workspace(
     sources = [source for group in zip_longest(*grouped) for source in group if source is not None][
         :6
     ]
-    if len(sources) == 1 and sources[0].direct_answer and not plan.public_topic:
-        return WorkspaceAnswer(sources[0].direct_answer, sources=(sources[0],))
     if plan.priority:
         if sources and sources[0].direct_answer:
-            return WorkspaceAnswer(sources[0].direct_answer, sources=tuple(sources))
+            return WorkspaceAnswer(sources[0].direct_answer, sources=tuple(sources), priority=True)
         return WorkspaceAnswer(
             "符合条件的商机没有记录待处理的报价截止或交付节点。"
             if re.search(r"[\u3400-\u9fff]", question)
             else "No matching deals have a recorded quote deadline or upcoming delivery milestone."
         )
+    if len(sources) == 1 and sources[0].direct_answer and not plan.public_topic:
+        return WorkspaceAnswer(sources[0].direct_answer, sources=(sources[0],))
     if not plan.portfolio and len(sources) > 1 and all(source.direct_answer for source in sources):
         chinese = bool(re.search(r"[\u3400-\u9fff]", question))
         return WorkspaceAnswer(

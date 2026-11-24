@@ -6,5 +6,10 @@ export default async function TwinDetailPage({ params, searchParams }: {
 }) {
   const { id } = await params;
   const { finding, view } = await searchParams;
-  return <TwinDetailWorkspace dealId={id} initialEvidence={view === "evidence"} initialFinding={typeof finding === "string" ? finding : undefined} />;
+  return <TwinDetailWorkspace
+    dealId={id}
+    initialEvidence={view === "evidence"}
+    feishuUpload={view === "upload"}
+    initialFinding={typeof finding === "string" ? finding : undefined}
+  />;
 }

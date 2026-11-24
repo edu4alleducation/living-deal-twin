@@ -576,6 +576,26 @@ def upload_document(
     )
 
 
+@router.post("/deals/{deal_id}/feishu-evidence", status_code=202)
+def submit_feishu_evidence(
+    deal_id: uuid.UUID,
+    file: UploadFile = File(),
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> dict[str, bool]:
+    from app.integrations.feishu import enqueue_web_report
+
+    data = file.file.read(MAX_PDF_BYTES + 1)
+    if len(data) > MAX_PDF_BYTES:
+        raise APIError(413, "pdf_too_large", "请选择 3 MB 以内的 PDF 文件。")
+    if not data.startswith(b"%PDF-"):
+        raise APIError(422, "invalid_pdf", "请选择有效的 PDF 文件。")
+    enqueue_web_report(db, settings, identity, deal_id, data, file.filename or "evidence.pdf")
+    db.commit()
+    return {"queued": True}
+
+
 @router.post("/deals/{deal_id}/documents/{document_id}/review", response_model=UpdatedTwin)
 def review_document(
     deal_id: uuid.UUID,
