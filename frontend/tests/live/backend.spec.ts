@@ -204,6 +204,48 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
   });
 });
 
+test("a queued Feishu evidence upload refreshes the open deal after review", async ({ page }) => {
+  const jobId = "00000000-0000-4000-8000-000000000099";
+  const receiptMessage = "实测报告与已有证据冲突，请人工复核。";
+  const refreshedTitle = "Opportunity after evidence review";
+  let receiptChecks = 0;
+  await page.goto(`/twins/${dealId}?view=upload`);
+  await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
+  const uploadButton = page.getByRole("button", { name: "上传资料", exact: true });
+  await expect(uploadButton).toBeEnabled();
+
+  await page.route(`**${dealUrl}/feishu-evidence`, route =>
+    route.fulfill({ status: 202, json: { queued: true, job_id: jobId } }),
+  );
+  await page.route(`**${dealUrl}/feishu-evidence/${jobId}`, route => {
+    receiptChecks += 1;
+    return route.fulfill({ json: receiptChecks === 1
+      ? { status: "queued" }
+      : { status: "checked", finding_status: "unresolved", message: receiptMessage } });
+  });
+  await page.route(`**${dealUrl}`, async route => {
+    const response = await route.fetch();
+    const deal = await response.json();
+    await route.fulfill({
+      response,
+      json: receiptChecks >= 2 ? { ...deal, title: refreshedTitle, revision: deal.revision + 1 } : deal,
+    });
+  });
+
+  const chooser = page.waitForEvent("filechooser");
+  await uploadButton.click();
+  await (await chooser).setFiles({
+    name: "independent-report.pdf",
+    mimeType: "application/pdf",
+    buffer: await readFile(path.resolve("../backend/tests/fixtures/demo-reference.pdf")),
+  });
+  await expect(page.getByText("文件已提交，正在核验…", { exact: true })).toBeVisible();
+  await expect(page.getByText(receiptMessage, { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: refreshedTitle, exact: true })).toBeVisible();
+  await expect(uploadButton).toBeEnabled();
+  expect(receiptChecks).toBe(2);
+});
+
 test("protected deep links return after sign-in and logout revokes the backend session", async ({ page }) => {
   const detailPath = `/twins/${dealId}`;
   const findingLink = `${detailPath}?finding=qualifying_reference_units`;
