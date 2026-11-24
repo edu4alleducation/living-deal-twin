@@ -731,6 +731,15 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     old_findings = {row["check_key"]: row for row in before["findings"]}
     assert old_findings["p100_model_test_report"]["status"] == "unresolved"
 
+    def ask_missing(event_id):
+        message = _message(event_id, {"text": "这单现在还缺哪些材料？"})
+        message["event"]["message"]["root_id"] = clean_card_id
+        assert client.post(f"{ROOT}/events", json=message).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+        return deliveries.pop()["content"]
+
+    assert "提供 P100 型号专项测试报告" in ask_missing("before_report_question")
+
     repeat_pending = _message("p100_repeat_pending", {"text": "/start"})
     repeat_pending["event"]["message"]["parent_id"] = enquiry_id
     assert client.post(f"{ROOT}/events", json=repeat_pending).status_code == 200
@@ -776,6 +785,7 @@ def test_p100_demo_enquiry_reply_and_twin_updates_end_to_end(webhooks, start_fir
     assert new_findings == old_findings
     assert updated["activity"][0]["actor_id"] == str(engineer_id)
     report = next(row for row in updated["documents"] if row["filename"] == report_filename)
+    assert "提供 P100 型号专项测试报告" not in ask_missing("after_report_question")
     evidence = client.get(f"{twin_url}/evidence/{report['id']}").json()
     assert "Flow: 108 m3/h" in evidence["quote"]
     assert "实测流量为 108 m³/h" in evidence["summary"]
@@ -2840,6 +2850,8 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
 
 
 def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents(webhooks):
+    from datetime import UTC, datetime
+
     from app.db.models import Opportunity
     from app.services.product_documents import ingest_product_document
 
@@ -2850,10 +2862,12 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     with sessions.begin() as db:
         original = db.get(Deal, SYNTHETIC_DEAL_ID)
         original.title = "North Pier equipment"
+        db.get(Opportunity, original.opportunity_id).deadline_at = datetime(2026, 12, 22, 8, tzinfo=UTC)
         other = Opportunity(
             id=uuid.uuid4(), workspace_id=DEMO_WORKSPACE_ID, source_system="test",
             external_id="second-port", title="South Dock equipment",
             buyer_label="South Dock", market="Germany", status="open",
+            deadline_at=datetime(2026, 12, 20, 8, tzinfo=UTC),
         )
         db.add(other)
         db.flush()
@@ -2923,6 +2937,15 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     assert f"/twins/{second}" in deliveries[-1]["content"] or (
         f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
     )
+    ask("workspace_urgency", "Which deal is most urgent and why?", {
+        **plan, "priority": True,
+    }, in_thread=True)
+    assert "South Dock equipment" in deliveries[-1]["content"]
+    assert "2026-12-20" in deliveries[-1]["content"]
+    assert f"/twins/{second}" in deliveries[-1]["content"]
+    assert "North Pier equipment" not in deliveries[-1]["content"]
+    ask("workspace_summary", "这单帮我总结一下", None, in_thread=True)
+    assert "North Pier equipment" in deliveries[-1]["content"]
     narrowed = ask("workspace_market", "Only show jobs for Germany", {
         **plan, "deal_subjects": ["Germany"],
     })

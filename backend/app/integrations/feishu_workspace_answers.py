@@ -14,7 +14,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from zoneinfo import ZoneInfo
 
 from pydantic import Field, StringConstraints, ValidationError, model_validator
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import Select, and_, case, func, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from app.api.schemas import StrictModel
@@ -27,6 +27,7 @@ from app.db.models import (
     Membership,
     Opportunity,
     Product,
+    Requirement,
     User,
     Workspace,
     utc_now,
@@ -34,7 +35,7 @@ from app.db.models import (
 from app.db.workflows import ProductDocument
 from app.integrations.providers import ZHIDA_FAST, ZHIDA_THINKING, ProviderClient, UpstreamError
 from app.integrations.zhida import AnalysisEvidence, _bare_json, synthesize
-from app.services.delivery import case_view, schedule
+from app.services.delivery import DeliveryCase, ScheduledOrder, case_view, record_for, schedule
 
 BEIJING = ZoneInfo("Asia/Shanghai")
 SourceKind = Literal["deals", "knowledge", "research"]
@@ -59,9 +60,12 @@ class WorkspaceQuery(StrictModel):
     document_focus: bool = False
     file_lookup: Literal["none", "one", "list"] = "none"
     refers_to_thread: bool = False
-    current_fact: Literal["none", "inspection", "quote"] = "none"
+    current_fact: Literal[
+        "none", "inspection", "quote", "missing", "summary", "deadline", "timeline"
+    ] = "none"
     quote_state: Literal["any", "blocked", "ready"] = "any"
     portfolio: bool
+    priority: bool = False
     date_order: Literal["updated", "deadline", "schedule", "arrival"]
     public_topic: str | None = Field(default=None, max_length=100)
     window_start: date | None = None
@@ -102,6 +106,13 @@ Use deals for specific or multiple opportunities, blockers, statuses, owners and
 If a single deal question asks only for the existing inspection time or quote readiness,
 set current_fact to inspection or quote. Use none for alternatives, comparisons, explanations
 or speculative requests. Set refers_to_thread for a request about the current discussion.
+For a concise single-deal recap set current_fact=summary; for what evidence is missing or
+blocking quotation use missing; for the quotation deadline use deadline; for the inspection and
+delivery dates together or the expected arrival alone use timeline. For a question asking
+which deal to handle first or which is most urgent, set portfolio=true and priority=true.
+Do not interpret "today" in a priority question as a request to exclude later deadlines unless
+the user explicitly asks for events due today. Requests for an actual update remain read-only
+queries only if the user is asking to see existing information, not to make the update.
 Use knowledge for company information, product capabilities and document contents.
 Set document_focus=true if the user asks for a report, file or original record.
 Set file_lookup=one when the deliverable is one existing file or its link, including
@@ -149,7 +160,7 @@ def plan_workspace_question(
     question: str,
     has_thread: bool,
 ) -> WorkspaceQuery | None:
-    fallback = None
+    fallback = _deal_question_fallback(question, has_thread)
     if FILE_SUBJECT.search(question) and FILE_DELIVERY.search(question):
         fallback = WorkspaceQuery(
             sources=["knowledge"], terms=[], document_focus=True, file_lookup="one",
@@ -175,12 +186,52 @@ def plan_workspace_question(
                 schema=WorkspaceQuery.model_json_schema(),
             )
             plan = WorkspaceQuery.model_validate_json(_bare_json(output))
-            return fallback if fallback and not plan.sources and not plan.public_topic else plan
+            if fallback and not plan.public_topic and (
+                not plan.sources
+                or (fallback.priority and not plan.priority and plan.sources == ["deals"])
+                or (
+                    fallback.current_fact != "none" and plan.current_fact == "none"
+                    and not plan.portfolio and plan.sources == ["deals"]
+                )
+            ):
+                return fallback if not plan.sources else plan.model_copy(update={
+                    "priority": fallback.priority,
+                    "portfolio": fallback.portfolio,
+                    "current_fact": fallback.current_fact,
+                })
+            return plan
         except ValidationError:
             continue
         except UpstreamError:
             return fallback
     return fallback
+
+
+def _deal_question_fallback(question: str, has_thread: bool) -> WorkspaceQuery | None:
+    # A bounded, read-only fallback for clear questions when the router is unavailable.
+    value = question.casefold()
+    priority = bool(re.search(
+        r"哪(?:一|个|笔)?单.{0,8}(?:最急|优先|先处理)|先处理哪|哪笔最急|most urgent"
+        r"|which (?:deal|order).{0,24}(?:first|prioriti[sz]e)",
+        value,
+    ))
+    current_fact = "none"
+    if has_thread and not priority:
+        for kind, cue in (
+            ("missing", r"还(?:差|缺|要补)什么|还(?:差|缺)哪些|what.{0,12}(?:missing|outstanding)"),
+            ("summary", r"总结|捋一下|简报|summari[sz]e|give me (?:a|the) rundown"),
+            ("deadline", r"报价.{0,10}(?:截止|最后期限).{0,12}(?:[?？]|哪|几)|quote deadline"),
+            ("timeline", r"预计到货.{0,12}(?:[?？]|哪|几)|什么时候到货|expected arrival"),
+        ):
+            if re.search(cue, value):
+                current_fact = kind
+                break
+    if not priority and current_fact == "none":
+        return None
+    return WorkspaceQuery(
+        sources=["deals"], terms=[], refers_to_thread=has_thread, portfolio=priority,
+        date_order="updated", priority=priority, current_fact=current_fact,
+    )
 
 
 def _matches(terms: list[str], *columns):
@@ -201,7 +252,9 @@ def _deal_sources(
     subjects = [
         term
         for term in plan.deal_subjects
-        if term.casefold() in question.casefold() and not (thread and plan.refers_to_thread)
+        if term.casefold() in question.casefold() and not (
+            thread and plan.refers_to_thread and not plan.portfolio
+        )
     ]
     query_terms = subjects if plan.portfolio or thread is not None else plan.terms
     matches = _matches(
@@ -227,7 +280,7 @@ def _deal_sources(
         where.append(Deal.commercial_stage.not_in(("won", "lost")))
     if matches:
         priorities.append(_score(matches).desc())
-    if plan.date_order == "deadline":
+    if plan.date_order == "deadline" and not plan.priority:
         priorities.append(Opportunity.deadline_at.asc().nulls_last())
         if plan.window_start:
             start = datetime.combine(plan.window_start, time.min, BEIJING)
@@ -249,7 +302,9 @@ def _deal_sources(
         .where(*where)
     )
     orders = {}
-    if plan.date_order in {"schedule", "arrival"} or plan.current_fact == "inspection":
+    if plan.priority or plan.date_order in {"schedule", "arrival"} or plan.current_fact in {
+        "inspection", "timeline", "summary",
+    }:
         workspace = db.get(Workspace, identity.workspace_id)
         if workspace:
             orders = {order.deal_id: order for order in schedule(db, workspace).orders}
@@ -262,7 +317,9 @@ def _deal_sources(
             for key, order in orders.items()
             if order.assignment
         }
-        if plan.window_start or plan.window_end:
+        if not plan.priority and plan.date_order in {"schedule", "arrival"} and (
+            plan.window_start or plan.window_end
+        ):
             query = query.where(
                 Deal.id.in_([key for key, value in times.items() if _in_window(value.date(), plan)])
             )
@@ -271,6 +328,8 @@ def _deal_sources(
                 key: index for index, key in enumerate(sorted(times, key=times.__getitem__))
             }
             priorities.append(case(ordering, value=Deal.id, else_=len(times)))
+    if plan.portfolio and plan.priority:
+        return _priority_sources(db, query, orders, question, plan)
     scan_limit = 32 if filtered else 6
     rows = db.execute(
         query.order_by(*priorities, Deal.updated_at.desc(), Deal.id).limit(scan_limit + 1)
@@ -363,7 +422,9 @@ def _deal_sources(
             facts.extend(f"{row.status}: {row.explanation[:180]}" for row in relevant[:3])
         direct = None
         if not plan.portfolio and plan.current_fact != "none":
-            direct = _recorded_fact(plan.current_fact, delivery, order, question)
+            direct = _recorded_fact(
+                db, plan.current_fact, deal, opportunity, delivery, order, question,
+            )
         sources.append(
             Source(
                 AnalysisEvidence(deal.id, deal.title, "\n".join(facts)),
@@ -404,8 +465,167 @@ def _deal_sources(
     return sources
 
 
-def _recorded_fact(kind: str, delivery, order, question: str) -> str:
+def _priority_sources(
+    db: Session,
+    query: Select,
+    orders: dict[UUID, ScheduledOrder],
+    question: str,
+    plan: WorkspaceQuery,
+) -> list[Source]:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    now = utc_now()
+    milestones = []
+    for deal, opportunity in db.execute(query):
+        record = record_for(deal)
+        if deal.commercial_stage == "lost" or record.rejected:
+            continue
+        if record.order:
+            if order := orders.get(deal.id):
+                assignment = order.assignment
+                if assignment:
+                    for moment, labels in (
+                        (assignment.slot.start, ("工厂验收", "Factory inspection")),
+                        (assignment.freight.cutoff, ("截货", "Freight cutoff")),
+                        (assignment.freight.arrival, ("预计到货", "Estimated arrival")),
+                    ):
+                        if moment >= now:
+                            break
+                    else:
+                        continue
+                elif record.inputs and record.inputs.due_at >= now:
+                    moment = record.inputs.due_at
+                    labels = (
+                        "到货期限（验收尚未排程）", "Delivery deadline (inspection unscheduled)",
+                    )
+                else:
+                    continue
+            else:
+                continue
+        elif opportunity and opportunity.deadline_at:
+            moment = _aware(opportunity.deadline_at)
+            labels = ("报价截止", "Quote deadline")
+        else:
+            continue
+        if _in_window(moment.astimezone(BEIJING).date(), plan):
+            milestones.append((moment, deal, labels[0 if chinese else 1]))
+    if not milestones:
+        return []
+    earliest, deal, label = min(milestones, key=lambda row: (row[0], row[1].id))
+    tied = [row for row in milestones if row[0] == earliest]
+    views = []
+    for moment, matched, milestone in sorted(tied, key=lambda row: row[1].id)[:5]:
+        date_label = _local_time(moment)
+        blockers = case_view(db, matched).blockers
+        pending = "；".join(dict.fromkeys(blockers))[:360]
+        detail = f"{milestone} {date_label}（北京时间）" if chinese else (
+            f"{milestone} at {date_label} Beijing time"
+        )
+        if moment < now:
+            detail += "，已过期" if chinese else ", overdue"
+        if pending:
+            detail += f"。待处理：{pending}" if chinese else f". Open blockers: {pending}"
+        views.append((matched, detail))
+    if len(tied) == 1:
+        direct = (
+            f"先处理 {deal.title}。这是已记录的最早待办节点。{views[0][1]}。"
+            if chinese else f"Handle {deal.title} first. It has the earliest recorded milestone. "
+            f"{views[0][1]}."
+        )
+    else:
+        direct = (
+            f"有 {len(tied)} 笔订单并列最急，最早节点均为 {_local_time(earliest)}（北京时间）。"
+            if chinese else (
+                f"{len(tied)} deals tie for first at {_local_time(earliest)} Beijing time."
+            )
+        )
+        direct += "\n" + "\n".join(f"• {match.title} · {detail}" for match, detail in views)
+    return [
+        Source(AnalysisEvidence(match.id, match.title, detail), f"/twins/{match.id}", match.title,
+               direct_answer=direct if index == 0 else None)
+        for index, (match, detail) in enumerate(views)
+    ]
+
+
+def _aware(value: datetime) -> datetime:
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _local_time(value: datetime) -> str:
+    return _aware(value).astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
+
+
+def _recorded_fact(
+    db: Session,
+    kind: str,
+    deal: Deal,
+    opportunity: Opportunity | None,
+    delivery: DeliveryCase,
+    order: ScheduledOrder | None,
+    question: str,
+) -> str:
+    chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if kind == "deadline":
+        if opportunity and opportunity.deadline_at:
+            local = _local_time(opportunity.deadline_at)
+            return f"报价截止为 {local}（北京时间）。" if chinese else (
+                f"The quote deadline is {local} Beijing time."
+            )
+        return (
+            "这单暂无记录的报价截止时间。"
+            if chinese else "This deal has no recorded quote deadline."
+        )
+    if kind == "missing":
+        if delivery.blockers:
+            heading = "报价前还需处理" if chinese else "Open items before quote approval"
+            return heading + "\n" + "\n".join(f"• {item}" for item in delivery.blockers)
+        if delivery.phase == "ongoing":
+            return (
+                "订单已进入履约，当前没有待补的报价核验项。"
+                if chinese else (
+                    "This order is in fulfillment. No quote verification items are open."
+                )
+            )
+        if delivery.phase == "rejected":
+            return "该商机已拒绝。" if chinese else "This deal was rejected."
+        return "当前没有待补的报价核验项。" if chinese else "No quote verification items are open."
+    if kind == "summary":
+        successor = aliased(Requirement)
+        requirements = db.scalars(
+            select(Requirement.label).where(
+                Requirement.workspace_id == deal.workspace_id,
+                Requirement.deal_id == deal.id,
+                Requirement.type.in_(("evidence", "technical", "commercial")),
+                Requirement.applicability != "not_applicable",
+                ~select(successor.id).where(successor.supersedes_id == Requirement.id).exists(),
+            ).order_by(Requirement.id).limit(4)
+        ).all()
+        lines = [deal.title]
+        if opportunity and opportunity.market:
+            lines.append(("目的地 · " if chinese else "Destination · ") + opportunity.market)
+        if requirements:
+            label = "买方要求 · " if chinese else "Buyer requirements · "
+            lines.append(label + " / ".join(requirements))
+        lines.append(_recorded_fact(db, "quote", deal, opportunity, delivery, order, question))
+        if delivery.phase == "ongoing":
+            lines.append("订单履约中。" if chinese else "Order is in fulfillment.")
+            lines.append(
+                _recorded_fact(db, "timeline", deal, opportunity, delivery, order, question),
+            )
+        elif opportunity and opportunity.deadline_at and delivery.phase != "rejected":
+            lines.append(
+                _recorded_fact(db, "deadline", deal, opportunity, delivery, order, question),
+            )
+        return "\n".join(lines)
+    if kind == "timeline":
+        inspection = _recorded_fact(db, "inspection", deal, opportunity, delivery, order, question)
+        if order and order.assignment:
+            arrival = _local_time(order.assignment.freight.arrival)
+            return inspection + (
+                f"预计 {arrival} 到货（北京时间）。"
+                if chinese else f" Estimated arrival is {arrival} Beijing time."
+            )
+        suffix = " 暂无预计到货时间。" if chinese else " No estimated arrival is recorded."
+        return inspection + suffix
     if kind == "quote":
         if delivery.phase == "rejected":
             return "该商机已拒绝。" if chinese else "This deal was rejected."
@@ -426,7 +646,7 @@ def _recorded_fact(kind: str, delivery, order, question: str) -> str:
     if order is None or order.assignment is None:
         return "这单暂无验收排程。" if chinese else "This deal has no inspection slot."
     assignment = order.assignment
-    local = assignment.slot.start.astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
+    local = _local_time(assignment.slot.start)
     if assignment.mode == "remote":
         return (
             f"视频验收已确认，时间是 {local}（北京时间）。"
@@ -797,6 +1017,21 @@ def answer_workspace(
     ]
     if len(sources) == 1 and sources[0].direct_answer and not plan.public_topic:
         return WorkspaceAnswer(sources[0].direct_answer, sources=(sources[0],))
+    if plan.priority:
+        if sources and sources[0].direct_answer:
+            return WorkspaceAnswer(sources[0].direct_answer, sources=tuple(sources))
+        return WorkspaceAnswer(
+            "符合条件的商机没有记录待处理的报价截止或交付节点。"
+            if re.search(r"[\u3400-\u9fff]", question)
+            else "No matching deals have a recorded quote deadline or upcoming delivery milestone."
+        )
+    if not plan.portfolio and len(sources) > 1 and all(source.direct_answer for source in sources):
+        chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+        return WorkspaceAnswer(
+            "有多笔商机符合描述。你问的是哪一笔？"
+            if chinese else "Several deals match. Which one did you mean?",
+            sources=tuple(sources),
+        )
     result = synthesize(
         provider,
         question,
