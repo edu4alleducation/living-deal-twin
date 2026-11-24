@@ -12,6 +12,7 @@ from sqlalchemy import (
     Integer,
     LargeBinary,
     String,
+    Text,
     UniqueConstraint,
     Uuid,
 )
@@ -151,5 +152,6 @@ class ProductDocument(Base):
     digest: Mapped[str] = mapped_column(String(64), nullable=False)
     passage: Mapped[str] = mapped_column(String(3000), nullable=False)
     page_index: Mapped[int | None] = mapped_column(Integer)
+    search_text: Mapped[str | None] = mapped_column(Text, deferred=True)
     data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)

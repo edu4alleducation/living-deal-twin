@@ -291,6 +291,7 @@ def save_product_document(
 def read_product_document(
     product_id: UUID,
     document_id: UUID,
+    preview: bool = False,
     identity: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ) -> Response:
@@ -308,7 +309,7 @@ def read_product_document(
         media_type="application/pdf",
         headers={
             "Cache-Control": "no-store",
-            "Content-Disposition": "attachment; filename*=UTF-8''"
+            "Content-Disposition": ("inline" if preview else "attachment") + "; filename*=UTF-8''"
             + quote(document.filename, safe=""),
         },
     )

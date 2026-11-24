@@ -398,6 +398,46 @@ def test_zhihu_quota_failover_is_scoped_to_the_exhausted_capability(monkeypatch)
     ]
 
 
+def test_private_knowledge_never_uses_the_reply_backup(monkeypatch):
+    from datetime import date
+
+    monkeypatch.setattr("app.integrations.providers._zhihu_quota_day", lambda: date(2026, 11, 24))
+    requests = []
+
+    def respond(request):
+        token = request.headers["Authorization"]
+        requests.append((request.url.path, token))
+        if request.url.path.endswith("/knowledge/search"):
+            return httpx.Response(200, json={"Code": 30002})
+        if token == "Bearer private-owner":
+            return httpx.Response(429, json={"error": {"code": "insufficient_quota"}})
+        return httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": "你好"}}],
+        })
+
+    client = providers(
+        respond,
+        zhihu_access_secret=SecretStr("private-owner"),
+        zhihu_backup_access_secret=SecretStr("reply-backup"),
+        zhihu_knowledge_base_id="123456",
+    )
+    assert client.zhihu_rag("test", 1).status == "unavailable"
+    assert client.zhida_completion("zhida-fast-1p5", "Greet", "hello") == "你好"
+    assert requests == [
+        ("/api/v1/knowledge/search", "Bearer private-owner"),
+        ("/v1/chat/completions", "Bearer private-owner"),
+        ("/v1/chat/completions", "Bearer reply-backup"),
+    ]
+
+    backup_only = providers(
+        respond,
+        zhihu_backup_access_secret=SecretStr("reply-backup"),
+        zhihu_knowledge_base_id="123456",
+    )
+    assert backup_only.zhihu_rag("test", 1).status == "not_configured"
+    assert len(requests) == 3
+
+
 def test_zhihu_transient_rate_limit_keeps_existing_retry_behavior():
     from app.integrations.providers import ProviderRateLimit
     import pytest

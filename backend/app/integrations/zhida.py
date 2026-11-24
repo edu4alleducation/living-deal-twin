@@ -14,6 +14,8 @@ from app.integrations.providers import (
     ZHIDA_FAST,
     ZHIDA_THINKING,
     ProviderClient,
+    ProviderQuotaExceeded,
+    ProviderRateLimit,
     UpstreamError,
 )
 
@@ -202,7 +204,10 @@ def synthesize(
             schema=schema,
         )
         generated = _GeneratedSummary.model_validate_json(_bare_json(content))
-        if compact and generated.summary == UNANSWERABLE:
+        if compact and (
+            generated.summary == UNANSWERABLE
+            or not (generated.source_refs or generated.suggestions)
+        ):
             return ResearchAnalysis(
                 status="insufficient_evidence", model=model, message=UNANSWERABLE
             )
@@ -228,6 +233,10 @@ def synthesize(
             for item in generated.suggestions
         ]
     except UpstreamError as exc:
+        if workspace_answer and isinstance(exc, ProviderRateLimit) and not isinstance(
+            exc, ProviderQuotaExceeded
+        ):
+            raise
         return ResearchAnalysis(status="unavailable", model=model, message=exc.message)
     except (ValidationError, KeyError, ValueError):
         return ResearchAnalysis(

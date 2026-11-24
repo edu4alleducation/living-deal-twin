@@ -88,7 +88,8 @@ REPORT_WAIVER = re.compile(
 )
 LEASE = timedelta(minutes=3)
 MAX_ATTEMPTS = 6
-RETRYABLE_CHECKS = {"feishu_analysis_retry", "feishu_clearance_retry"}
+WORKSPACE_REPLY_RETRY = "feishu_workspace_reply_retry"
+RETRYABLE_CHECKS = {"feishu_analysis_retry", "feishu_clearance_retry", WORKSPACE_REPLY_RETRY}
 INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
 THREAD_OPERATIONS = (*INTAKE_OPERATIONS, "open_deal", "status")
 RECOVERY_RESEARCH = "delivery_research"
@@ -740,8 +741,9 @@ def _render_workspace_answer(
         url = source.path if source.path.startswith("https://") else root + source.path if root else ""
         if url:
             upload = upload_deal and source.path == f"/twins/{upload_deal}"
+            page = f" · 第 {source.page_index + 1} 页" if source.page_index is not None else ""
             buttons.append(_button(
-                "上传资料" if upload else source.label,
+                "上传资料" if upload else source.label + page,
                 {"type": "open_url", "default_url": url + "?view=upload" if upload else url},
             ))
     return _card(
@@ -1852,10 +1854,12 @@ def _response_for(
             ):
                 return _report_followup(db, job, next_step=next_step, waiver=waiver)
             provider = ProviderClient(upstream.client, settings)
-            plan = plan_workspace_question(provider, question, card is not None)
             # An inquiry must never authorize a delivery update, including when the
             # language provider cannot produce a usable read-only plan.
             is_question = bool(re.search(r"[?？]", question))
+            plan = plan_workspace_question(
+                provider, question, card is not None, defer_rate_limit=is_question,
+            )
             has_answer_plan = bool(plan and (plan.sources or plan.public_topic))
             if card and (not is_question or (plan is not None and not has_answer_plan)):
                 if message_id := _identifier(job.parameters.get("message_id")):
@@ -1940,6 +1944,7 @@ def _claim(db: Session) -> FeishuInbox | None:
             earlier.user_id == FeishuInbox.user_id,
             earlier.finished_at.is_(None),
             earlier.operation != RECOVERY_RESEARCH,
+            earlier.last_error.is_distinct_from(WORKSPACE_REPLY_RETRY),
             earlier.id < FeishuInbox.id,
         )
         .exists()
@@ -2006,12 +2011,18 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         if job.response is None:
             try:
                 response = _response_for(db, settings, upstream, job, identity)
-            except APIError as error:
+            except (APIError, ProviderRateLimit) as failure:
+                error = failure
+                if isinstance(failure, ProviderRateLimit):
+                    error = APIError(
+                        503, WORKSPACE_REPLY_RETRY, "智能回复暂时繁忙，请稍后再试。",
+                        {"retry_after": failure.retry_after},
+                    )
                 db.rollback()
                 if error.status_code >= 500 and (
                     error.code not in RETRYABLE_CHECKS or job.attempts < MAX_ATTEMPTS
                 ):
-                    raise
+                    raise error
                 card = None
                 if job.operation in {"attach", "conversation", "ask", "status"}:
                     if card := _thread_card(db, job, identity.workspace_id):
@@ -2053,9 +2064,10 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
             if not active_research_disruption(deal, job.parameters["report_id"]):
                 _finish_job(db, job)
                 return "skipped"
-        message_id = upstream.send(
-            job.chat_id, job.event_key, job.response, reply_to=job.parameters.get("reply_to")
-        )
+        reply_to = job.parameters.get("reply_to")
+        if not reply_to and job.last_error == WORKSPACE_REPLY_RETRY:
+            reply_to = _identifier(job.parameters.get("root_id") or job.parameters.get("message_id"))
+        message_id = upstream.send(job.chat_id, job.event_key, job.response, reply_to=reply_to)
         if job.operation == "enquiry_prompt" or job.parameters.get("document_context") or (
             job.parameters.get("answer_deals")
         ) or (
@@ -2071,10 +2083,16 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         if job.attempts >= MAX_ATTEMPTS:
             _finish_job(db, job, "delivery_failed")
             return "failed"
-        job.last_error = "retry_pending"
+        workspace_reply_retry = (
+            isinstance(error, APIError) and error.code == WORKSPACE_REPLY_RETRY
+        )
+        if workspace_reply_retry or job.last_error == WORKSPACE_REPLY_RETRY:
+            job.last_error = WORKSPACE_REPLY_RETRY
+        else:
+            job.last_error = "retry_pending"
         wait = 15 * 2 ** (job.attempts - 1)
         if isinstance(error, APIError) and error.code in {
-            "feishu_analysis_retry", "feishu_recovery_research_retry",
+            "feishu_analysis_retry", "feishu_recovery_research_retry", WORKSPACE_REPLY_RETRY,
         }:
             wait = max(wait, (error.details or {}).get("retry_after") or 30)
         job.available_at = utc_now() + timedelta(seconds=wait)

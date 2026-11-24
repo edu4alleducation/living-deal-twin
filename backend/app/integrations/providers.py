@@ -566,9 +566,12 @@ class ProviderClient:
             metadata=metadata,
         )
 
-    def _zhihu_keys(self) -> list[str]:
+    def _zhihu_keys(self, *, allow_backup: bool = True) -> list[str]:
         primary = _secret(self.settings.zhihu_access_secret)
-        backup = _secret(getattr(self.settings, "zhihu_backup_access_secret", None))
+        backup = (
+            _secret(getattr(self.settings, "zhihu_backup_access_secret", None))
+            if allow_backup else None
+        )
         return list(dict.fromkeys(key for key in (primary, backup) if key))
 
     def _zhihu_headers(self, secret: str | None = None) -> dict[str, str]:
@@ -581,7 +584,8 @@ class ProviderClient:
         }
 
     def _zhihu_request(self, method: str, path: str, capability: str, **kwargs: Any) -> JsonObject:
-        keys = self._zhihu_keys()
+        # The configured private knowledge base belongs to the primary account.
+        keys = self._zhihu_keys(allow_backup=capability != "knowledge")
         if not keys:
             raise UpstreamError("Zhihu is unconfigured.")
         for key in keys:
@@ -711,7 +715,7 @@ class ProviderClient:
 
     def zhihu_rag(self, query: str, limit: int) -> ProviderResult[ProviderItem]:
         base_id = _text(self.settings.zhihu_knowledge_base_id)
-        if not self.analysis_ready() or not re.fullmatch(r"[0-9]+", base_id):
+        if not self._zhihu_keys(allow_backup=False) or not re.fullmatch(r"[0-9]+", base_id):
             return self.unconfigured(
                 "zhihu_rag", "A dedicated Zhihu knowledge base is unconfigured."
             )
@@ -722,8 +726,9 @@ class ProviderClient:
                 json={"Query": query, "KnowledgeBaseIDs": [base_id], "Limit": limit},
             )
             items = [
-                self._rag_result(_object(record), base_id)
+                item
                 for record in _array(data.get("Items"))[:limit]
+                if isinstance(record, dict) and (item := self._rag_result(record, base_id))
             ]
         except UpstreamError as exc:
             return self.unavailable("zhihu_rag", exc)
@@ -734,13 +739,16 @@ class ProviderClient:
             "The assigned Zhihu knowledge base returned no passages.",
         )
 
-    def _rag_result(self, record: JsonObject, base_id: str) -> ProviderItem:
+    def _rag_result(self, record: JsonObject, base_id: str) -> ProviderItem | None:
         title = _plain(record.get("DocName"))
         if _text(record.get("KnowledgeBaseID")) != base_id or not title:
-            raise UpstreamError()
-        passages = [text for value in _array(record.get("Content")) if (text := _plain(value))]
+            return None
+        content = record.get("Content")
+        if not isinstance(content, list):
+            return None
+        passages = [text[:6000] for value in content[:6] if (text := _plain(value))]
         if not passages:
-            raise UpstreamError()
+            return None
         source_url = _web_url(record.get("OriginUrl"))
         if source_url and urlsplit(source_url).query:
             source_url = None  # File origins may be temporary, signed download URLs.
@@ -752,6 +760,7 @@ class ProviderClient:
             quote=passages[0][:1200],
             summary="Knowledge base research lead · document-level citation",
             locator=f"Knowledge base {base_id} · document-level excerpt"[:255],
+            metadata={"passages": passages},
         )
 
     def eping(self, query: str, limit: int) -> ProviderResult[ProviderItem]:

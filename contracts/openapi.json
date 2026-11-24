@@ -8161,6 +8161,16 @@
             }
           },
           {
+            "in": "query",
+            "name": "preview",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Preview",
+              "type": "boolean"
+            }
+          },
+          {
             "in": "header",
             "name": "X-Demo-User",
             "required": false,

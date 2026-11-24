@@ -62,14 +62,15 @@ def _pdf_pages(data: bytes) -> list[str]:
 
 def parse_pdf(data: bytes) -> ParsedEvidence:
     pages = _pdf_pages(data)
+    search_pages = tuple((index, page) for index, page in enumerate(pages) if page.strip())
     for index, page in enumerate(pages):
         refs = REFERENCE_PATTERN.findall(page)
         units = QUANTITY_PATTERN.findall(page)
         if len(refs) == 1 and len(units) == 1:
-            return ParsedEvidence(page[:3000], index, refs[0].upper(), int(units[0]))
+            return ParsedEvidence(page[:3000], index, refs[0].upper(), int(units[0]), search_pages)
     for index, page in enumerate(pages):
         if page.strip():
-            return ParsedEvidence(page[:3000], index, None, None)
+            return ParsedEvidence(page[:3000], index, None, None, search_pages)
     return ParsedEvidence(None, None, None, None)
 
 

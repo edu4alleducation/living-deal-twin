@@ -3979,7 +3979,9 @@ export interface operations {
     };
     read_product_document_api_v1_knowledge_products__product_id__documents__document_id__file_get: {
         parameters: {
-            query?: never;
+            query?: {
+                preview?: boolean;
+            };
             header?: {
                 "X-Demo-User"?: string | null;
                 "X-Workspace-ID"?: string | null;

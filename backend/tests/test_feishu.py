@@ -81,10 +81,15 @@ def webhooks(tmp_path, monkeypatch):
         research_rate_limits=0,
         research_searches=0,
         zhihu_access_secret=None,
+        zhihu_knowledge_base_id=None,
+        zhihu_knowledge_base_workspace_id=None,
         analysis_requests=[],
         analysis_responses=[],
         workspace_plans={},
         workspace_document_matches={},
+        workspace_private_matches={},
+        workspace_private_queries=[],
+        workspace_answer_throttle=None,
         workspace_research={},
         workspace_research_queries=[],
         document_results={},
@@ -173,6 +178,15 @@ def webhooks(tmp_path, monkeypatch):
                 '</e:validateEORIResponse></s:Body></s:Envelope>'
             ))
         if request.url.host == "developer.zhihu.com":
+            if request.url.path == "/api/v1/knowledge/search":
+                body = json.loads(request.content)
+                settings.workspace_private_queries.append(body)
+                if os.getenv("FEISHU_LIVE_KNOWLEDGE") == "1":
+                    with httpx.Client(timeout=20, trust_env=False) as live:
+                        return live.send(request)
+                return httpx.Response(200, json={"Code": 0, "Data": {
+                    "Items": settings.workspace_private_matches.get(body["Query"], []),
+                }})
             if request.method == "GET":
                 query = request.url.params.get("Query", "")
                 settings.workspace_research_queries.append(query)
@@ -232,6 +246,10 @@ def webhooks(tmp_path, monkeypatch):
             _, _, prompt_data = message.partition("\n\n<input_json>\n")
             source_prompt = json.loads(prompt_data.removesuffix("\n</input_json>"))
             settings.analysis_requests.append(source_prompt)
+            if settings.workspace_answer_throttle == (
+                source_prompt.get("purpose", "synthesis"), source_prompt.get("question"),
+            ):
+                return httpx.Response(429, headers={"Retry-After": "45"})
             if source_prompt.get("purpose") == "delivery_intent" and settings.delivery_rate_limits:
                 settings.delivery_rate_limits -= 1
                 return httpx.Response(429, headers={"Retry-After": "45"})
@@ -264,7 +282,7 @@ def webhooks(tmp_path, monkeypatch):
                     return httpx.Response(429, headers={"Retry-After": "10"})
                 answer = {"matches": [
                     item["ref"] for item in source_prompt["candidates"]
-                    if any(item["title"].endswith(title) for title in titles)
+                    if item["filename"] in titles
                 ]}
             if source_prompt.get("purpose") == "intent":
                 answer = {"action": "thinking"}
@@ -3129,6 +3147,7 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
                 response = client.get(url.removeprefix("https://demo.example.test"))
                 assert response.status_code == 200
                 assert response.content.startswith(b"%PDF-")
+                assert response.headers["Content-Disposition"].startswith("inline;")
                 assert any(name in response.headers["Content-Disposition"] for name in matches)
     failed_plan = "能给我 OX-728 的实测 PDF 链接吗？"
     settings.workspace_document_matches[failed_plan] = ["blower-bench-28-kPa.pdf"]
@@ -3142,6 +3161,130 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     with sessions() as db:
         assert db.get(Deal, second).revision == 1
         assert db.scalar(select(FeishuSelection)).deal_id == SYNTHETIC_DEAL_ID
+
+def test_feishu_workspace_pdf_upload_lookup_and_private_fallback(webhooks):
+    client, settings, deliveries, _, sessions = webhooks
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    settings.zhihu_knowledge_base_id = "123"
+    settings.zhihu_knowledge_base_workspace_id = DEMO_WORKSPACE_ID
+    product_id = uuid.uuid4()
+    with sessions.begin() as db:
+        owner = db.get(Deal, SYNTHETIC_DEAL_ID)
+        db.add(Product(
+            id=product_id, workspace_id=DEMO_WORKSPACE_ID,
+            manufacturer_company_id=owner.manufacturer_company_id,
+            sku="BX-66", name="Fixture blower",
+        ))
+    filename = "fixture-blower-validation.pdf"
+    passage = "Witnessed endurance run: 47 minutes. Rated pressure was 90 kPa."
+    path = f"/api/v1/knowledge/products/{product_id}/documents"
+    stored = client.put(f"{path}/validation", files={
+        "file": (filename, _text_pdf([passage]), "application/pdf"),
+    })
+    assert stored.status_code == 200
+    document_id = stored.json()["id"]
+    plan = {
+        "sources": ["knowledge"], "document_focus": True, "file_lookup": "one",
+        "portfolio": False, "date_order": "updated",
+    }
+
+    def ask(event, question, terms):
+        settings.workspace_plans[question] = {**plan, "terms": terms}
+        settings.workspace_document_matches[question] = [filename]
+        message = _message(event, {"text": "@_user_1 " + question})
+        message["event"]["message"]["mentions"] = [{"key": "@_user_1", "name": "商机分身"}]
+        assert client.post(f"{ROOT}/events", json=message).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+        return deliveries[-1]["content"]
+
+    direct = ask("direct_pdf", "BX-66 的验证报告发我一下", ["BX-66"])
+    assert filename in direct and not settings.workspace_private_queries
+    wrong_pressure = ask("wrong_pressure", "发我 BX-66 那份 140 kPa 的测试报告", [])
+    assert "没找到" in wrong_pressure and filename not in wrong_pressure
+    settings.workspace_private_queries.clear()
+    question = "之前跑了多久的记录发我一下"
+    settings.workspace_private_matches[question] = [{
+        "KnowledgeBaseID": "123", "DocName": filename, "Content": [passage],
+    }]
+    recovered = ask("fallback_pdf", question, ["连续运行时长"])
+    assert filename in recovered
+    assert settings.workspace_private_queries[0]["KnowledgeBaseIDs"] == ["123"]
+    assert f"{path}/{document_id}/file?preview=true#page=1" in recovered
+    assert client.get(f"{path}/{document_id}/file?preview=true").content.startswith(b"%PDF-")
+
+    replaced = client.put(f"{path}/validation", files={
+        "file": (filename, _text_pdf(["Witnessed endurance run: 63 minutes."]), "application/pdf"),
+    })
+    assert replaced.status_code == 200
+    stale = ask("old_pdf", question, ["连续运行时长"])
+    assert "没找到" in stale and filename not in stale
+
+
+@pytest.mark.parametrize(("stage", "recovers"), [
+    ("workspace_query", True),
+    ("synthesis", True),
+    ("synthesis", False),
+])
+def test_feishu_retries_a_throttled_workspace_fact_question(webhooks, stage, recovers):
+    from datetime import UTC, timedelta
+
+    from app.integrations.feishu import MAX_ATTEMPTS
+
+    client, settings, deliveries, _, sessions = webhooks
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    question = "OX-728 的实测静压是多少？"
+    settings.workspace_plans[question] = {
+        "sources": ["knowledge"], "terms": ["OX-728", "static pressure"],
+        "document_focus": True, "portfolio": False, "date_order": "updated",
+    }
+    settings.workspace_answer_throttle = (stage, question)
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        product_id = uuid.uuid4()
+        db.add(Product(
+            id=product_id, workspace_id=DEMO_WORKSPACE_ID,
+            manufacturer_company_id=deal.manufacturer_company_id,
+            sku="OX-728", name="Fixture blower",
+        ))
+    path = f"/api/v1/knowledge/products/{product_id}/documents"
+    assert client.put(f"{path}/pressure", files={
+        "file": ("pressure.pdf", _text_pdf(["Measured static pressure: 28 kPa."]), "application/pdf"),
+    }).status_code == 200
+    message = _message("throttled_workspace", {"text": "@_user_1 " + question})
+    message["event"]["message"]["mentions"] = [{"key": "@_user_1", "name": "商机分身"}]
+    assert client.post(f"{ROOT}/events", json=message).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json() == {
+        "delivered": 0, "retrying": 1, "failed": 0,
+    }
+    assert not deliveries
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    listing = _message("list_during_workspace_throttle", {"text": "商机列表"})
+    assert client.post(f"{ROOT}/events", json=listing).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert len(deliveries) == 1 and "商机列表" in deliveries.pop()["content"]
+    with sessions.begin() as db:
+        job = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "conversation"))
+        assert job.attempts == 1 and job.finished_at is None
+        assert job.available_at.replace(tzinfo=UTC) >= utc_now() + timedelta(seconds=40)
+        job.available_at = utc_now() - timedelta(seconds=1)
+        if not recovers:
+            job.attempts = MAX_ATTEMPTS - 1
+    if recovers:
+        settings.workspace_answer_throttle = None
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert len(deliveries) == 1
+    assert deliveries[0]["reply_in_thread"] is True
+    if recovers:
+        assert "pressure.pdf" in deliveries[0]["content"]
+        assert any(
+            "28 kPa" in item["excerpt"] for item in settings.analysis_requests[-1]["sources"]
+        )
+    else:
+        assert "暂时繁忙" in deliveries[0]["content"]
+        assert "pressure.pdf" not in deliveries[0]["content"]
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+    assert len(deliveries) == 1
+
 
 def test_feishu_workspace_public_search_uses_only_a_neutral_topic(webhooks):
     client, settings, deliveries, _, sessions = webhooks

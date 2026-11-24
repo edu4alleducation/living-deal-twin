@@ -10,8 +10,19 @@ from app.auth import Identity
 from app.db.models import Product
 from app.db.workflows import ProductDocument
 from app.errors import APIError
-from app.services.documents import parse_pdf
+from app.services.documents import ParsedEvidence, parse_pdf
 from app.services.mutations import require_editor
+
+
+def product_search_text(parsed: ParsedEvidence) -> str | None:
+    """Store page boundaries, including intervening pages with no selectable text."""
+    if not parsed.pages:
+        return None
+    pages = dict(parsed.pages)
+    return "\f".join(
+        pages.get(index, "").replace("\f", "\n").replace("\x00", "")
+        for index in range(parsed.pages[-1][0] + 1)
+    )
 
 
 def current_documents(db: Session, workspace_id: UUID, product_id: UUID) -> list[ProductDocument]:
@@ -87,6 +98,7 @@ def ingest_product_document(
         digest=digest,
         passage=parsed.passage,
         page_index=parsed.page_index,
+        search_text=product_search_text(parsed),
         data=data,
     )
     db.add(row)
