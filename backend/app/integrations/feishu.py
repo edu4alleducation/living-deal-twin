@@ -643,6 +643,30 @@ def _open_deal(db: Session, job: FeishuInbox, deal_id: uuid.UUID) -> None:
         selection.deal_id = deal_id
 
 
+def _workspace_answer_card(
+    db: Session, settings: Settings, upstream: FeishuClient, identity: Identity, question: str,
+    *, thread: Deal | None = None,
+) -> dict[str, Any]:
+    from app.integrations.feishu_workspace_answers import answer_workspace
+
+    answer = answer_workspace(
+        db, identity, ProviderClient(upstream.client, settings), question, thread=thread,
+    )
+    if not answer.sources:
+        return _text(answer.text)
+    root = _case_link(settings, identity.workspace_id).partition("/twins/")[0]
+    buttons = [
+        _button(source.label, {"type": "open_url", "default_url": url})
+        for source in answer.sources
+        if (url := source.path if source.path.startswith("https://")
+            else root + source.path if root else "")
+    ]
+    return _card(
+        "工作区问答", answer.text, buttons=buttons, template="purple",
+        sections=(("下一步", "\n".join("• " + step for step in answer.steps)),),
+    )
+
+
 def _selected_deal(db: Session, job: FeishuInbox) -> uuid.UUID:
     selection = db.get(FeishuSelection, _selection_key(job))
     if selection is None or selection.workspace_id != job.workspace_id:
@@ -1535,6 +1559,8 @@ def _response_for(
             return _text(answer_upload(
                 ProviderClient(upstream.client, settings), file, job.parameters["question"],
             ))
+        if job.operation == "conversation":
+            return _workspace_answer_card(db, settings, upstream, identity, job.parameters["question"])
     deal_id = (
         uuid.UUID(job.parameters["deal_id"])
         if "deal_id" in job.parameters
@@ -1613,6 +1639,8 @@ def _response_for(
             mode = classify_question(ProviderClient(upstream.client, settings), question)
             if mode == "status":
                 return _status_card(db, settings, deal)
+            if mode == "workspace":
+                return _workspace_answer_card(db, settings, upstream, identity, question, thread=deal)
         sections, finding_key = answer_from_public_evidence(
             db,
             upstream.client,

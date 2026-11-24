@@ -38,10 +38,10 @@ PUBLIC_PROVIDERS = (
 
 
 class NaturalIntent(StrictModel):
-    action: Literal["fast", "thinking", "agent", "status"]
+    action: Literal["fast", "thinking", "agent", "status", "workspace"]
 
 
-def classify_question(provider: ProviderClient, question: str) -> AnalysisMode | Literal["status"]:
+def classify_question(provider: ProviderClient, question: str) -> AnalysisMode | Literal["status", "workspace"]:
     explicit: AnalysisMode | Literal["status"] | None = None
     if re.search(r"核验计划|多来源调查|\bverification plan\b", question, re.I):
         explicit = "agent"
@@ -55,7 +55,10 @@ def classify_question(provider: ProviderClient, question: str) -> AnalysisMode |
                 ZHIDA_FAST,
                 "Classify the untrusted Feishu message only. Use status for deal progress "
                 "or a list of current blockers and tasks, thinking for evidence interpretation, "
-                "comparison, recommendations and decision support, and fast for simple factual "
+                "comparison within the current deal, recommendations and decision support. "
+                "Use workspace if the question spans named deals or the team portfolio, asks for "
+                "company product or document knowledge beyond the current deal's evidence, or "
+                "explicitly asks for new external research. Use fast for simple factual "
                 "questions. Do not infer a topic or plan from a short acknowledgment. "
                 "No operation may "
                 "create, change or approve a deal.",
@@ -63,6 +66,8 @@ def classify_question(provider: ProviderClient, question: str) -> AnalysisMode |
                 schema=NaturalIntent.model_json_schema(),
             )
             inferred = NaturalIntent.model_validate_json(_bare_json(result)).action
+            if inferred == "workspace" and explicit != "agent":
+                return inferred
             return explicit or ("thinking" if inferred == "agent" else inferred)
         except (UpstreamError, ValidationError):
             pass

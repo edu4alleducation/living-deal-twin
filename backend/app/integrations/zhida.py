@@ -112,6 +112,7 @@ def synthesize(
     mode: AnalysisMode = "fast",
     destination: str | None = None,
     compact: bool = False,
+    workspace_answer: bool = False,
 ) -> ResearchAnalysis:
     requested_model = MODELS[mode]
     model = requested_model
@@ -168,6 +169,14 @@ def synthesize(
             f"If the question cannot be answered from the relevant evidence, return "
             f"summary exactly '{UNANSWERABLE}', with empty source_refs and suggestions. "
             "This fallback is the exception to the source-ref and plan-length rules."
+        )
+    if workspace_answer:
+        instructions += (
+            "\nUse case and catalog excerpts for workspace facts. Label external research as "
+            "suggestions. Distinguish quote deadlines, inspections, and estimated arrivals. "
+            "Keep unassigned tasks unassigned. Use the workspace count from the coverage "
+            "record, and do not generalize a sample of cases to all cases. "
+            "Do not mention source reference codes in the prose. The card links sources."
         )
     try:
         content = client.analysis_completion(

@@ -83,6 +83,9 @@ def webhooks(tmp_path, monkeypatch):
         zhihu_access_secret=None,
         analysis_requests=[],
         analysis_responses=[],
+        workspace_plans={},
+        workspace_research={},
+        workspace_research_queries=[],
         document_results={},
         document_purposes={},
         screening_results={},
@@ -171,6 +174,11 @@ def webhooks(tmp_path, monkeypatch):
         if request.url.host == "developer.zhihu.com":
             if request.method == "GET":
                 query = request.url.params.get("Query", "")
+                settings.workspace_research_queries.append(query)
+                if query in settings.workspace_research:
+                    return httpx.Response(200, json={
+                        "Code": 0, "Data": {"Items": settings.workspace_research[query]},
+                    })
                 if "运输包装" in query:
                     settings.packaging_queries.append(query)
                     if settings.packaging_lead:
@@ -244,6 +252,11 @@ def webhooks(tmp_path, monkeypatch):
                     "other": "我收到了这份 PDF，但暂时看不出用途。你想让我帮你看什么？",
                     "unreadable": "我收到了 PDF，但读不到文字。你想了解什么，或者能发一份文字版吗？",
                 }[source_prompt["scenario"]]
+            if source_prompt.get("purpose") == "workspace_query":
+                answer = settings.workspace_plans.get(source_prompt["question"], {
+                    "sources": [], "terms": [], "portfolio": False, "date_order": "updated",
+                    "public_topic": None,
+                })
             if source_prompt.get("purpose") == "intent":
                 answer = {"action": "thinking"}
             if source_prompt.get("purpose") == "delivery_intent":
@@ -2785,3 +2798,114 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
     settings.packaging_lead = True
     intake("rediscovered_packing_demo")
     assert len(client.get(baseline_path).json()["entries"]) == 2
+
+
+def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents(webhooks):
+    from app.db.models import Opportunity
+    from app.services.product_documents import ingest_product_document
+
+    client, settings, deliveries, _, sessions = webhooks
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    second = uuid.uuid4()
+    local_product = uuid.uuid4()
+    with sessions.begin() as db:
+        original = db.get(Deal, SYNTHETIC_DEAL_ID)
+        original.title = "North Pier equipment"
+        other = Opportunity(
+            id=uuid.uuid4(), workspace_id=DEMO_WORKSPACE_ID, source_system="test",
+            external_id="second-port", title="South Dock equipment",
+            buyer_label="South Dock", market="Germany", status="open",
+        )
+        db.add(other)
+        db.flush()
+        db.add(Deal(
+            id=second, workspace_id=DEMO_WORKSPACE_ID, opportunity_id=other.id,
+            manufacturer_company_id=original.manufacturer_company_id,
+            title="South Dock equipment", created_by=DEMO_USER_ID,
+        ))
+        outside = Workspace(id=uuid.uuid4(), name="A different workspace")
+        db.add(outside)
+        db.flush()
+        outside_company = Company(
+            id=uuid.uuid4(), workspace_id=outside.id, legal_name="Outside Yard Ltd.",
+        )
+        db.add(outside_company)
+        db.flush()
+        db.add(Deal(
+            id=uuid.uuid4(), workspace_id=outside.id, title="Outside Yard private deal",
+            manufacturer_company_id=outside_company.id, created_by=DEMO_USER_ID,
+        ))
+        db.add(Product(
+            id=local_product, workspace_id=DEMO_WORKSPACE_ID,
+            manufacturer_company_id=original.manufacturer_company_id,
+            sku="OX-728", name="Portable blower",
+        ))
+        db.flush()
+        ingest_product_document(
+            db, Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "test"),
+            local_product, "test-record", "blower-bench.pdf",
+            _text_pdf(["The OX-728 delivered a measured static pressure of 28 kPa."]),
+        )
+
+    def ask(event, question, plan):
+        settings.workspace_plans[question] = plan
+        message = _message(event, {"text": "@_user_1 " + question})
+        message["event"]["message"]["mentions"] = [{"key": "@_user_1", "name": "商机分身"}]
+        assert client.post(f"{ROOT}/events", json=message).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+        return settings.analysis_requests[-1]
+
+    plan = {"sources": ["deals"], "terms": ["quotation readiness"], "portfolio": True,
+            "date_order": "deadline", "public_topic": None}
+    request = ask("workspace_deals", "Which jobs should the team deal with first?", plan)
+    assert {s["title"] for s in request["sources"]} >= {
+        "North Pier equipment", "South Dock equipment",
+    }
+    assert not any("Outside Yard" in s["excerpt"] for s in request["sources"])
+    assert f"/twins/{second}" in deliveries[-1]["content"] or (
+        f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
+    )
+    narrowed = ask("workspace_market", "Only show jobs for Germany", {
+        **plan, "deal_subjects": ["Germany"],
+    })
+    assert "South Dock equipment" in {source["title"] for source in narrowed["sources"]}
+    assert "North Pier equipment" not in {source["title"] for source in narrowed["sources"]}
+    request = ask("workspace_docs", "Do we have any bench measurements for OX-728?", {
+        **plan, "sources": ["knowledge"], "terms": ["OX-728"], "portfolio": False,
+    })
+    assert any("28 kPa" in s["excerpt"] for s in request["sources"])
+    assert f"/knowledge/products/{local_product}/documents/" in deliveries[-1]["content"]
+    with sessions() as db:
+        assert db.get(Deal, second).revision == 1
+        assert not db.scalars(select(FeishuSelection)).all()
+
+def test_feishu_workspace_public_search_uses_only_a_neutral_topic(webhooks):
+    client, settings, deliveries, _, sessions = webhooks
+    settings.zhihu_access_secret = SecretStr("stub-secret")
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        db.get(Company, deal.manufacturer_company_id).legal_name = "Northwind Internal"
+
+    def ask(event, question, topic):
+        settings.workspace_plans[question] = {
+            "sources": ["research"], "terms": [], "portfolio": False, "date_order": "updated",
+            "public_topic": topic,
+        }
+        message = _message(event, {"text": "@_user_1 " + question})
+        message["event"]["message"]["mentions"] = [{"key": "@_user_1", "name": "商机分身"}]
+        assert client.post(f"{ROOT}/events", json=message).status_code == 200
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+
+    neutral = "industrial inspection buyer attendance video options"
+    settings.workspace_research[neutral] = [{
+        "Title": "Factory inspection alternatives",
+        "Url": "https://zhuanlan.zhihu.com/p/51009",
+        "ContentText": "Remote observation needs documented consent and adequate live coverage.",
+    }]
+    ask("safe_research", "What could Northwind Internal try if its buyer cannot attend?", neutral)
+    assert settings.workspace_research_queries == [neutral]
+    assert "https://zhuanlan.zhihu.com/p/51009" in deliveries[-1]["content"]
+    ask("private_research", "Look up our Northwind Internal deal",
+        "Northwind Internal inspection options")
+    assert settings.workspace_research_queries == [neutral]
+    assert "资料不足" in deliveries[-1]["content"]
