@@ -148,6 +148,7 @@ class QuotePacketItem(StrictModel):
     evidence_ids: list[UUID]
     assignee: UUID | None = None
     exception: str | None = None
+    pending_evidence_review: bool = False
 
 
 class QuotePacket(StrictModel):
@@ -241,6 +242,21 @@ SCREENING_LABELS = {
     "counterparty_person_screening": "OpenSanctions 筛查 · 买方联系人",
 }
 
+CHECK_LABELS = {
+    **SCREENING_LABELS,
+    "counterparty_identity": "买方身份核实",
+    "adverse_news": "买方企业负面新闻",
+    "people_adverse_news": "买方联系人负面新闻",
+    "market_export": "出口合规",
+    "market_import": "进口合规",
+    "market_product_compliance": "欧盟产品合规",
+    "market_import_clearance": "进口清关资料",
+    "market_import_research": "目的地进口要求",
+    "market_compliance_gap_scan": "包装合规",
+    "market_research_context": "市场调研",
+    "document_coverage": "询盘页面核对",
+}
+
 
 def _screening_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
     findings = db.scalars(select(Finding).where(
@@ -332,6 +348,8 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
 
 
 def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacket:
+    from app.db.workflows import EvidenceDocument
+
     scope = Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id
     rows = db.execute(select(Finding, Requirement).outerjoin(
         Requirement, (Requirement.id == Finding.requirement_id)
@@ -349,15 +367,23 @@ def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacke
             ids.append(evidence_id)
     owners = (deal.workflow or {}).get("owners", {})
     exceptions = {risk.finding_id: risk.receipt.text for risk in record_for(deal).accepted_risks}
+    pending_documents = set(db.scalars(select(EvidenceDocument.id).where(
+        EvidenceDocument.workspace_id == deal.workspace_id, EvidenceDocument.deal_id == deal.id,
+        EvidenceDocument.review_state == "pending",
+    )))
     items = []
     questions = []
     for finding, requirement in rows:
         role = "engineering" if requirement and requirement.type == "technical" else "compliance"
-        label = requirement.label if requirement else finding.check_key
+        label = requirement.label if requirement else CHECK_LABELS.get(
+            finding.check_key, "其他核验记录",
+        )
+        evidence_ids = references.get(finding.id, [])
         items.append(QuotePacketItem(
             label=label, status=finding.status, explanation=finding.explanation,
-            evidence_ids=references.get(finding.id, []), assignee=owners.get(role),
+            evidence_ids=evidence_ids, assignee=owners.get(role),
             exception=exceptions.get(finding.id),
+            pending_evidence_review=bool(pending_documents.intersection(evidence_ids)),
         ))
         rule = requirement.rule_inputs_json or {} if requirement else {}
         if (requirement and finding.status != "met" and rule.get("model") and rule.get("metric")

@@ -368,6 +368,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/feishu-evidence/{job_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Feishu Upload Receipt */
+        get: operations["feishu_upload_receipt_api_v1_deals__deal_id__feishu_evidence__job_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/refresh": {
         parameters: {
             query?: never;
@@ -1453,6 +1470,34 @@ export interface components {
             /** Summary */
             summary?: string | null;
         };
+        /** FeishuUploadQueued */
+        FeishuUploadQueued: {
+            /**
+             * Job Id
+             * Format: uuid
+             */
+            job_id: string;
+            /**
+             * Queued
+             * @default true
+             * @constant
+             */
+            queued: true;
+        };
+        /** FeishuUploadReceipt */
+        FeishuUploadReceipt: {
+            /** Finding Status */
+            finding_status?: string | null;
+            /** Message */
+            message?: string | null;
+            /** Revision */
+            revision?: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "checked" | "rejected" | "failed";
+        };
         /** FindingResponse */
         FindingResponse: {
             /** Check Key */
@@ -1889,6 +1934,11 @@ export interface components {
             explanation: string;
             /** Label */
             label: string;
+            /**
+             * Pending Evidence Review
+             * @default false
+             */
+            pending_evidence_review: boolean;
             /** Status */
             status: string;
         };
@@ -3704,9 +3754,70 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: boolean;
-                    };
+                    "application/json": components["schemas"]["FeishuUploadQueued"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    feishu_upload_receipt_api_v1_deals__deal_id__feishu_evidence__job_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeishuUploadReceipt"];
                 };
             };
             /** @description Invalid request */

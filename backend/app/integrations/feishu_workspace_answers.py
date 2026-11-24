@@ -693,6 +693,12 @@ def _recorded_fact(
     question: str,
 ) -> str:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    reviews = [
+        item.explanation[:250] for item in delivery.packet.items if item.pending_evidence_review
+    ][:2] if delivery.packet else []
+    review_note = ("\n证据待复核：" if chinese else "\nEvidence pending review: ") + (
+        "\n".join(reviews)
+    ) if reviews else ""
     if kind == "quote_overview":
         return "\n".join(
             _recorded_fact(db, item, deal, opportunity, delivery, order, question)
@@ -709,9 +715,14 @@ def _recorded_fact(
             if chinese else "This deal has no recorded quote deadline."
         )
     if kind == "missing":
-        if delivery.blockers:
-            heading = "报价前还需处理" if chinese else "Open items before quote approval"
-            return heading + "\n" + "\n".join(f"• {item}" for item in delivery.blockers)
+        pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
+        if pending:
+            heading = (
+                ("履约中需重新核对" if chinese else "Open checks during fulfillment")
+                if delivery.phase == "ongoing" else
+                ("报价前还需处理" if chinese else "Open items before quote approval")
+            )
+            return heading + "\n" + "\n".join(f"• {item}" for item in pending) + review_note
         if delivery.phase == "ongoing":
             return (
                 "订单已进入履约，当前没有待补的报价核验项。"
@@ -746,7 +757,8 @@ def _recorded_fact(
                 suffix = f" ({', '.join(labels)})" if labels else ""
                 entries.append(requirement.label + suffix)
             lines.append(label + " / ".join(entries))
-        lines.append(_recorded_fact(db, "quote", deal, opportunity, delivery, order, question))
+        readiness = "missing" if MISSING_REQUIREMENT.search(question) else "quote"
+        lines.append(_recorded_fact(db, readiness, deal, opportunity, delivery, order, question))
         if delivery.phase == "ongoing":
             lines.append("订单履约中。" if chinese else "Order is in fulfillment.")
             lines.append(
@@ -756,8 +768,6 @@ def _recorded_fact(
             lines.append(
                 _recorded_fact(db, "deadline", deal, opportunity, delivery, order, question),
             )
-        if MISSING_REQUIREMENT.search(question):
-            lines.append(_recorded_fact(db, "missing", deal, opportunity, delivery, order, question))
         return "\n".join(lines)
     if kind == "timeline":
         inspection = _recorded_fact(db, "inspection", deal, opportunity, delivery, order, question)
@@ -781,14 +791,19 @@ def _recorded_fact(
     if kind == "quote":
         if delivery.phase == "rejected":
             return "该商机已拒绝。" if chinese else "This deal was rejected."
+        if delivery.phase == "ongoing" and delivery.exceptions:
+            prefix = "订单已确认，但有新问题需复核。\n" if chinese else (
+                "The order is confirmed. New issues require review.\n"
+            )
+            return prefix + _recorded_fact(db, "missing", deal, opportunity, delivery, order, question)
         if delivery.phase in {"ongoing", "awaiting_buyer"}:
             return "报价已批准。" if chinese else "The quote was approved."
         if delivery.blockers:
             blockers = "；".join(dict.fromkeys(delivery.blockers))[:450]
             return (
-                f"报价审批还有以下事项需处理：{blockers}。"
+                f"报价审批还有以下事项需处理：{blockers}。{review_note}"
                 if chinese
-                else (f"Quote approval is blocked by: {blockers}.")
+                else (f"Quote approval is blocked by: {blockers}.{review_note}")
             )
         return (
             "这单可以提交报价审批，当前没有待处理的报价阻塞项。"

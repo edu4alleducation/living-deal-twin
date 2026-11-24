@@ -211,6 +211,8 @@ def test_catalog_supersession_invalidates_finding_and_quote(webhooks):
 
 
 def test_contradictory_report_is_retained_and_reopens_finding(webhooks):
+    from app.integrations.feishu_workspace_answers import _recorded_fact
+
     *_, sessions = webhooks
     with sessions.begin() as db:
         twin, _ = setup_deal(db)
@@ -228,6 +230,11 @@ def test_contradictory_report_is_retained_and_reopens_finding(webhooks):
             FixedProposal(measure(90, contradictory)),
         )
         assert finding.status == "unresolved"
+        answer = _recorded_fact(
+            db, "summary", twin, None, case_view(db, twin), None,
+            "这单现在还差啥才能报价？刚发的报告有什么问题？",
+        )
+        assert "90 m3/h" in answer and "结论冲突" in answer
         assert (
             db.scalar(
                 select(Evidence.id).where(

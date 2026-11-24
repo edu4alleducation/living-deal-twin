@@ -200,11 +200,13 @@ export const productApi = {
         const init = json("POST", { base_revision: revision, command, reason });
         return await inBackendMode() ? backendDeal(await request<Schemas["DealDetail"]>(path, init)) : request<DealDetail>(path, init);
     },
-    async submitFeishuEvidence(dealId: string, file: File): Promise<void> {
+    async submitFeishuEvidence(dealId: string, file: File) {
         const form = new FormData();
         form.append("file", file);
-        await request(`/deals/${id(dealId)}/feishu-evidence`, { method: "POST", body: form });
+        return request<Schemas["FeishuUploadQueued"]>(`/deals/${id(dealId)}/feishu-evidence`, { method: "POST", body: form });
     },
+    getFeishuUploadReceipt: (dealId: string, jobId: string) =>
+        request<Schemas["FeishuUploadReceipt"]>(`/deals/${id(dealId)}/feishu-evidence/${id(jobId)}`),
     async uploadDocument(input: {
         subject: VersionedSubject;
         file: File;

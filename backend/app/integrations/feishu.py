@@ -405,7 +405,7 @@ def enqueue_case_update(db: Session, settings: Settings, deal: Deal) -> None:
 
 def enqueue_web_report(
     db: Session, settings: Settings, actor: Identity, deal_id: uuid.UUID, data: bytes, filename: str,
-) -> None:
+) -> uuid.UUID:
     require_editor(actor)
     deal = _get_deal(db, actor, deal_id)
     if deal.lifecycle_state != "active" or case_view(db, deal).phase == "rejected":
@@ -431,7 +431,7 @@ def enqueue_web_report(
         if enabled and _identity(db, settings, card) and (
             thread := _identifier(card.parameters.get("sent_message_id"))
         ):
-            _enqueue_outbound(
+            return _enqueue_outbound(
                 db, card, WEB_REPORT,
                 {
                     "deal_id": str(deal_id), "reply_to": thread, "workflow": workflow,
@@ -443,14 +443,13 @@ def enqueue_web_report(
                     "filename": filename.replace("\\", "/").rsplit("/", 1)[-1][:180],
                 },
             )
-            return
     raise APIError(404, "feishu_thread_unavailable", "此商机没有可用的飞书核验讨论。")
 
 
 def _enqueue_outbound(
     db: Session, recipient: FeishuInbox | FeishuSelection, operation: str, parameters: dict[str, Any],
     *, payload: dict[str, Any] | None = None,
-) -> None:
+) -> uuid.UUID:
     workspace = db.get(Workspace, recipient.workspace_id)
     generation = (workspace.setup or {}).get("generation") if workspace else None
     if generation:
@@ -489,6 +488,7 @@ def _enqueue_outbound(
         )
         .on_conflict_do_nothing(index_elements=[FeishuInbox.event_key])
     )
+    return event_key
 
 
 def enqueue_recovery_research(db: Session, job: FeishuInbox, deal_id: uuid.UUID, report_id: str) -> None:
@@ -1954,6 +1954,10 @@ def _response_for(
             updated, finding = apply_demo_report(db, actor, deal.id, data, filename)
         else:
             raise APIError(409, "feishu_workflow_disabled", "此商机的文件处理流程未启用。")
+        job.parameters = {
+            **job.parameters, "result_revision": updated.revision,
+            "result_finding": finding.status, "result_message": finding.explanation,
+        }
         return _report_result_card(db, settings, updated, finding)
     if job.operation == "delivery_recovery":
         from app.integrations.feishu_delivery import apply_recovery_action
@@ -2263,6 +2267,9 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                         response["expected_report_model"] = expected_model
                 else:
                     response = _text(_user_error(error))
+                if job.operation == WEB_REPORT:
+                    job.parameters = {**job.parameters, "result_error": error.code,
+                                      "result_message": _user_error(error)}
             if response is None:
                 _finish_job(db, job)
                 return "skipped"

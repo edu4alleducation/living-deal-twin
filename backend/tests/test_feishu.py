@@ -1208,8 +1208,17 @@ def test_document_workflow(
             body = {"file": (label, pdf, "application/pdf")}
             response = client.post(f"{url}/feishu-evidence", files=body)
             assert response.status_code == 202, response.text
-            assert client.post(f"{url}/feishu-evidence", files=body).status_code == 202
+            job_id = response.json()["job_id"]
+            status_url = f"{url}/feishu-evidence/{job_id}"
+            assert client.get(status_url).json()["status"] == "queued"
+            retry = client.post(f"{url}/feishu-evidence", files=body)
+            assert retry.status_code == 202 and retry.json()["job_id"] == job_id
             assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+            result = client.get(status_url).json()
+            assert result["status"] == ("rejected" if label == "wrong.pdf" else "checked"), result
+            if result["status"] == "checked":
+                assert result["finding_status"] == "met"
+                assert result["revision"] == before["revision"] + 1
             assert deliveries[-1]["reply_in_thread"] is True
             with sessions() as db:
                 queued = db.scalars(select(FeishuInbox).where(

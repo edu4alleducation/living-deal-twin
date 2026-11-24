@@ -70,6 +70,18 @@ class WorkspaceResetResult(DealResetResult):
     pending_calendar: int = 0
 
 
+class FeishuUploadQueued(StrictModel):
+    queued: Literal[True] = True
+    job_id: uuid.UUID
+
+
+class FeishuUploadReceipt(StrictModel):
+    status: Literal["queued", "checked", "rejected", "failed"]
+    revision: int | None = None
+    finding_status: str | None = None
+    message: str | None = None
+
+
 class WorkspaceResetRequest(StrictModel):
     confirmation: Literal["清空工作区数据"]
     files_only: bool = False
@@ -607,14 +619,14 @@ def upload_document(
     )
 
 
-@router.post("/deals/{deal_id}/feishu-evidence", status_code=202)
+@router.post("/deals/{deal_id}/feishu-evidence", status_code=202, response_model=FeishuUploadQueued)
 def submit_feishu_evidence(
     deal_id: uuid.UUID,
     file: UploadFile = File(),
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
     settings: Settings = Depends(get_settings),
-) -> dict[str, bool]:
+) -> FeishuUploadQueued:
     from app.integrations.feishu import enqueue_web_report
 
     data = file.file.read(MAX_PDF_BYTES + 1)
@@ -622,9 +634,37 @@ def submit_feishu_evidence(
         raise APIError(413, "pdf_too_large", "请选择 3 MB 以内的 PDF 文件。")
     if not data.startswith(b"%PDF-"):
         raise APIError(422, "invalid_pdf", "请选择有效的 PDF 文件。")
-    enqueue_web_report(db, settings, identity, deal_id, data, file.filename or "evidence.pdf")
+    job_id = enqueue_web_report(db, settings, identity, deal_id, data, file.filename or "evidence.pdf")
     db.commit()
-    return {"queued": True}
+    return FeishuUploadQueued(job_id=job_id)
+
+
+@router.get("/deals/{deal_id}/feishu-evidence/{job_id}", response_model=FeishuUploadReceipt)
+def feishu_upload_receipt(
+    deal_id: uuid.UUID, job_id: uuid.UUID, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> FeishuUploadReceipt:
+    from app.integrations.feishu import WEB_REPORT
+    from app.integrations.feishu_models import FeishuInbox
+
+    job = db.scalar(select(FeishuInbox).where(
+        FeishuInbox.event_key == job_id, FeishuInbox.workspace_id == identity.workspace_id,
+        FeishuInbox.operation == WEB_REPORT,
+        FeishuInbox.parameters["deal_id"].as_string() == str(deal_id),
+        FeishuInbox.parameters["uploader_id"].as_string() == str(identity.user_id),
+    ))
+    if job is None:
+        raise APIError(404, "not_found", "未找到这份文件的核验记录。")
+    parameters = job.parameters
+    if parameters.get("result_error"):
+        return FeishuUploadReceipt(status="rejected", message=parameters.get("result_message"))
+    if revision := parameters.get("result_revision"):
+        return FeishuUploadReceipt(status="checked", revision=revision,
+                                  finding_status=parameters.get("result_finding"),
+                                  message=parameters.get("result_message"))
+    if job.finished_at:
+        return FeishuUploadReceipt(status="failed", message="核验未完成，请重试或联系管理员。")
+    return FeishuUploadReceipt(status="queued")
 
 
 @router.post("/deals/{deal_id}/documents/{document_id}/review", response_model=UpdatedTwin)

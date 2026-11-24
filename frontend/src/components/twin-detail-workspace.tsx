@@ -328,9 +328,22 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence, feishuUplo
     setJobMessage("正在上传 PDF…");
     try {
       if (intent.feishu) {
-        await productApi.submitFeishuEvidence(deal.id, file);
-        setToast("已提交核验。结果将发送到此商机的原飞书讨论。");
+        const { job_id: jobId } = await productApi.submitFeishuEvidence(deal.id, file);
+        setJobMessage("文件已提交，正在核验…");
+        for (let attempt = 0; attempt < 24; attempt += 1) {
+          const receipt = await productApi.getFeishuUploadReceipt(deal.id, jobId);
+          if (receipt.status !== "queued") {
+            const updated = await loadDeal();
+            if (updated && receipt.finding_status === "unresolved") selectSection("evidence");
+            if (receipt.status === "checked") setToast(receipt.message || "核验已完成。");
+            else setError(receipt.message || "文件未通过核验。");
+            setJobMessage(null);
+            return;
+          }
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 2000));
+        }
         setJobMessage(null);
+        setToast("文件仍在后台核验。完成后会通知原飞书讨论。");
         return;
       }
       const accepted = await productApi.uploadDocument({
