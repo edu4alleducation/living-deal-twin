@@ -203,7 +203,8 @@ def _interpret(
     ):
         return unrelated
     if update.intent in {
-        "buyer", "qa", "contextual_approval", "restoration_pending", "video_refusal", "buyer_video_reopened",
+        "buyer", "qa", "contextual_approval", "restoration_pending",
+        "video_refusal", "buyer_video_reopened",
     } and not disruption:
         return unrelated
     if update.intent in {"delay", "video_refusal"}:
@@ -458,7 +459,9 @@ def _slot_text(slot: delivery.TestSlot) -> str:
     return slot.start.astimezone(_SHANGHAI).strftime("%m-%d %H:%M（北京时间）")
 
 
-def _prior_delivery_message(db: Session, job: FeishuInbox, deal_id: UUID, slot_key: str) -> str | None:
+def _prior_delivery_message(
+    db: Session, job: FeishuInbox, deal_id: UUID, slot_key: str,
+) -> str | None:
     anchor = job.parameters.get("reply_to")
     if not anchor:
         return None
@@ -490,7 +493,9 @@ def _prior_delivery_message(db: Session, job: FeishuInbox, deal_id: UUID, slot_k
     return text[:500] if isinstance(text, str) else None
 
 
-def _clarify_video_refusal() -> tuple[str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]]:
+def _clarify_video_refusal() -> tuple[
+    str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]
+]:
     return "请确认是哪一方", (("视频验收", "是买方不接受视频验收，还是我方质检无法配合？"),), []
 
 
@@ -515,7 +520,9 @@ def delivery_reply(
         slot_key = slot.start.astimezone(UTC).isoformat()
         prior_message = _prior_delivery_message(db, job, deal.id, slot_key)
         job.parameters = {**job.parameters, "delivery_slot": slot_key}
-    update = _interpret(provider, question, slot, before.record.disruption, prior_message=prior_message)
+    update = _interpret(
+        provider, question, slot, before.record.disruption, prior_message=prior_message,
+    )
     intent = update.intent
     refusal = update.video_refusal
     if video_decision_only and not (refusal or intent == "buyer_video_reopened"):
@@ -562,18 +569,24 @@ def delivery_reply(
             raise APIError(
                 422, "feishu_delivery_slot_mismatch", f"请核对当前验收时间为 {_slot_text(slot)}。"
             )
-        if refusal and (refusal.slot_reference == "different" or not _same_day_reference(refusal.quote, slot)):
-            raise APIError(422, "feishu_delivery_slot_mismatch", f"请核对视频验收时间为 {_slot_text(slot)}。")
+        if refusal and (
+            refusal.slot_reference == "different" or not _same_day_reference(refusal.quote, slot)
+        ):
+            raise APIError(
+                422, "feishu_delivery_slot_mismatch", f"请核对视频验收时间为 {_slot_text(slot)}。"
+            )
         decline = bool(refusal and refusal.party == "buyer")
         if record.disruption and record.disruption.slot.same_window(slot):
             if refusal and refusal.party == "unknown":
                 return _clarify_video_refusal()
             if not decline:
                 return describe_schedule(current, deal.id)
-            if (not before.record.disruption
-                    or before.record.disruption.reported != record.disruption.reported
-                    or before.record.disruption.buyer_video_declined != record.disruption.buyer_video_declined):
-                raise APIError(409, "feishu_delivery_plan_changed", "验收安排已更新，请核对后重试。")
+            previous = before.record.disruption
+            if (not previous or previous.reported != record.disruption.reported
+                    or previous.buyer_video_declined != record.disruption.buyer_video_declined):
+                raise APIError(
+                    409, "feishu_delivery_plan_changed", "验收安排已更新，请核对后重试。"
+                )
             if not delivery.decline_remote(order, receipt):
                 return describe_schedule(current, deal.id)
             record = order.record
@@ -612,7 +625,9 @@ def delivery_reply(
             raise APIError(
                 409, "feishu_delivery_plan_changed", "验收安排已更新，请核对后重新确认。"
             )
-        reference = refusal.quote if refusal else update.quote if intent == "buyer_video_reopened" else question
+        reference = update.quote if intent == "buyer_video_reopened" else question
+        if refusal:
+            reference = refusal.quote
         slot_reference = refusal.slot_reference if refusal else update.slot_reference
         if slot_reference == "different" or not _same_day_reference(reference, disruption.slot):
             time = _slot_text(disruption.slot)

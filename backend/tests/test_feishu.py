@@ -2140,11 +2140,15 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         "买方说周二没问题": ("buyer", "买方说周二没问题"),
         "客户同意周二": ("buyer", "客户同意周二"),
         "客户那边说视频这条路不行。": ("video_refusal", "客户那边说视频这条路不行", "unspecified", {
-            "video_refusal": {"quote": "客户那边说视频这条路不行", "party": "buyer", "attribution": "客户"},
+            "video_refusal": {
+                "quote": "客户那边说视频这条路不行", "party": "buyer", "attribution": "客户",
+            },
         }),
         "买方不接受周三视频验收。": ("video_refusal", "买方不接受周三视频验收", "different", {
-            "video_refusal": {"quote": "买方不接受周三视频验收", "party": "buyer", "attribution": "买方",
-                              "slot_reference": "different"},
+            "video_refusal": {
+                "quote": "买方不接受周三视频验收", "party": "buyer", "attribution": "买方",
+                "slot_reference": "different",
+            },
         }),
         "他们同意周三": ("contextual_approval", "他们同意周三"),
         "周二能发货吗？": ("contextual_approval", "同意远程见证"),
@@ -2368,14 +2372,17 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert not assert_schedule("remote")["buyer_video_declined"]
     clarification = "是买方，质检那边可以。"
     settings.delivery_intents[clarification] = ("video_refusal", clarification, "unspecified", {
-        "video_refusal": {"quote": vague, "party": "buyer", "attribution": "买方", "quote_from_prior": True},
+        "video_refusal": {
+            "quote": vague, "party": "buyer", "attribution": "买方", "quote_from_prior": True,
+        },
     })
     assert "买方已拒绝视频验收" in update("clarify_buyer_refusal", clarification)
     assert settings.analysis_requests[-1]["prior_message"] == vague
     refused_case = client.get(f"/api/v1/deals/{twin}/delivery").json()
     recovery_url = f"/api/v1/deals/{twin}/delivery/recovery"
     assert client.post(recovery_url, json={
-        "base_revision": refused_case["revision"], "current_start": at(24, 9), "decision": "reopen_video",
+        "base_revision": refused_case["revision"], "current_start": at(24, 9),
+        "decision": "reopen_video",
     }).status_code == 200
     web_notice("视频验收已确认")
     refusal_text = "客户那边说视频这条路不行。"
