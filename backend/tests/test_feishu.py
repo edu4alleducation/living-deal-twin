@@ -260,6 +260,8 @@ def webhooks(tmp_path, monkeypatch):
                 })
             if source_prompt.get("purpose") == "workspace_document":
                 titles = settings.workspace_document_matches[source_prompt["question"]]
+                if titles is None:
+                    return httpx.Response(429, headers={"Retry-After": "10"})
                 answer = {"matches": [
                     item["ref"] for item in source_prompt["candidates"]
                     if any(item["title"].endswith(title) for title in titles)
@@ -2887,7 +2889,7 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
         original.product_id = thread_product
         ingest_product_document(
             db, Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "test"),
-            local_product, "test-record", "blower-bench.pdf",
+            local_product, "test-record", "blower-bench-28-kPa.pdf",
             _text_pdf(["The OX-728 delivered a measured static pressure of 28 kPa."]),
         )
         ingest_product_document(
@@ -2936,17 +2938,17 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
         "document_focus": True, "file_lookup": "one",
     }
     for label, question, matches, expected in (
-        ("link", "OX-728 那份 28 kPa 实测 PDF 有链接吗？", ["blower-bench.pdf"], "找到这份文件"),
+        ("link", "OX-728 那份 28 kPa 实测 PDF 有链接吗？", ["blower-bench-28-kPa.pdf"], "找到这份文件"),
         ("casual", "发下 OX-728 接线那份呗", ["blower-installation.pdf"], "找到这份文件"),
-        ("english", "Could you pull up the OX-728 bench report?", ["blower-bench.pdf"], "Found"),
-        ("ambiguous", "OX-728 的资料发一下", ["blower-bench.pdf", "blower-installation.pdf"], "哪一份"),
+        ("english", "Could you pull up the OX-728 bench report?", ["blower-bench-28-kPa.pdf"], "Found"),
+        ("ambiguous", "OX-728 的资料发一下", ["blower-bench-28-kPa.pdf", "blower-installation.pdf"], "哪一份"),
         ("missing", "发下 OX-728 的防爆证书", [], "没找到"),
     ):
         settings.workspace_document_matches[question] = matches
         ask("file_" + label, question, {**file_plan, "refers_to_thread": True}, in_thread=True)
         content = deliveries[-1]["content"]
         assert expected in content
-        for name in ("blower-bench.pdf", "blower-installation.pdf"):
+        for name in ("blower-bench-28-kPa.pdf", "blower-installation.pdf"):
             # A button references an actual PDF served for this workspace.
             if name in matches:
                 assert name in content
@@ -2966,9 +2968,14 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
                 assert response.content.startswith(b"%PDF-")
                 assert any(name in response.headers["Content-Disposition"] for name in matches)
     failed_plan = "能给我 OX-728 的实测 PDF 链接吗？"
-    settings.workspace_document_matches[failed_plan] = ["blower-bench.pdf"]
+    settings.workspace_document_matches[failed_plan] = ["blower-bench-28-kPa.pdf"]
     ask("file_router_failure", failed_plan, None, in_thread=True)
-    assert "blower-bench.pdf" in deliveries[-1]["content"]
+    assert "blower-bench-28-kPa.pdf" in deliveries[-1]["content"]
+    rate_limited = "OX-728 28 kPa 的报告发给我"
+    settings.workspace_document_matches[rate_limited] = None
+    ask("file_rate_limited", rate_limited, file_plan)
+    assert "blower-bench-28-kPa.pdf" in deliveries[-1]["content"]
+    assert "blower-installation.pdf" not in deliveries[-1]["content"]
     with sessions() as db:
         assert db.get(Deal, second).revision == 1
         assert db.scalar(select(FeishuSelection)).deal_id == SYNTHETIC_DEAL_ID

@@ -80,6 +80,7 @@ class Source:
     path: str
     label: str
     direct_answer: str | None = None
+    product_sku: str | None = None
 
 
 @dataclass(frozen=True)
@@ -517,6 +518,7 @@ def _knowledge_sources(
             ),
             f"/api/v1/knowledge/products/{product.id}/documents/{doc.id}/file",
             doc.filename,
+            product_sku=product.sku,
         )
         for doc, product in documents
     ]
@@ -582,6 +584,35 @@ def _named_products(db: Session, identity: Identity, question: str) -> tuple[UUI
     )
 
 
+def _catalog_title_matches(question: str, candidates: list[Source]) -> tuple[Source, ...]:
+    normalized = unicodedata.normalize("NFKC", question).casefold()
+    # During an upstream failure, a title match cannot substantiate requirements
+    # about authenticity, provenance, or a particular version.
+    if re.search(
+        r"正式|官方|第三方|原件|版本|旧版|不要|不是|\b(?:official|certified|original|version|not|except)\b",
+        normalized,
+    ):
+        return ()
+    query = " " + " ".join(re.findall(r"[a-z]+|\d+(?:\.\d+)?", normalized)) + " "
+    matches = []
+    for source in candidates:
+        filename = unicodedata.normalize("NFKC", source.label).casefold()
+        if filename in normalized:
+            matches.append(source)
+            continue
+        sku = unicodedata.normalize("NFKC", source.product_sku or "").casefold()
+        stem = filename.removesuffix(".pdf")
+        if sku:
+            stem = stem.replace(sku, " ")
+        words = re.findall(r"[a-z]+|\d+(?:\.\d+)?", stem)
+        if any(
+            f" {first} {second} " in query and (first.isalpha() or second.isalpha())
+            for first, second in zip(words, words[1:])
+        ):
+            matches.append(source)
+    return tuple(matches)
+
+
 def _answer_file_lookup(
     provider: ProviderClient, question: str, candidates: list[Source], *, list_files: bool,
 ) -> WorkspaceAnswer:
@@ -605,6 +636,12 @@ def _answer_file_lookup(
     schema["properties"]["matches"]["items"]["enum"] = list(refs)
     matches = _select_documents(provider, request, schema, refs)
     if matches is None:
+        if closest := _catalog_title_matches(question, candidates):
+            return WorkspaceAnswer(
+                "按文件名找到以下候选，点文件名查看。"
+                if chinese else "Found these candidate files by title. Select a filename to open.",
+                sources=closest,
+            )
         return WorkspaceAnswer(
             "暂时无法核对文件，请稍后再试。"
             if chinese else "I couldn't check the files right now. Please try again shortly."
