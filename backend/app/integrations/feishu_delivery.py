@@ -35,6 +35,15 @@ _REMOTE = re.compile(r"远程.{0,12}(验收|见证|测试)|remote.{0,32}(witness
 _LOCAL = re.compile(r"(第三方|当地|授权).{0,16}(检验|见证)|appointed representative", re.I)
 _DAYS = "一二三四五六日"
 _SHANGHAI = ZoneInfo("Asia/Shanghai")
+_APPROVAL_PROMPTS = {
+    "待质检确认", "建议改为视频验收", "建议改期现场验收", "质检暂无法配合",
+    "请确认是哪一方", "请确认质检事项",
+}
+_BARE_ASSENT = re.compile(r"(?:可以|没问题|同意|sure|yes|ok(?:ay)?)[.!。！]*", re.I)
+
+
+def is_bare_assent(text: str) -> bool:
+    return bool(_BARE_ASSENT.fullmatch(unicodedata.normalize("NFKC", text).strip()))
 
 _DIRECT_MOVE = re.compile(
     r"(?:(?:把)?(?:现场|工厂)?验收\s*)?(?:改到|改成|改为|移到)\s*"
@@ -181,8 +190,13 @@ def _interpret(
     disruption: delivery.Disruption | None,
     *,
     prior_message: str | None = None,
+    approval_prompt: bool = False,
 ) -> UpdateInterpretation:
     unrelated = UpdateInterpretation(intent="unrelated", slot_reference="unspecified")
+    if is_bare_assent(text):
+        if disruption and approval_prompt and _pending_confirmations(disruption):
+            return UpdateInterpretation(intent="contextual_approval", quote=text, slot_reference="unspecified")
+        return unrelated
     # An explicit calendar command still needs to pass the same slot eligibility checks.
     if _DIRECT_MOVE.fullmatch(unicodedata.normalize("NFKC", text).strip()):
         return UpdateInterpretation(
@@ -517,6 +531,30 @@ def _clarify_video_refusal() -> tuple[
     return "请确认是哪一方", (("视频验收", "是买方不接受视频验收，还是我方质检无法配合？"),), []
 
 
+def _has_recent_approval_prompt(db: Session, job: FeishuInbox, deal_id: UUID) -> bool:
+    anchor = job.parameters.get("reply_to")
+    if not anchor:
+        return False
+    latest = db.scalar(select(FeishuInbox).where(
+        FeishuInbox.workspace_id == job.workspace_id,
+        FeishuInbox.app_id == job.app_id,
+        FeishuInbox.tenant_key == job.tenant_key,
+        FeishuInbox.chat_id == job.chat_id,
+        FeishuInbox.operation.in_(("conversation", "delivery_recovery", "delivery_update")),
+        FeishuInbox.id != job.id,
+        FeishuInbox.finished_at >= job.received_at - timedelta(minutes=30),
+        FeishuInbox.finished_at <= job.received_at,
+        FeishuInbox.last_error.is_(None),
+        FeishuInbox.response.is_not(None),
+        FeishuInbox.parameters["deal_id"].as_string() == str(deal_id),
+        FeishuInbox.parameters["reply_to"].as_string() == anchor,
+    ).order_by(FeishuInbox.finished_at.desc(), FeishuInbox.id.desc()).limit(1))
+    if latest is None:
+        return False
+    title = latest.response.get("content", {}).get("header", {}).get("title", {}).get("content")
+    return isinstance(title, str) and title in _APPROVAL_PROMPTS
+
+
 def delivery_reply(
     db: Session, actor: Identity, deal: Deal, provider: ProviderClient,
     question: str, message_id: str, job: FeishuInbox, *, allow_changes: bool = True,
@@ -540,6 +578,7 @@ def delivery_reply(
         job.parameters = {**job.parameters, "delivery_slot": slot_key}
     update = _interpret(
         provider, question, slot, before.record.disruption, prior_message=prior_message,
+        approval_prompt=allow_changes and is_bare_assent(question) and _has_recent_approval_prompt(db, job, deal.id),
     )
     intent = update.intent
     refusal = update.video_refusal

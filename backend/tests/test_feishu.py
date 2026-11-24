@@ -2375,9 +2375,11 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     one_pending = update("buyer_consent", "买方说周二没问题")
     assert "质检档期" in one_pending and "视频见证能力" in one_pending
     assert "买方同意改用视频验收 ✅" in one_pending
+    settings.delivery_intents["可以"] = ("unrelated", "")
+    assert "请确认质检事项" in update("ambiguous_bare_consent", "可以")
     record = assert_schedule("remote_pending")
     assert record["buyer"]["actor"] == str(DEMO_USER_ID)
-    assert record["buyer"]["message_id"] is None and not record["qa"]
+    assert record["buyer"]["message_id"] is None and not record["qa_time"] and not record["qa_video"]
     update("buyer_repeat", "客户同意周二")
     assert not assert_schedule("remote_pending")["qa"]
     wrong_day = update("wrong_context_day", "他们同意周三")
@@ -2399,7 +2401,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "确认视频" in partial_reply and "确认时间" not in partial_reply
     record = assert_schedule("remote_pending")
     assert record["qa_time"]["message_id"] == "om_qa_time" and not record["qa"]
-    final = update("qa_video", "那边回了，照原计划走就行")
+    final = update("qa_video", "可以")
     assert "视频验收已确认" in final and "预计按时" in final
     assert assert_schedule("remote")["qa_video"]["message_id"] == "om_qa_video"
     assert "请核对远程见证时间" in update("wrong_refusal_slot", "买方不接受周三视频验收。")

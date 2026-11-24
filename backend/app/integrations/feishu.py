@@ -1877,7 +1877,7 @@ def _response_for(
         question = job.parameters["question"]
         mode = job.parameters.get("mode")
         if job.operation == "conversation":
-            from app.integrations.feishu_delivery import delivery_reply
+            from app.integrations.feishu_delivery import delivery_reply, is_bare_assent
             from app.integrations.feishu_documents import (
                 clearance_research_notice,
                 demo_input_labels,
@@ -1908,7 +1908,7 @@ def _response_for(
             # An inquiry must never authorize a delivery update, including when the
             # language provider cannot produce a usable read-only plan.
             is_question = bool(re.search(r"[?？]", question))
-            plan = plan_workspace_question(
+            plan = None if card and is_bare_assent(question) else plan_workspace_question(
                 provider, question, card is not None, defer_rate_limit=is_question,
             )
             has_answer_plan = bool(plan and (plan.sources or plan.public_topic))
