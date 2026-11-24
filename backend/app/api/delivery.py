@@ -35,7 +35,7 @@ class CalendarEdit(delivery.BenchCalendar):
 
 
 class RecoveryDecision(RevisionRequest):
-    decision: Literal["buyer", "qa", "reschedule", "restore_onsite"]
+    decision: Literal["buyer", "qa", "reschedule", "restore_onsite", "decline_video", "reopen_video"]
     current_start: AwareDatetime
     new_start: AwareDatetime | None = None
 
@@ -93,11 +93,15 @@ def update_recovery(
         receipt.text = "已确认验收员可到场，恢复原时段现场验收"
         changed = delivery.restore_onsite(order, receipt)
         kind = "delivery.onsite_restored"
+    elif body.decision == "decline_video":
+        receipt.text = "已记录买方拒绝视频验收"
+        changed = delivery.decline_remote(order, receipt)
+        kind = "delivery.remote_buyer_declined"
     else:
-        party = "买方" if body.decision == "buyer" else "我方质检"
-        receipt.text = f"已记录{party}确认视频验收"
-        changed = delivery.confirm_remote(order, body.decision, receipt)
-        kind = f"delivery.remote_{body.decision}_confirmed"
+        party = "qa" if body.decision == "qa" else "buyer"
+        receipt.text = "已记录我方质检确认视频验收" if party == "qa" else "已记录买方同意视频验收"
+        changed = delivery.confirm_remote(order, party, receipt, reopen=body.decision == "reopen_video")
+        kind = f"delivery.remote_{party}_confirmed"
     if changed:
         order.record.latest_update = receipt
         delivery.save(db, deal, order.record, receipt, kind)

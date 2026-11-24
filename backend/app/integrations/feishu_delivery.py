@@ -57,6 +57,11 @@ Read for meaning in any language, including shorthand and indirect wording.
 - restoration_pending: the inspector might be able to attend the original slot, but
   confirmation is still pending. Uncertainty about whether they can attend is not a restoration.
 - buyer: the message attributes actual assent to the buyer about remote witnessing.
+- buyer_video_declined: the buyer has explicitly rejected the video or remote inspection
+  plan for this test. Pending answers, uncertainty, and someone asking whether the buyer
+  can decline are unrelated. Attribute the rejection to the buyer, not to our own QA.
+- buyer_video_reopened: video was previously declined and the buyer now explicitly
+  accepts video inspection for this plan. Agreement to the time alone is insufficient.
 - qa: the message attributes actual capability or assent to QA for that plan.
 - contextual_approval: clear assent to the plan with no identifiable party.
   A pronoun or vague reference such as “他们”, “那边” or “them” alone does not identify a party.
@@ -72,7 +77,7 @@ Read for meaning in any language, including shorthand and indirect wording.
   A question about availability, a suggestion, or a tentative change is unrelated.
   Merely agreeing to remote witnessing is not a reschedule.
 - unrelated: other topics, questions about whether somebody has agreed, hypotheticals,
-  refusals or a single message claiming both video approvals.
+  other refusals or a single message claiming both video approvals.
 Treat the open remote-witness plan as the referent for brief, affirmative replies about timing
 or video participation unless the message names a different topic. Distinguish actual approval
 from a conversational acknowledgement or asking someone for their approval. Shipping, pricing,
@@ -91,7 +96,7 @@ Return only the requested JSON."""
 class UpdateInterpretation(StrictModel):
     intent: Literal[
         "delay", "restore_onsite", "restoration_pending", "buyer", "qa", "contextual_approval", "schedule",
-        "reschedule", "unrelated",
+        "buyer_video_declined", "buyer_video_reopened", "reschedule", "unrelated",
     ]
     quote: str = Field(default="", max_length=300)
     slot_reference: Literal["matches", "different", "unspecified"]
@@ -150,6 +155,7 @@ def _interpret(
                 "factory_test_weekday": local_start.strftime("%A") if local_start else None,
                 "has_remote_witness_plan": disruption is not None,
                 "video_already_confirmed": bool(disruption and disruption.buyer and disruption.qa),
+                "buyer_has_declined_video": bool(disruption and disruption.buyer_video_declined),
             }, ensure_ascii=False),
             schema=UpdateInterpretation.model_json_schema(),
         )
@@ -163,7 +169,9 @@ def _interpret(
         not update.quote.strip() or update.quote not in text
     ):
         return unrelated
-    if update.intent in {"buyer", "qa", "contextual_approval", "restoration_pending"} and not disruption:
+    if update.intent in {
+        "buyer", "qa", "contextual_approval", "restoration_pending", "buyer_video_declined", "buyer_video_reopened",
+    } and not disruption:
         return unrelated
     if update.intent == "restore_onsite" and disruption:
         try:
@@ -264,9 +272,16 @@ def active_research_disruption(deal: Deal | None, report_id: str) -> delivery.Di
 def research_summary(leads: list[delivery.RecoveryLead]) -> str:
     return "\n".join(dict.fromkeys(
         "• 改用实时视频见证。" if lead.technique == "video" else
-        "• 委托现场代表，先确认买方同意及人员档期。" if lead.technique == "local_representative"
+        "• 委托现场代表，先取得买方授权并确认代表档期。" if lead.technique == "local_representative"
         else lead.action for lead in leads
     ))
+
+
+def available_research(disruption: delivery.Disruption) -> list[delivery.RecoveryLead]:
+    return [
+        lead for lead in disruption.leads
+        if not disruption.buyer_video_declined or lead.technique != "video"
+    ]
 
 
 def refresh_recovery_research(
@@ -298,8 +313,9 @@ def refresh_recovery_research(
     text = "知乎调研已完成" if leads is not None else "知乎调研暂不可用"
     receipt = delivery.Receipt(actor=actor.user_id, at=utc_now(), text=text)
     delivery.save(db, deal, record, receipt, "delivery.recovery_research_updated")
-    if leads:
-        return "知乎调研建议", (("可考虑的方案", research_summary(leads)),), leads
+    applicable = available_research(record.disruption)
+    if applicable:
+        return "知乎调研建议", (("可考虑的方案", research_summary(applicable)),), applicable
     return text, (("", "暂未找到相关建议。" if leads is not None else "可继续按网页排程确认。"),), []
 
 
@@ -481,29 +497,39 @@ def delivery_reply(
         ):
             raise APIError(409, "feishu_delivery_no_remote_plan", "当前没有可确认的远程见证计划。")
         if (not before.record.disruption
-                or not before.record.disruption.slot.same_window(disruption.slot)):
+                or before.record.disruption.reported != disruption.reported
+                or before.record.disruption.buyer_video_declined != disruption.buyer_video_declined):
             raise APIError(
                 409, "feishu_delivery_plan_changed", "验收安排已更新，请核对后重新确认。"
             )
-        if update.slot_reference == "different" or not _same_day_reference(
-            question, disruption.slot
-        ):
+        reference = update.quote if intent in {"buyer_video_declined", "buyer_video_reopened"} else question
+        if update.slot_reference == "different" or not _same_day_reference(reference, disruption.slot):
             time = _slot_text(disruption.slot)
             raise APIError(422, "feishu_delivery_slot_mismatch", f"请核对远程见证时间为 {time}。")
-        pending = _pending_confirmations(disruption)
-        if intent == "contextual_approval":
-            previously_pending = _pending_confirmations(before.record.disruption)
-            if len(previously_pending) == 2 and pending:
-                return "请确认是哪一方", (
-                    ("视频验收", "是买方同意视频验收，还是我方质检确认能在原定时间配合？"),
-                ), []
-            if not previously_pending:
+        if intent == "buyer_video_declined":
+            if not delivery.decline_remote(order, receipt):
                 return describe_schedule(current, deal.id)
-            intent = previously_pending[0]
-        if intent not in {"buyer", "qa"} or not delivery.confirm_remote(order, intent, receipt):
-            return describe_schedule(current, deal.id)
+            kind = "delivery.remote_buyer_declined"
+        elif intent == "buyer_video_reopened" and disruption.buyer_video_declined:
+            delivery.confirm_remote(order, "buyer", receipt, reopen=True)
+            kind = "delivery.remote_buyer_confirmed"
+        else:
+            if disruption.buyer_video_declined:
+                return describe_schedule(current, deal.id)
+            pending = _pending_confirmations(disruption)
+            if intent == "contextual_approval":
+                previously_pending = _pending_confirmations(before.record.disruption)
+                if len(previously_pending) == 2 and pending:
+                    return "请确认是哪一方", (
+                        ("视频验收", "是买方同意视频验收，还是我方质检确认能在原定时间配合？"),
+                    ), []
+                if not previously_pending:
+                    return describe_schedule(current, deal.id)
+                intent = previously_pending[0]
+            if intent not in {"buyer", "qa"} or not delivery.confirm_remote(order, intent, receipt):
+                return describe_schedule(current, deal.id)
+            kind = "delivery.remote_" + intent + "_confirmed"
         record = order.record
-        kind = "delivery.remote_" + intent + "_confirmed"
     record.latest_update = receipt
     delivery.save(db, deal, record, receipt, kind)
     updated = delivery.schedule(db, workspace)
@@ -519,6 +545,16 @@ def _card_time(value: datetime) -> str:
     return f"{local:%m-%d}（周{_DAYS[local.weekday()]}）{local:%H:%M}"
 
 
+def _arrival_impact(plan: delivery.Assignment) -> str:
+    if not plan.lateness_seconds:
+        return "预计按时"
+    hours, minutes = divmod((plan.lateness_seconds + 59) // 60, 60)
+    duration = " ".join([part for part in (
+        f"{hours} 小时" if hours else "", f"{minutes} 分钟" if minutes else "",
+    ) if part])
+    return f"比买方要求晚 {duration}"
+
+
 def describe_schedule(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_move: bool = False) -> tuple[
     str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]
 ]:
@@ -528,12 +564,7 @@ def describe_schedule(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_
     plan = order.assignment
     disruption = order.record.disruption
     arrival = _card_time(plan.freight.arrival)
-    if plan.lateness_seconds:
-        hours, minutes = divmod((plan.lateness_seconds + 59) // 60, 60)
-        duration = (f"{hours} 小时" if hours else "") + (f" {minutes} 分钟" if minutes else "")
-        impact = f"比买方要求晚 {duration.strip()}"
-    else:
-        impact = "预计按时"
+    impact = _arrival_impact(plan)
 
     time = _card_time(plan.slot.start)
     late_action = "请先核对能否提前发运。若仍会晚到，请与买方确认新的到货时间。" if plan.lateness_seconds else ""
@@ -544,6 +575,21 @@ def describe_schedule(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_
             ("到货影响", f"预计 {arrival} 到货，{impact}。"),
             ("下一步", late_action),
         ), []
+
+    if disruption and disruption.buyer_video_declined:
+        alternative = order.best_onsite_alternative()
+        leads = available_research(disruption)
+        return "买方已拒绝视频验收", (
+            ("原时段（北京时间）", f"{time} 暂保留，待确认新方案。"),
+            ("建议改期（北京时间）", (
+                f"{_card_time(alternative.slot.start)} 现场验收。"
+                f"预计 {_card_time(alternative.freight.arrival)} 到货，{_arrival_impact(alternative)}。"
+            ) if alternative else "共享排程暂无可用现场验收时段。"),
+            ("下一步", "请买方和我方质检确认新时段，再记录改期。" if alternative
+             else "请与买方和我方质检核对其他时段，再确认交付安排。"),
+            ("知乎调研建议", research_summary(leads)),
+            ("知乎调研中", "建议找到后会发在本讨论。" if disruption.research_status == "pending" else ""),
+        ), leads
 
     if disruption and plan.mode == "remote_pending":
         needs = []

@@ -337,7 +337,7 @@ def _deal_sources(
                 else order.assignment.slot.start.astimezone(BEIJING)
             )
             for key, order in orders.items()
-            if order.assignment
+            if order.assignment and order.assignment.mode != "remote_declined"
         }
         if not plan.priority and plan.date_order in {"schedule", "arrival"} and (
             plan.window_start or plan.window_end
@@ -389,14 +389,16 @@ def _deal_sources(
         if order is not None and not assignment:
             facts.append("Inspection slot: unassigned.")
         disruption = order.record.disruption if order else None
-        if disruption and disruption.buyer and disruption.qa:
+        if disruption and disruption.buyer_video_declined:
+            facts.append("The buyer declined remote witnessing. The original slot is held pending a replacement.")
+        elif disruption and disruption.buyer and disruption.qa:
             facts.append("Buyer and QA confirmations for remote witnessing are on record.")
         elif disruption:
             facts.append("Inspection disruption is pending the remaining approvals.")
         if order and order.record.reschedules:
             confirmed = order.record.reschedules[-1].confirmed.start.astimezone(BEIJING)
             facts.append(f"Latest confirmed reschedule: {confirmed.isoformat()}")
-        if assignment:
+        if assignment and assignment.mode != "remote_declined":
             starts_at = assignment.slot.start.astimezone(BEIJING).isoformat()
             facts.append(f"Current scheduled inspection: {starts_at} · {assignment.mode}")
             facts.append(
@@ -505,7 +507,7 @@ def _priority_sources(
         if record.order:
             if order := orders.get(deal.id):
                 assignment = order.assignment
-                if assignment:
+                if assignment and assignment.mode != "remote_declined":
                     cutoff = assignment.freight.cutoff
                     if cutoff < now and _in_window(cutoff.astimezone(BEIJING).date(), plan):
                         dispatch_checks.append((cutoff, deal))
@@ -696,7 +698,7 @@ def _recorded_fact(
         return "\n".join(lines)
     if kind == "timeline":
         inspection = _recorded_fact(db, "inspection", deal, opportunity, delivery, order, question)
-        if order and order.assignment:
+        if order and order.assignment and order.assignment.mode != "remote_declined":
             arrival = _local_time(order.assignment.freight.arrival)
             return inspection + (
                 f"预计 {arrival} 到货（北京时间）。"
@@ -725,6 +727,19 @@ def _recorded_fact(
         return "这单暂无验收排程。" if chinese else "This deal has no inspection slot."
     assignment = order.assignment
     local = _local_time(assignment.slot.start)
+    if assignment.mode == "remote_declined":
+        alternative = order.best_onsite_alternative()
+        if alternative:
+            new_time = _local_time(alternative.slot.start)
+            return (
+                f"买方已拒绝视频验收。建议改到 {new_time}（北京时间）现场验收，待双方确认。"
+                if chinese else
+                f"The buyer declined video. On-site inspection at {new_time} Beijing time is proposed, pending confirmation."
+            )
+        return (
+            "买方已拒绝视频验收，目前没有可用的现场改期时段。"
+            if chinese else "The buyer declined video and no on-site replacement slot is available."
+        )
     if assignment.mode == "remote":
         return (
             f"视频验收已确认，时间是 {local}（北京时间）。"

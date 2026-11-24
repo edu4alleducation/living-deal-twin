@@ -672,6 +672,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   let confirmed = false;
   let saved = false;
   let disrupted = false;
+  let videoDeclined = false;
   let researchReady = false;
   const disruption = {
     slot: newSlot, reported: { ...receipt, text: '买方验收员来不了了。' },
@@ -689,6 +690,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   const record = () => ({
     order: confirmed ? receipt : null, inputs: saved ? inputs : null, disruption: disrupted ? {
       ...disruption, research_status: researchReady ? 'ready' : 'pending',
+      buyer_video_declined: videoDeclined ? { ...receipt, text: '买方不接受视频验收。' } : null,
       leads: researchReady ? disruption.leads : [],
     } : null,
     onsite_restorations: restored ? [{ disruption, receipt: restorationReceipt }] : [],
@@ -724,9 +726,10 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
       ...(confirmed ? [{
         deal_id: dealId, title: '本单验收', revision: 3, record: record(),
         assignment: saved ? {
-          slot: newSlot, test_end: newSlot.end, freight, mode: disrupted ? 'remote_pending' : 'onsite', lateness_seconds: 0,
+          slot: newSlot, test_end: newSlot.end, freight,
+          mode: videoDeclined ? 'remote_declined' : disrupted ? 'remote_pending' : 'onsite', lateness_seconds: 0,
         } : null,
-        recommended_recovery: disrupted ? 'video' : null,
+        recommended_recovery: videoDeclined ? 'onsite' : disrupted ? 'video' : null,
         recovery_windows: [
           { slot: oldSlot, occupied_by: '已有排程的其他订单' },
           { slot: alternativeSlot, assignment: {
@@ -821,6 +824,17 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await picker.selectOption(oldSlot.start);
   await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
   await expect(page.getByText('原时段暂留 · 11/25 13:00', { exact: true })).toBeVisible();
+  videoDeclined = true;
+  await page.reload();
+  await expect(calendar.getByRole('heading', { name: '买方已拒绝视频验收' })).toBeVisible();
+  await expect(calendar.getByRole('button', { name: '视频验收', exact: true })).toHaveCount(0);
+  await expect(calendar.getByRole('button', { name: /改期现场验收 推荐/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect(calendar.getByText('11/29 05:00 到货 · 预计晚到 12 小时')).toBeVisible();
+  await expect(calendar.getByRole('link', { name: '委托现场代表 · 知乎调研' })).toBeVisible();
+  await expect(calendar.getByText('原时段暂留', { exact: false })).toBeVisible();
+  await picker.selectOption(oldSlot.start);
+  await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
+  videoDeclined = false;
   disrupted = false;
   restored = true;
   await page.reload();

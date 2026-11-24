@@ -202,7 +202,7 @@ export function DeliveryTimeline({ order, error, refresh }: {
   const [editing, setEditing] = useState<boolean | null>(null);
   if (!order) return <div className="p-6">{error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />}</div>;
   const { assignment, record } = order;
-  const awaitingReplacement = assignment?.mode === "remote_pending";
+  const awaitingReplacement = assignment?.mode === "remote_pending" || assignment?.mode === "remote_declined";
   const canWrite = session?.capabilities.includes("deal_write");
   const editPlan = canWrite && (editing ?? !record.inputs);
   const changes = record.reschedules ?? [];
@@ -324,7 +324,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   schedule: Schedule; dealId: string; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void;
 }) {
   const { session } = useSession();
-  const [view, setView] = useState<RecoveryView>("current");
+  const [view, setView] = useState<RecoveryView | null>(null);
   const [targetStarts, setTargetStarts] = useState({ onsite: "", local: "" });
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -333,17 +333,21 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const assignment = focus?.assignment;
   const disruption = focus?.record.disruption;
   const restoration = focus?.record.onsite_restorations?.at(-1);
-  const awaitingReplacement = assignment?.mode === "remote_pending";
+  const videoDeclined = Boolean(disruption?.buyer_video_declined);
+  const awaitingReplacement = assignment?.mode === "remote_pending" || assignment?.mode === "remote_declined";
   const windows = focus?.recovery_windows ?? [];
   const videoSource = disruption?.leads?.find(lead => lead.technique === "video");
   const localSource = disruption?.leads?.find(lead => lead.technique === "local_representative");
   const otherSources = disruption?.leads?.filter(lead => !lead.technique);
-  const activeView = disruption && assignment && (view !== "local" || localSource) ? view : "current";
+  const preferredView = view ?? (videoDeclined ? "onsite" : "current");
+  const activeView = disruption && assignment && (preferredView !== "local" || localSource)
+    ? videoDeclined && preferredView === "video" ? "onsite" : preferredView
+    : "current";
   const moving = activeView === "onsite" || activeView === "local";
   const defaultWindow = windows.flatMap(window => window.assignment ? [{ ...window, assignment: window.assignment }] : [])
     .sort((a, b) => compareRecoveryPlans(a.assignment, b.assignment))[0];
   const selectedOnsite = windows.find(window => window.slot.start === targetStarts.onsite);
-  const recommended = assignment && selectedOnsite
+  const recommended = !videoDeclined && assignment && selectedOnsite
     ? selectedOnsite.assignment && compareRecoveryPlans(selectedOnsite.assignment, assignment) < 0 ? "onsite" : "video"
     : focus?.recommended_recovery;
   const originalWindow = assignment ? { slot: assignment.slot, assignment, occupied_by: null } : undefined;
@@ -371,7 +375,11 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         setTargetStarts({ onsite: "", local: "" });
         setView("current");
         setNotice(decision === "restore_onsite" ? "现场验收已恢复。" : "验收改期已确认。");
+      } else if (decision === "decline_video") {
+        setView("onsite");
+        setNotice("已记录买方拒绝视频验收。");
       } else {
+        if (decision === "reopen_video") setView("video");
         const mode = updated.orders.find(order => order.deal_id === dealId)?.assignment?.mode;
         setNotice(mode === "remote" ? "视频验收已确认。" : "已记录本方确认。");
       }
@@ -398,15 +406,17 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
     </header>
     {disruption && assignment ? <div className="mb-5 space-y-4">
       {awaitingReplacement ? <div className="space-y-1 border-l-2 border-amber-300 pl-3">
-        <h3 className="text-base font-semibold text-amber-100">现场验收无法进行，待确认新方案</h3>
-        <p className="text-sm text-slate-300">买方验收员无法到场，原时段先保留以便改用视频。
+        <h3 className="text-base font-semibold text-amber-100">{videoDeclined ? "买方已拒绝视频验收" : "现场验收无法进行，待确认新方案"}</h3>
+        <p className="text-sm text-slate-300">{videoDeclined
+          ? "原时段暂保留，待双方确认新的验收方案。"
+          : "买方验收员无法到场，原时段先保留以便改用视频。"}
           {focus?.record.inputs ? ` 到货期限 ${shortDate(focus.record.inputs.due_at)}。` : ""}
         </p>
       </div> : null}
       <div className="flex flex-wrap gap-2" role="group" aria-label="排程方案">
         {([
           ["current", "原排程"],
-          ["video", "视频验收"],
+          ...(!videoDeclined ? [["video", "视频验收"]] as const : []),
           ...(localSource ? [["local", "委托现场代表"]] as const : []),
           ["onsite", "改期现场验收"],
         ] as const).map(([key, label]) => {
@@ -430,6 +440,9 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         onClick={() => void recordDecision("restore_onsite")}>
         {awaitingReplacement ? "验收员可到场，恢复现场验收" : "双方已同意改回现场验收"}
       </Button> : null}
+      {canWrite && videoDeclined ? <Button tone="quiet" disabled={busy} onClick={() => void recordDecision("reopen_video")}>
+        记录买方改为接受视频验收
+      </Button> : null}
       {disruption.research_status === "pending" || disruption.research_status === "unavailable" ||
         (disruption.research_status === "ready" && !disruption.leads?.length) ?
         <p role="status" className="text-xs text-slate-300">
@@ -443,7 +456,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
             <span className="font-semibold text-white">验收结束 {shortDate(preview.test_end)}</span>
             <ArrivalImpact plan={preview} dueAt={focus?.record.inputs?.due_at} />
           </> : target?.occupied_by ? <span className="font-semibold text-rose-200">时段冲突 · {target.occupied_by}</span> :
-            <span className="text-slate-300">暂无匹配时段</span>}
+            <span className="text-slate-300">{videoDeclined && activeView === "onsite" ? "暂无可用现场验收时段" : "暂无匹配时段"}</span>}
           {awaitingReplacement && recommended === activeView && preview ?
             <span className="text-xs text-emerald-200">预计最早到货</span> : null}
         </div>
@@ -474,6 +487,9 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
                 canWrite ? <Button key={key} disabled={busy} onClick={() => void recordDecision(key)}>{action}</Button> :
                   <StatusPill key={key} tone="warn">{pending}</StatusPill>)}
         </div> : null}
+        {activeView === "video" && canWrite ? <Button tone="quiet" disabled={busy} onClick={() => void recordDecision("decline_video")}>
+          记录买方拒绝视频验收
+        </Button> : null}
       </div> : null}
     </div> : null}
     {notice ? <p className="mb-3 text-sm text-emerald-200" role="status">{notice}</p> : null}
@@ -677,6 +693,7 @@ function shiftDay(day: string, step: number) {
 }
 
 function scheduleStatus(order: Order) {
+  if (order.assignment?.mode === "remote_declined") return { label: "视频已拒绝 · 待改期", tone: "warn" } as const;
   if (order.assignment?.mode === "remote_pending") return { label: "验收待确认", tone: "warn" } as const;
   if (order.assignment?.lateness_seconds) return { label: latenessLabel(order.assignment.lateness_seconds), tone: "warn" } as const;
   if (order.assignment?.mode === "remote") return { label: "视频验收", tone: "good" } as const;
@@ -774,8 +791,10 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
             {order && assignment ? <>
               <Link href={`/twins/${order.deal_id}`} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
-                <span>截货 {shortDate(assignment.freight.cutoff)}</span>
-                <span>{assignment.mode === "remote_pending" ? "按原时段预计到货" : "预计到货"} {shortDate(assignment.freight.arrival)}</span>
+                {assignment.mode !== "remote_declined" ? <>
+                  <span>截货 {shortDate(assignment.freight.cutoff)}</span>
+                  <span>{assignment.mode === "remote_pending" ? "按原时段预计到货" : "预计到货"} {shortDate(assignment.freight.arrival)}</span>
+                </> : null}
                 {order.record.inputs ? <span>到货期限 {shortDate(order.record.inputs.due_at)}</span> : null}
               </div>
               {canWrite && editingOrder !== order.deal_id ? <Button tone="quiet" className="justify-self-start"

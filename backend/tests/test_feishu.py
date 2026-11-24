@@ -2139,6 +2139,8 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         "他们同意周二": ("contextual_approval", "他们同意周二"),
         "买方说周二没问题": ("buyer", "买方说周二没问题"),
         "客户同意周二": ("buyer", "客户同意周二"),
+        "客户那边说视频这条路不行。": ("buyer_video_declined", "客户那边说视频这条路不行"),
+        "买方不接受周三视频验收。": ("buyer_video_declined", "买方不接受周三视频验收"),
         "他们同意周三": ("contextual_approval", "他们同意周三"),
         "周二能发货吗？": ("contextual_approval", "同意远程见证"),
         "见证那位临时赶不过来了": ("delay", "见证那位临时赶不过来了"),
@@ -2252,7 +2254,11 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         assert orders[twin]["assignment"]["slot"]["start"] == at(24, 9)
         assert orders[twin]["assignment"]["mode"] == mode
         assert orders[twin]["assignment"]["freight"]["label"] == ("周二截货" if mode == "onsite" else "优先发运")
-        assert orders[twin]["latest_on_time_slot"]["start"] == at(24, 9)
+        if mode == "remote_declined":
+            assert orders[twin]["latest_on_time_slot"] is None
+            assert orders[twin]["recommended_recovery"] == "onsite"
+        else:
+            assert orders[twin]["latest_on_time_slot"]["start"] == at(24, 9)
         assert orders[str(other)]["assignment"]["slot"]["start"] == at(25, 9)
         assert all(order["assignment"]["lateness_seconds"] == 0 for order in orders.values())
         return orders[twin]["record"]["disruption"]
@@ -2348,6 +2354,24 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     final = update("qa_consent", "他们同意周二")
     assert "视频验收已确认" in final and "预计按时" in final
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
+    assert "请核对远程见证时间" in update("wrong_refusal_slot", "买方不接受周三视频验收。")
+    refused = update("buyer_refuses_video", "客户那边说视频这条路不行。")
+    assert "买方已拒绝视频验收" in refused
+    assert "11-25（周三）11:00" in refused and "晚 19 小时" in refused
+    if os.getenv("FEISHU_LIVE_RECOVERY") != "1":
+        assert "委托现场代表" in refused and "买方授权" in refused
+    declined = assert_schedule("remote_declined")
+    assert declined["buyer_video_declined"]["message_id"] == "om_buyer_refuses_video"
+    update("ambiguous_after_refusal", "他们同意周二")
+    assert assert_schedule("remote_declined") == declined
+    recovery_url = f"/api/v1/deals/{twin}/delivery/recovery"
+    current = client.get(f"/api/v1/deals/{twin}/delivery").json()
+    body = {"base_revision": current["revision"], "current_start": at(24, 9)}
+    assert client.post(recovery_url, json={**body, "decision": "qa"}).status_code == 409
+    reopened = client.post(recovery_url, json={**body, "decision": "reopen_video"})
+    assert reopened.status_code == 200, reopened.json()
+    web_notice("视频验收已确认")
+    assert assert_schedule("remote")["buyer_video_declined"] is None
     advice = "如果来验货的人赶不过来，还有别的验收办法吗？"
     topic = "工厂验收，买方无法到场，远程见证、第三方检验"
     settings.workspace_plans[advice] = {
@@ -2409,6 +2433,14 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     }
     assert intent_inputs["他们同意周二"]["factory_test_start"] == at(24, 9)
     assert intent_inputs["那边回了，照原计划走就行"]["factory_test_start"] == at(25, 9)
+
+    web_refusal = client.post(recovery_url, json={
+        "base_revision": primary["revision"], "current_start": at(24, 9), "decision": "decline_video",
+    })
+    assert web_refusal.status_code == 200
+    web_notice("买方已拒绝视频验收")
+    assert_schedule("remote_declined")
+    primary = client.get(f"/api/v1/deals/{twin}/delivery").json()
 
     occupied = "周三09:00"
     agreed = "改到周三11点"

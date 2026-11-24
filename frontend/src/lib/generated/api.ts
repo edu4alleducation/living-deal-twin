@@ -772,7 +772,7 @@ export interface components {
              * Mode
              * @enum {string}
              */
-            mode: "onsite" | "remote" | "remote_pending";
+            mode: "onsite" | "remote" | "remote_pending" | "remote_declined";
             slot: components["schemas"]["TestSlot"];
             /**
              * Test End
@@ -1184,6 +1184,7 @@ export interface components {
         /** Disruption */
         Disruption: {
             buyer?: components["schemas"]["Receipt"] | null;
+            buyer_video_declined?: components["schemas"]["Receipt"] | null;
             /** Leads */
             leads?: components["schemas"]["RecoveryLead"][];
             qa?: components["schemas"]["Receipt"] | null;
@@ -1704,7 +1705,7 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "buyer" | "qa" | "reschedule" | "restore_onsite";
+            decision: "buyer" | "qa" | "reschedule" | "restore_onsite" | "decline_video" | "reopen_video";
             /** New Start */
             new_start?: string | null;
         };

@@ -96,6 +96,7 @@ class Disruption(StrictModel):
     reported: Receipt
     buyer: Receipt | None = None
     qa: Receipt | None = None
+    buyer_video_declined: Receipt | None = None
     leads: list[RecoveryLead] = Field(default_factory=list, max_length=3)
     research_status: Literal["pending", "ready", "unavailable"] | None = None
 
@@ -136,7 +137,7 @@ class Assignment(StrictModel):
     slot: TestSlot
     test_end: AwareDatetime
     freight: Freight
-    mode: Literal["onsite", "remote", "remote_pending"]
+    mode: Literal["onsite", "remote", "remote_pending", "remote_declined"]
     lateness_seconds: int
 
     def recovery_priority(self) -> tuple[datetime, datetime, int]:
@@ -357,17 +358,39 @@ def candidate(order: ScheduledOrder, slot: TestSlot, *, fastest: bool = False) -
         # A change to the bench calendar cannot establish new witness availability.
         if not record.disruption.slot.same_window(slot):
             return None
-        mode = "remote" if record.disruption.buyer and record.disruption.qa else "remote_pending"
+        if record.disruption.buyer_video_declined:
+            mode = "remote_declined"
+        else:
+            mode = "remote" if record.disruption.buyer and record.disruption.qa else "remote_pending"
     return Assignment(
         slot=slot, test_end=end, freight=chosen, mode=mode,
         lateness_seconds=max(0, int((chosen.arrival - inputs.due_at).total_seconds())),
     )
 
 
-def confirm_remote(order: ScheduledOrder, party: Literal["buyer", "qa"], receipt: Receipt) -> bool:
+def decline_remote(order: ScheduledOrder, receipt: Receipt) -> bool:
+    disruption = order.record.disruption
+    if not disruption or not order.assignment or not disruption.slot.same_window(order.assignment.slot):
+        raise APIError(409, "feishu_delivery_no_remote_plan", "当前没有可更新的视频验收计划。")
+    if disruption.buyer_video_declined:
+        return False
+    disruption.buyer = None
+    disruption.buyer_video_declined = receipt
+    return True
+
+
+def confirm_remote(
+    order: ScheduledOrder, party: Literal["buyer", "qa"], receipt: Receipt, *, reopen: bool = False,
+) -> bool:
     disruption = order.record.disruption
     if not disruption or not order.assignment or not disruption.slot.same_window(order.assignment.slot):
         raise APIError(409, "feishu_delivery_no_remote_plan", "当前没有可确认的视频验收计划。")
+    if disruption.buyer_video_declined:
+        if party != "buyer" or not reopen:
+            raise APIError(409, "delivery_video_declined", "买方已拒绝视频验收。请改期，或记录买方明确改为接受视频验收。")
+        disruption.buyer_video_declined = None
+    elif reopen:
+        raise APIError(409, "delivery_video_not_declined", "当前视频验收无需重新开启。")
     if getattr(disruption, party):
         return False
     setattr(disruption, party, receipt)
@@ -434,7 +457,8 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
             order.assignment = next(
                 (candidate(order, slot) for slot in slots if fixed.same_window(slot)), None
             )
-            if order.assignment and not order.assignment.lateness_seconds:
+            if (order.assignment and order.assignment.mode != "remote_declined"
+                    and not order.assignment.lateness_seconds):
                 order.latest_on_time_slot = order.assignment.slot
             continue
         candidates = [
@@ -480,7 +504,10 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
         if order.record.disruption:
             current = order.assignment
             alternative = order.best_onsite_alternative()
-            order.recommended_recovery = "onsite" if alternative and (
-                alternative.recovery_priority() < current.recovery_priority()
-            ) else "video"
+            if current.mode == "remote_declined":
+                order.recommended_recovery = "onsite" if alternative else None
+            else:
+                order.recommended_recovery = "onsite" if alternative and (
+                    alternative.recovery_priority() < current.recovery_priority()
+                ) else "video"
     return SharedSchedule(slots=slots, orders=orders)

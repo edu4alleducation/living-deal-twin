@@ -217,7 +217,8 @@
             "enum": [
               "onsite",
               "remote",
-              "remote_pending"
+              "remote_pending",
+              "remote_declined"
             ],
             "title": "Mode",
             "type": "string"
@@ -1446,6 +1447,16 @@
         "additionalProperties": false,
         "properties": {
           "buyer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "buyer_video_declined": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Receipt"
@@ -2917,7 +2928,9 @@
               "buyer",
               "qa",
               "reschedule",
-              "restore_onsite"
+              "restore_onsite",
+              "decline_video",
+              "reopen_video"
             ],
             "title": "Decision",
             "type": "string"
