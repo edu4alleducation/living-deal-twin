@@ -1853,21 +1853,22 @@ def _response_for(
                 return _report_followup(db, job, next_step=next_step, waiver=waiver)
             provider = ProviderClient(upstream.client, settings)
             plan = plan_workspace_question(provider, question, card is not None)
-            if plan and (plan.sources or plan.public_topic):
-                return _workspace_answer_card(
-                    db, settings, upstream, identity, question, job=job, thread=deal, plan=plan,
-                )
             # An inquiry must never authorize a delivery update, including when the
             # language provider cannot produce a usable read-only plan.
             is_question = bool(re.search(r"[?？]", question))
-            if card and (plan is not None or not is_question):
+            has_answer_plan = bool(plan and (plan.sources or plan.public_topic))
+            if card and (not is_question or (plan is not None and not has_answer_plan)):
                 if message_id := _identifier(job.parameters.get("message_id")):
                     result = delivery_reply(
                         db, identity, deal, provider, question, message_id, job,
-                        allow_changes=not is_question,
+                        allow_changes=not is_question, video_decision_only=has_answer_plan,
                     )
                     if result:
                         return _delivery_card(settings, deal, result)
+            if has_answer_plan:
+                return _workspace_answer_card(
+                    db, settings, upstream, identity, question, job=job, thread=deal, plan=plan,
+                )
             mode = classify_question(provider, question)
             if mode == "status":
                 return _status_card(db, settings, deal)

@@ -60,6 +60,7 @@ Read for meaning in any language, including shorthand and indirect wording.
 - buyer_video_declined: the buyer has explicitly rejected the video or remote inspection
   plan for this test. Pending answers, uncertainty, and someone asking whether the buyer
   can decline are unrelated. Attribute the rejection to the buyer, not to our own QA.
+  A request for advice or a question, even with a reported refusal as background, is unrelated.
 - buyer_video_reopened: video was previously declined and the buyer now explicitly
   accepts video inspection for this plan. Agreement to the time alone is insufficient.
 - qa: the message attributes actual capability or assent to QA for that plan.
@@ -412,9 +413,12 @@ def _slot_text(slot: delivery.TestSlot) -> str:
 def delivery_reply(
     db: Session, actor: Identity, deal: Deal, provider: ProviderClient,
     question: str, message_id: str, job: FeishuInbox, *, allow_changes: bool = True,
+    video_decision_only: bool = False,
 ) -> tuple[str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]] | None:
     record = delivery.record_for(deal)
     if not record.order or deal.commercial_stage != "won":
+        return None
+    if video_decision_only and not record.disruption:
         return None
     workspace = db.get(Workspace, actor.workspace_id)
     if workspace is None:
@@ -428,6 +432,8 @@ def delivery_reply(
         before.record.disruption,
     )
     intent = update.intent
+    if video_decision_only and intent not in {"buyer_video_declined", "buyer_video_reopened"}:
+        return None
     if intent == "unrelated":
         return None
     if intent == "schedule":

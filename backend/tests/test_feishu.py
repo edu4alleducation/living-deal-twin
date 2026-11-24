@@ -2355,7 +2355,12 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "视频验收已确认" in final and "预计按时" in final
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
     assert "请核对远程见证时间" in update("wrong_refusal_slot", "买方不接受周三视频验收。")
-    refused = update("buyer_refuses_video", "客户那边说视频这条路不行。")
+    refusal_text = "客户那边说视频这条路不行。"
+    settings.workspace_plans[refusal_text] = {
+        "sources": ["deals"], "terms": [], "portfolio": False, "refers_to_thread": True,
+        "date_order": "schedule", "current_fact": "inspection",
+    }
+    refused = update("buyer_refuses_video", refusal_text)
     assert "买方已拒绝视频验收" in refused
     assert "11-25（周三）11:00" in refused and "晚 19 小时" in refused
     if os.getenv("FEISHU_LIVE_RECOVERY") != "1":
