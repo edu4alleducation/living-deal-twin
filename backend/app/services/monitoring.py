@@ -5,11 +5,11 @@ from __future__ import annotations
 from datetime import timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import or_, select
+from sqlalchemy import String, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _utc
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db.models import (
     Deal,
     DealEvent,
@@ -21,9 +21,49 @@ from app.db.models import (
     utc_now,
 )
 from app.integrations.providers import ProviderClient, ProviderResult, TedNotice
+from app.integrations.feishu_models import FeishuInbox
 from app.services.findings import replace_finding
 
 NOTICE_CHECK = "source_notice_review"
+
+
+def enqueue_readiness_escalations(db: Session, settings: Settings, *, limit: int = 3) -> int:
+    from app.integrations.feishu import enqueue_delivery_update
+    from app.services.delivery import case_view
+
+    if not settings.feishu_workspace_id:
+        return 0
+    threshold = utc_now()
+    previous = select(FeishuInbox.id).where(
+        FeishuInbox.workspace_id == Deal.workspace_id,
+        FeishuInbox.operation == "delivery_update",
+        func.replace(FeishuInbox.parameters["deal_id"].as_string(), "-", "")
+        == func.replace(Deal.id.cast(String), "-", ""),
+        FeishuInbox.parameters["kind"].as_string() == "readiness_escalation",
+        FeishuInbox.parameters["revision"].as_integer() == Deal.revision,
+    )
+    candidates = db.scalars(select(Deal).where(
+        Deal.workspace_id == settings.feishu_workspace_id, Deal.lifecycle_state == "active",
+        Deal.commercial_stage.in_(("evaluating", "preparing_quote", "negotiating")),
+        Deal.workflow["escalation_hours"].as_integer().is_not(None),
+        Deal.updated_at <= threshold - timedelta(hours=1),
+        ~previous.exists(),
+    ).order_by(Deal.updated_at, Deal.id).limit(50)).all()
+    queued = 0
+    for deal in candidates:
+        hours = (deal.workflow or {}).get("escalation_hours")
+        if not hours or _utc(deal.updated_at) > threshold - timedelta(hours=hours):
+            continue
+        if not case_view(db, deal).blockers:
+            continue
+        enqueue_delivery_update(
+            db, settings, deal.workspace_id, deal.id, deal.revision, "readiness_escalation",
+        )
+        queued += 1
+        if queued >= limit:
+            break
+    db.commit()
+    return queued
 
 
 def fetch_notice(

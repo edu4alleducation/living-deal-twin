@@ -35,7 +35,7 @@ function matchesPath(pathname: string, href: string) {
   return href === "/twins" ? pathname === "/twins" || pathname.startsWith("/twins/") : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-const resetConfirmation = "清空商机";
+const resetConfirmation = "清空工作区数据";
 
 function DealResetButton({ workspaceName }: { workspaceName: string }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -43,18 +43,21 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [pendingFiles, setPendingFiles] = useState(0);
+  const [pendingCalendar, setPendingCalendar] = useState(0);
+  const cleanupPending = pendingFiles + pendingCalendar > 0;
 
   async function submit() {
-    if (busy || (pendingFiles === 0 && confirmation !== resetConfirmation)) return;
+    if (busy || (!cleanupPending && confirmation !== resetConfirmation)) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await productApi.resetWorkspaceDeals(pendingFiles > 0);
-      if (result.pending_files === 0) {
-        window.location.replace("/twins");
+      const result = await productApi.resetWorkspace(cleanupPending);
+      if (result.pending_files === 0 && !result.pending_calendar) {
+        window.location.replace("/knowledge");
         return;
       }
       setPendingFiles(result.pending_files);
+      setPendingCalendar(result.pending_calendar ?? 0);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "清空失败，请重试。");
     } finally {
@@ -64,7 +67,7 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
 
   return <>
     <Button tone="danger" className="shrink-0 text-xs" onClick={() => dialog.current?.showModal()}>
-      清空商机
+      清空工作区数据
     </Button>
     <dialog
       ref={dialog}
@@ -75,13 +78,13 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
       onClose={() => { setConfirmation(""); setError(null); }}
     >
       <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="space-y-4">
-        <h2 id="deal-reset-title" className="text-lg font-semibold">{pendingFiles ? "清理剩余附件" : "清空所有商机？"}</h2>
+        <h2 id="deal-reset-title" className="text-lg font-semibold">{cleanupPending ? "工作区已清空，正在清理" : "清空工作区数据？"}</h2>
         <p id="deal-reset-description" className="text-sm leading-6 text-slate-300">
-          {pendingFiles
-            ? `商机已从数据库移除，还有 ${pendingFiles} 个附件待清理。可以单独重试附件清理。`
-            : `将永久删除「${workspaceName}」中的所有商机、商机附件、飞书商机关联及本工作区发现的合规规则。默认合规规则会保留。此操作无法撤销。`}
+          {cleanupPending
+            ? `还有 ${pendingFiles} 个附件及 ${pendingCalendar} 个飞书日历预约待清理。`
+            : `将永久清空「${workspaceName}」的公司档案、产品、文件、商机、排程及本工作区发现的合规规则，并清理系统创建的飞书日历预约。成员、飞书连接、聊天记录及默认合规规则会保留。`}
         </p>
-        {!pendingFiles ? <label className="block text-sm">
+        {!cleanupPending ? <label className="block text-sm">
           输入「{resetConfirmation}」确认
           <input
             autoComplete="off"
@@ -94,8 +97,8 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
         {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : null}
         <div className="flex justify-end gap-2">
           <Button type="button" tone="quiet" disabled={busy} onClick={() => dialog.current?.close()}>取消</Button>
-          <Button type="submit" tone="danger" disabled={busy || (!pendingFiles && confirmation !== resetConfirmation)}>
-            {busy ? "正在清理…" : pendingFiles ? "重试附件清理" : "永久删除"}
+          <Button type="submit" tone="danger" disabled={busy || (!cleanupPending && confirmation !== resetConfirmation)}>
+            {busy ? "正在清理…" : cleanupPending ? "检查并重试清理" : "永久删除"}
           </Button>
         </div>
       </form>

@@ -145,7 +145,7 @@ def _snapshot(
         retrieved_at=result.retrieved_at,
         published_at=item.published_at,
         content_sha256=item.content_sha256,
-        provenance="live",
+        provenance="provided" if (item.metadata or {}).get("curated_reference") else "live",
     )
     db.add(snapshot)
     db.flush()
@@ -343,7 +343,9 @@ def _research_evidence(
             SourceSnapshot.source_system == result.provider,
             SourceSnapshot.external_id == item.external_id,
             SourceSnapshot.content_sha256 == item.content_sha256,
-            SourceSnapshot.provenance == "live",
+            SourceSnapshot.provenance == (
+                "provided" if (item.metadata or {}).get("curated_reference") else "live"
+            ),
         )
         .order_by(Evidence.id)
         .limit(1)

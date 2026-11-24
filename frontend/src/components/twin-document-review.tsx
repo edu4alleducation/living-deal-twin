@@ -6,19 +6,21 @@ import { Button, fieldClass, Icon } from "@/components/ui";
 
 const maxUnits = 99_999_999;
 
-export function TwinDocumentReview({ busy, disabled, hasQuantityRule, packing, title, onSubmit, onCancel }: {
+export function TwinDocumentReview({ busy, disabled, hasQuantityRule, packing, measurement, title, onSubmit, onCancel }: {
   busy: boolean;
   disabled: boolean;
   hasQuantityRule: boolean;
   packing: boolean;
+  measurement: boolean;
   title: string;
-  onSubmit: (decision: "accept" | "reject", referenceId?: string, units?: number) => void;
+  onSubmit: (decision: "accept" | "reject", referenceId?: string, units?: number, reason?: string) => void;
   onCancel: () => void;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const [packingConfirmed, setPackingConfirmed] = useState(false);
   const [reference, setReference] = useState("");
   const [quantity, setQuantity] = useState("");
+  const [reason, setReason] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => { formRef.current?.focus({ preventScroll: true }); }, []);
@@ -35,7 +37,7 @@ export function TwinDocumentReview({ busy, disabled, hasQuantityRule, packing, t
     }
     setError(null);
     if (hasFields) onSubmit("accept", referenceId, units);
-    else onSubmit("accept");
+    else onSubmit("accept", undefined, undefined, reason.trim() || undefined);
   }
 
   return (
@@ -44,6 +46,11 @@ export function TwinDocumentReview({ busy, disabled, hasQuantityRule, packing, t
       {packing ? <label className="flex items-start gap-2 text-xs leading-5 text-slate-300">
         <input type="checkbox" className="mt-1" checked={packingConfirmed} disabled={disabled} onChange={(event) => setPackingConfirmed(event.target.checked)} />
         我已核对本批包装单元，以及实物标识的 IPPC 图样、国家、生产商及处理代码。
+      </label> : null}
+      {measurement ? <label className="grid gap-1.5 text-xs text-slate-300">
+        复核依据（请说明哪份报告适用于本单）
+        <textarea className={fieldClass()} value={reason} maxLength={1000} rows={2} disabled={disabled}
+          onChange={(event) => setReason(event.target.value)} />
       </label> : null}
       {hasQuantityRule ? (
         <>
@@ -62,8 +69,9 @@ export function TwinDocumentReview({ busy, disabled, hasQuantityRule, packing, t
       ) : null}
       {error ? <p role="alert" className="text-xs text-rose-200">{error}</p> : null}
       <div className="flex flex-wrap gap-2">
-        <Button type="submit" className="min-h-8 px-3 py-1.5 text-xs" disabled={disabled || (packing && !packingConfirmed)}><Icon name="check" size={14} />{busy ? "正在保存…" : "采纳文件"}</Button>
-        <Button type="button" tone="danger" className="min-h-8 px-3 py-1.5 text-xs" disabled={disabled} onClick={() => onSubmit("reject")}>拒绝文件</Button>
+        <Button type="submit" className="min-h-8 px-3 py-1.5 text-xs" disabled={disabled || (packing && !packingConfirmed) || (measurement && !reason.trim())}><Icon name="check" size={14} />{busy ? "正在保存…" : "采纳文件"}</Button>
+        <Button type="button" tone="danger" className="min-h-8 px-3 py-1.5 text-xs" disabled={disabled || (measurement && !reason.trim())}
+          onClick={() => onSubmit("reject", undefined, undefined, reason.trim() || undefined)}>拒绝文件</Button>
         <Button type="button" tone="quiet" className="min-h-8 px-3 py-1.5 text-xs" disabled={busy} onClick={onCancel}>收起</Button>
       </div>
     </form>

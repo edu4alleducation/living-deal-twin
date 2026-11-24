@@ -13,7 +13,8 @@ from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.feishu import drain_pending
 from app.integrations.providers import ProviderClient
-from app.services.monitoring import apply_observations, due_deals, fetch_notice
+from app.services.monitoring import apply_observations, due_deals, enqueue_readiness_escalations, fetch_notice
+from app.services.product_documents import reassess_catalog_jobs
 
 router = APIRouter(tags=["operations"])
 
@@ -48,5 +49,8 @@ def cron_recheck(
         if locked and apply_observations(db, locked, notice):
             changed += 1
         db.commit()
+    reassessed = reassess_catalog_jobs(db, settings)
+    escalated = enqueue_readiness_escalations(db, settings)
     deliveries = drain_pending(db, settings, limit=3)
-    return {"cases_checked": len(ids), "cases_changed": changed, **deliveries}
+    return {"cases_checked": len(ids), "cases_changed": changed, "catalog_reassessed": reassessed,
+            "escalations_queued": escalated, **deliveries}

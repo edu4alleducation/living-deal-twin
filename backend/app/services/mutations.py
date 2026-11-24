@@ -23,7 +23,7 @@ from app.api.schemas import (
     UpdatedTwin,
 )
 from app.auth import DEMO_WORKSPACE_ID, Identity
-from app.config import get_settings
+from app.config import Settings, get_settings
 from app.db.models import (
     Action,
     Deal,
@@ -333,13 +333,20 @@ def edit_deal(
     status: DealStatus | None,
     *,
     idempotency_key: str | None,
+    settings: Settings | None = None,
 ) -> UpdatedTwin:
+    from app.integrations.feishu import enqueue_changed_delivery_orders
+    from app.services.delivery import lock_workspace, schedule
+
+    workspace = lock_workspace(db, identity) if status is not None else None
     deal = lock_deal(db, identity, deal_id, allow_archived=True)
     digest = _digest(base_revision, title, stage, status)
     previous = _previous_job(db, deal, identity, "edit", idempotency_key, digest)
     if previous:
         return _outcome(db, deal, previous)
     require_revision(deal, base_revision)
+    if stage is not None and stage.value == "won" and deal.commercial_stage != "won":
+        raise APIError(409, "buyer_confirmation_required", "请通过报价审批流程记录买方已接受。")
     if (deal.delivery or {}).get("order") and stage is not None and stage.value != "won":
         raise APIError(409, "confirmed_order_stage", "已确认订单的商机处于履约中。")
     changes = {
@@ -351,12 +358,18 @@ def edit_deal(
         }.items()
         if value is not None and getattr(deal, field) != value
     }
-    for field, value in changes.items():
-        setattr(deal, field, value)
     if changes:
+        before = schedule(db, workspace) if workspace and "lifecycle_state" in changes else None
+        for field, value in changes.items():
+            setattr(deal, field, value)
         deal.revision += 1
         deal.updated_at = utc_now()
         _event(db, deal, identity, "deal.edited", {"changed_fields": list(changes)})
+        if before is not None and workspace is not None:
+            db.flush()
+            enqueue_changed_delivery_orders(
+                db, settings or get_settings(), workspace.id, before, schedule(db, workspace),
+            )
     return _record_job(db, deal, identity, "edit", idempotency_key, digest, "succeeded")
 
 
@@ -526,9 +539,11 @@ def review_pdf(
     units: int | None,
     *,
     idempotency_key: str | None = None,
+    review_reason: str | None = None,
+    settings: Settings | None = None,
 ) -> UpdatedTwin:
     deal = lock_deal(db, identity, deal_id)
-    digest = _digest(str(document_id), base_revision, decision, reference_id, units)
+    digest = _digest(str(document_id), base_revision, decision, reference_id, units, review_reason)
     previous = _previous_job(db, deal, identity, "review", idempotency_key, digest)
     if previous:
         return _outcome(db, deal, previous)
@@ -573,8 +588,10 @@ def review_pdf(
     deal.updated_at = utc_now()
     db.flush()
     from app.integrations.compliance_library import review_proof
+    from app.integrations.feishu_documents import review_measurement
 
     packing_review = review_proof(db, deal, doc, decision == "accept")
+    measurement_review = review_measurement(db, deal, doc, decision, review_reason)
     changed = _update_quantity(db, deal, doc.id) if doc.units is not None else None
     _event(
         db,
@@ -584,16 +601,17 @@ def review_pdf(
         {
             "evidence_id": str(doc.id),
             "filename": doc.filename,
+            **({"summary": review_reason} if review_reason else {}),
             **_quantity_payload(changed),
         },
         notify=changed is not None,
     )
-    if packing_review:
+    if packing_review or measurement_review:
         from app.integrations.feishu import enqueue_delivery_update
 
         enqueue_delivery_update(
-            db, get_settings(), deal.workspace_id, deal.id, deal.revision,
-            f"packing_review_{doc.review_state}",
+            db, settings or get_settings(), deal.workspace_id, deal.id, deal.revision,
+            f"{'packing' if packing_review else 'measurement'}_review_{doc.review_state}",
         )
     return _record_job(db, deal, identity, "review", idempotency_key, digest, "succeeded", doc.id)
 

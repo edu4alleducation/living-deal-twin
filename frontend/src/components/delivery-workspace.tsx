@@ -92,17 +92,18 @@ export function useDeliveryCase(dealId: string, revision: number | undefined, en
   return { data, setData, error, retry: () => setRetry(value => value + 1) };
 }
 
-export function DeliveryWorkflow({ dealId, state, onTransition }: {
+export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
   dealId: string; state: ReturnType<typeof useDeliveryCase>; onTransition: (phase: Case["phase"]) => void;
+  onEvidence: (id: string) => void;
 }) {
   const { session } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [rejectionReason, setRejectionReason] = useState("");
+  const [riskReason, setRiskReason] = useState("");
   const { data, setData, retry } = state;
   if (!data) return state.error ? <p role="alert">{state.error}</p> : null;
-  if (data.phase === "ongoing") return null;
   const canWrite = session?.capabilities.includes("deal_write");
 
   async function advance(decision: Schemas["QuoteDecision"]["decision"]) {
@@ -125,16 +126,35 @@ export function DeliveryWorkflow({ dealId, state, onTransition }: {
     }
   }
 
+  async function acceptRisk() {
+    if (!data?.waivable_risk || busy || !riskReason.trim()) return;
+    setBusy(true);
+    setError("");
+    try {
+      setData(await productApi.acceptDeliveryRisk(dealId, {
+        base_revision: data.revision, finding_id: data.waivable_risk, reason: riskReason.trim(),
+      }));
+      setRiskReason("");
+      onTransition("review");
+    } catch (reason) {
+      setError(errorText(reason));
+      retry();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return <section className="glass-panel my-5 space-y-4 rounded-2xl p-4 sm:p-5" aria-label="报价与交付">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-base font-semibold text-white">报价审批</h2>
-        <StatusPill tone={data.blockers.length || data.phase === "rejected" ? "warn" : "good"}>
+        <h2 className="text-base font-semibold text-white">{data.phase === "ongoing" ? "报价记录" : "报价审批"}</h2>
+        <StatusPill tone={data.blockers.length || data.exceptions?.length || data.phase === "rejected" ? "warn" : "good"}>
           {data.phase === "rejected" ? "已拒绝" : data.screening_hold ? "暂停报价" :
+            data.phase === "ongoing" ? data.exceptions?.length ? "需重新核对" : "履约中" :
             data.phase === "awaiting_buyer" ? "待买方确认" : data.blockers.length ? "待核验" : "文件已齐 · 待审批"}
         </StatusPill>
       </div>
-      {canWrite && data.phase !== "rejected" ? <div className="flex flex-wrap gap-2">
+      {canWrite && data.phase !== "rejected" && data.phase !== "ongoing" ? <div className="flex flex-wrap gap-2">
         <Button disabled={busy || data.blockers.length > 0}
           onClick={() => void advance(data.phase === "review" ? "approve_quote" : "confirm_buyer")}>
           {data.phase === "review" ? "批准报价" : "确认买方已接受"}
@@ -161,8 +181,57 @@ export function DeliveryWorkflow({ dealId, state, onTransition }: {
     {data.blockers.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
       {data.blockers.map(item => <li key={item}>{item}</li>)}
     </ul> : null}
+    {data.exceptions?.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
+      {data.exceptions.map(item => <li key={item}>{item}</li>)}
+    </ul> : null}
+    {session?.role === "owner" && data.waivable_risk ? <details className="rounded-xl border border-amber-200/20 p-3 text-sm">
+      <summary>记录已评估的负面新闻风险</summary>
+      <form className="mt-2 grid gap-2" onSubmit={(event) => { event.preventDefault(); void acceptRisk(); }}>
+        <label>说明接受此风险的原因
+          <textarea className={fieldClass()} maxLength={500} value={riskReason} rows={2}
+            onChange={(event) => setRiskReason(event.target.value)} />
+        </label>
+        <div><Button type="submit" tone="quiet" disabled={busy || !riskReason.trim()}>记录风险处置</Button></div>
+      </form>
+    </details> : null}
+    {data.packet ? <QuotePacket packet={data.packet} onEvidence={onEvidence} /> : null}
+    {data.record.quote_history?.map((packet) =>
+      <QuotePacket key={packet.revision} packet={packet} historical onEvidence={onEvidence} />
+    )}
     {error ? <p className="text-sm text-rose-200" role="alert">{error}</p> : null}
   </section>;
+}
+
+function QuotePacket({ packet, historical = false, onEvidence }: {
+  packet: Schemas["QuotePacket"]; historical?: boolean; onEvidence: (id: string) => void;
+}) {
+  const [copied, setCopied] = useState("");
+  async function copy(text: string, language: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(`已复制${language}草稿。`);
+    } catch {
+      setCopied("无法自动复制，请选中草稿复制。");
+    }
+  }
+  return <details className="rounded-xl border border-white/15 p-3">
+    <summary className="cursor-pointer font-medium">{historical ? "已批准的历史核对记录" : "报价前核对"} · 第 {packet.revision} 版</summary>
+    <ul className="mt-3 grid gap-3 text-sm">
+      {packet.items.map((item, index) => <li key={index} className="space-y-1">
+        <div>{item.status === "met" ? "✅" : item.status === "not_applicable" ? "—" : "⚠️"} {item.label}</div>
+        <p className="text-slate-300">{item.explanation}</p>
+        {item.exception ? <p className="text-amber-200">已接受的风险 · {item.exception}</p> : null}
+        {item.evidence_ids.map((id, evidenceIndex) => <button type="button" key={id} onClick={() => onEvidence(id)}
+          className="mr-3 text-xs text-teal-200 underline">来源 {evidenceIndex + 1}</button>)}
+      </li>)}
+    </ul>
+    {[["中文", packet.questions_zh], ["英文", packet.questions_en]].map(([language, text]) => text ?
+      <div key={language} className="mt-3 whitespace-pre-wrap rounded-lg bg-white/5 p-3 text-sm">
+        <p>{text}</p>
+        <Button type="button" tone="quiet" onClick={() => void copy(text, language || "")}>复制{language}草稿</Button>
+      </div> : null)}
+    {copied ? <p role="status" className="mt-2 text-sm">{copied}</p> : null}
+  </details>;
 }
 
 function TimelineEntry({ children, completed = false }: { children: ReactNode; completed?: boolean }) {
@@ -176,6 +245,14 @@ function durationLabel(minutes: number) {
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
   return [hours ? `${hours} 小时` : "", remainder ? `${remainder} 分钟` : ""].filter(Boolean).join(" ");
+}
+
+function buyerTime(value: string, zone?: string | null) {
+  if (!zone) return null;
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: zone, month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+    timeZoneName: "short", hourCycle: "h23",
+  }).format(new Date(value));
 }
 
 function latenessLabel(seconds: number) {
@@ -254,6 +331,7 @@ export function DeliveryTimeline({ order, error, refresh }: {
       {!record.inputs ? <StatusPill tone="warn">待填写交付条件</StatusPill> : null}
       {!awaitingReplacement && assignment?.lateness_seconds ? <StatusPill tone="warn">{latenessLabel(assignment.lateness_seconds)}</StatusPill> : null}
       {awaitingReplacement ? <StatusPill tone="warn">验收待重新确认</StatusPill> : null}
+      {order.infeasible_slot ? <StatusPill tone="warn">原时段已不满足交付条件</StatusPill> : null}
     </header>
     <div className="px-5 py-5 sm:px-6">
       <ol className="ml-1">
@@ -265,6 +343,9 @@ export function DeliveryTimeline({ order, error, refresh }: {
         </> : record.inputs ? <>
           <TimelineEntry><p className="font-medium text-white">{assignment?.mode === "remote" ? "视频验收已确认" : "工厂验收"} · {shortDate(assignment?.slot.start)}</p>
             {assignment ? <p className="mt-1 text-xs text-slate-300">截货 {shortDate(assignment.freight.cutoff)} · 计划发运 {shortDate(assignment.freight.departure)}</p> : null}
+              {assignment && record.inputs.buyer_timezone ? <p className="mt-1 text-xs text-slate-300">
+                买方当地时间 {buyerTime(assignment.slot.start, record.inputs.buyer_timezone)}
+              </p> : null}
           </TimelineEntry>
           <TimelineEntry><p className="font-medium text-white">预计到货 · {shortDate(assignment?.freight.arrival)}</p>
             <p className="mt-1 text-xs text-slate-300">买方期限 · {shortDate(record.inputs.due_at)}</p>
@@ -282,7 +363,8 @@ export function DeliveryTimeline({ order, error, refresh }: {
         </a> : null}
       </div>
       {record.inputs && !assignment ? <p className="mt-3 text-sm text-slate-300">
-        暂无匹配时段。可在<Link href="/schedule" className="text-teal-200 underline">完整排程</Link>中补充或调整验收时段。
+        {order.infeasible_slot ? <>原时段 {shortDate(order.infeasible_slot.start)} 暂留。请在下方确认一个符合新条件的时段。</>
+          : <>暂无匹配时段。可在<Link href="/schedule" className="text-teal-200 underline">完整排程</Link>中补充或调整验收时段。</>}
       </p> : null}
     </div>
   </section>;
@@ -331,6 +413,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const [error, setError] = useState("");
   const focus = schedule.orders.find(order => order.deal_id === dealId);
   const assignment = focus?.assignment;
+  const currentSlot = assignment?.slot ?? focus?.infeasible_slot;
   const disruption = focus?.record.disruption;
   const restoration = focus?.record.onsite_restorations?.at(-1);
   const videoDeclined = Boolean(disruption?.buyer_video_declined);
@@ -362,14 +445,16 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const canWrite = session?.capabilities.includes("deal_write");
 
   async function recordDecision(decision: Schemas["RecoveryDecision"]["decision"]) {
-    if (!focus || !assignment || busy || (decision === "reschedule" && (activeView !== "onsite" || !target?.assignment))) return;
+    if (!focus || !currentSlot || busy) return;
+    const replacement = focus.infeasible_slot ? selectedOnsite ?? defaultWindow : target;
+    if (decision === "reschedule" && (!replacement?.assignment || (!focus.infeasible_slot && activeView !== "onsite"))) return;
     setBusy(true);
     setNotice("");
     setError("");
     try {
       const updated = await productApi.decideRecovery(dealId, {
-        base_revision: focus.revision, decision, current_start: assignment.slot.start,
-        new_start: decision === "reschedule" ? target?.slot.start : null,
+        base_revision: focus.revision, decision, current_start: currentSlot.start,
+        new_start: decision === "reschedule" ? replacement?.slot.start : null,
       });
       onUpdate(updated);
       if (decision === "reschedule" || decision === "restore_onsite") {
@@ -405,6 +490,18 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
       <span className="text-xs text-slate-300">北京时间</span>
       <Link href="/schedule" className="ml-auto text-sm text-teal-200 hover:underline">查看完整排程 →</Link>
     </header>
+    {focus?.infeasible_slot ? <div className="mb-5 grid gap-3 rounded-xl border border-amber-200/25 p-4">
+      <h3 className="font-semibold text-amber-100">原验收时段已不可行 · {shortDate(focus.infeasible_slot.start)}</h3>
+      {defaultWindow ? <label>选择新的现场验收时段
+        <select className={fieldClass()} value={selectedOnsite?.slot.start ?? defaultWindow.slot.start}
+          onChange={(event) => setTargetStarts({ ...targetStarts, onsite: event.target.value })}>
+          {windows.filter((window) => window.assignment).map((window) => <option key={window.slot.start} value={window.slot.start}>
+            {shortDate(window.slot.start)}{focus.record.inputs?.buyer_timezone ? ` · 买方当地 ${buyerTime(window.slot.start, focus.record.inputs.buyer_timezone)}` : ""} · 预计到货 {shortDate(window.assignment?.freight.arrival)}
+          </option>)}
+        </select>
+      </label> : <p>当前没有符合交付条件的时段。请检查共享排程或运输条件。</p>}
+      {canWrite && defaultWindow ? <Button disabled={busy} onClick={() => void recordDecision("reschedule")}>买方及质检已同意，确认改期</Button> : null}
+    </div> : null}
     {disruption && assignment ? <div className="mb-5 space-y-4">
       {awaitingReplacement ? <div className="space-y-1 border-l-2 border-amber-300 pl-3">
         <h3 className="text-base font-semibold text-amber-100">{videoDeclined ? "买方已拒绝视频验收" : "现场验收无法进行，待确认新方案"}</h3>
@@ -655,6 +752,7 @@ function PlanEditor({ order, close, refresh }: { order: Order; close: () => void
   async function save(data: FormData) {
     const inputs: Plan = {
       ready_at: fromLocal(data.get("ready")), due_at: fromLocal(data.get("due")),
+      buyer_timezone: String(data.get("buyer-zone") ?? "").trim() || undefined,
       test_minutes: Number(data.get("test")), release_minutes: Number(data.get("release")),
       freight: rows.map(({ key }) => {
         const departure = data.get(`departure-${key}`);
@@ -676,6 +774,11 @@ function PlanEditor({ order, close, refresh }: { order: Order; close: () => void
       <Input label="验收时长（分钟）"><input name="test" type="number" min={1} max={1440} required className={fieldClass()} defaultValue={saved?.test_minutes} /></Input>
       <Input label="验收后到可交运（分钟）"><input name="release" type="number" min={0} max={10080} required className={fieldClass()} defaultValue={saved?.release_minutes} /></Input>
     </div>
+    <details>
+      <summary className="text-sm text-slate-300">买方时区（可选）</summary>
+      <Input label="买方当地时区"><input name="buyer-zone" placeholder="Europe/Berlin"
+        maxLength={100} className={fieldClass()} defaultValue={saved?.buyer_timezone ?? ""} /></Input>
+    </details>
     {rows.map(row => {
       const { key } = row;
       const option = "option" in row ? row.option : undefined;

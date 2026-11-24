@@ -12,15 +12,18 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _utc
+from app.api.providers import get_provider_client
 from app.api.schemas import StrictModel
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
-from app.db.models import Company, Membership, Product, User
+from app.db.models import Company, Membership, Product, User, Workspace
 from app.db.session import get_db
 from app.db.workflows import ProductDocument
 from app.errors import APIError
 from app.integrations.feishu_http import secret_value
 from app.integrations.feishu_models import FeishuInbox
+from app.integrations.providers import ProviderClient
+from app.services import onboarding
 from app.services.documents import MAX_PDF_BYTES
 from app.services.product_documents import current_documents, ingest_product_document
 
@@ -36,12 +39,54 @@ def _private_response(response: Response) -> None:
 router = APIRouter(prefix="/api/v1", tags=["workspace"], dependencies=[Depends(_private_response)])
 
 
+@router.get("/workspace/onboarding", response_model=onboarding.OnboardingView)
+def onboarding_review(
+    identity: Identity = Depends(get_current_identity), db: Session = Depends(get_db),
+) -> onboarding.OnboardingView:
+    return onboarding.view(db, identity)
+
+
+@router.post("/workspace/onboarding/documents", response_model=onboarding.DraftFile)
+def upload_onboarding_document(
+    file: UploadFile = File(), identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db), provider: ProviderClient = Depends(get_provider_client),
+) -> onboarding.DraftFile:
+    data = file.file.read(MAX_PDF_BYTES + 1)
+    return onboarding.upload(db, identity, file.filename or "company.pdf", data, provider)
+
+
+@router.delete("/workspace/onboarding/documents/{document_id}", status_code=204)
+def discard_onboarding_document(
+    document_id: UUID, identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> Response:
+    onboarding.discard(db, identity, document_id)
+    return Response(status_code=204)
+
+
+@router.post("/workspace/onboarding", response_model=onboarding.OnboardingView)
+def publish_onboarding(
+    body: onboarding.PublishOnboarding, identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> onboarding.OnboardingView:
+    return onboarding.publish(db, identity, body)
+
+
+@router.put("/workspace/onboarding/settings", response_model=onboarding.OnboardingView)
+def update_workflow_settings(
+    body: onboarding.WorkflowSettings, identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> onboarding.OnboardingView:
+    return onboarding.save_workflow_settings(db, identity, body)
+
+
 class KnowledgeCompany(StrictModel):
     id: UUID
     legal_name: str
     jurisdiction: str | None
     description: str | None
     knowledge_revision: int = 1
+    profile_details: dict[str, dict] = Field(default_factory=dict)
 
 
 class ProductAttribute(StrictModel):
@@ -133,7 +178,7 @@ class WorkspaceConnections(StrictModel):
 def _product_attributes(values: dict[str, object]) -> list[ProductAttribute]:
     attributes = []
     for name, value in sorted(values.items()):
-        if name in {"feishu_simulation", "show_in_company_profile"}:
+        if name in {"feishu_simulation", "show_in_company_profile", "onboarding_sources"}:
             continue
         unit = None
         if isinstance(value, dict) and "value" in value and value.keys() <= {"value", "unit"}:
@@ -171,6 +216,7 @@ def knowledge(
     )
     if manufacturer is None:
         return KnowledgeView(manufacturer=None, products=[], setup_required=True)
+    workspace = db.get(Workspace, identity.workspace_id)
     rows = db.scalars(
         select(Product)
         .where(
@@ -178,7 +224,7 @@ def knowledge(
             Product.manufacturer_company_id == manufacturer.id,
         )
         .order_by(Product.sku, Product.id)
-    )
+    ).all()
     products = [
         KnowledgeProduct(
             id=row.id,
@@ -195,6 +241,7 @@ def knowledge(
             legal_name=manufacturer.legal_name,
             jurisdiction=manufacturer.jurisdiction,
             description=manufacturer.description,
+            profile_details=(workspace.setup or {}).get("profile", {}) if manufacturer.is_our_company else {},
         ),
         products=products,
         document_count=db.scalar(

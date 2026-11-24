@@ -248,6 +248,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/risk": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Accept Delivery Risk */
+        post: operations["accept_delivery_risk_api_v1_deals__deal_id__delivery_risk_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/documents": {
         parameters: {
             query?: never;
@@ -644,6 +661,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/onboarding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Onboarding Review */
+        get: operations["onboarding_review_api_v1_workspace_onboarding_get"];
+        put?: never;
+        /** Publish Onboarding */
+        post: operations["publish_onboarding_api_v1_workspace_onboarding_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/onboarding/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upload Onboarding Document */
+        post: operations["upload_onboarding_document_api_v1_workspace_onboarding_documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/onboarding/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Discard Onboarding Document */
+        delete: operations["discard_onboarding_document_api_v1_workspace_onboarding_documents__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/onboarding/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Workflow Settings */
+        put: operations["update_workflow_settings_api_v1_workspace_onboarding_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Workspace */
+        post: operations["reset_workspace_api_v1_workspace_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/healthz": {
         parameters: {
             query?: never;
@@ -797,6 +900,11 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post */
+        Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post: {
+            /** File */
+            file: string;
+        };
         /** CalendarEdit */
         CalendarEdit: {
             /** Previous Slots */
@@ -864,6 +972,8 @@ export interface components {
             opportunity_id?: string | null;
             /** Product Id */
             product_id?: string | null;
+            /** Workflow Key */
+            workflow_key?: ("equipment" | "spares" | "buyer_inspection" | "document_review") | null;
         };
         /** DealCompany */
         DealCompany: {
@@ -1060,6 +1170,9 @@ export interface components {
         DeliveryCase: {
             /** Blockers */
             blockers: string[];
+            /** Exceptions */
+            exceptions?: string[];
+            packet?: components["schemas"]["QuotePacket"] | null;
             /**
              * Phase
              * @enum {string}
@@ -1073,9 +1186,13 @@ export interface components {
              * @default false
              */
             screening_hold: boolean;
+            /** Waivable Risk */
+            waivable_risk?: string | null;
         };
         /** DeliveryInputs */
         DeliveryInputs: {
+            /** Buyer Timezone */
+            buyer_timezone?: string | null;
             /**
              * Due At
              * Format: date-time
@@ -1104,6 +1221,8 @@ export interface components {
         };
         /** DeliveryRecord */
         DeliveryRecord: {
+            /** Accepted Risks */
+            accepted_risks?: components["schemas"]["RiskAcceptance"][];
             /** Approved Findings */
             approved_findings?: string[];
             disruption?: components["schemas"]["Disruption"] | null;
@@ -1113,6 +1232,8 @@ export interface components {
             onsite_restorations?: components["schemas"]["OnsiteRestoration"][];
             order?: components["schemas"]["Receipt"] | null;
             quote?: components["schemas"]["Receipt"] | null;
+            /** Quote History */
+            quote_history?: components["schemas"]["QuotePacket"][];
             rejected?: components["schemas"]["Receipt"] | null;
             /** Reschedules */
             reschedules?: components["schemas"]["Reschedule"][];
@@ -1248,6 +1369,8 @@ export interface components {
              * @enum {string}
              */
             decision: "accept" | "reject";
+            /** Reason */
+            reason?: string | null;
             /** Reference Id */
             reference_id?: string | null;
             /** Units */
@@ -1271,6 +1394,24 @@ export interface components {
             review_state: "pending" | "accepted" | "rejected";
             /** Units */
             units: number | null;
+        };
+        /** DraftFile */
+        DraftFile: {
+            /** Fields */
+            fields: components["schemas"]["SourcedField"][];
+            /** Filename */
+            filename: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Incomplete Pages */
+            incomplete_pages: number[];
+            /** Needs Review */
+            needs_review: boolean;
+            /** Workflows */
+            workflows: ("equipment" | "spares" | "buyer_inspection" | "document_review")[];
         };
         /** ErrorBody */
         ErrorBody: {
@@ -1427,6 +1568,12 @@ export interface components {
             knowledge_revision: number;
             /** Legal Name */
             legal_name: string;
+            /** Profile Details */
+            profile_details?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
         };
         /** KnowledgeProduct */
         KnowledgeProduct: {
@@ -1500,6 +1647,20 @@ export interface components {
             submission_id: string;
             /** Title */
             title: string;
+        };
+        /** OnboardingView */
+        OnboardingView: {
+            /** Default Workflow */
+            default_workflow: ("equipment" | "spares" | "buyer_inspection" | "document_review") | null;
+            /** Enabled */
+            enabled: ("equipment" | "spares" | "buyer_inspection" | "document_review")[];
+            /** Files */
+            files: components["schemas"]["DraftFile"][];
+            /** Published */
+            published: boolean;
+            settings: components["schemas"]["WorkflowSettings"];
+            /** Workflows */
+            workflows: components["schemas"]["WorkflowOption"][];
         };
         /** OnsiteRestoration */
         OnsiteRestoration: {
@@ -1585,6 +1746,20 @@ export interface components {
             /** Version */
             version: number;
         };
+        /** ProductReview */
+        ProductReview: {
+            /** Documents */
+            documents?: string[];
+            /** Name */
+            name: string;
+            /** Sku */
+            sku: string;
+            /**
+             * Use Sourced Details
+             * @default false
+             */
+            use_sourced_details: boolean;
+        };
         /** ProvenanceResponse */
         ProvenanceResponse: {
             /** External Id */
@@ -1633,6 +1808,23 @@ export interface components {
              */
             status: "ok" | "no_results" | "not_configured" | "unavailable";
         };
+        /** PublishOnboarding */
+        PublishOnboarding: {
+            /** Company Name */
+            company_name: string;
+            /** Default Workflow */
+            default_workflow?: ("equipment" | "spares" | "buyer_inspection" | "document_review") | null;
+            /** Jurisdiction */
+            jurisdiction?: string | null;
+            /** Products */
+            products: components["schemas"]["ProductReview"][];
+            /** Profile Fields */
+            profile_fields?: {
+                [key: string]: string;
+            };
+            /** Workflows */
+            workflows: ("equipment" | "spares" | "buyer_inspection" | "document_review")[];
+        };
         /** QuantityRuleRequest */
         QuantityRuleRequest: {
             /**
@@ -1667,6 +1859,38 @@ export interface components {
             decision: "approve_quote" | "confirm_buyer" | "reject_deal";
             /** Reason */
             reason?: string | null;
+        };
+        /** QuotePacket */
+        QuotePacket: {
+            /** Approved At */
+            approved_at?: string | null;
+            /** Approved By */
+            approved_by?: string | null;
+            /** Blockers */
+            blockers: string[];
+            /** Items */
+            items: components["schemas"]["QuotePacketItem"][];
+            /** Questions En */
+            questions_en?: string | null;
+            /** Questions Zh */
+            questions_zh?: string | null;
+            /** Revision */
+            revision: number;
+        };
+        /** QuotePacketItem */
+        QuotePacketItem: {
+            /** Assignee */
+            assignee?: string | null;
+            /** Evidence Ids */
+            evidence_ids: string[];
+            /** Exception */
+            exception?: string | null;
+            /** Explanation */
+            explanation: string;
+            /** Label */
+            label: string;
+            /** Status */
+            status: string;
         };
         /** Receipt */
         Receipt: {
@@ -1855,6 +2079,32 @@ export interface components {
             /** Base Revision */
             base_revision: number;
         };
+        /** RiskAcceptance */
+        RiskAcceptance: {
+            /**
+             * Check Key
+             * @constant
+             */
+            check_key: "adverse_news";
+            /**
+             * Finding Id
+             * Format: uuid
+             */
+            finding_id: string;
+            receipt: components["schemas"]["Receipt"];
+        };
+        /** RiskDecision */
+        RiskDecision: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Finding Id
+             * Format: uuid
+             */
+            finding_id: string;
+            /** Reason */
+            reason: string;
+        };
         /** ScenarioPreview */
         ScenarioPreview: {
             assumption: components["schemas"]["AdditionalQualifyingReferenceUnitsAssumption"];
@@ -1885,6 +2135,7 @@ export interface components {
              * Format: uuid
              */
             deal_id: string;
+            infeasible_slot?: components["schemas"]["TestSlot"] | null;
             latest_on_time_slot?: components["schemas"]["TestSlot"] | null;
             /** Recommended Recovery */
             recommended_recovery?: ("video" | "onsite") | null;
@@ -1945,6 +2196,22 @@ export interface components {
             orders: components["schemas"]["ScheduledOrder"][];
             /** Slots */
             slots: components["schemas"]["TestSlot"][];
+        };
+        /** SourcedField */
+        SourcedField: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "company_name" | "jurisdiction" | "registration" | "address" | "product_model" | "product_name" | "capability" | "certificate" | "market" | "language";
+            /** Model */
+            model?: string | null;
+            /** Page */
+            page: number;
+            /** Quote */
+            quote: string;
+            /** Value */
+            value: string;
         };
         /** TestSlot */
         TestSlot: {
@@ -2016,6 +2283,35 @@ export interface components {
             role: "owner" | "editor" | "viewer";
             user: components["schemas"]["SessionUser"];
             workspace: components["schemas"]["SessionWorkspace"];
+        };
+        /** WorkflowOption */
+        WorkflowOption: {
+            /** Description */
+            description: string;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "equipment" | "spares" | "buyer_inspection" | "document_review";
+            /** Label */
+            label: string;
+        };
+        /** WorkflowSettings */
+        WorkflowSettings: {
+            /**
+             * Escalation Hours
+             * @default 24
+             */
+            escalation_hours: number;
+            /** Owners */
+            owners?: {
+                [key: string]: string;
+            };
+            /**
+             * Require Adverse News
+             * @default false
+             */
+            require_adverse_news: boolean;
         };
         /** WorkspaceConnection */
         WorkspaceConnection: {
@@ -2091,6 +2387,31 @@ export interface components {
         WorkspaceMembers: {
             /** Items */
             items: components["schemas"]["WorkspaceMember"][];
+        };
+        /** WorkspaceResetRequest */
+        WorkspaceResetRequest: {
+            /**
+             * Confirmation
+             * @constant
+             */
+            confirmation: "清空工作区数据";
+            /**
+             * Files Only
+             * @default false
+             */
+            files_only: boolean;
+        };
+        /** WorkspaceResetResult */
+        WorkspaceResetResult: {
+            /** Deleted Deals */
+            deleted_deals: number;
+            /**
+             * Pending Calendar
+             * @default 0
+             */
+            pending_calendar: number;
+            /** Pending Files */
+            pending_files: number;
         };
         /** WorkspaceResource */
         WorkspaceResource: {
@@ -2918,6 +3239,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SharedSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    accept_delivery_risk_api_v1_deals__deal_id__delivery_risk_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RiskDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
                 };
             };
             /** @description Validation Error */
@@ -4214,6 +4574,247 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DealResetResult"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    onboarding_review_api_v1_workspace_onboarding_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_onboarding_api_v1_workspace_onboarding_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishOnboarding"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_onboarding_document_api_v1_workspace_onboarding_documents_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DraftFile"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_onboarding_document_api_v1_workspace_onboarding_documents__document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_workflow_settings_api_v1_workspace_onboarding_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkflowSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OnboardingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reset_workspace_api_v1_workspace_reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceResetResult"];
                 };
             };
             /** @description Invalid request */

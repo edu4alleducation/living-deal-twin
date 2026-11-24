@@ -5,10 +5,10 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 from typing import Literal
 from uuid import UUID
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import Field, ValidationError
 from sqlalchemy import select
@@ -298,11 +298,11 @@ def _interpret(
 def _confirm_reschedule(
     order: delivery.ScheduledOrder, snapshot: delivery.ScheduledOrder,
     current: delivery.SharedSchedule, update: UpdateInterpretation, receipt: delivery.Receipt,
+    reference: datetime | None = None,
 ) -> None:
-    old = order.assignment
-    if old is None or snapshot.assignment is None or not old.slot.same_window(
-        snapshot.assignment.slot
-    ):
+    old = order.assignment.slot if order.assignment else delivery.fixed_slot(order)
+    prior = snapshot.assignment.slot if snapshot.assignment else delivery.fixed_slot(snapshot)
+    if old is None or prior is None or not old.same_window(prior):
         raise APIError(409, "feishu_delivery_plan_changed", "请核对当前验收排程后再确认改期。")
     target_clause = re.split(
         r"改到|改为|改成|移到|\b(?:move|change|reschedule).*?\bto\b",
@@ -311,11 +311,17 @@ def _confirm_reschedule(
     target_text = update.new_time_quote.strip()
     if not target_text or target_text not in target_clause:
         target_text = target_clause
-    matching = _reschedule_matches(target_text, current.slots)
+    if target_text != target_clause and re.search(
+        r"\btime\b|时间|\b(?:UTC|GMT)\b|[A-Za-z]+/[A-Za-z_]+", target_clause, re.I
+    ):
+        target_text = target_clause
+    buyer_zone = order.record.inputs.buyer_timezone if order.record.inputs else None
+    matching = _reschedule_matches(target_text, current.slots, reference=reference or receipt.at,
+                                   buyer_zone=buyer_zone)
     eligible = [
         window.slot for window in order.recovery_windows
         if window.assignment and not window.occupied_by
-    ] + [old.slot]
+    ] + [old]
     available = [slot for slot in matching if any(slot.same_window(item) for item in eligible)]
     if len(available) > 1:
         options = "、".join(_slot_text(slot) for slot in available)
@@ -445,7 +451,52 @@ def _spoken_hour(value: str) -> str:
     return str(digits.get(tens, 1) * 10 + digits.get(ones, 0))
 
 
-def _reschedule_matches(text: str, slots: list[delivery.TestSlot]) -> list[delivery.TestSlot]:
+def _reschedule_matches(
+    text: str, slots: list[delivery.TestSlot], *, reference: datetime | None = None,
+    buyer_zone: str | None = None,
+) -> list[delivery.TestSlot]:
+    offsets = list(re.finditer(
+        r"\b(?:UTC|GMT)\s*([+−-])\s*(\d{1,2})(?::?(\d{2}))?(?![\d:])", text, re.I,
+    ))
+    offset_zone = None
+    if offsets:
+        if len(offsets) != 1:
+            return []
+        match = offsets[0]
+        hours, minutes = int(match[2]), int(match[3] or "0")
+        if hours > 14 or minutes > 59 or (hours == 14 and minutes):
+            return []
+        offset_zone = timezone(timedelta(minutes=(hours * 60 + minutes) * (1 if match[1] == "+" else -1)))
+        text = text[:match.start()] + text[match.end():]
+    zones = re.findall(r"\b[A-Za-z_]+(?:/[A-Za-z_+-]+)+\b", text)
+    names = {
+        "London": "Europe/London", "Beijing": "Asia/Shanghai", "Shanghai": "Asia/Shanghai",
+        "Berlin": "Europe/Berlin", "Paris": "Europe/Paris", "New York": "America/New_York",
+        "Singapore": "Asia/Singapore", "Tokyo": "Asia/Tokyo", "UTC": "UTC", "GMT": "UTC",
+        "伦敦": "Europe/London", "北京": "Asia/Shanghai", "上海": "Asia/Shanghai",
+        "柏林": "Europe/Berlin", "纽约": "America/New_York", "新加坡": "Asia/Singapore",
+    }
+    for name, key in names.items():
+        if re.search(rf"\b{re.escape(name)}\b", text, re.I) or (
+            not name.isascii() and name in text
+        ):
+            zones.append(key)
+    zones = list(dict.fromkeys(zones))
+    if len(zones) > 1 or (zones and offset_zone) or re.search(
+        r"\b(?:CST|IST|EST|PST|BST|CET|CEST|EDT|PDT)\b", text, re.I,
+    ):
+        return []
+    if not zones:
+        if re.search(r"\b(?:buyer'?s? local|buyer'?s?|their local) time\b|买方(?:当地)?时间|当地时间", text, re.I):
+            if not buyer_zone:
+                return []
+            zones = [buyer_zone]
+        elif re.search(r"\b[A-Za-z]+ time\b|\b(?:UTC|GMT)\s*[+-]", text, re.I):
+            return []
+    try:
+        zone = ZoneInfo(zones[0]) if zones else offset_zone or _SHANGHAI
+    except (ZoneInfoNotFoundError, ValueError):
+        return []
     text = unicodedata.normalize("NFKC", text).casefold()
     text = re.sub(r"((?:星期|礼拜|周)[一二三四五六日天])", r"\1 ", text)
     text = re.sub(r"[零一二两三四五六七八九十]{1,3}(?=[点时])",
@@ -478,12 +529,12 @@ def _reschedule_matches(text: str, slots: list[delivery.TestSlot]) -> list[deliv
     week = re.search(r"(本|这|下)(?:星期|礼拜|周)|\b(this|next)\s+(?:" + "|".join(_EN_WEEKDAYS) + r")\b", text)
     week_start = None
     if week:
-        today = utc_now().astimezone(_SHANGHAI).date()
+        today = delivery._utc(reference or utc_now()).astimezone(zone).date()
         week_start = today + timedelta(days=(7 if week.group(1) == "下" or week.group(2) == "next" else 0)
                                            - today.weekday())
     matches = []
     for slot in slots:
-        start = slot.start.astimezone(_SHANGHAI)
+        start = slot.start.astimezone(zone)
         if dates:
             year, month, day = dates[0]
             if ((year and int(year) != start.year) or (int(month), int(day)) != (start.month, start.day)):
@@ -493,6 +544,8 @@ def _reschedule_matches(text: str, slots: list[delivery.TestSlot]) -> list[deliv
         if week_start and not (0 <= (start.date() - week_start).days < 7):
             continue
         if (start.hour, start.minute) in clocks:
+            if zones and start.replace(fold=0).utcoffset() != start.replace(fold=1).utcoffset():
+                return []
             matches.append(slot)
     return matches
 
@@ -580,7 +633,7 @@ def delivery_reply(
     before = next((item for item in snapshot.orders if item.deal_id == deal.id), None)
     if before is None:
         return None
-    slot = before.assignment.slot if before.assignment else None
+    slot = before.assignment.slot if before.assignment else delivery.fixed_slot(before)
     prior_message = None
     if allow_changes and slot:
         slot_key = slot.start.astimezone(UTC).isoformat()
@@ -621,7 +674,7 @@ def delivery_reply(
                                text=question)
     if intent == "reschedule":
         previous_count = len(order.record.reschedules)
-        _confirm_reschedule(order, before, current, update, receipt)
+        _confirm_reschedule(order, before, current, update, receipt, reference=job.received_at)
         if len(order.record.reschedules) == previous_count:
             return describe_schedule(current, deal.id)
         record = order.record
@@ -830,6 +883,13 @@ def describe_schedule(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_
     str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]
 ]:
     order = next((item for item in schedule.orders if item.deal_id == deal_id), None)
+    if order and order.infeasible_slot:
+        alternative = order.best_onsite_alternative()
+        return "原验收时段已不可行", (
+            ("原时段", _slot_text(order.infeasible_slot)),
+            ("建议新时段", _slot_text(alternative.slot) if alternative else "暂时没有可用时段。"),
+            ("下一步", "请确认新时段，或在网页调整交付条件。"),
+        ), []
     if not order or not order.assignment:
         return "验收待安排", (("所需资料", "请补充可用验收时段、订单交付要求和运输安排。"),), []
     plan = order.assignment
@@ -838,11 +898,17 @@ def describe_schedule(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_
     impact = _arrival_impact(plan)
 
     time = _card_time(plan.slot.start)
+    buyer_zone = order.record.inputs.buyer_timezone if order.record.inputs else None
+    buyer_time = (
+        plan.slot.start.astimezone(ZoneInfo(buyer_zone)).strftime("%m-%d %H:%M") + f"（{buyer_zone}）"
+        if buyer_zone else ""
+    )
     late_action = "请先核对能否提前发运。若仍会晚到，请与买方确认新的到货时间。" if plan.lateness_seconds else ""
     moved = order.record.reschedules[-1] if show_move and order.record.reschedules else None
     if moved:
         return "验收改期已确认", (
             ("验收时间（北京时间）", f"原定 {_card_time(moved.previous.start)} → 改为 {time}"),
+            ("买方当地验收时间", buyer_time),
             ("到货影响", f"预计 {arrival} 到货，{impact}。"),
             ("下一步", late_action),
         ), []

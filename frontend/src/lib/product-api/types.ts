@@ -58,6 +58,10 @@ export type CompanySummary = {
     jurisdiction: string | null;
     description: string | null;
     knowledge_revision: number;
+    profile_details?: Record<string, {
+        value: string;
+        sources: { document_id: string; filename: string; page: number; quote: string }[];
+    }>;
 };
 export type ProductSummary = {
     id: UUID;

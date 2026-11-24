@@ -348,13 +348,13 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence, feishuUplo
     }
   }
 
-  async function reviewDocument(documentId: string, decision: "accept" | "reject", referenceId?: string, units?: number) {
+  async function reviewDocument(documentId: string, decision: "accept" | "reject", referenceId?: string, units?: number, reason?: string) {
     if (!deal || busyAction || saving || !nativeEvidence ||
         !sessionState.session?.capabilities.includes("fact_review") || !deal.allowed_commands.includes("review")) return;
     setError(null);
     setBusyAction(documentId);
     try {
-      const accepted = await productApi.reviewDealDocument(deal.id, documentId, deal.revision, decision, referenceId, units);
+      const accepted = await productApi.reviewDealDocument(deal.id, documentId, deal.revision, decision, referenceId, units, reason);
       await pollJob(accepted.job_id, decision === "accept" ? "文件已采纳，当前判断已重新读取。" : "文件已拒绝。");
     } catch (reason) {
       setError(apiMessage(reason, "文件复核未能提交。"));
@@ -440,6 +440,7 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence, feishuUplo
       </Button>
     </div> : null}
     {nativeEvidence && deal.status === "active" ? <DeliveryWorkflow key={deal.id} dealId={deal.id}
+      onEvidence={(id) => { void openEvidence(id); }}
       state={deliveryCase} onTransition={phase => { if (phase === "ongoing") setPanel("delivery"); void loadDeal(); }} /> : null}
     {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
     <TwinOverview

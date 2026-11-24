@@ -11,6 +11,8 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.config import get_settings
 from app.db.session import SessionLocal
 from app.integrations.feishu import drain_pending
+from app.services.monitoring import enqueue_readiness_escalations
+from app.services.product_documents import reassess_catalog_jobs
 
 
 def main() -> None:
@@ -29,11 +31,17 @@ def main() -> None:
         )
     ):
         parser.exit(2, "Configure the Feishu app, chat, tenant and user bindings.\n")
+    next_escalation = 0.0
     try:
         while True:
             try:
                 with SessionLocal() as session:
                     result = drain_pending(session, settings)
+                with SessionLocal() as session:
+                    result["catalog_reassessed"] = reassess_catalog_jobs(session, settings)
+                    if time.monotonic() >= next_escalation:
+                        result["escalations_queued"] = enqueue_readiness_escalations(session, settings)
+                        next_escalation = time.monotonic() + 60
             except SQLAlchemyError:
                 print("Feishu worker could not access the database.", flush=True)
                 if args.once:

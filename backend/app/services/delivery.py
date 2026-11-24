@@ -5,14 +5,15 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import AwareDatetime, Field, HttpUrl, StringConstraints, model_validator
+from pydantic import AwareDatetime, Field, HttpUrl, StringConstraints, field_validator, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
 from app.auth import Identity
-from app.db.models import Action, Deal, DealEvent, Finding, Requirement, Workspace, utc_now
+from app.db.models import Action, Deal, DealEvent, Evidence, Finding, FindingEvidence, Requirement, Workspace, utc_now
 from app.errors import APIError
 from app.services.mutations import lock_deal, require_editor, require_revision
 
@@ -65,6 +66,19 @@ class DeliveryInputs(StrictModel):
     test_minutes: int = Field(ge=1, le=1440)
     release_minutes: int = Field(default=0, ge=0, le=10080)
     freight: list[Freight] = Field(min_length=1, max_length=4)
+    buyer_timezone: str | None = Field(default=None, max_length=100)
+
+    @field_validator("buyer_timezone")
+    @classmethod
+    def validate_buyer_timezone(cls, value: str | None) -> str | None:
+        if value:
+            try:
+                if "/" not in value and value != "UTC":
+                    raise ValueError("Use an IANA timezone name.")
+                ZoneInfo(value)
+            except (ValueError, ZoneInfoNotFoundError) as exc:
+                raise ValueError("请输入有效的买方时区，例如 Europe/Berlin。") from exc
+        return value
 
 
 class Receipt(StrictModel):
@@ -127,9 +141,36 @@ class OnsiteRestoration(StrictModel):
     receipt: Receipt
 
 
+class QuotePacketItem(StrictModel):
+    label: str
+    status: str
+    explanation: str
+    evidence_ids: list[UUID]
+    assignee: UUID | None = None
+    exception: str | None = None
+
+
+class QuotePacket(StrictModel):
+    revision: int
+    items: list[QuotePacketItem]
+    blockers: list[str]
+    questions_zh: str | None = None
+    questions_en: str | None = None
+    approved_by: UUID | None = None
+    approved_at: datetime | None = None
+
+
+class RiskAcceptance(StrictModel):
+    finding_id: UUID
+    check_key: Literal["adverse_news"]
+    receipt: Receipt
+
+
 class DeliveryRecord(StrictModel):
     quote: Receipt | None = None
     approved_findings: list[UUID] = Field(default_factory=list)
+    quote_history: list[QuotePacket] = Field(default_factory=list)
+    accepted_risks: list[RiskAcceptance] = Field(default_factory=list)
     order: Receipt | None = None
     rejected: Receipt | None = None
     inputs: DeliveryInputs | None = None
@@ -145,6 +186,9 @@ class DeliveryCase(StrictModel):
     blockers: list[str]
     screening_hold: bool = False
     record: DeliveryRecord
+    packet: QuotePacket | None = None
+    exceptions: list[str] = Field(default_factory=list)
+    waivable_risk: UUID | None = None
 
 
 class Assignment(StrictModel):
@@ -173,6 +217,7 @@ class ScheduledOrder(StrictModel):
     latest_on_time_slot: TestSlot | None = None
     recovery_windows: list[RecoveryWindow] = Field(default_factory=list)
     recommended_recovery: Literal["video", "onsite"] | None = None
+    infeasible_slot: TestSlot | None = None
 
     def best_onsite_alternative(self) -> Assignment | None:
         return min(
@@ -197,16 +242,29 @@ SCREENING_LABELS = {
 }
 
 
-def _screening_blockers(db: Session, deal: Deal) -> list[str]:
+def _screening_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
     findings = db.scalars(select(Finding).where(
         Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
         Finding.is_current.is_(True), Finding.check_key.in_(SCREENING_LABELS),
     ))
     now = utc_now()
-    return [
-        SCREENING_LABELS[finding.check_key] for finding in findings
-        if finding.status != "met" or (finding.valid_until and _utc(finding.valid_until) <= now)
-    ]
+    findings = list(findings)
+    missing = [] if any(
+        finding.check_key == "counterparty_screening" for finding in findings
+    ) else [SCREENING_LABELS["counterparty_screening"]]
+    buyer_contact = db.scalar(select(Evidence.id).where(
+        Evidence.workspace_id == deal.workspace_id, Evidence.deal_id == deal.id,
+        Evidence.summary == "询盘中列出的买方联系人",
+    ).limit(1))
+    if buyer_contact and not any(finding.check_key == "counterparty_person_screening" for finding in findings):
+        missing.append(SCREENING_LABELS["counterparty_person_screening"])
+    approved = []
+    for finding in findings:
+        if finding.status != "met" or (finding.valid_until and _utc(finding.valid_until) <= now):
+            missing.append(SCREENING_LABELS[finding.check_key])
+        else:
+            approved.append(finding.id)
+    return missing, approved
 
 
 def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
@@ -232,16 +290,32 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
         "market_import_clearance": "进口清关资料",
         "market_import_research": "目的地进口要求待调研",
         "market_compliance_gap_scan": "包装合规待核对",
+        "counterparty_identity": "买方身份核实",
+        "market_export": "出口合规",
+        "market_import": "进口合规",
+        "document_coverage": "询盘页面待核对",
     }
-    checks.extend(
-        (compliance_labels[finding.check_key], "applicable", finding)
-        for finding in db.scalars(select(Finding).where(
-            *scope, Finding.is_current.is_(True), Finding.check_key.in_(compliance_labels)
-        ))
-    )
+    if (deal.workflow or {}).get("require_adverse_news"):
+        compliance_labels.update(
+            adverse_news="买方企业负面新闻与监管记录", people_adverse_news="买方负责人公开记录",
+        )
+    compliance_findings = {finding.check_key: finding for finding in db.scalars(select(Finding).where(
+        *scope, Finding.is_current.is_(True), Finding.check_key.in_(compliance_labels),
+    ))}
+    required = {"counterparty_identity", "market_export", "market_import"} if deal.workflow else set()
+    if (deal.workflow or {}).get("require_adverse_news"):
+        required.add("adverse_news")
+    for key, label in compliance_labels.items():
+        finding = compliance_findings.get(key)
+        if (finding and finding.status != "not_applicable") or (key in required and not finding):
+            checks.append((label, "applicable", finding))
     blockers, approved = [], []
     now = utc_now()
+    accepted_risks = {risk.finding_id for risk in record_for(deal).accepted_risks}
     for label, applicability, finding in checks:
+        if finding and finding.check_key == "adverse_news" and finding.id in accepted_risks:
+            approved.append(finding.id)
+            continue
         if (applicability != "applicable" or finding is None or finding.status != "met"
                 or (finding.valid_until and _utc(finding.valid_until) <= now)):
             blockers.append(label)
@@ -255,6 +329,50 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
     if not checks:
         blockers.append("尚无已核验的报价要求")
     return list(dict.fromkeys(blockers)), sorted(approved)
+
+
+def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacket:
+    scope = Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id
+    rows = db.execute(select(Finding, Requirement).outerjoin(
+        Requirement, (Requirement.id == Finding.requirement_id)
+        & (Requirement.workspace_id == Finding.workspace_id),
+    ).where(*scope, Finding.is_current.is_(True)).order_by(Finding.check_key)).all()
+    references: dict[UUID, list[UUID]] = {}
+    for finding_id, evidence_id in db.execute(select(
+        FindingEvidence.finding_id, FindingEvidence.evidence_id,
+    ).where(
+        FindingEvidence.workspace_id == deal.workspace_id, FindingEvidence.deal_id == deal.id,
+        FindingEvidence.finding_id.in_([finding.id for finding, _ in rows]),
+    ).order_by(FindingEvidence.evidence_id)):
+        ids = references.setdefault(finding_id, [])
+        if evidence_id not in ids:
+            ids.append(evidence_id)
+    owners = (deal.workflow or {}).get("owners", {})
+    exceptions = {risk.finding_id: risk.receipt.text for risk in record_for(deal).accepted_risks}
+    items = []
+    questions = []
+    for finding, requirement in rows:
+        role = "engineering" if requirement and requirement.type == "technical" else "compliance"
+        label = requirement.label if requirement else finding.check_key
+        items.append(QuotePacketItem(
+            label=label, status=finding.status, explanation=finding.explanation,
+            evidence_ids=references.get(finding.id, []), assignee=owners.get(role),
+            exception=exceptions.get(finding.id),
+        ))
+        rule = requirement.rule_inputs_json or {} if requirement else {}
+        if (requirement and finding.status != "met" and rule.get("model") and rule.get("metric")
+                and isinstance(rule.get("value"), (int, float)) and rule.get("unit")):
+            conditions = ", ".join(rule.get("conditions", []))
+            questions.append(
+                f"{rule['model']} — {rule['metric']} ≥ {rule['value']:g} {rule['unit']}"
+                + (f" ({conditions})" if conditions else "")
+            )
+    lines = "\n".join(f"• {item}" for item in questions)
+    return QuotePacket(
+        revision=deal.revision, items=items, blockers=blockers,
+        questions_zh=f"请确认以下验收指标及测试条件，并告知可接受的证明形式。\n{lines}" if lines else None,
+        questions_en=f"Could you confirm the acceptance criteria and test conditions below, and let us know which forms of evidence you accept?\n{lines}" if lines else None,
+    )
 
 
 def _utc(value: datetime) -> datetime:
@@ -286,17 +404,49 @@ def case_view(db: Session, deal: Deal) -> DeliveryCase:
     record = record_for(deal)
     if deal.commercial_stage == "lost" or record.rejected:
         return DeliveryCase(revision=deal.revision, phase="rejected", blockers=[], record=record)
-    blockers, checks = quote_checks(db, deal) if not record.order else ([], [])
-    screening = _screening_blockers(db, deal) if not record.order else []
+    blockers, checks = quote_checks(db, deal)
+    screening, screened = _screening_checks(db, deal)
     blockers = [*screening, *blockers]
-    approved = bool(record.quote and not blockers and checks == record.approved_findings)
+    approved = bool(record.quote and not blockers and sorted([*checks, *screened]) == record.approved_findings)
     phase = "ongoing" if record.order else "awaiting_buyer" if approved else "review"
     if deal.lifecycle_state != "active":
         blockers = ["当前商机无法确认订单。"]
+    waivable = None
+    if phase == "review" and (deal.workflow or {}).get("require_adverse_news"):
+        waivable = db.scalar(select(Finding.id).where(
+            Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
+            Finding.is_current.is_(True), Finding.check_key == "adverse_news",
+            Finding.status == "unresolved",
+            Finding.id.not_in([risk.finding_id for risk in record.accepted_risks]),
+        ))
     return DeliveryCase(
-        revision=deal.revision, phase=phase, blockers=blockers,
-        screening_hold=bool(screening), record=record,
+        revision=deal.revision, phase=phase, blockers=[] if record.order else blockers,
+        screening_hold=bool(screening) and not record.order, record=record,
+        exceptions=blockers if record.order else [],
+        packet=quotation_packet(db, deal, blockers),
+        waivable_risk=waivable,
     )
+
+
+def accept_reviewed_risk(
+    db: Session, identity: Identity, deal_id: UUID, revision: int, finding_id: UUID, reason: str,
+) -> DeliveryCase:
+    if identity.role != "owner":
+        raise APIError(403, "owner_required", "只有工作区所有者可以记录接受该风险。")
+    lock_workspace(db, identity)
+    deal = lock_deal(db, identity, deal_id)
+    require_revision(deal, revision)
+    view = case_view(db, deal)
+    if view.waivable_risk != finding_id:
+        raise APIError(409, "risk_not_waivable", "此项不能通过接受风险跳过核验。")
+    if not reason.strip():
+        raise APIError(422, "risk_reason_required", "请说明接受风险的原因。")
+    receipt = Receipt(actor=identity.user_id, at=utc_now(), text=reason.strip())
+    view.record.accepted_risks.append(RiskAcceptance(
+        finding_id=finding_id, check_key="adverse_news", receipt=receipt,
+    ))
+    save(db, deal, view.record, receipt, "delivery.risk_accepted")
+    return case_view(db, deal)
 
 
 def decide_quote(
@@ -335,7 +485,12 @@ def decide_quote(
     if decision == "approve_quote":
         receipt.text = "已批准报价"
         record.quote = receipt
-        record.approved_findings = quote_checks(db, deal)[1]
+        record.approved_findings = sorted([*quote_checks(db, deal)[1], *_screening_checks(db, deal)[1]])
+        packet = current.packet
+        if packet is not None:
+            record.quote_history.append(packet.model_copy(update={
+                "approved_by": receipt.actor, "approved_at": receipt.at,
+            }))
         deal.commercial_stage = "preparing_quote"
         kind = "delivery.quote_approved"
     else:
@@ -433,10 +588,10 @@ def confirm_remote(
 
 
 def confirm_reschedule(order: ScheduledOrder, target: TestSlot, receipt: Receipt) -> bool:
-    old = order.assignment
+    old = order.assignment.slot if order.assignment else fixed_slot(order)
     if old is None:
         raise APIError(409, "feishu_delivery_plan_changed", "请核对当前验收排程后再确认改期。")
-    if old.slot.same_window(target):
+    if old.same_window(target):
         return False
     window = next((item for item in order.recovery_windows if item.slot.same_window(target)), None)
     if window and window.occupied_by:
@@ -444,7 +599,7 @@ def confirm_reschedule(order: ScheduledOrder, target: TestSlot, receipt: Receipt
     if not window or not window.assignment:
         raise APIError(409, "feishu_delivery_window_unusable", "新时段无法满足验收或截货条件。")
     order.record.reschedules.append(
-        Reschedule(previous=old.slot, confirmed=target, receipt=receipt, disruption=order.record.disruption)
+        Reschedule(previous=old, confirmed=target, receipt=receipt, disruption=order.record.disruption)
     )
     order.record.disruption = None
     return True
@@ -471,6 +626,10 @@ def fixed_slot(order: ScheduledOrder) -> TestSlot | None:
     return None
 
 
+def _overlaps(left: TestSlot, right: TestSlot) -> bool:
+    return left.start < right.end and right.start < left.end
+
+
 def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
     slots = BenchCalendar(slots=workspace.test_slots or []).slots
     orders = []
@@ -484,7 +643,7 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                 deal_id=deal.id, title=deal.title, record=record, revision=deal.revision
             ))
     fixed_slots = {order.deal_id: slot for order in orders if (slot := fixed_slot(order))}
-    reserved = {slot.start for slot in fixed_slots.values()}
+    held = list(fixed_slots.values())
     # Reserve explicitly confirmed windows before optimizing the remaining slots.
     plans = {0: ((0, 0, 0, 0, 0), [])}
     for order in orders:
@@ -492,13 +651,16 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
             order.assignment = next(
                 (candidate(order, slot) for slot in slots if fixed.same_window(slot)), None
             )
+            if order.assignment is None:
+                order.infeasible_slot = fixed
+                order.recommended_recovery = "onsite"
             if (order.assignment and order.assignment.mode != "remote_declined"
                     and not order.assignment.lateness_seconds):
                 order.latest_on_time_slot = order.assignment.slot
             continue
         candidates = [
             (1 << index, result) for index, slot in enumerate(slots)
-            if slot.start not in reserved and (result := candidate(order, slot))
+            if not any(_overlaps(slot, reserved) for reserved in held) and (result := candidate(order, slot))
         ]
         order.latest_on_time_slot = next(
             (result.slot for _, result in reversed(candidates) if not result.lateness_seconds), None
@@ -520,23 +682,25 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
     movable = (order for order in orders if order.deal_id not in fixed_slots)
     for order, assignment in zip(movable, assignments, strict=True):
         order.assignment = assignment
-    occupied = {
-        slot.start: order for order in orders
+    occupied = [
+        (slot, order) for order in orders
         if (slot := (order.assignment.slot if order.assignment else fixed_slots.get(order.deal_id)))
-    }
+    ]
     for order in orders:
-        if not order.assignment:
+        previous = order.assignment.slot if order.assignment else fixed_slots.get(order.deal_id)
+        if not previous:
             continue
         onsite = order.model_copy(update={"record": order.record.model_copy(update={"disruption": None})})
         for slot in slots:
-            if slot.same_window(order.assignment.slot):
+            if slot.same_window(previous):
                 continue
-            other = occupied.get(slot.start)
+            other = next((item for reserved, item in occupied
+                          if item.deal_id != order.deal_id and _overlaps(slot, reserved)), None)
             order.recovery_windows.append(RecoveryWindow(
                 slot=slot, occupied_by=other.title if other else None,
                 assignment=None if other else candidate(onsite, slot, fastest=True),
             ))
-        if order.record.disruption:
+        if order.record.disruption and order.assignment:
             current = order.assignment
             alternative = order.best_onsite_alternative()
             if current.mode == "remote_declined" or order.record.disruption.qa_blocked:

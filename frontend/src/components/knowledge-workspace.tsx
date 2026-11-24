@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 
 import { useSession, WorkspaceShell } from "@/components/app-shell";
+import { WorkspaceOnboarding } from "@/components/workspace-onboarding";
 import { PageEntrance } from "@/components/page-entrance";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
@@ -53,6 +54,8 @@ const attributeLabels: Record<string, string> = {
   pressure: "压力",
   efficiency: "效率",
   material: "材质",
+  capability: "已记录能力",
+  certificate: "已记录证书资料",
 };
 
 function attributeLabel(value: string) {
@@ -380,6 +383,9 @@ function KnowledgeContent() {
   if (loading && !knowledge) return <div className={`${styles.panel} signal-panel p-7`}><LoadingBlock lines={8} /></div>;
   if (error && !knowledge) return <ErrorState message={error} onRetry={() => { setLoading(true); setReloadToken((value) => value + 1); }} />;
   if (!knowledge) return <EmptyState icon="building" title="还没有公司知识" description="先在业务服务中配置制造商与产品，资料和事实才能在这里共享。" />;
+  if (liveBackend && sessionState.session?.role === "owner" && (!knowledge.manufacturer || !knowledge.products.length)) {
+    return <WorkspaceOnboarding onPublished={() => { void loadKnowledge(); }} />;
+  }
   if (!knowledge.manufacturer || !knowledge.products.length) return <EmptyState icon="building" title="公司知识尚未完成设置" description="工作区还没有可用的制造商或产品。完成初始化后，这里会显示共享资料。" />;
 
   const manufacturer = knowledge.manufacturer;
@@ -407,6 +413,15 @@ function KnowledgeContent() {
             <h2 id="company-hero-title" className={styles.heroName}>{manufacturer.legal_name}</h2>
             <p className={styles.heroDescription}>{company?.description ?? manufacturer.description ?? "公司介绍尚未补充。"}</p>
             <div className={styles.heroMeta}><span className={styles.metaLabel}>注册地</span><span className={styles.metaValue}>{registrationPlace}</span></div>
+            {manufacturer.profile_details && Object.keys(manufacturer.profile_details).length ? <details className="mt-3 text-sm">
+              <summary>公司档案</summary>
+              {Object.entries(manufacturer.profile_details).map(([key, detail]) => <div key={key} className="my-2">
+                <p>{{ registration: "注册编号", address: "地址", market: "市场", language: "业务语言" }[key] ?? key} · {detail.value}</p>
+                {detail.sources.map((item, index) => <p key={index} className="text-xs text-slate-300">
+                  {item.filename} · 第 {item.page} 页 · {item.quote}
+                </p>)}
+              </div>)}
+            </details> : null}
             {companyError ? <p className={styles.companyError}>{companyError}</p> : null}
           </div>
         </div>

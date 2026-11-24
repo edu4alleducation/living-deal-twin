@@ -26,7 +26,7 @@ export type TwinSectionProps = {
   nativeEvidence: boolean;
   reviewDocumentId: string | null;
   onSelectDocumentReview: (id: string | null) => void;
-  onReviewDocument: (id: string, decision: "accept" | "reject", referenceId?: string, units?: number) => void;
+  onReviewDocument: (id: string, decision: "accept" | "reject", referenceId?: string, units?: number, reason?: string) => void;
   onResolve: (action: Action, command: "acknowledge" | "dismiss") => void;
   onReviewRequirement: (requirement: Requirement, decision: "accept" | "reject") => void;
   onShowReviews: () => void;
@@ -545,6 +545,11 @@ function EvidenceSection({
   const packingEvidenceIds = new Set(deal.findings.filter((finding) =>
     finding.is_current && finding.kind === "supplier_compliance_evidence",
   ).flatMap((finding) => finding.evidence_ids ?? []));
+  const measurementRequirements = new Set(deal.requirements.filter((requirement) =>
+    requirement.rule_type === "documented_minimum_performance").map((requirement) => requirement.id));
+  const measurementEvidenceIds = new Set(deal.findings.filter((finding) =>
+    finding.is_current && finding.requirement_id && measurementRequirements.has(finding.requirement_id)
+  ).flatMap((finding) => finding.evidence_ids ?? []));
 
   return <div className={styles.evidenceContent}>
     <div>
@@ -554,6 +559,7 @@ function EvidenceSection({
         const reviewState = nativeEvidence ? document.review_state : undefined;
         const pending = reviewState === "pending";
         const packing = packingEvidenceIds.has(document.id);
+        const measurement = measurementEvidenceIds.has(document.id);
         const reviewOpen = pending && canReview && reviewDocumentId === document.id;
         return <article key={document.id} className={styles.documentRow}>
           <div className={styles.documentIcon}><Icon name="file" size={17} /></div>
@@ -576,8 +582,8 @@ function EvidenceSection({
                   <button type="button" className={styles.openButton} onClick={() => onDocument(version.id)}><Icon name="external" size={13} />下载原文件</button>
                   {pending && canReview && !reviewOpen ? <button type="button" className={styles.openButton} disabled={busyAction !== null} onClick={() => onSelectDocumentReview(document.id)}><Icon name="shield" size={13} />复核文件</button> : null}
                 </div>
-                {reviewOpen ? <TwinDocumentReview title={document.title} busy={busyAction === document.id} disabled={busyAction !== null} hasQuantityRule={hasQuantityRule && !packing} packing={packing}
-                  onSubmit={(decision, referenceId, units) => onReviewDocument(document.id, decision, referenceId, units)}
+                {reviewOpen ? <TwinDocumentReview title={document.title} busy={busyAction === document.id} disabled={busyAction !== null} hasQuantityRule={hasQuantityRule && !packing && !measurement} packing={packing} measurement={measurement}
+                  onSubmit={(decision, referenceId, units, reason) => onReviewDocument(document.id, decision, referenceId, units, reason)}
                   onCancel={() => onSelectDocumentReview(null)} /> : null}
               </>
             ) : null}

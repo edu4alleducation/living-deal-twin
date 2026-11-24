@@ -6,8 +6,11 @@ import hashlib
 import json
 import logging
 import re
+import unicodedata
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, time
+from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
@@ -52,6 +55,7 @@ from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_editor
 from app.services.product_documents import current_documents
+from app.services.onboarding import WorkflowKey
 
 CHECK = "enquiry_performance"
 RULE = "documented_minimum_performance"
@@ -103,6 +107,11 @@ DOCUMENT_TERMS = {
     "certificate": r"\b(?:certificate|certification)\b|证书|证明",
 }
 DOCUMENT_RULE = "buyer_document"
+CERTIFICATE_EXPIRY = re.compile(
+    r"(?:valid (?:until|through)|expir(?:y|ation)(?: date)?|有效期至|到期(?:日|日期)?)"
+    r"\s*[:：]?\s*(\d{4})[-年/.](\d{1,2})[-月/.](\d{1,2})(?!\d)",
+    re.I,
+)
 
 
 class Enquiry(StrictModel):
@@ -253,6 +262,37 @@ def _supports(parsed: ParsedEvidence, measurement: Measurement, *, minimum: bool
     return _measurement_issue(parsed, measurement, minimum=minimum) is None
 
 
+def _measurement_table(quote: str, measurement: Measurement, qualifier: str) -> bool:
+    rows = [
+        [_normalized(cell) for cell in re.split(r"\||\t+", line.strip().strip("|"))]
+        for line in quote.splitlines() if "|" in line or "\t" in line
+    ]
+    if len(rows) < 2:
+        return False
+    header, *entries = rows
+    model_column = next((index for index, cell in enumerate(header)
+                         if cell in {"model", "product model", "tested model", "型号"}), None)
+    metric = _normalized(measurement.metric)
+    value_column = next((index for index, cell in enumerate(header)
+                         if metric in cell and re.search(qualifier, cell)
+                         and not re.search(r"nominal|rated|target|预计|额定|标称", cell)), None)
+    if model_column is None or value_column is None:
+        return False
+    matched = []
+    for row in entries:
+        if len(row) != len(header) or row[model_column] != _normalized(measurement.model):
+            continue
+        if not all(_normalized(condition) in row for condition in measurement.conditions):
+            continue
+        raw_value = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(.*)", row[value_column])
+        if not raw_value:
+            continue
+        unit = raw_value[2] or next(iter(re.findall(r"\(([^)]+)\)", header[value_column])), "")
+        if unit and _unit_key(unit) == _unit_key(measurement.unit):
+            matched.append(float(raw_value[1]))
+    return matched == [measurement.value]
+
+
 def _measurement_issue(
     parsed: ParsedEvidence, measurement: Measurement, *, minimum: bool
 ) -> str | None:
@@ -266,13 +306,42 @@ def _measurement_issue(
         if minimum
         else r"\b(?:measured|recorded|observed)\b|实测"
     )
+    model = rf"(?<![\w.-]){re.escape(_normalized(measurement.model))}(?![\w-]|\.(?=\w))"
+    conditions = [
+        rf"(?<!\w){re.escape(_normalized(item))}(?!\w)" for item in measurement.conditions
+    ]
     # The value and qualifier must belong to the same statement. A report can
     # describe measured conditions separately from a nominal performance claim.
-    statements = re.split(r"(?<=[.!?;。！？；])\s+|[;；。！？]|\n", measurement.quote)
+    statements = re.split(
+        r"(?<=[.!?;。！？；])\s+|[;；。！？]|\n|\b(?:while|whereas|but)\b"
+        r"|,\s*(?=(?:another|a different)\b)|但(?:是)?|而(?:另|其他)",
+        measurement.quote, flags=re.I,
+    )
+    model_heading = rf"^(?:(?:product |test |tested )?model|型号)\s*[:：]\s*{model}\s*\.?$"
+    normalized_statements = list(map(_normalized, statements))
+    def scoped_model(statement: str, index: int) -> bool:
+        value = re.search(number, statement)
+        if not value:
+            return False
+        subject = statement[:value.start()]
+        codes = re.findall(r"(?<![\w.-])(?=[a-z\d-]*[a-z])(?=[a-z\d-]*\d)[a-z\d]+(?:-[a-z\d]+)*(?![\w-])", subject)
+        candidates = [
+            code for code in codes if code != _normalized(measurement.model)
+            and not any(re.search(rf"(?<!\w){re.escape(code)}(?!\w)", _normalized(condition))
+                        for condition in measurement.conditions)
+        ]
+        if candidates:
+            return False
+        return bool(re.search(model, subject) or (
+            index > 0 and re.fullmatch(model_heading, normalized_statements[index - 1])
+        ))
+
     supported_statement = any(
         re.search(number, statement)
         and re.search(metric, statement)
         and re.search(qualifier, statement)
+        and scoped_model(statement, index)
+        and all(re.search(condition, statement) for condition in conditions)
         and (
             minimum
             or not re.search(
@@ -281,20 +350,18 @@ def _measurement_issue(
                 statement,
             )
         )
-        for statement in map(_normalized, statements)
+        for index, statement in enumerate(normalized_statements)
     )
     if not _quoted(parsed, measurement.quote):
         return "quote_not_in_pdf"
-    if not re.search(
-        rf"(?<![\w.-]){re.escape(_normalized(measurement.model))}(?![\w-]|\.(?=\w))",
-        quote,
-    ):
+    if _measurement_table(measurement.quote, measurement, qualifier):
+        return None
+    if not re.search(model, quote):
         return "model_not_in_quote"
     if not re.search(metric, quote):
         return "metric_not_in_quote"
     if any(
-        not re.search(rf"(?<!\w){re.escape(_normalized(item))}(?!\w)", quote)
-        for item in measurement.conditions
+        not re.search(condition, quote) for condition in conditions
     ):
         return "condition_not_in_quote"
     if len(numbers) != 1 or float(numbers[0]) != measurement.value:
@@ -493,6 +560,28 @@ def _supports_document(parsed: ParsedEvidence, item: DocumentClause, *, requeste
     )
 
 
+def _certificate_check(
+    parsed: ParsedEvidence, requirement: DocumentClause,
+) -> tuple[str, datetime | None, str]:
+    text = parsed.passage or ""
+    expiry_dates = set()
+    for year, month, day in CERTIFICATE_EXPIRY.findall(text):
+        try:
+            expiry_dates.add(date(int(year), int(month), int(day)))
+        except ValueError:
+            return "unresolved", None, "证书有效期无法读取，请人工核对。"
+    if len(expiry_dates) > 1:
+        return "unresolved", None, "文件含多个证书有效期，请核对所供型号适用的证书。"
+    if re.search(r"\b(?:expired|revoked|withdrawn)\b|已过期|已吊销", text, re.I):
+        return "not_met", None, "文件标明证书已过期或已撤销。"
+    expires = datetime.combine(next(iter(expiry_dates)), time.max, UTC) if expiry_dates else None
+    if expires and expires <= utc_now():
+        return "not_met", expires, "证书所列有效期已过。"
+    if re.search(r"\b(?:valid|current|authentic|verified)\b|有效|真伪|可核验", requirement.quote, re.I):
+        return "unresolved", expires, "已收到覆盖要求型号的文件，请核验签发机构和有效性。"
+    return "met", expires, "已收到与买方要求匹配的证书文件。签发机构的真实性待独立核验。"
+
+
 def _explicit_report(
     parsed: ParsedEvidence, criteria: tuple[Measurement, ...]
 ) -> Measurement | None:
@@ -510,7 +599,7 @@ def _explicit_report(
             rf" was (?P<value>\d+(?:\.\d+)?)\s*{unit}\.?",
             re.IGNORECASE,
         )
-        for line in (parsed.passage or "").splitlines():
+        for line in re.split(r"\n|(?<=[.!?。！？])\s+", parsed.passage or ""):
             quote = " ".join(line.split())
             match = sentence.fullmatch(quote) or alternate.fullmatch(quote)
             if not match:
@@ -569,6 +658,36 @@ def _metric_key(value: str) -> str:
     return re.sub(r"^(?:minimum|observed|measured|recorded) ", "", _normalized(value))
 
 
+# Factors are relative to a common unit for each compatible dimension.
+_UNIT_FACTORS = {
+    "m3/h": ("flow", "1000"), "l/min": ("flow", "60"), "l/s": ("flow", "3600"),
+    "m3/s": ("flow", "3600000"),
+    "w": ("power", "1"), "kw": ("power", "1000"), "mw": ("power", "1000000"),
+    "pa": ("pressure", "1"), "kpa": ("pressure", "1000"),
+    "mpa": ("pressure", "1000000"), "bar": ("pressure", "100000"),
+}
+
+
+def _unit_key(value: str) -> str:
+    return re.sub(r"\s+|\^", "", unicodedata.normalize("NFKC", value)).casefold()
+
+
+def observed_value(criterion: Measurement, report: Measurement) -> Decimal | None:
+    expected, observed = _unit_key(criterion.unit), _unit_key(report.unit)
+    value = Decimal(str(report.value))
+    if expected == observed:
+        return value
+    target, source = _UNIT_FACTORS.get(expected), _UNIT_FACTORS.get(observed)
+    if target and source and target[0] == source[0]:
+        return value * Decimal(source[1]) / Decimal(target[1])
+    return None
+
+
+def meets_threshold(criterion: Measurement, report: Measurement) -> bool:
+    value = observed_value(criterion, report)
+    return value is not None and value >= Decimal(str(criterion.value))
+
+
 def _measurement_differences(
     expected: Measurement, observed: Measurement
 ) -> list[tuple[str, str, str]]:
@@ -578,13 +697,14 @@ def _measurement_differences(
     fields = [
         ("型号", expected.model, observed.model, _normalized),
         ("实测指标", expected.metric, observed.metric, _metric_key),
-        ("单位", expected.unit, observed.unit, _normalized),
     ]
     differences = [
         (label, required, actual)
         for label, required, actual, normalize in fields
         if normalize(required) != normalize(actual)
     ]
+    if observed_value(expected, observed) is None:
+        differences.append(("单位", expected.unit, observed.unit))
     if conditions(expected.conditions) != conditions(observed.conditions):
         differences.append(
             ("测试条件", "、".join(expected.conditions), "、".join(observed.conditions))
@@ -712,7 +832,7 @@ def review_catalog_documents(
 ) -> dict[UUID, Measurement | DocumentClause]:
     documents = current_documents(db, actor.workspace_id, product_id)
     excerpts = [
-        (row.id, ParsedEvidence(row.passage, row.page_index, None, None))
+        (row.id, parse_enquiry_pdf(row.data))
         for row in documents
         if not {DEMO_DOSSIER_MARKER, SIMULATED_DECLARATION}.intersection(
             (row.passage or "").splitlines()
@@ -720,6 +840,8 @@ def review_catalog_documents(
     ]
 
     def review(excerpt: ParsedEvidence) -> Measurement | DocumentClause | None:
+        if excerpt.incomplete_pages:
+            return None
         try:
             return _explicit_report(excerpt, criteria) or extract_report(client, excerpt, criteria=criteria)
         except APIError as error:
@@ -783,6 +905,7 @@ def create_enquiry(
     catalog_product: Product | None = None,
     simulated: bool = False,
     compliance_scan: compliance_library.Scan | None = None,
+    workflow_key: WorkflowKey | None = None,
 ) -> Deal:
     require_editor(actor)
     criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
@@ -803,11 +926,13 @@ def create_enquiry(
             if catalog_product is not None
             else None,
             product_id=product_id,
+            workflow_key=workflow_key,
         ),
         manual_deadline=enquiry.deadline,
         manual_provenance="synthetic" if simulated else "provided",
     )
     catalog_evidence: dict[UUID, Measurement | DocumentClause | None] = {}
+    catalog_certificates: dict[UUID, ParsedEvidence] = {}
     if product_id is not None:
         for document in current_documents(db, actor.workspace_id, product_id):
             if DEMO_DOSSIER_MARKER in (document.passage or "").splitlines():
@@ -836,6 +961,8 @@ def create_enquiry(
             )
             db.add(item)
             catalog_evidence[item.id] = report
+            if isinstance(report, DocumentClause) and report.kind == "certificate":
+                catalog_certificates[item.id] = parse_enquiry_pdf(document.data)
         db.flush()
     requested = [
         (CHECK if index == 0 else f"{CHECK}_{index + 1}", item)
@@ -898,14 +1025,19 @@ def create_enquiry(
         ]
         supported = bool(matches) and all(
             not isinstance(item, Measurement)
-            or (isinstance(report, Measurement) and report.value >= item.value)
+            or (isinstance(report, Measurement) and meets_threshold(item, report))
             for _, report in matches
         )
+        expiry = None
+        if supported and isinstance(item, DocumentClause) and item.kind == "certificate":
+            certificates = [_certificate_check(catalog_certificates[evidence_id], item) for evidence_id, _ in matches]
+            supported = all(status == "met" for status, _, _ in certificates)
+            expiry = min((expires for _, expires, _ in certificates if expires), default=None)
         explanation = (
             f"我方现有资料支持买方要求：{label}。" if supported else f"请在飞书补充：{label}。"
         )
         if isinstance(item, Measurement):
-            values = [report.value for _, report in matches if isinstance(report, Measurement)]
+            values = [observed_value(item, report) for _, report in matches if isinstance(report, Measurement)]
             if values and supported:
                 explanation = (
                     f"现有报告实测 {min(values):g} {item.unit}，"
@@ -943,6 +1075,7 @@ def create_enquiry(
             else [clause.id, *catalog_evidence],
         )
         if supported:
+            finding.valid_until = expiry
             continue
         pending_labels.append(label)
         db.add(
@@ -979,6 +1112,12 @@ def create_enquiry(
     )
     if checks is None:
         checks = [Check(SCREENING, "screening", "unresolved", "交易方身份和筛查仍待核实。")]
+    if parsed.incomplete_pages:
+        pages = "、".join(map(str, parsed.incomplete_pages))
+        checks = [*checks, Check(
+            "document_coverage", "requirement", "unresolved",
+            f"共 {parsed.page_count} 页，第 {pages} 页未能完整读取，请补充清晰的完整询盘。",
+        )]
     for check in checks:
         finding = _persist_trade_check(
             db, twin, check,
@@ -1850,6 +1989,12 @@ def apply_report(
     )
     if twin is None:
         raise APIError(404, "not_found", "Opportunity not found")
+    if parsed.incomplete_pages and (
+        import_clearance.clearance_document(parsed.passage or "")
+        or _declaration_specimen(parsed)
+        or SIMULATED_DECLARATION in (parsed.passage or "").splitlines()
+    ):
+        _require_complete_pdf(parsed)
     if import_clearance.clearance_document(parsed.passage or ""):
         return _apply_clearance(db, actor, twin, data, filename, parsed, client)
     if packing := compliance_library.try_proof(db, actor, twin, data, filename, parsed):
@@ -1897,18 +2042,42 @@ def apply_report(
     if len(matches) > 1:
         raise _as_text_error("这份报告对应多项要求。请注明要核验哪一项，本次未更新。")
     old, requirement = matches[0]
-    if old.status == "met":
-        raise APIError(409, "feishu_report_resolved", "此要求已获得证据支持。")
+    expires = None
     if isinstance(report, Measurement):
         criterion = Measurement.model_validate(requirement.rule_inputs_json)
-        status = "met" if report.value >= criterion.value else "not_met"
+        status = "met" if meets_threshold(criterion, report) else "not_met"
         explanation = (
             f"实测 {report.metric} 为 {report.value:g} {report.unit}，"
             f"买方要求至少 {criterion.value:g} {criterion.unit}。"
         )
+    elif report.kind == "certificate":
+        status, expires, explanation = _certificate_check(
+            parsed, DocumentClause.model_validate(requirement.rule_inputs_json),
+        )
     else:
         status, explanation = "met", f"已收到买方要求的{requirement.label}。"
-    source = _pdf(db, twin, data, filename, parsed, quote=report.quote, summary=explanation)
+    relation = "supports" if status == "met" else "contradicts"
+    if isinstance(report, Measurement):
+        opposite = "contradicts" if relation == "supports" else "supports"
+        conflicting = old.status == ("not_met" if relation == "supports" else "met") or (
+            old.status == "unresolved" and db.scalar(select(FindingEvidence.id).where(
+                FindingEvidence.workspace_id == twin.workspace_id,
+                FindingEvidence.finding_id == old.id,
+                FindingEvidence.relation == opposite,
+            ).limit(1)) is not None
+        )
+        if conflicting:
+            status = "unresolved"
+            explanation += "与已有可比报告结论冲突，请核对报告是否替代旧版本。"
+    if parsed.incomplete_pages:
+        status = "unresolved"
+        pages = "、".join(map(str, parsed.incomplete_pages))
+        explanation += f"共 {parsed.page_count} 页，第 {pages} 页未能完整读取，请人工核对。"
+        relation = "context"
+    source = _pdf(
+        db, twin, data, filename, parsed, quote=report.quote, summary=explanation,
+        review_state="pending" if status == "unresolved" else "accepted",
+    )
     twin.revision += 1
     twin.updated_at = utc_now()
     current = replace_finding(
@@ -1917,8 +2086,12 @@ def apply_report(
         old,
         status=status,
         explanation=explanation,
-        added_evidence=(source.id, "supports" if status == "met" else "contradicts"),
+        added_evidence=(source.id, relation),
     )
+    if isinstance(report, DocumentClause) and report.kind == "certificate":
+        current.valid_until = expires
+    if status != "met":
+        _reopen_report_action(db, twin, current, requirement.label)
     remaining = [
         row.label
         for finding, row in current_rows
@@ -1959,6 +2132,7 @@ def revise(
 ) -> tuple[Deal, Finding]:
     require_editor(actor)
     parsed = parse_enquiry_pdf(data)
+    _require_complete_pdf(parsed)
     enquiry = extract_enquiry(client, parsed)
     twin = lock_deal(db, actor, deal_id)
     candidates = [
@@ -2021,75 +2195,34 @@ def revise(
     )
     db.add(revised_requirement)
     db.flush()
-    latest_report = db.scalar(
-        select(DealEvent)
-        .where(
-            DealEvent.workspace_id == actor.workspace_id,
-            DealEvent.deal_id == twin.id,
-            DealEvent.kind == "evidence.accepted",
-            DealEvent.payload_json["measurement"]["model"].as_string().is_not(None),
-            (DealEvent.payload_json["check_key"].as_string() == old.check_key)
-            | (
-                DealEvent.payload_json["check_key"].as_string().is_(None) & (old.check_key == CHECK)
-            ),
-        )
-        .order_by(DealEvent.revision.desc())
-        .limit(1)
-    )
-    status = "unresolved"
+    reports = _linked_measurements(db, twin, old, criterion)
+    passed = [meets_threshold(criterion, report) for _, report in reports]
+    status = "met" if passed and all(passed) else "not_met" if passed and not any(passed) else "unresolved"
     explanation = f"请按修订要求补充实测报告：{revised_requirement.label}。"
-    report_evidence = None
-    if latest_report and latest_report.payload_json.get("measurement"):
-        report = Measurement.model_validate(latest_report.payload_json["measurement"])
-        if _same_test(criterion, report):
-            status = "met" if report.value >= criterion.value else "not_met"
-            explanation = (
-                f"现有实测值 {report.value:g} {report.unit}，"
-                f"修订门槛为 {criterion.value:g} {criterion.unit}。"
-            )
-            report_evidence = (
-                UUID(latest_report.payload_json["evidence_id"]),
-                "supports" if status == "met" else "contradicts",
-            )
+    if reports:
+        values = "、".join(f"{observed_value(criterion, report):g}" for _, report in reports)
+        explanation = f"现有可比实测值 {values} {criterion.unit}，修订门槛为 {criterion.value:g} {criterion.unit}。"
+        if status == "unresolved":
+            explanation += "报告结论冲突，请人工复核。"
     twin.revision += 1
     twin.updated_at = utc_now()
     current = replace_finding(
-        db,
-        twin,
-        old,
-        status=status,
-        explanation=explanation,
-        added_evidence=report_evidence,
-        carry_evidence=False,
-        requirement_id=revised_requirement.id,
+        db, twin, old, status=status, explanation=explanation,
+        carry_evidence=False, requirement_id=revised_requirement.id,
     )
-    catalog_evidence = db.scalars(
-        select(FindingEvidence.evidence_id)
-        .join(Evidence, Evidence.id == FindingEvidence.evidence_id)
-        .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
-        .where(
-            FindingEvidence.workspace_id == twin.workspace_id,
-            FindingEvidence.deal_id == twin.id,
-            FindingEvidence.finding_id == old.id,
-            SourceSnapshot.source_system == "product_document",
-        )
-    ).all()
+    links = [(source.id, "context"), *[
+        (identifier, "supports" if meets_threshold(criterion, report) else "contradicts")
+        for identifier, report in reports
+    ]]
     db.add_all(
         FindingEvidence(
-            id=uuid4(),
-            workspace_id=twin.workspace_id,
-            deal_id=twin.id,
-            finding_id=current.id,
-            evidence_id=evidence_id,
-            relation="context",
+            id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+            finding_id=current.id, evidence_id=evidence_id, relation=relation,
         )
-        for evidence_id in [source.id, *catalog_evidence]
+        for evidence_id, relation in links
     )
     if status != "met":
-        action = db.scalar(
-            select(Action).where(Action.deal_id == twin.id, Action.dedupe_key == CHECK)
-        )
-        action.state = "open"
+        _reopen_report_action(db, twin, current, revised_requirement.label)
     risks = remaining_risk(db, twin)
     twin.recommendation_summary = f"{explanation}{risks}"
     twin.recommendation_main_blocker = risks if status == "met" else explanation
@@ -2109,3 +2242,118 @@ def revise(
         },
     )
     return twin, current
+
+
+def _require_complete_pdf(parsed: ParsedEvidence) -> None:
+    if parsed.incomplete_pages:
+        pages = "、".join(map(str, parsed.incomplete_pages))
+        raise _as_text_error(f"第 {pages} 页未能完整读取。请提交清晰、完整的文件。")
+
+
+def _linked_measurements(
+    db: Session, twin: Deal, finding: Finding, criterion: Measurement,
+) -> list[tuple[UUID, Measurement]]:
+    sources = db.execute(select(Evidence, SourceSnapshot, EvidenceDocument)
+        .join(FindingEvidence, FindingEvidence.evidence_id == Evidence.id)
+        .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
+        .outerjoin(EvidenceDocument, EvidenceDocument.id == Evidence.id)
+        .where(
+            Evidence.workspace_id == twin.workspace_id, Evidence.deal_id == twin.id,
+            FindingEvidence.finding_id == finding.id,
+        )).all()
+    catalog = {
+        str(document.id): document for document in current_documents(db, twin.workspace_id, twin.product_id)
+    } if twin.product_id else {}
+    events = db.scalars(select(DealEvent).where(
+        DealEvent.workspace_id == twin.workspace_id, DealEvent.deal_id == twin.id,
+        DealEvent.kind == "evidence.accepted",
+    ))
+    extracted = {
+        entry["evidence_id"]: entry["measurement"] for event in events
+        if (entry := event.payload_json).get("measurement") and entry.get("evidence_id")
+    }
+    reviews = []
+    seen = set()
+    for source, snapshot, document in sources:
+        if source.id in seen:
+            continue
+        seen.add(source.id)
+        if snapshot.source_system == "product_document" and (row := catalog.get(snapshot.external_id)):
+            parsed = parse_enquiry_pdf(row.data)
+        elif document and document.local_bytes and document.review_state != "rejected":
+            parsed = parse_enquiry_pdf(document.local_bytes)
+        else:
+            continue
+        if parsed.incomplete_pages:
+            continue
+        if stored := extracted.get(str(source.id)):
+            report = Measurement.model_validate(stored)
+        else:
+            report = _explicit_report(parsed, (criterion,))
+        if report and _same_test(criterion, report) and _supports(parsed, report, minimum=False):
+            reviews.append((source.id, report))
+    return reviews
+
+
+def _reopen_report_action(db: Session, twin: Deal, finding: Finding, label: str) -> None:
+    action = db.scalar(select(Action).where(
+        Action.workspace_id == twin.workspace_id, Action.deal_id == twin.id,
+        Action.dedupe_key == finding.check_key,
+    ))
+    if action is None:
+        action = Action(
+            id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+            title=f"核对证据：{label}", action_type=FEISHU_REPORT_ACTION,
+            dedupe_key=finding.check_key,
+        )
+        db.add(action)
+    action.finding_id = finding.id
+    action.state = "open"
+    db.flush()
+
+
+def review_measurement(
+    db: Session, twin: Deal, document: EvidenceDocument, decision: str, reason: str | None,
+) -> bool:
+    current = db.execute(
+        select(Finding, Requirement)
+        .join(Requirement, Requirement.id == Finding.requirement_id)
+        .join(FindingEvidence, FindingEvidence.finding_id == Finding.id)
+        .where(
+            Finding.workspace_id == twin.workspace_id, Finding.deal_id == twin.id,
+            Finding.is_current.is_(True), Requirement.rule_type == RULE,
+            FindingEvidence.evidence_id == document.id,
+        ).limit(1)
+    ).first()
+    if current is None:
+        return False
+    if not reason or not reason.strip():
+        raise APIError(422, "review_reason_required", "请说明采纳或拒绝实测报告的依据。")
+    finding, requirement = current
+    criterion = Measurement.model_validate(requirement.rule_inputs_json)
+    reports = _linked_measurements(db, twin, finding, criterion)
+    if decision == "accept":
+        reports = [(identifier, report) for identifier, report in reports if identifier == document.id]
+        if not reports:
+            raise APIError(
+                422, "measurement_not_verified", "此报告仍无法核验。请补充完整、可读且工况匹配的文件。",
+            )
+    passed = [meets_threshold(criterion, report) for _, report in reports]
+    status = "met" if passed and all(passed) else "not_met" if passed and not any(passed) else "unresolved"
+    evaluation = {"met": "通过", "not_met": "未达标", "unresolved": "仍待核对"}[status]
+    explanation = f"人工复核实测报告 · {evaluation}。{reason}"
+    updated = replace_finding(
+        db, twin, finding, status=status, explanation=explanation, carry_evidence=False,
+    )
+    links = [(identifier, "supports" if meets_threshold(criterion, report) else "contradicts")
+             for identifier, report in reports]
+    if requirement.clause_evidence_id:
+        links.append((requirement.clause_evidence_id, "context"))
+    for identifier, relation in links:
+        db.add(FindingEvidence(
+            id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
+            finding_id=updated.id, evidence_id=identifier, relation=relation,
+        ))
+    if status != "met":
+        _reopen_report_action(db, twin, updated, requirement.label)
+    return True

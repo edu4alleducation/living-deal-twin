@@ -1,5 +1,8 @@
 """Delete one workspace's deals and retry private file removal independently."""
 
+from datetime import UTC
+from uuid import UUID, uuid4
+
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.orm import Session
 
@@ -8,35 +11,49 @@ from app.config import Settings
 from app.db.models import (
     Action,
     ComplianceLibrary,
+    Company,
     Deal,
     Evidence,
     Finding,
     Opportunity,
+    Product,
     Requirement,
     SourceSnapshot,
     Workspace,
+    utc_now,
 )
-from app.db.workflows import DealFileCleanup, EvidenceDocument
+from app.db.workflows import DealFileCleanup, EvidenceDocument, OnboardingDocument
 from app.errors import APIError
 from app.integrations.feishu_models import FeishuInbox
 from app.services.documents import PrivateStorage
 
 
 def reset_deals(
-    db: Session, actor: Identity, settings: Settings, *, files_only: bool
+    db: Session, actor: Identity, settings: Settings, *, files_only: bool, full: bool = False,
 ) -> tuple[int, int]:
     if actor.role != "owner":
         raise APIError(403, "owner_required", "只有工作区所有者可以清空商机。")
     workspace = actor.workspace_id
     removed = 0
     if not files_only:
-        db.execute(select(Workspace.id).where(Workspace.id == workspace).with_for_update())
-        if db.scalar(
-            select(FeishuInbox.id)
-            .where(FeishuInbox.workspace_id == workspace, FeishuInbox.finished_at.is_(None))
-            .limit(1)
-        ):
+        from app.integrations.feishu import CALENDAR_SYNC
+
+        workspace_row = db.scalar(select(Workspace).where(Workspace.id == workspace).with_for_update())
+        pending = db.scalars(select(FeishuInbox).where(
+            FeishuInbox.workspace_id == workspace, FeishuInbox.finished_at.is_(None),
+            FeishuInbox.operation != CALENDAR_SYNC,
+        ).with_for_update()).all()
+        now = utc_now()
+        if pending and (not full or any(
+            job.parameters.get("lease_claimed") and
+            (job.available_at if job.available_at.tzinfo else job.available_at.replace(tzinfo=UTC)) > now
+            for job in pending
+        )):
             raise APIError(409, "feishu_busy", "飞书正在处理消息，请稍候再清空商机。")
+        for job in pending:
+            job.finished_at = now
+            job.last_error = "workspace_cleared"
+        db.flush()
 
         # Wait for edits and uploads already holding a deal lock.
         db.execute(
@@ -94,21 +111,38 @@ def reset_deals(
                 .exists(),
             )
         )
-        from app.integrations.feishu import CALENDAR_SYNC
         from app.integrations.feishu_calendar import enqueue_calendar_reset
 
         if settings.feishu_calendar_id:
             enqueue_calendar_reset(db, settings, workspace)
         # Retain event IDs for replay protection and remove old cards from routing and dedupe.
-        db.execute(
-            update(FeishuInbox)
-            .where(
-                FeishuInbox.workspace_id == workspace,
-                FeishuInbox.finished_at.is_not(None),
-                FeishuInbox.operation != CALENDAR_SYNC,
-            )
-            .values(parameters={}, response=None)
+        finished = (
+            FeishuInbox.workspace_id == workspace,
+            FeishuInbox.finished_at.is_not(None),
+            FeishuInbox.operation != CALENDAR_SYNC,
         )
+        if full:
+            for job in db.scalars(select(FeishuInbox).where(*finished)):
+                old = job.parameters
+                identifiers = {
+                    key: old[key] for key in ("sent_message_id", "message_id", "parent_id")
+                    if old.get(key)
+                } if old.get("deal_id") or old.get("document_context") else {}
+                if not old.get("reset_thread"):
+                    job.parameters = {"reset_thread": True, **identifiers} if identifiers else {}
+                job.response = None
+            db.execute(delete(OnboardingDocument).where(OnboardingDocument.workspace_id == workspace))
+            for model in (Product, Company, Opportunity, SourceSnapshot):
+                db.execute(delete(model).where(model.workspace_id == workspace))
+            workspace_row.setup = {
+                "generation": str(uuid4()), "setup_required": True,
+                "reset_at_ms": int(now.timestamp() * 1000),
+            }
+            workspace_row.test_slots = []
+        else:
+            db.execute(update(FeishuInbox).where(
+                *finished, FeishuInbox.parameters["reset_thread"].as_boolean().is_not(True),
+            ).values(parameters={}, response=None))
         db.commit()
 
     scope = DealFileCleanup.workspace_id == workspace
@@ -128,3 +162,22 @@ def reset_deals(
             db.commit()
     remaining = db.scalar(select(func.count()).select_from(DealFileCleanup).where(scope)) or 0
     return removed, remaining
+
+
+def calendar_cleanup_status(db: Session, workspace_id: UUID, *, retry: bool = False) -> int:
+    from app.integrations.feishu import CALENDAR_SYNC
+
+    jobs = db.scalars(select(FeishuInbox).where(
+        FeishuInbox.workspace_id == workspace_id, FeishuInbox.operation == CALENDAR_SYNC,
+        FeishuInbox.parameters["reset"].as_boolean().is_(True),
+        (FeishuInbox.finished_at.is_(None) | FeishuInbox.last_error.is_not(None)),
+    )).all()
+    if retry:
+        for job in jobs:
+            if job.finished_at is not None:
+                job.attempts = 0
+                job.available_at = utc_now()
+                job.finished_at = None
+                job.last_error = None
+        db.commit()
+    return len(jobs)

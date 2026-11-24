@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { WorkflowSettings } from "@/components/workflow-settings";
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Connection, Member, Resource, Role } from "@/lib/product-api/types";
@@ -152,6 +153,7 @@ function ConnectionsContent() {
   if (error && !connections.length && !members.length) return <ErrorState message={error} onRetry={() => { setLoading(true); setReloadToken((value) => value + 1); }} />;
 
   return <div className="space-y-6">
+    {sessionState.source === "backend" && canReadMembers ? <WorkflowSettings members={members} /> : null}
     {toast ? <div className="flex items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><Icon name="check" size={15} />{toast}</span><button type="button" onClick={() => setToast(null)} className="text-teal-100/60 hover:text-teal-50">关闭</button></div> : null}
     {error ? <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200/15 bg-rose-300/7 px-4 py-3 text-xs text-rose-100"><span className="flex items-center gap-2"><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => setReloadToken((value) => value + 1)}><Icon name="refresh" size={13} />刷新</Button></div> : null}
 

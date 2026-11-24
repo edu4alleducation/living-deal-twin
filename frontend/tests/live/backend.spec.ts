@@ -295,3 +295,49 @@ test("a backend outage shows an explicit retry, then recovers the real deal list
   expectBackend(await recovered);
   await expect(deal).toBeVisible();
 });
+
+test("owner clears company data and publishes a new workflow from a PDF", async ({ page }) => {
+  await page.goto("/sign-in");
+  await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
+  await expect(page).toHaveURL(/\/twins$/);
+
+  await page.getByRole("button", { name: "清空工作区数据", exact: true }).click();
+  const reset = page.getByRole("dialog", { name: "清空工作区数据？", exact: true });
+  await expect(reset.getByRole("button", { name: "永久删除" })).toBeDisabled();
+  await reset.getByRole("textbox").fill("清空工作区数据");
+  const clearing = page.waitForResponse(response => response.url().endsWith("/workspace/reset"));
+  await reset.getByRole("button", { name: "永久删除" }).click();
+  expectBackend(await clearing);
+  await expect(page).toHaveURL(/\/knowledge$/);
+  const setup = page.getByRole("form", { name: "公司设置" });
+  await expect(setup.getByRole("heading", { name: "上传公司资料" })).toBeVisible();
+
+  const pdf = await readFile(path.resolve("../backend/tests/fixtures/demo-reference.pdf"));
+  const uploading = page.waitForResponse(response => response.url().endsWith("/workspace/onboarding/documents"));
+  await setup.locator('input[type="file"]').setInputFiles({
+    name: "company-evidence.pdf", mimeType: "application/pdf", buffer: pdf,
+  });
+  expectBackend(await uploading);
+  await expect(setup.getByText("company-evidence.pdf · 待核对")).toBeVisible();
+  await setup.getByLabel("公司名称", { exact: true }).fill("Rehearsal Equipment Co. Ltd.");
+  await setup.getByLabel("注册地（两位国家代码）").fill("CN");
+  await setup.getByRole("button", { name: "添加产品" }).click();
+  await setup.getByLabel("型号", { exact: true }).fill("RX-320");
+  await setup.getByLabel("产品名称", { exact: true }).fill("Metering unit");
+  await setup.getByRole("checkbox", { name: "company-evidence.pdf" }).check();
+  await setup.getByText("业务流程（可多选）").click();
+  await setup.getByRole("checkbox", { name: /完整设备出口/ }).check();
+  await setup.getByRole("checkbox", { name: /买方验收交付/ }).check();
+  await setup.getByLabel("飞书询盘默认流程").selectOption("buyer_inspection");
+  const publishing = page.waitForResponse(response =>
+    response.url().endsWith("/workspace/onboarding") && response.request().method() === "POST"
+  );
+  await setup.getByRole("button", { name: "启用公司资料" }).click();
+  expectBackend(await publishing);
+  await expect(page.locator("main")).toContainText("RX-320");
+  const profile = await page.request.get("/api/v1/knowledge");
+  expectBackend(profile);
+  expect(await profile.json()).toMatchObject({
+    manufacturer: { legal_name: "Rehearsal Equipment Co. Ltd." }, document_count: 1,
+  });
+});

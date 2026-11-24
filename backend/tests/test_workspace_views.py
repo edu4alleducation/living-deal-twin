@@ -109,6 +109,7 @@ def test_knowledge_shows_only_the_workspace_manufacturer_and_its_products(worksp
             "jurisdiction": "CN",
             "description": "Industrial manufacturer",
             "knowledge_revision": 1,
+            "profile_details": {},
         },
         "products": [
             {

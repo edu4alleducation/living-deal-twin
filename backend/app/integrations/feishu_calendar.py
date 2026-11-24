@@ -19,7 +19,7 @@ from app.services import delivery
 def reconcile_calendar(db: Session, settings: Settings, upstream: FeishuClient, job: FeishuInbox) -> None:
     # Re-read under the same lock as schedule changes. A delayed job always sees the latest plan.
     calendar_id = job.parameters["calendar_id"]
-    if calendar_id != settings.feishu_calendar_id:
+    if calendar_id != settings.feishu_calendar_id or job.workspace_id != settings.feishu_workspace_id:
         return
     workspace = db.scalar(select(Workspace).where(Workspace.id == job.workspace_id).with_for_update())
     if workspace is None:
@@ -66,7 +66,7 @@ def reconcile_calendar(db: Session, settings: Settings, upstream: FeishuClient, 
 
 def enqueue_calendar_reset(db: Session, settings: Settings, workspace_id: UUID) -> None:
     """Keep event references until the normal worker can remove the workspace's bookings."""
-    from app.integrations.feishu import CALENDAR_SYNC, _enqueue_outbound, _identity
+    from app.integrations.feishu import CALENDAR_SYNC, _enqueue_outbound
 
     rows = db.scalars(select(FeishuInbox).where(
         FeishuInbox.operation == CALENDAR_SYNC,
@@ -82,7 +82,7 @@ def enqueue_calendar_reset(db: Session, settings: Settings, workspace_id: UUID) 
         if deal_id in seen:
             continue
         seen.add(deal_id)
-        if row.response.get("event_id") and _identity(db, settings, row):
+        if row.response.get("event_id") and workspace_id == settings.feishu_workspace_id:
             _enqueue_outbound(db, row, CALENDAR_SYNC, {
                 "calendar_id": settings.feishu_calendar_id, "deal_id": deal_id, "reset": True,
             })

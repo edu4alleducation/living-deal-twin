@@ -290,6 +290,20 @@
         "title": "Body_upload_document_api_v1_deals__deal_id__documents_post",
         "type": "object"
       },
+      "Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          }
+        },
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post",
+        "type": "object"
+      },
       "CalendarEdit": {
         "additionalProperties": false,
         "properties": {
@@ -522,6 +536,23 @@
               }
             ],
             "title": "Product Id"
+          },
+          "workflow_key": {
+            "anyOf": [
+              {
+                "enum": [
+                  "equipment",
+                  "spares",
+                  "buyer_inspection",
+                  "document_review"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Key"
           }
         },
         "title": "CreateDeal",
@@ -1080,6 +1111,23 @@
             "title": "Blockers",
             "type": "array"
           },
+          "exceptions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Exceptions",
+            "type": "array"
+          },
+          "packet": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuotePacket"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "phase": {
             "enum": [
               "review",
@@ -1101,6 +1149,18 @@
             "default": false,
             "title": "Screening Hold",
             "type": "boolean"
+          },
+          "waivable_risk": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Waivable Risk"
           }
         },
         "required": [
@@ -1115,6 +1175,18 @@
       "DeliveryInputs": {
         "additionalProperties": false,
         "properties": {
+          "buyer_timezone": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Timezone"
+          },
           "due_at": {
             "format": "date-time",
             "title": "Due At",
@@ -1179,6 +1251,13 @@
       "DeliveryRecord": {
         "additionalProperties": false,
         "properties": {
+          "accepted_risks": {
+            "items": {
+              "$ref": "#/components/schemas/RiskAcceptance"
+            },
+            "title": "Accepted Risks",
+            "type": "array"
+          },
           "approved_findings": {
             "items": {
               "format": "uuid",
@@ -1243,6 +1322,13 @@
                 "type": "null"
               }
             ]
+          },
+          "quote_history": {
+            "items": {
+              "$ref": "#/components/schemas/QuotePacket"
+            },
+            "title": "Quote History",
+            "type": "array"
           },
           "rejected": {
             "anyOf": [
@@ -1673,6 +1759,19 @@
             "title": "Decision",
             "type": "string"
           },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 1000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
           "reference_id": {
             "anyOf": [
               {
@@ -1758,6 +1857,61 @@
           "units"
         ],
         "title": "DocumentSummary",
+        "type": "object"
+      },
+      "DraftFile": {
+        "additionalProperties": false,
+        "properties": {
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/SourcedField"
+            },
+            "title": "Fields",
+            "type": "array"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "incomplete_pages": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Incomplete Pages",
+            "type": "array"
+          },
+          "needs_review": {
+            "title": "Needs Review",
+            "type": "boolean"
+          },
+          "workflows": {
+            "items": {
+              "enum": [
+                "equipment",
+                "spares",
+                "buyer_inspection",
+                "document_review"
+              ],
+              "type": "string"
+            },
+            "title": "Workflows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "fields",
+          "workflows",
+          "incomplete_pages",
+          "needs_review"
+        ],
+        "title": "DraftFile",
         "type": "object"
       },
       "ErrorBody": {
@@ -2192,6 +2346,14 @@
           "legal_name": {
             "title": "Legal Name",
             "type": "string"
+          },
+          "profile_details": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Profile Details",
+            "type": "object"
           }
         },
         "required": [
@@ -2368,6 +2530,72 @@
           "counterparty_role"
         ],
         "title": "ManualLead",
+        "type": "object"
+      },
+      "OnboardingView": {
+        "additionalProperties": false,
+        "properties": {
+          "default_workflow": {
+            "anyOf": [
+              {
+                "enum": [
+                  "equipment",
+                  "spares",
+                  "buyer_inspection",
+                  "document_review"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Workflow"
+          },
+          "enabled": {
+            "items": {
+              "enum": [
+                "equipment",
+                "spares",
+                "buyer_inspection",
+                "document_review"
+              ],
+              "type": "string"
+            },
+            "title": "Enabled",
+            "type": "array"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DraftFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "published": {
+            "title": "Published",
+            "type": "boolean"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/WorkflowSettings"
+          },
+          "workflows": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowOption"
+            },
+            "title": "Workflows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "files",
+          "workflows",
+          "enabled",
+          "default_workflow",
+          "published",
+          "settings"
+        ],
+        "title": "OnboardingView",
         "type": "object"
       },
       "OnsiteRestoration": {
@@ -2640,6 +2868,43 @@
         "title": "ProductDocumentVersion",
         "type": "object"
       },
+      "ProductReview": {
+        "additionalProperties": false,
+        "properties": {
+          "documents": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "maxItems": 20,
+            "title": "Documents",
+            "type": "array"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "sku": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Sku",
+            "type": "string"
+          },
+          "use_sourced_details": {
+            "default": false,
+            "title": "Use Sourced Details",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sku",
+          "name"
+        ],
+        "title": "ProductReview",
+        "type": "object"
+      },
       "ProvenanceResponse": {
         "additionalProperties": false,
         "properties": {
@@ -2767,6 +3032,94 @@
         "title": "ProviderSection",
         "type": "object"
       },
+      "PublishOnboarding": {
+        "additionalProperties": false,
+        "properties": {
+          "company_name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Company Name",
+            "type": "string"
+          },
+          "default_workflow": {
+            "anyOf": [
+              {
+                "enum": [
+                  "equipment",
+                  "spares",
+                  "buyer_inspection",
+                  "document_review"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Workflow"
+          },
+          "jurisdiction": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jurisdiction"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/ProductReview"
+            },
+            "maxItems": 30,
+            "minItems": 1,
+            "title": "Products",
+            "type": "array"
+          },
+          "profile_fields": {
+            "additionalProperties": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "registration",
+                "address",
+                "market",
+                "language"
+              ]
+            },
+            "title": "Profile Fields",
+            "type": "object"
+          },
+          "workflows": {
+            "items": {
+              "enum": [
+                "equipment",
+                "spares",
+                "buyer_inspection",
+                "document_review"
+              ],
+              "type": "string"
+            },
+            "maxItems": 4,
+            "minItems": 1,
+            "title": "Workflows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "company_name",
+          "products",
+          "workflows"
+        ],
+        "title": "PublishOnboarding",
+        "type": "object"
+      },
       "QuantityRuleRequest": {
         "additionalProperties": false,
         "properties": {
@@ -2865,6 +3218,138 @@
           "decision"
         ],
         "title": "QuoteDecision",
+        "type": "object"
+      },
+      "QuotePacket": {
+        "additionalProperties": false,
+        "properties": {
+          "approved_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved At"
+          },
+          "approved_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approved By"
+          },
+          "blockers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Blockers",
+            "type": "array"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/QuotePacketItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "questions_en": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questions En"
+          },
+          "questions_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Questions Zh"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "items",
+          "blockers"
+        ],
+        "title": "QuotePacket",
+        "type": "object"
+      },
+      "QuotePacketItem": {
+        "additionalProperties": false,
+        "properties": {
+          "assignee": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignee"
+          },
+          "evidence_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Evidence Ids",
+            "type": "array"
+          },
+          "exception": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exception"
+          },
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "status",
+          "explanation",
+          "evidence_ids"
+        ],
+        "title": "QuotePacketItem",
         "type": "object"
       },
       "Receipt": {
@@ -3450,6 +3935,59 @@
         "title": "RevisionRequest",
         "type": "object"
       },
+      "RiskAcceptance": {
+        "additionalProperties": false,
+        "properties": {
+          "check_key": {
+            "const": "adverse_news",
+            "title": "Check Key",
+            "type": "string"
+          },
+          "finding_id": {
+            "format": "uuid",
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          }
+        },
+        "required": [
+          "finding_id",
+          "check_key",
+          "receipt"
+        ],
+        "title": "RiskAcceptance",
+        "type": "object"
+      },
+      "RiskDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "finding_id": {
+            "format": "uuid",
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_revision",
+          "finding_id",
+          "reason"
+        ],
+        "title": "RiskDecision",
+        "type": "object"
+      },
       "ScenarioPreview": {
         "additionalProperties": false,
         "properties": {
@@ -3531,6 +4069,16 @@
             "format": "uuid",
             "title": "Deal Id",
             "type": "string"
+          },
+          "infeasible_slot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestSlot"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "latest_on_time_slot": {
             "anyOf": [
@@ -3721,6 +4269,64 @@
         "title": "SharedSchedule",
         "type": "object"
       },
+      "SourcedField": {
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "enum": [
+              "company_name",
+              "jurisdiction",
+              "registration",
+              "address",
+              "product_model",
+              "product_name",
+              "capability",
+              "certificate",
+              "market",
+              "language"
+            ],
+            "title": "Field",
+            "type": "string"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 100,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "page": {
+            "minimum": 1.0,
+            "title": "Page",
+            "type": "integer"
+          },
+          "quote": {
+            "maxLength": 650,
+            "minLength": 1,
+            "title": "Quote",
+            "type": "string"
+          },
+          "value": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "field",
+          "value",
+          "quote",
+          "page"
+        ],
+        "title": "SourcedField",
+        "type": "object"
+      },
       "TestSlot": {
         "additionalProperties": false,
         "properties": {
@@ -3894,6 +4500,71 @@
         "title": "WebSession",
         "type": "object"
       },
+      "WorkflowOption": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "key": {
+            "enum": [
+              "equipment",
+              "spares",
+              "buyer_inspection",
+              "document_review"
+            ],
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "description"
+        ],
+        "title": "WorkflowOption",
+        "type": "object"
+      },
+      "WorkflowSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "escalation_hours": {
+            "default": 24,
+            "maximum": 168.0,
+            "minimum": 1.0,
+            "title": "Escalation Hours",
+            "type": "integer"
+          },
+          "owners": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "propertyNames": {
+              "enum": [
+                "bd",
+                "engineering",
+                "qa",
+                "compliance"
+              ]
+            },
+            "title": "Owners",
+            "type": "object"
+          },
+          "require_adverse_news": {
+            "default": false,
+            "title": "Require Adverse News",
+            "type": "boolean"
+          }
+        },
+        "title": "WorkflowSettings",
+        "type": "object"
+      },
       "WorkspaceConnection": {
         "additionalProperties": false,
         "properties": {
@@ -4062,6 +4733,50 @@
           "items"
         ],
         "title": "WorkspaceMembers",
+        "type": "object"
+      },
+      "WorkspaceResetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "confirmation": {
+            "const": "清空工作区数据",
+            "title": "Confirmation",
+            "type": "string"
+          },
+          "files_only": {
+            "default": false,
+            "title": "Files Only",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "confirmation"
+        ],
+        "title": "WorkspaceResetRequest",
+        "type": "object"
+      },
+      "WorkspaceResetResult": {
+        "additionalProperties": false,
+        "properties": {
+          "deleted_deals": {
+            "title": "Deleted Deals",
+            "type": "integer"
+          },
+          "pending_calendar": {
+            "default": 0,
+            "title": "Pending Calendar",
+            "type": "integer"
+          },
+          "pending_files": {
+            "title": "Pending Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_deals",
+          "pending_files"
+        ],
+        "title": "WorkspaceResetResult",
         "type": "object"
       },
       "WorkspaceResource": {
@@ -5943,6 +6658,107 @@
           }
         },
         "summary": "Update Recovery",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/risk": {
+      "post": {
+        "operationId": "accept_delivery_risk_api_v1_deals__deal_id__delivery_risk_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RiskDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Accept Delivery Risk",
         "tags": [
           "delivery"
         ]
@@ -8729,6 +9545,563 @@
           }
         },
         "summary": "Reset Workspace Deals",
+        "tags": [
+          "workflow"
+        ]
+      }
+    },
+    "/api/v1/workspace/onboarding": {
+      "get": {
+        "operationId": "onboarding_review_api_v1_workspace_onboarding_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Onboarding Review",
+        "tags": [
+          "workspace"
+        ]
+      },
+      "post": {
+        "operationId": "publish_onboarding_api_v1_workspace_onboarding_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PublishOnboarding"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Publish Onboarding",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/onboarding/documents": {
+      "post": {
+        "operationId": "upload_onboarding_document_api_v1_workspace_onboarding_documents_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftFile"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Upload Onboarding Document",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/onboarding/documents/{document_id}": {
+      "delete": {
+        "operationId": "discard_onboarding_document_api_v1_workspace_onboarding_documents__document_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Document Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Discard Onboarding Document",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/onboarding/settings": {
+      "put": {
+        "operationId": "update_workflow_settings_api_v1_workspace_onboarding_settings_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardingView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Workflow Settings",
+        "tags": [
+          "workspace"
+        ]
+      }
+    },
+    "/api/v1/workspace/reset": {
+      "post": {
+        "operationId": "reset_workspace_api_v1_workspace_reset_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceResetRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceResetResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Authentication required"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Record not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Request validation failed"
+          }
+        },
+        "summary": "Reset Workspace",
         "tags": [
           "workflow"
         ]

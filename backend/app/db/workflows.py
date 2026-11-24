@@ -22,6 +22,23 @@ from app.db.base import Base
 from app.db.models import utc_now
 
 
+class OnboardingDocument(Base):
+    __tablename__ = "onboarding_documents"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "digest", name="uq_onboarding_document_digest"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True)
+    workspace_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False,
+    )
+    filename: Mapped[str] = mapped_column(String(180), nullable=False)
+    digest: Mapped[str] = mapped_column(String(64), nullable=False)
+    data: Mapped[bytes] = mapped_column(LargeBinary, nullable=False, deferred=True)
+    review: Mapped[dict] = mapped_column(JSON, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+
+
 class EvidenceDocument(Base):
     __tablename__ = "evidence_documents"
     __table_args__ = (

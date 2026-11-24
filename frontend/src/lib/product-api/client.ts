@@ -62,11 +62,22 @@ async function inBackendMode() {
 export const productApi = {
     getComplianceCatalog: (market: string, industry: Industry) =>
         request<MarketCatalog>(`/compliance/${id(market)}/${id(industry)}`),
-    resetWorkspaceDeals(filesOnly: boolean) {
-        return request<Schemas["DealResetResult"]>('/workspace/deals/reset', {
-            method: 'POST', body: JSON.stringify({ confirmation: '清空商机', files_only: filesOnly }),
-        });
+    resetWorkspace: (filesOnly: boolean) =>
+        request<Schemas["WorkspaceResetResult"]>('/workspace/reset', json('POST', {
+            confirmation: '清空工作区数据', files_only: filesOnly,
+        })),
+    getOnboarding: () => request<Schemas["OnboardingView"]>('/workspace/onboarding'),
+    uploadOnboardingDocument(file: File) {
+        const form = new FormData();
+        form.append("file", file);
+        return request<Schemas["DraftFile"]>('/workspace/onboarding/documents', { method: "POST", body: form });
     },
+    discardOnboardingDocument: (documentId: string) =>
+        request<void>(`/workspace/onboarding/documents/${id(documentId)}`, { method: "DELETE" }),
+    publishOnboarding: (profile: Schemas["PublishOnboarding"]) =>
+        request<Schemas["OnboardingView"]>('/workspace/onboarding', json('POST', profile)),
+    saveWorkflowSettings: (settings: Schemas["WorkflowSettings"]) =>
+        request<Schemas["OnboardingView"]>('/workspace/onboarding/settings', json('PUT', settings)),
     getSession(): Promise<Session> {
         if (!sessionPromise)
             sessionPromise = request<Session>('/session').then(result => { csrfToken = result.csrf_token; return result; }).finally(() => { sessionPromise = null; });
@@ -94,6 +105,8 @@ export const productApi = {
     getDelivery: (dealId: string) => request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`),
     decideDelivery: (dealId: string, body: Schemas["QuoteDecision"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/decision`, json("POST", body)),
+    acceptDeliveryRisk: (dealId: string, body: Schemas["RiskDecision"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/risk`, json("POST", body)),
     updateDelivery: (dealId: string, body: Schemas["DeliveryPlanEdit"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`, json("PUT", body)),
     decideRecovery: (dealId: string, body: Schemas["RecoveryDecision"]) =>
@@ -172,10 +185,10 @@ export const productApi = {
         const init = json('POST', { base_revision: revision });
         return await inBackendMode() ? backendJobAccepted(await request<Schemas["UpdatedTwin"]>(path, init)) : request<JobAccepted>(path, init);
     },
-    async reviewDealDocument(dealId: string, documentId: string, revision: number, decision: "accept" | "reject", referenceId?: string, units?: number): Promise<JobAccepted> {
+    async reviewDealDocument(dealId: string, documentId: string, revision: number, decision: "accept" | "reject", referenceId?: string, units?: number, reason?: string): Promise<JobAccepted> {
         const path = `/deals/${id(dealId)}/documents/${id(documentId)}/review`;
         const result = await request<Schemas["UpdatedTwin"]>(path, json("POST", {
-            base_revision: revision, decision, reference_id: referenceId, units,
+            base_revision: revision, decision, reference_id: referenceId, units, reason,
         }));
         return backendJobAccepted(result);
     },

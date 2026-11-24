@@ -44,9 +44,10 @@ from app.db.workflows import CaseJob, EvidenceDocument
 from app.errors import APIError
 from app.integrations.providers import ProviderClient
 from app.services import mutations
-from app.services.deal_reset import reset_deals
+from app.services.deal_reset import calendar_cleanup_status, reset_deals
 from app.services.documents import MAX_PDF_BYTES, PrivateStorage
 from app.services.monitoring import fetch_notice
+from app.services.onboarding import WorkflowKey, pinned_workflow
 
 router = APIRouter(prefix="/api/v1", tags=["workflow"], responses=ERROR_RESPONSES)
 
@@ -65,6 +66,15 @@ class DealResetResult(StrictModel):
     pending_files: int
 
 
+class WorkspaceResetResult(DealResetResult):
+    pending_calendar: int = 0
+
+
+class WorkspaceResetRequest(StrictModel):
+    confirmation: Literal["清空工作区数据"]
+    files_only: bool = False
+
+
 @router.post("/workspace/deals/reset", response_model=DealResetResult)
 def reset_workspace_deals(
     body: DealResetRequest,
@@ -74,6 +84,18 @@ def reset_workspace_deals(
 ) -> DealResetResult:
     deleted, pending = reset_deals(db, identity, settings, files_only=body.files_only)
     return DealResetResult(deleted_deals=deleted, pending_files=pending)
+
+
+@router.post("/workspace/reset", response_model=WorkspaceResetResult)
+def reset_workspace(
+    body: WorkspaceResetRequest,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> WorkspaceResetResult:
+    deleted, pending = reset_deals(db, identity, settings, files_only=body.files_only, full=True)
+    calendar = calendar_cleanup_status(db, identity.workspace_id, retry=body.files_only)
+    return WorkspaceResetResult(deleted_deals=deleted, pending_files=pending, pending_calendar=calendar)
 
 
 class DealEdit(RevisionRequest):
@@ -94,6 +116,7 @@ class DocumentReview(RevisionRequest):
     decision: Literal["accept", "reject"]
     reference_id: str | None = Field(default=None, max_length=100)
     units: int | None = Field(default=None, ge=1, le=99_999_999)
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)] | None = None
 
 
 class QuantityRuleRequest(RevisionRequest):
@@ -171,6 +194,7 @@ class CreateDeal(StrictModel):
     lead: ManualLead | None = None
     manufacturer_company_id: uuid.UUID | None = None
     product_id: uuid.UUID | None = None
+    workflow_key: WorkflowKey | None = None
 
     @model_validator(mode="after")
     def require_one_source(self) -> CreateDeal:
@@ -343,7 +367,11 @@ def open_deal(
 ) -> Deal:
     mutations.require_editor(identity)
     workspace_id = identity.workspace_id
-    db.execute(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
+    workspace = db.scalar(
+        select(Workspace).where(Workspace.id == workspace_id).with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    workflow = pinned_workflow(workspace, body.workflow_key)
     opportunity = (
         _record_manual_lead(
             db,
@@ -404,6 +432,7 @@ def open_deal(
         opportunity_id=opportunity.id,
         manufacturer_company_id=company.id,
         product_id=body.product_id,
+        workflow=workflow,
         title=opportunity.title,
         revision=1,
         lifecycle_state="active",
@@ -479,6 +508,7 @@ def edit_case(
     key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
 ) -> DealDetail:
     return mutations.edit_deal(
         db,
@@ -489,6 +519,7 @@ def edit_case(
         body.commercial_stage,
         body.status,
         idempotency_key=key,
+        settings=settings,
     ).deal
 
 
@@ -604,6 +635,7 @@ def review_document(
     key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
 ) -> UpdatedTwin:
     return mutations.review_pdf(
         db,
@@ -615,6 +647,8 @@ def review_document(
         body.reference_id,
         body.units,
         idempotency_key=key,
+        review_reason=body.reason,
+        settings=settings,
     )
 
 

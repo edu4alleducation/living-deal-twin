@@ -120,7 +120,8 @@ def eu_fire_pump_conformity(market: str, enquiry: str) -> Check | None:
             "ok",
             "",
             datetime.now(UTC),
-            [ProviderItem(law, f"EUR-Lex · {law}", payload_hash(url), url, summary=explanation)],
+            [ProviderItem(law, f"EUR-Lex · {law}", payload_hash(url), url, summary=explanation,
+                          metadata={"curated_reference": True})],
         ),
     )
 
@@ -445,6 +446,7 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
                         payload_hash(url),
                         url,
                         summary="办理商品归类预裁定的官方指引。此指引未确定本商品的归类或许可要求。",
+                        metadata={"curated_reference": True},
                     )
                 ],
             )
@@ -655,16 +657,19 @@ def assess(
         company = company_news.result()
         if record and not simulated and jurisdiction:
             official_company, official_people = adverse_records(provider, name, jurisdiction)
-            if official_company.source:
-                company = replace(
-                    company, status="unresolved", text=company.text + " " + official_company.text,
-                    additional_sources=(official_company.source,),
-                )
+            company = replace(
+                company,
+                status="unresolved" if official_company.status != "met" else company.status,
+                text=company.text + " " + official_company.text,
+                additional_sources=tuple(
+                    source for source in (official_company.source,) if source is not None
+                ),
+            )
         else:
             official_people = None
         if people_news:
             people = people_news.result()
-        elif official_people and official_people.source:
+        elif official_people:
             people = official_people
         else:
             people = Check(

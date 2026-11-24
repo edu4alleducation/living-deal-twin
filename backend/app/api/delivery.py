@@ -26,6 +26,11 @@ class QuoteDecision(RevisionRequest):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class RiskDecision(RevisionRequest):
+    finding_id: UUID
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class DeliveryPlanEdit(RevisionRequest):
     inputs: delivery.DeliveryInputs
 
@@ -69,6 +74,19 @@ def delivery_decision(
     return result
 
 
+@router.post("/deals/{deal_id}/delivery/risk", response_model=delivery.DeliveryCase)
+def accept_delivery_risk(
+    deal_id: UUID, body: RiskDecision, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity), settings: Settings = Depends(get_settings),
+) -> delivery.DeliveryCase:
+    result = delivery.accept_reviewed_risk(
+        db, identity, deal_id, body.base_revision, body.finding_id, body.reason,
+    )
+    enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "risk_accepted")
+    db.commit()
+    return result
+
+
 @router.post("/deals/{deal_id}/delivery/recovery", response_model=delivery.SharedSchedule)
 def update_recovery(
     deal_id: UUID,
@@ -82,7 +100,11 @@ def update_recovery(
     require_revision(deal, body.base_revision)
     schedule = delivery.schedule(db, workspace)
     order = next((item for item in schedule.orders if item.deal_id == deal_id), None)
-    if not order or not order.assignment or order.assignment.slot.start != body.current_start:
+    previous = (
+        order.assignment.slot if order and order.assignment else
+        delivery.fixed_slot(order) if order and body.decision == "reschedule" else None
+    )
+    if not order or not previous or previous.start != body.current_start:
         raise APIError(409, "delivery_plan_changed", "验收排程已变更，请刷新后再确认。")
     receipt = delivery.Receipt(actor=identity.user_id, at=utc_now())
     if body.decision == "reschedule":

@@ -35,6 +35,8 @@ class ParsedEvidence:
     units: int | None
     pages: tuple[tuple[int, str], ...] = ()
     ocr_pages: frozenset[int] = frozenset()
+    page_count: int = 0
+    incomplete_pages: tuple[int, ...] = ()
 
 
 def _pdf_pages(data: bytes) -> list[str]:
@@ -115,20 +117,24 @@ def parse_enquiry_pdf(data: bytes) -> ParsedEvidence:
         except (OSError, ValueError, subprocess.SubprocessError):
             # Keep extracted text when the OCR runtime or a scanned page is unavailable.
             break
-    budget = 12000
+    budget = 48000
     excerpts = []
+    incomplete = []
     for index, page in enumerate(pages):
-        text = page.strip()[: min(3000, budget)]
+        original = page.strip()
+        text = original[:budget]
+        if not text or len(text) != len(original) or len(page) >= MAX_TEXT or "[unclear]" in page.casefold():
+            incomplete.append(index + 1)
         if text:
             excerpts.append((index, text))
             budget -= len(text)
-        if not budget:
-            break
     if not excerpts:
-        return ParsedEvidence(None, None, None, None)
+        return ParsedEvidence(None, None, None, None, page_count=len(pages),
+                              incomplete_pages=tuple(incomplete))
     passage = "\n\n".join(text for _, text in excerpts)
     return ParsedEvidence(
         passage, excerpts[0][0], None, None, tuple(excerpts), frozenset(ocr_pages),
+        len(pages), tuple(incomplete),
     )
 
 

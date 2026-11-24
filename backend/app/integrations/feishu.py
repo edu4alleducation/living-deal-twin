@@ -248,6 +248,22 @@ def _thread_card(
     return None
 
 
+def _reset_thread(db: Session, context: Callback | FeishuInbox, workspace_id: uuid.UUID) -> bool:
+    references = [context.parameters[field] for field in ("root_id", "parent_id", "reply_to")
+                  if context.parameters.get(field)]
+    if not references:
+        return False
+    return db.scalar(select(FeishuInbox.id).where(
+        FeishuInbox.workspace_id == workspace_id,
+        FeishuInbox.app_id == context.app_id,
+        FeishuInbox.tenant_key == context.tenant_key,
+        FeishuInbox.chat_id == context.chat_id,
+        FeishuInbox.parameters["reset_thread"].as_boolean().is_(True),
+        or_(*(FeishuInbox.parameters[key].as_string().in_(references)
+              for key in ("sent_message_id", "message_id", "parent_id"))),
+    ).limit(1)) is not None
+
+
 def _uploaded_document(
     db: Session, context: Callback | FeishuInbox, workspace_id: uuid.UUID,
 ) -> FeishuInbox | None:
@@ -304,6 +320,11 @@ def _parse_callback(payload: dict[str, Any], event_type: str) -> Callback | None
         deal_id = _uuid(value.get("deal_id"))
         action_id = _uuid(value.get("action_id"))
         command = None
+        if event.get("host") == "im_message" and operation == "workflow_choice":
+            chosen = _identifier(value.get("workflow"))
+            reference = _identifier(json_object(event.get("context")).get("open_message_id"))
+            if chosen and reference:
+                command = ("workflow_choice", {"workflow": chosen, "reply_to": reference})
         if event.get("host") == "im_message" and deal_id:
             if operation == "open_deal":
                 command = ("open_deal", {"deal_id": str(deal_id)})
@@ -324,6 +345,8 @@ def _parse_callback(payload: dict[str, Any], event_type: str) -> Callback | None
         return None
     if command[0] == "conversation":
         command[1]["message_id"] = delivery_id
+    if event_type == MESSAGE_EVENT and str(message.get("create_time", "")).isdigit():
+        command[1]["message_created_ms"] = int(message["create_time"])
     return Callback(app_id, tenant_key, chat_id, actor, delivery_id, *command)
 
 
@@ -428,6 +451,10 @@ def _enqueue_outbound(
     db: Session, recipient: FeishuInbox | FeishuSelection, operation: str, parameters: dict[str, Any],
     *, payload: dict[str, Any] | None = None,
 ) -> None:
+    workspace = db.get(Workspace, recipient.workspace_id)
+    generation = (workspace.setup or {}).get("generation") if workspace else None
+    if generation:
+        parameters = {**parameters, "workspace_generation": generation}
     event_key = uuid.uuid5(
         uuid.NAMESPACE_URL,
         json.dumps(
@@ -499,7 +526,23 @@ def enqueue_delivery_update(
     revision: int, kind: str, *, notify: bool = True,
 ) -> None:
     """Queue calendar reconciliation and optionally a reply in the authorized deal thread."""
-    if not (card := _delivery_thread(db, settings, workspace_id, deal_id)):
+    card = _delivery_thread(db, settings, workspace_id, deal_id)
+    if card is None:
+        if settings.feishu_calendar_id and workspace_id == settings.feishu_workspace_id:
+            previous = db.scalar(select(FeishuInbox).where(
+                FeishuInbox.workspace_id == workspace_id,
+                FeishuInbox.operation == CALENDAR_SYNC,
+                FeishuInbox.parameters["deal_id"].as_string() == str(deal_id),
+                FeishuInbox.parameters["calendar_id"].as_string() == settings.feishu_calendar_id,
+                FeishuInbox.finished_at.is_not(None),
+                FeishuInbox.last_error.is_(None),
+            ).order_by(FeishuInbox.finished_at.desc(), FeishuInbox.id.desc()).limit(1))
+            if previous:
+                _enqueue_outbound(db, previous, CALENDAR_SYNC, {
+                    "deal_id": str(deal_id), "revision": revision, "kind": kind,
+                    "calendar_id": settings.feishu_calendar_id,
+                    **({"calendar_event": str(uuid.uuid4())} if kind == "calendar_updated" else {}),
+                })
         return
     parameters = {
         "deal_id": str(deal_id), "revision": revision, "kind": kind,
@@ -521,6 +564,13 @@ def enqueue_changed_delivery_orders(
     before: SharedSchedule, after: SharedSchedule, *, exclude: uuid.UUID | None = None,
 ) -> None:
     previous = {order.deal_id: order.assignment for order in before.orders}
+    remaining = {order.deal_id for order in after.orders}
+    for order in before.orders:
+        if order.deal_id != exclude and order.deal_id not in remaining:
+            enqueue_delivery_update(
+                db, settings, workspace_id, order.deal_id, order.revision,
+                "calendar_updated", notify=False,
+            )
     for order in after.orders:
         if order.deal_id != exclude and previous.get(order.deal_id) != order.assignment:
             enqueue_delivery_update(db, settings, workspace_id, order.deal_id, order.revision, "calendar_updated")
@@ -544,6 +594,15 @@ def _ack_callback(
         )
     if callback.operation == "delivery_recovery" and identity.role not in {"owner", "editor"}:
         return {"toast": {"type": "error", "content": "只有商机编辑者可以记录验收确认。"}}
+    workspace = db.scalar(select(Workspace).where(
+        Workspace.id == identity.workspace_id,
+    ).with_for_update().execution_options(populate_existing=True))
+    setup = (workspace.setup or {}) if workspace else {}
+    created = callback.parameters.get("message_created_ms")
+    if created and created < setup.get("reset_at_ms", 0):
+        return {}
+    if setup.get("generation"):
+        callback.parameters["workspace_generation"] = setup["generation"]
     demo = getattr(settings, "feishu_p100_demo", False)
     agent = getattr(settings, "feishu_document_agent", False)
     if (
@@ -551,6 +610,7 @@ def _ack_callback(
         and not callback.parameters["addressed"]
         and not _thread_card(db, callback, identity.workspace_id)
         and not _uploaded_document(db, callback, identity.workspace_id)
+        and not _reset_thread(db, callback, identity.workspace_id)
     ):
         return {}
     if callback.operation == "p100_demo" and not demo:
@@ -1114,6 +1174,7 @@ def _enquiry(
     from app.integrations.feishu_p100 import create_twin
     from app.integrations.import_clearance import assess_clearance
     from app.services.documents import parse_enquiry_pdf
+    from app.services.onboarding import WORKFLOWS
 
     demo = getattr(settings, "feishu_p100_demo", False)
     agent = getattr(settings, "feishu_document_agent", False)
@@ -1148,6 +1209,21 @@ def _enquiry(
                 return _intake_reply(provider, document_type, filename or "PDF")
         else:
             enquiry = None if use_demo else extract_enquiry(provider, parsed)
+        workspace = db.get(Workspace, identity.workspace_id)
+        setup = (workspace.setup or {}) if workspace else {}
+        workflow_key = job.parameters.get("selected_workflow")
+        enabled = setup.get("workflows", [])
+        if enquiry and len(enabled) > 1 and not workflow_key and not setup.get("default_workflow"):
+            job.parameters = {
+                **job.parameters, "pending_workflow": True, "document_context": True,
+                "file_key": file_key, "filename": filename,
+            }
+            return _card(
+                "请选择业务流程", "已读取买方询盘。选一个流程后创建商机。",
+                buttons=[_button(WORKFLOWS[key]["label"], {"type": "callback", "value": {
+                    "operation": "workflow_choice", "workflow": key,
+                }}) for key in enabled if key in WORKFLOWS],
+            )
         product = ""
         if enquiry:
             product = next(
@@ -1235,7 +1311,10 @@ def _enquiry(
                 db, identity, provider, origin, enquiry.country,
                 product_description or product, parsed.passage or "",
             )
-        db.execute(select(Workspace.id).where(Workspace.id == job.workspace_id).with_for_update())
+        workspace = db.scalar(select(Workspace).where(Workspace.id == job.workspace_id)
+                              .with_for_update().execution_options(populate_existing=True))
+        if workspace and (workspace.setup or {}).get("generation") != job.parameters.get("workspace_generation"):
+            raise APIError(409, "feishu_workspace_cleared", "工作区已清空，请重新开始。")
         previous = _prior_enquiry(db, job, parent_id, digest)
     if auto_detect:
         job.operation = "create_enquiry"
@@ -1283,6 +1362,7 @@ def _enquiry(
             catalog_product=catalog_product,
             simulated=simulated,
             compliance_scan=compliance_scan,
+            workflow_key=job.parameters.get("selected_workflow"),
         )
         finding_key = CHECK if enquiry.criterion else "buyer_document_1" if enquiry.documents else None
         job.parameters = {
@@ -1513,7 +1593,9 @@ def _verification_card(
 def _report_result_card(
     db: Session, settings: Settings, deal: Deal, finding: Finding,
 ) -> dict[str, Any]:
-    title = "实测达标" if finding.status == "met" else "实测未达标"
+    title = {
+        "met": "实测达标", "not_met": "实测未达标", "unresolved": "报告待人工复核",
+    }.get(finding.status, "报告待人工复核")
     if finding.check_key.startswith("buyer_document_"):
         title = "文件已核验"
     if finding.check_key == "market_import_clearance":
@@ -1530,7 +1612,7 @@ def _report_result_card(
     return _verification_card(
         db, settings, deal, title, result=result,
         template="green" if finding.status == "met" else "orange",
-        evidence_review=title == "包装资料待人工复核",
+        evidence_review=finding.status == "unresolved",
     )
 
 
@@ -1758,6 +1840,33 @@ def _response_for(
     intake_enabled = getattr(settings, "feishu_document_agent", False) or getattr(
         settings, "feishu_p100_demo", False
     )
+    if _reset_thread(db, job, identity.workspace_id):
+        return _text(f"此讨论关联的商机已清空。请从工作区开始新商机：{settings.web_base_url}/twins")
+    if job.operation == "workflow_choice":
+        if identity.role not in {"owner", "editor"}:
+            raise APIError(403, "feishu_enquiry_forbidden", "你没有创建商机的权限。")
+        prompt = db.scalar(select(FeishuInbox).where(
+            FeishuInbox.workspace_id == identity.workspace_id, FeishuInbox.app_id == job.app_id,
+            FeishuInbox.tenant_key == job.tenant_key, FeishuInbox.chat_id == job.chat_id,
+            FeishuInbox.parameters["pending_workflow"].as_boolean().is_(True),
+            FeishuInbox.parameters["sent_message_id"].as_string() == job.parameters["reply_to"],
+            FeishuInbox.finished_at.is_not(None),
+        ).limit(1))
+        workspace = db.get(Workspace, identity.workspace_id)
+        enabled = (workspace.setup or {}).get("workflows", []) if workspace else []
+        selected = job.parameters["workflow"]
+        if not prompt or selected not in enabled:
+            raise APIError(422, "feishu_workflow_required", "流程选项已更新。请重新提交询盘。")
+        job.operation = "create_enquiry"
+        job.parameters = {**job.parameters, "selected_workflow": selected}
+        original = prompt.parameters
+        return _enquiry(db, settings, upstream, job, identity, attachment=(
+            original["parent_id"], original["file_key"], original["filename"],
+        ))
+    if job.operation in {"attach", "create_enquiry", "p100_demo"}:
+        workspace = db.get(Workspace, identity.workspace_id)
+        if workspace and (workspace.setup or {}).get("setup_required"):
+            return _text(f"请先请工作区所有者完成公司设置：{settings.web_base_url}/knowledge")
     if job.operation == "greeting":
         return _intake_reply(ProviderClient(upstream.client, settings), "greeting", job.parameters["question"])
     if job.operation == "start" and intake_enabled:
@@ -1879,6 +1988,18 @@ def _response_for(
         )
         return _delivery_card(settings, deal, result) if result else None
     if job.operation == "delivery_update":
+        if job.parameters.get("kind") == "readiness_escalation":
+            if int(job.parameters["revision"]) != deal.revision:
+                return None
+            blockers = case_view(db, deal).blockers
+            if not blockers:
+                return None
+            return _card("报价核验待跟进", deal.title, _case_link(settings, deal.id),
+                         sections=(("尚需核对", _card_bullets(blockers)),), template="orange")
+        if job.parameters.get("kind") in {"measurement_review_accepted", "measurement_review_rejected"}:
+            return _verification_card(db, settings, deal, "实测报告已人工复核")
+        if job.parameters.get("kind") == "catalog_reassessed":
+            return _verification_card(db, settings, deal, "公司资料已重新核验")
         if job.parameters.get("kind") in {"packing_review_accepted", "packing_review_rejected"}:
             accepted = job.parameters["kind"] == "packing_review_accepted"
             return _verification_card(
@@ -2045,11 +2166,13 @@ def _claim(db: Session) -> FeishuInbox | None:
         return None
     job.attempts += 1
     job.available_at = now + LEASE
+    job.parameters = {**job.parameters, "lease_claimed": True}
     db.commit()
     return job
 
 
 def _finish_job(db: Session, job: FeishuInbox, error: str | None = None) -> None:
+    job.parameters = {key: value for key, value in job.parameters.items() if key != "lease_claimed"}
     if job.operation == WEB_REPORT:
         job.parameters = {k: v for k, v in job.parameters.items() if k != "upload_data"}
     job.last_error = error
@@ -2081,7 +2204,7 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         identity = _identity(db, settings, subscriber) if subscriber is not None else None
     else:
         identity = _identity(db, settings, job)
-    if identity is None:
+    if identity is None and job.operation != CALENDAR_SYNC:
         _finish_job(db, job, "unauthorized")
         return "failed"
     if job.attempts > MAX_ATTEMPTS:
@@ -2094,6 +2217,10 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
             reconcile_calendar(db, settings, upstream, job)
             _finish_job(db, job)
             return "delivered"
+        workspace = db.get(Workspace, job.workspace_id, populate_existing=True)
+        if workspace and (workspace.setup or {}).get("generation") != job.parameters.get("workspace_generation"):
+            _finish_job(db, job, "workspace_cleared")
+            return "skipped"
         if job.response is None:
             try:
                 response = _response_for(db, settings, upstream, job, identity)
@@ -2153,6 +2280,11 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         reply_to = job.parameters.get("reply_to")
         if not reply_to and job.last_error == WORKSPACE_REPLY_RETRY:
             reply_to = _identifier(job.parameters.get("root_id") or job.parameters.get("message_id"))
+        workspace = db.scalar(select(Workspace).where(Workspace.id == job.workspace_id)
+                              .with_for_update().execution_options(populate_existing=True))
+        if workspace and (workspace.setup or {}).get("generation") != job.parameters.get("workspace_generation"):
+            _finish_job(db, job, "workspace_cleared")
+            return "skipped"
         message_id = upstream.send(job.chat_id, job.event_key, job.response, reply_to=reply_to)
         if job.operation == "enquiry_prompt" or job.parameters.get("document_context") or (
             job.response.get("delivery_context") and job.parameters.get("deal_id")
@@ -2184,6 +2316,7 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         }:
             wait = max(wait, (error.details or {}).get("retry_after") or 30)
         job.available_at = utc_now() + timedelta(seconds=wait)
+        job.parameters = {key: value for key, value in job.parameters.items() if key != "lease_claimed"}
         db.commit()
         return "retrying"
     _finish_job(db, job)

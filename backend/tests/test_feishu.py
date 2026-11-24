@@ -1532,7 +1532,7 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
                 ("met", "unresolved"),
             ),
             ("DT-93", "water flow", 92, "m3/h", "30 m head", "实测未达标", ("met", "not_met")),
-            ("DT-93", "water flow", 108, "m3/h", "30 m head", "实测达标", ("met", "met")),
+            ("DT-93", "water flow", 108, "m3/h", "30 m head", "报告待人工复核", ("met", "unresolved")),
         ]
     ):
         report_id = f"dt93_report_{index}"
@@ -2205,6 +2205,11 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
             id=uuid.uuid4(), workspace_id=existing.workspace_id, deal_id=other,
             requirement_id=requirement, kind="requirement", check_key="approved_spec",
             status="met", explanation="规格已核对。", evaluated_at=utc_now(), created_revision=1,
+        ))
+        db.add(Finding(
+            id=uuid.uuid4(), workspace_id=existing.workspace_id, deal_id=other,
+            kind="screening", check_key="counterparty_screening",
+            status="met", explanation="测试筛查未发现匹配。", evaluated_at=utc_now(), created_revision=1,
         ))
         intake = db.scalar(select(FeishuInbox).where(
             FeishuInbox.parameters["sent_message_id"].as_string() == anchor
