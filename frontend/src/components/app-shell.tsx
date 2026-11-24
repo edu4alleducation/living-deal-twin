@@ -121,10 +121,13 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
     }).catch((error: unknown) => {
       if (cancelled) return;
       if (error instanceof ApiError && error.status === 401 && getApiSource() === "backend") {
-        const finding = new URLSearchParams(window.location.search).get("finding");
-        const returnTo = /^\/twins\/[a-z0-9-]+$/i.test(pathname) && finding && /^[a-z0-9_-]{1,120}$/i.test(finding)
-          ? `${pathname}?finding=${finding}`
-          : pathname;
+        const search = new URLSearchParams(window.location.search);
+        const finding = search.get("finding");
+        let returnTo = pathname;
+        if (/^\/twins\/[a-z0-9-]+$/i.test(pathname)) {
+          if (search.get("view") === "upload") returnTo += "?view=upload";
+          else if (finding && /^[a-z0-9_-]{1,120}$/i.test(finding)) returnTo += `?finding=${finding}`;
+        }
         router.replace(`/sign-in?return_to=${encodeURIComponent(returnTo)}`);
         return;
       }

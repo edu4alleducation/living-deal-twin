@@ -521,7 +521,8 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
             ).status_code
             == 400
         )
-        start = browser.get("/api/v1/auth/feishu/start", params={"return_to": "/companies"})
+        upload_path = f"/twins/{SYNTHETIC_DEAL_ID}?view=upload"
+        start = browser.get("/api/v1/auth/feishu/start", params={"return_to": upload_path})
         assert start.status_code == 303
         query = parse_qs(urlsplit(start.headers["Location"]).query)
         assert query["code_challenge_method"] == ["S256"]
@@ -533,7 +534,7 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
         )
         finished = browser.get(path, params={"state": query["state"][0], "code": "ou_allowed"})
         assert finished.status_code == 303
-        assert finished.headers["Location"] == "/companies"
+        assert finished.headers["Location"] == upload_path
         assert browser.get("/api/v1/session").json()["user"]["id"] == str(DEMO_USER_ID)
 
 
