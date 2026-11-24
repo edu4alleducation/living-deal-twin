@@ -105,6 +105,39 @@ def test_zhida_requires_actual_evidence_before_sending_request():
     assert result.status == "insufficient_evidence"
 
 
+def test_workspace_research_revises_unverified_mandates():
+    drafts = iter([
+        "可以视频验收，但压力测试仍须船级社在场。",
+        "可以协商视频见证，或委托买方接受的第三方现场核验。先确认买方接受的方式。",
+    ])
+    requests = []
+
+    def respond(request):
+        instructions, _ = read_user_prompt(json.loads(request.content))
+        requests.append(instructions)
+        draft = {"summary": next(drafts), "source_refs": ["S1"], "suggestions": []}
+        return httpx.Response(200, json={
+            "choices": [{"message": {"content": json.dumps(draft)}, "finish_reason": "stop"}],
+        })
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as external:
+        client = ProviderClient(
+            external, Settings(_env_file=None, zhihu_access_secret=SecretStr("test-placeholder"))
+        )
+        result = synthesize(
+            client, "买方验收员来不了，有哪些办法？",
+            [AnalysisEvidence(
+                EVIDENCE_ID, "Public inspection example",
+                "External research lead: Video witnessing or an agreed independent inspector "
+                "may be options. A separate marine contract requires its class surveyor.",
+            )],
+            workspace_answer=True, compact=True,
+        )
+    assert result.status == "ok" and result.evidence_ids == [EVIDENCE_ID]
+    assert "船级社" not in result.summary
+    assert len(requests) == 2
+
+
 @pytest.mark.parametrize(
     ("mode", "model"),
     [

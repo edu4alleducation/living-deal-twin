@@ -21,6 +21,10 @@ from app.integrations.providers import (
 
 AnalysisMode = Literal["fast", "thinking", "agent"]
 UNANSWERABLE = "抱歉，我无法回答这个问题。"
+EXTERNAL_REQUIREMENT = re.compile(
+    r"必须|强制|仍须|须由|法定|一律|均须|\b(?:must|mandatory|legally required|shall)\b",
+    re.I,
+)
 MODELS: dict[AnalysisMode, str] = {
     "fast": ZHIDA_FAST,
     "thinking": ZHIDA_THINKING,
@@ -196,14 +200,36 @@ def synthesize(
             "need to contain URLs. Mention whether a source explicitly labels the result as a "
             "test, demonstration or example. Skip generic next steps if the file is available."
         )
-    try:
-        content = client.analysis_completion(
-            requested_model,
-            instructions,
-            json.dumps(request, ensure_ascii=False),
-            schema=schema,
+    external_refs = {
+        ref for ref, item in refs.items()
+        if workspace_answer and item.excerpt.startswith("External research lead:")
+    }
+    if external_refs:
+        instructions += (
+            "\nOffer distinct practical options supported by the sources. For a general "
+            "question, omit sector-specific approval bodies, time limits and obligations from "
+            "individual examples. Express prerequisites as checks to make with the buyer or "
+            "against the contract. Do not assert a binding rule from public research leads."
         )
-        generated = _GeneratedSummary.model_validate_json(_bare_json(content))
+    prompt = json.dumps(request, ensure_ascii=False)
+    try:
+        for correction in ("", "\nRewrite as conditional options and omit unverified obligations."):
+            content = client.analysis_completion(
+                requested_model, instructions + correction, prompt, schema=schema,
+            )
+            generated = _GeneratedSummary.model_validate_json(_bare_json(content))
+            statements = [(generated.summary, generated.source_refs), *(
+                (item.text, item.source_refs) for item in generated.suggestions
+            )]
+            if not any(
+                citations and external_refs.issuperset(citations) and EXTERNAL_REQUIREMENT.search(text)
+                for text, citations in statements
+            ):
+                break
+        else:
+            return ResearchAnalysis(
+                status="insufficient_evidence", model=model, message=UNANSWERABLE,
+            )
         if compact and (
             generated.summary == UNANSWERABLE
             or not (generated.source_refs or generated.suggestions)
