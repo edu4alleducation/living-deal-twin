@@ -40,6 +40,13 @@ _APPROVAL_PROMPTS = {
     "请确认是哪一方", "请确认质检事项",
 }
 _BARE_ASSENT = re.compile(r"(?:可以|没问题|同意|sure|yes|ok(?:ay)?)[.!。！]*", re.I)
+_QA_UNCERTAIN = re.compile(
+    r"\b(?:unconfirmed|pending|awaiting|maybe|might|not (?:yet )?confirmed|not sure|"
+    r"still (?:checking|waiting)|needs? (?:to )?(?:check|confirm))\b"
+    r"|(?:尚未|还没|还未|还在|还得|还要|仍在|有待|正在|待|需再)(?:进一步)?"
+    r"(?:确认|核实|核对|等|问|查)|不确定|说不准|可能",
+    re.I,
+)
 
 
 def is_bare_assent(text: str) -> bool:
@@ -95,10 +102,13 @@ Read for meaning in any language, including shorthand and indirect wording.
 - qa: the message attributes a decision about QA capability to QA for that plan.
   Extract qa_checks independently. "time" means staff are available at the proposed
   time, and "video" means staff can run live video witnessing. For each explicitly
-  confirmed or declined check, copy the exact clause and choose confirm or decline.
-  An explicit statement that QA is able to run the video inspection at the proposed
-  time confirms both. "Time works, video still needs checking" confirms only time.
-  A question, pending answer or generic acknowledgement confirms neither.
+  addressed check, copy the exact clause. Use confirm for actual capability,
+  decline only for explicitly unavailable or refused, and pending when it has not
+  been checked, is still unconfirmed, is conditional, or awaits someone else's answer.
+  "Not yet confirmed" is pending, even if the sentence says "not."
+  An explicit statement that QA can run video at the proposed time confirms both.
+  "Time works, video still needs checking" means confirmed time and pending video.
+  A question or generic acknowledgement confirms neither.
 - contextual_approval: clear assent to the plan with no identifiable party.
   A pronoun or vague reference such as “他们”, “那边” or “them” alone does not identify a party.
   Record the intent as contextual_approval even if one role seems more likely.
@@ -141,7 +151,7 @@ class VideoRefusal(StrictModel):
 
 
 class QADecision(StrictModel):
-    decision: Literal["confirm", "decline"]
+    decision: Literal["confirm", "decline", "pending"]
     quote: str = Field(min_length=1, max_length=300)
 
 
@@ -708,9 +718,12 @@ def delivery_reply(
             checks = {
                 f"qa_{check}": decision.decision
                 for check, decision in update.qa_checks.items()
-                if decision.quote.strip() and decision.quote in question
+                if decision.decision != "pending" and decision.quote.strip()
+                and decision.quote in question and not _QA_UNCERTAIN.search(decision.quote)
             }
             if refusal and refusal.party == "qa":
+                if _QA_UNCERTAIN.search(refusal.quote):
+                    return describe_schedule(current, deal.id)
                 checks["qa_video"] = "decline"
             if intent == "buyer":
                 checks = {"buyer": "confirm"}
@@ -719,9 +732,9 @@ def delivery_reply(
                     ("视频验收", "是买方同意视频验收，还是我方质检确认？"),
                 ), []
             elif not checks:
-                eligible = pending if intent == "contextual_approval" else tuple(
-                    item for item in pending if item.startswith("qa_")
-                )
+                if update.qa_checks or intent != "contextual_approval":
+                    return describe_schedule(current, deal.id)
+                eligible = pending
                 if len(eligible) > 1:
                     return "请确认质检事项", (
                         ("视频验收", "是质检档期可以、能安排视频见证，还是两项都可以？"),
@@ -741,7 +754,11 @@ def delivery_reply(
     record.latest_update = receipt
     delivery.save(db, deal, record, receipt, kind)
     updated = delivery.schedule(db, workspace)
-    from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_delivery_update, enqueue_recovery_research
+    from app.integrations.feishu import (
+        enqueue_changed_delivery_orders,
+        enqueue_delivery_update,
+        enqueue_recovery_research,
+    )
     if kind == "delivery.inspector_unavailable":
         enqueue_recovery_research(db, job, deal.id, message_id)
     enqueue_delivery_update(db, provider.settings, deal.workspace_id, deal.id, deal.revision, kind, notify=False)

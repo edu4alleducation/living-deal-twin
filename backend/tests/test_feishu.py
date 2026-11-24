@@ -2401,6 +2401,16 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "确认视频" in partial_reply and "确认时间" not in partial_reply
     record = assert_schedule("remote_pending")
     assert record["qa_time"]["message_id"] == "om_qa_time" and not record["qa"]
+    tentative_video = "QA can cover 9 am, but the video setup is still unconfirmed."
+    settings.delivery_intents[tentative_video] = ("qa", tentative_video, "matches", {
+        "qa_checks": {
+            "time": {"decision": "confirm", "quote": "QA can cover 9 am"},
+            "video": {"decision": "decline", "quote": "the video setup is still unconfirmed"},
+        },
+    })
+    assert "视频见证能力待确认" in update("video_still_unconfirmed", tentative_video)
+    record = assert_schedule("remote_pending")
+    assert not record["qa_blocked"] and not record["qa_video"]
     final = update("qa_video", "可以")
     assert "视频验收已确认" in final and "预计按时" in final
     assert assert_schedule("remote")["qa_video"]["message_id"] == "om_qa_video"
