@@ -3199,6 +3199,31 @@ def test_feishu_workspace_pdf_upload_lookup_and_private_fallback(webhooks):
 
     direct = ask("direct_pdf", "BX-66 的验证报告发我一下", ["BX-66"])
     assert filename in direct and not settings.workspace_private_queries
+    source_name = "supplier-baseline-100-kPa.pdf"
+    assert client.put(f"{path}/flow-result", files={
+        "file": (source_name, _text_pdf([
+            "Factory performance test record  |  SIMULATION SPECIMEN",
+            "BX-66 at 100 kPa: measured water flow was 258 gpm.",
+        ]), "application/pdf"),
+    }).status_code == 200
+    exact_question = "BX-66 那份 100 kPa 实测报告能发我 PDF 链接吗？"
+    settings.workspace_plans[exact_question] = {
+        **plan, "terms": ["BX-66", "100 kPa"], "evidence_conditions": ["100 kPa 实测报告"],
+    }
+    settings.workspace_document_matches[exact_question] = []
+    exact = _message("exact_catalog_report", {"text": "@_user_1 " + exact_question})
+    exact["event"]["message"]["mentions"] = [{"key": "@_user_1", "name": "商机分身"}]
+    assert client.post(f"{ROOT}/events", json=exact).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert source_name in deliveries[-1]["content"]
+    wrong_model = "BX-661 有没有 100 kPa 实测报告？发我 PDF。"
+    settings.workspace_plans[wrong_model] = {**plan, "terms": ["100 kPa"]}
+    settings.workspace_document_matches[wrong_model] = None
+    wrong = _message("wrong_catalog_model", {"text": "@_user_1 " + wrong_model})
+    wrong["event"]["message"]["mentions"] = [{"key": "@_user_1", "name": "商机分身"}]
+    assert client.post(f"{ROOT}/events", json=wrong).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert source_name not in deliveries[-1]["content"]
     wrong_pressure = ask("wrong_pressure", "发我 BX-66 那份 140 kPa 的测试报告", [])
     assert "没找到" in wrong_pressure and filename not in wrong_pressure
     settings.workspace_private_queries.clear()

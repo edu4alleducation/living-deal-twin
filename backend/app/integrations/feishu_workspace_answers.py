@@ -72,6 +72,11 @@ MEASUREMENT_RANGE = re.compile(
     r"[<>≤≥]|至少|不低于|不超过|介于|以上|以下|\b(?:at least|at most|between|over|under)\b",
     re.I,
 )
+MODEL_IDENTIFIER = re.compile(r"(?<!\w)[A-Za-z][A-Za-z0-9]*[-_]\d[A-Za-z0-9_-]*(?![\w-])")
+MEASURED_RESULT = re.compile(r"实测|测得|录得|\b(?:measured|recorded|achieved)\b", re.I)
+EXCLUDED_MEASUREMENT = re.compile(
+    r"未测|未达到|不适用|仅校准|\b(?:no|not|without|calibration only)\b", re.I,
+)
 
 
 class WorkspaceQuery(StrictModel):
@@ -1045,7 +1050,7 @@ def _normalized_passage(text: str) -> str:
 
 def _private_rewrite(question: str, terms: list[str], query: str | None) -> str:
     original = unicodedata.normalize("NFKC", question)
-    identifiers = re.findall(r"(?<!\w)[A-Za-z][A-Za-z0-9]*[-_]\d[A-Za-z0-9_-]*", original)
+    identifiers = MODEL_IDENTIFIER.findall(original)
     rewrite = (query or " ".join(dict.fromkeys(terms))).strip()
     missing_identifiers = [
         term for term in identifiers if not _passage_matches(rewrite, _search_terms([term]))
@@ -1161,13 +1166,16 @@ def _catalog_title_matches(question: str, candidates: list[Source]) -> tuple[Sou
     ):
         return ()
     query = " " + " ".join(re.findall(r"[a-z]+|\d+(?:\.\d+)?", normalized)) + " "
+    models = set(MODEL_IDENTIFIER.findall(normalized))
     matches = []
     for source in candidates:
         filename = unicodedata.normalize("NFKC", source.label).casefold()
+        sku = unicodedata.normalize("NFKC", source.product_sku or "").casefold()
         if filename in normalized:
             matches.append(source)
             continue
-        sku = unicodedata.normalize("NFKC", source.product_sku or "").casefold()
+        if models and sku not in models:
+            continue
         stem = filename.removesuffix(".pdf")
         if sku:
             stem = stem.replace(sku, " ")
@@ -1180,8 +1188,29 @@ def _catalog_title_matches(question: str, candidates: list[Source]) -> tuple[Sou
     return tuple(matches)
 
 
+def _exact_measured_report(
+    question: str, candidates: list[Source], conditions: list[str],
+) -> tuple[Source, ...]:
+    required = _search_terms(conditions)
+    if not required:
+        return ()
+    supported = []
+    for source in _catalog_title_matches(question, candidates):
+        filename = re.sub(r"[_-]", " ", source.label)
+        if len(_passage_matches(filename, required)) != len(required):
+            continue
+        if any(
+            MEASURED_RESULT.search(line) and not EXCLUDED_MEASUREMENT.search(line)
+            and len(_passage_matches(line, required)) == len(required)
+            for line in source.evidence.excerpt.splitlines()
+        ):
+            supported.append(source)
+    return tuple(supported) if len(supported) == 1 else ()
+
+
 def _answer_file_lookup(
     provider: ProviderClient, question: str, candidates: list[Source], *, list_files: bool,
+    conditions: list[str],
     fallback: Callable[[], list[Source]] | None = None,
 ) -> WorkspaceAnswer:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
@@ -1207,6 +1236,8 @@ def _answer_file_lookup(
     schema = DocumentSelection.model_json_schema()
     schema["properties"]["matches"]["items"]["enum"] = list(refs)
     matches = _select_documents(provider, request, schema, refs)
+    if not matches and not list_files:
+        matches = _exact_measured_report(question, candidates, conditions) or matches
     if matches is None:
         if closest := _catalog_title_matches(question, candidates):
             return WorkspaceAnswer(
@@ -1220,7 +1251,9 @@ def _answer_file_lookup(
         )
     if not matches:
         if fallback is not None and (recovered := fallback()):
-            return _answer_file_lookup(provider, question, recovered, list_files=list_files)
+            return _answer_file_lookup(
+                provider, question, recovered, list_files=list_files, conditions=conditions,
+            )
         return WorkspaceAnswer(
             "没找到符合描述的文件。可以告诉我产品型号或文件名。"
             if chinese else "I couldn't find a matching file. Can you share the model or filename?"
@@ -1353,8 +1386,10 @@ def answer_workspace(
         term for term in plan.evidence_conditions
         if _passage_matches(question, _search_terms([term]))
     ]
-    if not conditions and plan.file_lookup == "one" and not MEASUREMENT_RANGE.search(question):
-        measurements = FILE_MEASUREMENT.findall(unicodedata.normalize("NFKC", question))
+    if plan.file_lookup == "one" and not MEASUREMENT_RANGE.search(question):
+        measurements = list(dict.fromkeys(FILE_MEASUREMENT.findall(
+            unicodedata.normalize("NFKC", question),
+        )))
         if len(measurements) == 1:
             conditions = measurements
     terms = list(dict.fromkeys([*conditions, *plan.terms]))
@@ -1372,7 +1407,7 @@ def answer_workspace(
         )
         return _answer_file_lookup(
             provider, question, candidates, list_files=plan.file_lookup == "list",
-            fallback=private_documents,
+            conditions=conditions, fallback=private_documents,
         )
 
     grouped = []
