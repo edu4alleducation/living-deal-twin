@@ -38,7 +38,7 @@ from app.services.delivery import case_view, schedule
 BEIJING = ZoneInfo("Asia/Shanghai")
 SourceKind = Literal["deals", "knowledge", "research"]
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=64)]
-PUBLIC_TOPIC = re.compile(r"[\w \u3000,，()（）/–-]{6,100}", re.UNICODE)
+PUBLIC_TOPIC = re.compile(r"[\w \u3000,，、；()（）/–-]{6,100}", re.UNICODE)
 PRIVATE_SHAPE = re.compile(r"\d{4,}|\b[A-Z]{1,8}[-_]\d|(?:报价|底价|客户名单|合同编号)")
 
 

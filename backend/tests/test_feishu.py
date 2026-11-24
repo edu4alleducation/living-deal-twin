@@ -2300,7 +2300,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "视频验收已确认" in final and "预计按时" in final
     assert assert_schedule("remote")["qa"]["message_id"] == "om_qa_consent"
     advice = "如果来验货的人赶不过来，还有别的验收办法吗？"
-    topic = "工厂验收 买方无法到场 远程见证 第三方检验"
+    topic = "工厂验收，买方无法到场，远程见证、第三方检验"
     settings.workspace_plans[advice] = {
         "sources": [], "terms": [], "portfolio": False,
         "date_order": "updated", "public_topic": topic,
