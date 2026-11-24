@@ -190,7 +190,8 @@ def synthesize(
     if requested_document:
         instructions += (
             "\nFor a request for a document or its measurements, cite only the matching "
-            "document(s). Mention whether a source explicitly labels the result as a "
+            "document(s). The card provides links for cited files. Their excerpts do not "
+            "need to contain URLs. Mention whether a source explicitly labels the result as a "
             "test, demonstration or example. Skip generic next steps if the file is available."
         )
     try:

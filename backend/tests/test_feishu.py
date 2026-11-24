@@ -84,6 +84,7 @@ def webhooks(tmp_path, monkeypatch):
         analysis_requests=[],
         analysis_responses=[],
         workspace_plans={},
+        workspace_document_matches={},
         workspace_research={},
         workspace_research_queries=[],
         document_results={},
@@ -257,6 +258,12 @@ def webhooks(tmp_path, monkeypatch):
                     "sources": [], "terms": [], "portfolio": False, "date_order": "updated",
                     "public_topic": None,
                 })
+            if source_prompt.get("purpose") == "workspace_document":
+                titles = settings.workspace_document_matches[source_prompt["question"]]
+                answer = {"matches": [
+                    item["ref"] for item in source_prompt["candidates"]
+                    if any(item["title"].endswith(title) for title in titles)
+                ]}
             if source_prompt.get("purpose") == "intent":
                 answer = {"action": "thinking"}
             if source_prompt.get("purpose") == "delivery_intent":
@@ -2876,6 +2883,11 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
             local_product, "test-record", "blower-bench.pdf",
             _text_pdf(["The OX-728 delivered a measured static pressure of 28 kPa."]),
         )
+        ingest_product_document(
+            db, Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "test"),
+            local_product, "installation", "blower-installation.pdf",
+            _text_pdf(["Installation and electrical wiring instructions for the OX-728 blower."]),
+        )
 
     assert client.post(f"{ROOT}/events", json=_message("workspace_anchor")).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
@@ -2912,6 +2924,40 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     })
     assert any("28 kPa" in s["excerpt"] for s in request["sources"])
     assert f"/knowledge/products/{local_product}/documents/" in deliveries[-1]["content"]
+    file_plan = {
+        **plan, "sources": ["knowledge"], "terms": ["OX-728"], "portfolio": False,
+        "document_focus": True, "file_lookup": "one",
+    }
+    for label, question, matches, expected in (
+        ("link", "OX-728 那份 28 kPa 实测 PDF 有链接吗？", ["blower-bench.pdf"], "找到这份文件"),
+        ("casual", "发下 OX-728 接线那份呗", ["blower-installation.pdf"], "找到这份文件"),
+        ("english", "Could you pull up the OX-728 bench report?", ["blower-bench.pdf"], "Found"),
+        ("ambiguous", "OX-728 的资料发一下", ["blower-bench.pdf", "blower-installation.pdf"], "哪一份"),
+        ("missing", "发下 OX-728 的防爆证书", [], "没找到"),
+    ):
+        settings.workspace_document_matches[question] = matches
+        ask("file_" + label, question, file_plan)
+        content = deliveries[-1]["content"]
+        assert expected in content
+        for name in ("blower-bench.pdf", "blower-installation.pdf"):
+            # A button references an actual PDF served for this workspace.
+            if name in matches:
+                assert name in content
+            else:
+                assert name not in content
+        if matches:
+            card = json.loads(content)
+            urls = [
+                behavior["default_url"]
+                for element in card["body"]["elements"]
+                for behavior in element.get("behaviors", [])
+            ]
+            assert len(urls) == len(matches)
+            for url in urls:
+                response = client.get(url.removeprefix("https://demo.example.test"))
+                assert response.status_code == 200
+                assert response.content.startswith(b"%PDF-")
+                assert any(name in response.headers["Content-Disposition"] for name in matches)
     with sessions() as db:
         assert db.get(Deal, second).revision == 1
         assert db.scalar(select(FeishuSelection)).deal_id == SYNTHETIC_DEAL_ID
