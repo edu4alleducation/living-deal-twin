@@ -535,3 +535,21 @@ def test_trade_review_http_notifies_the_original_feishu_thread(webhooks):
     assert accepted["record"]["order"]["actor"] == str(ACTOR.user_id)
     assert "PQ-62" in accepted["record"]["order"]["text"]
     assert_card("买方已接受", owner, "可用时段")
+
+
+def test_trade_question_reports_the_specific_state_of_each_checkpoint():
+    from app.integrations.feishu_workspace_answers import _trade_readiness
+    from app.services.delivery import DeliveryCase, DeliveryRecord, TradeReviewItem
+
+    view = DeliveryCase(
+        revision=1, phase="review", blockers=["进口合规"], record=DeliveryRecord(),
+        trade_reviews=[
+            TradeReviewItem(key="market_export", status="met"),
+            TradeReviewItem(key="market_import", status="unresolved", document_id=uuid4()),
+        ],
+    )
+    assert _trade_readiness(view, "出入口径，出口和进口的材料齐了没？", True).splitlines() == [
+        "• 出口合规 · 已核对。", "• 进口合规 · 已收到 PDF，请由合规负责人复核。",
+    ]
+    assert _trade_readiness(view, "What's left on the export side?", False) == "• Export review · Reviewed."
+    assert not _trade_readiness(view, "那份实测报告现在怎么样了？", True)

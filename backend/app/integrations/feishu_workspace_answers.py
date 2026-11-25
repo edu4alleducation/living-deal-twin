@@ -683,6 +683,38 @@ def _local_time(value: datetime) -> str:
     return _aware(value).astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
 
 
+def _trade_readiness(delivery: DeliveryCase, question: str, chinese: bool) -> str:
+    directions = (
+        ("market_export", r"出口|\bexports?\b", "出口合规", "Export review"),
+        ("market_import", r"进口|\bimports?\b", "进口合规", "Import review"),
+    )
+    checks = {item.key: item for item in delivery.trade_reviews}
+    answers = []
+    for key, cue, zh, en in directions:
+        if not re.search(cue, question, re.I):
+            continue
+        item = checks.get(key)
+        if item and item.document_id:
+            next_step = "已收到 PDF，请由合规负责人复核。" if chinese else (
+                "A PDF is on file and needs compliance review."
+            )
+        elif item and item.status == "met":
+            next_step = "已核对。" if chinese else "Reviewed."
+        elif item:
+            next_step = (
+                "请提交商品编码及出口限制或许可证的书面核对依据。"
+                if key == "market_export" else "请买方或报关行提供商品编码及进口限制或许可证的书面核对依据。"
+            ) if chinese else (
+                "Upload written evidence covering the commodity code and any export restrictions or licences."
+                if key == "market_export" else
+                "Ask the buyer or broker for written evidence covering the commodity code and any import restrictions or licences."
+            )
+        else:
+            continue
+        answers.append(f"• {zh if chinese else en} · {next_step}")
+    return "\n".join(answers)
+
+
 def _recorded_fact(
     db: Session,
     kind: str,
@@ -693,6 +725,15 @@ def _recorded_fact(
     question: str,
 ) -> str:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if kind in {"missing", "quote"}:
+        trade = _trade_readiness(delivery, question, chinese)
+        if trade:
+            labels = {"出口合规", "进口合规"}
+            other = [item for item in (delivery.blockers or delivery.exceptions)
+                     if item not in labels]
+            if other:
+                trade += ("\n其他待处理项：" if chinese else "\nOther open checks: ") + " · ".join(other)
+            return trade
     reviews = [
         item.explanation[:250] for item in delivery.packet.items if item.pending_evidence_review
     ][:2] if delivery.packet else []
