@@ -2,35 +2,23 @@ import type { ButtonHTMLAttributes, ReactElement, ReactNode } from "react";
 
 export type Tone = "good" | "warn" | "muted" | "bad" | "teal";
 
-const toneClasses: Record<Tone, string> = {
-  good: "border-emerald-300/20 bg-emerald-300/10 text-emerald-100",
-  warn: "border-amber-300/25 bg-amber-300/10 text-amber-100",
-  muted: "border-white/10 bg-white/[0.04] text-slate-300",
-  bad: "border-rose-300/25 bg-rose-300/10 text-rose-100",
-  teal: "border-teal-300/25 bg-teal-300/10 text-teal-100",
-};
-
 export function StatusPill({ children, tone = "muted", dot = false }: { children: ReactNode; tone?: Tone; dot?: boolean }) {
-  return (
-    <span data-tone={tone} className={`product-status inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${toneClasses[tone]}`}>
-      {dot ? <span className="size-1.5 rounded-full bg-current opacity-80" /> : null}
-      {children}
-    </span>
-  );
+  return <span data-tone={tone} className="product-status">{dot ? <span className="size-1.5 rounded-full bg-current opacity-80" /> : null}{children}</span>;
 }
 
 export function Button({ className = "", tone = "default", ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { tone?: "default" | "quiet" | "danger" }): ReactElement {
-  const tones = {
-    default: "border-teal-200/20 bg-teal-300/12 text-teal-50 hover:bg-teal-300/20 hover:border-teal-200/35",
-    quiet: "border-white/10 bg-white/[0.035] text-slate-200 hover:bg-white/[0.08] hover:border-white/20",
-    danger: "border-rose-300/20 bg-rose-300/10 text-rose-100 hover:bg-rose-300/20",
-  };
-  return <button data-tone={tone} className={`product-button inline-flex min-h-9 items-center justify-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-45 ${tones[tone]} ${className}`} {...props} />;
+  return <button data-tone={tone} className={`product-button disabled:cursor-not-allowed ${className}`} {...props} />;
 }
 
 export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: number; stroke?: number }) {
   const common = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: stroke, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
   switch (name) {
+    case "menu": return <svg {...common}><path d="M3 5h18M3 12h18M3 19h18" /></svg>;
+    case "briefcase": return <svg {...common}><rect x="3" y="7" width="18" height="14" rx="1" /><path d="M8 7V4h8v3M3 12l9 3 9-3M10 14h4" /></svg>;
+    case "users": return <svg {...common}><circle cx="10" cy="8" r="4" /><path d="M2 22v-3a8 8 0 0 1 16 0v3M17 5a4 4 0 0 1 0 7M19 15a7 7 0 0 1 3 6" /></svg>;
+    case "globe": return <svg {...common}><circle cx="12" cy="12" r="9" /><ellipse cx="12" cy="12" rx="4" ry="9" /><path d="M3 12h18M5 6.5a18 18 0 0 0 14 0M5 17.5a18 18 0 0 1 14 0" /></svg>;
+    case "calendar": return <svg {...common}><rect x="3" y="5" width="18" height="16" rx="1" /><path d="M7 2v6M17 2v6M3 11h18M7 15h3M14 15h3M7 18h3" /></svg>;
+    case "cube": return <svg {...common}><path d="m12 2 10 5v10l-10 5L2 17V7Z M2 7l10 5 10-5M12 12v10" /></svg>;
     case "spark": return <svg {...common}><path d="m12 2 1.6 6.4L20 10l-6.4 1.6L12 18l-1.6-6.4L4 10l6.4-1.6L12 2Z" /><path d="m19 16 .7 2.3L22 19l-2.3.7L19 22l-.7-2.3L16 19l2.3-.7L19 16Z" /></svg>;
     case "arrow": return <svg {...common}><path d="M5 12h13" /><path d="m13 6 6 6-6 6" /></svg>;
     case "chevron": return <svg {...common}><path d="m9 18 6-6-6-6" /></svg>;
@@ -64,14 +52,7 @@ export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: n
 }
 
 export function LogoMark() {
-  return (
-    <span className="grid size-9 shrink-0 place-items-center rounded-xl border border-teal-200/25 bg-teal-300/10 text-teal-100 shadow-[0_0_30px_rgb(54_211_181_/_0.12)]" aria-hidden="true">
-      <span lang="zh-CN" className="relative size-7 text-[22px] leading-none font-semibold">
-        <span className="absolute inset-0 grid place-items-center [clip-path:inset(0_50%_0_0)]">分</span>
-        <span className="absolute inset-0 grid -scale-x-100 place-items-center [clip-path:inset(0_50%_0_0)]">分</span>
-      </span>
-    </span>
-  );
+  return <span className="logo-mark" aria-hidden="true"><span lang="zh-CN" className="relative block size-7 text-[26px] leading-none font-semibold"><span className="absolute inset-0 grid place-items-center [clip-path:inset(0_50%_0_0)]">分</span><span className="absolute inset-0 grid -scale-x-100 place-items-center [clip-path:inset(0_50%_0_0)]">分</span></span></span>;
 }
 
 export function SectionHeading({ eyebrow, title, description, action }: { eyebrow?: string; title: string; description?: string; action?: ReactNode }) {
@@ -121,6 +102,4 @@ export function findingTone(value: string | null | undefined): Tone {
   return "muted";
 }
 
-export function fieldClass() {
-  return "w-full rounded-xl border border-white/10 bg-[#071719] px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-600 transition focus:border-teal-200/40 focus:bg-[#091e20]";
-}
+export function fieldClass() { return "product-field w-full"; }

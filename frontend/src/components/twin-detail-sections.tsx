@@ -221,7 +221,7 @@ function RequirementsSection({
   onUpload: (id: string) => void;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(() =>
-    deal.findings.find((finding) => finding.is_current && finding.check_key === initialFinding)?.requirement_id ?? null,
+    deal.findings.find((finding) => finding.is_current && finding.check_key === initialFinding)?.requirement_id ?? deal.requirements.find(requirement => requirement.applicability !== "not_applicable" && !requirementSupported(requirement, findingForRequirement(deal, requirement.id)))?.id ?? null,
   );
   const canReview = capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
 
@@ -257,7 +257,7 @@ function RequirementsSection({
               onClick={() => setExpandedId(expanded ? null : requirement.id)}
             >
               <span className={styles.requirementSupply}>
-              {supported ? <StatusPill tone="good">已有证据支持</StatusPill> : requirement.applicability === "not_applicable" ? (
+              {supported ? <StatusPill tone="good"><Icon name="check" size={16} />已有证据支持</StatusPill> : requirement.applicability === "not_applicable" ? (
                 <StatusPill tone="muted">不适用</StatusPill>
               ) : requirement.review_status !== "accepted" ? (
                 <StatusPill tone={requirement.review_status === "proposed" ? "warn" : "muted"}>{reviewLabel(requirement.review_status)}</StatusPill>
@@ -274,7 +274,7 @@ function RequirementsSection({
             </button>
             {uploadAction ? (
               <button type="button" className={styles.uploadReport} disabled={busyAction !== null} onClick={() => onUpload(uploadAction.id)}>
-                补充报告 <Icon name="arrow" size={13} />
+                补充报告
               </button>
             ) : null}
           </div>
@@ -416,6 +416,30 @@ function ScreeningRecord({ dealId, evidenceIds }: { dealId: string; evidenceIds:
   </div>;
 }
 
+function RiskSources({ dealId, evidenceIds }: { dealId: string; evidenceIds: string[] }) {
+  const [sources, setSources] = useState<Evidence[] | null>(null);
+  useEffect(() => {
+    let active = true;
+    Promise.allSettled(evidenceIds.map(id => productApi.getEvidence(dealId, id))).then(results => {
+      if (active) setSources(results.flatMap(result => result.status === "fulfilled" ? [result.value] : []));
+    });
+    return () => { active = false; };
+  }, [dealId, evidenceIds]);
+  if (!sources) return <p className={styles.mutedNote} role="status">正在读取核验来源…</p>;
+  if (!sources.length) return <p className={styles.mutedNote}>暂无可读取的核验来源，不能据此确认检查完成。</p>;
+  return <dl className={styles.riskSourceFacts}>{sources.map(source => <div key={source.id}>
+    <dt>{source.provenance.source_system}</dt>
+    <dd>{source.provenance.provenance === "synthetic" ? "示例数据" : source.provenance.provenance === "live" ? "外部查询记录" : "提供的资料"} · {formatDate(source.provenance.retrieved_at, true)}</dd>
+  </div>)}</dl>;
+}
+
+function riskScope(key: string) {
+  if (key === "counterparty_identity") return "核对企业名称、注册地与可用的登记标识。";
+  if (key === "counterparty_screening" || key === "counterparty_person_screening") return "检索名单候选匹配；命中候选后仍需核对主体身份。";
+  if (key === "adverse_news" || key === "people_adverse_news") return "检索同名新闻与公开记录，核对来源、主体及记录归属。";
+  return "按当前来源及所列说明核对，不代表覆盖所有风险。";
+}
+
 function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding"> & {
   section: "requirements" | "risks" | "compliance";
 }) {
@@ -467,7 +491,9 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
       </button>
       <div id={detailId} className={styles.riskDetail} hidden={!open}>
         {open ? <>
+          {section === "risks" ? <div className={styles.riskScope}><strong>检查范围</strong><p>{riskScope(finding.check_key)}</p><span>{finding.status === "met" ? "本次检查已有结果；结论限于所列来源。" : finding.status === "not_applicable" ? "此项当前不适用。" : "待核实：可能存在候选记录、资料不足或查询未完成，请查看下方说明。"}</span></div> : null}
           <p className={styles.explanation}>{finding.explanation}</p>
+          {section === "risks" ? evidenceIds.length ? <RiskSources key={`sources-${evidenceIds.join(",")}`} dealId={deal.id} evidenceIds={evidenceIds} /> : <p className={styles.mutedNote}>暂无来源记录，尚不能确认已完成外部核验。</p> : null}
           {screeningKeys.has(finding.check_key) && evidenceIds.length > 0 ? (
             <ScreeningRecord key={evidenceIds.join(",")} dealId={deal.id} evidenceIds={evidenceIds} />
           ) : null}
@@ -523,6 +549,7 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
   }
 
   return <>
+    {section === "risks" ? <p className={styles.riskDisclaimer}>筛查结果仅代表所列来源与查询范围，不等于交易方安全保证。</p> : null}
     <div className={styles.riskGrid}>{(section === "requirements" ? findings : [...primary, ...attention]).map(findingCard)}</div>
     {secondary.length ? <details className={styles.riskBackground}
       open={secondary.some((finding) => finding.check_key === initialFinding) || undefined}>

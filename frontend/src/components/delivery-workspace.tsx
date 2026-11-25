@@ -8,6 +8,7 @@ import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
 import type { components } from "@/lib/generated/api";
 import { ApiError, productApi } from "@/lib/product-api/client";
+import styles from "./secondary-workspace.module.css";
 
 type Schemas = components["schemas"];
 type Slot = Schemas["TestSlot"];
@@ -153,7 +154,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
     }
   }
 
-  return <section ref={tradeSection} className="glass-panel my-5 scroll-mt-24 space-y-4 rounded-2xl p-4 sm:p-5" aria-label="报价与交付">
+  return <section ref={tradeSection} className={`${styles.workspace} glass-panel my-5 scroll-mt-24 space-y-4 rounded-2xl p-4 sm:p-5`} aria-label="报价与交付">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-base font-semibold text-white">{data.phase === "ongoing" ? "报价记录" : "报价审批"}</h2>
@@ -335,7 +336,7 @@ function QuotePacket({ packet, historical = false, onEvidence }: {
 
 function TimelineEntry({ children, completed = false }: { children: ReactNode; completed?: boolean }) {
   return <li className="relative border-l border-teal-200/30 pb-5 pl-5 last:pb-0">
-    <span aria-hidden="true" className={`absolute -left-[5px] top-1.5 size-2.5 rounded-full border border-teal-200 ${completed ? "bg-teal-200" : "bg-[#12211f]"}`} />
+    <span aria-hidden="true" className={`absolute -left-[5px] top-1.5 size-2.5 rounded-full border border-teal-200 ${completed ? "bg-teal-200" : "bg-[#111824]"}`} />
     {children}
   </li>;
 }
@@ -423,7 +424,7 @@ export function DeliveryTimeline({ order, error, refresh }: {
     </div>,
   });
   activity.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  return <section aria-labelledby="delivery-timeline-heading">
+  return <section className={styles.workspace} aria-labelledby="delivery-timeline-heading">
     <header className="flex flex-wrap items-center gap-3 border-b border-teal-200/15 bg-teal-100/[.03] px-5 py-4">
       <Icon name="activity" size={21} />
       <h2 id="delivery-timeline-heading" className="text-xl font-semibold text-white">交付时间线</h2>
@@ -581,7 +582,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   if (previous) days.add(benchDay.format(new Date(previous)));
   const weeks = [...new Set([...days].map(weekOf))].sort();
 
-  return <section id="shared-bench-calendar" aria-labelledby="shared-bench-heading" className="glass-panel mt-6 scroll-mt-6 rounded-2xl p-4 sm:p-6">
+  return <section id="shared-bench-calendar" aria-labelledby="shared-bench-heading" className={`${styles.workspace} glass-panel mt-6 scroll-mt-6 rounded-2xl p-4 sm:p-6`}>
     <header className="mb-4 flex flex-wrap items-center gap-3">
       <Icon name="activity" size={21} />
       <h2 id="shared-bench-heading" className="text-lg font-semibold text-white">共享验收排程</h2>
@@ -791,7 +792,7 @@ function Editor({ title, onSave, onClose, children }: {
       setBusy(false);
     }
   }
-  return <form onSubmit={submit} className="signal-inset space-y-3 p-4">
+  return <form onSubmit={submit} className={`${styles.editor} signal-inset space-y-3 p-4`}>
     <h3 className="text-sm font-semibold">{title}<span className="ml-2 text-xs font-normal text-slate-400">北京时间</span></h3>
     <fieldset disabled={busy} className="space-y-3">
       {children}
@@ -943,8 +944,8 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
     dialog.current?.showModal();
   }
 
-  return <>
-    <div className="flex flex-wrap items-center justify-between gap-3">
+  return <div className={styles.calendar}>
+    <div className={styles.rangeHeader}>
       <h3 className="font-semibold tabular-nums text-white" aria-live="polite">{rangeStart} 至 {rangeEnd}</h3>
       <div className="flex gap-2">
         <Button tone="quiet" aria-label="前四周" onClick={() => setRangeStart(day => shiftDay(day, -calendarDayCount))}>←</Button>
@@ -952,7 +953,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
         <Button tone="quiet" aria-label="后四周" onClick={() => setRangeStart(day => shiftDay(day, calendarDayCount))}>→</Button>
       </div>
     </div>
-    <div className="overflow-x-auto rounded-xl border border-teal-200/20">
+    <div className={`${styles.calendarGrid} overflow-x-auto rounded-xl border border-teal-200/20`}>
       <div className="grid min-w-[18rem] grid-cols-7" role="group" aria-label="四周验收日历">
         {workweekLabels.map(label => <div key={label}
           className="border-b border-teal-200/15 bg-teal-200/[.04] p-2 text-center text-xs font-medium text-teal-50">
@@ -972,7 +973,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
           return <button key={day} type="button" aria-current={day === today ? "date" : undefined}
             aria-haspopup="dialog" aria-label={summary ? `${dateLabel}，${summary}` : `${dateLabel}，无排程`} onClick={() => openDay(day)}
             className={`flex min-h-24 min-w-0 flex-col items-start gap-1 border-b border-r border-teal-200/10 p-1 text-left transition hover:bg-teal-200/10 focus-visible:z-10 focus-visible:outline focus-visible:outline-teal-200 sm:min-h-28 sm:p-2 ${index % 7 > 4 ? "bg-white/[.025]" : ""} ${day === today ? "bg-teal-200/[.07]" : ""}`}>
-            <time dateTime={day} className={`inline-flex min-w-6 items-center justify-center rounded-md px-1 py-0.5 text-xs tabular-nums sm:text-sm ${day === today ? "bg-teal-200 text-[#0b2322]" : "text-slate-200"}`}>
+            <time dateTime={day} className={`inline-flex min-w-6 items-center justify-center rounded-md px-1 py-0.5 text-xs tabular-nums sm:text-sm ${day === today ? "bg-teal-200 text-[#0f1724]" : "text-slate-200"}`}>
               {Number(day.slice(-2))}
             </time>
             {bookings.slice(0, 2).map(({ slot, order }) => <span key={slot.start}
@@ -988,7 +989,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
     </div>
     <dialog ref={dialog} aria-labelledby={titleId}
       onClose={() => { setSelectedDay(null); setEditingOrder(null); }}
-      className="m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-2xl border border-teal-200/25 bg-[#102322] p-4 text-slate-100 backdrop:bg-black/65 sm:p-6">
+      className={`${styles.dayDialog} m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-2xl border border-teal-200/25 bg-[#111824] p-4 text-slate-100 backdrop:bg-black/65 sm:p-6`}>
       <header className="mb-4 flex items-center justify-between gap-3">
         <h3 id={titleId} className="text-lg font-semibold text-white">
           {selectedDay ? dayName.format(new Date(`${selectedDay}T00:00:00Z`)) : "时段详情"}
@@ -1022,22 +1023,21 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
         })}
       </ul>}
     </dialog>
-  </>;
+  </div>;
 }
 
 export function DeliverySchedule() {
-  const { session, source } = useSession();
-  const { schedule, setSchedule, error } = useSchedule(source === "backend");
+  const { session } = useSession();
+  const { schedule, setSchedule, error } = useSchedule(Boolean(session));
   const [calendarDraft, setCalendarDraft] = useState<Slot[] | null>(null);
   const [draftOrder, setDraftOrder] = useState<string | null>(null);
   const canWrite = Boolean(session?.capabilities.includes("deal_write"));
-  if (source === "fixtures") return <p>请连接业务服务后查看交付排程。</p>;
   if (!schedule) return error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />;
   const unscheduled = schedule.orders.filter(order => !order.assignment);
   const refresh = async () => setSchedule(await productApi.getSchedule());
-  return <div className="space-y-5">
-    <section className="glass-panel space-y-4 rounded-2xl p-4 sm:p-6" aria-label="共享验收台">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+  return <div className={`${styles.workspace} ${styles.delivery} space-y-5`}>
+    <section className={`glass-panel ${styles.schedulePanel} space-y-4 rounded-2xl p-4 sm:p-6`} aria-label="共享验收台">
+      <div className={styles.scheduleHeader}>
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-lg font-semibold text-white">共享验收台</h2>
           <span className="text-xs text-slate-300">北京时间</span>
@@ -1048,13 +1048,13 @@ export function DeliverySchedule() {
         save={async slots => setSchedule(await productApi.updateCalendar({ slots, previous_slots: calendarDraft }))} /> : null}
       <DeliveryCalendar schedule={schedule} canWrite={canWrite} refresh={refresh} />
     </section>
-    {unscheduled.length ? <section className="glass-panel space-y-3 rounded-2xl p-4 sm:p-6">
+    {unscheduled.length ? <section className={`glass-panel ${styles.unscheduledPanel} space-y-3 rounded-2xl p-4 sm:p-6`}>
       <h2 className="text-lg font-semibold text-white">待安排</h2>
-      {unscheduled.map(order => <div key={order.deal_id} className="space-y-2">
+      {unscheduled.map(order => <div key={order.deal_id} className={`${styles.unscheduledRow} space-y-2`}>
         <div className="flex flex-wrap items-center gap-2">
           <Link href={`/twins/${order.deal_id}`} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
           <StatusPill tone="warn">{order.record.inputs ? "暂无可用时段" : "待填写交付条件"}</StatusPill>
-          {canWrite && draftOrder !== order.deal_id ? <Button tone="quiet" onClick={() => setDraftOrder(order.deal_id)}>
+          {canWrite && draftOrder !== order.deal_id ? <Button onClick={() => setDraftOrder(order.deal_id)}>
             {order.record.inputs ? "编辑交付条件" : "填写交付条件"}
           </Button> : null}
         </div>

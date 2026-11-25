@@ -181,6 +181,48 @@
         "title": "AdditionalQualifyingReferenceUnitsAssumption",
         "type": "object"
       },
+      "AdditionalResponsibility": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Description",
+            "type": "string"
+          },
+          "key": {
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Label",
+            "type": "string"
+          },
+          "owner_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Id"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "description"
+        ],
+        "title": "AdditionalResponsibility",
+        "type": "object"
+      },
       "AnalysisSuggestion": {
         "additionalProperties": false,
         "properties": {
@@ -4802,12 +4844,51 @@
       "WorkflowSettings": {
         "additionalProperties": false,
         "properties": {
+          "additional_responsibilities": {
+            "items": {
+              "$ref": "#/components/schemas/AdditionalResponsibility"
+            },
+            "maxItems": 20,
+            "title": "Additional Responsibilities",
+            "type": "array"
+          },
           "escalation_hours": {
             "default": 24,
             "maximum": 168.0,
             "minimum": 1.0,
             "title": "Escalation Hours",
             "type": "integer"
+          },
+          "member_descriptions": {
+            "additionalProperties": {
+              "maxLength": 255,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxProperties": 100,
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Member Descriptions",
+            "type": "object"
+          },
+          "owner_labels": {
+            "additionalProperties": {
+              "maxLength": 100,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxProperties": 4,
+            "propertyNames": {
+              "enum": [
+                "bd",
+                "engineering",
+                "qa",
+                "compliance"
+              ]
+            },
+            "title": "Owner Labels",
+            "type": "object"
           },
           "owners": {
             "additionalProperties": {

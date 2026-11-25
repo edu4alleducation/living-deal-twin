@@ -14,7 +14,8 @@ import styles from "./workspace.module.css";
 type Country = Feature<Geometry, { name: string }>;
 type Atlas = Topology<{ countries: GeometryCollection<{ name: string }> }>;
 type Command = "in" | "out" | "reset";
-type GlobeController = { focus: (market: Market) => void; command: (command: Command) => void };
+type GlobeController = { focus: (market: Market) => void; command: (command: Command) => void; refresh: () => void };
+type RelationshipMarker = { market: Market; companyCount: number; activeDeals: number };
 const pointMarkets = new Set(["SG", "HK", "MO", "LI", "MC", "SM", "VA", "AD", "LU", "MT"]);
 
 const vertex = `
@@ -39,10 +40,10 @@ void main() {
   float light = smoothstep(-0.28, .85, dot(n, normalize(vec3(-.57,.45,.77))));
   float rim = pow(1.0 - max(n.z, 0.0), 3.2);
   float neutral = dot(base, vec3(.2126,.7152,.0722));
-  vec3 color = mix(base, vec3(neutral), .18) * vec3(.72,.96,1.01);
-  color = color * (.28 + .83 * light) + vec3(.009,.026,.042);
-  color = mix(color, vec3(.28,.85,.73), line.a * (.40 + .46 * light));
-  color = mix(color, vec3(.18,1.0,.71), selected.a * .85);
+  vec3 color = mix(base, vec3(neutral), .03) * vec3(.94,.98,1.01);
+  color = color * (.48 + .65 * light) + vec3(.009,.026,.042);
+  color = mix(color, vec3(.35,.55,.78), line.a * (.18 + .24 * light));
+  color = mix(color, vec3(.025,.40,1.0), selected.a * .85);
   color += vec3(.09,.44,.76) * rim * (.26 + .37 * light);
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
@@ -80,15 +81,18 @@ function findMarket(country: Country) {
   return markets.find(({ english }) => english === country.properties.name);
 }
 
-export function ComplianceGlobe({ selected, onSelect }: { selected: Market; onSelect: (market: Market) => void }) {
+export function ComplianceGlobe({ selected, onSelect, relationships = [] }: { selected: Market; onSelect: (market: Market) => void; relationships?: RelationshipMarker[] }) {
   const surface = useRef<HTMLDivElement>(null);
   const pin = useRef<HTMLDivElement>(null);
+  const markerNodes = useRef(new Map<string, HTMLButtonElement>());
+  const relationshipData = useRef(relationships);
   const controller = useRef<GlobeController | null>(null);
   const current = useRef(selected);
   const select = useRef(onSelect);
   const [state, setState] = useState<"loading" | "ready" | "unavailable">("loading");
 
   useEffect(() => { select.current = onSelect; }, [onSelect]);
+  useEffect(() => { relationshipData.current = relationships; controller.current?.refresh(); }, [relationships]);
   useEffect(() => {
     current.current = selected;
     controller.current?.focus(selected);
@@ -119,12 +123,18 @@ export function ComplianceGlobe({ selected, onSelect }: { selected: Market; onSe
     const geometry = new THREE.SphereGeometry(1, 96, 64).rotateY(-Math.PI / 2);
     const border = makeLayer();
     const highlight = makeLayer();
+    let earthReady = false;
+    let geographyReady = false;
+    let revealed = false;
+    let failed = false;
+    let revealFrame = 0;
     const loader = new THREE.TextureLoader();
     const earth = loader.load("/compliance/blue-marble.jpg", () => {
-      if (!abort.signal.aborted) requestRender();
-    }, undefined, () => {
-      if (!abort.signal.aborted) setState("unavailable");
-    });
+      if (!abort.signal.aborted) {
+        earthReady = true;
+        requestRender();
+      }
+    }, undefined, unavailable);
     earth.colorSpace = THREE.SRGBColorSpace;
     earth.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const material = new THREE.ShaderMaterial({
@@ -162,11 +172,22 @@ export function ComplianceGlobe({ selected, onSelect }: { selected: Market; onSe
     let active = current.current;
     let drag: { x: number; y: number; lon: number; lat: number; moved: boolean } | null = null;
 
+    function unavailable() {
+      if (abort.signal.aborted) return;
+      failed = true;
+      setState("unavailable");
+    }
     function requestRender() {
       if (!frame) frame = window.requestAnimationFrame(draw);
     }
     function draw() {
       frame = 0;
+      if (failed || !earthReady || !geographyReady || !width || !height) return;
+      if (!revealed) {
+        longitude = targetLongitude;
+        latitude = targetLatitude;
+        zoom = targetZoom;
+      }
       const factor = reduceMotion ? 1 : .16;
       longitude = THREE.MathUtils.lerp(longitude, targetLongitude, factor);
       latitude = THREE.MathUtils.lerp(latitude, targetLatitude, factor);
@@ -176,6 +197,13 @@ export function ComplianceGlobe({ selected, onSelect }: { selected: Market; onSe
       camera.zoom = zoom;
       camera.updateProjectionMatrix();
       renderer.render(scene, camera);
+      if (!revealed) {
+        revealed = true;
+        // Reveal only after the complete, correctly sized first frame has been painted.
+        revealFrame = window.requestAnimationFrame(() => {
+          if (!abort.signal.aborted && !failed) setState("ready");
+        });
+      }
 
       const center = centers.get(active.code);
       if (center && label) {
@@ -184,10 +212,23 @@ export function ComplianceGlobe({ selected, onSelect }: { selected: Market; onSe
         cameraFacing.project(camera);
         const x = (cameraFacing.x / 2 + .5) * width;
         const y = (.5 - cameraFacing.y / 2) * height;
-        label.hidden = !visible || x < 22 || x > width - 22 || y < 34 || y > height - 15;
+        label.hidden = relationshipData.current.some(item => item.market.code === active.code) || !visible || x < 22 || x > width - 22 || y < 34 || y > height - 15;
         label.style.left = `${x}px`;
         label.style.top = `${y}px`;
         label.dataset.side = x > width - 125 ? "left" : "right";
+      }
+      for (const item of relationshipData.current) {
+        const node = markerNodes.current.get(item.market.code);
+        const center = centers.get(item.market.code);
+        if (!node || !center) { if (node) node.hidden = true; continue; }
+        cameraFacing.copy(vector(center)).applyQuaternion(globe.quaternion);
+        const visible = cameraFacing.z > .24;
+        cameraFacing.project(camera);
+        const x = (cameraFacing.x / 2 + .5) * width;
+        const y = (.5 - cameraFacing.y / 2) * height;
+        node.hidden = !visible || x < 15 || x > width - 15 || y < 15 || y > height - 15;
+        node.style.left = `${x}px`;
+        node.style.top = `${y}px`;
       }
       if (Math.abs(longitude - targetLongitude) + Math.abs(latitude - targetLatitude) > .005 ||
           Math.abs(zoom - targetZoom) > .0004) requestRender();
@@ -292,6 +333,7 @@ export function ComplianceGlobe({ selected, onSelect }: { selected: Market; onSe
 
     controller.current = {
       focus,
+      refresh: requestRender,
       command: (command) => {
         if (command === "reset") {
           targetZoom = 1;
@@ -341,16 +383,17 @@ export function ComplianceGlobe({ selected, onSelect }: { selected: Market; onSe
           border.context.fill();
         }
         border.texture.needsUpdate = true;
+        geographyReady = true;
         focus(current.current);
-        setState("ready");
       })
-      .catch(() => { if (!abort.signal.aborted) setState("unavailable"); });
+      .catch(unavailable);
     resize();
 
     return () => {
       abort.abort();
       observer.disconnect();
       window.cancelAnimationFrame(frame);
+      window.cancelAnimationFrame(revealFrame);
       controller.current = null;
       canvas.remove();
       geometry.dispose();
@@ -367,8 +410,14 @@ export function ComplianceGlobe({ selected, onSelect }: { selected: Market; onSe
     <div className={styles.orbit} aria-hidden="true"><i /><i /></div>
     <div className={styles.surface} ref={surface} data-ready={state === "ready"} hidden={state === "unavailable"}>
       <div className={styles.pin} ref={pin} hidden aria-hidden="true"><span>{selected.name}</span></div>
+      {relationships.map(item => <button type="button" key={item.market.code} hidden={state !== "ready"}
+        ref={node => { if (node) markerNodes.current.set(item.market.code, node); else markerNodes.current.delete(item.market.code); }}
+        className={styles.companyPin} data-active={item.activeDeals > 0} aria-pressed={selected.code === item.market.code}
+        aria-label={`${item.market.name}公司标记：${item.companyCount} 家公司，${item.activeDeals} 个进行中商机`}
+        title={`${item.market.name} · ${item.companyCount} 家公司 · ${item.activeDeals} 个进行中商机`}
+        onClick={() => select.current(item.market)}>{item.activeDeals || "·"}</button>)}
     </div>
-    {state !== "ready" ? <div className={styles.fallback} aria-hidden="true" /> : null}
+    <div className={styles.fallback} data-loading={state === "loading"} role="status" aria-hidden={state !== "loading"}>正在加载地球…</div>
     <div className={styles.globeFooter}>
       <span>{state === "unavailable" ? "使用搜索或市场列表选择国家或地区" : "拖动旋转 · 滚动缩放"}</span>
       {state === "ready" ? <div className={styles.controls}>

@@ -58,13 +58,14 @@ export function TwinsWorkspace() {
     </section>
     <section className={`signal-panel ${styles.indexPanel}`}>
       <div className={styles.toolbar}>
-        <div className={styles.listIdentity}><Icon name="layers" size={27} /><h2>我的商机分身</h2>{!loading && !error ? <span className={styles.count}>{items.length}</span> : null}</div>
+        <div className={styles.listIdentity}><h2>我的商机分身</h2>{!loading && !error ? <span className={styles.count}>{items.length}</span> : null}</div>
         <div className={styles.filters}>
           <label className={styles.search}><span className="sr-only">搜索机会</span><Icon name="search" size={18} /><input value={query} onChange={event => setQuery(event.target.value)} placeholder="搜索买方、产品或机会" /></label>
           <select value={stage} onChange={event => setStage(event.target.value as Stage | "")} aria-label="按商业阶段筛选">{stageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
           <select value={status} onChange={event => setStatus(event.target.value as Lifecycle)} aria-label="按状态筛选"><option value="active">进行中</option><option value="archived">已归档</option></select>
         </div>
       </div>
+      <div className={styles.tableHeader} aria-hidden="true"><span>商机</span><span>建议</span><span>商业阶段</span><span>下一步</span><span>最近更新</span><span /></div>
       <div className={styles.rows}>{loading ? <LoadingBlock lines={5} /> : error ? <ErrorState message={error} onRetry={() => setReloadToken(value => value + 1)} /> : !items.length ? <EmptyState icon="grid" title="还没有匹配的机会" description="换一个搜索词或筛选条件。" /> : items.map(item => <DealCard key={item.id} deal={item} />)}</div>
     </section>
   </div></PageEntrance>;
@@ -72,13 +73,19 @@ export function TwinsWorkspace() {
 
 function DealCard({ deal }: { deal: DealListItem }) {
   const activeJob = deal.active_jobs[0];
-  return <Link href={`/twins/${deal.id}`} className={`signal-card ${styles.deal}`}>
-    <span className={styles.arrow} aria-hidden="true"><Icon name="arrow" size={18} /></span>
-    <div className={styles.dealCopy}>
-      <div className={styles.topLine}><span className={styles.status} data-state={deal.status}><i aria-hidden="true" />{deal.status === "active" ? "进行中" : "已归档"}</span><span className={styles.date}>{relativeDate(deal.updated_at)}</span></div>
-      <h3>{deal.title}</h3><p className={styles.counterparty}>{deal.counterparty_name ?? "交易对手待确认"}</p>
-      <div className={styles.badges}><span className={styles.recommendation} data-state={deal.recommendation_state}>{recommendationLabel(deal.recommendation_state)}</span><span className={styles.stage}>{stageLabel(deal.commercial_stage)}</span>{activeJob ? <span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span> : null}</div>
-      <div className={styles.next}><Icon name="file" size={17} /><span>{deal.next_action ? `下一步：${deal.next_action.title}` : "暂无开放行动"}</span></div>
+  return <Link href={`/twins/${deal.id}`} aria-label={`${deal.title} · 买方：${deal.counterparty_name ?? "交易对手待确认"} · ${deal.status === "active" ? "进行中" : "已归档"} · 建议：${recommendationLabel(deal.recommendation_state)} · 商业阶段：${stageLabel(deal.commercial_stage)} · 下一步：${deal.next_action?.title ?? "暂无开放行动"} · 最近更新：${relativeDate(deal.updated_at)}`} className={`signal-card ${styles.deal}`}>
+    <div className={styles.dealPrimary}>
+      <h3>{deal.title}</h3>
+      <p className={styles.counterparty}>{deal.counterparty_name ?? "交易对手待确认"}</p>
+      <div className={styles.primaryMeta}>
+        <span className={styles.status} data-state={deal.status}><i aria-hidden="true" />{deal.status === "active" ? "进行中" : "已归档"}</span>
+        {activeJob ? <span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span> : null}
+      </div>
     </div>
+    <div className={styles.dealMeta}><span className={styles.mobileLabel}>建议</span><span className={styles.recommendation} data-state={deal.recommendation_state}>{recommendationLabel(deal.recommendation_state)}</span></div>
+    <div className={styles.dealMeta}><span className={styles.mobileLabel}>商业阶段</span><span className={styles.stage}>{stageLabel(deal.commercial_stage)}</span></div>
+    <div className={styles.next}><span className={styles.mobileLabel}>下一步</span><span className={styles.nextText}>{deal.next_action ? deal.next_action.title : "暂无开放行动"}</span></div>
+    <div className={styles.date}><span className={styles.mobileLabel}>最近更新</span>{relativeDate(deal.updated_at)}</div>
+    <span className={styles.arrow} aria-hidden="true"><Icon name="arrow" size={18} /></span>
   </Link>;
 }

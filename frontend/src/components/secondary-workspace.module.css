@@ -1,0 +1,768 @@
+.workspace {
+  --surface: #111824;
+  --surface-raised: #172131;
+  --line: rgb(174 191 218 / 0.24);
+  --line-strong: rgb(193 208 231 / 0.42);
+  --text: #f3f6fb;
+  --muted: #a8b3c4;
+  --blue: #0074ff;
+  --blue-soft: rgb(57 139 255 / 0.14);
+  color: var(--text);
+}
+.workspace :global(.glass-panel),
+.workspace :global(.subtle-panel) {
+  border-color: var(--line);
+  border-radius: 6px;
+  background: rgb(17 24 36 / 0.48);
+  box-shadow: none;
+}
+.workspace :global(.product-status) {
+  border-color: var(--line);
+  border-radius: 4px;
+  background: rgb(174 191 218 / 0.09);
+  color: var(--muted);
+}
+.workspace :global(.product-status[data-tone="good"]),
+.workspace :global(.product-status[data-tone="teal"]) {
+  border-color: rgb(57 139 255 / 0.42);
+  background: var(--blue-soft);
+  color: #9dc5ff;
+}
+.workspace :global(.product-status[data-tone="warn"]),
+.workspace :global(.product-status[data-tone="bad"]) {
+  border-color: var(--line);
+  background: rgb(174 191 218 / 0.09);
+  color: var(--muted);
+}
+.workspace :global(.product-button) {
+  min-height: 36px;
+  border-color: rgb(57 139 255 / 0.72);
+  border-radius: 6px;
+  background: var(--blue);
+  color: #fff;
+  box-shadow: none;
+}
+.workspace :global(.product-button[data-tone="quiet"]) {
+  border-color: var(--line);
+  background: rgb(174 191 218 / 0.08);
+  color: var(--text);
+}
+.workspace :global(.product-button[data-tone="danger"]) {
+  border-color: var(--line);
+  background: rgb(174 191 218 / 0.08);
+  color: var(--text);
+}
+.workspace :global(.product-button:not(:disabled):hover) {
+  border-color: rgb(57 139 255 / 0.95);
+  background: #4b96ff;
+  box-shadow: none;
+}
+.workspace :global(.product-button[data-tone="quiet"]:not(:disabled):hover),
+.workspace :global(.product-button[data-tone="danger"]:not(:disabled):hover) {
+  border-color: var(--line-strong);
+  background: rgb(174 191 218 / 0.15);
+}
+.workspace :global(input:not([type="checkbox"]):not([type="radio"]):not([type="file"])),
+.workspace :global(select),
+.workspace :global(textarea) {
+  border-color: var(--line);
+  border-radius: 6px;
+  background: rgb(174 191 218 / 0.08);
+  color: var(--text);
+}
+.workspace :global(input:not([type="checkbox"]):not([type="radio"]):not([type="file"])):focus,
+.workspace :global(select):focus,
+.workspace :global(textarea):focus {
+  border-color: rgb(57 139 255 / 0.8);
+  background: rgb(174 191 218 / 0.12);
+  outline: none;
+}
+.workspace :global(input)::placeholder,
+.workspace :global(textarea)::placeholder {
+  color: #7e8ca2;
+}
+.workspace :global([class*="text-teal"]),
+.workspace :global([class*="text-emerald"]) {
+  color: #a9c9ff !important;
+}
+.workspace :global([class*="text-amber"]),
+.workspace :global([class*="text-rose"]) {
+  color: var(--muted) !important;
+}
+.workspace :global([class*="border-teal"]),
+.workspace :global([class*="border-emerald"]),
+.workspace :global([class*="border-amber"]),
+.workspace :global([class*="border-rose"]) {
+  border-color: var(--line) !important;
+}
+.workspace :global([class*="bg-teal"]),
+.workspace :global([class*="bg-emerald"]),
+.workspace :global([class*="bg-amber"]),
+.workspace :global([class*="bg-rose"]) {
+  background: rgb(174 191 218 / 0.09) !important;
+}
+.settingsWorkspace {
+  display: grid;
+  gap: 28px;
+}
+.settingsSection {
+  border-width: 1px 0 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 20px 0 0 !important;
+}
+.primarySection {
+  border-top: 0 !important;
+  padding-top: 0 !important;
+}
+.sectionHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+}
+.sectionSlash {
+  color: var(--muted);
+  font-size: 18px;
+}
+.sectionHeading :global(.product-status) {
+  margin-left: 2px;
+}
+.sectionTitle {
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.sectionDescription {
+  margin: 0 !important;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1.65;
+}
+.subsectionHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.subsectionTitle {
+  margin: 0;
+  color: var(--text);
+  font-size: 22px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+.subsectionMeta,
+.subsectionAside {
+  color: var(--muted);
+  font-size: 16px;
+}
+.subsectionAside {
+  margin-left: auto;
+  font-size: 13px;
+}
+.resourceBlock,
+.memberBlock {
+  margin-top: 20px !important;
+}
+.notice {
+  border-color: var(--line) !important;
+  border-radius: 6px !important;
+  background: rgb(174 191 218 / 0.08) !important;
+  color: var(--muted) !important;
+}
+.disclosure {
+  margin-top: 20px !important;
+  border-color: var(--line) !important;
+  border-radius: 6px !important;
+  background: rgb(174 191 218 / 0.055) !important;
+}
+.disclosure summary {
+  min-height: 48px;
+  padding: 12px 16px !important;
+  color: var(--text) !important;
+}
+.disclosure > div {
+  border-color: var(--line) !important;
+  padding: 12px 16px 16px !important;
+}
+.ledger {
+  margin-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.ledgerRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(7rem, 1fr) minmax(7rem, 1fr) minmax(5.5rem, .7fr) auto;
+  align-items: center;
+  gap: 18px;
+  min-height: 49px;
+  border: 0 !important;
+  border-bottom: 1px solid var(--line) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 7px 0 !important;
+}
+.ledgerIdentity,
+.memberIdentity {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+.resourceIcon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+}
+.ledgerTitle {
+  min-width: 0;
+  color: var(--text) !important;
+  font-size: 16px;
+  font-weight: 550;
+}
+.ledgerMeta,
+.ledgerState,
+.memberState {
+  color: var(--muted) !important;
+  font-size: 16px;
+}
+.ledgerState {
+  white-space: nowrap;
+}
+.accessStatus {
+  color: var(--muted);
+  font-size: 16px;
+}
+.ledgerAction {
+  justify-self: end;
+}
+.memberRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(5.5rem, .7fr) minmax(8rem, .9fr) auto;
+  align-items: center;
+  gap: 18px;
+  min-height: 49px;
+  border: 0 !important;
+  border-bottom: 1px solid var(--line) !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 7px 0 !important;
+}
+.memberAvatar {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: rgb(174 191 218 / 0.1);
+  color: var(--text) !important;
+}
+.memberRole {
+  width: 100%;
+  max-width: 160px;
+  justify-self: end;
+}
+.workflow {
+  display: grid;
+  gap: 18px;
+  border-width: 1px 0 0 !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  padding: 24px 0 0 !important;
+}
+.workflowHeading {
+  display: grid;
+  gap: 8px;
+}
+.workflowIntro,
+.workflowHelp,
+.responsibilityNote {
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+.responsibilityNote {
+  max-width: 66rem;
+  padding: 10px 12px;
+  border-left: 2px solid var(--blue);
+  background: rgb(57 139 255 / 0.07);
+}
+.responsibilityFieldset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.responsibilityFieldset > .subsectionTitle {
+  padding: 0;
+}
+.additionalResponsibilities {
+  display: grid;
+  gap: 12px;
+}
+.additionalResponsibility {
+  display: grid;
+  grid-template-columns: minmax(8rem, .9fr) minmax(12rem, 1.6fr) minmax(10rem, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.additionalResponsibility label {
+  display: grid;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12px;
+}
+.additionalResponsibility textarea {
+  min-height: 40px;
+  resize: vertical;
+}
+.removeResponsibility {
+  min-height: 36px !important;
+  white-space: nowrap;
+}
+.workflowForm {
+  display: grid;
+  gap: 16px;
+}
+.ownerGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+}
+.ownerField,
+.compactField {
+  display: grid;
+  gap: 7px;
+  color: var(--text);
+  font-size: 14px;
+}
+.ownerField :global(select) {
+  width: 100%;
+}
+.workflowOptions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 16px 28px;
+}
+.compactField :global(input[type="number"]) {
+  width: 150px;
+}
+.checkboxField {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  color: var(--text);
+  font-size: 14px;
+}
+.checkboxField :global(input[type="checkbox"]) {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--blue);
+}
+.workflowActions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.workflowStatus {
+  color: var(--muted);
+  font-size: 13px;
+}
+.delivery {
+  display: grid;
+  gap: 24px;
+}
+.schedulePanel,
+.unscheduledPanel {
+  border-radius: 6px !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+.schedulePanel {
+  display: grid;
+  gap: 18px;
+}
+.scheduleHeader,
+.rangeHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rangeHeader {
+  margin-top: 2px;
+}
+.rangeHeader :global(.product-button) {
+  min-width: 42px;
+}
+.calendar {
+  display: grid;
+  gap: 14px;
+}
+.calendarGrid {
+  overflow-x: auto;
+  border: 1px solid var(--line-strong) !important;
+  border-radius: 8px !important;
+  background: rgb(17 24 36 / 0.28);
+}
+.calendarGrid > :global(div) {
+  border-color: var(--line) !important;
+}
+.calendarGrid :global(button) {
+  min-height: 100px;
+  border-color: var(--line) !important;
+  background: transparent !important;
+  color: var(--text);
+}
+.calendarGrid :global(button:hover) {
+  background: rgb(57 139 255 / 0.08) !important;
+}
+.calendarGrid :global(button[aria-current="date"]) {
+  background: rgb(57 139 255 / 0.07) !important;
+}
+.calendarGrid :global(button time) {
+  color: var(--text) !important;
+}
+.calendarGrid :global(button time[class*="bg-teal"]) {
+  background: var(--blue) !important;
+  color: #fff !important;
+}
+.calendarGrid :global(button span[class*="bg-amber"]),
+.calendarGrid :global(button span[class*="bg-emerald"]) {
+  border: 1px solid var(--line);
+  background: rgb(174 191 218 / 0.12) !important;
+  color: var(--text) !important;
+}
+.calendarGrid :global(button span[class*="text-amber"]),
+.calendarGrid :global(button span[class*="text-emerald"]),
+.calendarGrid :global(button span[class*="text-slate"]) {
+  color: var(--muted) !important;
+}
+.dayDialog {
+  border-color: var(--line-strong) !important;
+  border-radius: 8px !important;
+  background: #111824 !important;
+  color: var(--text) !important;
+}
+.dayDialog::backdrop {
+  background: rgb(5 9 16 / 0.7);
+}
+.dayDialog :global(.signal-inset) {
+  border-color: var(--line) !important;
+  border-radius: 6px !important;
+  background: rgb(174 191 218 / 0.06) !important;
+}
+.unscheduledPanel {
+  display: grid;
+  gap: 14px;
+  border-top: 1px solid var(--line) !important;
+  padding-top: 22px !important;
+}
+.unscheduledRow {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.editor {
+  border-color: var(--line) !important;
+  border-radius: 6px !important;
+  background: rgb(174 191 218 / 0.055) !important;
+}
+@media (max-width: 900px) {
+  .ledgerRow {
+    grid-template-columns: minmax(0, 1fr) minmax(7rem, 1fr) auto;
+  }
+  .ledgerRow > .ledgerMeta {
+    grid-column: 2;
+  }
+  .memberRow {
+    grid-template-columns: minmax(0, 1fr) minmax(7rem, .9fr) auto;
+  }
+  .memberRow > .memberRole {
+    grid-column: 2;
+  }
+}
+@media (max-width: 640px) {
+  .ownerGrid {
+    grid-template-columns: 1fr;
+  }
+  .workflowOptions {
+    display: grid;
+    grid-template-columns: 1fr;
+  }
+  .compactField :global(input[type="number"]) {
+    width: 100%;
+  }
+  .ledgerRow,
+  .memberRow {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+  .additionalResponsibility {
+    grid-template-columns: 1fr;
+  }
+  .removeResponsibility {
+    justify-self: start;
+  }
+  .ledgerRow > .ledgerMeta,
+  .ledgerRow > .ledgerState,
+  .memberRow > .memberState,
+  .memberRow > .memberRole {
+    grid-column: 1;
+  }
+  .ledgerRow > .ledgerAction,
+  .memberRow > :global(.product-button) {
+    grid-column: 2;
+    grid-row: 2;
+  }
+  .memberRow > .memberRole {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    justify-self: stretch;
+    max-width: none;
+  }
+}
+/* Desktop dimensions normalized to the approved 1280 × 800 frame. */
+@media(min-width:901px) {
+  .settingsWorkspace {
+    gap: 28px;
+  }
+  .settingsWorkspace>:not(:last-child) {
+    margin-block: 0!important;
+  }
+  .sectionTitle,.subsectionTitle {
+    font-weight: 400;
+  }
+  .subsectionHeading {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .ledger {
+    margin-top: 3px;
+  }
+  .ledgerRow {
+    padding-block: 6px!important;
+  }
+  .ledgerTitle {
+    font-weight: 400;
+  }
+  .disclosure summary {
+    min-height: 40px;
+    padding: 8px 16px!important;
+    font-size: 16px;
+    font-weight: 400;
+  }
+  .disclosure>div {
+    padding: 6px 16px 12px!important;
+    border-top: 0;
+  }
+  .disclosure>div>p {
+    font-size: 14px;
+    line-height: 22px;
+  }
+  .disclosure :global(.product-field),.disclosure :global(input),.disclosure :global(select) {
+    min-height: 38px;
+    padding-block: 5px;
+  }
+  .disclosure :global(.product-button) {
+    min-height: 38px;
+    padding-block: 5px;
+    font-size: 16px;
+  }
+  .settingsSection {
+    padding-top: 18px!important;
+  }
+  .primarySection {
+    padding-top: 0!important;
+  }
+}
+@media(min-width:901px) {
+  .memberRole {
+    justify-self: start;
+    width: 210px;
+    max-width: 100%
+  }
+}
+@media (min-width:901px) {
+  .workflow {
+    padding-top: 0!important;
+    border-top: 0!important;
+    gap: 18px;
+  }
+  .ownerGrid {
+    gap: 16px 60px;
+  }
+  .ownerField {
+    grid-template-columns: 180px minmax(0,1fr);
+    align-items: center;
+    font-size: 18px;
+    gap: 0;
+  }
+  .ownerField :global(select) {
+    min-height: 39px;
+    font-size: 18px;
+  }
+  .workflowOptions {
+    gap: 20px 60px;
+    align-items: center;
+  }
+  .compactField {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    font-size: 18px;
+  }
+  .compactField :global(input[type="number"]) {
+    width: 186px;
+    min-height: 39px;
+    font-size: 18px;
+  }
+  .checkboxField {
+    font-size: 18px;
+  }
+  .workflowActions :global(.product-button) {
+    font-size: 18px;
+    min-height: 41px;
+    padding-inline: 26px;
+  }
+  .workflow {
+    padding-bottom: 24px!important;
+    border-bottom: 1px solid var(--line)!important;
+  }
+  .schedulePanel > *, .delivery > * {
+    margin-block: 0!important;
+  }
+  .scheduleHeader {
+    justify-content: flex-start;
+    gap: 22px;
+  }
+  .scheduleHeader h2 {
+    font-size: 26px;
+    font-weight: 400;
+  }
+  .scheduleHeader :global(span) {
+    font-size: 18px;
+  }
+  .schedulePanel {
+    gap: 16px;
+  }
+  .calendar {
+    gap: 12px;
+  }
+  .rangeHeader {
+    margin-top: 0;
+  }
+  .rangeHeader h3 {
+    font-size: 21px;
+    font-weight: 400;
+  }
+  .calendarGrid {
+    background: transparent!important;
+  }
+  .calendarGrid > :global(div) > :global(div) {
+    font-size: 18px;
+    padding-block: 7px;
+    background: transparent!important;
+    border-right: 1px solid var(--line);
+  }
+  .calendarGrid :global(button) {
+    min-height: 74px;
+    padding: 6px 12px;
+    gap: 3px;
+  }
+  .calendarGrid :global(button time) {
+    font-size: 21px;
+    min-width: 31px;
+    min-height: 31px;
+    font-weight: 400;
+  }
+  .calendarGrid :global(button time[class*="bg-teal"]) {
+    border-radius: 50%;
+    background: #0077ff!important;
+  }
+  .calendarGrid :global(button > span) {
+    font-size: 13px;
+    padding: 4px 8px;
+    border-radius: 6px;
+  }
+  .calendarGrid :global(button > span:last-child[class*="text-slate"]) {
+    background: rgb(174 191 218 / .16);
+  }
+  .unscheduledPanel h2 {
+    font-size: 26px;
+    font-weight: 400;
+  }
+  .unscheduledRow {
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line);
+  }
+  .unscheduledRow a {
+    font-size: 18px;
+    font-weight: 400;
+    color: var(--text)!important;
+  }
+  .unscheduledRow :global(.product-button) {
+    background: linear-gradient(180deg,#078aff,#0064f4);
+    font-size: 18px;
+  }
+}
+.workspace :global(.product-button[data-tone="default"]) {
+  background: linear-gradient(180deg,#078aff,#0064f4);
+}
+.connectionReadOnly {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 24px;
+  padding: 16px 0 18px;
+  border-bottom: 1px solid var(--line);
+  font-size: 17px;
+  color: var(--text);
+}
+.connectionReadOnly :global(.product-status) {
+  padding: 6px 18px;
+  font-size: 17px;
+}
+@media (min-width:901px) {
+  .workspace .calendarGrid :global(button) {
+    min-height: 70px;
+    background: transparent!important;
+  }
+  .workspace .calendarGrid > :global(div) > :global(div) {
+    background: transparent!important;
+  }
+  .workspace .calendarGrid :global(button[aria-current="date"]) {
+    background: rgb(0 116 255 / .045)!important;
+  }
+  .unscheduledRow > div:first-child {
+    display: grid;
+    grid-template-columns: minmax(0,430px) minmax(0,1fr) auto;
+    gap: 20px;
+  }
+  .unscheduledRow :global(.product-status) {
+    justify-self: start;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: 18px;
+  }
+}

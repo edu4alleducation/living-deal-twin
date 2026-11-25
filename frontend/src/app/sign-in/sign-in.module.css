@@ -1,0 +1,134 @@
+.page {
+  --line: rgb(182 196 220 / 0.32);
+  --text: #f4f7fb;
+  --muted: #aab4c4;
+  --blue: #398bff;
+  min-height: 100vh;
+  padding-right: 20px !important;
+  padding-left: 86px !important;
+  background: var(--page-gradient) !important;
+  color: var(--text);
+}
+.shell {
+  width: 100%;
+  max-width: 490px;
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 28px;
+  color: var(--text);
+  font-size: 15px;
+}
+.back:hover {
+  color: #a9c9ff;
+}
+.backIcon {
+  display: inline-flex;
+  transform: rotate(180deg);
+}
+.panel {
+  min-height: 365px;
+  padding: 36px 26px 28px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgb(17 24 36 / 0.52);
+  box-shadow: 0 24px 70px rgb(0 0 0 / 0.16);
+}
+.mark {
+  display: flex;
+  justify-content: center;
+}
+.mark > :global(span) {
+  border-color: transparent !important;
+  background: transparent !important;
+  color: #1687ff !important;
+  box-shadow: none !important;
+}
+.title {
+  margin: 34px 0 0;
+  color: var(--text);
+  font-size: 27px;
+  font-weight: 400;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
+  text-align: center;
+}
+.description {
+  margin: 14px auto 0;
+  max-width: 360px;
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1.75;
+  text-align: center;
+}
+.primary {
+  display: flex;
+  min-height: 50px;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin-top: 34px;
+  width: 100%;
+  border: 1px solid rgb(57 139 255 / 0.88);
+  border-radius: 6px;
+  background: linear-gradient(135deg, #2d83ff, #3d9aff);
+  color: #fff;
+  font-size: 18px;
+  font-weight: 400;
+  box-shadow: 0 10px 26px rgb(37 118 255 / 0.2);
+  transition: background 160ms ease, box-shadow 160ms ease;
+}
+.primary:hover {
+  background: linear-gradient(135deg, #3f91ff, #55a5ff);
+  box-shadow: 0 12px 30px rgb(37 118 255 / 0.3);
+}
+.disclosure {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin-top: 32px;
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+@media (max-width: 640px) {
+  .page {
+    padding-right: 20px !important;
+    padding-left: 20px !important;
+  }
+  .panel {
+    min-height: 0;
+    padding: 32px 24px 26px;
+  }
+  .title {
+    font-size: 25px;
+  }
+}
+.shell {
+  transform: translateY(-17px)
+}
+.mark :global(.logo-mark),.mark :global(.logo-mark)>span {
+  width: 44px;
+  height: 44px;
+  font-size: 40px
+}
+.title {
+  margin-top: 18px
+}
+.primary {
+  position: relative;
+  background: linear-gradient(180deg,#078aff,#0064f4);
+  font-weight: 400;
+  box-shadow: 0 3px 10px #0064f41a
+}
+.primary>svg:last-child {
+  position: absolute;
+  right: 24px
+}
+.primary:hover {
+  background: linear-gradient(180deg,#168fff,#0878ff)
+}

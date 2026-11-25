@@ -81,6 +81,8 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     await expect(page).toHaveURL(/\/knowledge$/);
     expectBackend(await page.request.get("/api/v1/knowledge"));
     await expect(page.locator("main")).toContainText("SYNTH-UNIT-700");
+    await page.locator('main a[href^="/knowledge/products/"]').first().click();
+    await page.getByRole("tab", { name: "资料", exact: true }).click();
     const productPdf = await readFile(path.resolve("../backend/tests/fixtures/demo-reference.pdf"));
     const productFilename = "catalog-validation.pdf";
     const input = page.locator('input[type="file"]');
@@ -107,11 +109,13 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     await page.getByRole("menuitem", { name: "工作区设置", exact: true }).click();
     expectBackend(await page.request.get("/api/v1/connections"));
     expectBackend(await page.request.get("/api/v1/members"));
+    await page.locator('a[href="/settings/connections"]').click();
     await expect(page.getByRole("heading", { name: "飞书连接", exact: true })).toBeVisible();
     await expect(page.getByText(/Feishu.*待配置/)).toBeVisible();
     await expect(page.getByLabel("资源 ID", { exact: true })).toHaveCount(0);
+    await page.goto("/settings/team");
     await expect(page.getByRole("heading", { name: "Local demo user", exact: true })).toBeVisible();
-    await expect(page.getByLabel("Local demo user 角色", { exact: true })).toBeDisabled();
+    await expect(page.getByLabel("Local demo user 角色", { exact: true })).toHaveCount(0);
   });
 
   await test.step("reassess expired evidence and read the persisted revision after reloading", async () => {
@@ -120,7 +124,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     const pendingRefresh = page.waitForResponse(response =>
       response.request().method() === "POST" && new URL(response.url()).pathname === `${dealUrl}/refresh`,
     );
-    await page.getByRole("button", { name: "重新评估", exact: true }).click();
+    await page.getByRole("button", { name: "刷新", exact: true }).click();
     const refresh = await pendingRefresh;
     expectBackend(refresh, 200);
     expect(refresh.request().postDataJSON()).toEqual({ base_revision: 1 });

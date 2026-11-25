@@ -11,13 +11,6 @@ const baseline = JSON.parse(readFileSync(resolve(__dirname, "../../../backend/ap
   entries: Record<string, Entry[]>;
 };
 
-test.beforeEach(async ({ page }) => {
-  await page.route("**/api/v1/compliance/*/*", (route) => {
-    const [, market, industry] = new URL(route.request().url()).pathname.split("/").slice(-3);
-    return route.fulfill({ json: { entries: baseline.entries[`${market}:${industry}`], reviewedOn: baseline.reviewedOn } });
-  });
-});
-
 test("each covered market has official material for all three industries", () => {
   expect(markets.filter(({ group }) => group === "eu")).toHaveLength(27);
   expect(markets.filter(({ group }) => group === "asean")).toHaveLength(11);
@@ -29,6 +22,20 @@ test("each covered market has official material for all three industries", () =>
       for (const entry of entries) expect(entry.source[1]).toMatch(/^https:\/\//);
     }
   }
+});
+
+test("the fixture compliance endpoint serves the reviewed baseline", async ({ page }) => {
+  const response = await page.request.get("/api/v1/compliance/DE/machinery");
+  expect(response.status()).toBe(200);
+  expect(response.headers()["x-data-source"]).toBe("fixtures");
+  await expect(response.json()).resolves.toEqual({
+    entries: baseline.entries["DE:machinery"],
+    reviewedOn: baseline.reviewedOn,
+  });
+
+  const unknown = await page.request.get("/api/v1/compliance/ZZ/unknown");
+  expect(unknown.status()).toBe(200);
+  await expect(unknown.json()).resolves.toEqual({ entries: [], reviewedOn: baseline.reviewedOn });
 });
 
 test("the standalone library browses official sources by market and industry", async ({ page }) => {
@@ -70,4 +77,52 @@ test("drag, zoom and country selection work on the rendered globe", async ({ pag
   await page.mouse.up();
   await page.getByRole("button", { name: "重置视角" }).click();
   await expect(page.getByRole("heading", { name: "法国", exact: true })).toBeVisible();
+});
+
+for (const first of ["texture", "geography"] as const) {
+  test(`the globe stays hidden until both assets are ready (${first} first)`, async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    let releaseTexture!: () => void;
+    let releaseGeography!: () => void;
+    const textureGate = new Promise<void>(resolve => { releaseTexture = resolve; });
+    const geographyGate = new Promise<void>(resolve => { releaseGeography = resolve; });
+    await page.route("**/compliance/blue-marble.jpg", async route => { await textureGate; await route.continue(); });
+    await page.route("**/compliance/countries.json", async route => { await geographyGate; await route.continue(); });
+    await page.goto("/compliance", { waitUntil: "domcontentloaded" });
+    const surface = page.locator('[data-ready]');
+    await expect(surface).toHaveAttribute("data-ready", "false");
+    const before = await surface.boundingBox();
+    const placeholder = page.locator('[role="status"]').filter({ hasText: "正在加载地球" });
+    await expect(placeholder).toBeVisible();
+    await expect(placeholder).toHaveCSS("background-image", "none");
+    const firstResponse = page.waitForResponse(first === "texture" ? "**/compliance/blue-marble.jpg" : "**/compliance/countries.json");
+    if (first === "texture") releaseTexture(); else releaseGeography();
+    await (await firstResponse).finished();
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    await expect(surface).toHaveAttribute("data-ready", "false");
+    await expect(surface).toHaveCSS("opacity", "0");
+    if (first === "geography") await page.screenshot({ path: "test-results/globe-loading.png" });
+    if (first === "texture") releaseGeography(); else releaseTexture();
+    await expect(surface).toHaveAttribute("data-ready", "true");
+    await expect(surface).toHaveCSS("transition-property", "opacity");
+    await expect(surface).toHaveCSS("transition-duration", "0.36s");
+    await expect(surface).toHaveCSS("opacity", "1");
+    await expect(surface.locator("canvas")).toHaveCount(1);
+    const after = await surface.boundingBox();
+    expect(after).toEqual(before);
+    if (first === "geography") await page.screenshot({ path: "test-results/globe-ready.png" });
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(surface).toHaveCSS("transition-duration", "0s");
+  });
+}
+
+test("a globe asset failure keeps market search available", async ({ page }) => {
+  await page.route("**/compliance/blue-marble.jpg", route => route.fulfill({ status: 503, body: "" }));
+  await page.goto("/compliance", { waitUntil: "domcontentloaded" });
+  await expect(page.getByText("使用搜索或市场列表选择国家或地区")).toBeVisible();
+  await page.getByRole("combobox", { name: "搜索国家或地区" }).fill("法国");
+  await page.getByRole("option").filter({ hasText: "法国" }).click();
+  await expect(page.getByRole("heading", { name: "法国", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "放大", exact: true })).toHaveCount(0);
 });

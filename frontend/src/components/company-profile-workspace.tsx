@@ -79,7 +79,7 @@ function parseTone(state: DocumentSummary["latest_version"]["parse_state"]) {
 
 export function CompanyProfileWorkspace({ companyId }: { companyId: string }) {
   return (
-    <WorkspaceShell active="/companies" backHref="/companies" backLabel="返回公司">
+    <WorkspaceShell active="/companies" backHref="/companies" backLabel="全部公司">
       <CompanyProfileContent companyId={companyId} />
     </WorkspaceShell>
   );
@@ -314,10 +314,14 @@ function CompanyProfileLayout({
           identifier.scheme === claim.value.scheme && identifier.value === claim.value.identifier,
       ),
   );
+  const description = company.description ?? "公司简介尚未补充。";
+  const contextStart = description.indexOf("当前正在");
+  const companyDescription = contextStart > 0 ? description.slice(0, contextStart).trim() : description;
+  const companyContext = contextStart > 0 ? description.slice(contextStart).trim() : null;
 
   return (
     <div className={styles.page}>
-      <section className={`signal-panel ${styles.heroPanel}`} aria-labelledby="company-profile-heading">
+      <section className={styles.heroPanel} aria-labelledby="company-profile-heading">
         <div className={styles.heroLabelRow}>
           <span className="signal-section-heading">公司资料</span>
         </div>
@@ -325,48 +329,30 @@ function CompanyProfileLayout({
         <div className={styles.heroMain}>
           <div className={styles.heroCopy}>
             <div className={styles.heroIdentity}>
-              <span className={`signal-icon ${styles.heroIcon}`} aria-hidden="true">
-                <Icon name="building" size={37} stroke={1.25} />
-              </span>
               <div className={styles.heroText}>
                 <h1 id="company-profile-heading">{company.legal_name}</h1>
-                <p>{company.description ?? "公司简介尚未补充。"}</p>
+                <p>{companyDescription}</p>
               </div>
             </div>
           </div>
         </div>
 
         <div className={styles.heroFacts}>
-          <div className={styles.registrationFact}>
-            <span className={styles.factIcon} aria-hidden="true">
-              <Icon name="location" size={22} stroke={1.3} />
-            </span>
-            <div>
-              <p>注册地</p>
-              <strong>{company.jurisdiction ?? "未提供"}</strong>
-            </div>
-          </div>
-
-          {company.identifiers.length ? (
-            <div className={styles.identifierFact}>
-              <div className={styles.identifierHeading}>
-                <span className={styles.factIcon} aria-hidden="true">
-                  <Icon name="layers" size={22} stroke={1.3} />
-                </span>
-                <p>公司标识</p>
-              </div>
+          <span className={styles.heroIcon} aria-hidden="true">
+            <Icon name="building" size={53} stroke={1.2} />
+          </span>
+          <div className={styles.heroContext}>
+            {companyContext ? <p className={styles.contextDescription}>{companyContext}</p> : null}
+            <p className={styles.registrationLine}>注册地：<strong>{company.jurisdiction ?? "未提供"}</strong></p>
+            {company.identifiers.length ? (
               <div className={styles.identifierList}>
                 {company.identifiers.map((identifier) => (
                   <div
                     key={`${identifier.scheme}:${identifier.value}`}
-                    className={`signal-inset ${styles.identifierRow}`}
+                    className={styles.identifierRow}
                   >
                     <div className={styles.identifierCopy}>
-                      <p>{identifier.scheme}</p>
-                      <strong>
-                        {identifier.value}
-                        {identifier.jurisdiction ? ` · ${identifier.jurisdiction}` : ""}
-                      </strong>
+                      <p><span className={styles.identifierLabel}>公司标识：</span>{identifier.scheme} / <strong>{identifier.value}{identifier.jurisdiction ? ` · ${identifier.jurisdiction}` : ""}</strong></p>
                     </div>
                     <SourceButton
                       evidenceId={identifier.evidence_id}
@@ -376,15 +362,15 @@ function CompanyProfileLayout({
                   </div>
                 ))}
               </div>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       </section>
 
-      <section className={`signal-panel ${styles.relatedPanel}`} aria-labelledby="related-twins-heading">
+      <section className={styles.relatedPanel} aria-labelledby="related-twins-heading">
         <div className={styles.sectionHeading}>
           <div className={styles.sectionTitleGroup}>
-            <span className={`signal-icon ${styles.sectionIcon}`} aria-hidden="true">
+            <span className={styles.sectionIcon} aria-hidden="true">
               <Icon name="network" size={22} stroke={1.35} />
             </span>
             <div>
@@ -418,7 +404,7 @@ function CompanyProfileLayout({
           ) : deals.length ? (
             <div className={styles.dealList}>
               {deals.map((deal) => (
-                <DealRow key={deal.id} deal={deal} />
+                <DealRow key={deal.id} deal={deal} companyId={company.id} />
               ))}
             </div>
           ) : (
@@ -450,7 +436,7 @@ function CompanyProfileLayout({
       {documents.length || visibleClaims.length ? (
         <section className={styles.recordsGrid} aria-label="公司资料详情">
           {documents.length ? (
-            <article className={`signal-panel ${styles.recordPanel}`}>
+            <article className={styles.recordPanel}>
               <div className={styles.recordHeading}>
                 <div>
                   <p className={styles.sectionEyebrow}>原始资料</p>
@@ -472,7 +458,7 @@ function CompanyProfileLayout({
           ) : null}
 
           {visibleClaims.length ? (
-            <article className={`signal-panel ${styles.recordPanel}`}>
+            <article className={styles.recordPanel}>
               <div className={styles.recordHeading}>
                 <div>
                   <p className={styles.sectionEyebrow}>结构化资料</p>
@@ -521,10 +507,10 @@ function CompanyProfileLayout({
   );
 }
 
-function DealRow({ deal }: { deal: DealListItem }) {
+function DealRow({ deal, companyId }: { deal: DealListItem; companyId: string }) {
   return (
-    <Link href={`/twins/${deal.id}`} className={`signal-card ${styles.dealRow}`}>
-      <span className={`signal-icon ${styles.dealIcon}`} aria-hidden="true">
+    <Link href={`/twins/${deal.id}?from_company=${encodeURIComponent(companyId)}`} className={styles.dealRow}>
+      <span className={styles.dealIcon} aria-hidden="true">
         <Icon name="layers" size={22} stroke={1.35} />
       </span>
       <div className={styles.dealCopy}>
@@ -552,8 +538,8 @@ function DocumentRow({
 }) {
   const version = document.latest_version;
   return (
-    <article className={`signal-card ${styles.documentRow}`}>
-      <span className={`signal-icon ${styles.recordIcon}`} aria-hidden="true">
+    <article className={styles.documentRow}>
+      <span className={styles.recordIcon} aria-hidden="true">
         <Icon name="file" size={17} />
       </span>
       <div className={styles.recordCopy}>
@@ -583,7 +569,7 @@ function ClaimRow({
   onOpen: (evidenceId: string) => void;
 }) {
   return (
-    <article className={`signal-card ${styles.claimRow}`}>
+    <article className={styles.claimRow}>
       <div className={styles.claimHeader}>
         <div className={styles.claimTitleLine}>
           <StatusPill tone={claimTone(claim.status)}>{claimStatus(claim.status)}</StatusPill>
@@ -641,13 +627,12 @@ function EvidenceDialog({ evidence, onClose }: { evidence: Evidence; onClose: ()
         role="dialog"
         aria-modal="true"
         aria-label="原文与解释"
-        className={`motion-dialog signal-panel ${styles.dialog}`}
+        className={`motion-dialog ${styles.dialog}`}
         onMouseDown={(event) => event.stopPropagation()}
       >
         <div className={styles.dialogHeader}>
           <div>
-            <p className={styles.sectionEyebrow}>来源</p>
-            <h2>原文与解释</h2>
+            <h2>来源 / 原文与解释</h2>
           </div>
           <button type="button" aria-label="关闭证据" onClick={onClose} className={styles.closeButton}>
             <Icon name="close" size={16} />
@@ -655,14 +640,18 @@ function EvidenceDialog({ evidence, onClose }: { evidence: Evidence; onClose: ()
         </div>
 
         <div className={styles.dialogBody}>
+          <div className={styles.dialogSource}>
+            <Icon name="file" size={18} />
+            <span>{evidence.locator ?? evidence.provenance.source_system}</span>
+          </div>
           <div>
             <p className={styles.dialogLabel}>原文</p>
-            <blockquote className={`signal-inset ${styles.dialogQuote}`}>{evidence.quote ?? "未提供原文。"}</blockquote>
+            <blockquote className={styles.dialogQuote}>{evidence.quote ?? "未提供原文。"}</blockquote>
           </div>
           {evidence.translation_zh ? (
             <div>
               <p className={styles.dialogLabel}>中文翻译</p>
-              <p className={`signal-inset ${styles.translation}`}>{evidence.translation_zh}</p>
+            <p className={styles.translation}>{evidence.translation_zh}</p>
             </div>
           ) : null}
           {evidence.summary ? (

@@ -1,0 +1,61 @@
+import { expect, test } from "@playwright/test";
+
+const productId = "00000000-0000-4000-8000-000000000012";
+
+test("company overview links to a product detail with organized facts, documents, and review tabs", async ({ page }) => {
+  await page.goto("/knowledge");
+  await expect(page.getByRole("heading", { name: "公司概况", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "产品列表", exact: true })).toBeVisible();
+
+  const productLink = page.getByRole("link", { name: /打开 P100 .*产品详情/ });
+  await expect(productLink).toBeVisible();
+  await productLink.click();
+
+  await expect(page).toHaveURL(new RegExp("/knowledge/products/" + productId + "$"));
+  await expect(page.getByRole("heading", { name: /P100 .*工业离心泵/ })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "概览", exact: true })).toHaveAttribute("aria-selected", "true");
+
+  await page.getByRole("tab", { name: "规格", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "规格与已接受事实", exact: true })).toBeVisible();
+  const factTable = page.getByRole("table", { name: "已接受事实" });
+  await expect(factTable).toContainText("已接受");
+  await expect(factTable).toContainText("110");
+
+  const fact = page.locator("details").filter({ hasText: "110" }).first();
+  await fact.locator("summary").click();
+  await expect(fact.getByText(/创建于/)).toBeVisible();
+  await expect(fact.getByText("暂无替代记录", { exact: true })).toBeVisible();
+  await fact.getByRole("button", { name: /来源/ }).first().click();
+  await expect(page.getByRole("heading", { name: "来源证据", exact: true })).toBeVisible();
+  await expect(page.locator("blockquote")).toContainText("110");
+  await page.getByRole("button", { name: "关闭来源证据", exact: true }).click();
+
+  await page.getByRole("tab", { name: "资料", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "产品资料", exact: true })).toBeVisible();
+  await expect(page.getByText("P100 产品规格书", { exact: true })).toBeVisible();
+
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: "上传 PDF", exact: true }).click();
+  await (await chooser).setFiles({
+    name: "P100-organization-test.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from("%PDF-1.4\n% product organization test\n%%EOF"),
+  });
+  await page.getByRole("tab", { name: /待复核/ }).click();
+  await expect(page.getByRole("heading", { name: "待复核候选", exact: true })).toBeVisible();
+  await expect(page.getByText("测试结果", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("更正当前已接受事实", { exact: true })).toHaveCount(0);
+});
+
+test("product detail supports direct URLs and reports unknown product IDs", async ({ page }) => {
+  await page.goto("/knowledge/products/" + productId);
+  await expect(page.getByRole("heading", { name: /P100 .*工业离心泵/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: "返回公司总览", exact: true })).toBeVisible();
+
+  await page.goto("/knowledge/products/00000000-0000-4000-8000-000000009999");
+  await expect(page.getByRole("heading", { name: "找不到这个产品", exact: true })).toBeVisible();
+  await expect(page.getByText(/不存在，或者已经不属于当前工作区/)).toBeVisible();
+  await page.getByLabel("找不到这个产品").getByRole("link", { name: "返回公司总览", exact: true }).click();
+  await expect(page).toHaveURL(/\/knowledge$/);
+  await expect(page.getByRole("heading", { name: "公司概况", exact: true })).toBeVisible();
+});

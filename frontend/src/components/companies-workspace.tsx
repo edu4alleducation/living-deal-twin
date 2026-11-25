@@ -157,23 +157,19 @@ function CompaniesContent() {
 function CompanyCard({ company }: { company: CompanySummary }) {
   return (
     <Link href={`/companies/${company.id}`} className={`signal-card ${styles.card}`}>
-      <div className={styles.cardTop}>
-        <div className={styles.companyIdentity}>
-          <span className={`signal-icon ${styles.companyIcon}`} aria-hidden="true">
-            <Icon name="building" size={29} stroke={1.35} />
-          </span>
-          <div className={styles.companyHeading}>
-            <h2>{company.legal_name}</h2>
-            <span className={styles.countryBadge}>{company.jurisdiction ?? "注册地未提供"}</span>
-          </div>
-        </div>
-        <span className={`signal-button ${styles.cardArrow}`} aria-hidden="true">
-          <Icon name="arrow" size={17} />
-        </span>
+      <span className={`signal-icon ${styles.companyIcon}`} aria-hidden="true">
+        <Icon name="building" size={34} stroke={1.35} />
+      </span>
+      <span className={styles.identityDivider} aria-hidden="true" />
+      <div className={styles.companyHeading}>
+        <h2>{company.legal_name}</h2>
+        <span className={styles.countryBadge}>{company.jurisdiction ?? "注册地未提供"}</span>
       </div>
-
-      <p className={styles.description}>{company.description ?? "公司简介尚未补充。"}</p>
-
+      <span className={styles.descriptionDivider} aria-hidden="true" />
+      <p className={styles.description}>{company.description?.split(/。|\n/)[0] || "公司简介尚未补充。"}</p>
+      <span className={styles.cardArrow} aria-hidden="true">
+        <Icon name="chevron" size={18} />
+      </span>
     </Link>
   );
 }

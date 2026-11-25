@@ -1,5 +1,5 @@
-import { ConnectionsWorkspace } from "@/components/connections-workspace";
+import { SettingsLandingWorkspace } from "./settings-workspaces";
 
 export default function SettingsPage() {
-  return <ConnectionsWorkspace />;
+  return <SettingsLandingWorkspace />;
 }

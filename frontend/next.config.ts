@@ -5,6 +5,7 @@ import path from "node:path";
 const repositoryRoot = path.resolve(__dirname, "..");
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  devIndicators: false,
   turbopack: { root: repositoryRoot },
   outputFileTracingRoot: repositoryRoot,
 };

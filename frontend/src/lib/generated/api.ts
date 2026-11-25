@@ -907,6 +907,17 @@ export interface components {
             /** Units */
             units: number;
         };
+        /** AdditionalResponsibility */
+        AdditionalResponsibility: {
+            /** Description */
+            description: string;
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Owner Id */
+            owner_id?: string | null;
+        };
         /** AnalysisSuggestion */
         AnalysisSuggestion: {
             /** Evidence Ids */
@@ -2436,11 +2447,21 @@ export interface components {
         };
         /** WorkflowSettings */
         WorkflowSettings: {
+            /** Additional Responsibilities */
+            additional_responsibilities?: components["schemas"]["AdditionalResponsibility"][];
             /**
              * Escalation Hours
              * @default 24
              */
             escalation_hours: number;
+            /** Member Descriptions */
+            member_descriptions?: {
+                [key: string]: string;
+            };
+            /** Owner Labels */
+            owner_labels?: {
+                [key: string]: string;
+            };
             /** Owners */
             owners?: {
                 [key: string]: string;

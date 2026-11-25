@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
 import { Icon } from "@/components/ui";
@@ -8,10 +9,11 @@ import { productApi } from "@/lib/product-api/client";
 import { industries, type Industry, type MarketCatalog } from "./catalog";
 import { groupLabels, homeMarket, markets, type Market } from "./markets";
 import styles from "./workspace.module.css";
+import { loadRelationships, type MarketRelationship } from "./relationships";
 
 const Globe = dynamic(() => import("./globe").then((module) => module.ComplianceGlobe), {
   ssr: false,
-  loading: () => <div className={styles.fallback} aria-hidden="true" />,
+  loading: () => <div className={styles.fallback} data-loading="true" role="status">正在加载地球…</div>,
 });
 
 const options = Object.entries(industries) as [Industry, (typeof industries)[Industry]][];
@@ -29,6 +31,18 @@ export function ComplianceWorkspace() {
   const [active, setActive] = useState(-1);
   const [catalog, setCatalog] = useState<{ key: string; data?: MarketCatalog }>();
   const [retry, setRetry] = useState(0);
+  const [relationships, setRelationships] = useState<MarketRelationship[]>([]);
+  const [relationshipError, setRelationshipError] = useState(false);
+  const [relationshipsReady, setRelationshipsReady] = useState(false);
+  const [relationshipRetry, setRelationshipRetry] = useState(0);
+  const related = relationships.find(item => item.code === market.code);
+  const markers = relationships.flatMap(item => { const location = markets.find(market => market.code === item.code); return location ? [{ market: location, companyCount: item.companies.length, activeDeals: item.activeDeals }] : []; });
+
+  useEffect(() => {
+    let active = true;
+    loadRelationships().then(items => { if (active) { setRelationships(items); setRelationshipsReady(true); setRelationshipError(false); } }).catch(() => { if (active) { setRelationshipError(true); setRelationshipsReady(false); } });
+    return () => { active = false; };
+  }, [relationshipRetry]);
   const resultsId = useId();
   const term = query.trim().toLowerCase();
   const results = alphabetized.filter(({ name, english, code, aliases }) =>
@@ -78,12 +92,12 @@ export function ComplianceWorkspace() {
 
   return <div className={styles.workspace}>
     <header className={styles.heading}>
-      <h1>全球合规</h1>
-      <p>按市场与行业查看合规要求</p>
+      <p className={styles.breadcrumb}><span className={styles.backIcon}><Icon name="arrow" size={16} /></span>全球合规</p>
+      <h1>按市场与行业查看合规要求</h1>
     </header>
     <div className={styles.layout}>
       <section className={styles.map} aria-label="全球市场地球">
-        <Globe selected={market} onSelect={choose} />
+        <Globe selected={market} onSelect={choose} relationships={markers} />
         <div className={styles.mapTools}>
           <div className={styles.search} onBlur={(event) => {
             if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -121,12 +135,19 @@ export function ComplianceWorkspace() {
           <span aria-hidden="true" className={styles.flag}>{flag(market.code)}</span>
           <div><h2 id="selected-compliance-market">{market.name}</h2><p>{groupLabels[market.group]}</p></div>
         </header>
+        <section className={styles.relationships} aria-label="所选市场的公司与商机">
+          <div className={styles.relationshipHeading}><h3>公司与商机</h3><span>按公司注册地关联</span></div>
+          {relationshipError ? <p role="alert">公司关联暂时无法读取。<button type="button" onClick={() => setRelationshipRetry(value => value + 1)}>重试</button></p> : !relationshipsReady ? <p role="status">正在读取公司关联…</p> : related?.companies.length ? related.companies.map(({ company, deals }) => <div key={company.id} className={styles.relationshipRow}>
+            <Link href={`/companies/${company.id}`}>{company.legal_name}<Icon name="arrow" size={14} /></Link>
+            {deals.length ? <ul>{deals.map(deal => <li key={deal.id}><Link href={`/twins/${deal.id}?from_company=${company.id}`}>{deal.title}</Link></li>)}</ul> : <p>暂无进行中商机</p>}
+          </div>) : <p>此市场尚未关联公司。</p>}
+        </section>
         <div className={styles.industries} role="group" aria-label="选择行业">
           {options.map(([key, item]) => <button key={key} type="button" aria-pressed={key === industry}
             onClick={() => setIndustry(key)}>{item.label}</button>)}
         </div>
         <div className={styles.listHeading}>
-          <h3>合规要求</h3>
+          <h3>合规参考</h3>
           {current?.data ? <span>{hasIndustryRules ? "已整理行业条目" : hasCustomsRules ? "通用海关要求" : "官方查询入口"}</span> : null}
         </div>
         <div className={styles.cards} key={`${market.code}-${industry}`}>
@@ -135,14 +156,14 @@ export function ComplianceWorkspace() {
           </p> : null}
           {entries.map((entry) => <details key={entry.title} className={styles.card}>
             <summary>
-              <div><h4>{entry.title}</h4><p><span>{entry.kind === "guide" ? "查询指引" : entry.responsibility}</span><span>{entry.source[0].split(" · ")[0]}</span>{entry.discoveredBy ? <span>知乎发现</span> : null}</p></div>
+              <div><h4>{entry.title}</h4><p><span>{entry.kind === "guide" ? "查询指引" : entry.kind === "customs" ? "海关要求" : "产品要求"}</span><span>{entry.source[0].split(" · ")[0]}</span>{entry.discoveredBy ? <span>知乎发现</span> : null}</p></div>
               <span className={styles.chevron} aria-hidden="true"><Icon name="chevron" size={18} /></span>
             </summary>
             <div className={styles.details}>
-              <dl><dt>适用范围</dt><dd>{entry.scope}</dd><dt>负责方</dt><dd>{entry.responsibility}</dd></dl>
+              <p className={styles.referenceNote}>通用参考；具体商机的适用性与完成状态请在 Twin 中核对。</p>
+              <dl>{entry.scope ? <><dt>适用范围</dt><dd>{entry.scope}</dd></> : null}{entry.responsibility ? <><dt>通常负责方</dt><dd>{entry.responsibility}</dd></> : null}</dl>
               <p>{entry.detail}</p>
-              <h5>需核对的资料</h5>
-              <ul>{entry.documents.map((document) => <li key={document}>{document}</li>)}</ul>
+              {entry.documents?.length ? <><h5>{entry.kind === "guide" ? "查询所需信息" : "通常需核对的资料"}</h5><ul>{entry.documents.map((document) => <li key={document}>{document}</li>)}</ul></> : null}
               <div className={styles.sources}>
                 {[entry.source, ...(entry.alternate ? [entry.alternate] : []), ...(entry.discoveredBy ? [entry.discoveredBy] : [])].map(([name, url]) =>
                   <a key={url} href={url} target="_blank" rel="noreferrer"><Icon name="arrow" size={15} />{name}</a>)}
@@ -150,11 +171,20 @@ export function ComplianceWorkspace() {
             </div>
           </details>)}
         </div>
+
+      </section>
+    </div>
+    <section className={styles.marketConnections} aria-label="公司所在市场">
+      <div className={styles.relationshipHeading}><h3>公司所在市场</h3><span><i className={styles.activeDot} />进行中商机 <i className={styles.inactiveDot} />无进行中商机</span></div>
+      <div className={styles.marketButtons}>{markers.map(item => <button type="button" key={item.market.code} aria-pressed={market.code === item.market.code} data-active={item.activeDeals > 0} onClick={() => choose(item.market)} aria-label={`${item.market.name} · ${item.companyCount} 家公司 · ${item.activeDeals ? `${item.activeDeals} 个进行中商机` : "无进行中商机"}`}>
+        <i />{item.market.name}<span>{item.companyCount} 家公司 · {item.activeDeals ? `${item.activeDeals} 个进行中` : "无进行中商机"}</span>
+      </button>)}</div>
+      <p>国家级标记，非公司办公地址。</p>
+      {relationships.some(item => !markets.some(market => market.code === item.code)) ? <p>部分公司注册地未提供或暂未覆盖，仍可在公司页面查看。</p> : null}
+    </section>
         {current?.data ? <footer className={styles.libraryFooter}>
           <span>默认资料整理于 <time dateTime={current.data.reviewedOn}>{current.data.reviewedOn}</time></span>
           <p>{hasIndustryRules ? "具体要求按商品、用途和交易条件核对。" : "此行业提供官方查询入口，具体法规条目待补充。"}</p>
         </footer> : null}
-      </section>
-    </div>
   </div>;
 }

@@ -2,12 +2,13 @@ import { TwinDetailWorkspace } from "@/components/twin-detail-workspace";
 
 export default async function TwinDetailPage({ params, searchParams }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ finding?: string | string[]; view?: string | string[] }>;
+  searchParams: Promise<{ finding?: string | string[]; view?: string | string[]; from_company?: string | string[] }>;
 }) {
   const { id } = await params;
-  const { finding, view } = await searchParams;
+  const { finding, view, from_company } = await searchParams;
   return <TwinDetailWorkspace
     dealId={id}
+    returnCompanyId={typeof from_company === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(from_company) ? from_company : undefined}
     initialEvidence={view === "evidence"}
     feishuUpload={view === "upload"}
     initialFinding={typeof finding === "string" ? finding : undefined}

@@ -4,13 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import Field, StringConstraints, ValidationError
+from pydantic import Field, StringConstraints, ValidationError, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
-from typing_extensions import Annotated
 
 from app.api.schemas import StrictModel
 from app.auth import Identity
@@ -24,6 +23,21 @@ from app.services.documents import parse_enquiry_pdf
 from app.services.product_documents import ingest_product_document
 
 WorkflowKey = Literal["equipment", "spares", "buyer_inspection", "document_review"]
+CoreOwner = Literal["bd", "engineering", "qa", "compliance"]
+CORE_OWNER_KEYS = frozenset({"bd", "engineering", "qa", "compliance"})
+OwnerLabel = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+MemberDescription = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+]
+ResponsibilityKey = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)
+]
+ResponsibilityLabel = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
+]
+ResponsibilityDescription = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)
+]
 FieldKey = Literal[
     "company_name",
     "jurisdiction",
@@ -76,6 +90,13 @@ class WorkflowOption(StrictModel):
     description: str
 
 
+class AdditionalResponsibility(StrictModel):
+    key: ResponsibilityKey
+    label: ResponsibilityLabel
+    description: ResponsibilityDescription
+    owner_id: UUID | None = None
+
+
 class OnboardingView(StrictModel):
     files: list[DraftFile]
     workflows: list[WorkflowOption]
@@ -86,11 +107,23 @@ class OnboardingView(StrictModel):
 
 
 class WorkflowSettings(StrictModel):
-    owners: dict[Literal["bd", "engineering", "qa", "compliance"], UUID] = Field(
-        default_factory=dict
+    owners: dict[CoreOwner, UUID] = Field(default_factory=dict)
+    owner_labels: dict[CoreOwner, OwnerLabel] = Field(default_factory=dict, max_length=4)
+    member_descriptions: dict[UUID, MemberDescription] = Field(default_factory=dict, max_length=100)
+    additional_responsibilities: list[AdditionalResponsibility] = Field(
+        default_factory=list, max_length=20
     )
     escalation_hours: int = Field(default=24, ge=1, le=168)
     require_adverse_news: bool = False
+
+    @model_validator(mode="after")
+    def validate_responsibility_keys(self) -> WorkflowSettings:
+        keys = [item.key.casefold() for item in self.additional_responsibilities]
+        if len(keys) != len(set(keys)):
+            raise ValueError("Additional responsibility keys must be unique")
+        if CORE_OWNER_KEYS.intersection(keys):
+            raise ValueError("Additional responsibility keys cannot replace core owners")
+        return self
 
 
 class ProductReview(StrictModel):
@@ -374,16 +407,26 @@ def pinned_workflow(workspace: Workspace, choice: WorkflowKey | None = None) -> 
 def save_workflow_settings(db: Session, actor: Identity, body: WorkflowSettings) -> OnboardingView:
     require_owner(actor)
     workspace = lock_workspace(db, actor)
-    members = set(
-        db.scalars(
-            select(Membership.user_id).where(
-                Membership.workspace_id == workspace.id,
-                Membership.user_id.in_(list(body.owners.values())),
+    owner_ids = set(body.owners.values())
+    metadata_member_ids = set(body.member_descriptions)
+    metadata_member_ids.update(
+        item.owner_id for item in body.additional_responsibilities if item.owner_id is not None
+    )
+    referenced_member_ids = owner_ids | metadata_member_ids
+    members = set()
+    if referenced_member_ids:
+        members = set(
+            db.scalars(
+                select(Membership.user_id).where(
+                    Membership.workspace_id == workspace.id,
+                    Membership.user_id.in_(referenced_member_ids),
+                )
             )
         )
-    )
-    if not set(body.owners.values()) <= members:
+    if not owner_ids <= members:
         raise APIError(422, "invalid_workflow_owner", "请选择本工作区成员。")
+    if not metadata_member_ids <= members:
+        raise APIError(422, "invalid_workflow_member", "请选择本工作区中启用的成员。")
     settings = body.model_dump(mode="json")
     setup = workspace.setup or {}
     if settings != setup.get("settings"):

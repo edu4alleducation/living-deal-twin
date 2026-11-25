@@ -43,6 +43,7 @@ function stageOptions(): Array<{ value: Stage; label: string }> {
 
 type TwinDetailProps = {
   dealId: string;
+  returnCompanyId?: string;
   initialFinding?: string;
   initialEvidence?: boolean;
   feishuUpload?: boolean;
@@ -52,7 +53,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-function TwinDetailContent({ dealId, initialFinding, initialEvidence, feishuUpload }: TwinDetailProps) {
+function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, feishuUpload }: TwinDetailProps) {
   const sessionState = useSession();
   const nativeEvidence = sessionState.source === "backend";
   const [deal, setDeal] = useState<DealDetail | null>(null);
@@ -60,7 +61,7 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence, feishuUplo
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
-  const deliveryCase = useDeliveryCase(dealId, deal?.revision, nativeEvidence && deal?.status === "active");
+  const deliveryCase = useDeliveryCase(dealId, deal?.revision, Boolean(sessionState.session) && deal?.status === "active");
   const ongoing = deliveryCase.data?.phase === "ongoing";
   const { schedule, setSchedule, error: scheduleError } = useSchedule(ongoing);
   const currentOrder = schedule?.orders.find(order => order.deal_id === dealId);
@@ -249,7 +250,7 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence, feishuUplo
       const accepted = await productApi.refreshDeal(deal.id, deal.revision);
       await pollJob(accepted.job_id);
     } catch (reason) {
-      setError(apiMessage(reason, "重新评估未能提交。"));
+      setError(apiMessage(reason, "刷新未能提交。"));
     } finally {
       setBusyAction(null);
     }
@@ -427,15 +428,13 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence, feishuUplo
   if (error && !deal) return <ErrorState message={error} onRetry={() => { setLoading(true); setReloadToken((value) => value + 1); }} />;
   if (!deal) return <EmptyState icon="grid" title="Twin 不存在或已移除" description="返回 Twins 列表，打开工作区中仍可访问的机会。" action={<Link href="/twins"><Button>返回 Twins</Button></Link>} />;
 
+  const companyBack = returnCompanyId && deal.parties.some(party => party.company_id === returnCompanyId) ? `/companies/${returnCompanyId}` : null;
+
   return <div className={styles.page}>
     <div className={styles.toolbar}>
-      <Link href="/twins" className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>全部商机</Link>
+      <Link href={companyBack ?? "/twins"} className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>{companyBack ? "返回公司资料" : "全部商机"}</Link>
       <div className={styles.tools}>
-        {deal.actions.length || deal.active_jobs.some((job) => job.status === "needs_review") ? (
-          <button type="button" className={styles.tool} onClick={() => selectSection("actions")}>待办</button>
-        ) : null}
-        {deal.activity.length ? <button type="button" className={styles.tool} onClick={() => selectSection("activity")}>活动记录</button> : null}
-        <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />重新评估</button>
+        <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} title="检查来源更新与证据有效期；不会重新运行全部风险调查" aria-label="刷新" onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />刷新</button>
         <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("edit") || !sessionState.session?.capabilities.includes("deal_write")} onClick={() => { setDraftTitle(deal.title); setDraftStage(deal.commercial_stage); setEditing(true); }}><Icon name="edit" size={14} />编辑</button>
       </div>
     </div>
@@ -443,6 +442,11 @@ function TwinDetailContent({ dealId, initialFinding, initialEvidence, feishuUplo
       <h1>{deal.title}</h1>
       <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : stageLabel(deal.commercial_stage)}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
     </header>
+    <nav className={styles.detailNav} aria-label="商机详情">
+      <button type="button" aria-current={!["actions", "activity"].includes(panel) ? "page" : undefined} onClick={() => selectSection(ongoing ? "delivery" : "requirements")}>概览</button>
+      <button type="button" aria-current={panel === "actions" ? "page" : undefined} onClick={() => selectSection("actions")}>待办{deal.actions.filter(action => action.state === "open").length ? ` · ${deal.actions.filter(action => action.state === "open").length}` : ""}</button>
+      <button type="button" aria-current={panel === "activity" ? "page" : undefined} onClick={() => selectSection("activity")}>活动记录</button>
+    </nav>
     {feishuUpload ? <div className={styles.notice}>
       <span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span>
       <Button disabled={!nativeEvidence || busyAction !== null || saving ||
