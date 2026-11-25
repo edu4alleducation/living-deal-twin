@@ -995,7 +995,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
           const status = order ? scheduleStatus(order) : { tone: "muted", label: "可用" } as const;
           return <li key={slot.start} className="signal-inset grid gap-2 rounded-xl p-3 text-sm">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold tabular-nums text-white">{benchTime.format(new Date(slot.start))}–{benchTime.format(new Date(slot.end))}</span>
+              <span className="font-semibold tabular-nums text-white">{benchTime.format(new Date(slot.start))}–{benchTime.format(new Date(assignment?.test_end ?? slot.end))}</span>
               <StatusPill tone={status.tone}>{status.label}</StatusPill>
             </div>
             {order && assignment ? <>

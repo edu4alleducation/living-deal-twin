@@ -662,7 +662,7 @@ test('owner workspace reset requires confirmation and retries cleanup only', asy
 
 test('buyer confirmation opens blank delivery inputs before showing the shared schedule', async ({ page }) => {
   const oldSlot = { label: '已有订单时段', start: '2026-11-24T09:00:00+08:00', end: '2026-11-24T10:00:00+08:00' };
-  const newSlot = { label: '本单验收时段', start: '2026-11-25T13:00:00+08:00', end: '2026-11-25T14:00:00+08:00' };
+  const newSlot = { label: '本单验收时段', start: '2026-11-25T13:00:00+08:00', end: '2026-11-25T15:00:00+08:00' };
   const alternativeSlot = { label: '备选验收时段', start: '2026-11-26T13:00:00+08:00', end: '2026-11-26T14:00:00+08:00' };
   const receipt = { at: '2026-11-21T12:00:00+08:00' };
   const freight = {
@@ -726,7 +726,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
       ...(confirmed ? [{
         deal_id: dealId, title: '本单验收', revision: 3, record: record(),
         assignment: saved ? {
-          slot: newSlot, test_end: newSlot.end, freight,
+          slot: newSlot, test_end: '2026-11-25T14:00:00+08:00', freight,
           mode: videoDeclined ? 'remote_declined' : disrupted ? 'remote_pending' : 'onsite', lateness_seconds: 0,
         } : null,
         recommended_recovery: videoDeclined ? 'onsite' : disrupted ? 'video' : null,
@@ -825,10 +825,10 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
   await expect(page.getByText('原时段暂留 · 11/25 13:00', { exact: true })).toBeVisible();
   videoDeclined = true;
-  await page.reload();
   await expect(calendar.getByRole('heading', { name: '买方已拒绝视频验收' })).toBeVisible();
   await expect(calendar.getByRole('button', { name: '视频验收', exact: true })).toHaveCount(0);
   await expect(calendar.getByRole('button', { name: /改期现场验收 推荐/ })).toHaveAttribute('aria-pressed', 'true');
+  await picker.selectOption(alternativeSlot.start);
   await expect(calendar.getByText('11/29 05:00 到货 · 预计晚到 12 小时')).toBeVisible();
   await expect(calendar.getByRole('link', { name: '委托现场代表 · 知乎调研' })).toBeVisible();
   await expect(calendar.getByText('原时段暂留', { exact: false })).toBeVisible();
@@ -850,6 +850,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await fourWeeks.getByRole('button', { name: /11\/25周三，1 项验收/ }).click();
   const dayDetails = page.getByRole('dialog', { name: /11\/25周三/ });
   await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toHaveAttribute('href', `/twins/${dealId}`);
+  await expect(dayDetails.getByText(/13:00\s*–\s*14:00/)).toBeVisible();
   await expect(dayDetails.getByText('预计到货 11/28 05:00')).toBeVisible();
   await expect(dayDetails.getByRole('button', { name: '编辑交付条件' })).toBeVisible();
   await page.keyboard.press('Escape');
