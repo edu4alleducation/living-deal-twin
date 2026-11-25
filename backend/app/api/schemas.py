@@ -127,6 +127,7 @@ class ActionResponse(StrictModel):
     action_type: str
     state: ActionState
     finding_id: uuid.UUID | None = None
+    assignee_name: str | None = None
     allowed_commands: list[Literal["supply_evidence", "acknowledge", "dismiss"]] = Field(
         default_factory=list
     )

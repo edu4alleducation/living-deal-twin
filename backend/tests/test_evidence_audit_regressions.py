@@ -390,3 +390,148 @@ def test_owner_accepts_only_named_advisory_and_records_quote_snapshot(webhooks):
             db, twin, screenings, status="met", explanation="Different screening receipt"
         )
         assert case_view(db, twin).phase == "review"
+
+
+def test_trade_review_is_evidence_bound_and_reopens_approval(webhooks):
+    from datetime import timedelta
+
+    from app.services.trade_review import review, submit
+
+    _, _, _, _, sessions = webhooks
+    checks = [
+        Check("counterparty_screening", "screening", "met", "Screened"),
+        Check("counterparty_identity", "identity", "met", "Identity verified"),
+        Check("market_export", "export", "unresolved", "Resolve origin restrictions"),
+        Check("market_import", "import", "unresolved", "Resolve destination restrictions"),
+    ]
+    pdf = _text_pdf(["Broker assessment: P100 pump, tariff classification 8413.70."])
+    with sessions.begin() as db:
+        twin, _ = setup_deal(db, catalog=True, checks=checks)
+        twin.workflow = {"key": "buyer_inspection", "owners": {"qa": str(ACTOR.user_id)}}
+        db.flush()
+        assert case_view(db, twin).blockers == ["出口合规", "进口合规"]
+        assert case_view(db, twin).packet.questions_en
+
+        export = submit(db, ACTOR, twin.id, twin.revision, "market_export", pdf, "origin.pdf")
+        candidate = next(item for item in export.trade_reviews if item.key == "market_export")
+        with pytest.raises(APIError) as unassigned:
+            review(db, Identity(uuid4(), ACTOR.workspace_id, "editor", "unassigned"),
+                   twin.id, twin.revision, "market_export", candidate.document_id,
+                   "accept", "Reviewer has no assignment", "841370", None)
+        assert unassigned.value.status_code == 403
+        with pytest.raises(APIError) as expired:
+            review(db, ACTOR, twin.id, twin.revision, "market_export", candidate.document_id,
+                   "accept", "Proof expired yesterday", "841370", utc_now() - timedelta(days=1))
+        assert expired.value.code == "trade_evidence_expired"
+        with pytest.raises(APIError) as wrong_scope:
+            review(db, ACTOR, twin.id, twin.revision, "market_import", candidate.document_id,
+                   "accept", "This was for export", "841370", None)
+        assert wrong_scope.value.code == "trade_evidence_changed"
+        with pytest.raises(APIError) as wrong_code:
+            review(db, ACTOR, twin.id, twin.revision, "market_export", candidate.document_id,
+                   "accept", "This file has a different code", "850110", None)
+        assert wrong_code.value.code == "trade_code_unsupported"
+        result = review(db, ACTOR, twin.id, twin.revision, "market_export", candidate.document_id,
+                        "accept", "Reviewed origin report for product and shipment", "841370", None)
+        assert result.blockers == ["进口合规"]
+
+        submit(db, ACTOR, twin.id, twin.revision, "market_import",
+               _text_pdf(["Destination broker assessment for P100. Commodity code 841370."]), "destination.pdf")
+        candidate = next(item for item in case_view(db, twin).trade_reviews if item.key == "market_import")
+        assert candidate.document_id
+        result = review(db, ACTOR, twin.id, twin.revision, "market_import", candidate.document_id,
+                        "accept", "Checked destination restrictions for buyer and product", "841370", None)
+        assert not result.blockers
+        approved, _ = decide_quote(db, ACTOR, twin.id, twin.revision, "approve_quote")
+        assert approved.phase == "awaiting_buyer"
+        assert not approved.packet.questions_en
+        result = submit(db, ACTOR, twin.id, twin.revision, "market_import",
+                        _text_pdf(["Broker correction: licence required. Commodity code 841370."]), "correction.pdf")
+        assert result.phase == "review"
+        assert result.blockers == ["进口合规"]
+        candidate = next(item for item in result.trade_reviews if item.key == "market_import")
+        rejected = review(db, ACTOR, twin.id, twin.revision, "market_import", candidate.document_id,
+                          "reject", "Licence is still missing", None, None)
+        assert rejected.blockers == ["进口合规"]
+        assert len(rejected.record.quote_history) == 1
+
+
+def test_trade_review_http_notifies_the_original_feishu_thread(webhooks):
+    from app.db.models import Opportunity
+    from app.integrations.feishu_models import FeishuInbox
+    from tests.test_feishu import DRAIN_AUTH, ROOT
+
+    client, settings, deliveries, _, sessions = webhooks
+    checks = [
+        Check("counterparty_screening", "screening", "met", "Screened"),
+        Check("counterparty_identity", "identity", "met", "Identity verified"),
+        Check("market_import", "import", "unresolved", "Destination proof required"),
+        Check("market_export", "export", "unresolved", "Origin proof required"),
+    ]
+    with sessions.begin() as db:
+        twin, _ = setup_deal(db, catalog=True, checks=checks)
+        db.get(Opportunity, twin.opportunity_id).market = "DE"
+        twin.workflow = {"key": "buyer_inspection", "owners": {
+            "qa": str(ACTOR.user_id), "compliance": str(ACTOR.user_id),
+        }}
+        path = f"/api/v1/deals/{twin.id}/delivery"
+        db.add(FeishuInbox(
+            event_key=uuid4(), app_id=settings.feishu_app_id, tenant_key=settings.feishu_tenant_key,
+            chat_id=settings.feishu_test_chat_id, actor_open_id=next(iter(settings.feishu_user_bindings)),
+            user_id=ACTOR.user_id, workspace_id=ACTOR.workspace_id, operation="create_enquiry",
+            parameters={"deal_id": str(twin.id), "sent_message_id": "om_trade_thread"},
+            received_at=utc_now(), available_at=utc_now(), finished_at=utc_now(),
+        ))
+
+    def assert_card(*expected):
+        result = client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()
+        assert result["delivered"] == 1, result
+        assert all(text in deliveries[-1]["content"] for text in expected)
+        with sessions() as db:
+            sent = db.scalar(select(FeishuInbox).where(
+                FeishuInbox.operation == "delivery_update", FeishuInbox.finished_at.is_not(None),
+            ).order_by(FeishuInbox.finished_at.desc()).limit(1))
+            assert sent.parameters["reply_to"] == "om_trade_thread"
+
+    current = client.get(path).json()
+    assert "Warennummer" in current["packet"]["questions_de"]
+    owner = current["qa_owner"]
+    assert owner
+    assert all(item["assignee_name"] == owner for item in current["packet"]["items"]
+               if item["label"] in ("进口合规", "出口合规"))
+    for key, text in [("market_export", "Origin review"), ("market_import", "Destination review")]:
+        document = _text_pdf([f"{text}, P100 pump, commodity code 841370."])
+        post = client.post(f"{path}/trade/{key}/evidence",
+                           files={"file": (f"{key}.pdf", document, "application/pdf")},
+                           data={"base_revision": current["revision"]})
+        assert post.status_code == 200, post.json()
+        assert_card("报价核验待完成", owner)
+        current = post.json()
+        item = next(item for item in current["trade_reviews"] if item["key"] == key)
+        decision = {
+            "base_revision": current["revision"], "document_id": item["document_id"],
+            "decision": "accept", "reason": f"{text} confirms applicable restrictions are resolved",
+            "commodity_code": "841370",
+        }
+        stale = client.post(f"{path}/trade/{key}/decision", json={
+            **decision, "base_revision": current["revision"] - 1,
+        })
+        assert stale.status_code == 409
+        verified = client.post(f"{path}/trade/{key}/decision", json=decision)
+        assert verified.status_code == 200, verified.json()
+        current = verified.json()
+        assert_card("报价核验待完成" if current["blockers"] else "报价待审批")
+    assert current["blockers"] == []
+    approved = client.post(path + "/decision", json={
+        "base_revision": current["revision"], "decision": "approve_quote",
+    }).json()
+    assert approved["phase"] == "awaiting_buyer"
+    assert_card("报价已批准")
+    accepted = client.post(path + "/decision", json={
+        "base_revision": approved["revision"], "decision": "confirm_buyer",
+        "reason": "Purchasing confirmed by email reference PQ-62",
+    }).json()
+    assert accepted["phase"] == "ongoing"
+    assert accepted["record"]["order"]["actor"] == str(ACTOR.user_id)
+    assert "PQ-62" in accepted["record"]["order"]["text"]
+    assert_card("买方已接受", owner, "可用时段")

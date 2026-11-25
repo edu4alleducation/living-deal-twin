@@ -557,6 +557,12 @@ def review_pdf(
     )
     if doc is None:
         raise APIError(404, "not_found", "Document not found", {})
+    from app.services.trade_review import SOURCE_SYSTEM
+
+    evidence = db.get(Evidence, doc.id)
+    snapshot = db.get(SourceSnapshot, evidence.source_snapshot_id) if evidence else None
+    if snapshot and snapshot.source_system == SOURCE_SYSTEM:
+        raise APIError(409, "trade_review_required", "请在报价审批中复核贸易资料。")
     if doc.review_state != "pending":
         raise APIError(409, "already_reviewed", "This document has already been reviewed", {})
     if decision == "accept" and (reference_id is not None or units is not None):

@@ -3,6 +3,7 @@
     {
       "action_type": "clarify_and_prepare",
       "allowed_commands": [],
+      "assignee_name": null,
       "finding_id": null,
       "id": "00000000-0000-4000-8000-000000000070",
       "state": "open",
@@ -11,6 +12,7 @@
     {
       "action_type": "screening_review",
       "allowed_commands": [],
+      "assignee_name": null,
       "finding_id": null,
       "id": "00000000-0000-4000-8000-000000000071",
       "state": "open",

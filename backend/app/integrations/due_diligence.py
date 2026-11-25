@@ -487,6 +487,7 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
                     payload_hash({"url": url, "summary": summary}),
                     url,
                     summary=summary,
+                        metadata={"curated_reference": True},
                 )
                 for ref, title, path, summary in references
                 for url in [f"https://www.customs.gov.sg/{path}"]
@@ -514,7 +515,8 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
             datetime.now(UTC),
             [
                 ProviderItem(
-                    ref, title, payload_hash({"url": url, "summary": summary}), url, summary=summary
+                    ref, title, payload_hash({"url": url, "summary": summary}), url,
+                    summary=summary, metadata={"curated_reference": True},
                 )
                 for ref, title, url, summary in references
             ],

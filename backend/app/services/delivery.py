@@ -13,7 +13,10 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
 from app.auth import Identity
-from app.db.models import Action, Deal, DealEvent, Evidence, Finding, FindingEvidence, Requirement, Workspace, utc_now
+from app.db.models import (
+    Action, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
+    User, Workspace, utc_now,
+)
 from app.errors import APIError
 from app.services.mutations import lock_deal, require_editor, require_revision
 
@@ -147,6 +150,7 @@ class QuotePacketItem(StrictModel):
     explanation: str
     evidence_ids: list[UUID]
     assignee: UUID | None = None
+    assignee_name: str | None = None
     exception: str | None = None
     pending_evidence_review: bool = False
 
@@ -157,6 +161,7 @@ class QuotePacket(StrictModel):
     blockers: list[str]
     questions_zh: str | None = None
     questions_en: str | None = None
+    questions_de: str | None = None
     approved_by: UUID | None = None
     approved_at: datetime | None = None
 
@@ -181,6 +186,13 @@ class DeliveryRecord(StrictModel):
     latest_update: Receipt | None = None
 
 
+class TradeReviewItem(StrictModel):
+    key: Literal["market_export", "market_import"]
+    status: str
+    document_id: UUID | None = None
+    filename: str | None = None
+
+
 class DeliveryCase(StrictModel):
     revision: int
     phase: Literal["review", "awaiting_buyer", "ongoing", "rejected"]
@@ -190,6 +202,9 @@ class DeliveryCase(StrictModel):
     packet: QuotePacket | None = None
     exceptions: list[str] = Field(default_factory=list)
     waivable_risk: UUID | None = None
+    trade_reviews: list[TradeReviewItem] = Field(default_factory=list)
+    trade_reviewer_id: UUID | None = None
+    qa_owner: str | None = None
 
 
 class Assignment(StrictModel):
@@ -347,6 +362,24 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
     return list(dict.fromkeys(blockers)), sorted(approved)
 
 
+def workflow_owners(db: Session, deal: Deal) -> dict[str, tuple[UUID, str]]:
+    configured = (deal.workflow or {}).get("owners", {})
+    if not configured:
+        return {}
+    members = {str(user_id): (user_id, name) for user_id, name in db.execute(select(User.id, User.display_name).join(
+        Membership, Membership.user_id == User.id,
+    ).where(Membership.workspace_id == deal.workspace_id)) if name}
+    return {role: members[str(user_id)] for role, user_id in configured.items() if str(user_id) in members}
+
+
+def review_owner_role(finding: Finding | None, requirement_type: str | None) -> str:
+    if requirement_type == "technical":
+        return "engineering"
+    if finding is None or finding.check_key in {"market_import_clearance", "market_import_research"}:
+        return "bd"
+    return "compliance"
+
+
 def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacket:
     from app.db.workflows import EvidenceDocument
 
@@ -365,7 +398,7 @@ def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacke
         ids = references.setdefault(finding_id, [])
         if evidence_id not in ids:
             ids.append(evidence_id)
-    owners = (deal.workflow or {}).get("owners", {})
+    owners = workflow_owners(db, deal)
     exceptions = {risk.finding_id: risk.receipt.text for risk in record_for(deal).accepted_risks}
     pending_documents = set(db.scalars(select(EvidenceDocument.id).where(
         EvidenceDocument.workspace_id == deal.workspace_id, EvidenceDocument.deal_id == deal.id,
@@ -373,18 +406,28 @@ def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacke
     )))
     items = []
     questions = []
+    import_questions = []
+    now = utc_now()
     for finding, requirement in rows:
-        role = "engineering" if requirement and requirement.type == "technical" else "compliance"
+        role = review_owner_role(finding, requirement.type if requirement else None)
         label = requirement.label if requirement else CHECK_LABELS.get(
             finding.check_key, "其他核验记录",
         )
         evidence_ids = references.get(finding.id, [])
+        assignee, assignee_name = owners.get(role, (None, None))
+        expired = finding.valid_until and _utc(finding.valid_until) <= now
+        status = "stale" if finding.status == "met" and expired else finding.status
         items.append(QuotePacketItem(
-            label=label, status=finding.status, explanation=finding.explanation,
-            evidence_ids=evidence_ids, assignee=owners.get(role),
+            label=label, status=status,
+            explanation=f"有效期已过。{finding.explanation}" if status == "stale" else finding.explanation,
+            evidence_ids=evidence_ids, assignee=assignee, assignee_name=assignee_name,
             exception=exceptions.get(finding.id),
             pending_evidence_review=bool(pending_documents.intersection(evidence_ids)),
         ))
+        if (finding.check_key == "market_import" or
+                (finding.check_key == "market_import_clearance" and finding.kind == "buyer_import_clearance")
+        ) and status in {"unresolved", "not_met", "stale"}:
+            import_questions.append(finding.check_key)
         rule = requirement.rule_inputs_json or {} if requirement else {}
         if (requirement and finding.status != "met" and rule.get("model") and rule.get("metric")
                 and isinstance(rule.get("value"), (int, float)) and rule.get("unit")):
@@ -394,10 +437,25 @@ def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacke
                 + (f" ({conditions})" if conditions else "")
             )
     lines = "\n".join(f"• {item}" for item in questions)
+    zh = [f"请确认以下验收指标及测试条件，并告知可接受的证明形式。\n{lines}"] if lines else []
+    en = [f"Could you confirm the acceptance criteria and test conditions below, and let us know which forms of evidence you accept?\n{lines}"] if lines else []
+    de = []
+    if "market_import" in import_questions:
+        zh.append("请贵方或报关行提供本批货物的商品编码、适用进口限制或许可证，以及相应的书面依据。")
+        en.append("Could you or your customs broker provide the commodity code, any applicable import restrictions or licences, and the supporting documents for this shipment?")
+        de.append("Könnten Sie oder Ihr Zollagent uns die Warennummer, etwaige Einfuhrbeschränkungen oder Genehmigungen sowie die entsprechenden Nachweise für diese Sendung mitteilen?")
+    if "market_import_clearance" in import_questions:
+        zh.append("请确认进口申报主体的公司全称、在本批货物清关中使用的 EORI，以及报关行的角色。")
+        en.append("Could you confirm the legal name of the importer, whose EORI will be used for this shipment, and the customs broker's role?")
+        de.append("Könnten Sie bitte den vollständigen Firmennamen des Einführers, die für diese Sendung verwendete EORI-Nummer und die Rolle des Zollagenten bestätigen?")
+    from app.integrations.due_diligence import market_key
+
+    opportunity = db.get(Opportunity, deal.opportunity_id) if de and deal.opportunity_id else None
     return QuotePacket(
         revision=deal.revision, items=items, blockers=blockers,
-        questions_zh=f"请确认以下验收指标及测试条件，并告知可接受的证明形式。\n{lines}" if lines else None,
-        questions_en=f"Could you confirm the acceptance criteria and test conditions below, and let us know which forms of evidence you accept?\n{lines}" if lines else None,
+        questions_zh="\n\n".join(zh) or None,
+        questions_en="\n\n".join(en) or None,
+        questions_de="\n\n".join(de) if opportunity and market_key(opportunity.market or "") == "DE" else None,
     )
 
 
@@ -427,6 +485,8 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
 
 
 def case_view(db: Session, deal: Deal) -> DeliveryCase:
+    from app.services.trade_review import review_items
+
     record = record_for(deal)
     if deal.commercial_stage == "lost" or record.rejected:
         return DeliveryCase(revision=deal.revision, phase="rejected", blockers=[], record=record)
@@ -445,12 +505,17 @@ def case_view(db: Session, deal: Deal) -> DeliveryCase:
             Finding.status == "unresolved",
             Finding.id.not_in([risk.finding_id for risk in record.accepted_risks]),
         ))
+    owners = workflow_owners(db, deal)
     return DeliveryCase(
         revision=deal.revision, phase=phase, blockers=[] if record.order else blockers,
         screening_hold=bool(screening) and not record.order, record=record,
         exceptions=blockers if record.order else [],
         packet=quotation_packet(db, deal, blockers),
         waivable_risk=waivable,
+        trade_reviews=review_items(db, deal),
+        trade_reviewer_id=owners.get("compliance", (None, None))[0],
+        qa_owner=owners.get("qa", (None, None))[1]
+        if (deal.workflow or {}).get("key") == "buyer_inspection" else None,
     )
 
 
@@ -522,7 +587,9 @@ def decide_quote(
     else:
         if current.phase != "awaiting_buyer":
             raise APIError(409, "quote_approval_required", "请先批准当前版本报价。")
-        receipt.text = "已确认买方接受"
+        receipt.text = "团队已记录买方接受"
+        if reason and reason.strip():
+            receipt.text += " · " + reason.strip()
         record.order = receipt
         deal.commercial_stage = "won"
         kind = "delivery.buyer_confirmed"

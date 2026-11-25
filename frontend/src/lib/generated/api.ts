@@ -265,6 +265,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/trade/{check}/decision": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide Trade Evidence */
+        post: operations["decide_trade_evidence_api_v1_deals__deal_id__delivery_trade__check__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/delivery/trade/{check}/evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Submit Trade Evidence */
+        post: operations["submit_trade_evidence_api_v1_deals__deal_id__delivery_trade__check__evidence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/documents": {
         parameters: {
             query?: never;
@@ -820,6 +854,8 @@ export interface components {
             action_type: string;
             /** Allowed Commands */
             allowed_commands?: ("supply_evidence" | "acknowledge" | "dismiss")[];
+            /** Assignee Name */
+            assignee_name?: string | null;
             /** Finding Id */
             finding_id?: string | null;
             /**
@@ -907,6 +943,13 @@ export interface components {
         };
         /** Body_submit_feishu_evidence_api_v1_deals__deal_id__feishu_evidence_post */
         Body_submit_feishu_evidence_api_v1_deals__deal_id__feishu_evidence_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_submit_trade_evidence_api_v1_deals__deal_id__delivery_trade__check__evidence_post */
+        Body_submit_trade_evidence_api_v1_deals__deal_id__delivery_trade__check__evidence_post: {
+            /** Base Revision */
+            base_revision: number;
             /** File */
             file: string;
         };
@@ -1195,6 +1238,8 @@ export interface components {
              * @enum {string}
              */
             phase: "review" | "awaiting_buyer" | "ongoing" | "rejected";
+            /** Qa Owner */
+            qa_owner?: string | null;
             record: components["schemas"]["DeliveryRecord"];
             /** Revision */
             revision: number;
@@ -1203,6 +1248,10 @@ export interface components {
              * @default false
              */
             screening_hold: boolean;
+            /** Trade Reviewer Id */
+            trade_reviewer_id?: string | null;
+            /** Trade Reviews */
+            trade_reviews?: components["schemas"]["TradeReviewItem"][];
             /** Waivable Risk */
             waivable_risk?: string | null;
         };
@@ -1915,6 +1964,8 @@ export interface components {
             blockers: string[];
             /** Items */
             items: components["schemas"]["QuotePacketItem"][];
+            /** Questions De */
+            questions_de?: string | null;
             /** Questions En */
             questions_en?: string | null;
             /** Questions Zh */
@@ -1926,6 +1977,8 @@ export interface components {
         QuotePacketItem: {
             /** Assignee */
             assignee?: string | null;
+            /** Assignee Name */
+            assignee_name?: string | null;
             /** Evidence Ids */
             evidence_ids: string[];
             /** Exception */
@@ -2277,6 +2330,41 @@ export interface components {
              * Format: date-time
              */
             start: string;
+        };
+        /** TradeDecision */
+        TradeDecision: {
+            /** Base Revision */
+            base_revision: number;
+            /** Commodity Code */
+            commodity_code?: string | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "accept" | "reject";
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Reason */
+            reason: string;
+            /** Valid Until */
+            valid_until?: string | null;
+        };
+        /** TradeReviewItem */
+        TradeReviewItem: {
+            /** Document Id */
+            document_id?: string | null;
+            /** Filename */
+            filename?: string | null;
+            /**
+             * Key
+             * @enum {string}
+             */
+            key: "market_export" | "market_import";
+            /** Status */
+            status: string;
         };
         /** TwinListResponse */
         TwinListResponse: {
@@ -3318,6 +3406,86 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RiskDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_trade_evidence_api_v1_deals__deal_id__delivery_trade__check__decision_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                check: "market_export" | "market_import";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TradeDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_trade_evidence_api_v1_deals__deal_id__delivery_trade__check__evidence_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                check: "market_export" | "market_import";
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_submit_trade_evidence_api_v1_deals__deal_id__delivery_trade__check__evidence_post"];
             };
         };
         responses: {

@@ -107,6 +107,16 @@ export const productApi = {
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/decision`, json("POST", body)),
     acceptDeliveryRisk: (dealId: string, body: Schemas["RiskDecision"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/risk`, json("POST", body)),
+    submitTradeEvidence(dealId: string, check: Schemas["TradeReviewItem"]["key"], revision: number, file: File) {
+        const body = new FormData();
+        body.set("file", file);
+        body.set("base_revision", String(revision));
+        return request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/trade/${check}/evidence`, {
+            method: "POST", body,
+        });
+    },
+    decideTradeEvidence: (dealId: string, check: Schemas["TradeReviewItem"]["key"], body: Schemas["TradeDecision"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/trade/${check}/decision`, json("POST", body)),
     updateDelivery: (dealId: string, body: Schemas["DeliveryPlanEdit"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`, json("PUT", body)),
     decideRecovery: (dealId: string, body: Schemas["RecoveryDecision"]) =>

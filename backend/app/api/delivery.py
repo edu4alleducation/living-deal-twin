@@ -3,7 +3,7 @@
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from pydantic import AwareDatetime, Field
 from sqlalchemy.orm import Session
 
@@ -15,7 +15,8 @@ from app.db.models import Workspace, utc_now
 from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_delivery_update
-from app.services import delivery
+from app.services import delivery, trade_review
+from app.services.documents import MAX_PDF_BYTES
 from app.services.mutations import lock_deal, require_revision
 
 router = APIRouter(prefix="/api/v1", tags=["delivery"])
@@ -29,6 +30,14 @@ class QuoteDecision(RevisionRequest):
 class RiskDecision(RevisionRequest):
     finding_id: UUID
     reason: str = Field(min_length=1, max_length=500)
+
+
+class TradeDecision(RevisionRequest):
+    document_id: UUID
+    decision: Literal["accept", "reject"]
+    reason: str = Field(min_length=1, max_length=500)
+    commodity_code: str | None = Field(default=None, max_length=24)
+    valid_until: AwareDatetime | None = None
 
 
 class DeliveryPlanEdit(RevisionRequest):
@@ -83,6 +92,39 @@ def accept_delivery_risk(
         db, identity, deal_id, body.base_revision, body.finding_id, body.reason,
     )
     enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "risk_accepted")
+    db.commit()
+    return result
+
+
+@router.post("/deals/{deal_id}/delivery/trade/{check}/evidence", response_model=delivery.DeliveryCase)
+def submit_trade_evidence(
+    deal_id: UUID,
+    check: trade_review.TradeCheck,
+    file: UploadFile = File(),
+    base_revision: int = Form(ge=1),
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> delivery.DeliveryCase:
+    result = trade_review.submit(db, identity, deal_id, base_revision, check,
+                                 file.file.read(MAX_PDF_BYTES + 1), file.filename or "evidence.pdf")
+    enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "trade_review")
+    db.commit()
+    return result
+
+
+@router.post("/deals/{deal_id}/delivery/trade/{check}/decision", response_model=delivery.DeliveryCase)
+def decide_trade_evidence(
+    deal_id: UUID,
+    check: trade_review.TradeCheck,
+    body: TradeDecision,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> delivery.DeliveryCase:
+    result = trade_review.review(db, identity, deal_id, body.base_revision, check, body.document_id,
+                                 body.decision, body.reason, body.commodity_code, body.valid_until)
+    enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "trade_review")
     db.commit()
     return result
 

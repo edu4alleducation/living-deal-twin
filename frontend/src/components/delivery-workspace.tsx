@@ -102,6 +102,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
   const [rejecting, setRejecting] = useState(false);
   const [rejectionReason, setRejectionReason] = useState("");
   const [riskReason, setRiskReason] = useState("");
+  const [buyerReply, setBuyerReply] = useState("");
   const { data, setData, retry } = state;
   if (!data) return state.error ? <p role="alert">{state.error}</p> : null;
   const canWrite = session?.capabilities.includes("deal_write");
@@ -114,7 +115,8 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
       const result = await productApi.decideDelivery(dealId, {
         base_revision: data.revision,
         decision,
-        reason: decision === "reject_deal" ? rejectionReason.trim() : undefined,
+        reason: decision === "reject_deal" ? rejectionReason.trim() :
+          decision === "confirm_buyer" ? buyerReply.trim() || undefined : undefined,
       });
       setData(result);
       onTransition(result.phase);
@@ -166,6 +168,14 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
     </div>
     {data.screening_hold ? <p className="text-sm text-amber-100">请在「风险」中核对 OpenSanctions 筛查记录。</p> : null}
     {data.record.rejected?.text ? <p className="text-sm text-slate-200">{data.record.rejected.text}</p> : null}
+    {canWrite && data.phase === "awaiting_buyer" ? <label className="block text-sm">
+      买方回复或沟通记录（选填）
+      <input className={fieldClass()} maxLength={500} value={buyerReply}
+        onChange={event => setBuyerReply(event.target.value)} />
+    </label> : null}
+    {data.record.order?.text ? <p className="text-sm">{data.record.order.text}</p> : null}
+    {data.phase === "ongoing" && data.qa_owner && !data.record.inputs ?
+      <p className="text-sm">验收交接 · {data.qa_owner} 请确认可用时段，再填写交付条件。</p> : null}
     {rejecting && canWrite && data.phase !== "rejected" ? <form className="space-y-3"
       onSubmit={event => { event.preventDefault(); void advance("reject_deal"); }}>
       <label className="block space-y-1 text-sm">
@@ -194,12 +204,93 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
         <div><Button type="submit" tone="quiet" disabled={busy || !riskReason.trim()}>记录风险处置</Button></div>
       </form>
     </details> : null}
+    {canWrite ? data.trade_reviews?.map(item => (
+      <TradeEvidenceForm key={item.key} item={item} dealId={dealId} revision={data.revision}
+        canReview={session?.role === "owner" || session?.user.id === data.trade_reviewer_id}
+        onEvidence={onEvidence} onChange={result => { setData(result); onTransition(result.phase); }} />
+    )) : null}
     {data.packet ? <QuotePacket packet={data.packet} onEvidence={onEvidence} /> : null}
     {data.record.quote_history?.map((packet) =>
       <QuotePacket key={packet.revision} packet={packet} historical onEvidence={onEvidence} />
     )}
     {error ? <p className="text-sm text-rose-200" role="alert">{error}</p> : null}
   </section>;
+}
+
+function TradeEvidenceForm({ item, dealId, revision, canReview, onEvidence, onChange }: {
+  item: Schemas["TradeReviewItem"];
+  dealId: string;
+  revision: number;
+  canReview: boolean;
+  onEvidence: (id: string) => void;
+  onChange: (result: Case) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [code, setCode] = useState("");
+  const [reason, setReason] = useState("");
+  const [expires, setExpires] = useState("");
+  const label = item.key === "market_export" ? "出口贸易资料" : "进口贸易资料";
+  const documentId = item.document_id;
+
+  async function run(action: () => Promise<Case>) {
+    setError("");
+    setBusy(true);
+    try {
+      onChange(await action());
+      setReason("");
+      setCode("");
+      setExpires("");
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function decide(decision: "accept" | "reject") {
+    if (!documentId || busy || !reason.trim()) return;
+    void run(() => productApi.decideTradeEvidence(dealId, item.key, {
+      base_revision: revision, document_id: documentId, decision, reason: reason.trim(),
+      commodity_code: decision === "accept" ? code.trim() : undefined,
+      valid_until: decision === "accept" && expires ? `${expires}T23:59:59+08:00` : undefined,
+    }));
+  }
+
+  return <details className="rounded-xl border border-white/15 p-3 text-sm">
+    <summary className="cursor-pointer font-medium">{label} · {documentId ? "待复核" :
+      item.status === "met" ? "已核对" : item.status === "not_met" ? "未通过" : "待补充"}</summary>
+    <label className="mt-2 block">上传{label} PDF
+      <input className="mt-1 block max-w-full" type="file" accept=".pdf,application/pdf" disabled={busy}
+        onChange={event => {
+          const file = event.target.files?.[0];
+          event.target.value = "";
+          if (file) void run(() => productApi.submitTradeEvidence(dealId, item.key, revision, file));
+        }} />
+    </label>
+    {documentId ? <button type="button" className="mt-2 text-teal-200 underline"
+      onClick={() => onEvidence(documentId)}>{item.filename || "查看待复核资料"}</button> : null}
+    {documentId && canReview ? <form className="mt-2 grid gap-2"
+      onSubmit={event => { event.preventDefault(); decide("accept"); }}>
+      <label>资料中的 HS 或商品编码
+        <input className={fieldClass()} maxLength={24} value={code} onChange={event => setCode(event.target.value)} />
+      </label>
+      <label>核对依据与结论
+        <textarea className={fieldClass()} rows={2} maxLength={500} value={reason}
+          placeholder="记录商品、适用范围、限制或许可证，以及核对依据"
+          onChange={event => setReason(event.target.value)} />
+      </label>
+      <label>有效期（选填，北京时间）
+        <input className={fieldClass()} type="date" value={expires} onChange={event => setExpires(event.target.value)} />
+      </label>
+      <div className="flex flex-wrap gap-2">
+        <Button type="submit" disabled={busy || !reason.trim() || !code.trim()}>复核通过</Button>
+        <Button type="button" tone="quiet" disabled={busy || !reason.trim()} onClick={() => decide("reject")}>复核未通过</Button>
+      </div>
+    </form> : null}
+    {busy ? <p role="status">正在提交…</p> : null}
+    {error ? <p role="alert" className="mt-2 text-rose-200">{error}</p> : null}
+  </details>;
 }
 
 function QuotePacket({ packet, historical = false, onEvidence }: {
@@ -219,13 +310,14 @@ function QuotePacket({ packet, historical = false, onEvidence }: {
     <ul className="mt-3 grid gap-3 text-sm">
       {packet.items.map((item, index) => <li key={index} className="space-y-1">
         <div>{item.status === "met" ? "✅" : item.status === "not_applicable" ? "—" : "⚠️"} {item.label}</div>
+        {item.assignee_name ? <p className="text-slate-300">负责人 · {item.assignee_name}</p> : null}
         <p className="text-slate-300">{item.explanation}</p>
         {item.exception ? <p className="text-amber-200">已接受的风险 · {item.exception}</p> : null}
         {item.evidence_ids.map((id, evidenceIndex) => <button type="button" key={id} onClick={() => onEvidence(id)}
           className="mr-3 text-xs text-teal-200 underline">来源 {evidenceIndex + 1}</button>)}
       </li>)}
     </ul>
-    {[["中文", packet.questions_zh], ["英文", packet.questions_en]].map(([language, text]) => text ?
+    {[["中文", packet.questions_zh], ["英文", packet.questions_en], ["德文", packet.questions_de]].map(([language, text]) => text ?
       <div key={language} className="mt-3 whitespace-pre-wrap rounded-lg bg-white/5 p-3 text-sm">
         <p>{text}</p>
         <Button type="button" tone="quiet" onClick={() => void copy(text, language || "")}>复制{language}草稿</Button>

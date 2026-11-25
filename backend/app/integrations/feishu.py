@@ -1550,8 +1550,18 @@ def _verification_card(
     if any(source.source_system == "feishu_pdf" for source in detail.provenance):
         materials = "已收到买方询盘。" + materials
     actions = [item for item in detail.actions if item.state == "open"]
-    pending = list(dict.fromkeys(item.title for item in actions))
+    pending = list(dict.fromkeys(
+        f"{item.title} · {item.assignee_name}" if item.assignee_name else item.title for item in actions
+    ))
     accepts_upload = any(item.action_type in EVIDENCE_ACTION_TYPES for item in actions)
+    approval = case_view(db, twin)
+    packet = approval.packet
+    if packet and approval.phase in {"review", "ongoing"}:
+        pending.extend(
+            f"{item.label} · {item.assignee_name}"
+            for item in packet.items if item.assignee_name
+            and item.label in (approval.blockers or approval.exceptions)
+        )
 
     screening = next(
         (item for item in detail.findings
@@ -1562,7 +1572,6 @@ def _verification_card(
         template = "orange"
         pending.insert(0, "在网页查看筛查详情，核对后再决定是否拒绝商机。")
     elif not pending:
-        approval = case_view(db, twin)
         if approval.phase == "review" and not approval.blockers:
             pending = ["核验已完成，请在网页批准报价。"]
     link = _case_link(settings, twin.id, screening.check_key if screening else None)
@@ -1583,6 +1592,8 @@ def _verification_card(
             ("已有资料", materials),
             *_verification_sections(detail),
             ("下一步", "\n".join(f"• {action}" for action in pending)),
+            ("买方沟通草稿", (packet.questions_de or packet.questions_en or "")
+             if packet and approval.phase == "review" else ""),
             ("提交方式", "请在此卡片的讨论中上传对应文件。" if accepts_upload else ""),
         ),
         template=template,
@@ -1783,13 +1794,19 @@ def _delivery_notification(
             sections=(("拒绝原因", receipt.text if receipt and receipt.text else ""),),
         )
     if case_view.phase == "review":
-        return _card("报价待审批", deal.title, _case_link(settings, deal.id))
+        return _verification_card(
+            db, settings, deal, "报价核验待完成" if case_view.blockers else "报价待审批",
+            result=_card_bullets(case_view.blockers),
+            template="orange" if case_view.blockers else "green",
+        )
     if case_view.phase == "awaiting_buyer":
         return _card("报价已批准", deal.title, _case_link(settings, deal.id),
                      sections=(("下一步", "收到买方同意后，请在网页确认买方已接受。"),))
     if not case_view.record.inputs:
-        return _card("买方已接受", deal.title, _case_link(settings, deal.id),
-                     sections=(("下一步", "请填写交付条件。"),))
+        handoff = (f"{case_view.qa_owner} 请确认验收可用时段，再填写交付条件。"
+                   if case_view.qa_owner else "请填写交付条件。")
+        return _card("买方已接受 · 团队已记录", deal.title, _case_link(settings, deal.id),
+                     sections=(("下一步", handoff),))
     workspace = db.get(Workspace, deal.workspace_id)
     snapshot = delivery.schedule(db, workspace)
     kind = job.parameters["kind"]
@@ -1992,6 +2009,20 @@ def _response_for(
         )
         return _delivery_card(settings, deal, result) if result else None
     if job.operation == "delivery_update":
+        if job.parameters.get("kind") == "trade_review":
+            if int(job.parameters["revision"]) != deal.revision:
+                return None
+            view = case_view(db, deal)
+            remaining = view.blockers or view.exceptions
+            result = _card_bullets(remaining)
+            if view.phase == "review" and not remaining:
+                result = "报价核验已完成，可在网页批准报价。"
+            return _verification_card(
+                db, settings, deal,
+                "报价核验待完成" if view.blockers else "贸易资料有待处理项" if remaining
+                else "报价待审批" if view.phase == "review" else "贸易资料已复核",
+                result=result, template="orange" if remaining else "green",
+            )
         if job.parameters.get("kind") == "readiness_escalation":
             if int(job.parameters["revision"]) != deal.revision:
                 return None

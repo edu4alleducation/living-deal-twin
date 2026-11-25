@@ -578,8 +578,9 @@ def _certificate_check(
     if expires and expires <= utc_now():
         return "not_met", expires, "证书所列有效期已过。"
     if re.search(r"\b(?:valid|current|authentic|verified)\b|有效|真伪|可核验", requirement.quote, re.I):
-        return "unresolved", expires, "已收到覆盖要求型号的文件，请核验签发机构和有效性。"
-    return "met", expires, "已收到与买方要求匹配的证书文件。签发机构的真实性待独立核验。"
+        return "unresolved", expires, "已核对文件型号范围。请通过签发机构核验证书真实性和有效性。"
+    date_note = "文件所列日期尚未到期。" if expires else "文件有效期未确认。"
+    return "met", expires, f"已核对买方要求的证书文件和型号范围。{date_note}签发机构待核验。"
 
 
 def _explicit_report(

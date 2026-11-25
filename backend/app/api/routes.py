@@ -172,7 +172,9 @@ def opportunity_summary(
     )
 
 
-def _action_response(action: Action, *, active: bool = True) -> ActionResponse:
+def _action_response(
+    action: Action, *, active: bool = True, assignee_name: str | None = None,
+) -> ActionResponse:
     commands = []
     if active and action.state == "open" and action.action_type != FEISHU_REPORT_ACTION:
         commands = (
@@ -186,11 +188,14 @@ def _action_response(action: Action, *, active: bool = True) -> ActionResponse:
         action_type=action.action_type,
         state=action.state,
         finding_id=action.finding_id,
+        assignee_name=assignee_name,
         allowed_commands=commands,
     )
 
 
 def _detail(db: Session, deal: Deal) -> DealDetail:
+    from app.services.delivery import review_owner_role, workflow_owners
+
     opportunity = (
         db.scalar(
             select(Opportunity).where(
@@ -272,6 +277,12 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         .where(Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id)
         .order_by(Action.id)
     ).all()
+    owners = workflow_owners(db, deal)
+    requirement_types = {item.id: item.type for item in requirements}
+    roles_by_finding = {
+        item.id: review_owner_role(item, requirement_types.get(item.requirement_id))
+        for item in findings
+    }
     events = db.scalars(
         select(DealEvent)
         .where(DealEvent.workspace_id == deal.workspace_id, DealEvent.deal_id == deal.id)
@@ -415,7 +426,10 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         ],
         recommendation=_recommendation(deal),
         actions=[
-            _action_response(item, active=deal.lifecycle_state == "active") for item in actions
+            _action_response(
+                item, active=deal.lifecycle_state == "active",
+                assignee_name=owners.get(roles_by_finding.get(item.finding_id, "bd"), (None, None))[1],
+            ) for item in actions
         ],
         activity=[
             ActivityResponse(

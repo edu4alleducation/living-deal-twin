@@ -338,6 +338,33 @@ test("a backend outage shows an explicit retry, then recovers the real deal list
   await expect(deal).toBeVisible();
 });
 
+test("quote opens after both trade reviews and closes on a new submission", async ({ page }) => {
+  const fixtures = process.env.PLAYWRIGHT_TRADE_FIXTURES!;
+  await page.goto(`/twins/${dealId}`);
+  await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
+  const approve = page.getByRole("button", { name: "批准报价", exact: true });
+  await expect(approve).toBeDisabled();
+  const checks = [
+    { label: "出口贸易资料", name: "export.pdf" },
+    { label: "进口贸易资料", name: "import.pdf" },
+  ];
+  for (const { label, name } of checks) {
+    const review = page.locator("details").filter({ has: page.locator("summary").getByText(new RegExp(`^${label}`)) });
+    await review.locator("summary").click();
+    await review.getByLabel(`上传${label} PDF`).setInputFiles(path.join(fixtures, name));
+    await expect(review.getByRole("button", { name, exact: true })).toBeVisible();
+    await review.getByLabel("资料中的 HS 或商品编码").fill("841370");
+    await review.getByLabel("核对依据与结论").fill("已核对报关行对本票货物和适用限制的书面意见。");
+    await review.getByRole("button", { name: "复核通过", exact: true }).click();
+    await expect(review.locator("summary")).toContainText("已核对");
+  }
+  await approve.click();
+  await expect(page.getByRole("button", { name: "确认买方已接受", exact: true })).toBeEnabled();
+  await page.getByLabel("上传进口贸易资料 PDF").setInputFiles(path.join(fixtures, "replacement.pdf"));
+  await expect(approve).toBeDisabled();
+  await expect(page.getByRole("button", { name: "replacement.pdf", exact: true })).toBeVisible();
+});
+
 test("owner clears company data and publishes a new workflow from a PDF", async ({ page }) => {
   await page.goto("/sign-in");
   await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();

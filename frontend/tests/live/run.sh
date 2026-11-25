@@ -100,11 +100,13 @@ cd "$frontend"
 unset NODE_ENV VERCEL VERCEL_ENV
 run_browser_tests() {
   PLAYWRIGHT_LIVE_WEB_URL="$web_url" PLAYWRIGHT_LIVE_API_URL="$api_url" PLAYWRIGHT_LIVE_PROJECT="$project" \
+    PLAYWRIGHT_TRADE_FIXTURES="$run_dir" \
     PLAYWRIGHT_LIVE_BACKEND_PID="$backend_pid" \
     "$playwright" test --config playwright.live.config.ts "$@"
 }
 reset_test='owner clears company data and publishes a new workflow from a PDF'
-run_browser_tests --grep-invert "$reset_test"
+trade_test='quote opens after both trade reviews and closes on a new submission'
+run_browser_tests --grep-invert "$reset_test|$trade_test"
 
 saved_case=$(psql "$db_origin/live_browser_test" -X -v ON_ERROR_STOP=1 -At <<'SQL'
 SELECT deal.revision, deal.title, document.review_state, document.reference_id, document.units
@@ -118,6 +120,37 @@ if [[ "$saved_case" != '5|Reviewed 800-unit reference portfolio|accepted|DEMO-PL
   printf 'Expected PostgreSQL to hold the edited revision and the reviewed quantity.\n' >&2
   exit 1
 fi
+
+psql "$db_origin/live_browser_test" -X -v ON_ERROR_STOP=1 -q <<'SQL'
+-- Establish the unrelated quote prerequisites in this disposable case.
+UPDATE requirements SET applicability = 'applicable'
+WHERE deal_id = '10000000-0000-4000-8000-000000000001';
+UPDATE findings SET status = 'met', valid_until = NULL
+WHERE deal_id = '10000000-0000-4000-8000-000000000001'
+  AND requirement_id IS NOT NULL AND is_current;
+INSERT INTO findings (id, workspace_id, deal_id, check_key, kind, status,
+                      explanation, evaluated_at, created_revision, is_current)
+SELECT gen_random_uuid(), deal.workspace_id, deal.id, entry.key, entry.kind, entry.status,
+       'Trade evidence required', now(), deal.revision, true
+FROM deals AS deal
+CROSS JOIN (VALUES ('market_export', 'export', 'unresolved'), ('market_import', 'import', 'unresolved'),
+                   ('counterparty_screening', 'screening', 'met')) AS entry(key, kind, status)
+WHERE deal.id = '10000000-0000-4000-8000-000000000001';
+SQL
+PYTHONPATH="$backend" "$python" - "$run_dir" <<'PY'
+from pathlib import Path
+import sys
+from tests.test_feishu import _text_pdf
+
+directory = Path(sys.argv[1])
+for name, text in {
+    "export": "Origin broker review of the equipment. Commodity code 841370.",
+    "import": "Destination broker review of the equipment. Commodity code 841370.",
+    "replacement": "Correction: importer still needs a licence. Commodity code 841370.",
+}.items():
+    (directory / f"{name}.pdf").write_bytes(_text_pdf([text]))
+PY
+run_browser_tests --grep "$trade_test"
 
 # Reset deliberately deletes the records checked above. Run it after the persistence assertions.
 run_browser_tests --grep "$reset_test"

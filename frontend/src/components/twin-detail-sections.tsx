@@ -619,6 +619,7 @@ function ActionsSection({ deal, busyAction, capabilities, nativeEvidence, onUplo
         <div className={`${styles.actionSignal} ${action.resolution_mode === "evidence" ? styles.actionSignalTeal : styles.actionSignalAmber}`}><Icon name={action.resolution_mode === "evidence" ? "upload" : "shield"} size={17} /></div>
         <div className={styles.rowBody}>
           <div className={styles.rowHeader}><div className={styles.rowTitleGroup}><span className={styles.typeLabel}>{action.resolution_mode === "evidence" ? "需要证据" : "需要确认"}</span><h3 className={styles.rowTitle}>{action.title}</h3></div><span className={styles.actionState}>待处理</span></div>
+          {action.assignee_name ? <p className={styles.metaLine}>负责人 · {action.assignee_name}</p> : null}
           <p className={styles.explanation}>{replyInFeishu ? "在飞书回复后，商机会自动按买方要求核对报告。" : action.resolution_mode === "evidence" ? (nativeEvidence ? "上传后可以在证据页核对原件和摘录。" : "上传后会生成一条待复核事实。") : "确认行动不会改变仍待确认的风险。"}</p>
           <div className={styles.actionControls}>
             {hasUpload && canUpload ? <button type="button" className={`${styles.actionButton} ${styles.primaryButton}`} disabled={busyAction !== null} onClick={() => onUpload(action.id)}><Icon name="upload" size={14} />上传 PDF 证据</button> : null}
