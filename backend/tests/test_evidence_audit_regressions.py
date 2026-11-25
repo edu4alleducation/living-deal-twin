@@ -505,7 +505,7 @@ def test_trade_review_http_notifies_the_original_feishu_thread(webhooks):
                            files={"file": (f"{key}.pdf", document, "application/pdf")},
                            data={"base_revision": current["revision"]})
         assert post.status_code == 200, post.json()
-        assert_card("报价核验待完成", owner)
+        assert_card("报价核验待完成", owner, "核对贸易资料", "?view=trade")
         current = post.json()
         item = next(item for item in current["trade_reviews"] if item["key"] == key)
         decision = {
@@ -538,7 +538,7 @@ def test_trade_review_http_notifies_the_original_feishu_thread(webhooks):
 
 
 def test_trade_question_reports_the_specific_state_of_each_checkpoint():
-    from app.integrations.feishu_workspace_answers import _trade_readiness
+    from app.integrations.feishu_workspace_answers import trade_readiness
     from app.services.delivery import DeliveryCase, DeliveryRecord, TradeReviewItem
 
     view = DeliveryCase(
@@ -548,8 +548,8 @@ def test_trade_question_reports_the_specific_state_of_each_checkpoint():
             TradeReviewItem(key="market_import", status="unresolved", document_id=uuid4()),
         ],
     )
-    assert _trade_readiness(view, "出入口径，出口和进口的材料齐了没？", True).splitlines() == [
+    assert trade_readiness(view, "出入口径，出口和进口的材料齐了没？", True).splitlines() == [
         "• 出口合规 · 已核对。", "• 进口合规 · 已收到 PDF，请由合规负责人复核。",
     ]
-    assert _trade_readiness(view, "What's left on the export side?", False) == "• Export review · Reviewed."
-    assert not _trade_readiness(view, "那份实测报告现在怎么样了？", True)
+    assert trade_readiness(view, "What's left on the export side?", False) == "• Export review · Reviewed."
+    assert not trade_readiness(view, "那份实测报告现在怎么样了？", True)

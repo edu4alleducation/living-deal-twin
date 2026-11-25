@@ -683,7 +683,7 @@ def _local_time(value: datetime) -> str:
     return _aware(value).astimezone(BEIJING).strftime("%Y-%m-%d %H:%M")
 
 
-def _trade_readiness(delivery: DeliveryCase, question: str, chinese: bool) -> str:
+def trade_readiness(delivery: DeliveryCase, question: str, chinese: bool) -> str:
     directions = (
         ("market_export", r"出口|\bexports?\b", "出口合规", "Export review"),
         ("market_import", r"进口|\bimports?\b", "进口合规", "Import review"),
@@ -726,7 +726,7 @@ def _recorded_fact(
 ) -> str:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
     if kind in {"missing", "quote"}:
-        trade = _trade_readiness(delivery, question, chinese)
+        trade = trade_readiness(delivery, question, chinese)
         if trade:
             labels = {"出口合规", "进口合规"}
             other = [item for item in (delivery.blockers or delivery.exceptions)

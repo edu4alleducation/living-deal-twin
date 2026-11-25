@@ -103,6 +103,13 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
   const [rejectionReason, setRejectionReason] = useState("");
   const [riskReason, setRiskReason] = useState("");
   const [buyerReply, setBuyerReply] = useState("");
+  const tradeSection = useRef<HTMLElement>(null);
+  const hasTradeReviews = Boolean(state.data?.trade_reviews?.length);
+  useEffect(() => {
+    if (hasTradeReviews && new URLSearchParams(window.location.search).get("view") === "trade") {
+      tradeSection.current?.scrollIntoView({ block: "start" });
+    }
+  }, [hasTradeReviews]);
   const { data, setData, retry } = state;
   if (!data) return state.error ? <p role="alert">{state.error}</p> : null;
   const canWrite = session?.capabilities.includes("deal_write");
@@ -146,7 +153,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
     }
   }
 
-  return <section className="glass-panel my-5 space-y-4 rounded-2xl p-4 sm:p-5" aria-label="报价与交付">
+  return <section ref={tradeSection} className="glass-panel my-5 scroll-mt-24 space-y-4 rounded-2xl p-4 sm:p-5" aria-label="报价与交付">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-base font-semibold text-white">{data.phase === "ongoing" ? "报价记录" : "报价审批"}</h2>

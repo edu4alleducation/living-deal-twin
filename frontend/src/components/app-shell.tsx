@@ -128,7 +128,8 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
         const finding = search.get("finding");
         let returnTo = pathname;
         if (/^\/twins\/[a-z0-9-]+$/i.test(pathname)) {
-          if (search.get("view") === "upload") returnTo += "?view=upload";
+          const view = search.get("view");
+          if (view === "upload" || view === "trade") returnTo += `?view=${view}`;
           else if (finding && /^[a-z0-9_-]{1,120}$/i.test(finding)) returnTo += `?finding=${finding}`;
         }
         router.replace(`/sign-in?return_to=${encodeURIComponent(returnTo)}`);

@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 function safeReturnTo(value: unknown): string {
   if (typeof value !== "string") return "/twins";
-  return /^\/(?:twins(?:\/[a-z0-9-]+(?:\?(?:finding=[a-z0-9_-]{1,120}|view=upload))?)?|companies(?:\/[a-z0-9-]+)?|knowledge|schedule|settings(?:\/connections)?)$/i.test(value)
+  return /^\/(?:twins(?:\/[a-z0-9-]+(?:\?(?:finding=[a-z0-9_-]{1,120}|view=(?:upload|trade)))?)?|companies(?:\/[a-z0-9-]+)?|knowledge|schedule|settings(?:\/connections)?)$/i.test(value)
     ? value
     : "/twins";
 }

@@ -783,7 +783,7 @@ def _workspace_answer_card(
     db: Session, settings: Settings, upstream: FeishuClient, identity: Identity, question: str,
     *, job: FeishuInbox, thread: Deal | None = None, plan: WorkspaceQuery | None = None,
 ) -> dict[str, Any]:
-    from app.integrations.feishu_workspace_answers import answer_workspace
+    from app.integrations.feishu_workspace_answers import answer_workspace, trade_readiness
 
     answer = answer_workspace(
         db, identity, ProviderClient(upstream.client, settings), question, thread=thread, plan=plan,
@@ -800,7 +800,11 @@ def _workspace_answer_card(
             "answer_scope": _answer_scope(job),
             "priority_reason": answer.text.partition("\n")[0][:500] if answer.priority else None,
         }
-    upload_deal = None
+    upload_deal = trade_deal = None
+    if thread and identity.role in {"owner", "editor"} and deal_ids == [str(thread.id)]:
+        trade = trade_readiness(case_view(db, thread), question, bool(re.search(r"[\u3400-\u9fff]", question)))
+        if trade and answer.text.startswith(trade):
+            trade_deal = thread.id
     if (
         thread and plan and plan.current_fact in {"missing", "quote_overview"}
         and identity.role in {"owner", "editor"}
@@ -811,12 +815,12 @@ def _workspace_answer_card(
         ).limit(1))
     ):
         upload_deal = thread.id
-    return _render_workspace_answer(settings, identity, answer, upload_deal=upload_deal)
+    return _render_workspace_answer(settings, identity, answer, upload_deal=upload_deal, trade_deal=trade_deal)
 
 
 def _render_workspace_answer(
     settings: Settings, identity: Identity, answer: WorkspaceAnswer,
-    *, upload_deal: uuid.UUID | None = None,
+    *, upload_deal: uuid.UUID | None = None, trade_deal: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     if not answer.sources:
         return _text(answer.text)
@@ -826,10 +830,12 @@ def _render_workspace_answer(
         url = source.path if source.path.startswith("https://") else root + source.path if root else ""
         if url:
             upload = upload_deal and source.path == f"/twins/{upload_deal}"
+            trade = trade_deal and source.path == f"/twins/{trade_deal}"
             page = f" · 第 {source.page_index + 1} 页" if source.page_index is not None else ""
+            label = "核对贸易资料" if trade else "上传资料" if upload else source.label + page
+            destination = f"{url}?view=trade" if trade else f"{url}?view=upload" if upload else url
             buttons.append(_button(
-                "上传资料" if upload else source.label + page,
-                {"type": "open_url", "default_url": url + "?view=upload" if upload else url},
+                label, {"type": "open_url", "default_url": destination},
             ))
     return _card(
         "工作区问答", answer.text, buttons=buttons, template="purple",
@@ -1533,6 +1539,7 @@ def _verification_card(
     result: str = "",
     template: str = "blue",
     evidence_review: bool = False,
+    trade_review: bool = False,
 ) -> dict[str, Any]:
     db.flush()
     detail = _detail(db, twin)
@@ -1581,6 +1588,9 @@ def _verification_card(
     if accepts_upload and not evidence_review and (upload_link := _case_link(settings, twin.id)):
         button_label = "上传资料"
         link = upload_link + "?view=upload"
+    if trade_review and (trade_link := _case_link(settings, twin.id)):
+        button_label = "核对贸易资料"
+        link = trade_link + "?view=trade"
     buttons = [_button(button_label, {"type": "open_url", "default_url": link})] if link else []
     return _card(
         heading, note or subject, buttons=buttons,
@@ -1594,7 +1604,7 @@ def _verification_card(
             ("下一步", "\n".join(f"• {action}" for action in pending)),
             ("买方沟通草稿", (packet.questions_de or packet.questions_en or "")
              if packet and approval.phase == "review" else ""),
-            ("提交方式", "请在此卡片的讨论中上传对应文件。" if accepts_upload else ""),
+            ("提交方式", "请在此卡片的讨论中上传对应文件。" if accepts_upload and not trade_review else ""),
         ),
         template=template,
         full_sections=True,
@@ -2021,7 +2031,7 @@ def _response_for(
                 db, settings, deal,
                 "报价核验待完成" if view.blockers else "贸易资料有待处理项" if remaining
                 else "报价待审批" if view.phase == "review" else "贸易资料已复核",
-                result=result, template="orange" if remaining else "green",
+                result=result, template="orange" if remaining else "green", trade_review=True,
             )
         if job.parameters.get("kind") == "readiness_escalation":
             if int(job.parameters["revision"]) != deal.revision:

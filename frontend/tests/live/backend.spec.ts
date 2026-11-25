@@ -340,8 +340,9 @@ test("a backend outage shows an explicit retry, then recovers the real deal list
 
 test("quote opens after both trade reviews and closes on a new submission", async ({ page }) => {
   const fixtures = process.env.PLAYWRIGHT_TRADE_FIXTURES!;
-  await page.goto(`/twins/${dealId}`);
+  await page.goto(`/twins/${dealId}?view=trade`);
   await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
+  await expect(page).toHaveURL(/\?view=trade$/);
   const approve = page.getByRole("button", { name: "批准报价", exact: true });
   await expect(approve).toBeDisabled();
   const checks = [
