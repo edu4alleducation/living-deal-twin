@@ -209,6 +209,7 @@ def update_delivery(
     before = delivery.schedule(db, workspace)
     record.inputs = body.inputs
     receipt = delivery.Receipt(actor=identity.user_id, at=utc_now(), text="已更新交付条件")
+    record.latest_update = receipt
     delivery.save(db, case, record, receipt, "delivery.inputs_updated")
     enqueue_delivery_update(db, settings, workspace.id, case.id, case.revision, "delivery.inputs_updated")
     enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace), exclude=case.id)

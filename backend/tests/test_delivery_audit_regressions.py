@@ -1,5 +1,6 @@
 """Regressions for delivery failures identified in the audit."""
 
+import json
 from datetime import datetime
 from types import SimpleNamespace
 from uuid import uuid4
@@ -8,7 +9,9 @@ from app.integrations.feishu_delivery import _reschedule_matches
 from app.services.delivery import (
     DeliveryInputs,
     DeliveryRecord,
+    Disruption,
     Freight,
+    OnsiteRestoration,
     Receipt,
     Reschedule,
     confirm_reschedule,
@@ -100,6 +103,8 @@ def test_archiving_synced_order_enqueues_calendar_cleanup(webhooks):
                 Freight(label="ship", cutoff=at(4, 12), departure=at(4, 14), arrival=at(5, 12))
             ],
         ),
+        onsite_restorations=[OnsiteRestoration(disruption=Disruption(slot=slot, reported=receipt), receipt=receipt)],
+        latest_update=receipt,
     )
     with sessions() as db:
         deal = db.get(Deal, SYNTHETIC_DEAL_ID)
@@ -132,6 +137,26 @@ def test_archiving_synced_order_enqueues_calendar_cleanup(webhooks):
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert [request.method for request in settings.calendar_calls] == ["POST"]
     path = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}"
+    plan = client.get(f"{path}/delivery").json()
+    revised = client.put(f"{path}/delivery", json={
+        "base_revision": plan["revision"],
+        "inputs": {**plan["record"]["inputs"], "ready_at": slot.start.isoformat()},
+    })
+    assert revised.status_code == 200, revised.json()
+    client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
+    assert "验收排程已确定" in deliveries[-1]["content"]
+    assert "现场验收已恢复" not in deliveries[-1]["content"]
+    plan = revised.json()
+    updated = client.put(f"{path}/delivery", json={
+        "base_revision": plan["revision"],
+        "inputs": {**plan["record"]["inputs"], "ready_at": at(2, 10).isoformat()},
+    })
+    assert updated.status_code == 200, updated.json()
+    client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
+    assert [request.method for request in settings.calendar_calls] == ["POST", "PATCH"]
+    held = json.loads(settings.calendar_calls[-1].content)
+    assert held["free_busy_status"] == "busy" and "原时段暂留" in held["summary"]
+    assert held["start_time"]["timestamp"] == str(int(slot.start.timestamp()))
     revision = client.get(path).json()["revision"]
     with sessions() as db:
         inbox_ids_before = list(db.scalars(select(FeishuInbox.id)))
@@ -143,7 +168,7 @@ def test_archiving_synced_order_enqueues_calendar_cleanup(webhooks):
     with sessions() as db:
         assert set(db.scalars(select(FeishuInbox.id))) > set(inbox_ids_before)
     client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
-    assert [request.method for request in settings.calendar_calls] == ["POST", "DELETE"]
+    assert [request.method for request in settings.calendar_calls] == ["POST", "PATCH", "DELETE"]
 
 
 def test_buyer_timezone_and_daylight_saving_fold():

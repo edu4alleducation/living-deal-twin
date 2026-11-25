@@ -39,27 +39,33 @@ def reconcile_calendar(db: Session, settings: Settings, upstream: FeishuClient, 
     generation = state.get("generation", 0)
     order = next((item for item in delivery.schedule(db, workspace).orders if item.deal_id == deal_id), None)
     plan = order.assignment if order else None
-    if not plan:
+    held = order.infeasible_slot if order else None
+    if not plan and not held:
         if event_id:
             upstream.remove_calendar_event(calendar_id, event_id)
             job.response = {"generation": generation + 1}
         return
-    confirmed = plan.mode in {"onsite", "remote"}
-    if not confirmed and not event_id:
+    busy = bool(held or plan and plan.mode in {"onsite", "remote"})
+    if not busy and not event_id:
         return
-    mode = {"onsite": "现场验收", "remote": "视频验收"}.get(plan.mode, "验收调整待确认")
+    if held:
+        start, end = held.start, held.end
+        mode = "原时段暂留 · 待改期"
+    else:
+        start, end = plan.slot.start, plan.test_end
+        mode = {"onsite": "现场验收", "remote": "视频验收"}.get(plan.mode, "验收调整待确认")
     title = f"{mode} · {order.title}"[:180]
     from app.integrations.feishu import _case_link
 
     description = _case_link(settings, deal_id)
     fingerprint = hashlib.sha256(json.dumps([
-        title, description, plan.slot.start.isoformat(), plan.test_end.isoformat(), confirmed,
+        title, description, start.isoformat(), end.isoformat(), busy,
     ], ensure_ascii=False).encode()).hexdigest()
     if state.get("fingerprint") != fingerprint:
         event_id = upstream.put_calendar_event(
             calendar_id, event_id,
             uuid5(NAMESPACE_URL, f"feishu-calendar/{calendar_id}/{deal_id}/{generation}"),
-            title, description, plan.slot.start, plan.test_end, busy=confirmed,
+            title, description, start, end, busy=busy,
         )
     job.response = {"event_id": event_id, "fingerprint": fingerprint, "generation": generation}
 

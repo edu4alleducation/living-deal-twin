@@ -539,8 +539,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const target = moving ? options.find(window => window.slot.start === targetStarts[activeView]) ??
     (activeView === "local" ? originalWindow : defaultWindow ?? options[0]) : undefined;
   const preview = moving ? target?.assignment : activeView === "video" ? assignment : undefined;
-  const occupied = new Map(schedule.orders.flatMap(order => order.assignment
-    ? [[Date.parse(order.assignment.slot.start), order] as const] : []));
+  const occupied = reservedOrdersByStart(schedule);
   const canWrite = session?.capabilities.includes("deal_write");
 
   async function recordDecision(decision: Schemas["RecoveryDecision"]["decision"]) {
@@ -747,12 +746,12 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
                     {time} · {released ? "原时段已释放" : unusable ? "本单不可用" : "空闲"}
                   </p>;
                   const restored = restoration && focus?.record.latest_update?.at === restoration.receipt.at;
-                  const label = current ? (assignment?.mode === "remote" ? "视频验收已确认" :
+                  const label = order.infeasible_slot ? "原时段暂留" : current ? (assignment?.mode === "remote" ? "视频验收已确认" :
                     restored ? "现场验收已恢复" : "当前安排") : "已占用";
                   return <Link key={slot.start} href={current ? "#twin-inspector" : `/twins/${order.deal_id}`}
                     onClick={current ? onSelectCurrent : undefined}
                     aria-current={current ? "true" : undefined}
-                    className={`block rounded-lg border px-2.5 py-2 hover:brightness-125 ${current ?
+                    className={`block rounded-lg border px-2.5 py-2 hover:brightness-125 ${current && !order.infeasible_slot ?
                       "border-teal-200/60 bg-teal-400/15 text-teal-100" : "border-amber-300/35 bg-amber-400/[.08] text-amber-100"}`}>
                     <span className="block text-xs font-semibold tabular-nums">{time} · {label}</span>
                     {!current ? <span className="mt-1 block break-words text-xs text-slate-200">{order.title}</span> : null}
@@ -903,11 +902,19 @@ function shiftDay(day: string, step: number) {
 }
 
 function scheduleStatus(order: Order) {
+  if (order.infeasible_slot) return { label: "原时段暂留 · 待改期", tone: "warn" } as const;
   if (order.assignment?.mode === "remote_declined") return { label: "视频已拒绝 · 待改期", tone: "warn" } as const;
   if (order.assignment?.mode === "remote_pending") return { label: "验收待确认", tone: "warn" } as const;
   if (order.assignment?.lateness_seconds) return { label: latenessLabel(order.assignment.lateness_seconds), tone: "warn" } as const;
   if (order.assignment?.mode === "remote") return { label: "视频验收", tone: "good" } as const;
   return { label: "现场验收", tone: "teal" } as const;
+}
+
+function reservedOrdersByStart(schedule: Schedule) {
+  return new Map(schedule.orders.flatMap(order => {
+    const slot = order.assignment?.slot ?? order.infeasible_slot;
+    return slot ? [[Date.parse(slot.start), order] as const] : [];
+  }));
 }
 
 function DeliveryCalendar({ schedule, canWrite, refresh }: {
@@ -921,9 +928,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
   const titleId = useId();
   const days = Array.from({ length: calendarDayCount }, (_, index) => shiftDay(rangeStart, index));
   const rangeEnd = days[days.length - 1];
-  const ordersByStart = new Map(schedule.orders.flatMap(order =>
-    order.assignment ? [[Date.parse(order.assignment.slot.start), order] as const] : [],
-  ));
+  const ordersByStart = reservedOrdersByStart(schedule);
   const slotsByDay = new Map<string, Slot[]>();
   for (const slot of schedule.slots) {
     const day = benchDay.format(new Date(slot.start));
@@ -960,8 +965,10 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
             return order ? [{ slot, order }] : [];
           });
           const available = slots.length - bookings.length;
+          const held = bookings.filter(({ order }) => order.infeasible_slot).length;
+          const confirmed = bookings.length - held;
           const dateLabel = dayName.format(new Date(`${day}T00:00:00Z`));
-          const summary = [bookings.length ? `${bookings.length} 项验收` : "", available ? `${available} 个可用时段` : ""].filter(Boolean).join("，");
+          const summary = [confirmed ? `${confirmed} 项验收` : "", held ? `${held} 个暂留时段` : "", available ? `${available} 个可用时段` : ""].filter(Boolean).join("，");
           return <button key={day} type="button" aria-current={day === today ? "date" : undefined}
             aria-haspopup="dialog" aria-label={summary ? `${dateLabel}，${summary}` : `${dateLabel}，无排程`} onClick={() => openDay(day)}
             className={`flex min-h-24 min-w-0 flex-col items-start gap-1 border-b border-r border-teal-200/10 p-1 text-left transition hover:bg-teal-200/10 focus-visible:z-10 focus-visible:outline focus-visible:outline-teal-200 sm:min-h-28 sm:p-2 ${index % 7 > 4 ? "bg-white/[.025]" : ""} ${day === today ? "bg-teal-200/[.07]" : ""}`}>
@@ -998,10 +1005,10 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
               <span className="font-semibold tabular-nums text-white">{benchTime.format(new Date(slot.start))}–{benchTime.format(new Date(assignment?.test_end ?? slot.end))}</span>
               <StatusPill tone={status.tone}>{status.label}</StatusPill>
             </div>
-            {order && assignment ? <>
+            {order ? <>
               <Link href={`/twins/${order.deal_id}`} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
-                {assignment.mode !== "remote_declined" ? <>
+                {assignment && assignment.mode !== "remote_declined" ? <>
                   <span>截货 {shortDate(assignment.freight.cutoff)}</span>
                   <span>{assignment.mode === "remote_pending" ? "按原时段预计到货" : "预计到货"} {shortDate(assignment.freight.arrival)}</span>
                 </> : null}

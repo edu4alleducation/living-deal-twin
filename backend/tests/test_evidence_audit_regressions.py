@@ -20,13 +20,32 @@ from app.integrations.feishu_documents import (
 )
 from app.integrations.providers import ProviderResult
 from app.services.delivery import case_view, decide_quote
-from app.services.documents import parse_enquiry_pdf
+from app.services.documents import PrivateStorage, parse_enquiry_pdf
 from app.services.product_documents import ingest_product_document
 from tests.test_feishu import _text_pdf, webhooks
 
 __all__ = ["webhooks"]
 
 ACTOR = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", str(DEMO_USER_ID))
+
+
+def test_reset_storage_delete_targets_the_private_bucket(monkeypatch):
+    import httpx
+
+    from app.config import Settings
+
+    def remove(method, url, **kwargs):
+        assert method == "DELETE"
+        assert url == "https://storage.example/storage/v1/object/deal-evidence"
+        assert kwargs["json"] == {"prefixes": ["workspace/deal/evidence.pdf"]}
+        return httpx.Response(200, request=httpx.Request(method, url), json=[])
+
+    monkeypatch.setattr(httpx, "request", remove)
+    storage = PrivateStorage(Settings(
+        supabase_url="https://storage.example", supabase_secret_key="sb_secret_test",
+        evidence_bucket="deal-evidence",
+    ))
+    storage.remove(["workspace/deal/evidence.pdf"])
 
 
 def measure(value, quote):

@@ -173,7 +173,7 @@ class PrivateStorage:
     def remove(self, keys: list[str]) -> None:
         try:
             response = httpx.request(
-                "DELETE", self.base, headers=self.headers, json={"prefixes": keys}, timeout=8
+                "DELETE", f"{self.base}/{self.bucket}", headers=self.headers, json={"prefixes": keys}, timeout=8
             )
             response.raise_for_status()
         except httpx.HTTPError as exc:

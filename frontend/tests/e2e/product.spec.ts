@@ -682,6 +682,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
     ],
   };
   let restored = false;
+  let infeasible = false;
   const restorationReceipt = { at: '2026-11-21T16:52:00+08:00', text: '验收员又能来了。' };
   const inputs = {
     ready_at: newSlot.start, due_at: '2026-11-28T17:00:00+08:00',
@@ -725,7 +726,8 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
       },
       ...(confirmed ? [{
         deal_id: dealId, title: '本单验收', revision: 3, record: record(),
-        assignment: saved ? {
+        infeasible_slot: infeasible ? newSlot : null,
+        assignment: saved && !infeasible ? {
           slot: newSlot, test_end: '2026-11-25T14:00:00+08:00', freight,
           mode: videoDeclined ? 'remote_declined' : disrupted ? 'remote_pending' : 'onsite', lateness_seconds: 0,
         } : null,
@@ -855,6 +857,14 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(dayDetails.getByRole('button', { name: '编辑交付条件' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dayDetails).toHaveCount(0);
+  infeasible = true;
+  await fourWeeks.getByRole('button', { name: /11\/25周三，1 个暂留时段/ }).click();
+  await expect(dayDetails.getByText('原时段暂留 · 待改期')).toBeVisible();
+  await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.goto(`/twins/${dealId}`);
+  await expect(calendar.getByRole('link', { name: '13:00 · 原时段暂留' })).toBeVisible();
+  await page.goto('/schedule');
   await page.getByRole('button', { name: '后四周' }).click();
   await expect(page.getByRole('heading', { name: '2026-12-14 至 2027-01-10' })).toBeVisible();
   await page.getByRole('button', { name: '今天', exact: true }).click();
