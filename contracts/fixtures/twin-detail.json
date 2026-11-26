@@ -129,6 +129,7 @@
       "source_url": null
     }
   ],
+  "purchase_schedule": [],
   "recommendation": {
     "main_blocker": "Clause and lot applicability are unresolved; the 600-versus-700 comparison is illustrative only.",
     "state": "clarify_and_prepare",

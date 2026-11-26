@@ -157,6 +157,7 @@
         "source_url": null
       }
     ],
+    "purchase_schedule": [],
     "recommendation": {
       "main_blocker": "Clause and lot applicability remain unresolved; screening is unavailable, and the 800-unit comparison is illustrative only.",
       "state": "clarify_and_prepare",

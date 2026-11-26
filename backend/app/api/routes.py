@@ -298,6 +298,7 @@ def _detail(
     related: tuple[Opportunity | None, SourceSnapshot | None, Product | None] | None = None,
 ) -> DealDetail:
     from app.services.delivery import review_owner_role, workflow_owners
+    from app.services.purchase_schedule import purchase_schedule_payload
 
     if related is None:
         opportunity_row = (
@@ -328,7 +329,7 @@ def _detail(
         DealParty.deal_id == deal.id,
     )
     party_company_rows = db.execute(
-        select(Company, DealParty)
+        select(Company, DealParty, purchase_schedule_payload(deal))
         .outerjoin(
             DealParty,
             and_(
@@ -349,7 +350,7 @@ def _detail(
     ).all()
     parties: list[DealParty] = []
     companies: dict[uuid.UUID, Company] = {}
-    for company, party in party_company_rows:
+    for company, party, _schedule in party_company_rows:
         companies[company.id] = company
         if party is not None:
             parties.append(party)
@@ -478,8 +479,10 @@ def _detail(
         key=lambda row: (-_utc(row[0].created_at).timestamp(), row[0].id),
     )
 
+    purchase_schedule = (party_company_rows[0][2] or {}).get("items", []) if party_company_rows else []
     return DealDetail(
         id=deal.id,
+        purchase_schedule=purchase_schedule,
         revision=deal.revision,
         title=deal.title,
         status=_status(deal.lifecycle_state),

@@ -72,6 +72,7 @@ export function backendDeal(deal: Schemas["DealDetail"]): DealDetail {
     ...deal,
     manufacturer: backendCompany(manufacturer),
     product: deal.product ? { ...deal.product, knowledge_revision: 1, attributes: [] } : null,
+    purchase_schedule: deal.purchase_schedule,
     requirements: deal.requirements.map((requirement) => ({
       ...requirement, review_status: requirement.review_status ?? "legacy", supersedes_id: requirement.supersedes_id ?? null,
     })),

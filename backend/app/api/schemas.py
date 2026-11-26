@@ -205,6 +205,16 @@ class TwinListResponse(StrictModel):
     next_cursor: str | None = None
 
 
+class PurchaseScheduleItem(StrictModel):
+    model: str
+    quantity: int
+    unit: str
+    description: str
+    quote: str
+    page_index: int
+    evidence_id: uuid.UUID
+
+
 class DealDetail(StrictModel):
     id: uuid.UUID
     revision: int = Field(ge=1)
@@ -214,6 +224,7 @@ class DealDetail(StrictModel):
     manufacturer: DealCompany | None = None
     product: DealProduct | None = None
     documents: list[DealDocument] = Field(default_factory=list)
+    purchase_schedule: list[PurchaseScheduleItem] = Field(default_factory=list)
     updated_at: datetime
     source_checked_at: datetime | None = None
     source_check_status: str | None = None

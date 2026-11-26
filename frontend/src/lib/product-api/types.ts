@@ -238,6 +238,7 @@ export type DealDetail = Omit<CurrentDealDetail, "requirements" | "findings" | "
     commercial_stage: Stage;
     manufacturer: CompanySummary;
     product: ProductSummary | null;
+    purchase_schedule?: { model: string; quantity: number; unit: string; description: string; evidence_id: string }[];
     requirements: Requirement[];
     findings: Finding[];
     actions: Action[];

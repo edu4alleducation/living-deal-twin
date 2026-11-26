@@ -12,7 +12,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, Header, Query, Request
-from sqlalchemy import case, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -1261,32 +1261,51 @@ def _enquiry(
             )
         product_description = enquiry.product_description if enquiry else None
         simulated = "SIMULATED BUYER ENQUIRY" in (parsed.passage or "").splitlines()
-        products = (
-            db.execute(
-                select(Product, Company.is_our_company)
-                .join(Company, Company.id == Product.manufacturer_company_id)
-                .where(
-                    Product.workspace_id == identity.workspace_id,
-                    Company.workspace_id == identity.workspace_id,
-                    Product.sku == product,
-                )
-            ).all()
-            if product
-            else []
+        from app.services.purchase_schedule import parse_purchase_lines
+
+        measures = ([enquiry.criterion] if enquiry and enquiry.criterion else []) + (
+            enquiry.additional_criteria if enquiry else []
         )
-        eligible = [
-            row
-            for row, ours in products
-            if (simulated and row.attributes_json.get("feishu_simulation") is True) or ours
-        ]
-        catalog_product = eligible[0] if len(eligible) == 1 else None
+        models = list(dict.fromkeys(
+            [product] + [item.model for item in measures]
+            + [item.model for item in (enquiry.documents if enquiry else []) if item.model]
+            + [item["model"] for item in parse_purchase_lines(parsed)]
+        ))
+        sku_keys = [sku.casefold() for sku in models if sku]
+        products = db.execute(
+            select(Product, Company.is_our_company)
+            .join(Company, Company.id == Product.manufacturer_company_id)
+            .where(Product.workspace_id == identity.workspace_id,
+                   Company.workspace_id == identity.workspace_id,
+                   func.lower(Product.sku).in_(sku_keys))
+        ).all() if sku_keys else []
+        demo_company = (workspace.setup or {}).get("demo_catalog_company_id") if simulated and workspace else None
+        matched = []
+        for sku in sku_keys:
+            entries = [(row, ours) for row, ours in products if row.sku.casefold() == sku]
+            preferred = [row for row, _ in entries if str(row.manufacturer_company_id) == demo_company
+                         and row.attributes_json.get("feishu_simulation") is True]
+            eligible = preferred or [row for row, ours in entries if ours] or [
+                row for row, ours in entries
+                if simulated and row.attributes_json.get("feishu_simulation") is True
+            ]
+            if len(eligible) == 1 and (not matched or
+                    eligible[0].manufacturer_company_id == matched[0].manufacturer_company_id):
+                matched.append(eligible[0])
+        catalog_product = matched[0] if matched else None
+        other_catalog_products = tuple(matched[1:])
         catalog_reports = {}
-        if catalog_product is not None:
-            product_description = product_description or catalog_product.name
-            measurements = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
-            catalog_reports = review_catalog_documents(
-                db, identity, catalog_product.id, provider, criteria=tuple(measurements),
-            )
+        for item in matched:
+            product_description = product_description or item.name
+            # Locate evidence only for models with a technical proof requested.
+            criteria = tuple(row for row in measures if row.model.casefold() == item.sku.casefold())
+            documents = enquiry.documents if enquiry else []
+            if criteria or any(not row.model or row.model.casefold() == item.sku.casefold()
+                               for row in documents):
+                catalog_reports.update(review_catalog_documents(
+                    db, identity, item.id, provider, criteria=criteria,
+                    check_documents=bool(documents),
+                ))
         research = (
             provider.zhihu(
                 f"{enquiry.country} {product_description or product} 进口 产品合规及测试文件", 3
@@ -1381,6 +1400,7 @@ def _enquiry(
             checks=checks,
             catalog_reports=catalog_reports,
             catalog_product=catalog_product,
+            other_catalog_products=other_catalog_products,
             simulated=simulated,
             compliance_scan=compliance_scan,
             workflow_key=job.parameters.get("selected_workflow"),
@@ -1627,6 +1647,8 @@ def _verification_card(
             ("供应商角色", detail.manufacturer.legal_name if detail.manufacturer else ""),
             ("报价截止", _quote_deadline(opportunity.deadline_at if opportunity else None)),
             ("已有资料", materials),
+            ("采购明细", "\n".join(f"• {item.model} × {item.quantity} {item.unit}"
+                                      for item in detail.purchase_schedule)),
             *_verification_sections(detail),
             ("下一步", "\n".join(f"• {action}" for action in pending)),
             ("买方沟通草稿", (packet.questions_de or packet.questions_en or "")

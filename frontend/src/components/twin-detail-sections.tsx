@@ -334,6 +334,16 @@ export function TwinSection({
       {section === "evidence" && claimsReady && canReview ? <button type="button" className={styles.headingAction} onClick={onShowReviews}><Icon name="shield" size={14} />打开事实复核</button> : null}
     </div>
     <div className={styles.content}>
+      {section === "requirements" && !!deal.purchase_schedule?.length && <section className={styles.activityBody} aria-label="采购明细">
+        <h3 className="font-semibold">采购明细</h3>
+        <ul className="my-2 space-y-1">
+          {deal.purchase_schedule.map(item => <li key={item.evidence_id} className="flex flex-wrap items-center gap-x-3">
+            <span>{item.model} × {item.quantity} {item.unit}</span>
+            {item.description && <span className="text-sm opacity-75">{item.description}</span>}
+            <button className="text-sm underline" onClick={() => void onEvidence(item.evidence_id)}>查看来源</button>
+          </li>)}
+        </ul>
+      </section>}
       {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} canUpload={canUpload} initialFinding={initialFinding} /> : null}
       {section === "requirements" || section === "risks" || section === "compliance" ? (
         <FindingCards deal={deal} onEvidence={onEvidence} initialFinding={initialFinding} section={section} />

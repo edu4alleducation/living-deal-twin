@@ -1370,6 +1370,8 @@ export interface components {
             product?: components["schemas"]["DealProduct"] | null;
             /** Provenance */
             provenance: components["schemas"]["ProvenanceResponse"][];
+            /** Purchase Schedule */
+            purchase_schedule?: components["schemas"]["PurchaseScheduleItem"][];
             recommendation: components["schemas"]["RecommendationResponse"];
             /** Requirements */
             requirements: components["schemas"]["RequirementResponse"][];
@@ -2295,6 +2297,26 @@ export interface components {
             };
             /** Workflows */
             workflows: ("equipment" | "spares" | "buyer_inspection" | "document_review")[];
+        };
+        /** PurchaseScheduleItem */
+        PurchaseScheduleItem: {
+            /** Description */
+            description: string;
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** Model */
+            model: string;
+            /** Page Index */
+            page_index: number;
+            /** Quantity */
+            quantity: number;
+            /** Quote */
+            quote: string;
+            /** Unit */
+            unit: string;
         };
         /** QuantityRuleRequest */
         QuantityRuleRequest: {

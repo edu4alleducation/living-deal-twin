@@ -1174,6 +1174,13 @@
             "title": "Provenance",
             "type": "array"
           },
+          "purchase_schedule": {
+            "items": {
+              "$ref": "#/components/schemas/PurchaseScheduleItem"
+            },
+            "title": "Purchase Schedule",
+            "type": "array"
+          },
           "recommendation": {
             "$ref": "#/components/schemas/RecommendationResponse"
           },
@@ -3954,6 +3961,51 @@
           "workflows"
         ],
         "title": "PublishOnboarding",
+        "type": "object"
+      },
+      "PurchaseScheduleItem": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "evidence_id": {
+            "format": "uuid",
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "page_index": {
+            "title": "Page Index",
+            "type": "integer"
+          },
+          "quantity": {
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "quote": {
+            "title": "Quote",
+            "type": "string"
+          },
+          "unit": {
+            "title": "Unit",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "quantity",
+          "unit",
+          "description",
+          "quote",
+          "page_index",
+          "evidence_id"
+        ],
+        "title": "PurchaseScheduleItem",
         "type": "object"
       },
       "QuantityRuleRequest": {

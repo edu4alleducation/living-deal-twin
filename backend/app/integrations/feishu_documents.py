@@ -9,6 +9,7 @@ import re
 import unicodedata
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from typing import Annotated, Literal
@@ -829,7 +830,7 @@ def _measurement_threshold(criterion: Measurement) -> str:
 
 def review_catalog_documents(
     db: Session, actor: Identity, product_id: UUID, client: ProviderClient,
-    *, criteria: tuple[Measurement, ...] = (),
+    *, criteria: tuple[Measurement, ...] = (), check_documents: bool = True,
 ) -> dict[UUID, Measurement | DocumentClause]:
     documents = current_documents(db, actor.workspace_id, product_id)
     excerpts = [
@@ -844,9 +845,33 @@ def review_catalog_documents(
         if excerpt.incomplete_pages:
             return None
         try:
-            return _explicit_report(excerpt, criteria) or extract_report(client, excerpt, criteria=criteria)
+            # Prefer an unambiguous, matching observation on its original page.
+            matches = {}
+            for page, text in excerpt.pages:
+                for line in text.splitlines():
+                    if not line.strip():
+                        continue
+                    narrow = replace(excerpt, passage=line, pages=((page, line),))
+                    report = _explicit_report(narrow, criteria)
+                    if report and any(_same_test(requirement, report) for requirement in criteria):
+                        matches[report.model_dump_json()] = report
+            if len(matches) == 1:
+                return next(iter(matches.values()))
+            if len(matches) > 1:
+                return None
+            literal = _explicit_report(excerpt, criteria)
+            if literal is not None:
+                return literal
+            # Manuals and selection sheets are not measured-results candidates.
+            text = excerpt.passage or ""
+            if not check_documents and re.search(
+                r"installation (?:and \w+ )?manual|selection sheet|sizing and selection|产品说明书",
+                text, re.I,
+            ) and not re.search(r"measured|实测", text, re.I):
+                return None
+            return extract_report(client, excerpt, criteria=criteria)
         except APIError as error:
-            if error.code != "feishu_document_clarification":
+            if error.code not in {"feishu_document_clarification", "feishu_analysis_retry"}:
                 raise
             return None
 
@@ -904,6 +929,7 @@ def create_enquiry(
     checks: list[Check] | None = None,
     catalog_reports: dict[UUID, Measurement | DocumentClause] | None = None,
     catalog_product: Product | None = None,
+    other_catalog_products: tuple[Product, ...] = (),
     simulated: bool = False,
     compliance_scan: compliance_library.Scan | None = None,
     workflow_key: WorkflowKey | None = None,
@@ -934,8 +960,9 @@ def create_enquiry(
     )
     catalog_evidence: dict[UUID, Measurement | DocumentClause | None] = {}
     catalog_certificates: dict[UUID, ParsedEvidence] = {}
-    if product_id is not None:
-        for document in current_documents(db, actor.workspace_id, product_id):
+    distinct_catalog = ((catalog_product,) if catalog_product is not None else ()) + other_catalog_products
+    for matched_product in distinct_catalog:
+        for document in current_documents(db, actor.workspace_id, matched_product.id):
             if DEMO_DOSSIER_MARKER in (document.passage or "").splitlines():
                 continue
             snapshot = SourceSnapshot(
@@ -958,7 +985,8 @@ def create_enquiry(
                 quote=report.quote if report else document.passage,
                 summary=f"我方产品资料 · 第 {document.version} 版",
                 locator=document.filename,
-                page_index=document.page_index,
+                page_index=_quote_page(parse_enquiry_pdf(document.data), report.quote)
+                if report else document.page_index,
             )
             db.add(item)
             catalog_evidence[item.id] = report
@@ -1097,6 +1125,9 @@ def create_enquiry(
             db, twin, data, filename, parsed,
             quote=enquiry.request_quote or enquiry.market_quote, summary="买方询盘",
         )
+    from app.services.purchase_schedule import record_purchase_schedule
+
+    record_purchase_schedule(db, twin, actor, source, parsed)
     contact_source = None
     if enquiry.buyer_contact and enquiry.buyer_contact_quote:
         contact_source = Evidence(
