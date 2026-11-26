@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.pagination import InvalidCursor, decode_cursor, encode_cursor
@@ -706,6 +706,37 @@ def list_deals(
         .correlate(Deal)
         .scalar_subquery()
     )
+    blocking_finding = (
+        select(Finding.id)
+        .where(
+            Finding.workspace_id == Action.workspace_id,
+            Finding.deal_id == Action.deal_id,
+            Finding.id == Action.finding_id,
+            Finding.is_current.is_(True),
+            Finding.status == "not_met",
+        )
+        .correlate(Action)
+        .exists()
+    )
+    risk_finding = (
+        select(Finding.id)
+        .where(
+            Finding.workspace_id == Action.workspace_id,
+            Finding.deal_id == Action.deal_id,
+            Finding.id == Action.finding_id,
+            Finding.is_current.is_(True),
+            Finding.kind.in_(("screening", "identity", "adverse_news", "people_adverse_news")),
+        )
+        .correlate(Action)
+        .exists()
+    )
+    action_priority = case(
+        (blocking_finding, 0),
+        (Action.action_type.in_(("provide_reference", FEISHU_REPORT_ACTION)), 10),
+        (Action.action_type == "clarify_and_prepare", 15),
+        (or_(risk_finding, Action.action_type.in_(("screening_review", "verify_buyer"))), 20),
+        else_=40,
+    )
     first_action_id = (
         select(Action.id)
         .where(
@@ -713,7 +744,7 @@ def list_deals(
             Action.deal_id == Deal.id,
             Action.state == "open",
         )
-        .order_by(Action.id)
+        .order_by(action_priority, Action.id)
         .limit(1)
         .correlate(Deal)
         .scalar_subquery()

@@ -677,3 +677,61 @@ def test_company_detail_reads_link_ids_and_titles_together_without_duplicates(re
     assert response.json()["deal_ids"] == [str(first_deal_id)]
     assert response.json()["linked_deals"] == [{"id": str(first_deal_id), "title": "Deal 00"}]
     assert client.get(f"/api/v1/companies/{MANUFACTURER_B}").status_code == 404
+
+
+def test_next_action_prioritises_blockers_and_missing_evidence_over_uuid_order(read_api):
+    from app.db.models import Finding
+
+    client, engine, first_deal_id, _ = read_api
+    evidence_action = uuid.UUID("84000000-0000-4000-8000-000000000010")
+    with Session(engine) as db:
+        db.add(
+            Action(
+                id=evidence_action,
+                workspace_id=WORKSPACE_A,
+                deal_id=first_deal_id,
+                title="Supply missing report",
+                action_type="provide_performance_report",
+                state="open",
+                dedupe_key="priority-report",
+            )
+        )
+        db.commit()
+    first = client.get("/api/v1/deals?limit=1").json()["items"][0]
+    assert first["next_action"]["id"] == str(evidence_action)
+    finding_id = uuid.uuid4()
+    blocked_action = uuid.UUID("84000000-0000-4000-8000-000000000020")
+    with Session(engine) as db:
+        db.add(
+            Finding(
+                id=finding_id,
+                workspace_id=WORKSPACE_A,
+                deal_id=first_deal_id,
+                kind="screening",
+                check_key="blocked-counterparty",
+                status="not_met",
+                explanation="Review a screening match",
+                evaluated_at=datetime.now(UTC),
+                created_revision=1,
+                is_current=True,
+            )
+        )
+        db.flush()
+        db.add(
+            Action(
+                id=blocked_action,
+                workspace_id=WORKSPACE_A,
+                deal_id=first_deal_id,
+                finding_id=finding_id,
+                title="Review blocking match",
+                action_type="screening_review",
+                state="open",
+                dedupe_key="priority-blocker",
+            )
+        )
+        db.commit()
+    with _queries(engine) as statements:
+        response = client.get("/api/v1/deals?limit=1")
+    assert response.status_code == 200, response.text
+    assert len(statements) == 1
+    assert response.json()["items"][0]["next_action"]["id"] == str(blocked_action)

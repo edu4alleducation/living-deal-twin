@@ -1,3 +1,4 @@
+import { sortOpenActions } from "@/lib/deal-presentation";
 import 'server-only';
 import type { Session, DealDetail, Knowledge, Claim, Connection, Member, Job, VersionedSubject, DocumentSummary, Activity, ClaimValue, CompanyDetail, CompanySummary, Evidence } from './types';
 import type { components } from '../generated/api';
@@ -651,7 +652,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             const stage = url.searchParams.get('commercial_stage');
             if (stage)
                 items = items.filter(d => d.commercial_stage === stage);
-            return finish(paginate(url, items.map(d => ({ id: d.id, title: d.title, revision: d.revision, status: d.status, updated_at: d.updated_at, counterparty_name: d.parties[1]?.company_name ?? null, commercial_stage: d.commercial_stage, recommendation_state: d.recommendation.state, next_action: (() => { const action = d.actions.find(a => a.state === 'open'); return action ? { id: action.id, title: action.title } : null; })(), active_jobs: d.active_jobs }))));
+            return finish(paginate(url, items.map(d => ({ id: d.id, title: d.title, revision: d.revision, status: d.status, updated_at: d.updated_at, counterparty_name: d.parties[1]?.company_name ?? null, commercial_stage: d.commercial_stage, recommendation_state: d.recommendation.state, next_action: (() => { const action = sortOpenActions(d)[0]; return action ? { id: action.id, title: action.title } : null; })(), active_jobs: d.active_jobs }))));
         }
         if (path[0] === 'deals' && path[1] === DELIVERY_TWIN_ID) {
             requireDeliveryDeal(state, path[1]);
