@@ -148,4 +148,7 @@ def review_requirement(
         "evidence_ids": [str(current.clause_evidence_id)] if current.clause_evidence_id else [],
     })
     db.flush()
+    from app.services.evidence_investigation import cancel_obsolete_runs
+    cancel_obsolete_runs(db, deal)
+    db.flush()
     return _detail(db, deal)

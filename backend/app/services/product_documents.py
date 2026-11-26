@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session, defer
 
 from app.auth import Identity
 from app.config import Settings
-from app.db.models import Deal, DealEvent, Evidence, Finding, FindingEvidence, Product, SourceSnapshot, utc_now
+from app.db.models import Deal, DealEvent, Evidence, Finding, FindingEvidence, Product, SourceSnapshot, Workspace, utc_now
 from app.db.workflows import CaseJob, ProductDocument
 from app.errors import APIError
 from app.services.documents import ParsedEvidence, parse_enquiry_pdf, parse_pdf
-from app.services.findings import replace_finding
+from app.services.findings import replace_finding, update_evidence_recommendation
 from app.services.mutations import require_editor
 
 
@@ -63,6 +63,8 @@ def ingest_product_document(
     data: bytes,
 ) -> ProductDocument:
     require_editor(actor)
+    # Keep the catalog version stable through an investigation's final check and write.
+    db.scalar(select(Workspace.id).where(Workspace.id == actor.workspace_id).with_for_update())
     product = db.scalar(
         select(Product.id)
         .where(
@@ -130,7 +132,7 @@ def _invalidate_linked_findings(
             SourceSnapshot.workspace_id == actor.workspace_id,
             SourceSnapshot.source_system == "product_document",
             SourceSnapshot.external_id.in_([str(version) for version in versions]),
-            FindingEvidence.relation.in_(("supports", "context")),
+            FindingEvidence.relation.in_(("supports", "context", "contradicts")),
         )
     )
     deals = db.scalars(
@@ -146,7 +148,7 @@ def _invalidate_linked_findings(
         affected = db.scalars(select(Finding).where(
             Finding.workspace_id == actor.workspace_id, Finding.deal_id == deal.id,
             Finding.id.in_(dependency), Finding.is_current.is_(True),
-            Finding.status.in_(("met", "stale")),
+            Finding.status.in_(("met", "not_met", "unresolved", "stale")),
         )).all()
         if not affected:
             continue
@@ -191,6 +193,7 @@ def reassess_catalog_jobs(db: Session, settings: Settings, *, limit: int = 3) ->
     ).order_by(CaseJob.created_at, CaseJob.id).limit(limit)).all()
     changed = 0
     for job_id, deal_id, workspace_id in jobs:
+        db.scalar(select(Workspace.id).where(Workspace.id == workspace_id).with_for_update())
         deal = db.scalar(select(Deal).where(
             Deal.id == deal_id, Deal.workspace_id == workspace_id,
         ).with_for_update().execution_options(populate_existing=True))
@@ -201,6 +204,14 @@ def reassess_catalog_jobs(db: Session, settings: Settings, *, limit: int = 3) ->
         row = db.get(ProductDocument, job.related_document_id)
         if row is None or row.workspace_id != workspace_id or deal.lifecycle_state != "active":
             job.status = "failed"
+            db.commit()
+            continue
+        latest = db.scalar(select(ProductDocument.id).where(
+            ProductDocument.workspace_id == workspace_id, ProductDocument.product_id == row.product_id,
+            ProductDocument.document_key == row.document_key,
+        ).order_by(ProductDocument.version.desc()).limit(1))
+        if latest != row.id:
+            job.status = "cancelled"
             db.commit()
             continue
         parsed = parse_enquiry_pdf(row.data)
@@ -258,6 +269,7 @@ def reassess_catalog_jobs(db: Session, settings: Settings, *, limit: int = 3) ->
             if status != "met":
                 _reopen_report_action(db, deal, current, requirement.label)
         if outcomes:
+            update_evidence_recommendation(db, deal, "已按新版公司资料重新核验。")
             changed += 1
             db.add(DealEvent(
                 id=uuid4(), workspace_id=workspace_id, deal_id=deal.id, revision=deal.revision,

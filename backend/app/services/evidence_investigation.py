@@ -33,7 +33,8 @@ from app.integrations.feishu_documents import (
     Measurement,
     _criterion_text,
     _current_requirements,
-    _explicit_report,
+    _explicit_observations,
+    _linked_measurements,
     _measurement_issue,
     _record_event,
     _reopen_report_action,
@@ -43,7 +44,7 @@ from app.integrations.feishu_documents import (
 )
 from app.integrations.providers import ZHIDA_THINKING, ProviderRateLimit, UpstreamError
 from app.services.documents import PrivateStorage, parse_enquiry_pdf
-from app.services.findings import replace_finding
+from app.services.findings import replace_finding, update_evidence_recommendation
 
 KIND = "evidence_investigation"
 OPEN = ("queued", "running", "waiting")
@@ -231,16 +232,20 @@ def public_run(run):
     }
 
 
-def _candidate(parsed, criterion: Measurement) -> Measurement | None:
-    if measurement := _explicit_report(parsed, (criterion,)):
-        return measurement
+def _page_observations(parsed, criterion: Measurement) -> list[Measurement]:
     expected = _UNIT_FACTORS.get(_unit_key(criterion.unit))
+    alternatives = [criterion]
     if expected:
-        for unit, (dimension, _) in _UNIT_FACTORS.items():
-            if dimension == expected[0] and unit != _unit_key(criterion.unit):
-                alternative = criterion.model_copy(update={"unit": unit})
-                if measurement := _explicit_report(parsed, (alternative,)):
-                    return measurement
+        alternatives.extend(
+            criterion.model_copy(update={"unit": unit})
+            for unit, (dimension, _) in _UNIT_FACTORS.items()
+            if dimension == expected[0] and unit != _unit_key(criterion.unit)
+        )
+    observations = [
+        report
+        for report in _explicit_observations(parsed, tuple(alternatives))
+        if _same_test(criterion, report)
+    ]
     passage = parsed.passage or ""
     lines = passage.splitlines()
     for first, line in enumerate(lines):
@@ -279,8 +284,18 @@ def _candidate(parsed, criterion: Measurement) -> Measurement | None:
             if not _measurement_issue(parsed, report, minimum=False) and _same_test(
                 criterion, report
             ):
-                return report
-    return None
+                observations.append(report)
+    return observations
+
+
+def comparable_observations(parsed, criterion: Measurement) -> list[Measurement]:
+    return [
+        report
+        for index, text in parsed.pages
+        for report in _page_observations(
+            replace(parsed, passage=text, pages=((index, text),)), criterion
+        )
+    ]
 
 
 class Tools:
@@ -358,9 +373,15 @@ class Tools:
         if not inspected:
             return {"error": "inspect_page_first"}, "未执行：请先查看原始页。"
         parsed_page = replace(parsed, passage=passage, pages=((page - 1, passage),))
-        measurement = _candidate(parsed_page, self.criterion) or decision.measurement
         if parsed.incomplete_pages:
             return {**reference, "error": "incomplete_pdf"}, "文件读取不完整，需复核。"
+        observations = _page_observations(parsed_page, self.criterion)
+        if len({meets_threshold(self.criterion, report) for report in observations}) > 1:
+            return {
+                **reference,
+                "error": "conflicting_observations",
+            }, "同页可比实测记录结论冲突，需人工复核。"
+        measurement = observations[0] if observations else decision.measurement
         if measurement is None:
             return {**reference, "error": "no_verified_observation"}, "本页未核验到实测记录。"
         issue = _measurement_issue(parsed_page, measurement, minimum=False)
@@ -441,6 +462,12 @@ def model_decision(provider, criterion, state):
 def advance(tools: Tools, state: dict, provider) -> tuple[str, dict]:
     """Execute at most one decision, returning the persisted state and its next status."""
     steps = list(state["steps"])
+    if any(step["result"].get("error") == "conflicting_observations" for step in steps):
+        return "needs_review", {
+            **state,
+            "question": None,
+            "outcome": "同页可比实测记录结论冲突，需人工复核。",
+        }
     hits = {
         (hit["source"], hit["page"]) for step in steps for hit in step["result"].get("hits", [])
     }
@@ -600,28 +627,29 @@ def _write_finding(db, actor, deal, finding, requirement, tools, state, *, write
         ):
             return "needs_review", "原始文件或实测记录无法核验。"
         report_set[identifier, item["page"], report.quote] = report
+    if any(step["result"].get("error") == "conflicting_observations" for step in state["steps"]):
+        return "needs_review", "同页可比实测记录结论冲突，需人工复核。"
     opinions = {meets_threshold(criterion, report) for report in report_set.values()}
     # Respect evidence already evaluated by the normal workflow. A research run
     # cannot silently override a conflicting report or a pending human review.
-    links = db.scalars(
-        select(FindingEvidence).where(
-            FindingEvidence.workspace_id == deal.workspace_id,
-            FindingEvidence.deal_id == deal.id,
-            FindingEvidence.finding_id == finding.id,
-        )
-    ).all()
-    opinions |= {
-        link.relation == "supports"
-        for link in links
-        if link.relation in {"supports", "contradicts"}
-    }
+    opinions.update(
+        meets_threshold(criterion, report)
+        for _, report in _linked_measurements(db, deal, finding, criterion)
+    )
     for identifier in tools.documents:
         parsed = tools.pdf(identifier)
         for index, text in parsed.pages:
             page = replace(parsed, passage=text, pages=((index, text),))
-            report = _candidate(page, criterion)
-            if report and _same_test(criterion, report):
-                opinions.add(meets_threshold(criterion, report))
+            observations = _page_observations(page, criterion)
+            opinions.update(meets_threshold(criterion, report) for report in observations)
+            if (
+                any(
+                    source == identifier and source_page == index + 1
+                    for source, source_page, _ in report_set
+                )
+                and not observations
+            ):
+                return "needs_review", "无法独立核对该页的实测记录，需人工复核。"
     if len(opinions) != 1 or not report_set:
         return "needs_review", "存在不同结论的可比证据，需人工复核。"
     passed = opinions.pop()
@@ -675,6 +703,7 @@ def _write_finding(db, actor, deal, finding, requirement, tools, state, *, write
     )
     if not passed:
         _reopen_report_action(db, deal, current, requirement.label)
+    update_evidence_recommendation(db, deal, explanation)
     _record_event(
         db,
         deal,
@@ -753,6 +782,30 @@ def _notify(db, settings, deal, run):
         )
 
 
+def cancel_obsolete_runs(db, deal):
+    eligible = {str(requirement.id) for _, requirement in _eligible(db, deal)}
+    runs = db.scalars(
+        select(CaseJob)
+        .where(
+            CaseJob.workspace_id == deal.workspace_id,
+            CaseJob.deal_id == deal.id,
+            CaseJob.kind == KIND,
+            CaseJob.status.in_(OPEN),
+            CaseJob.request_key.not_in(eligible),
+        )
+        .with_for_update()
+    )
+    for run in runs:
+        run.status = "cancelled"
+        run.result_revision = deal.revision
+        run.result_payload = {
+            **run.result_payload,
+            "ticket": None,
+            "question": None,
+            "outcome": "买方要求已变更，原核查问题已关闭。",
+        }
+
+
 def wake(
     db,
     actor: Identity,
@@ -784,7 +837,9 @@ def wake(
         .with_for_update()
         .execution_options(populate_existing=True)
     )
-    if run.status != "waiting":
+    if run.status != "waiting" or not any(
+        str(requirement.id) == run.request_key for _, requirement in _eligible(db, deal)
+    ):
         return None
     state = run.result_payload
     if state["generation"] != (workspace.setup or {}).get("generation") or (
@@ -947,6 +1002,13 @@ def process_one(db, settings, provider) -> bool:
                 next_state = {
                     **state,
                     "retries": retries,
+                    "last_failure": (
+                        "rate_limit"
+                        if isinstance(error, ProviderRateLimit)
+                        else "provider_unavailable"
+                        if isinstance(error, UpstreamError)
+                        else "invalid_decision"
+                    ),
                     "consecutive_failures": failures,
                     "next_at": (utc_now() + timedelta(seconds=delay)).isoformat(),
                     "outcome": "核查服务暂时不可用。"

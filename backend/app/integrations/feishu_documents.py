@@ -584,9 +584,9 @@ def _certificate_check(
     return "met", expires, f"已核对买方要求的证书文件和型号范围。{date_note}签发机构待核验。"
 
 
-def _explicit_report(
+def _explicit_observations(
     parsed: ParsedEvidence, criteria: tuple[Measurement, ...]
-) -> Measurement | None:
+) -> list[Measurement]:
     candidates = {}
     for criterion in criteria:
         model, metric, unit = map(re.escape, (criterion.model, criterion.metric, criterion.unit))
@@ -615,7 +615,14 @@ def _explicit_report(
                 continue
             if _supports(parsed, candidate, minimum=False):
                 candidates[candidate.model_dump_json()] = candidate
-    return next(iter(candidates.values())) if len(candidates) == 1 else None
+    return list(candidates.values())
+
+
+def _explicit_report(
+    parsed: ParsedEvidence, criteria: tuple[Measurement, ...]
+) -> Measurement | None:
+    candidates = _explicit_observations(parsed, criteria)
+    return candidates[0] if len(candidates) == 1 else None
 
 
 def extract_report(
@@ -2071,7 +2078,15 @@ def apply_report(
             for _, requirement in current_rows
             if requirement.rule_type == RULE
         )
-        report = extract_report(client, parsed, criteria=criteria)
+        from app.services.evidence_investigation import comparable_observations
+        conflicts = []
+        for criterion in criteria:
+            observations = comparable_observations(parsed, criterion)
+            if len({meets_threshold(criterion, item) for item in observations}) > 1:
+                conflicts.append(observations[0])
+        if len(conflicts) > 1:
+            raise _as_text_error("多项要求的可比实测记录存在冲突，请注明要复核的项目。")
+        report = conflicts[0] if conflicts else extract_report(client, parsed, criteria=criteria)
     twin = lock_deal(db, actor, deal_id)
     current_rows = _current_requirements(db, twin)
     matches = [
@@ -2100,6 +2115,13 @@ def apply_report(
         status, explanation = "met", f"已收到买方要求的{requirement.label}。"
     relation = "supports" if status == "met" else "contradicts"
     if isinstance(report, Measurement):
+        from app.services.evidence_investigation import comparable_observations
+        comparisons = comparable_observations(parsed, criterion)
+        if len({meets_threshold(criterion, item) for item in comparisons}) > 1:
+            status = "unresolved"
+            explanation = "该报告包含结论冲突的可比实测记录，请人工核对适用的读数。"
+            relation = "context"
+    if isinstance(report, Measurement) and relation != "context":
         opposite = "contradicts" if relation == "supports" else "supports"
         conflicting = old.status == ("not_met" if relation == "supports" else "met") or (
             old.status == "unresolved" and db.scalar(select(FindingEvidence.id).where(

@@ -78,3 +78,14 @@ def replace_finding(
         if action.action_type in {"provide_reference", FEISHU_REPORT_ACTION} and status == "met":
             action.state = "completed"
     return current
+
+
+def update_evidence_recommendation(db: Session, deal: Deal, explanation: str) -> None:
+    from app.services.delivery import case_view
+
+    db.flush()
+    view = case_view(db, deal)
+    pending = list(dict.fromkeys(view.blockers + view.exceptions))
+    deal.recommendation_state = "clarify_and_prepare" if pending else "ready_for_next_step"
+    deal.recommendation_summary = explanation
+    deal.recommendation_main_blocker = "、".join(pending)[:500] if pending else ""

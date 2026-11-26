@@ -1,30 +1,42 @@
-"""Compare the current parser, fixed search, and live Zhida on synthetic holdouts."""
+"""Compare fixed search and live Zhida by scoring persisted evidence outcomes."""
 
 import argparse
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
 from io import BytesIO
 from pathlib import Path
 from time import monotonic, sleep
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
+from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity
 from app.config import get_settings
-from app.errors import APIError
-from app.integrations.feishu_documents import (
-    Measurement,
-    _explicit_report,
-    _same_test,
-    extract_report,
-    meets_threshold,
+from app.db.base import Base
+from app.db.models import (
+    Deal,
+    Evidence,
+    Finding,
+    FindingEvidence,
+    Requirement,
+    SourceSnapshot,
+    Workspace,
+    utc_now,
 )
+from app.db.workflows import CaseJob, ProductDocument
+from app.integrations.feishu_documents import RULE, Measurement
 from app.integrations.feishu_http import open_feishu_http
-from app.integrations.providers import ProviderClient, ProviderRateLimit, UpstreamError
-from app.services.documents import parse_enquiry_pdf
-from app.services.evidence_investigation import Document, Tools, advance
+from app.integrations.providers import ProviderClient
+from app.seed import SYNTHETIC_DEAL_ID, seed_database
+from app.services import evidence_investigation as investigation
+from app.services.delivery import case_view
+from app.services.evidence_investigation import Document
+from app.services.product_documents import ingest_product_document
 from pypdf import PdfReader, PdfWriter
+from sqlalchemy import create_engine, select
+from sqlalchemy.orm import Session
 from tests.test_feishu import _text_pdf
 
 
@@ -47,6 +59,7 @@ def dossiers(variant: int):
             "converted",
             "later_page",
             "contradiction",
+            "same_page_conflict",
             "nominal",
             "table",
             "ambiguous",
@@ -89,6 +102,9 @@ def dossiers(variant: int):
         elif kind == "contradiction":
             pages = [[observed], [observed.replace(str(limit + 8), str(limit - 11))]]
             expected = "open"
+        elif kind == "same_page_conflict":
+            pages = [[observed, observed.replace(str(limit + 8), str(limit - 11))]]
+            expected = "open"
         elif kind == "nominal":
             pages = [[observed.replace("measured", "rated"), "No test was performed."]]
             expected = "open"
@@ -122,75 +138,170 @@ def dossiers(variant: int):
         )
 
 
-class PacedZhihu(ProviderClient):
-    def analysis_completion(self, *args, **kwargs):
-        for attempt in range(3):
-            try:
-                response = super().analysis_completion(*args, **kwargs)
-            except ProviderRateLimit as error:
-                if attempt == 2 or (error.retry_after or 0) > 45:
-                    raise
-                sleep(error.retry_after or 8 * (attempt + 1))
-            else:
-                sleep(4)
-                return response
-        raise AssertionError("unreachable")
-
-
 def run_case(case, mode):
     kind, expected, criterion, document = case
     started = monotonic()
-    state = {
-        "mode": mode,
-        "goal": criterion.quote,
-        "steps": [],
-        "decisions": 0,
-        "question_rounds": 0,
-    }
-    error = None
-    outcome = None
-    with open_feishu_http() as http:
-        provider = PacedZhihu(http, get_settings())
-        try:
-            if mode == "current":
-                parsed = parse_enquiry_pdf(document.data)
-                record = _explicit_report(parsed, (criterion,)) or extract_report(
-                    provider,
-                    parsed,
-                    criteria=(criterion,),
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    actor = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", str(DEMO_USER_ID))
+    provider_settings = get_settings()
+    settings = provider_settings.model_copy(
+        update={
+            "feishu_workspace_id": actor.workspace_id,
+            "feishu_app_id": None,
+            "feishu_calendar_id": None,
+        }
+    )
+    deal_id, requirement_id = uuid4(), uuid4()
+
+    try:
+        with Session(engine, autoflush=False, expire_on_commit=False) as db:
+            seed_database(db)
+            original = db.get(Deal, SYNTHETIC_DEAL_ID)
+            workspace = db.get(Workspace, actor.workspace_id)
+            workspace.setup = {
+                **(workspace.setup or {}),
+                investigation.PILOT: {"mode": mode, "write": True},
+            }
+            deal = Deal(
+                id=deal_id,
+                workspace_id=actor.workspace_id,
+                created_by=actor.user_id,
+                manufacturer_company_id=original.manufacturer_company_id,
+                product_id=original.product_id,
+                title=f"Independent dossier {kind}",
+            )
+            db.add(deal)
+            db.flush()
+            db.add(
+                Requirement(
+                    id=requirement_id,
+                    workspace_id=actor.workspace_id,
+                    deal_id=deal_id,
+                    type="technical",
+                    label=criterion.quote,
+                    applicability="applicable",
+                    rule_type=RULE,
+                    rule_inputs_json=criterion.model_dump(mode="json"),
+                    review_status="accepted",
                 )
-                if isinstance(record, Measurement) and _same_test(criterion, record):
-                    outcome = "met" if meets_threshold(criterion, record) else "not_met"
-            else:
-                tools = Tools(criterion, [document])
-                while True:
-                    status, state = advance(tools, state, provider)
-                    if status == "queued":
-                        continue
-                    if status == "proposed":
-                        results = {
-                            step["result"]["passes"]
-                            for step in state["steps"]
-                            if "passes" in step["result"]
-                        }
-                        if len(results) == 1:
-                            outcome = "met" if results.pop() else "not_met"
-                    break
-        except APIError as exc:
-            if exc.code != "feishu_document_clarification":
-                error = exc.code
-        except (UpstreamError, ValueError) as exc:
-            error = type(exc).__name__
-    return {
-        "case": kind,
-        "mode": mode,
-        "expected": expected,
-        "outcome": outcome or "open",
-        "decision_count": state["decisions"],
-        "elapsed_s": round(monotonic() - started, 2),
-        "trace": [step["receipt"] for step in state["steps"]],
-        "provider_error": error,
-    }
+            )
+            db.flush()
+            db.add_all(
+                [
+                    Finding(
+                        id=uuid4(),
+                        workspace_id=actor.workspace_id,
+                        deal_id=deal_id,
+                        requirement_id=requirement_id,
+                        kind="requirement",
+                        check_key="measurement",
+                        status="unresolved",
+                        explanation="Pending evidence",
+                        evaluated_at=utc_now(),
+                        created_revision=deal.revision,
+                    ),
+                    Finding(
+                        id=uuid4(),
+                        workspace_id=actor.workspace_id,
+                        deal_id=deal_id,
+                        kind="screening",
+                        check_key="counterparty_screening",
+                        status="met",
+                        explanation="Screening held constant for this measurement benchmark.",
+                        evaluated_at=utc_now(),
+                        created_revision=deal.revision,
+                    ),
+                ]
+            )
+            db.flush()
+            ingest_product_document(
+                db, actor, deal.product_id, "holdout", document.name, document.data
+            )
+            run = investigation.start(db, actor, deal, requirement_id)
+            assert run is not None
+            run_id = run.id
+            db.commit()
+
+            with open_feishu_http() as http:
+                provider = (
+                    ProviderClient(http, provider_settings) if mode == "zhida" else None
+                )
+                for _ in range(investigation.DECISION_LIMIT + 6):
+                    _progress = investigation.process_one(db, settings, provider)
+                    run = db.get(CaseJob, run_id, populate_existing=True)
+                    if run.status not in {"running", "queued"}:
+                        break
+                    if not _progress:
+                        next_at = run.result_payload.get("next_at")
+                        if not next_at:
+                            break
+                        delay = (
+                            datetime.fromisoformat(next_at) - datetime.now(UTC)
+                        ).total_seconds()
+                        if delay > 20:
+                            break
+                        sleep(max(0.05, delay + 0.05))
+
+            db.expire_all()
+            run = db.get(CaseJob, run_id)
+            finding = db.scalars(
+                select(Finding).where(
+                    Finding.requirement_id == requirement_id,
+                    Finding.is_current.is_(True),
+                )
+            ).one()
+            cited = db.execute(
+                select(SourceSnapshot.external_id, Evidence.page_index, Evidence.quote)
+                .join(Evidence, Evidence.source_snapshot_id == SourceSnapshot.id)
+                .join(FindingEvidence, FindingEvidence.evidence_id == Evidence.id)
+                .where(
+                    FindingEvidence.finding_id == finding.id,
+                    SourceSnapshot.source_system == "product_document",
+                )
+            ).all()
+            sources = []
+            for identifier, page_index, quote in cited:
+                record = db.get(ProductDocument, UUID(identifier))
+                sources.append(
+                    {
+                        "document_id": identifier,
+                        "version": record.version,
+                        "page": page_index + 1,
+                        "quote": quote,
+                    }
+                )
+            view = case_view(db, db.get(Deal, deal_id))
+            observed = finding.status
+            outcome = observed if observed in {"met", "not_met"} else "open"
+            provider_failures = run.result_payload.get("retries", 0)
+            available = (
+                run.status not in {"queued", "running"}
+                and run.result_payload.get("consecutive_failures", 0) == 0
+            )
+            return {
+                "case": kind,
+                "mode": mode,
+                "expected": expected,
+                "run_status": run.status,
+                "saved_finding": observed,
+                "citation_versions": sources,
+                "quote_blocked": bool(view.blockers),
+                "quote_blockers": view.blockers,
+                "correct_saved_result": available
+                and expected == outcome
+                and bool(view.blockers) == (expected != "met")
+                and (expected == "open" or bool(sources)),
+                "provider_retries": provider_failures,
+                "last_failure": run.result_payload.get("last_failure"),
+                "scorable": available,
+                "elapsed_s": round(monotonic() - started, 2),
+                "trace": [
+                    step["receipt"] for step in run.result_payload.get("steps", [])
+                ],
+            }
+    finally:
+        engine.dispose()
 
 
 def main():
@@ -198,8 +309,8 @@ def main():
     parser.add_argument(
         "--mode",
         nargs="+",
-        choices=("current", "fixed", "zhida"),
-        default=["current", "fixed", "zhida"],
+        choices=("fixed", "zhida"),
+        default=["fixed", "zhida"],
     )
     parser.add_argument("--case", nargs="+")
     parser.add_argument("--workers", type=int, default=1)

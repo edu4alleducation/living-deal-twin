@@ -258,3 +258,218 @@ def test_viewer_and_unrelated_source_cannot_change_an_investigation(webhooks):
     tools = investigation.Tools(criterion, [])
     result, _ = tools.execute(investigation.Decision(action="evaluate", source=uuid4(), page=1), [])
     assert result == {"error": "select_a_search_result"}
+
+
+def _catalog_report(sessions, *values):
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        return ingest_product_document(
+            db,
+            ACTOR_IDENTITY,
+            deal.product_id,
+            "investigation_regression",
+            "duty-report.pdf",
+            _text_pdf(
+                [f"NZ-42 measured water flow {value} m3/h at 35 m head." for value in values]
+            ),
+        ).id
+
+
+def _current_status(db, requirement_id):
+    return db.scalar(
+        select(Finding.status).where(
+            Finding.requirement_id == requirement_id,
+            Finding.is_current.is_(True),
+        )
+    )
+
+
+def test_model_cannot_pick_one_of_two_conflicting_readings_on_a_page(webhooks):
+    client, settings, _, _, sessions = webhooks
+    requirement_id = setup_measurement(sessions, mode="zhida")
+    report = _catalog_report(sessions, 161, 141)
+    assert client.post(PATH, json={"requirement_id": str(requirement_id)}).status_code == 202
+
+    class Model:
+        actions = iter(("search", "inspect", "evaluate"))
+
+        def analysis_completion(self, *_args, **_kwargs):
+            action = next(self.actions)
+            return investigation.Decision(
+                action=action,
+                source=report if action != "search" else None,
+                page=1 if action != "search" else None,
+                measurement=investigation.Measurement(
+                    model="NZ-42",
+                    metric="water flow",
+                    value=161,
+                    unit="m3/h",
+                    conditions=["35 m head"],
+                    quote="NZ-42 measured water flow 161 m3/h at 35 m head.",
+                )
+                if action == "evaluate"
+                else None,
+            ).model_dump_json()
+
+    with sessions() as db:
+        model = Model()
+        for _ in range(4):
+            assert investigation.process_one(db, settings, model)
+        assert _current_status(db, requirement_id) == "unresolved"
+    result = client.get(PATH).json()["items"][0]
+    assert result["status"] == "needs_review" and "冲突" in result["outcome"]
+
+
+def test_replacement_waits_for_investigation_write_and_invalidates_it(webhooks, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from queue import Queue
+    from time import monotonic, sleep
+
+    import pytest
+    from sqlalchemy import text
+
+    client, settings, _, _, sessions = webhooks
+    if sessions.kw["bind"].dialect.name != "postgresql":
+        pytest.skip("Row-lock serialization requires PostgreSQL")
+    requirement_id = setup_measurement(sessions)
+    _catalog_report(sessions, 161)
+    assert client.post(PATH, json={"requirement_id": str(requirement_id)}).status_code == 202
+    write = investigation._write_finding
+    writer_pid = Queue()
+    future = None
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        def replace():
+            with sessions.begin() as db:
+                db.execute(text("SET LOCAL lock_timeout = '5s'"))
+                writer_pid.put(db.scalar(text("SELECT pg_backend_pid()")))
+                product_id = db.get(Deal, SYNTHETIC_DEAL_ID).product_id
+                ingest_product_document(
+                    db,
+                    ACTOR_IDENTITY,
+                    product_id,
+                    "investigation_regression",
+                    "v2.pdf",
+                    _text_pdf(["NZ-42 measured water flow 141 m3/h at 35 m head."]),
+                )
+
+        def write_with_replacement(*args, **kwargs):
+            nonlocal future
+            future = pool.submit(replace)
+            pid = writer_pid.get(timeout=3)
+            with sessions() as observer:
+                deadline = monotonic() + 3
+                while monotonic() < deadline:
+                    if observer.scalar(
+                        text("SELECT cardinality(pg_blocking_pids(:pid))"), {"pid": pid}
+                    ):
+                        return write(*args, **kwargs)
+                    sleep(0.02)
+            raise AssertionError("Catalog replacement did not wait for the investigation lock")
+
+        monkeypatch.setattr(investigation, "_write_finding", write_with_replacement)
+        with sessions() as db:
+            for _ in range(4):
+                assert investigation.process_one(db, settings, None)
+        assert future is not None
+        future.result(timeout=5)
+    with sessions() as db:
+        assert _current_status(db, requirement_id) == "stale"
+        from app.services.product_documents import reassess_catalog_jobs
+
+        assert reassess_catalog_jobs(db, settings) == 1
+        assert _current_status(db, requirement_id) == "not_met"
+
+
+def test_failing_replacement_updates_finding_and_recommendation(webhooks):
+    from app.services.product_documents import reassess_catalog_jobs
+
+    client, settings, _, _, sessions = webhooks
+    requirement_id = setup_measurement(sessions)
+    _catalog_report(sessions, 141)
+    assert client.post(PATH, json={"requirement_id": str(requirement_id)}).status_code == 202
+    with sessions() as db:
+        for _ in range(4):
+            assert investigation.process_one(db, settings, None)
+        assert _current_status(db, requirement_id) == "not_met"
+    _catalog_report(sessions, 161)
+    with sessions() as db:
+        assert _current_status(db, requirement_id) == "stale"
+        assert reassess_catalog_jobs(db, settings) == 1
+        assert _current_status(db, requirement_id) == "met"
+    detail = client.get(f"/api/v1/deals/{SYNTHETIC_DEAL_ID}").json()
+    assert "NZ-42 flow at rated test head" not in detail["recommendation"]["main_blocker"]
+
+
+def test_retiring_requirement_immediately_closes_question(webhooks):
+    client, settings, _, _, sessions = webhooks
+    requirement_id = setup_measurement(sessions)
+    assert client.post(PATH, json={"requirement_id": str(requirement_id)}).status_code == 202
+    with sessions() as db:
+        while investigation.process_one(db, settings, None):
+            pass
+    waiting = client.get(PATH).json()["items"][0]
+    assert waiting["status"] == "waiting"
+    root = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}"
+    deal = client.get(root).json()
+    response = client.post(
+        f"{root}/requirements/{requirement_id}/review",
+        json={
+            "base_revision": deal["revision"],
+            "decision": "retire",
+            "reason": "Buyer withdrew the duty point.",
+        },
+    )
+    assert response.status_code == 200, response.text
+    run = client.get(PATH).json()["items"][0]
+    assert run["status"] == "cancelled" and run["question"] is None
+    with sessions() as db:
+        assert (
+            investigation.wake(
+                db,
+                ACTOR_IDENTITY,
+                db.get(Deal, SYNTHETIC_DEAL_ID),
+                answer="Found the old report",
+            )
+            is None
+        )
+
+
+def test_feishu_keeps_same_page_conflict_pending(webhooks):
+    from app.db.workflows import EvidenceDocument
+
+    client, settings, deliveries, _, sessions = webhooks
+    settings.feishu_document_agent = True
+    requirement_id = setup_measurement(sessions)
+    settings.files["/open-apis/im/v1/messages/om_conflicting_report/resources/file_conflict"] = (
+        _text_pdf(
+            [
+                "NZ-42 measured water flow 161 m3/h at 35 m head.",
+                "NZ-42 measured water flow 141 m3/h at 35 m head.",
+            ]
+        )
+    )
+    event = _message(
+        "conflicting_report",
+        {
+            "file_key": "file_conflict",
+            "file_name": "dual-readings.pdf",
+        },
+        message_type="file",
+    )
+    event["event"]["message"]["parent_id"] = "om_investigation_seed"
+    event["event"]["message"]["root_id"] = "om_investigation_seed"
+    assert client.post(f"{ROOT}/events", json=event).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).status_code == 200
+    with sessions() as db:
+        assert _current_status(db, requirement_id) == "unresolved"
+        assert (
+            db.scalar(
+                select(EvidenceDocument.review_state).where(
+                    EvidenceDocument.filename == "dual-readings.pdf",
+                )
+            )
+            == "pending"
+        )
+    assert "冲突" in deliveries[-1]["content"]

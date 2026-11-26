@@ -2006,6 +2006,8 @@ def _response_for(
                 ):
                     job.parameters = {**job.parameters, "reply_to": anchor.parameters["sent_message_id"]}
                     return _text("已记录补充说明，继续核查证据。")
+                if prompt and run_id:
+                    return _text("这条核查问题已关闭或已更新，请查看最新商机卡片。")
     if job.operation == "conversation":
         if contextual := _contextual_workspace_reply(db, settings, upstream, identity, job):
             return contextual
