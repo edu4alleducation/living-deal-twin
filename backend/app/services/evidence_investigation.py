@@ -152,6 +152,8 @@ def start(
     if len(checks) != 1:
         return None
     finding, requirement = checks[0]
+    criterion = Measurement.model_validate(requirement.rule_inputs_json)
+    goal = f"{_criterion_text(criterion)}（{'、'.join(criterion.conditions)}）"
     key = str(requirement.id)
     scope = (
         CaseJob.workspace_id == deal.workspace_id,
@@ -184,7 +186,7 @@ def start(
         result_revision=deal.revision,
         result_payload={
             "mode": settings["mode"],
-            "goal": requirement.label,
+            "goal": goal,
             "finding": str(finding.id),
             "generation": (workspace.setup or {}).get("generation"),
             "steps": [],
@@ -402,7 +404,7 @@ def model_decision(provider, criterion, state):
     steps = state["steps"]
     # Retain observed pages and validation results in a bounded prompt.
     context = {
-        "goal": _criterion_text(criterion),
+        "requirement": criterion.model_dump(mode="json", exclude={"quote"}),
         "remaining": state["remaining"],
         "reply": state.get("reply"),
         "previous_question": state.get("previous_question"),
@@ -763,8 +765,13 @@ def _claim(db, workspace_id):
         .where(
             CaseJob.workspace_id == workspace_id,
             CaseJob.kind == KIND,
-            CaseJob.status.in_(("queued", "running")),
-            (available.is_(None) | (available <= now.isoformat())),
+            (
+                (
+                    CaseJob.status.in_(("queued", "running"))
+                    & (available.is_(None) | (available <= now.isoformat()))
+                )
+                | ((CaseJob.status == "waiting") & (CaseJob.created_at <= now - MAX_AGE))
+            ),
         )
         .order_by(CaseJob.created_at, CaseJob.id)
         .limit(1)

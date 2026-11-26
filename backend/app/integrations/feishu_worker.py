@@ -56,7 +56,9 @@ def main() -> None:
                 with SessionLocal() as session:
                     result["catalog_reassessed"] = reassess_catalog_jobs(session, settings)
                     if time.monotonic() >= next_escalation:
-                        result["escalations_queued"] = enqueue_readiness_escalations(session, settings)
+                        result["escalations_queued"] = enqueue_readiness_escalations(
+                            session, settings
+                        )
                         next_escalation = time.monotonic() + 60
             except SQLAlchemyError:
                 print("Feishu worker could not access the database.", flush=True)
