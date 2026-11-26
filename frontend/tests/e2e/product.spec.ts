@@ -97,7 +97,7 @@ test('companies link to their deals and shared sources without mixing in our man
   const companyId = '00000000-0000-4000-8000-000000000011';
   const otherId = '00000000-0000-4000-8000-000000000014';
   await page.goto('/companies');
-  await expect(page.getByRole('heading', { name: '公司', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '业务伙伴', exact: true })).toBeVisible();
   await page.locator(`a[href="/companies/${companyId}"]`).click();
   await expect(page.getByRole('heading', { name: 'Müller Industrial GmbH', exact: true })).toBeVisible();
   await expect(page.locator('main')).toContainText('DEMO-DE-001');
@@ -484,7 +484,7 @@ test('motion keeps navigation responsive and respects reduced-motion preferences
   await expect(page.getByRole('menu', { name: '用户菜单', exact: true })).toBeHidden();
   await expect(page.locator('#workspace-user-menu')).toHaveAttribute('inert', '');
   await page.locator('a[href="/companies"]:visible').first().click();
-  await expect(page.getByRole('heading', { name: '公司', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '业务伙伴', exact: true })).toBeVisible();
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`/twins/${dealId}`);

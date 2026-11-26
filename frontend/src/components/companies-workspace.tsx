@@ -9,7 +9,7 @@ import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { CompanySummary, CountedPage } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
-import { regionLabel, shortRecordId } from "@/lib/display-format";
+import { regionLabel } from "@/lib/display-format";
 
 import { CollectionPagination } from "@/components/collection-pagination";
 import styles from "./companies-workspace.module.css";
@@ -190,8 +190,8 @@ function CompaniesContent() {
     <PageEntrance ready={!loading}><div className={styles.page} data-company-index data-collection-index>
       <header className={`signal-page-heading ${styles.header}`}>
         <div className={styles.identity}>
-          <h1>公司</h1>
-          <p>管理潜在或合作中的公司，洞察需求与商机进展。</p>
+          <h1>业务伙伴</h1>
+          <p>管理客户、供应商与合作伙伴，查看关联商机。</p>
         </div>
         <div className={styles.searchRow}>
           <label className={styles.searchControl}>
@@ -218,6 +218,7 @@ function CompaniesContent() {
           aria-label="公司列表"
           tabIndex={0}
         >
+          <div className={styles.tableHeader} aria-hidden="true"><span className={styles.headName}>业务伙伴</span><span>简介</span><span className={styles.countryBadge}>国家/地区</span><span /></div>
           {loading ? (
             <div className={styles.loadingState}>
               <LoadingBlock lines={5} />
@@ -260,22 +261,12 @@ function CompaniesContent() {
 function CompanyCard({ company }: { company: CompanySummary }) {
   const description = company.description?.split(/。|\n/)[0]?.trim() || null;
   const rawRegion = company.jurisdiction?.trim();
-  const displayRegion = rawRegion && regionLabel(rawRegion) !== rawRegion ? regionLabel(rawRegion) : null;
-  return (
-    <Link href={`/companies/${company.id}`} className={`signal-card ${styles.card}`}>
-      <span className={`signal-icon ${styles.companyIcon}`} aria-hidden="true">
-        <Icon name="building" size={34} stroke={1.35} />
-      </span>
-      <span className={styles.identityDivider} aria-hidden="true" />
-      <div className={styles.companyHeading}>
-        <h2 title={company.legal_name}>{company.legal_name}</h2>
-        {displayRegion ? <span className={styles.countryBadge}>{displayRegion}</span> : null}
-      </div>
-      <span className={styles.descriptionDivider} aria-hidden="true" />
-      {description ? <p className={styles.description} title={company.description ?? undefined}>{description}</p> : <span className={styles.descriptionEmpty} title={`记录 ID：${company.id}`}>记录编号 {shortRecordId(company.id)}</span>}
-      <span className={styles.cardArrow} aria-hidden="true">
-        <Icon name="chevron" size={18} />
-      </span>
-    </Link>
-  );
+  const country = rawRegion ? regionLabel(rawRegion) : null;
+  return <Link href={`/companies/${company.id}`} className={`signal-card ${styles.card}`}>
+    <span className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={30} stroke={1.35} /></span>
+    <div className={styles.companyHeading}><h2 title={company.legal_name}>{company.legal_name}</h2></div>
+    <span className={styles.description} title={description ?? undefined}>{description}</span>
+    <span className={styles.countryBadge}>{country}</span>
+    <span className={styles.cardArrow} aria-hidden="true"><Icon name="chevron" size={18} /></span>
+  </Link>;
 }

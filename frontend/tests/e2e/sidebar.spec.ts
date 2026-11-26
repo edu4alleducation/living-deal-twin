@@ -43,7 +43,7 @@ test("hover previews the rail without moving content; pinning pushes content and
   await expectBox(main, "width", originalWidth - 152);
   await page.screenshot({ path: "test-results/sidebar-pinned.png", animations: "disabled" });
 
-  await rail.getByRole("link", { name: "公司", exact: true }).click();
+  await rail.getByRole("link", { name: "业务伙伴", exact: true }).click();
   await expect(page).toHaveURL(/\/companies$/);
   await expect(shell).toHaveAttribute("data-navigation", "pinned");
   await expectBox(main, "x", 218);
@@ -95,7 +95,7 @@ test.describe("touch sidebar", () => {
     await expectBox(rail, "width", 210);
     await expectBox(main, "x", 54);
     await expectBox(main, "width", width);
-    await rail.getByRole("link", { name: "公司", exact: true }).tap();
+    await rail.getByRole("link", { name: "业务伙伴", exact: true }).tap();
     await expect(page).toHaveURL(/\/companies$/);
     await expect(shell).toHaveAttribute("data-navigation", "collapsed");
     await expectBox(rail, "width", 54);

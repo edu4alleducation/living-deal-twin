@@ -108,7 +108,7 @@ function visibleCounterparty(deal: DealListItem) {
 
 export function CompanyProfileWorkspace({ companyId }: { companyId: string }) {
   return (
-    <WorkspaceShell active="/companies" backHref="/companies" backLabel="全部公司">
+    <WorkspaceShell active="/companies" backHref="/companies" backLabel="全部业务伙伴">
       <CompanyProfileContent companyId={companyId} />
     </WorkspaceShell>
   );

@@ -30,7 +30,7 @@ export function useSession() {
 const navItems = [
   { href: "/twins", label: "商机分身", icon: "briefcase" },
   { href: "/schedule", label: "交付排程", icon: "calendar" },
-  { href: "/companies", label: "公司", icon: "building" },
+  { href: "/companies", label: "业务伙伴", icon: "building" },
   { href: "/knowledge", label: "我们公司", icon: "users" },
   { href: "/compliance", label: "全球合规", icon: "globe" },
 ] as const;

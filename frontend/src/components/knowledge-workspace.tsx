@@ -10,7 +10,7 @@ import { ApiError, getApiSource, invalidateApiRead, peekApiRead, productApi } fr
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { Button, EmptyState, ErrorState, fieldClass, formatDate, Icon, LoadingBlock, StatusPill } from "@/components/ui";
-import { regionLabel, shortRecordId } from "@/lib/display-format";
+import { regionLabel } from "@/lib/display-format";
 
 import styles from "./knowledge-workspace.module.css";
 
@@ -226,7 +226,7 @@ function CompanyOverview() {
   const manufacturerDescription = companyDetails?.description ?? manufacturer.description;
 
   return <PageEntrance ready={!loading}>
-    <div className={styles.page}>
+    <div className={`${styles.page} ${styles.overviewPage}`}>
       {error || companyError ? <div className={styles.alertStack}>
         {companyError ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{companyError}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={retryCompany}><Icon name="refresh" size={13} />刷新</Button></div> : null}
         {error ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={retryKnowledge}><Icon name="refresh" size={13} />刷新</Button></div> : null}
@@ -239,7 +239,6 @@ function CompanyOverview() {
             <p className={styles.eyebrow}>公司档案</p>
             <h2 id="company-hero-title" className={styles.heroName}>{manufacturer.legal_name}</h2>
             <div className={styles.heroDescription}><DescriptionText value={manufacturerDescription} fallback="公司介绍尚未补充。" /><span className={styles.heroMetaInline}> · 注册地 {registrationPlace}</span></div>
-            <span className={styles.recordId} title={`记录 ID：${manufacturer.id}`}>记录 ID {shortRecordId(manufacturer.id)}</span>
             {manufacturer.profile_details && Object.keys(manufacturer.profile_details).length ? <details className={styles.profileDetails}>
               <summary>展开公司档案</summary>
               {Object.entries(manufacturer.profile_details).map(([key, detail]) => <div key={key} className={styles.profileDetail}>

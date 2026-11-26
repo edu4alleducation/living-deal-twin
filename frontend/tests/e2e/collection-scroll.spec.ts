@@ -50,7 +50,7 @@ for (const width of [1366, 390]) {
     await mockCollections(page);
     for (const collection of [
       { name: "twins", path: "/twins", title: "商机分身", search: "搜索机会", marker: "data-twin-list-scroll" },
-      { name: "companies", path: "/companies", title: "公司", search: "搜索公司", marker: "data-company-list-scroll" },
+      { name: "companies", path: "/companies", title: "业务伙伴", search: "搜索公司", marker: "data-company-list-scroll" },
       { name: "compliance", path: "/compliance", title: "合规资料库", search: "搜索合规资料", marker: "data-compliance-list-scroll" },
     ]) {
       await page.goto(collection.path, { waitUntil: "domcontentloaded" });

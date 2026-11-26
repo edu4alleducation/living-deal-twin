@@ -138,14 +138,6 @@
   color: var(--muted, #aeb6c6);
   white-space: nowrap;
 }
-.recordId {
-  display: block;
-  margin-top: 6px;
-  color: var(--muted, #aeb6c6);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.3;
-}
 .heroMeta {
   display: grid;
   grid-column: 2;
@@ -1036,14 +1028,15 @@
 .profileDetail p {
   margin: 3px 0;
 }
+.overviewPage {
+  min-width: 0;
+}
 .companyOverview {
   display: grid;
   min-width: 0;
-  gap: 28px;
-  margin-top: 28px;
+  gap: 24px;
+  margin-top: 24px;
 }
-.companyProfilePanel,
-.productsSection,
 .summaryPanel,
 .specificationPanel,
 .pendingPanel {
@@ -1051,11 +1044,17 @@
   border-bottom: 1px solid var(--line, #3a4458);
   padding-bottom: 28px;
 }
-.companyProfilePanel {
-  border: 1px solid var(--line, #3a4458);
-  border-radius: 10px;
-  background: linear-gradient(145deg, rgb(37 46 64 / 0.5), rgb(19 26 41 / 0.52));
-  padding: 22px;
+.overviewPage .companyProfilePanel,
+.overviewPage .productsSection {
+  min-width: 0;
+  border-bottom: 1px solid var(--line, #3a4458);
+  padding-bottom: 20px;
+}
+.overviewPage .companyProfilePanel {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 0 20px;
 }
 .sectionLead {
   display: flex;
@@ -1070,114 +1069,129 @@
 .sectionLead .sectionHeading {
   margin: 0;
 }
-.profileGrid {
+.overviewPage .profileGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 1px;
-  margin-top: 21px;
-  overflow: hidden;
-  border: 1px solid var(--line, #3a4458);
-  border-radius: 8px;
-  background: var(--line, #3a4458);
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0;
+  margin-top: 16px;
+  border-top: 1px solid var(--line, #3a4458);
+  border-bottom: 1px solid var(--line, #3a4458);
 }
-.profileFact {
+.overviewPage .profileFact {
   display: grid;
   min-width: 0;
-  gap: 6px;
-  background: rgb(15 22 34 / 0.74);
-  padding: 14px 16px;
+  gap: 4px;
+  border-right: 1px solid var(--line, #3a4458);
+  background: transparent;
+  padding: 10px 16px;
 }
-.profileFact strong {
+.overviewPage .profileFact:first-child {
+  padding-left: 0;
+}
+.overviewPage .profileFact:last-child {
+  border-right: 0;
+}
+.overviewPage .profileFact strong {
   overflow-wrap: anywhere;
   color: var(--text, #f0f3f8);
-  font-size: 16px;
-  font-weight: 450;
+  font-size: 15px;
+  font-weight: 500;
 }
-.profileLabel {
+.overviewPage .profileLabel {
   color: var(--muted, #aeb6c6);
   font-size: 12px;
 }
-.identifierList {
+.overviewPage .identifierList {
   display: flex;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  margin-top: 16px;
+  gap: 0;
+  margin-top: 13px;
+  border-top: 1px solid var(--line, #3a4458);
+  padding-top: 11px;
 }
-.identifier {
-  border: 1px solid var(--line, #3a4458);
-  border-radius: 999px;
-  background: rgb(18 25 39 / 0.7);
-  padding: 4px 10px;
+.overviewPage .identifier {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  padding: 0 12px 0 0;
   color: var(--text, #f0f3f8);
   font-size: 12px;
 }
-.productsSection {
+.overviewPage .identifier + .identifier {
+  border-left: 1px solid var(--line, #3a4458);
+  padding-left: 12px;
+}
+.overviewPage .productsSection {
   border-bottom: 0;
   padding-bottom: 0;
 }
-.productCount {
+.overviewPage .sectionHeading {
+  font-size: 19px;
+  font-weight: 500;
+}
+.overviewPage .productCount {
   color: var(--muted, #aeb6c6);
-  font-size: 13px;
+  font-size: 12px;
 }
-.productGrid {
+.overviewPage .productGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-  gap: 13px;
-  margin-top: 17px;
+  grid-template-columns: 1fr;
+  gap: 0;
+  margin-top: 12px;
+  border-top: 1px solid var(--line, #3a4458);
 }
-.productLink {
+.overviewPage .productLink {
   min-width: 0;
   color: inherit;
 }
-.productCard {
+.overviewPage .productCard {
   display: grid;
   min-width: 0;
-  min-height: 122px;
+  min-height: 0;
   grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: center;
-  gap: 15px;
-  border: 1px solid var(--line, #3a4458);
-  border-radius: 9px;
-  background: linear-gradient(145deg, rgb(37 46 64 / 0.78), rgb(19 26 41 / 0.82));
-  padding: 18px;
-  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
+  gap: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--line, #3a4458);
+  border-radius: 0;
+  background: transparent;
+  padding: 12px 0;
+  transition: background 160ms ease;
 }
-.productLink:hover .productCard,
-.productLink:focus-visible .productCard {
-  border-color: var(--blue, #147dff);
-  background: linear-gradient(145deg, rgb(18 87 176 / 0.62), rgb(18 45 84 / 0.76));
-  box-shadow: inset 0 0 0 1px rgb(24 134 255 / 0.7), 0 10px 25px rgb(3 31 77 / 0.24);
+.overviewPage .productLink:hover .productCard,
+.overviewPage .productLink:focus-visible .productCard {
+  background: rgb(255 255 255 / 0.035);
 }
-.productCardIcon {
+.overviewPage .productCardIcon {
   display: grid;
-  width: 43px;
-  height: 43px;
+  width: 34px;
+  height: 34px;
   place-items: center;
-  border: 1px solid rgb(78 174 255 / 0.34);
-  border-radius: 8px;
-  background: rgb(15 73 141 / 0.35);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   color: #79bbff;
 }
-.productCardBody {
+.overviewPage .productCardBody {
   min-width: 0;
 }
-.productCardBody h3 {
+.overviewPage .productCardBody h3 {
   margin: 1px 0 0;
   overflow-wrap: anywhere;
   color: var(--text, #f0f3f8);
-  font-size: 16px;
-  font-weight: 450;
+  font-size: 15px;
+  font-weight: 500;
   line-height: 1.35;
 }
-.productCardSku {
+.overviewPage .productCardSku {
   margin: 0;
   color: #79bbff;
-  font-size: 12px;
+  font-size: 11px;
   letter-spacing: 0.08em;
 }
-.productCardMeta {
+.overviewPage .productCardMeta {
   margin: 6px 0 0;
   overflow: hidden;
   color: var(--muted, #aeb6c6);
@@ -1186,7 +1200,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.productCard > svg {
+.overviewPage .productCard > svg {
   color: #79bbff;
 }
 .productHero {
@@ -1463,7 +1477,7 @@
   line-height: 1.6;
 }
 @media (max-width: 840px) {
-  .profileGrid,
+  .overviewPage .profileGrid,
   .summaryCards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1475,10 +1489,10 @@
   }
 }
 @media (max-width: 560px) {
-  .companyProfilePanel {
-    padding: 17px;
+  .overviewPage .companyProfilePanel {
+    padding-bottom: 17px;
   }
-  .profileGrid,
+  .overviewPage .profileGrid,
   .summaryCards {
     grid-template-columns: 1fr 1fr;
   }

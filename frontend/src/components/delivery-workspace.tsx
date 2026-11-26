@@ -755,6 +755,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const changes = focus?.record.reschedules ?? [];
   const lastChange = changes.at(-1);
   const previous = lastChange?.previous.start;
+  const today = benchDay.format(new Date());
   const days = new Set(schedule.slots.map(slot => benchDay.format(new Date(slot.start))));
   if (previous) days.add(benchDay.format(new Date(previous)));
   const weeks = [...new Set([...days].map(weekOf))].sort();
@@ -885,13 +886,13 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
       });
       const columns = weekDates.filter((date, index) => index < 5 || days.has(date.toISOString().slice(0, 10)));
       return <div key={week} className="mb-3 overflow-x-auto rounded-xl border border-teal-200/20 last:mb-0">
-        <div className="grid" style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(3rem, 1fr))` }}>
+        <div className={`${styles.sharedCalendarGrid} grid`} style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(3rem, 1fr))` }}>
           {columns.map(date => {
             const day = date.toISOString().slice(0, 10);
             const slots = schedule.slots.filter(slot => benchDay.format(new Date(slot.start)) === day);
             const oldDay = previous && benchDay.format(new Date(previous)) === day;
             const oldSlotRepresented = previous && slots.some(slot => Date.parse(slot.start) === Date.parse(previous));
-            return <section key={day} className="min-w-0 border-r border-teal-200/15 last:border-r-0" aria-label={dayName.format(date)}>
+            return <section key={day} className={`${styles.sharedCalendarDay} ${day === today ? styles.sharedCalendarToday : ""} min-w-0 border-r border-teal-200/15 last:border-r-0`} aria-label={dayName.format(date)}>
               <h3 className="border-b border-teal-200/20 bg-teal-200/[.04] px-1 py-2 text-center text-xs font-semibold text-white sm:text-sm">{dayName.format(date)}</h3>
               <div className="space-y-2 break-words p-1 sm:p-2">
                 {slots.map(slot => {
@@ -1136,12 +1137,12 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
       </div>
     </div>
     <div className={`${styles.calendarGrid} overflow-x-auto rounded-xl border border-teal-200/20`}>
-      <div className="grid min-w-[18rem] grid-cols-7" role="group" aria-label="四周验收日历">
+      <div className={styles.dayGrid} role="group" aria-label="四周验收日历">
         {workweekLabels.map(label => <div key={label}
           className="border-b border-teal-200/15 bg-teal-200/[.04] p-2 text-center text-xs font-medium text-teal-50">
           {label}
         </div>)}
-        {days.map((day, index) => {
+        {days.map(day => {
           const slots = slotsByDay.get(day) ?? [];
           const bookings = slots.flatMap(slot => {
             const order = ordersByStart.get(Date.parse(slot.start));
@@ -1154,8 +1155,8 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
           const summary = [confirmed ? `${confirmed} 项验收` : "", held ? `${held} 个暂留时段` : "", available ? `${available} 个可用时段` : ""].filter(Boolean).join("，");
           return <button key={day} type="button" aria-current={day === today ? "date" : undefined}
             aria-haspopup="dialog" aria-label={summary ? `${dateLabel}，${summary}` : `${dateLabel}，无排程`} onClick={() => openDay(day)}
-            className={`flex min-h-24 min-w-0 flex-col items-start gap-1 border-b border-r border-teal-200/10 p-1 text-left transition hover:bg-teal-200/10 focus-visible:z-10 focus-visible:outline focus-visible:outline-teal-200 sm:min-h-28 sm:p-2 ${index % 7 > 4 ? "bg-white/[.025]" : ""} ${day === today ? "bg-teal-200/[.07]" : ""}`}>
-            <time dateTime={day} className={`inline-flex min-w-6 items-center justify-center rounded-md px-1 py-0.5 text-xs tabular-nums sm:text-sm ${day === today ? "bg-teal-200 text-[#0f1724]" : "text-slate-200"}`}>
+            className="flex min-h-24 min-w-0 flex-col items-start gap-1 border-b border-r border-teal-200/10 p-1 text-left transition focus-visible:z-10 focus-visible:outline focus-visible:outline-teal-200 sm:min-h-28 sm:p-2">
+            <time dateTime={day} className="inline-flex min-w-6 items-center justify-center rounded-md px-1 py-0.5 text-xs tabular-nums sm:text-sm">
               {Number(day.slice(-2))}
             </time>
             {bookings.slice(0, 2).map(({ slot, order }) => {
@@ -1226,7 +1227,7 @@ export function DeliverySchedule() {
   if (!schedule) return error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />;
   const unscheduled = schedule.orders.filter(order => !order.assignment);
   const refresh = async () => setSchedule(await productApi.getSchedule());
-  return <div className={`${styles.workspace} ${styles.delivery} space-y-5`}>
+  return <div className={`${styles.workspace} ${styles.delivery} ${styles.scheduleWorkspace} space-y-5`}>
     <section className={`glass-panel ${styles.schedulePanel} space-y-4 rounded-2xl p-4 sm:p-6`} aria-label="共享验收台">
       <div className={styles.scheduleHeader}>
         <div className="flex flex-wrap items-center gap-3">
