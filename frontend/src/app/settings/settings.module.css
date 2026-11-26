@@ -346,3 +346,10 @@
     grid-template-columns: 1fr;
   }
 }
+
+.restrictedSection { padding: 24px 0; border-block: 1px solid var(--line); max-width: 720px; }
+.restrictedSection > p { margin: 22px 0; color: #b7c1d0; font-size: 15px; line-height: 1.7; }
+.restrictedSection > a { display: inline-flex; align-items: center; gap: 8px; color: #47b6ff; font-size: 15px; }
+
+.accessHint { color: #9aa8bc; font-size: 12px; font-weight: 400; }
+.workspaceFacts a { color: #47b6ff; }

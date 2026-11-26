@@ -6,18 +6,18 @@ import { useEffect, useState, type ReactNode } from "react";
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { ConnectionsWorkspace } from "@/components/connections-workspace";
 import { WorkflowSettings } from "@/components/workflow-settings";
-import { Button, EmptyState, ErrorState, Icon, LoadingBlock, StatusPill } from "@/components/ui";
+import { Button, ErrorState, Icon, LoadingBlock, StatusPill } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Connection, Member, Role } from "@/lib/product-api/types";
 import type { WorkspaceSettings } from "./settings-types";
 import styles from "./settings.module.css";
 
 const links = [
-  { href: "/settings/team", title: "团队与成员", description: "查看平台访问角色，维护成员的业务职责说明。", icon: "users" },
-  { href: "/settings/responsibilities", title: "职责与分工", description: "编辑核心流程显示名称与额外协作事项。", icon: "network" },
+  { href: "/settings/team", title: "团队与成员", description: "查看成员权限与业务职责。", icon: "users" },
+  { href: "/settings/responsibilities", title: "职责与分工", description: "安排流程负责人和协作事项。", icon: "network" },
   { href: "/settings/connections", title: "连接", description: "管理 Feishu 连接、共享资源和成员访问权限。", icon: "link" },
-  { href: "/settings/rules", title: "规则", description: "了解自动化核验边界、升级时限与人工复核责任。", icon: "shield" },
-  { href: "/settings/workspace", title: "工作区", description: "查看工作区身份、资料边界与数据保留范围。", icon: "building" },
+  { href: "/settings/rules", title: "规则", description: "管理核验时限与人工复核要求。", icon: "shield" },
+  { href: "/settings/workspace", title: "工作区", description: "查看当前团队和公司资料状态。", icon: "building" },
 ] as const;
 
 function subpageShell(title: string, description: string, children: ReactNode) {
@@ -36,17 +36,22 @@ export function SettingsLandingWorkspace() {
       <nav className={styles.settingsNavigation} aria-label="工作区设置分区">
         {links.map((item) => <Link className={styles.settingsCard} href={item.href} key={item.href}>
           <span className={styles.settingsCardIcon}><Icon name={item.icon} size={19} /></span>
-          <span className={styles.settingsCardCopy}><strong>{item.title}</strong><span>{item.description}</span></span>
+          <span className={styles.settingsCardCopy}><strong>{item.title}</strong><span>{item.description}</span>{["/settings/team", "/settings/responsibilities", "/settings/rules"].includes(item.href) ? <AdminAccessHint /> : null}</span>
           <Icon name="chevron" size={17} />
         </Link>)}
       </nav>
       {connection ? <section className={styles.quickStatus} aria-label="连接概览">
-        <div className={styles.quickStatusHeading}><div><h2>连接概览</h2><p>{connection.tenant_name ?? "Feishu"} · {connection.resources.length} 项共享资源</p></div><Link href="/settings/connections">查看连接</Link></div>
-        <div className={styles.quickResources}><span><Icon name="link" size={15} />连接状态：{connection.status === "active" ? "已连接" : connection.status === "needs_setup" ? "待配置" : connection.status === "unavailable" ? "暂不可用" : "已停用"}</span><span><Icon name="layers" size={15} />共享资源仅在连接页面管理</span></div>
+        <div className={styles.quickStatusHeading}><div><h2>飞书业务连接</h2><p>{connection.tenant_name ?? "Feishu"} · {connection.resources.length} 项共享资源</p></div><Link href="/settings/connections">查看连接</Link></div>
+        <div className={styles.quickResources}><span><Icon name="link" size={15} />连接状态：{connection.status === "active" ? "已连接" : connection.status === "needs_setup" ? "待配置" : connection.status === "unavailable" ? "暂不可用" : "已停用"}</span><span><Icon name="layers" size={15} />聊天与文档授权</span></div>
       </section> : null}
-      <p className={styles.landingFootnote}>业务职责记录不会改变平台访问角色，也不会让系统根据成员名称推断新的自动流程。</p>
+      <p className={styles.landingFootnote}>飞书登录与聊天、文档授权分别管理。</p>
     </div>
   </WorkspaceShell>;
+}
+
+function AdminAccessHint() {
+  const { session } = useSession();
+  return session && session.role !== "owner" ? <small className={styles.accessHint}>管理员可查看与维护</small> : null;
 }
 
 export function TeamSettingsWorkspace() {
@@ -147,7 +152,8 @@ function TeamSettingsContent() {
     }
   }
 
-  if (!canReadMembers && !sessionState.loading) return <div className={styles.workspace}><EmptyState icon="user" title="成员职责由管理员维护" description="当前平台访问角色可以继续使用已授权功能；请联系工作区管理员更新成员职责说明。" /></div>;
+  if (!sessionState.loading && !sessionState.session) return <ErrorState message="暂时无法确认当前成员权限。" onRetry={sessionState.retry} />;
+  if (!canReadMembers && !sessionState.loading) return <div className={styles.workspace}><RestrictedSettings area="团队成员" detail="成员名单和职责说明由管理员维护。" /></div>;
   if (loading) return <div className={styles.workspace}><div className="glass-panel rounded-3xl p-7"><LoadingBlock lines={5} /></div></div>;
   if (status && !members.length) return <div className={styles.workspace}><ErrorState message={status} onRetry={() => window.location.reload()} /></div>;
 
@@ -170,7 +176,7 @@ function TeamSettingsContent() {
 }
 
 export function ResponsibilitiesSettingsWorkspace() {
-  return subpageShell("职责与分工", "保留核心流程路由，明确哪些职责是团队约定而不是平台权限。", <ResponsibilitiesSettingsContent />);
+  return subpageShell("职责与分工", "安排流程负责人和团队协作事项。", <ResponsibilitiesSettingsContent />);
 }
 
 function ResponsibilitiesSettingsContent() {
@@ -196,7 +202,8 @@ function ResponsibilitiesSettingsContent() {
     return () => { cancelled = true; };
   }, [canReadMembers, sessionState.loading]);
 
-  if (!canReadMembers && !sessionState.loading) return <div className={styles.workspace}><EmptyState icon="shield" title="职责设置仅管理员可编辑" description="当前角色可以查看已授权工作区内容；请联系管理员维护核心流程负责人。" /></div>;
+  if (!sessionState.loading && !sessionState.session) return <ErrorState message="暂时无法确认当前成员权限。" onRetry={sessionState.retry} />;
+  if (!canReadMembers && !sessionState.loading) return <div className={styles.workspace}><RestrictedSettings area="职责与分工" detail="流程负责人及协作事项由管理员维护。" /></div>;
   if (loading) return <div className={styles.workspace}><div className="glass-panel rounded-3xl p-7"><LoadingBlock lines={8} /></div></div>;
   if (error) return <div className={styles.workspace}><ErrorState message={error} onRetry={() => window.location.reload()} /></div>;
   return <div className={styles.workspace}><WorkflowSettings members={members} /></div>;
@@ -213,14 +220,30 @@ export function RulesSettingsWorkspace() {
 function RulesSettingsContent() {
   const sessionState = useSession();
   if (sessionState.loading) return <div className={styles.workspace}><div className="glass-panel rounded-3xl p-7"><LoadingBlock lines={6} /></div></div>;
-  if (sessionState.session?.role !== "owner") return <div className={styles.workspace}><EmptyState icon="shield" title="规则设置仅管理员可编辑" description="当前角色可以继续使用已授权功能；请联系管理员维护核验规则。" /></div>;
+  if (!sessionState.session) return <ErrorState message="暂时无法确认当前成员权限。" onRetry={sessionState.retry} />;
+  if (sessionState.session.role !== "owner") return <div className={styles.workspace}><RestrictedSettings area="核验规则" detail="核验时限和报价前检查由管理员维护。" /></div>;
   return <div className={styles.workspace}><WorkflowSettings focus="rules" /></div>;
 }
 
+function RestrictedSettings({ area, detail }: { area: string; detail: string }) {
+  const { session } = useSession();
+  return <section className={styles.restrictedSection}>
+    <div className={styles.memberIdentity}><span className={styles.memberAvatar}>{session?.user.display_name.slice(0, 1)}</span><div><h2>{session?.user.display_name}</h2><p>{session?.role === "editor" ? "编辑者" : "查看者"}</p></div></div>
+    <p>{detail} 当前账号没有查看{area}的权限。</p>
+    <Link href="/settings">返回设置 <Icon name="arrow" size={14} /></Link>
+  </section>;
+}
+
 export function WorkspaceSettingsWorkspace() {
+  return subpageShell("工作区", "查看当前团队与公司资料状态。", <WorkspaceSettingsContent />);
+}
+
+function WorkspaceSettingsContent() {
   const sessionState = useSession();
   const workspace = sessionState.session?.workspace;
-  return subpageShell("工作区", "查看当前团队工作区的身份与资料边界。", <div className={`${styles.workspace} ${styles.infoWorkspace}`}>
-    <section className="glass-panel rounded-3xl p-5 sm:p-7"><div className={styles.subpageHeading}><div><h2>{workspace?.name ?? "当前工作区"}</h2><p>工作区身份由团队会话确定，成员权限与连接配置由管理员维护。</p></div><StatusPill tone="good">团队模式</StatusPill></div><dl className={styles.workspaceFacts}><div><dt>工作区资料</dt><dd>公司、产品、商机和证据按当前工作区隔离。</dd></div><div><dt>主公司</dt><dd>{workspace?.primary_company_id ? "已配置公司资料" : "尚未配置公司资料"}</dd></div><div><dt>数据来源</dt><dd>连接资源的访问状态由服务端返回；本地样例会明确标注为合成数据。</dd></div></dl></section>
-  </div>);
+  if (sessionState.loading) return <LoadingBlock lines={4} />;
+  if (!workspace) return <ErrorState message="暂时无法读取工作区信息。" onRetry={sessionState.retry} />;
+  return <div className={`${styles.workspace} ${styles.infoWorkspace}`}>
+    <section className="glass-panel rounded-3xl p-5 sm:p-7"><div className={styles.subpageHeading}><div><h2>{workspace.name}</h2><p>当前登录团队的资料与权限。</p></div></div><dl className={styles.workspaceFacts}><div><dt>资料范围</dt><dd>公司、产品、商机和证据仅在当前工作区内共享。</dd></div><div><dt>主公司</dt><dd><Link href="/knowledge">{workspace.primary_company_id ? "查看公司资料" : "设置公司资料"} →</Link></dd></div><div><dt>当前成员</dt><dd>{sessionState.session?.user.display_name} · {sessionState.session?.role === "owner" ? "管理员" : sessionState.session?.role === "editor" ? "编辑者" : "查看者"}</dd></div></dl></section>
+  </div>;
 }
