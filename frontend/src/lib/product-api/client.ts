@@ -204,7 +204,11 @@ export const productApi = {
     },
     reviewClaim: (claimId: string, subject: VersionedSubject, decision: 'accept' | 'reject', reason: string) => request<JobAccepted>(`/claims/${id(claimId)}/review`, json('POST', { subject, decision, reason })),
     correctClaim: (claimId: string, subject: VersionedSubject, replacement: ClaimValue, evidenceIds: string[], reason: string) => request<Claim>(`/claims/${id(claimId)}/corrections`, json('POST', { subject, replacement, evidence_ids: evidenceIds, reason })),
-    reviewRequirement: (dealId: string, requirementId: string, revision: number, decision: 'accept' | 'reject', reason: string) => request<JobAccepted>(`/deals/${id(dealId)}/requirements/${id(requirementId)}/review`, json('POST', { base_revision: revision, decision, reason })),
+    async reviewRequirement(dealId: string, requirementId: string, body: Schemas["RequirementReviewRequest"]): Promise<DealDetail> {
+        const path = `/deals/${id(dealId)}/requirements/${id(requirementId)}/review`;
+        const init = json("POST", body);
+        return await inBackendMode() ? backendDeal(await request<Schemas["DealDetail"]>(path, init)) : request<DealDetail>(path, init);
+    },
     async resolveAction(dealId: string, actionId: string, revision: number, command: "acknowledge" | "dismiss", reason: string): Promise<DealDetail> {
         const path = `/deals/${id(dealId)}/actions/${id(actionId)}/resolve`;
         const init = json("POST", { base_revision: revision, command, reason });

@@ -301,12 +301,13 @@ def _screening_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
 def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
     scope = (Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id)
     requirements = db.execute(
-        select(Requirement.id, Requirement.label, Requirement.applicability, Finding)
+        select(Requirement.id, Requirement.label, Requirement.applicability, Requirement.review_status, Finding)
         .outerjoin(Finding, (Finding.requirement_id == Requirement.id) & (
             Finding.is_current.is_(True)
         ) & scope[0] & scope[1])
         .where(Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id,
-               Requirement.applicability != "not_applicable")
+               Requirement.applicability != "not_applicable",
+               Requirement.review_status.not_in(("rejected", "retired", "superseded")))
     ).all()
     successors = set(db.scalars(
         select(Requirement.supersedes_id).where(
@@ -314,8 +315,10 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
             Requirement.supersedes_id.is_not(None),
         )
     ))
+    pending = [f"买方要求待审核：{label}" for _, label, _, state, _ in requirements if state == "proposed"]
     checks = [(label, applicability, finding)
-              for key, label, applicability, finding in requirements if key not in successors]
+              for key, label, applicability, state, finding in requirements
+              if key not in successors and state != "proposed"]
     compliance_labels = {
         "market_product_compliance": "欧盟产品合规",
         "market_import_clearance": "进口清关资料",
@@ -340,7 +343,7 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
         finding = compliance_findings.get(key)
         if (finding and finding.status != "not_applicable") or (key in required and not finding):
             checks.append((label, "applicable", finding))
-    blockers, approved = [], []
+    blockers, approved = pending, []
     now = utc_now()
     accepted_risks = {risk.finding_id for risk in record_for(deal).accepted_risks}
     for label, applicability, finding in checks:
@@ -357,7 +360,7 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
         Action.state == "open",
         Action.action_type.in_(("provide_reference", "provide_performance_report")),
     )))
-    if not checks:
+    if not checks and not pending:
         blockers.append("尚无已核验的报价要求")
     return list(dict.fromkeys(blockers)), sorted(approved)
 
@@ -408,7 +411,21 @@ def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacke
     questions = []
     import_questions = []
     now = utc_now()
+    proposals = db.scalars(select(Requirement).where(
+        Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id,
+        Requirement.review_status == "proposed",
+    ))
+    for proposal in proposals:
+        assignee, assignee_name = owners.get("bd", (None, None))
+        items.append(QuotePacketItem(
+            label=f"买方要求待审核：{proposal.label}", status="unresolved",
+            explanation="请核对买方原文并记录审核决定。",
+            evidence_ids=[proposal.clause_evidence_id] if proposal.clause_evidence_id else [],
+            assignee=assignee, assignee_name=assignee_name,
+        ))
     for finding, requirement in rows:
+        if requirement and requirement.review_status == "proposed":
+            continue
         role = review_owner_role(finding, requirement.type if requirement else None)
         label = requirement.label if requirement else CHECK_LABELS.get(
             finding.check_key, "其他核验记录",

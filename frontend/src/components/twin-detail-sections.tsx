@@ -3,14 +3,17 @@
 import Image from "next/image";
 import { useEffect, useState } from "react";
 
-import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate } from "@/components/ui";
+import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate, fieldClass } from "@/components/ui";
 import { productApi } from "@/lib/product-api/client";
-import type { Action, Capability, DealDetail, Evidence, Finding, Requirement } from "@/lib/product-api/types";
+import type { Action, Capability, DealDetail, Evidence, Finding, Requirement, RequirementReview } from "@/lib/product-api/types";
 
 import { BuyerClearanceEmail } from "@/components/buyer-clearance-email";
 import { TwinDocumentReview } from "@/components/twin-document-review";
 
 import styles from "./twin-detail-sections.module.css";
+
+type ReviewInput = Omit<RequirementReview, "base_revision">;
+type ReviewRequirement = (requirement: Requirement, review: ReviewInput) => Promise<boolean>;
 
 type TwinSectionName = "requirements" | "risks" | "compliance" | "evidence" | "actions" | "activity";
 
@@ -28,7 +31,7 @@ export type TwinSectionProps = {
   onSelectDocumentReview: (id: string | null) => void;
   onReviewDocument: (id: string, decision: "accept" | "reject", referenceId?: string, units?: number, reason?: string) => void;
   onResolve: (action: Action, command: "acknowledge" | "dismiss") => void;
-  onReviewRequirement: (requirement: Requirement, decision: "accept" | "reject") => void;
+  onReviewRequirement: ReviewRequirement;
   onShowReviews: () => void;
 };
 
@@ -75,7 +78,9 @@ function applicabilityLabel(value: Requirement["applicability"]) {
 
 function reviewLabel(value: Requirement["review_status"]) {
   if (value === "accepted") return "已接受";
-  if (value === "proposed") return "待复核";
+  if (value === "proposed") return "待审核";
+  if (value === "legacy") return "历史导入";
+  if (value === "retired") return "已停用";
   if (value === "rejected") return "已拒绝";
   return "已被替代";
 }
@@ -122,8 +127,12 @@ export function sectionForFinding(deal: DealDetail, checkKey: string | undefined
   if (finding) return findingPanel(deal, finding);
 }
 
+function isRequirementHistory(requirement: Requirement) {
+  return ["rejected", "retired", "superseded"].includes(requirement.review_status);
+}
+
 function requirementSupported(requirement: Requirement, finding: Finding | undefined) {
-  return requirement.applicability === "applicable" && requirement.review_status === "accepted" &&
+  return requirement.applicability === "applicable" && ["accepted", "legacy"].includes(requirement.review_status) &&
     finding?.status === "met" && finding.freshness === "current";
 }
 
@@ -137,7 +146,7 @@ function citedEvidenceIds(deal: DealDetail) {
 export function getTwinOverviewCounts(deal: DealDetail) {
   const pendingRequirements = deal.requirements.filter((requirement) =>
     requirement.applicability !== "not_applicable" &&
-    requirement.review_status !== "rejected" && requirement.review_status !== "superseded" &&
+    !isRequirementHistory(requirement) &&
     !requirementSupported(requirement, findingForRequirement(deal, requirement.id))
   ).length;
   const pending = deal.findings.filter((finding) => finding.is_current &&
@@ -217,21 +226,22 @@ function RequirementsSection({
   canUpload: boolean;
   initialFinding?: string;
   onEvidence: (id: string) => void;
-  onReview: (requirement: Requirement, decision: "accept" | "reject") => void;
+  onReview: ReviewRequirement;
   onUpload: (id: string) => void;
 }) {
   const [expandedId, setExpandedId] = useState<string | null>(() =>
-    deal.findings.find((finding) => finding.is_current && finding.check_key === initialFinding)?.requirement_id ?? deal.requirements.find(requirement => requirement.applicability !== "not_applicable" && !requirementSupported(requirement, findingForRequirement(deal, requirement.id)))?.id ?? null,
+    deal.findings.find((finding) => finding.is_current && finding.check_key === initialFinding)?.requirement_id ?? deal.requirements.find(requirement => !isRequirementHistory(requirement) && requirement.applicability !== "not_applicable" && !requirementSupported(requirement, findingForRequirement(deal, requirement.id)))?.id ?? null,
   );
   const canReview = capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
 
   if (!deal.requirements.length) return <EmptySection icon="file">还没有结构化要求，识别到要求后会出现在这里。</EmptySection>;
 
-  const rows = deal.requirements.map((requirement) => {
+  const history = deal.requirements.filter(isRequirementHistory);
+  const rows = deal.requirements.filter((item) => !isRequirementHistory(item)).map((requirement) => {
     const finding = findingForRequirement(deal, requirement.id);
     const supported = requirementSupported(requirement, finding);
     const needsAttention = !supported && requirement.applicability !== "not_applicable" &&
-      requirement.review_status !== "rejected" && requirement.review_status !== "superseded";
+      !isRequirementHistory(requirement);
     return { requirement, finding, supported, needsAttention };
   }).sort((left, right) => Number(right.needsAttention) - Number(left.needsAttention));
 
@@ -240,7 +250,7 @@ function RequirementsSection({
     <ol className={styles.requirements}>
     {rows.map(({ requirement, finding, supported, needsAttention }) => {
       const comparison = finding?.comparison;
-      const isReviewable = canReview && requirement.review_status === "proposed";
+      const isProposed = requirement.review_status === "proposed";
       const expanded = expandedId === requirement.id;
       const uploadAction = canUpload && finding ? deal.actions.find((action) =>
         action.finding_id === finding.id && action.state === "open" && action.allowed_commands.includes("supply_evidence")
@@ -259,8 +269,8 @@ function RequirementsSection({
               <span className={styles.requirementSupply}>
               {supported ? <StatusPill tone="good"><Icon name="check" size={16} />已有证据支持</StatusPill> : requirement.applicability === "not_applicable" ? (
                 <StatusPill tone="muted">不适用</StatusPill>
-              ) : requirement.review_status !== "accepted" ? (
-                <StatusPill tone={requirement.review_status === "proposed" ? "warn" : "muted"}>{reviewLabel(requirement.review_status)}</StatusPill>
+              ) : isProposed ? (
+                <StatusPill tone="warn">{reviewLabel(requirement.review_status)}</StatusPill>
               ) : requirement.applicability === "unresolved" ? (
                 <StatusPill tone="warn">适用性待确认</StatusPill>
               ) : uploadAction ? <StatusPill tone="warn">待补充</StatusPill> : finding ? <FindingPill finding={finding} /> : <StatusPill tone="warn">待确认</StatusPill>}
@@ -279,6 +289,8 @@ function RequirementsSection({
             ) : null}
           </div>
           <div id={`requirement-${requirement.id}`} hidden={!expanded} className={styles.requirementDetail}>
+            {requirement.review_status === "legacy" ? <p className={styles.metaLine}>历史导入</p> : null}
+            {isProposed && requirement.proposed_replacement_for ? <p className={styles.metaLine}>拟修订：{deal.requirements.find((row) => row.id === requirement.proposed_replacement_for)?.label}</p> : null}
             {requirement.jurisdiction ? <p className={styles.metaLine}>辖区 {requirement.jurisdiction}</p> : null}
             {requirement.applicability !== "applicable" ? <p className={styles.metaLine}>{applicabilityLabel(requirement.applicability)}</p> : null}
             {comparison ? (
@@ -291,21 +303,69 @@ function RequirementsSection({
             {finding?.explanation ? <p className={styles.explanation}>{finding.explanation}</p> : null}
             <div className={styles.rowFooter}>
               {sources.size ? (
-                <div className={styles.sourceList}>{Array.from(sources, (id, index) => <SourceButton key={id} id={id} label={sourceLabel(index, sources.size)} onClick={onEvidence} />)}</div>
+                <div className={styles.sourceList}>{Array.from(sources, (id, index) => <SourceButton key={id} id={id} label={id === requirement.clause_evidence_id ? "买方原文" : sourceLabel(index, sources.size)} onClick={onEvidence} />)}</div>
               ) : <span className={styles.mutedNote}>暂未绑定来源</span>}
-              {isReviewable ? (
-                <div className={styles.reviewControls}>
-                  <Button className={styles.reviewButton} disabled={busyAction !== null} onClick={() => onReview(requirement, "accept")}>接受要求</Button>
-                  <Button tone="quiet" className={styles.reviewButton} disabled={busyAction !== null} onClick={() => onReview(requirement, "reject")}>暂不接受</Button>
-                </div>
-              ) : null}
             </div>
+            {canReview ? <RequirementReviewForm requirement={requirement} busy={busyAction !== null} onReview={onReview} /> : null}
           </div>
         </li>
       );
     })}
     </ol>
+    {history.length ? (
+      <details className={styles.requirementHistory}>
+        <summary>要求历史（{history.length}）</summary>
+        <ul className={styles.requirements}>
+          {history.map((item) => <li key={item.id} className={styles.requirementDetail}>
+            <StatusPill tone="muted">{reviewLabel(item.review_status)}</StatusPill>{" "}{item.label}
+            {item.test_conditions?.length ? <p>测试条件 · {item.test_conditions.join("、")}</p> : null}
+            {item.clause_evidence_id ? <SourceButton id={item.clause_evidence_id} label="买方原文" onClick={onEvidence} /> : null}
+          </li>)}
+        </ul>
+      </details>
+    ) : null}
   </>;
+}
+
+function RequirementReviewForm({ requirement, busy, onReview }: { requirement: Requirement; busy: boolean; onReview: ReviewRequirement }) {
+  const [decision, setDecision] = useState<ReviewInput["decision"] | null>(null);
+  const [reason, setReason] = useState("");
+  const [fields, setFields] = useState<Record<string, string>>({});
+  const proposed = requirement.review_status === "proposed";
+  const captions = { accept: "接受要求", reject: "拒绝提议", correct: "修改并接受", retire: "停用要求" };
+  const names: Record<string, string> = {
+    model: "型号", metric: "指标", value: "最低数值", unit: "单位", conditions: "测试条件（每行一项）",
+    kind: "文件类型", language: "语言", label: "要求名称",
+  };
+  const choices: ReviewInput["decision"][] = proposed ? ["accept", "correct", "reject"] : ["correct", "retire"];
+  const reviewFields = requirement.review_fields;
+  const editable = reviewFields && Object.keys(reviewFields).length ? reviewFields : { label: requirement.label };
+  if (!decision) return <div className={styles.reviewControls}>
+    {choices.map((choice) => <Button key={choice} tone={choice === "accept" ? "default" : "quiet"} className={styles.reviewButton} disabled={busy} onClick={() => { setFields({}); setReason(""); setDecision(choice); }}>{captions[choice]}</Button>)}
+  </div>;
+  return <form className="mt-3 grid gap-2" onSubmit={async (event) => {
+    event.preventDefault();
+    const correction = Object.fromEntries(Object.entries(fields).map(([key, value]) => [
+      key, key === "value" ? Number(value) : key === "conditions" ? value.split("\n").map((line) => line.trim()).filter(Boolean) :
+        (key === "model" || key === "language") && !value.trim() ? null : value,
+    ]));
+    if (await onReview(requirement, { decision, reason: reason.trim(), ...(decision === "correct" && { correction }) })) setDecision(null);
+  }}>
+    {decision === "correct" ? Object.entries(editable).map(([key, value]) => {
+      const label = names[key] ?? key;
+      const change = (value: string) => setFields((current) => ({ ...current, [key]: value }));
+      return <label key={key}>{label}
+        {key === "conditions" ? <textarea className={fieldClass()} defaultValue={(Array.isArray(value) ? value : []).join("\n")} onChange={(event) => change(event.target.value)} />
+          : key === "kind" ? <select className={fieldClass()} defaultValue={String(value ?? "")} onChange={(event) => change(event.target.value)}><option value="manual">手册</option><option value="certificate">证书</option></select>
+          : <input className={fieldClass()} type={key === "value" ? "number" : "text"} step={key === "value" ? "any" : undefined} defaultValue={String(value ?? "")} onChange={(event) => change(event.target.value)} />}
+      </label>;
+    }) : null}
+    <label>审核依据<input required maxLength={500} className={fieldClass()} value={reason} onChange={(event) => setReason(event.target.value)} /></label>
+    <div className={styles.reviewControls}>
+      <Button type="submit" disabled={busy || !reason.trim() || (decision === "correct" && !Object.keys(fields).length)}>{captions[decision]}</Button>
+      <Button type="button" tone="quiet" disabled={busy} onClick={() => setDecision(null)}>取消</Button>
+    </div>
+  </form>;
 }
 
 const screeningKey = "counterparty_screening";

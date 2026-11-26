@@ -888,6 +888,19 @@ def _text_pdf(lines):
     return output.getvalue()
 
 
+
+def _accept_buyer_proposals(sessions, deal_id):
+    from app.services.requirement_review import review_requirement
+
+    with sessions.begin() as db:
+        deal = db.get(Deal, uuid.UUID(str(deal_id)))
+        owner = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "test")
+        for row in db.scalars(select(Requirement).where(
+            Requirement.deal_id == deal.id, Requirement.review_status == "proposed",
+        )).all():
+            review_requirement(db, owner, deal.id, row.id, deal.revision, "accept", "核对买方原文", None)
+        return deal.revision
+
 @pytest.mark.parametrize(
     ("sku", "buyer", "country", "metric", "unit", "condition", "minimum", "observed", "revised"),
     [
@@ -1054,6 +1067,9 @@ def test_document_workflow(
     def findings(twin):
         return {row["check_key"]: row for row in twin["findings"]}
 
+    assert state()["requirements"][0]["review_status"] == "proposed"
+    assert "审核买方要求" in deliveries[-1]["content"]
+    _accept_buyer_proposals(sessions, twin_id)
     before = state()
     assert before["product"]["sku"] == sku
     context_sources = [
@@ -1228,7 +1244,7 @@ def test_document_workflow(
                 assert queued.parameters["reply_to"] == initial_card
                 assert "upload_data" not in queued.parameters
 
-        assert f"/twins/{twin_id}?view=upload" in deliveries[0]["content"]
+        assert f"/twins/{twin_id}" in deliveries[0]["content"]
         initial_card = "om_" + deliveries[0]["uuid"]
         wrong = settings.files["/open-apis/im/v1/messages/om_mismatch/resources/file_source"]
         web_upload("wrong.pdf", wrong)
@@ -1246,17 +1262,27 @@ def test_document_workflow(
 
     enquiry("om_ax_revision", revised)
     send(_message("ax_revision", {"text": f"/revise-requirement {twin_id}"}), "om_ax_revision")
+    proposed = state()
+    assert "买方要求修订待审核" in deliveries[-1]["content"], settings.analysis_responses
+    assert proposed["revision"] == after["revision"] + 1
+    assert findings(proposed)["enquiry_performance"]["status"] == "met"
+    proposal = next(row for row in proposed["requirements"] if row["review_status"] == "proposed")
+    assert proposal["clause_evidence_id"]
+    assert client.post(f"{url}/requirements/{proposal['id']}/review", json={
+        "base_revision": proposed["revision"], "decision": "accept", "reason": "买方补充了新的最低值",
+    }).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] >= 1
     final = state()
-    assert "要求已更新" in deliveries[-1]["content"], settings.analysis_responses
-    assert final["revision"] == after["revision"] + 1
+    assert final["revision"] == after["revision"] + 2
     assert final["actions"][0]["state"] == "open"
     assert findings(final)["enquiry_performance"]["status"] == "not_met"
-    assert final["activity"][0]["kind"] == "requirement.revised"
+    assert final["activity"][0]["kind"] == "requirement.accept"
     initial_requirement_id = uuid.UUID(findings(before)["enquiry_performance"]["requirement_id"])
     revised_requirement_id = uuid.UUID(findings(final)["enquiry_performance"]["requirement_id"])
     assert initial_requirement_id != revised_requirement_id
-    assert [row["id"] for row in final["requirements"]] == [str(revised_requirement_id)]
-    assert final["requirements"][0]["supersedes_id"] == str(initial_requirement_id)
+    versions = {row["id"]: row for row in final["requirements"]}
+    assert versions[str(initial_requirement_id)]["review_status"] == "superseded"
+    assert versions[str(revised_requirement_id)]["supersedes_id"] == str(initial_requirement_id)
     with sessions() as db:
         original = db.get(Requirement, initial_requirement_id)
         revised_row = db.get(Requirement, revised_requirement_id)
@@ -1518,6 +1544,7 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
     assert "现有报告实测 11 bar" not in deliveries[-1]["content"]
     assert "30 m head） ⚠️" in deliveries[-1]["content"]
     assert "⚠️" in deliveries[-1]["content"]
+    _accept_buyer_proposals(sessions, twin)
 
     for index, (model, metric, value, unit, condition, expected, statuses) in enumerate(
         [
@@ -2024,6 +2051,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
         assert "进口申报主体及 EORI ⚠️" in intake["content"]
         assert "finding=market_import_clearance" not in intake["content"]
 
+    initial_revision = _accept_buyer_proposals(sessions, twin)
     declaration_status = "met" if clearance else "unresolved"
     assert_state(initial_revision, "unresolved", declaration_status)
     blocked = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
@@ -2090,10 +2118,10 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
             card_elements = json.loads(delivery["content"])["body"]["elements"]
             buttons = [item for item in card_elements if item["tag"] == "button"]
             assert len(buttons) == 1
-            uploading = delivery is intake
-            assert buttons[0]["text"]["content"] == ("上传资料" if uploading else "在网页中查看")
+            intaking = delivery is intake
+            assert buttons[0]["text"]["content"] == ("审核买方要求" if intaking else "在网页中查看")
             assert buttons[0]["behaviors"][0]["default_url"].endswith(
-                f"/twins/{twin}" + ("?view=upload" if uploading else "")
+                f"/twins/{twin}" + ("?view=requirements" if intaking else "")
             )
             assert "查看来源" not in delivery["content"]
             assert "仅核对询盘名称" not in delivery["content"]
@@ -2141,10 +2169,10 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
         result = reply(label, declaration, anchor)
         if model != sku:
             assert "HL-F180" in result["content"] and sku in result["content"]
-            assert_state(2, "met", "unresolved")
+            assert_state(initial_revision + 1, "met", "unresolved")
         else:
             assert "符合性声明范围已核对" in result["content"]
-            deal = assert_state(3, "met", "met")
+            deal = assert_state(initial_revision + 2, "met", "met")
             assert all(action["state"] == "completed" for action in deal["actions"])
             ask("needed_after_declaration", 0)
             if matching_dossier:
@@ -3004,6 +3032,7 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
 
     assert client.get(baseline_path).json()["entries"] == [default_rule]
     deal, thread = intake("packing_demo")
+    _accept_buyer_proposals(sessions, deal)
     path = f"/api/v1/deals/{deal}"
     before = client.get(path).json()
     current = {row["check_key"]: row for row in before["findings"] if row["is_current"]}

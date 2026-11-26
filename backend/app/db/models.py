@@ -341,6 +341,8 @@ class Requirement(Base):
     rule_inputs_json: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
     clause_evidence_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
     supersedes_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
+    review_status: Mapped[str] = mapped_column(String(20), server_default="legacy", nullable=False)
+    proposed_replacement_for: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True))
 
 
 class Finding(Base):

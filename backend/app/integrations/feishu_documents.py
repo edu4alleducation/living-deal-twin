@@ -1015,6 +1015,7 @@ def create_enquiry(
             applicability="applicable",
             rule_type=RULE if is_measurement else DOCUMENT_RULE,
             rule_inputs_json=item.model_dump(),
+            review_status="proposed",
             clause_evidence_id=clause.id,
         )
         db.add(requirement)
@@ -1183,6 +1184,7 @@ def _current_requirements(db: Session, twin: Deal) -> list[tuple[Finding, Requir
                 Finding.deal_id == twin.id,
                 Finding.is_current.is_(True),
                 Requirement.rule_type.in_([RULE, DOCUMENT_RULE]),
+                Requirement.review_status.not_in(("retired", "rejected")),
             )
             .order_by(Finding.check_key)
         ).tuples()
@@ -1191,7 +1193,17 @@ def _current_requirements(db: Session, twin: Deal) -> list[tuple[Finding, Requir
 
 def pending_document_labels(db: Session, twin: Deal) -> list[str]:
     labels = []
+    proposals = db.scalars(select(Requirement).where(
+        Requirement.workspace_id == twin.workspace_id, Requirement.deal_id == twin.id,
+        Requirement.review_status == "proposed",
+    ))
+    for requirement in proposals:
+        conditions = "、".join(requirement.rule_inputs_json.get("conditions", []))
+        label = f"{requirement.label}（{conditions}）" if conditions else requirement.label
+        labels.append(f"审核买方要求：{label}")
     for finding, requirement in _current_requirements(db, twin):
+        if requirement.review_status == "proposed":
+            continue
         if finding.status == "met":
             continue
         if requirement.rule_type != RULE:
@@ -2130,7 +2142,7 @@ def revise(
     data: bytes,
     filename: str,
     client: ProviderClient,
-) -> tuple[Deal, Finding]:
+) -> Deal:
     require_editor(actor)
     parsed = parse_enquiry_pdf(data)
     _require_complete_pdf(parsed)
@@ -2139,12 +2151,12 @@ def revise(
     candidates = [
         (finding, req)
         for finding, req in _current_requirements(db, twin)
-        if enquiry.criterion and _matches_requirement(req, enquiry.criterion)
+        if req.review_status in {"legacy", "accepted"}
+        and enquiry.criterion and _matches_requirement(req, enquiry.criterion)
     ]
     if not enquiry.criterion or len(candidates) != 1:
         raise _as_text_error("此流程只修订同一型号、指标和工况的数值门槛。请单独确认范围变化。")
     old, requirement = candidates[0]
-    previous = Measurement.model_validate(requirement.rule_inputs_json)
     other_rows = [req for f, req in _current_requirements(db, twin) if f.id != old.id]
     for item in [*enquiry.additional_criteria, *enquiry.documents]:
         matching = [row for row in other_rows if _matches_requirement(row, item)]
@@ -2170,7 +2182,6 @@ def revise(
     ):
         raise _as_text_error("修订 PDF 的买方或市场与当前商机不一致。")
     criterion = enquiry.criterion
-    old_source = requirement.clause_evidence_id
     source = _pdf(
         db,
         twin,
@@ -2192,57 +2203,20 @@ def revise(
         rule_type=requirement.rule_type,
         rule_inputs_json=criterion.model_dump(),
         clause_evidence_id=source.id,
-        supersedes_id=requirement.id,
+        proposed_replacement_for=requirement.id,
+        review_status="proposed",
     )
     db.add(revised_requirement)
     db.flush()
-    reports = _linked_measurements(db, twin, old, criterion)
-    passed = [meets_threshold(criterion, report) for _, report in reports]
-    status = "met" if passed and all(passed) else "not_met" if passed and not any(passed) else "unresolved"
-    explanation = f"请按修订要求补充实测报告：{revised_requirement.label}。"
-    if reports:
-        values = "、".join(f"{observed_value(criterion, report):g}" for _, report in reports)
-        explanation = f"现有可比实测值 {values} {criterion.unit}，修订门槛为 {criterion.value:g} {criterion.unit}。"
-        if status == "unresolved":
-            explanation += "报告结论冲突，请人工复核。"
     twin.revision += 1
     twin.updated_at = utc_now()
-    current = replace_finding(
-        db, twin, old, status=status, explanation=explanation,
-        carry_evidence=False, requirement_id=revised_requirement.id,
-    )
-    links = [(source.id, "context"), *[
-        (identifier, "supports" if meets_threshold(criterion, report) else "contradicts")
-        for identifier, report in reports
-    ]]
-    db.add_all(
-        FindingEvidence(
-            id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
-            finding_id=current.id, evidence_id=evidence_id, relation=relation,
-        )
-        for evidence_id, relation in links
-    )
-    if status != "met":
-        _reopen_report_action(db, twin, current, revised_requirement.label)
-    risks = remaining_risk(db, twin)
-    twin.recommendation_summary = f"{explanation}{risks}"
-    twin.recommendation_main_blocker = risks if status == "met" else explanation
-    _record_event(
-        db,
-        twin,
-        actor,
-        "requirement.revised",
-        {
-            "previous": previous.model_dump(),
-            "previous_evidence_id": str(old_source),
-            "previous_requirement_id": str(requirement.id),
-            "current": criterion.model_dump(),
-            "evidence_id": str(source.id),
-            "requirement_id": str(revised_requirement.id),
-            "summary": explanation,
-        },
-    )
-    return twin, current
+    _record_event(db, twin, actor, "requirement.proposed", {
+        "requirement_id": str(revised_requirement.id),
+        "evidence_ids": [str(source.id)],
+        "summary": f"待审核修订：{revised_requirement.label}",
+    })
+    db.flush()
+    return twin
 
 
 def _require_complete_pdf(parsed: ParsedEvidence) -> None:

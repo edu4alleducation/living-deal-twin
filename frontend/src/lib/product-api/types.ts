@@ -196,9 +196,10 @@ export type Job = {
     error_code: string | null;
 };
 export type Requirement = CurrentRequirementResponse & {
-    review_status: ReviewState;
+    review_status: ReviewState | "legacy" | "retired";
     supersedes_id: UUID | null;
 };
+export type RequirementReview = components["schemas"]["RequirementReviewRequest"];
 export type Finding = CurrentFindingResponse & {
     valid_until: DateTime | null;
     freshness: "current" | "reassessment_pending" | "stale";

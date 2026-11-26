@@ -97,6 +97,9 @@ class RequirementResponse(StrictModel):
     clause_evidence_id: uuid.UUID | None = None
     supersedes_id: uuid.UUID | None = None
     test_conditions: list[str] = Field(default_factory=list)
+    review_status: Literal["legacy", "proposed", "accepted", "rejected", "retired", "superseded"] = "legacy"
+    proposed_replacement_for: uuid.UUID | None = None
+    review_fields: dict[str, str | float | list[str] | None] = Field(default_factory=dict)
 
 
 class FindingResponse(StrictModel):

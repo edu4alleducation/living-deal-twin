@@ -1032,3 +1032,11 @@
 .riskSourceFacts>div { padding-left: 10px; border-left: 1px solid #5f6c80; }
 .riskSourceFacts dt { color: #d8e1ef; }
 .riskSourceFacts dd { color: #aeb9c9; margin-top: 3px; }
+
+.requirementHistory {
+  margin-top: 1rem;
+}
+
+.requirementHistory > summary {
+  cursor: pointer;
+}

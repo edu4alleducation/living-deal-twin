@@ -15,6 +15,11 @@ const activityLabels: Record<string, string> = {
   "source.changed": "来源有更新",
   "evidence.expired": "证据已过期",
   "requirement.revised": "修订买方要求",
+  "requirement.proposed": "提议修订买方要求",
+  "requirement.accept": "接受买方要求",
+  "requirement.correct": "修改买方要求",
+  "requirement.reject": "拒绝买方要求提议",
+  "requirement.retire": "停用买方要求",
   "screening.checked": "核查交易方",
   "research.evidence_added": "添加调研证据",
 };
@@ -57,7 +62,7 @@ export function backendDeal(deal: Schemas["DealDetail"]): DealDetail {
     manufacturer: backendCompany(manufacturer),
     product: deal.product ? { ...deal.product, knowledge_revision: 1, attributes: [] } : null,
     requirements: deal.requirements.map((requirement) => ({
-      ...requirement, review_status: "accepted", supersedes_id: requirement.supersedes_id ?? null,
+      ...requirement, review_status: requirement.review_status ?? "legacy", supersedes_id: requirement.supersedes_id ?? null,
     })),
     findings: deal.findings.map((finding) => ({
       ...finding,

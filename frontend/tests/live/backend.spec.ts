@@ -96,7 +96,10 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
       expectBackend(response);
       const record = await response.json();
       expect(record.version).toBe(index + 1);
-      await expect(page.getByText(`${productFilename} · v${record.version}`, { exact: true })).toBeVisible();
+      const document = page.getByRole("article").filter({
+        has: page.getByRole("heading", { name: productFilename, exact: true }),
+      });
+      await expect(document.getByText(`v${record.version}`, { exact: true })).toBeVisible();
       const download = await page.request.get(
         `/api/v1/knowledge/products/${record.product_id}/documents/${record.id}/file`
       );
@@ -109,7 +112,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     await page.getByRole("menuitem", { name: "工作区设置", exact: true }).click();
     expectBackend(await page.request.get("/api/v1/connections"));
     expectBackend(await page.request.get("/api/v1/members"));
-    await page.locator('a[href="/settings/connections"]').click();
+    await page.getByRole("link", { name: "查看连接", exact: true }).click();
     await expect(page.getByRole("heading", { name: "飞书连接", exact: true })).toBeVisible();
     await expect(page.getByText(/Feishu.*待配置/)).toBeVisible();
     await expect(page.getByLabel("资源 ID", { exact: true })).toHaveCount(0);
@@ -368,6 +371,36 @@ test("quote opens after both trade reviews and closes on a new submission", asyn
   await page.getByLabel("上传进口贸易资料 PDF").setInputFiles(path.join(fixtures, "replacement.pdf"));
   await expect(approve).toBeDisabled();
   await expect(page.getByRole("button", { name: "replacement.pdf", exact: true })).toBeVisible();
+});
+
+test("reviews a sourced buyer requirement and retains version history", async ({ page }) => {
+  await page.goto(`/twins/${dealId}`);
+  await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
+  await page.getByRole("button", { name: "查看产品适配判断", exact: true }).click();
+  const pending = page.getByRole("button", { name: /待审核/ });
+  await expect(pending).toHaveCount(1);
+  if (await pending.getAttribute("aria-expanded") !== "true") await pending.click();
+  await page.getByRole("button", { name: "买方原文", exact: true }).click();
+  const source = page.getByRole("dialog", { name: "原文与解释" });
+  await expect(source.locator("blockquote")).not.toBeEmpty();
+  await source.getByRole("button", { name: "关闭证据", exact: true }).click();
+  await page.getByRole("button", { name: "修改并接受", exact: true }).click();
+  await page.getByLabel("要求名称").fill("Buyer reference portfolio");
+  await page.getByLabel("审核依据").fill("已核对买方原文。");
+  const review = page.waitForResponse(response =>
+    response.request().method() === "POST" && response.url().endsWith("/review")
+  );
+  await page.getByRole("button", { name: "修改并接受", exact: true }).click();
+  expectBackend(await review);
+  const revised = page.getByRole("button", { name: /Buyer reference portfolio/ });
+  await expect(revised).toBeVisible();
+  await revised.click();
+  await page.getByRole("button", { name: "停用要求", exact: true }).click();
+  await page.getByLabel("审核依据").fill("买方撤回本项要求。");
+  await page.getByRole("button", { name: "停用要求", exact: true }).click();
+  await page.getByText("要求历史（2）", { exact: true }).click();
+  await expect(page.getByText("已停用", { exact: true })).toBeVisible();
+  await expect(page.getByText("已被替代", { exact: true })).toBeVisible();
 });
 
 test("owner clears company data and publishes a new workflow from a PDF", async ({ page }) => {

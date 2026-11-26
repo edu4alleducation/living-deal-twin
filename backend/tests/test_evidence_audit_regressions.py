@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import select
 
 from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity
-from app.db.models import Action, Company, Deal, Evidence, Finding, Product, utc_now
+from app.db.models import Action, Company, Deal, Evidence, Finding, Product, Requirement, utc_now
 from app.errors import APIError
 from app.integrations.due_diligence import Check
 from app.integrations.feishu_documents import (
@@ -105,6 +105,9 @@ def setup_deal(db, *, catalog=False, checks=None):
         checks=checks,
     )
     db.flush()
+    for row in db.scalars(select(Requirement).where(Requirement.deal_id == twin.id)):
+        row.review_status = "accepted"
+    db.flush()
     return twin, product
 
 
@@ -163,7 +166,16 @@ def test_revising_catalog_supported_requirement_reopens_action(webhooks):
     with sessions.begin() as db:
         twin, _ = setup_deal(db, catalog=True)
         data, proposal = enquiry(110)
-        _, finding = revise(db, ACTOR, twin.id, data, "revised.pdf", FixedEnquiry(proposal))
+        from app.services.requirement_review import review_requirement
+
+        revise(db, ACTOR, twin.id, data, "revised.pdf", FixedEnquiry(proposal))
+        proposed = db.scalar(select(Requirement).where(
+            Requirement.deal_id == twin.id, Requirement.review_status == "proposed",
+        ))
+        review_requirement(db, ACTOR, twin.id, proposed.id, twin.revision, "accept", "核对修订要求", None)
+        finding = db.scalar(select(Finding).where(
+            Finding.requirement_id == proposed.id, Finding.is_current.is_(True),
+        ))
         assert finding.status != "met"
         action = db.scalar(
             select(Action).where(Action.deal_id == twin.id, Action.dedupe_key == CHECK)

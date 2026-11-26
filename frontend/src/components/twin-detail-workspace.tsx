@@ -7,7 +7,7 @@ import type { ChangeEvent } from "react";
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { DeliveryTimeline, DeliveryWorkflow, SharedBenchCalendar, useDeliveryCase, useSchedule } from "@/components/delivery-workspace";
 import { ApiError, productApi } from "@/lib/product-api/client";
-import type { Action, Claim, DealDetail, Evidence, Job, Requirement, Stage, VersionedSubject } from "@/lib/product-api/types";
+import type { Action, Claim, DealDetail, Evidence, Job, Requirement, RequirementReview, Stage, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
 import { CounterpartyPanel } from "@/components/twin-context-panels";
@@ -46,6 +46,7 @@ type TwinDetailProps = {
   returnCompanyId?: string;
   initialFinding?: string;
   initialEvidence?: boolean;
+  initialRequirements?: boolean;
   feishuUpload?: boolean;
 };
 
@@ -53,7 +54,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, feishuUpload }: TwinDetailProps) {
+function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload }: TwinDetailProps) {
   const sessionState = useSession();
   const nativeEvidence = sessionState.source === "backend";
   const [deal, setDeal] = useState<DealDetail | null>(null);
@@ -103,7 +104,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
     productApi.getDeal(dealId).then((result) => {
       if (cancelled) return;
       setDeal(current => current?.id === result.id && current.revision > result.revision ? current : result);
-      const findingSection = initialEvidence ? "evidence" : sectionForFinding(result, initialFinding);
+      const findingSection = initialEvidence ? "evidence" : initialRequirements ? "requirements" : sectionForFinding(result, initialFinding);
       if (findingSection) selectSection(findingSection);
       setDraftTitle(result.title);
       setDraftStage(result.commercial_stage);
@@ -115,7 +116,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [dealId, initialFinding, initialEvidence, reloadToken, selectSection]);
+  }, [dealId, initialFinding, initialEvidence, initialRequirements, reloadToken, selectSection]);
 
   useEffect(() => {
     if (!sessionState.session || editing || saving || busyAction !== null) return;
@@ -288,15 +289,20 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
     }
   }
 
-  async function reviewRequirement(requirement: Requirement, decision: "accept" | "reject") {
-    if (!deal) return;
+  async function reviewRequirement(requirement: Requirement, review: Omit<RequirementReview, "base_revision">) {
+    if (!deal) return false;
     setBusyAction(requirement.id);
+    setError(null);
     try {
-      const accepted = await productApi.reviewRequirement(deal.id, requirement.id, deal.revision, decision, decision === "accept" ? "确认该要求适用于此 Twin。" : "暂不接受该要求版本。");
-      setJobMessage("要求复核已提交，正在更新判断…");
-      await pollJob(accepted.job_id);
+      const updated = await productApi.reviewRequirement(deal.id, requirement.id, {
+        ...review, base_revision: deal.revision,
+      });
+      setDeal(updated);
+      setJobMessage("买方要求已审核。");
+      return true;
     } catch (reason) {
       setError(apiMessage(reason, "要求复核未能提交。"));
+      return false;
     } finally {
       setBusyAction(null);
     }

@@ -453,6 +453,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/requirements/{requirement_id}/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Buyer Requirement */
+        post: operations["review_buyer_requirement_api_v1_deals__deal_id__requirements__requirement_id__review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/research": {
         parameters: {
             query?: never;
@@ -2095,6 +2112,18 @@ export interface components {
             label: string;
             /** Lot Ref */
             lot_ref?: string | null;
+            /** Proposed Replacement For */
+            proposed_replacement_for?: string | null;
+            /** Review Fields */
+            review_fields?: {
+                [key: string]: string | number | string[] | null;
+            };
+            /**
+             * Review Status
+             * @default legacy
+             * @enum {string}
+             */
+            review_status: "legacy" | "proposed" | "accepted" | "rejected" | "retired" | "superseded";
             /** Rule Type */
             rule_type: string;
             /** Supersedes Id */
@@ -2103,6 +2132,22 @@ export interface components {
             test_conditions?: string[];
             /** Type */
             type: string;
+        };
+        /** RequirementReviewRequest */
+        RequirementReviewRequest: {
+            /** Base Revision */
+            base_revision: number;
+            /** Correction */
+            correction?: {
+                [key: string]: string | number | string[] | null;
+            } | null;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "accept" | "reject" | "correct" | "retire";
+            /** Reason */
+            reason: string;
         };
         /** Reschedule */
         Reschedule: {
@@ -4140,6 +4185,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UpdatedTwin"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    review_buyer_requirement_api_v1_deals__deal_id__requirements__requirement_id__review_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                requirement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RequirementReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DealDetail"];
                 };
             };
             /** @description Invalid request */

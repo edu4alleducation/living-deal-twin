@@ -1488,6 +1488,8 @@ def _verification_sections(detail: DealDetail) -> tuple[tuple[str, str], ...]:
     requirement_ids = {item.id for item in detail.requirements}
     findings = {item.check_key for item in detail.findings}
     for requirement in detail.requirements:
+        if requirement.review_status in {"rejected", "retired", "superseded"}:
+            continue
         finding = linked.get(requirement.id)
         status = requirement.applicability
         if status == "applicable":
@@ -1495,6 +1497,9 @@ def _verification_sections(detail: DealDetail) -> tuple[tuple[str, str], ...]:
         label = requirement.label
         if requirement.test_conditions:
             label += "（" + "、".join(requirement.test_conditions) + "）"
+        if requirement.review_status == "proposed":
+            label = f"待审核 · {label}"
+            status = "unresolved"
         groups["产品适配"].append(_verification_item(label, status))
 
     for finding in detail.findings:
@@ -1578,7 +1583,10 @@ def _verification_card(
     if screening:
         template = "orange"
         pending.insert(0, "在网页查看筛查详情，核对后再决定是否拒绝商机。")
-    elif not pending:
+    proposals = [item for item in detail.requirements if item.review_status == "proposed"]
+    if proposals:
+        pending.insert(0, f"请在网页审核 {len(proposals)} 项买方要求。")
+    if not pending:
         if approval.phase == "review" and not approval.blockers:
             pending = ["核验已完成，请在网页批准报价。"]
     link = _case_link(settings, twin.id, screening.check_key if screening else None)
@@ -1588,6 +1596,10 @@ def _verification_card(
     if accepts_upload and not evidence_review and (upload_link := _case_link(settings, twin.id)):
         button_label = "上传资料"
         link = upload_link + "?view=upload"
+    if proposals and not screening and not evidence_review and not trade_review:
+        if review_link := _case_link(settings, twin.id):
+            button_label = "审核买方要求"
+            link = review_link + "?view=requirements"
     if trade_review and (trade_link := _case_link(settings, twin.id)):
         button_label = "核对贸易资料"
         link = trade_link + "?view=trade"
@@ -1665,13 +1677,13 @@ def _revise_enquiry(
     target = _get_deal(db, identity, deal_id)
     parent, file_key, filename = _enquiry_attachment(upstream, job)
     data, filename = upstream.download_pdf(parent, file_key, filename)
-    twin, finding = revise(
+    twin = revise(
         db, identity, target.id, data, filename, ProviderClient(upstream.client, settings)
     )
     job.parameters = {**job.parameters, "workflow": "performance"}
     return _verification_card(
-        db, settings, twin, "要求已更新", result=finding.explanation,
-        template="green" if finding.status == "met" else "orange",
+        db, settings, twin, "买方要求修订待审核",
+        result="请在网页核对原文并审核修订。", template="orange",
     )
 
 

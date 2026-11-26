@@ -740,6 +740,33 @@ def refresh_deal(
     )
 
 
+class RequirementReviewRequest(RevisionRequest):
+    decision: Literal["accept", "reject", "correct", "retire"]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    correction: dict[str, str | float | list[str] | None] | None = None
+
+
+@router.post("/deals/{deal_id}/requirements/{requirement_id}/review", response_model=DealDetail)
+def review_buyer_requirement(
+    deal_id: uuid.UUID,
+    requirement_id: uuid.UUID,
+    body: RequirementReviewRequest,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> DealDetail:
+    from app.integrations.feishu import enqueue_delivery_update
+    from app.services.requirement_review import review_requirement
+
+    detail = review_requirement(
+        db, identity, deal_id, requirement_id, body.base_revision, body.decision,
+        body.reason, body.correction,
+    )
+    enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, detail.revision, "requirement_reviewed")
+    db.commit()
+    return detail
+
+
 @router.post("/deals/{deal_id}/requirements/quantity", response_model=UpdatedTwin)
 def add_quantity_rule(
     deal_id: uuid.UUID,

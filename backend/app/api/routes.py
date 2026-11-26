@@ -244,10 +244,10 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         .where(
             Requirement.workspace_id == deal.workspace_id,
             Requirement.deal_id == deal.id,
-            Requirement.id.not_in(superseded),
         )
         .order_by(Requirement.id)
     ).all()
+    superseded_ids = set(db.scalars(superseded))
     findings = db.scalars(
         select(Finding)
         .where(
@@ -399,6 +399,15 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
                 rule_type=item.rule_type,
                 clause_evidence_id=item.clause_evidence_id,
                 supersedes_id=item.supersedes_id,
+                review_status="superseded" if item.id in superseded_ids else item.review_status,
+                proposed_replacement_for=item.proposed_replacement_for,
+                review_fields={
+                    key: item.rule_inputs_json.get(key)
+                    for key in {
+                        "documented_minimum_performance": ("model", "metric", "value", "unit", "conditions"),
+                        "buyer_document": ("kind", "model", "language"),
+                    }.get(item.rule_type, ())
+                },
                 test_conditions=[
                     value for value in (item.rule_inputs_json or {}).get("conditions", [])
                     if isinstance(value, str)

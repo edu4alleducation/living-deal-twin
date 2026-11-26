@@ -92,6 +92,8 @@ fi
 # Use a fresh Next workspace so this run leaves local dev servers and build output alone.
 project="$run_dir/frontend"
 mkdir "$project" "$run_dir/docs"
+mkdir -p "$run_dir/backend/app/data"
+cp "$backend/app/data/compliance-baseline.json" "$run_dir/backend/app/data/"
 cp -R "$frontend/src" "$frontend/public" "$frontend/next.config.ts" "$frontend/package.json" \
   "$frontend/postcss.config.mjs" "$frontend/tsconfig.json" "$project"
 cp -R "$frontend/../docs/api-examples" "$run_dir/docs"
@@ -106,7 +108,8 @@ run_browser_tests() {
 }
 reset_test='owner clears company data and publishes a new workflow from a PDF'
 trade_test='quote opens after both trade reviews and closes on a new submission'
-run_browser_tests --grep-invert "$reset_test|$trade_test"
+requirements_test='reviews a sourced buyer requirement and retains version history'
+run_browser_tests --grep-invert "$reset_test|$trade_test|$requirements_test"
 
 saved_case=$(psql "$db_origin/live_browser_test" -X -v ON_ERROR_STOP=1 -At <<'SQL'
 SELECT deal.revision, deal.title, document.review_state, document.reference_id, document.units
@@ -151,6 +154,13 @@ for name, text in {
     (directory / f"{name}.pdf").write_bytes(_text_pdf([text]))
 PY
 run_browser_tests --grep "$trade_test"
+
+psql "$db_origin/live_browser_test" -X -v ON_ERROR_STOP=1 -q <<'SQL'
+UPDATE requirements SET review_status = 'proposed'
+WHERE deal_id = '10000000-0000-4000-8000-000000000001'
+  AND clause_evidence_id IS NOT NULL;
+SQL
+run_browser_tests --grep "$requirements_test"
 
 # Reset deliberately deletes the records checked above. Run it after the persistence assertions.
 run_browser_tests --grep "$reset_test"

@@ -795,11 +795,28 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
                 const requirement = state.deal.requirements.find(r => r.id === path[3]);
                 if (!requirement)
                     fail(404, 'not_found', '要求不存在。');
-                if (requirement.review_status !== 'proposed')
+                const decision = String(body.decision);
+                const reason = String(body.reason ?? '').trim();
+                if (!['accept', 'reject', 'correct', 'retire'].includes(decision) || !reason)
+                    fail(422, 'validation_error', '请选择处理决定并填写理由。');
+                const proposed = requirement.review_status === 'proposed';
+                const active = ['accepted', 'legacy'].includes(requirement.review_status);
+                if (!(proposed && decision !== 'retire' || active && ['correct', 'retire'].includes(decision)))
                     fail(409, 'review_state_changed', '该要求已被处理。');
-                if(!['accept','reject'].includes(String(body.decision))||!String(body.reason??'').trim())fail(422,'validation_error','请选择处理决定并填写理由。');
-                requirement.review_status = body.decision === 'accept' ? 'accepted' : 'rejected';
-                return finish(job(state, 'refresh'), 202);
+                if (decision === 'correct') {
+                    const label = (body.correction as { label?: string } | undefined)?.label?.trim();
+                    if (!label) fail(422, 'validation_error', '请输入修订要求。');
+                    const successor = { ...requirement, id: crypto.randomUUID(), label, review_status: 'accepted' as const, supersedes_id: requirement.id };
+                    requirement.review_status = 'superseded';
+                    state.deal.requirements.push(successor);
+                    for (const finding of state.deal.findings) {
+                        if (finding.requirement_id === requirement.id) finding.requirement_id = successor.id;
+                    }
+                } else {
+                    requirement.review_status = decision === 'accept' ? 'accepted' : decision === 'reject' ? 'rejected' : 'retired';
+                }
+                event(state, reason);
+                return finish(state.deal);
             }
         }
         if (path[0] === 'jobs' && method === 'GET') {
