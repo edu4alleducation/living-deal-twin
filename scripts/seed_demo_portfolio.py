@@ -27,7 +27,7 @@ from app.db.models import (
     Workspace,
     utc_now,
 )
-from app.db.session import SessionLocal
+from app.db.session import SessionLocal, engine
 from app.db.workflows import EvidenceDocument, ProductDocument
 from app.integrations.feishu import CALENDAR_SYNC, _enqueue_outbound
 from app.integrations.feishu_calendar import enqueue_calendar_reset
@@ -243,17 +243,36 @@ def reconcile_portfolio_buyer(
         )
     ).one()
     buyer = portfolio_buyer(db, workspace, project)
-    if party.company_id == buyer.id and opportunity.buyer_label == buyer.legal_name:
-        return False
-
     previous_buyer_id = str(party.company_id)
     old_source = str(opportunity.source_snapshot_id)
     pdf = folder / f"{project.reference}-procurement-brief.pdf"
     data = pdf.read_bytes()
     digest = sha256(data).hexdigest()
-    source = snapshot(db, workspace.id, "procurement_document", pdf.name, digest, stamp)
+    lines = parse_purchase_lines(parse_enquiry_pdf(data))
     baseline = deepcopy(workspace.setup[BASELINE])
     rows = baseline["rows"]
+    schedule_event = next(
+        row
+        for row in rows["deal_events"]
+        if row["deal_id"] == str(deal_id) and row["kind"] == "enquiry.purchase_schedule"
+    )
+    schedule_items = schedule_event["payload_json"]["items"]
+    source = db.get(SourceSnapshot, opportunity.source_snapshot_id)
+    same_pdf = source.content_sha256 == digest
+    same_schedule = [item["quote"] for item in schedule_items] == [
+        line["quote"] for line in lines
+    ]
+    if (
+        party.company_id == buyer.id
+        and opportunity.buyer_label == buyer.legal_name
+        and same_pdf
+        and same_schedule
+    ):
+        return False
+    if not same_pdf:
+        source = snapshot(
+            db, workspace.id, "procurement_document", pdf.name, digest, stamp
+        )
     for row in rows["deal_parties"]:
         if row["deal_id"] == str(deal_id) and row["role"] == "buyer":
             row["company_id"] = str(buyer.id)
@@ -263,25 +282,19 @@ def reconcile_portfolio_buyer(
     for row in rows["evidence_documents"]:
         if row["deal_id"] == str(deal_id) and row["filename"] == pdf.name:
             row.update(digest=digest, local_bytes=b64encode(data).decode("ascii"))
-    lines = parse_purchase_lines(parse_enquiry_pdf(data))
     line_evidence = {
         row["id"]: row for row in rows["evidence"] if row["deal_id"] == str(deal_id)
     }
-    for row in rows["deal_events"]:
-        if row["deal_id"] != str(deal_id) or row["kind"] != "enquiry.purchase_schedule":
-            continue
-        for item, line in zip(row["payload_json"]["items"], lines, strict=True):
-            assert (item["model"], item["quantity"]) == (
-                line["model"],
-                line["quantity"],
-            )
-            item.update(line)
-            line_evidence[item["evidence_id"]].update(
-                quote=line["quote"], page_index=line["page_index"]
-            )
-    baseline["companies"] = [
-        value for value in baseline["companies"] if value != previous_buyer_id
-    ]
+    for item, line in zip(schedule_items, lines, strict=True):
+        assert (item["model"], item["quantity"]) == (line["model"], line["quantity"])
+        item.update(line)
+        line_evidence[item["evidence_id"]].update(
+            quote=line["quote"], page_index=line["page_index"]
+        )
+    if previous_buyer_id != str(buyer.id):
+        baseline["companies"] = [
+            value for value in baseline["companies"] if value != previous_buyer_id
+        ]
     opportunity.buyer_label = buyer.legal_name
     opportunity.source_snapshot_id = source.id
     deal.revision += 1
@@ -523,7 +536,16 @@ def booked_windows(db, workspace):
 
 
 def seed(workspace_id, folder, apply):
-    with SessionLocal() as db:
+    # The reset service commits its session. The outer transaction keeps that
+    # work local until provisioning explicitly applies the revision.
+    with (
+        engine.connect() as connection,
+        SessionLocal(
+            bind=connection,
+            join_transaction_mode="rollback_only",
+        ) as db,
+    ):
+        transaction = connection.begin()
         workspace = db.scalars(
             select(Workspace).where(Workspace.id == workspace_id).with_for_update()
         ).one()
@@ -634,12 +656,12 @@ def seed(workspace_id, folder, apply):
             if record_for(tembusu).completion:
                 assert booked_windows(db, workspace) == before
                 if apply:
-                    db.commit()
-                print(
-                    "Updated portfolio"
-                    if buyer_changed
-                    else "Portfolio already provisioned."
-                )
+                    db.flush()
+                    transaction.commit()
+                if buyer_changed:
+                    print("Updated portfolio" if apply else "Validated portfolio update")
+                else:
+                    print("Portfolio already provisioned.")
                 return
         complete_tembusu(db, tembusu, actor, folder, stamp)
         workspace.setup = {
@@ -681,7 +703,8 @@ def seed(workspace_id, folder, apply):
                         },
                     )
         if apply:
-            db.commit()
+            db.flush()
+            transaction.commit()
         print(
             "Applied" if apply else "Validated dry run",
             [(p.buyer, p.title) for p in PROJECTS],
