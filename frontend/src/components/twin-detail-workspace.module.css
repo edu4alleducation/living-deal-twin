@@ -22,7 +22,8 @@
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
-  gap: 20px;
+  gap: 12px 20px;
+  flex-wrap: wrap;
   min-height: 49px;
 }
 .heading h1 {
@@ -49,9 +50,6 @@
   white-space: nowrap;
 }
 .tools {
-  position: absolute;
-  top: 44px;
-  right: 0;
   display: flex;
   gap: 16px;
   align-items: center;
@@ -73,7 +71,7 @@
 .tool svg {
   display: block;
 }
-.detailNav { display: flex; gap: 24px; margin: -12px 0 26px; border-bottom: 1px solid var(--line); }
+.detailNav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: -12px 0 26px; border-bottom: 1px solid var(--line); }
 .detailNav button { padding: 8px 0 12px; color: #aeb8c8; border-bottom: 2px solid transparent; font-size: 15px; }
 .detailNav button[aria-current="page"] { color: #edf3ff; border-color: #078aff; }
 .detailNav button:focus-visible { outline: 2px solid #078aff; outline-offset: 3px; }
@@ -147,3 +145,11 @@
     font-size: 23px;
   }
 }
+
+.workflow[hidden] { display: none; }
+.workflow { max-width: 1000px; }
+.tabContent { max-width: 960px; min-height: 350px; }
+.deliveryContent { min-width: 0; }
+.calendarDisclosure { margin-top: 28px; border-block: 1px solid var(--line); }
+.calendarDisclosure > summary { padding: 17px 0; cursor: pointer; color: #dce4ef; font-size: 16px; }
+.scheduleLink { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; color: #47b6ff; font-size: 15px; }

@@ -8,7 +8,7 @@ import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
 import type { components } from "@/lib/generated/api";
 import { ApiError, productApi } from "@/lib/product-api/client";
-import styles from "./secondary-workspace.module.css";
+import styles from "./delivery-workspace.module.css";
 
 type Schemas = components["schemas"];
 type Slot = Schemas["TestSlot"];
@@ -160,7 +160,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
     }
   }
 
-  return <section ref={tradeSection} className={`${styles.workspace} glass-panel my-5 scroll-mt-24 space-y-4 rounded-2xl p-4 sm:p-5`} aria-label="报价与交付">
+  return <section ref={tradeSection} className={`${styles.workspace} ${styles.quoteWorkflow} glass-panel my-5 scroll-mt-24 space-y-4 rounded-2xl p-4 sm:p-5`} aria-label="报价与交付">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div className="flex flex-wrap items-center gap-3">
         <h2 className="text-base font-semibold text-white">{data.phase === "ongoing" ? "报价记录" : "报价审批"}</h2>
@@ -340,9 +340,11 @@ function QuotePacket({ packet, historical = false, onEvidence }: {
   </details>;
 }
 
-function TimelineEntry({ children, completed = false }: { children: ReactNode; completed?: boolean }) {
-  return <li className="relative border-l border-teal-200/30 pb-5 pl-5 last:pb-0">
-    <span aria-hidden="true" className={`absolute -left-[5px] top-1.5 size-2.5 rounded-full border border-teal-200 ${completed ? "bg-teal-200" : "bg-[#111824]"}`} />
+function TimelineEntry({ children, completed = false, current = false }: {
+  children: ReactNode; completed?: boolean; current?: boolean;
+}) {
+  return <li className={`${styles.timelineEntry} ${current ? styles.currentEntry : ""}`}>
+    <span aria-hidden="true" className={`${styles.timelineMarker} ${completed ? styles.completedMarker : ""}`} />
     {children}
   </li>;
 }
@@ -376,53 +378,64 @@ function ZhihuRecoverySources({ leads }: { leads?: Schemas["RecoveryLead"][] }) 
   </details>;
 }
 
-export function DeliveryTimeline({ order, error, refresh }: {
+export function DeliveryTimeline({ order, error, refresh, onShowCalendar }: {
   order?: Order;
   error: string;
   refresh: () => Promise<void>;
+  onShowCalendar?: () => void;
 }) {
   const { session } = useSession();
   const [editing, setEditing] = useState<boolean | null>(null);
   if (!order) return <div className="p-6">{error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />}</div>;
   const { assignment, record } = order;
   const awaitingReplacement = assignment?.mode === "remote_pending" || assignment?.mode === "remote_declined";
+  const currentSlot = assignment?.slot ?? order.infeasible_slot;
+  const currentHeld = awaitingReplacement || Boolean(order.infeasible_slot);
+  const currentLabel = currentHeld ? "原时段暂留" : assignment?.mode === "remote" ? "视频验收" : assignment ? "工厂验收" : "待安排";
+  const currentStatus = awaitingReplacement ? "待重新确认" : order.infeasible_slot ? "待改期" : assignment ? "已确认" : "待安排";
   const canWrite = session?.capabilities.includes("deal_write");
   const editPlan = canWrite && (editing ?? !record.inputs);
   const changes = record.reschedules ?? [];
   const activity = changes.map(change => ({
     at: change.receipt.at,
-    body: <div className="space-y-3 rounded-xl border border-teal-200/30 bg-teal-300/[.07] p-3 sm:p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <time dateTime={change.receipt.at} className="text-xs tabular-nums text-slate-300">{shortDate(change.receipt.at)}</time>
-        <h3 className="font-semibold text-white">验收改期</h3>
+    body: <div className={styles.historyChange}>
+      <div className={styles.historyChangeHeader}>
+        <time dateTime={change.receipt.at} className={styles.historyTime}>{shortDate(change.receipt.at)}</time>
+        <span className={styles.historyChangeType}>验收改期</span>
         <StatusPill tone="good">已确认</StatusPill>
       </div>
-      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2" aria-label="原时段与新时段">
-        <div className="signal-inset p-2.5"><p className="text-xs text-slate-300">原时段</p><del className="mt-1 block text-sm tabular-nums text-slate-200">{shortDate(change.previous.start)}</del></div>
-        <span aria-hidden="true" className="text-teal-200">→</span>
-        <div className="rounded-lg border border-teal-200/35 bg-teal-200/10 p-2.5"><p className="text-xs text-teal-100">新时段</p><time dateTime={change.confirmed.start} className="mt-1 block text-sm font-semibold tabular-nums text-teal-100">{shortDate(change.confirmed.start)}</time></div>
+      <div className={styles.historyRoute} aria-label="原时段与新时段">
+        <span><span className={styles.historyRouteLabel}>原</span><del>{shortDate(change.previous.start)}</del></span>
+        <span aria-hidden="true" className={styles.historyArrow}>→</span>
+        <span><span className={styles.historyRouteLabel}>新</span><time dateTime={change.confirmed.start}>{shortDate(change.confirmed.start)}</time></span>
       </div>
-      {change.disruption?.reported.text ? <p className="text-xs leading-relaxed text-slate-300">改期原因 · {change.disruption.reported.text}</p> : null}
-      {change.receipt.text ? <p className="text-xs leading-relaxed text-slate-300">{change.receipt.message_id ? "飞书" : "网页"}确认 · {change.receipt.text}</p> : null}
+      {change.disruption?.reported.text ? <p className={styles.historyNote}>改期原因 · {change.disruption.reported.text}</p> : null}
+      {change.receipt.text ? <p className={styles.historyNote}>{change.receipt.message_id ? "飞书" : "网页"}确认 · {change.receipt.text}</p> : null}
       <ZhihuRecoverySources leads={change.disruption?.leads} />
     </div>,
   }));
   const disruption = record.disruption;
   for (const restoration of record.onsite_restorations ?? []) activity.push({
     at: restoration.receipt.at,
-    body: <div className="space-y-2">
-      <p className="font-semibold text-emerald-200">{shortDate(restoration.receipt.at)} · 现场验收已恢复</p>
-      <p className="text-sm text-slate-300">按原时段 {shortDate(restoration.disruption.slot.start)} 现场验收。</p>
-      {restoration.receipt.message_id && restoration.receipt.text ? <details className="text-xs text-slate-300">
-        <summary className="cursor-pointer text-teal-200">飞书原文</summary>
-        <p className="mt-1">{restoration.receipt.text}</p>
+    body: <div className={styles.historyChange}>
+      <div className={styles.historyChangeHeader}>
+        <time dateTime={restoration.receipt.at} className={styles.historyTime}>{shortDate(restoration.receipt.at)}</time>
+        <span className={styles.historyChangeType}>现场验收已恢复</span>
+      </div>
+      <p className={styles.historyNote}>按原时段 {shortDate(restoration.disruption.slot.start)} 现场验收。</p>
+      {restoration.receipt.message_id && restoration.receipt.text ? <details className={styles.historySource}>
+        <summary>飞书原文</summary>
+        <p>{restoration.receipt.text}</p>
       </details> : null}
     </div>,
   });
   if (disruption) activity.push({
     at: disruption.reported.at,
-    body: <div className="space-y-2">
-      <p className="font-medium text-white">{shortDate(disruption.reported.at)} · 买方验收员无法到场</p>
+    body: <div className={styles.historyChange}>
+      <div className={styles.historyChangeHeader}>
+        <time dateTime={disruption.reported.at} className={styles.historyTime}>{shortDate(disruption.reported.at)}</time>
+        <span className={styles.historyChangeType}>买方验收员无法到场</span>
+      </div>
       {disruption.reported.text ? <details className="text-xs text-slate-300">
         <summary className="cursor-pointer text-teal-200">飞书原文</summary>
         <p className="mt-1">{disruption.reported.text}</p>
@@ -439,24 +452,40 @@ export function DeliveryTimeline({ order, error, refresh }: {
       {awaitingReplacement ? <StatusPill tone="warn">验收待重新确认</StatusPill> : null}
       {order.infeasible_slot ? <StatusPill tone="warn">原时段已不满足交付条件</StatusPill> : null}
     </header>
-    <div className="px-5 py-5 sm:px-6">
-      <ol className="ml-1">
-        <TimelineEntry completed><p className="font-medium text-white">{shortDate(record.order?.at)} · 订单已确认</p></TimelineEntry>
-        {record.inputs ? activity.map(item => <TimelineEntry completed key={item.at}>{item.body}</TimelineEntry>) : null}
-        {record.inputs && awaitingReplacement ? <>
-          <TimelineEntry><p className="font-medium text-amber-100">原时段暂留 · {shortDate(assignment.slot.start)}</p></TimelineEntry>
-          <TimelineEntry><p className="font-medium text-white">到货期限 · {shortDate(record.inputs.due_at)}</p></TimelineEntry>
-        </> : record.inputs ? <>
-          <TimelineEntry><p className="font-medium text-white">{assignment?.mode === "remote" ? "视频验收已确认" : "工厂验收"} · {shortDate(assignment?.slot.start)}</p>
-            {assignment ? <p className="mt-1 text-xs text-slate-300">截货 {shortDate(assignment.freight.cutoff)} · 计划发运 {shortDate(assignment.freight.departure)}</p> : null}
-              {assignment && record.inputs.buyer_timezone ? <p className="mt-1 text-xs text-slate-300">
-                买方当地时间 {buyerTime(assignment.slot.start, record.inputs.buyer_timezone)}
-              </p> : null}
+    <div className={styles.timelineBody}>
+      <ol className={styles.timeline}>
+        <TimelineEntry completed><div className={styles.timelineLine}><span className={styles.timelineLabel}>订单</span><span className={styles.timelineValue}>{shortDate(record.order?.at)} · 已确认</span></div></TimelineEntry>
+        {record.inputs ? <>
+          <TimelineEntry completed current>
+            <div className={styles.currentBlock}>
+              <div className={styles.currentHeader}>
+                <span className={styles.currentLabel}>当前安排</span>
+                <StatusPill tone={currentStatus === "已确认" ? "good" : "warn"}>{currentStatus}</StatusPill>
+              </div>
+              <p className={styles.currentValue}>{currentLabel} · {shortDate(currentSlot?.start)}</p>
+              {currentHeld ? <p className={styles.currentMeta}>到货期限 · {shortDate(record.inputs.due_at)}</p> : null}
+              {!currentHeld && assignment ? <div className={styles.currentMeta}>
+                <span>截货 {shortDate(assignment.freight.cutoff)}</span>
+                <span>计划发运 {shortDate(assignment.freight.departure)}</span>
+                {record.inputs.buyer_timezone ? <span>买方当地时间 {buyerTime(assignment.slot.start, record.inputs.buyer_timezone)}</span> : null}
+              </div> : null}
+            </div>
           </TimelineEntry>
-          <TimelineEntry><p className="font-medium text-white">预计到货 · {shortDate(assignment?.freight.arrival)}</p>
-            <p className="mt-1 text-xs text-slate-300">买方期限 · {shortDate(record.inputs.due_at)}</p>
-          </TimelineEntry>
+          {!awaitingReplacement ? <TimelineEntry>
+            <div className={styles.timelineLine}><span className={styles.timelineLabel}>预计到货</span><span className={styles.timelineValue}>{shortDate(assignment?.freight.arrival)}</span></div>
+            <p className={styles.timelineMeta}>买方期限 · {shortDate(record.inputs.due_at)}</p>
+          </TimelineEntry> : null}
         </> : null}
+        {activity.length ? <TimelineEntry>
+          <details className={styles.historyDetails}>
+            <summary className={styles.historySummary}>
+              <span>历史变更</span><span className={styles.historyCount}>{activity.length} 条记录</span>
+            </summary>
+            <div className={styles.historyList}>
+              {[...activity].reverse().map((item, index) => <div key={`${item.at}-${index}`} className={styles.historyItem}>{item.body}</div>)}
+            </div>
+          </details>
+        </TimelineEntry> : null}
       </ol>
       {!record.inputs ? <p className="mb-3 text-sm text-slate-300">填写验收、到货期限和运输时间后，即可计算本单排程。</p> : null}
       {editPlan ? <PlanEditor order={order} close={() => setEditing(false)} refresh={refresh} /> : null}
@@ -464,7 +493,7 @@ export function DeliveryTimeline({ order, error, refresh }: {
         {canWrite && !editPlan ? <Button tone="quiet" onClick={() => setEditing(true)}>
           {record.inputs ? "编辑交付条件" : "填写交付条件"}
         </Button> : null}
-        {record.inputs ? <a href="#shared-bench-calendar" className="ml-auto font-semibold hover:underline">
+        {record.inputs ? <a href="#shared-bench-calendar" onClick={() => onShowCalendar?.()} className="ml-auto font-semibold hover:underline">
           {awaitingReplacement ? "比较验收方案 ↓" : "查看共享排程 ↓"}
         </a> : null}
       </div>
@@ -755,7 +784,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
                   const restored = restoration && focus?.record.latest_update?.at === restoration.receipt.at;
                   const label = order.infeasible_slot ? "原时段暂留" : current ? (assignment?.mode === "remote" ? "视频验收已确认" :
                     restored ? "现场验收已恢复" : "当前安排") : "已占用";
-                  return <Link key={slot.start} href={current ? "#twin-inspector" : `/twins/${order.deal_id}`}
+                  return <Link key={slot.start} href={current ? "#delivery-timeline-heading" : `/twins/${order.deal_id}?view=delivery`}
                     onClick={current ? onSelectCurrent : undefined}
                     aria-current={current ? "true" : undefined}
                     className={`block rounded-lg border px-2.5 py-2 hover:brightness-125 ${current && !order.infeasible_slot ?
@@ -917,6 +946,11 @@ function scheduleStatus(order: Order) {
   return { label: "现场验收", tone: "teal" } as const;
 }
 
+function buyerLabel(title: string) {
+  const separator = title.indexOf(" · ");
+  return separator >= 0 ? title.slice(separator + 3).trim() || title : title;
+}
+
 function reservedOrdersByStart(schedule: Schedule) {
   return new Map(schedule.orders.flatMap(order => {
     const slot = order.assignment?.slot ?? order.infeasible_slot;
@@ -982,11 +1016,15 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
             <time dateTime={day} className={`inline-flex min-w-6 items-center justify-center rounded-md px-1 py-0.5 text-xs tabular-nums sm:text-sm ${day === today ? "bg-teal-200 text-[#0f1724]" : "text-slate-200"}`}>
               {Number(day.slice(-2))}
             </time>
-            {bookings.slice(0, 2).map(({ slot, order }) => <span key={slot.start}
-              className={`block w-full truncate rounded px-1 py-0.5 text-[11px] tabular-nums ${scheduleStatus(order).tone === "warn" ?
-                "bg-amber-300/15 text-amber-100" : "bg-emerald-300/10 text-emerald-100"}`}>
-              {benchTime.format(new Date(slot.start))}<span className="hidden lg:inline"> · {order.title}</span>
-            </span>)}
+            {bookings.slice(0, 2).map(({ slot, order }) => {
+              const status = scheduleStatus(order);
+              const buyer = buyerLabel(order.title);
+              return <span key={slot.start} title={order.title} aria-label={`${order.title} · ${status.label}`}
+                className={`${styles.appointmentChip} ${status.tone === "warn" ? styles.appointmentWarn : styles.appointmentGood}`}>
+                <span className={styles.appointmentTime}>{benchTime.format(new Date(slot.start))}</span>
+                <span className={styles.appointmentBuyer}>买方 · {buyer}</span>
+              </span>;
+            })}
             {bookings.length > 2 ? <span className="block text-[10px] text-slate-300">+{bookings.length - 2} 项</span> : null}
             {available ? <span className="block truncate text-[10px] text-slate-300">可用 {available}</span> : null}
           </button>;
@@ -1013,7 +1051,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
               <StatusPill tone={status.tone}>{status.label}</StatusPill>
             </div>
             {order ? <>
-              <Link href={`/twins/${order.deal_id}`} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
+              <Link href={`/twins/${order.deal_id}?view=delivery`} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
                 {assignment && assignment.mode !== "remote_declined" ? <>
                   <span>截货 {shortDate(assignment.freight.cutoff)}</span>
@@ -1024,7 +1062,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
               {canWrite && editingOrder !== order.deal_id ? <Button tone="quiet" className="justify-self-start"
                 onClick={() => setEditingOrder(order.deal_id)}>编辑交付条件</Button> : null}
               {editingOrder === order.deal_id ? <PlanEditor order={order} close={() => setEditingOrder(null)} refresh={refresh} /> : null}
-            </> : <span className="text-xs text-slate-300">{slot.label}</span>}
+            </> : <span className="text-xs text-slate-300">可用验收时段</span>}
           </li>;
         })}
       </ul>}
@@ -1058,7 +1096,7 @@ export function DeliverySchedule() {
       <h2 className="text-lg font-semibold text-white">待安排</h2>
       {unscheduled.map(order => <div key={order.deal_id} className={`${styles.unscheduledRow} space-y-2`}>
         <div className="flex flex-wrap items-center gap-2">
-          <Link href={`/twins/${order.deal_id}`} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
+          <Link href={`/twins/${order.deal_id}?view=delivery`} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
           <StatusPill tone="warn">{order.record.inputs ? "暂无可用时段" : "待填写交付条件"}</StatusPill>
           {canWrite && draftOrder !== order.deal_id ? <Button onClick={() => setDraftOrder(order.deal_id)}>
             {order.record.inputs ? "编辑交付条件" : "填写交付条件"}

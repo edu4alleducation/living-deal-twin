@@ -4,6 +4,7 @@ import type { ReactNode, RefObject } from "react";
 
 import { Icon } from "@/components/ui";
 import type { TwinOverviewCounts } from "@/components/twin-detail-sections";
+import { regionLabel } from "@/lib/display-format";
 import type { DealDetail } from "@/lib/product-api/types";
 
 import styles from "./twin-overview.module.css";
@@ -134,10 +135,10 @@ export function TwinOverview({ deal, selected, ongoing, counts, onSelect, panelR
   const counterparty = getCounterparties(deal)[0];
   const partySummary = counterparty?.company_name ?? deal.opportunity?.buyer_label ?? "交易方待确认";
   const market = deal.opportunity?.market;
-  const marketName = market && /^[A-Z]{2}$/.test(market) ? new Intl.DisplayNames(["zh-CN"], { type: "region" }).of(market) : market;
+  const marketName = market ? regionLabel(market) : null;
   const role = { buyer: "买方", distributor: "经销伙伴", partner: "合作伙伴", counterparty: "交易方" }[counterparty?.role ?? ""] ?? "交易方";
   const mascot = <span ref={mascotRef} className={styles.mascotOrb}>
-    <Image src={ongoing ? "/artwork/liu-kanshan-clipboard.webp" : "/artwork/liu-kanshan-laptop-reference.webp"} alt="" width={230} height={220} unoptimized preload />
+    <Image src="/artwork/liu-kanshan-laptop-reference.webp" alt="" width={230} height={220} unoptimized preload />
   </span>;
   const pending = (count: number) => count ? `${count} 项待确认` : "暂无待确认";
   const nodes = [
@@ -151,7 +152,6 @@ export function TwinOverview({ deal, selected, ongoing, counts, onSelect, panelR
     <div className={styles.scene}>
       <div ref={graphRef} className={styles.graph} data-ongoing={ongoing} role="group" aria-label="商机分身关联图">
         <GraphConnections active={selected} geometry={geometry} />
-        {ongoing ? <span className={styles.accepted}>买方已接受</span> : null}
         {nodes.map((node) => (
           <button
             key={node.id}
@@ -171,18 +171,8 @@ export function TwinOverview({ deal, selected, ongoing, counts, onSelect, panelR
           </button>
         ))}
 
-        {ongoing ? <button
-          type="button"
-          className={styles.mascot}
-          aria-label="查看交付时间线"
-          aria-pressed={selected === "delivery"}
-          aria-controls="twin-inspector"
-          onClick={() => onSelect("delivery")}
-        >
-          {mascot}
-          <span className={styles.mascotLabel}>履约中</span>
-        </button> : <div className={styles.mascot} aria-hidden="true">{mascot}</div>}
-        <TravelingSignals key={ongoing ? "delivery" : "review"} geometry={geometry} />
+        <div className={styles.mascot} aria-hidden="true">{mascot}</div>
+        <TravelingSignals geometry={geometry} />
 
         <button
           type="button"

@@ -12,6 +12,8 @@ export default async function TwinDetailPage({ params, searchParams }: {
     initialEvidence={view === "evidence"}
     initialRequirements={view === "requirements"}
     feishuUpload={view === "upload"}
+    initialWorkflow={view === "trade"}
+    initialDelivery={view === "delivery"}
     initialFinding={typeof finding === "string" ? finding : undefined}
   />;
 }

@@ -79,7 +79,7 @@ function applicabilityLabel(value: Requirement["applicability"]) {
 function reviewLabel(value: Requirement["review_status"]) {
   if (value === "accepted") return "已接受";
   if (value === "proposed") return "待审核";
-  if (value === "legacy") return "历史导入";
+  if (value === "legacy") return "沿用历史要求";
   if (value === "retired") return "已停用";
   if (value === "rejected") return "已拒绝";
   return "已被替代";
@@ -100,8 +100,69 @@ function FindingPill({ finding, confirmedLabel }: { finding: Finding; confirmedL
   return <StatusPill tone={pending ? "warn" : findingTone(finding.status)}>{pending ? freshnessLabel(finding.freshness) : label}</StatusPill>;
 }
 
-function sourceLabel(index: number, total: number) {
-  return total === 1 ? "查看来源" : `来源 ${index + 1}`;
+const sourceSystemLabels: Record<string, string> = {
+  feishu: "飞书记录",
+  opensanctions: "OpenSanctions",
+  product_document: "产品文档",
+  synthetic_fixture: "演练资料",
+  synthetic_demo: "演练资料",
+  zhihu: "知乎记录",
+};
+
+function sourceSystemLabel(sourceSystem: string) {
+  return sourceSystemLabels[sourceSystem] ?? sourceSystem.replace(/[_-]+/g, " ");
+}
+
+function documentSourceLabel(deal: DealDetail, evidenceId: string) {
+  const document = deal.documents.find((item) => [
+    item.id,
+    item.latest_version.id,
+    item.latest_version.source_snapshot_id,
+  ].includes(evidenceId));
+  const title = document?.title.trim();
+  return title ? `${title}摘录` : undefined;
+}
+
+function findingSourceLabel(finding: Finding, requirement?: Requirement) {
+  if (requirement?.rule_type === "documented_minimum_performance") return "性能测试依据";
+  if (requirement?.rule_type === "minimum_flow") return "产品规格摘录";
+  if (requirement?.rule_type === "document_language") return "安装手册摘录";
+  if (requirement?.rule_type === "model_test_coverage") return "型号测试报告";
+  if (finding.kind === "screening") return "筛查记录";
+  if (finding.kind === "adverse_news" || finding.kind === "people_adverse_news") return "知乎检索记录";
+  if (finding.kind === "supplier_compliance_evidence") return "合规资料摘录";
+  if (finding.kind === "fit") return "匹配判断依据";
+  return "核验依据";
+}
+
+function evidenceReferenceLabel(deal: DealDetail, evidenceId: string) {
+  const requirement = deal.requirements.find((item) => item.clause_evidence_id === evidenceId);
+  if (requirement) return "买方要求原文";
+
+  const documentLabel = documentSourceLabel(deal, evidenceId);
+  if (documentLabel) return documentLabel;
+
+  const finding = deal.findings.find((item) =>
+    item.evidence_ids?.includes(evidenceId) ||
+    item.provider_response_evidence_id === evidenceId ||
+    item.zhihu_discovery_evidence_id === evidenceId ||
+    item.zhihu_search_evidence_id === evidenceId,
+  );
+  if (finding) {
+    if (finding.provider_response_evidence_id === evidenceId) return "查看核验记录";
+    if (finding.zhihu_discovery_evidence_id === evidenceId) return "知乎来源";
+    if (finding.zhihu_search_evidence_id === evidenceId) return "知乎检索记录";
+    return findingSourceLabel(finding, finding.requirement_id
+      ? deal.requirements.find((item) => item.id === finding.requirement_id)
+      : undefined);
+  }
+
+  const provenance = deal.provenance.find((item) => item.source_snapshot_id === evidenceId);
+  if (provenance) {
+    const label = sourceSystemLabel(provenance.source_system);
+    return provenance.provenance === "synthetic" ? `${label}（示例）` : `${label}记录`;
+  }
+  return "相关证据摘录";
 }
 
 function findingForRequirement(deal: DealDetail, requirementId: string) {
@@ -164,7 +225,7 @@ export function getTwinOverviewCounts(deal: DealDetail) {
 
 export type TwinOverviewCounts = ReturnType<typeof getTwinOverviewCounts>;
 
-function SourceButton({ id, label = "查看来源", icon = "quote", onClick }: { id: string; label?: string; icon?: string; onClick: (id: string) => void }) {
+function SourceButton({ id, label = "查看证据摘录", icon = "quote", onClick }: { id: string; label?: string; icon?: string; onClick: (id: string) => void }) {
   return <button type="button" className={styles.sourceButton} onClick={() => onClick(id)}><Icon name={icon} size={13} />{label}</button>;
 }
 
@@ -289,10 +350,14 @@ function RequirementsSection({
             ) : null}
           </div>
           <div id={`requirement-${requirement.id}`} hidden={!expanded} className={styles.requirementDetail}>
-            {requirement.review_status === "legacy" ? <p className={styles.metaLine}>历史导入</p> : null}
-            {isProposed && requirement.proposed_replacement_for ? <p className={styles.metaLine}>拟修订：{deal.requirements.find((row) => row.id === requirement.proposed_replacement_for)?.label}</p> : null}
-            {requirement.jurisdiction ? <p className={styles.metaLine}>辖区 {requirement.jurisdiction}</p> : null}
-            {requirement.applicability !== "applicable" ? <p className={styles.metaLine}>{applicabilityLabel(requirement.applicability)}</p> : null}
+            {requirement.review_status === "legacy" || isProposed || requirement.jurisdiction || requirement.applicability !== "applicable" ? (
+              <div className={styles.requirementMeta}>
+                {requirement.review_status === "legacy" ? <span>沿用历史要求</span> : null}
+                {isProposed && requirement.proposed_replacement_for ? <span>拟修订：{deal.requirements.find((row) => row.id === requirement.proposed_replacement_for)?.label}</span> : null}
+                {requirement.jurisdiction ? <span>辖区 {requirement.jurisdiction}</span> : null}
+                {requirement.applicability !== "applicable" ? <span>{applicabilityLabel(requirement.applicability)}</span> : null}
+              </div>
+            ) : null}
             {comparison ? (
               <div className={styles.measurement}>
                 <span>观测 {comparison.observed ?? "未提供"}{comparison.unit ? ` ${comparison.unit}` : ""}</span>
@@ -300,13 +365,20 @@ function RequirementsSection({
                 <span>要求 {comparison.required}{comparison.unit ? ` ${comparison.unit}` : ""}</span>
               </div>
             ) : null}
-            {finding?.explanation ? <p className={styles.explanation}>{finding.explanation}</p> : null}
-            <div className={styles.rowFooter}>
+            {finding?.explanation ? <div className={styles.requirementExplanation}>
+              <span className={styles.detailLabel}>核验说明</span>
+              <p className={styles.explanation}>{finding.explanation}</p>
+            </div> : null}
+            <div className={styles.requirementSources}>
+              <span className={styles.detailLabel}>证据来源</span>
               {sources.size ? (
-                <div className={styles.sourceList}>{Array.from(sources, (id, index) => <SourceButton key={id} id={id} label={id === requirement.clause_evidence_id ? "买方原文" : sourceLabel(index, sources.size)} onClick={onEvidence} />)}</div>
+                <div className={styles.sourceList}>{Array.from(sources, (id, index) => <SourceButton key={id} id={id} label={`${evidenceReferenceLabel(deal, id)}${id !== requirement.clause_evidence_id && sources.size > 2 ? ` ${index}` : ""}`} onClick={onEvidence} />)}</div>
               ) : <span className={styles.mutedNote}>暂未绑定来源</span>}
             </div>
-            {canReview ? <RequirementReviewForm requirement={requirement} busy={busyAction !== null} onReview={onReview} /> : null}
+            {canReview ? <div className={styles.requirementReview}>
+              <span className={styles.detailLabel}>人工复核</span>
+              <RequirementReviewForm requirement={requirement} busy={busyAction !== null} onReview={onReview} />
+            </div> : null}
           </div>
         </li>
       );
@@ -343,7 +415,7 @@ function RequirementReviewForm({ requirement, busy, onReview }: { requirement: R
   if (!decision) return <div className={styles.reviewControls}>
     {choices.map((choice) => <Button key={choice} tone={choice === "accept" ? "default" : "quiet"} className={styles.reviewButton} disabled={busy} onClick={() => { setFields({}); setReason(""); setDecision(choice); }}>{captions[choice]}</Button>)}
   </div>;
-  return <form className="mt-3 grid gap-2" onSubmit={async (event) => {
+  return <form className={styles.requirementReviewForm} onSubmit={async (event) => {
     event.preventDefault();
     const correction = Object.fromEntries(Object.entries(fields).map(([key, value]) => [
       key, key === "value" ? Number(value) : key === "conditions" ? value.split("\n").map((line) => line.trim()).filter(Boolean) :
@@ -488,7 +560,7 @@ function RiskSources({ dealId, evidenceIds }: { dealId: string; evidenceIds: str
   if (!sources) return <p className={styles.mutedNote} role="status">正在读取核验来源…</p>;
   if (!sources.length) return <p className={styles.mutedNote}>暂无可读取的核验来源，不能据此确认检查完成。</p>;
   return <dl className={styles.riskSourceFacts}>{sources.map(source => <div key={source.id}>
-    <dt>{source.provenance.source_system}</dt>
+    <dt>{sourceSystemLabel(source.provenance.source_system)}</dt>
     <dd>{source.provenance.provenance === "synthetic" ? "示例数据" : source.provenance.provenance === "live" ? "外部查询记录" : "提供的资料"} · {formatDate(source.provenance.retrieved_at, true)}</dd>
   </div>)}</dl>;
 }
@@ -498,6 +570,23 @@ function riskScope(key: string) {
   if (key === "counterparty_screening" || key === "counterparty_person_screening") return "检索名单候选匹配；命中候选后仍需核对主体身份。";
   if (key === "adverse_news" || key === "people_adverse_news") return "检索同名新闻与公开记录，核对来源、主体及记录归属。";
   return "按当前来源及所列说明核对，不代表覆盖所有风险。";
+}
+
+function VerificationDisclosure({ dealId, section, finding, evidenceIds, onEvidence }: { dealId: string; section: "requirements" | "risks" | "compliance"; finding: Finding; evidenceIds: string[]; onEvidence: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  return <details className={styles.verificationDetails} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <summary>查看核验记录</summary>
+    {open ? <div className={styles.verificationBody}>
+      {section === "risks" ? <div className={styles.riskScope}><strong>检查范围</strong><p>{riskScope(finding.check_key)}</p><span>{finding.status === "met" ? "本次检查已有结果；结论限于所列来源。" : finding.status === "not_applicable" ? "此项当前不适用。" : "待核实：可能存在候选记录、资料不足或查询未完成，请查看下方说明。"}</span></div> : null}
+      {section === "risks" ? evidenceIds.length ? <RiskSources key={`sources-${evidenceIds.join(",")}`} dealId={dealId} evidenceIds={evidenceIds} /> : <p className={styles.mutedNote}>暂无来源记录，尚不能确认已完成外部核验。</p> : null}
+      {screeningKeys.has(finding.check_key) && evidenceIds.length > 0 ? (
+        <ScreeningRecord key={evidenceIds.join(",")} dealId={dealId} evidenceIds={evidenceIds} />
+      ) : null}
+      {finding.provider_response_evidence_id ? <div className={styles.sourceList}>
+        <SourceButton id={finding.provider_response_evidence_id} label="查看核验记录" icon="file" onClick={onEvidence} />
+      </div> : null}
+    </div> : null}
+  </details>;
 }
 
 function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding"> & {
@@ -551,27 +640,21 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
       </button>
       <div id={detailId} className={styles.riskDetail} hidden={!open}>
         {open ? <>
-          {section === "risks" ? <div className={styles.riskScope}><strong>检查范围</strong><p>{riskScope(finding.check_key)}</p><span>{finding.status === "met" ? "本次检查已有结果；结论限于所列来源。" : finding.status === "not_applicable" ? "此项当前不适用。" : "待核实：可能存在候选记录、资料不足或查询未完成，请查看下方说明。"}</span></div> : null}
           <p className={styles.explanation}>{finding.explanation}</p>
-          {section === "risks" ? evidenceIds.length ? <RiskSources key={`sources-${evidenceIds.join(",")}`} dealId={deal.id} evidenceIds={evidenceIds} /> : <p className={styles.mutedNote}>暂无来源记录，尚不能确认已完成外部核验。</p> : null}
-          {screeningKeys.has(finding.check_key) && evidenceIds.length > 0 ? (
-            <ScreeningRecord key={evidenceIds.join(",")} dealId={deal.id} evidenceIds={evidenceIds} />
-          ) : null}
           {finding.comparison ? <div className={styles.measurement}>
             <span>观测 {finding.comparison.observed ?? "未提供"}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span>
             <span className={styles.measurementDivider}>/</span>
             <span>要求 {finding.comparison.required}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span>
           </div> : null}
+          {section === "risks" ? <VerificationDisclosure dealId={deal.id} section={section} finding={finding} evidenceIds={evidenceIds} onEvidence={onEvidence} /> : null}
           <div className={styles.rowFooter}>
             <span className={styles.mutedNote}>{finding.valid_until ? `有效至 ${formatDate(finding.valid_until)}` : `评估于 ${formatDate(finding.evaluated_at)}`}</span>
             <div className={styles.sourceList}>
-              {finding.provider_response_evidence_id ? <SourceButton id={finding.provider_response_evidence_id}
-                label="查看 API 响应" icon="file" onClick={onEvidence} /> : null}
-              {evidenceIds.filter((id) => id !== finding.provider_response_evidence_id).map((id, index, sources) =>
+              {section !== "risks" && finding.provider_response_evidence_id ? <SourceButton id={finding.provider_response_evidence_id}
+                label="查看核验记录" icon="file" onClick={onEvidence} /> : null}
+              {evidenceIds.filter((id) => id !== finding.provider_response_evidence_id).map((id) =>
               <SourceButton key={id} id={id}
-                label={id === finding.zhihu_discovery_evidence_id
-                  ? "查看知乎来源" : newsKeys.has(finding.check_key) && id === finding.zhihu_search_evidence_id
-                    ? "查看知乎检索记录" : sourceLabel(index, sources.length)}
+                label={evidenceReferenceLabel(deal, id)}
                 onClick={onEvidence} />
             )}</div>
           </div>
@@ -648,13 +731,18 @@ function EvidenceSection({
         const packing = packingEvidenceIds.has(document.id);
         const measurement = measurementEvidenceIds.has(document.id);
         const reviewOpen = pending && canReview && reviewDocumentId === document.id;
+        const documentMeta = [
+          version.file_name !== document.title ? version.file_name : null,
+          `版本 ${version.version_no}`,
+          reviewState ? null : parseStateLabels[version.parse_state] ?? version.parse_state,
+        ].filter(Boolean).join(" · ");
         return <article key={document.id} className={styles.documentRow}>
           <div className={styles.documentIcon}><Icon name="file" size={17} /></div>
           <div className={styles.rowBody}>
             <div className={styles.rowHeader}>
               <div className={styles.rowTitleGroup}>
                 <h4 className={styles.rowTitle}>{document.title}</h4>
-                <p className={styles.fileMeta}>{version.file_name} · v{version.version_no}{reviewState ? null : ` · ${parseStateLabels[version.parse_state] ?? version.parse_state}`}</p>
+                <p className={styles.fileMeta}>{documentMeta}</p>
               </div>
               {reviewState ? <StatusPill tone={pending ? "warn" : reviewState === "accepted" ? "good" : "muted"}>
                 {pending ? "待人工复核" : reviewState === "accepted" ? "已采纳" : "已拒绝"}
@@ -682,8 +770,8 @@ function EvidenceSection({
       <div className={styles.subheading}><h3>当前被引用的来源</h3><span>{evidenceIds.length}</span></div>
       {evidenceIds.length ? <div className={styles.sourceArchive}>{evidenceIds.map((id, index) => {
         const label = id === buyerFileEvidence ? "演练买方档案" : marketResearchIds.has(id)
-          ? `市场调研来源 ${index + 1}` : sourceLabel(index, evidenceIds.length);
-        return <SourceButton key={id} id={id} label={label} onClick={onEvidence} />;
+          ? "市场调研记录" : evidenceReferenceLabel(deal, id);
+        return <SourceButton key={id} id={id} label={`${label} · ${index + 1}`} onClick={onEvidence} />;
       })}</div> : <p className={styles.emptyInline}>当前判断没有绑定可见来源。</p>}
     </div>
   </div>;
@@ -729,8 +817,8 @@ function ActivitySection({ deal }: { deal: DealDetail }) {
     {deal.activity.map((activity) => <article key={activity.id} className={styles.activityRow}>
       <span className={styles.activityMarker} aria-hidden="true" />
       <div className={styles.activityBody}>
-        <div className={styles.activityMeta}><span>版本 {activity.revision}</span><span>{formatDate(activity.occurred_at, true)}</span><span>{activity.actor_display_name ?? actorLabels[activity.actor_kind] ?? "记录者"}</span></div>
-        <h3 className={styles.activityTitle}>{activity.summary}</h3>
+        <div className={styles.activityMeta}><span>版本 {activity.revision}</span><span>{formatDate(activity.occurred_at, true)}</span><span>{activity.actor_display_name?.trim() || actorLabels[activity.actor_kind] || "未标注"}</span></div>
+        <p className={styles.activityTitle}>{activity.summary}</p>
       </div>
     </article>)}
   </div>;

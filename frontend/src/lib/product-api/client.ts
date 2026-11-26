@@ -113,7 +113,7 @@ export const productApi = {
             source === "backend" ? { items: (result as Schemas["TwinListResponse"]).items.map(backendDealListItem), next_cursor: result.next_cursor ?? null, total: result.total } : result as CountedPage<DealListItem>);
     },
     async getDeal(dealId: string): Promise<DealDetail> {
-        const result = await request<Schemas["DealDetail"] | DealDetail>('/deals/' + id(dealId));
+        const result = await request<Schemas["DealDetail"] | DealDetail>('/deals/' + id(dealId) + '?include_activity=false');
         return source === "backend" ? backendDeal(result as Schemas["DealDetail"]) : result as DealDetail;
     },
     getDelivery: (dealId: string) => request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`),

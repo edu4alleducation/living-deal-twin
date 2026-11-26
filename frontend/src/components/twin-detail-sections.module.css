@@ -1040,3 +1040,120 @@
 .requirementHistory > summary {
   cursor: pointer;
 }
+
+/* Keep expanded buyer requirements readable as three distinct inspector bands. */
+.requirementDetail:not([hidden]) {
+  display: block;
+}
+.requirementMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.8rem;
+  margin-bottom: 0.7rem;
+  color: #aeb8c8;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.requirementMeta span + span {
+  padding-left: 0.8rem;
+  border-left: 1px solid #536176;
+}
+.detailLabel {
+  display: block;
+  margin-bottom: 0.35rem;
+  color: #d8e0ec;
+  font-size: 14px;
+  font-weight: 500;
+}
+.requirementExplanation {
+  margin-top: 0.75rem;
+  padding-left: 0.85rem;
+  border-left: 1px solid #7d8ba0;
+}
+.requirementExplanation .explanation {
+  margin: 0;
+  border-left: 0;
+  padding-left: 0;
+}
+.requirementSources,
+.requirementReview {
+  margin-top: 0.85rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.requirementSources .sourceList {
+  align-items: flex-start;
+}
+.requirementReviewForm {
+  display: grid;
+  gap: 0.55rem;
+}
+.requirementReviewForm > label {
+  display: grid;
+  gap: 0.3rem;
+  color: #aeb8c8;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.requirementReviewForm .reviewControls {
+  justify-content: flex-start;
+}
+
+/* Risk checks are an inspector list; disclosure keeps ancillary records quiet. */
+.riskGrid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.55rem;
+}
+.riskToggle {
+  min-height: 64px;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  gap: 0.6rem;
+  padding: 0.6rem 0.75rem;
+}
+.riskMark {
+  width: 38px;
+  height: 38px;
+}
+.verificationDetails {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+.verificationDetails > summary {
+  padding: 0.65rem 0 0.15rem;
+  color: #46b4ff;
+  font-size: 14px;
+  cursor: pointer;
+  list-style: none;
+}
+.verificationDetails > summary::-webkit-details-marker {
+  display: none;
+}
+.verificationDetails > summary::before {
+  content: "›";
+  display: inline-block;
+  margin-right: 0.35rem;
+  color: #aeb8c8;
+  transition: transform 160ms ease;
+}
+.verificationDetails[open] > summary::before {
+  transform: rotate(90deg);
+}
+.verificationBody {
+  padding: 0.35rem 0 0.1rem;
+}
+.verificationBody .riskScope {
+  margin-bottom: 0.75rem;
+}
+.verificationBody .sourceList {
+  margin-top: 0.75rem;
+}
+.activityTitle {
+  margin: 0.45rem 0 0;
+  color: #c1cad8;
+  font-size: 15px;
+  font-weight: 400;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.actionSignalTeal { color: #57b1ff; border-color: #078aff; }

@@ -6,12 +6,15 @@ type Slot = { label: string; start: string; end: string };
 test("schedule links to its ongoing delivery Twin", async ({ page }) => {
   await page.goto('/schedule');
   await page.getByRole('button', { name: /11\/30.*1 项验收/ }).click();
-  const order = page.locator('dialog a[href="/twins/10000000-0000-4000-8000-000000000002"]');
+  const order = page.locator('dialog a[href="/twins/10000000-0000-4000-8000-000000000002?view=delivery"]');
   await expect(order).toBeVisible();
   await order.click();
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国交付订单', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: '交付时间线', exact: true })).toBeVisible();
-  await expect(page.getByText('买方已接受', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '交付', exact: true })).toHaveAttribute('aria-current', 'page');
+  await page.getByRole('button', { name: '概览', exact: true }).click();
+  await expect(page.getByRole('group', { name: '商机分身关联图' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '交付时间线', exact: true })).not.toBeVisible();
 });
 type Schedule = {
   slots: Slot[];
