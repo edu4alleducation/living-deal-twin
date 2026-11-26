@@ -511,15 +511,21 @@ def advance(tools: Tools, state: dict, provider) -> tuple[str, dict]:
             return "proposed", state
         decision = Decision(action="review")
     if decision.action == "ask" or decision.action == "propose":
+        question = (
+            decision.question or f"请提供与「{state['goal']}」匹配的实测报告，或说明报告在何处。"
+        )
+        if question == state.get("previous_question") and state.get("reply"):
+            return "waiting", {
+                **state,
+                "question": question,
+                "outcome": "已收到补充说明，等待实测报告。",
+            }
         if state["question_rounds"] >= 2:
             return "needs_review", {
                 **state,
                 "question": None,
                 "outcome": "仍缺可核验证据，请人工复核。",
             }
-        question = (
-            decision.question or f"请提供与「{state['goal']}」匹配的实测报告，或说明报告在何处。"
-        )
         return "waiting", {
             **state,
             "question": question,
@@ -664,6 +670,47 @@ def _write_finding(db, actor, deal, finding, requirement, tools, state, *, write
         },
     )
     return "succeeded", explanation
+
+
+def _accepted_report_steps(db, deal, finding):
+    relation = "supports" if finding.status == "met" else "contradicts"
+    records = db.execute(
+        select(Evidence, EvidenceDocument)
+        .join(EvidenceDocument, EvidenceDocument.id == Evidence.id)
+        .join(FindingEvidence, FindingEvidence.evidence_id == Evidence.id)
+        .where(
+            Evidence.workspace_id == deal.workspace_id,
+            Evidence.deal_id == deal.id,
+            EvidenceDocument.workspace_id == deal.workspace_id,
+            EvidenceDocument.deal_id == deal.id,
+            FindingEvidence.workspace_id == deal.workspace_id,
+            FindingEvidence.finding_id == finding.id,
+            FindingEvidence.relation == relation,
+            EvidenceDocument.review_state == "accepted",
+        )
+        .order_by(Evidence.created_at.desc(), Evidence.id)
+        .limit(3)
+    ).all()
+    steps = []
+    for evidence, document in records:
+        page = (evidence.page_index or 0) + 1
+        url = f"/api/v1/deals/{deal.id}/documents/{document.id}/file#page={page}"
+        steps.append(
+            {
+                "input": {"action": "accepted_report"},
+                "result": {},
+                "receipt": {
+                    "action": "accepted_report",
+                    "source": str(evidence.id),
+                    "name": document.filename,
+                    "version": document.digest[:12],
+                    "page": page,
+                    "url": url,
+                    "summary": f"已核验补充报告 {document.filename} 第 {page} 页。",
+                },
+            }
+        )
+    return steps
 
 
 def _as_utc(value):
@@ -857,7 +904,12 @@ def process_one(db, settings, provider) -> bool:
         if finding.status in {"met", "not_met"}:
             status, next_state = (
                 "succeeded",
-                {**state, "question": None, "outcome": "已收到并核验新证据，商机判定已更新。"},
+                {
+                    **state,
+                    "question": None,
+                    "outcome": "已收到并核验新证据，商机判定已更新。",
+                    "steps": [*state["steps"], *_accepted_report_steps(db, deal, finding)],
+                },
             )
             db.rollback()
         else:
@@ -867,17 +919,21 @@ def process_one(db, settings, provider) -> bool:
                 status, next_state = advance(
                     tools, {k: v for k, v in state.items() if k != "next_at"}, provider
                 )
+                next_state = {**next_state, "consecutive_failures": 0}
             except (ProviderRateLimit, UpstreamError, ValidationError, APIError) as error:
                 db.rollback()
                 retries = state.get("retries", 0) + 1
-                delay = getattr(error, "retry_after", None) or 10 * 2 ** min(retries, 3)
-                status = "queued" if retries < 3 else "needs_review"
+                failures = state.get("consecutive_failures", 0) + 1
+                retry = failures < 3 and retries < 6
+                delay = getattr(error, "retry_after", None) or 10 * 2 ** min(failures, 3)
+                status = "queued" if retry else "needs_review"
                 next_state = {
                     **state,
                     "retries": retries,
+                    "consecutive_failures": failures,
                     "next_at": (utc_now() + timedelta(seconds=delay)).isoformat(),
                     "outcome": "核查服务暂时不可用。"
-                    if retries < 3
+                    if retry
                     else "核查服务未能完成，请人工跟进。",
                 }
     # Same lock order as workspace and deal edits. Check the lease again after network calls.

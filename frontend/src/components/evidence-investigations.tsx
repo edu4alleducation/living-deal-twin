@@ -39,9 +39,7 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
         .finally(() => { checking = false; });
     };
     refresh();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState !== "hidden") refresh();
-    }, 5_000);
+    const timer = window.setInterval(refresh, 5_000);
     window.addEventListener("focus", refresh);
     document.addEventListener("visibilitychange", refresh);
     return () => {

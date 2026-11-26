@@ -37,7 +37,7 @@ def pdf(pages):
     return output.getvalue()
 
 
-def dossiers():
+def dossiers(variant: int):
     for index, kind in enumerate(
         (
             "exact",
@@ -53,9 +53,9 @@ def dossiers():
         ),
         start=1,
     ):
-        model = f"NT-{31 + index * 7}"
-        limit = 110 + index * 3
-        condition = f"{25 + index} m head"
+        model = f"NT-{31 + index * 7 + variant * 97}"
+        limit = 110 + index * 3 + variant * 21
+        condition = f"{25 + index + variant * 5} m head"
         observed = f"{model} measured water flow {limit + 8} m3/h at {condition}."
         expected = "met"
         pages = [[f"Factory test record {index}", observed]]
@@ -202,9 +202,12 @@ def main():
         default=["current", "fixed", "zhida"],
     )
     parser.add_argument("--case", nargs="+")
-    parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--variant", type=int, default=0)
     args = parser.parse_args()
-    cases = [case for case in dossiers() if not args.case or case[0] in args.case]
+    cases = [
+        case for case in dossiers(args.variant) if not args.case or case[0] in args.case
+    ]
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = [
             pool.submit(run_case, case, mode) for case in cases for mode in args.mode

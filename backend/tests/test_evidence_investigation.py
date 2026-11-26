@@ -127,6 +127,8 @@ def test_pause_feishu_reply_catalog_resume_and_atomic_change(webhooks):
     client.post(f"{ROOT}/events", json=event)
     drain()
     assert "已记录补充说明" in deliveries[-1]["content"]
+    drain()
+    assert sum("证据核查待补充" in item["content"] for item in deliveries) == 1
     with sessions.begin() as db:
         deal = db.get(Deal, SYNTHETIC_DEAL_ID)
         before = deal.revision
@@ -180,3 +182,79 @@ def test_provider_backoff_is_durable_and_reset_rejects_stale_work(webhooks):
         assert investigation.process_one(db, settings, RateLimited())
     item = client.get(PATH).json()["items"][0]
     assert item["id"] == run_id and item["status"] == "cancelled"
+
+
+def test_agent_selected_pass_cannot_hide_a_conflicting_catalog_measurement(webhooks):
+    client, settings, _, _, sessions = webhooks
+    requirement_id = setup_measurement(sessions, mode="zhida")
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        passing = ingest_product_document(
+            db,
+            ACTOR_IDENTITY,
+            deal.product_id,
+            "new_run",
+            "passed.pdf",
+            _text_pdf(["NZ-42 measured water flow 161 m3/h at 35 m head."]),
+        ).id
+        ingest_product_document(
+            db,
+            ACTOR_IDENTITY,
+            deal.product_id,
+            "prior_run",
+            "conflict.pdf",
+            _text_pdf(["NZ-42 measured water flow 141 m3/h at 35 m head."]),
+        )
+    created = client.post(PATH, json={"requirement_id": str(requirement_id)})
+    assert created.status_code == 202, created.text
+
+    class Model:
+        actions = iter(("search", "inspect", "evaluate", "propose"))
+
+        def analysis_completion(self, *_args, **_kwargs):
+            action = next(self.actions)
+            decision = investigation.Decision(
+                action=action,
+                source=passing if action in {"inspect", "evaluate"} else None,
+                page=1 if action in {"inspect", "evaluate"} else None,
+            )
+            return decision.model_dump_json()
+
+    with sessions() as db:
+        model = Model()
+        for _ in range(4):
+            assert investigation.process_one(db, settings, model)
+        assert (
+            db.scalar(
+                select(Finding.status).where(
+                    Finding.requirement_id == requirement_id, Finding.is_current.is_(True)
+                )
+            )
+            == "unresolved"
+        )
+    item = client.get(PATH).json()["items"][0]
+    assert item["status"] == "needs_review"
+    assert "不同结论" in item["outcome"]
+
+
+def test_viewer_and_unrelated_source_cannot_change_an_investigation(webhooks):
+    from app.auth import get_current_identity
+
+    client, _, _, _, sessions = webhooks
+    requirement_id = setup_measurement(sessions)
+    client.app.dependency_overrides[get_current_identity] = lambda: Identity(
+        DEMO_USER_ID, DEMO_WORKSPACE_ID, "viewer", "test-viewer"
+    )
+    assert client.post(PATH, json={"requirement_id": str(requirement_id)}).status_code == 403
+    assert client.get(PATH).json()["items"] == []
+    criterion = investigation.Measurement(
+        model="TD-22",
+        metric="flow",
+        value=200,
+        unit="gpm",
+        conditions=["60 psi"],
+        quote="Minimum flow 200 gpm.",
+    )
+    tools = investigation.Tools(criterion, [])
+    result, _ = tools.execute(investigation.Decision(action="evaluate", source=uuid4(), page=1), [])
+    assert result == {"error": "select_a_search_result"}
