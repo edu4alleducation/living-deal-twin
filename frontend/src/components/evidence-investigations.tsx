@@ -18,6 +18,7 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
   onChanged: () => void;
 }) {
   const [runs, setRuns] = useState<Run[] | null>(null);
+  const [enabled, setEnabled] = useState(false);
   const [requirement, setRequirement] = useState("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -25,6 +26,7 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
   const load = useCallback(async () => {
     const result = await productApi.getInvestigations(deal.id);
     setRuns(result.items);
+    setEnabled(result.enabled);
     setError(null);
     if (result.items.some(item => item.revision > deal.revision)) onChanged();
   }, [deal.id, deal.revision, onChanged]);
@@ -71,7 +73,7 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
   );
   return <section className="my-4 space-y-3 rounded-xl border border-white/15 p-4" aria-label="证据核查">
     <h3 className="font-semibold">证据核查</h3>
-    {editable && deal.status !== "archived" && pending.length > 0 && <div className="flex flex-wrap items-end gap-2">
+    {enabled && editable && pending.length > 0 && <div className="flex flex-wrap items-end gap-2">
       <label className="grid gap-1 text-sm">选择待核验要求
         <select value={requirement} onChange={event => setRequirement(event.target.value)}
           className="rounded-md border border-white/20 bg-slate-900 p-2">
@@ -87,7 +89,7 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
       <summary className="cursor-pointer">{run.goal} · {statusLabel[run.status]} · {run.mode === "zhida" ? "知乎直答" : "固定流程"}</summary>
       {run.outcome && <p className="my-2 text-sm">{run.outcome}</p>}
       {run.question && <p className="my-2 text-sm">{run.question}</p>}
-      {run.status === "waiting" && editable && <form className="flex flex-wrap gap-2" onSubmit={event => {
+      {run.status === "waiting" && enabled && editable && <form className="flex flex-wrap gap-2" onSubmit={event => {
         event.preventDefault();
         const answer = answers[run.id]?.trim();
         if (answer) void submit(() => productApi.replyToInvestigation(deal.id, run.id, answer));

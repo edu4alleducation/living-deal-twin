@@ -92,6 +92,11 @@ def _allowed(settings, deal):
     )
 
 
+def available(workspace: Workspace | None, deal: Deal) -> bool:
+    settings = policy(workspace)
+    return bool(settings) and _allowed(settings, deal)
+
+
 def _eligible(db, deal):
     return [
         (finding, requirement)
@@ -353,7 +358,7 @@ class Tools:
         if not inspected:
             return {"error": "inspect_page_first"}, "未执行：请先查看原始页。"
         parsed_page = replace(parsed, passage=passage, pages=((page - 1, passage),))
-        measurement = decision.measurement or _candidate(parsed_page, self.criterion)
+        measurement = _candidate(parsed_page, self.criterion) or decision.measurement
         if parsed.incomplete_pages:
             return {**reference, "error": "incomplete_pdf"}, "文件读取不完整，需复核。"
         if measurement is None:
@@ -507,7 +512,7 @@ def advance(tools: Tools, state: dict, provider) -> tuple[str, dict]:
         return "queued", {**state, "steps": steps}
     verified = [step["result"] for step in steps if "passes" in step["result"]]
     if decision.action == "propose" and verified:
-        if len({row["passes"] for row in verified}) == 1:
+        if len({row["passes"] for row in verified}) == 1 and not incomplete:
             return "proposed", state
         decision = Decision(action="review")
     if decision.action == "ask" or decision.action == "propose":
