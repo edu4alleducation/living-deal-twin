@@ -2,13 +2,14 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
 import { displayBusinessText } from "@/lib/deal-presentation";
 import type { components } from "@/lib/generated/api";
-import { ApiError, productApi } from "@/lib/product-api/client";
+import { ApiError, invalidateApiRead, peekApiRead, productApi, setApiRead } from "@/lib/product-api/client";
+import { useApiReadVersion } from "@/lib/use-api-read-version";
 import styles from "./delivery-workspace.module.css";
 
 type Schemas = components["schemas"];
@@ -38,7 +39,12 @@ function transitArrival(departure: FormDataEntryValue | null, transit: FormDataE
 }
 
 export function useSchedule(enabled = true) {
-  const [schedule, setSchedule] = useState<Schedule | null>(null);
+  const [schedule, setScheduleState] = useState<Schedule | null>(() => peekApiRead("getSchedule") ?? null);
+  const cacheVersion = useApiReadVersion("getSchedule", []);
+  const setSchedule = useCallback((value: Schedule | null) => {
+    if (value) setApiRead("getSchedule", [], value);
+    setScheduleState(value);
+  }, []);
   const [error, setError] = useState("");
   const [reloadToken, setReloadToken] = useState(0);
   useEffect(() => {
@@ -51,7 +57,7 @@ export function useSchedule(enabled = true) {
       try {
         const value = await productApi.getSchedule();
         if (active) {
-          setSchedule(value);
+          setScheduleState(value);
           setError("");
         }
       } catch (reason) {
@@ -72,32 +78,32 @@ export function useSchedule(enabled = true) {
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", read);
     };
-  }, [enabled, reloadToken]);
-  return { schedule, setSchedule, error, retry: () => setReloadToken(value => value + 1) };
+  }, [enabled, reloadToken, cacheVersion]);
+  return { schedule, setSchedule, error, retry: () => { invalidateApiRead("getSchedule"); setReloadToken(value => value + 1); } };
 }
 
 export function useDeliveryCase(dealId: string, revision: number | undefined, enabled: boolean) {
-  const [data, setData] = useState<Case | null>(null);
+  const [data, setDataState] = useState<Case | null>(() => peekApiRead("getDelivery", dealId) ?? null);
+  const cacheVersion = useApiReadVersion("getDelivery", [dealId]);
+  const setData = useCallback((value: Case) => {
+    setApiRead("getDelivery", [dealId], value);
+    setDataState(value);
+  }, [dealId]);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
-  const loaded = useRef<{ dealId: string; revision: number; attempt: number } | null>(null);
   useEffect(() => {
     if (!enabled) return;
-    // A deep link can start this read before the independent deal read finishes.
-    // Avoid refetching the same revision when that read catches up.
-    if (revision !== undefined && loaded.current?.dealId === dealId && loaded.current.revision >= revision && loaded.current.attempt === retry) return;
     let current = true;
     productApi.getDelivery(dealId).then(result => {
       if (!current) return;
-      loaded.current = { dealId, revision: result.revision, attempt: retry };
-      setData(previous => previous && previous.revision > result.revision ? previous : result);
+      setDataState(previous => previous && previous.revision > result.revision ? previous : result);
       setError("");
     }).catch(reason => {
       if (current) setError(errorText(reason));
     });
     return () => { current = false; };
-  }, [dealId, enabled, revision, retry]);
-  return { data, setData, error, retry: () => setRetry(value => value + 1) };
+  }, [dealId, enabled, revision, retry, cacheVersion]);
+  return { data, setData, error, retry: () => { invalidateApiRead("getDelivery", dealId); setRetry(value => value + 1); } };
 }
 
 export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, readOnly = false }: {

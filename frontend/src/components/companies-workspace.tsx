@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PageEntrance } from "@/components/page-entrance";
 import { WorkspaceShell } from "@/components/app-shell";
 import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
-import { ApiError, productApi } from "@/lib/product-api/client";
+import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { CompanySummary, CountedPage } from "@/lib/product-api/types";
+import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { regionLabel, shortRecordId } from "@/lib/display-format";
 
 import { CollectionPagination } from "@/components/collection-pagination";
@@ -26,6 +27,10 @@ function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
 }
 
+function companyReadArgs(query: string | undefined, cursor?: string) {
+  return { q: query, cursor, limit: PAGE_SIZE };
+}
+
 export function CompaniesWorkspace() {
   return (
     <WorkspaceShell
@@ -39,31 +44,60 @@ export function CompaniesWorkspace() {
 }
 
 function CompaniesContent() {
+  const initialRead = peekApiRead("listCompanies", { q: undefined, cursor: undefined, limit: PAGE_SIZE });
   const [query, setQuery] = useState("");
-  const [items, setItems] = useState<CompanySummary[]>([]);
+  const [items, setItems] = useState<CompanySummary[]>(() => initialRead?.items ?? []);
   const [pageIndex, setPageIndex] = useState(0);
   const [pageCursors, setPageCursors] = useState<Array<string | undefined>>([undefined]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [total, setTotal] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [nextCursor, setNextCursor] = useState<string | null>(() => initialRead?.next_cursor ?? null);
+  const [total, setTotal] = useState<number | null>(() => initialRead?.total ?? null);
+  const [loading, setLoading] = useState(() => initialRead === undefined);
   const [error, setError] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
   const lastRequestRef = useRef<CompanyPageRequest | null>(null);
 
-  async function loadPage(request: CompanyPageRequest) {
+  const currentReadArgs = useMemo(() => companyReadArgs(query.trim() || undefined, pageCursors[pageIndex]), [pageCursors, pageIndex, query]);
+  const readVersion = useApiReadVersion("listCompanies", [currentReadArgs]);
+  const currentReadKey = apiReadKey("listCompanies", [currentReadArgs]);
+  const currentRequest = useMemo<CompanyPageRequest>(() => ({
+    pageIndex,
+    cursor: pageCursors[pageIndex],
+    query: query.trim() || undefined,
+    reset: false,
+  }), [pageCursors, pageIndex, query]);
+
+  const loadPage = useCallback(async (request: CompanyPageRequest) => {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     lastRequestRef.current = request;
-    setLoading(true);
     setError(null);
     setNavigationError(null);
+    const readArgs = companyReadArgs(request.query, request.cursor);
+    const cached = peekApiRead("listCompanies", readArgs);
+    if (cached) {
+      setItems(cached.items);
+      setNextCursor(cached.next_cursor);
+      setTotal(cached.total);
+      setPageIndex(request.pageIndex);
+      setPageCursors((current) => {
+        const next = request.reset ? [undefined] : [...current];
+        next[request.pageIndex] = request.cursor;
+        next[request.pageIndex + 1] = cached.next_cursor ?? undefined;
+        return next;
+      });
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     if (request.reset) {
-      setItems([]);
-      setPageIndex(0);
-      setPageCursors([undefined]);
-      setNextCursor(null);
-      setTotal(null);
+      if (!cached) {
+        setItems([]);
+        setPageIndex(0);
+        setPageCursors([undefined]);
+        setNextCursor(null);
+        setTotal(null);
+      }
     }
     try {
       const result: CountedPage<CompanySummary> = await productApi.listCompanies({ q: request.query, cursor: request.cursor, limit: PAGE_SIZE });
@@ -86,7 +120,7 @@ function CompaniesContent() {
       if (request.reset) setError(message);
       else setNavigationError(message);
     }
-  }
+  }, []);
 
   useEffect(() => {
     const effectId = requestIdRef.current + 1;
@@ -101,7 +135,20 @@ function CompaniesContent() {
       requestIdRef.current += 1;
       window.clearTimeout(timer);
     };
-  }, [query]);
+  }, [loadPage, query]);
+
+  const didMountVersionRef = useRef(false);
+  const previousReadRef = useRef({ key: currentReadKey, version: readVersion });
+  useEffect(() => {
+    const previous = previousReadRef.current;
+    previousReadRef.current = { key: currentReadKey, version: readVersion };
+    if (!didMountVersionRef.current) {
+      didMountVersionRef.current = true;
+      return;
+    }
+    if (previous.key !== currentReadKey || previous.version === readVersion) return;
+    void loadPage(currentRequest);
+  }, [currentReadKey, currentRequest, loadPage, readVersion]);
 
   function resetPagination() {
     requestIdRef.current += 1;
@@ -118,7 +165,10 @@ function CompaniesContent() {
 
   function retryLastRequest() {
     const request = lastRequestRef.current;
-    if (request) void loadPage(request);
+    if (request) {
+      invalidateApiRead("listCompanies", companyReadArgs(request.query, request.cursor));
+      void loadPage(request);
+    }
   }
 
   function navigate(delta: -1 | 1) {

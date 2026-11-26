@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { ApiError, productApi } from "@/lib/product-api/client";
+import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { CountedPage, DealListItem, Lifecycle, Stage } from "@/lib/product-api/types";
+import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { EmptyState, ErrorState, Icon, LoadingBlock, recommendationLabel, stageLabel } from "@/components/ui";
 import { getListNextStep } from "@/lib/deal-presentation";
 
@@ -64,42 +65,73 @@ function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
 }
 
+function dealReadArgs(filters: DealFilters, cursor?: string) {
+  return { ...filters, cursor, limit: PAGE_SIZE };
+}
+
 export function TwinsWorkspace() {
-  const [items, setItems] = useState<DealListItem[]>([]);
+  const initialRead = peekApiRead("listDeals", { status: "active", cursor: undefined, limit: PAGE_SIZE });
+  const [items, setItems] = useState<DealListItem[]>(() => initialRead?.items ?? []);
   const [query, setQuery] = useState("");
   const [stage, setStage] = useState<Stage | "">("");
   const [status, setStatus] = useState<Lifecycle | "">("active");
   const [pageIndex, setPageIndex] = useState(0);
   const [pageCursors, setPageCursors] = useState<Array<string | undefined>>([undefined]);
-  const [nextCursor, setNextCursor] = useState<string | null>(null);
-  const [total, setTotal] = useState<number | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [nextCursor, setNextCursor] = useState<string | null>(() => initialRead?.next_cursor ?? null);
+  const [total, setTotal] = useState<number | null>(() => initialRead?.total ?? null);
+  const [loading, setLoading] = useState(() => initialRead === undefined);
   const [error, setError] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const requestIdRef = useRef(0);
   const lastRequestRef = useRef<DealPageRequest | null>(null);
 
-  function currentFilters(): DealFilters {
-    return {
-      q: query.trim() || undefined,
-      commercial_stage: stage || undefined,
-      status: status || undefined,
-    };
-  }
+  const currentFilters = useMemo<DealFilters>(() => ({
+    q: query.trim() || undefined,
+    commercial_stage: stage || undefined,
+    status: status || undefined,
+  }), [query, stage, status]);
 
-  async function loadPage(request: DealPageRequest) {
+  const currentReadArgs = useMemo(() => dealReadArgs(currentFilters, pageCursors[pageIndex]), [currentFilters, pageCursors, pageIndex]);
+  const readVersion = useApiReadVersion("listDeals", [currentReadArgs]);
+  const currentReadKey = apiReadKey("listDeals", [currentReadArgs]);
+  const currentRequest = useMemo<DealPageRequest>(() => ({
+    pageIndex,
+    cursor: pageCursors[pageIndex],
+    filters: currentFilters,
+    reset: false,
+  }), [currentFilters, pageCursors, pageIndex]);
+
+  const loadPage = useCallback(async (request: DealPageRequest) => {
     const requestId = requestIdRef.current + 1;
     requestIdRef.current = requestId;
     lastRequestRef.current = request;
-    setLoading(true);
     setError(null);
     setNavigationError(null);
+    const readArgs = dealReadArgs(request.filters, request.cursor);
+    const cached = peekApiRead("listDeals", readArgs);
+    if (cached) {
+      setItems(cached.items);
+      setNextCursor(cached.next_cursor);
+      setTotal(cached.total);
+      setPageIndex(request.pageIndex);
+      setPageCursors((current) => {
+        const next = request.reset ? [undefined] : [...current];
+        next[request.pageIndex] = request.cursor;
+        next[request.pageIndex + 1] = cached.next_cursor ?? undefined;
+        return next;
+      });
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     if (request.reset) {
-      setItems([]);
-      setPageIndex(0);
-      setPageCursors([undefined]);
-      setNextCursor(null);
-      setTotal(null);
+      if (!cached) {
+        setItems([]);
+        setPageIndex(0);
+        setPageCursors([undefined]);
+        setNextCursor(null);
+        setTotal(null);
+      }
     }
     try {
       const result: CountedPage<DealListItem> = await productApi.listDeals({ ...request.filters, cursor: request.cursor, limit: PAGE_SIZE });
@@ -122,7 +154,7 @@ export function TwinsWorkspace() {
       if (request.reset) setError(message);
       else setNavigationError(message);
     }
-  }
+  }, []);
 
   useEffect(() => {
     const effectId = requestIdRef.current + 1;
@@ -146,7 +178,20 @@ export function TwinsWorkspace() {
       requestIdRef.current += 1;
       window.clearTimeout(timer);
     };
-  }, [query, stage, status]);
+  }, [loadPage, query, stage, status]);
+
+  const didMountVersionRef = useRef(false);
+  const previousReadRef = useRef({ key: currentReadKey, version: readVersion });
+  useEffect(() => {
+    const previous = previousReadRef.current;
+    previousReadRef.current = { key: currentReadKey, version: readVersion };
+    if (!didMountVersionRef.current) {
+      didMountVersionRef.current = true;
+      return;
+    }
+    if (previous.key !== currentReadKey || previous.version === readVersion) return;
+    void loadPage(currentRequest);
+  }, [currentReadKey, currentRequest, loadPage, readVersion]);
 
   function resetPagination() {
     requestIdRef.current += 1;
@@ -163,7 +208,10 @@ export function TwinsWorkspace() {
 
   function retryLastRequest() {
     const request = lastRequestRef.current;
-    if (request) void loadPage(request);
+    if (request) {
+      invalidateApiRead("listDeals", dealReadArgs(request.filters, request.cursor));
+      void loadPage(request);
+    }
   }
 
   function navigate(delta: -1 | 1) {
@@ -173,7 +221,7 @@ export function TwinsWorkspace() {
     if (targetPage < 0 || targetPage >= pageCount) return;
     const cursor = pageCursors[targetPage] ?? (delta === 1 ? nextCursor ?? undefined : undefined);
     if (targetPage > 0 && !cursor) return;
-    void loadPage({ pageIndex: targetPage, cursor, filters: currentFilters(), reset: false });
+    void loadPage({ pageIndex: targetPage, cursor, filters: currentFilters, reset: false });
   }
 
   const pageCount = total === null ? 1 : Math.max(1, Math.ceil(total / PAGE_SIZE));

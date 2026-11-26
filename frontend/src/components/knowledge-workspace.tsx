@@ -6,8 +6,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { WorkspaceOnboarding } from "@/components/workspace-onboarding";
 import { PageEntrance } from "@/components/page-entrance";
-import { ApiError, getApiSource, productApi } from "@/lib/product-api/client";
+import { ApiError, getApiSource, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
+import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { Button, EmptyState, ErrorState, fieldClass, formatDate, Icon, LoadingBlock, StatusPill } from "@/components/ui";
 import { regionLabel, shortRecordId } from "@/lib/display-format";
 
@@ -157,19 +158,23 @@ export function ProductKnowledgeWorkspace({ productId }: { productId: string }) 
 
 function CompanyOverview() {
   const sessionState = useSession();
-  const [knowledge, setKnowledge] = useState<Knowledge | null>(null);
+  const initialKnowledge = peekApiRead("getKnowledge");
+  const [knowledge, setKnowledge] = useState<Knowledge | null>(() => initialKnowledge ?? null);
   const [company, setCompany] = useState<CompanyDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => initialKnowledge === undefined);
   const [error, setError] = useState<string | null>(null);
   const [companyError, setCompanyError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
+  const knowledgeReadVersion = useApiReadVersion("getKnowledge", []);
 
   const loadKnowledge = useCallback(async () => {
-    setLoading(true);
+    const cached = peekApiRead("getKnowledge");
+    setLoading(cached === undefined);
     setError(null);
     setCompanyError(null);
     try {
-      setKnowledge(await productApi.getKnowledge());
+      const result = await productApi.getKnowledge();
+      setKnowledge(result);
     } catch (reason) {
       setError(apiMessage(reason, "公司知识暂时无法读取，请重试。"));
     } finally {
@@ -180,9 +185,19 @@ function CompanyOverview() {
   useEffect(() => {
     const timer = window.setTimeout(() => { void loadKnowledge(); }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadKnowledge, reloadToken]);
+  }, [knowledgeReadVersion, loadKnowledge, reloadToken]);
 
+  const retryKnowledge = useCallback(() => {
+    invalidateApiRead("getKnowledge");
+    setLoading(true);
+    setReloadToken((value) => value + 1);
+  }, []);
   const manufacturerId = knowledge?.manufacturer?.id;
+  const companyReadVersion = useApiReadVersion("getCompany", [manufacturerId ?? ""]);
+  const retryCompany = useCallback(() => {
+    if (manufacturerId) invalidateApiRead("getCompany", manufacturerId);
+    setReloadToken((value) => value + 1);
+  }, [manufacturerId]);
   useEffect(() => {
     if (!manufacturerId) return;
     let cancelled = false;
@@ -195,10 +210,10 @@ function CompanyOverview() {
       if (!cancelled) setCompanyError(apiMessage(reason, "公司详情暂时无法读取，先显示已缓存的概要。"));
     });
     return () => { cancelled = true; };
-  }, [manufacturerId, reloadToken]);
+  }, [companyReadVersion, manufacturerId, reloadToken]);
 
   if (loading && !knowledge) return <div className={`${styles.panel} signal-panel p-7`}><LoadingBlock lines={8} /></div>;
-  if (error && !knowledge) return <ErrorState message={error} onRetry={() => { setLoading(true); setReloadToken((value) => value + 1); }} />;
+  if (error && !knowledge) return <ErrorState message={error} onRetry={retryKnowledge} />;
   if (!knowledge) return <EmptyState icon="building" title="还没有公司知识" description="先在业务服务中配置制造商与产品，资料和事实才能在这里共享。" />;
   if (sessionState.source === "backend" && sessionState.session?.role === "owner" && (!knowledge.manufacturer || !knowledge.products.length)) {
     return <WorkspaceOnboarding onPublished={() => { void loadKnowledge(); }} />;
@@ -213,8 +228,8 @@ function CompanyOverview() {
   return <PageEntrance ready={!loading}>
     <div className={styles.page}>
       {error || companyError ? <div className={styles.alertStack}>
-        {companyError ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{companyError}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => setReloadToken((value) => value + 1)}><Icon name="refresh" size={13} />刷新</Button></div> : null}
-        {error ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => setReloadToken((value) => value + 1)}><Icon name="refresh" size={13} />刷新</Button></div> : null}
+        {companyError ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{companyError}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={retryCompany}><Icon name="refresh" size={13} />刷新</Button></div> : null}
+        {error ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={retryKnowledge}><Icon name="refresh" size={13} />刷新</Button></div> : null}
       </div> : null}
 
       <section className={styles.hero} aria-labelledby="company-hero-title">
@@ -262,13 +277,18 @@ function CompanyOverview() {
 
 function KnowledgeContent({ productId }: { productId?: string }) {
   const sessionState = useSession();
-  const [knowledge, setKnowledge] = useState<Knowledge | null>(null);
-  const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
-  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
-  const [claims, setClaims] = useState<Claim[]>([]);
-  const [documentsLoadedFor, setDocumentsLoadedFor] = useState<string | null>(null);
-  const [claimsLoadedFor, setClaimsLoadedFor] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const initialKnowledge = peekApiRead("getKnowledge");
+  const initialProductId = productId ?? initialKnowledge?.products[0]?.id;
+  const initialSubject = initialProductId ? { type: "product" as const, id: initialProductId } : null;
+  const initialDocuments = initialSubject ? peekApiRead("getDocuments", initialSubject) : undefined;
+  const initialClaims = initialSubject ? peekApiRead("getClaims", initialSubject) : undefined;
+  const [knowledge, setKnowledge] = useState<Knowledge | null>(() => initialKnowledge ?? null);
+  const [selectedProductId, setSelectedProductId] = useState<string | null>(() => initialProductId ?? null);
+  const [documents, setDocuments] = useState<DocumentSummary[]>(() => initialDocuments?.items ?? []);
+  const [claims, setClaims] = useState<Claim[]>(() => initialClaims?.items ?? []);
+  const [documentsLoadedFor, setDocumentsLoadedFor] = useState<string | null>(() => initialDocuments ? initialProductId ?? null : null);
+  const [claimsLoadedFor, setClaimsLoadedFor] = useState<string | null>(() => initialClaims ? initialProductId ?? null : null);
+  const [loading, setLoading] = useState(() => initialKnowledge === undefined);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [detailsError, setDetailsError] = useState<string | null>(null);
@@ -294,9 +314,11 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   const canReview = !liveBackend && capabilities.includes("fact_review");
   const canUpload = capabilities.includes("evidence_upload");
   const selectedProduct = useMemo(() => knowledge?.products.find((product) => product.id === (productId ?? selectedProductId)) ?? null, [knowledge, productId, selectedProductId]);
+  const knowledgeReadVersion = useApiReadVersion("getKnowledge", []);
 
   const loadKnowledge = useCallback(async () => {
-    setLoading(true);
+    const cached = peekApiRead("getKnowledge");
+    setLoading(cached === undefined);
     setError(null);
     try {
       const result = await productApi.getKnowledge();
@@ -315,17 +337,45 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   useEffect(() => {
     const timer = window.setTimeout(() => { void loadKnowledge(); }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadKnowledge, reloadToken]);
+  }, [knowledgeReadVersion, loadKnowledge, reloadToken]);
+
+  const retryKnowledge = useCallback(() => {
+    invalidateApiRead("getKnowledge");
+    setLoading(true);
+    setReloadToken((value) => value + 1);
+  }, []);
 
   const selectedProductIdForEffect = selectedProduct?.id;
+  const selectedSubjectForEffect = useMemo(
+    () => selectedProductIdForEffect
+      ? { type: "product" as const, id: selectedProductIdForEffect }
+      : null,
+    [selectedProductIdForEffect],
+  );
+  const documentsReadVersion = useApiReadVersion("getDocuments", [selectedSubjectForEffect ?? { type: "product" as const, id: "" }]);
+  const claimsReadVersion = useApiReadVersion("getClaims", [selectedSubjectForEffect ?? { type: "product" as const, id: "" }]);
   useEffect(() => {
-    if (!selectedProductIdForEffect) return;
+    if (!selectedProductIdForEffect || !selectedSubjectForEffect) return;
     const needsDocuments = activeTab === "documents";
     const needsClaims = activeTab === "specifications" || activeTab === "pending";
     if (!needsDocuments && !needsClaims) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      setDetailsLoading(true);
+      const documentsCached = needsDocuments && selectedSubjectForEffect
+        ? peekApiRead("getDocuments", selectedSubjectForEffect)
+        : undefined;
+      const claimsCached = needsClaims && selectedSubjectForEffect
+        ? peekApiRead("getClaims", selectedSubjectForEffect)
+        : undefined;
+      if (documentsCached) {
+        setDocuments(documentsCached.items);
+        setDocumentsLoadedFor(selectedProductIdForEffect);
+      }
+      if (claimsCached) {
+        setClaims(claimsCached.items);
+        setClaimsLoadedFor(selectedProductIdForEffect);
+      }
+      setDetailsLoading((needsDocuments && !documentsCached) || (needsClaims && !claimsCached));
       setDetailsError(null);
       const subject = { type: "product" as const, id: selectedProductIdForEffect };
       Promise.all([
@@ -350,9 +400,16 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       });
     }, 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [activeTab, selectedProductIdForEffect, detailsReloadToken]);
+  }, [activeTab, claimsReadVersion, detailsReloadToken, documentsReadVersion, selectedProductIdForEffect, selectedSubjectForEffect]);
 
-  const reloadDetails = useCallback(() => setDetailsReloadToken((value) => value + 1), []);
+  const refreshDetails = useCallback(() => setDetailsReloadToken((value) => value + 1), []);
+  const retryDetails = useCallback(() => {
+    if (selectedSubjectForEffect) {
+      invalidateApiRead("getDocuments", selectedSubjectForEffect);
+      invalidateApiRead("getClaims", selectedSubjectForEffect);
+    }
+    refreshDetails();
+  }, [refreshDetails, selectedSubjectForEffect]);
 
   const pollJob = useCallback(async (jobId: string) => {
     setJobMessage("资料已提交，正在等待业务服务处理…");
@@ -362,7 +419,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
         setJob(next);
         if (next.status === "needs_review") {
           setJobMessage("解析完成，有一条候选事实等待复核。");
-          reloadDetails();
+          refreshDetails();
           return;
         }
         if (next.status === "succeeded") {
@@ -381,7 +438,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       await new Promise<void>((resolve) => window.setTimeout(resolve, 700));
     }
     setJobMessage("任务仍在后台处理；你可以稍后刷新这里查看结果。");
-  }, [reloadDetails]);
+  }, [refreshDetails]);
 
   async function onFileSelected(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -403,7 +460,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       if (liveBackend) {
         const document = await productApi.saveProductDocument(selectedProduct.id, file);
         setJobMessage(`已保存第 ${document.version} 版，后续商机会引用最新资料。`);
-        reloadDetails();
+        refreshDetails();
         setReloadToken(value => value + 1);
       } else {
         const accepted = await productApi.uploadDocument({ subject: productSubject(selectedProduct), file });
@@ -478,6 +535,11 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       setEvidenceError("当前事实没有可读取的共享来源。");
       return;
     }
+    const cached = peekApiRead("getSharedEvidence", subject, evidenceId);
+    if (cached) {
+      setEvidenceById((current) => ({ ...current, [evidenceId]: cached }));
+      return;
+    }
     setEvidenceLoadingId(evidenceId);
     try {
       const evidence = await productApi.getSharedEvidence(subject, evidenceId);
@@ -524,7 +586,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   const selectedEvidence = selectedEvidenceId ? evidenceById[selectedEvidenceId] : undefined;
 
   if (loading && !knowledge) return <div className={`${styles.panel} signal-panel p-7`}><LoadingBlock lines={8} /></div>;
-  if (error && !knowledge) return <ErrorState message={error} onRetry={() => { setLoading(true); setReloadToken((value) => value + 1); }} />;
+  if (error && !knowledge) return <ErrorState message={error} onRetry={retryKnowledge} />;
   if (!knowledge) return <EmptyState icon="building" title="还没有公司知识" description="先在业务服务中配置制造商与产品，资料和事实才能在这里共享。" />;
   if (liveBackend && sessionState.session?.role === "owner" && (!knowledge.manufacturer || !knowledge.products.length)) {
     return <WorkspaceOnboarding onPublished={() => { void loadKnowledge(); }} />;
@@ -552,7 +614,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       <div className={styles.page}>
       {toast || error ? <div className={styles.alertStack}>
         {toast ? <div className={styles.notice}><span className={styles.noticeMessage}><Icon name="check" size={15} />{toast}</span><button type="button" onClick={() => setToast(null)} className={styles.noticeClose}>关闭</button></div> : null}
-        {error ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => setReloadToken((value) => value + 1)}><Icon name="refresh" size={13} />刷新</Button></div> : null}
+        {error ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={retryKnowledge}><Icon name="refresh" size={13} />刷新</Button></div> : null}
       </div> : null}
 
       <section className={styles.productHero} aria-labelledby="product-hero-title">
@@ -574,9 +636,9 @@ function KnowledgeContent({ productId }: { productId?: string }) {
 
       <div className={styles.productTabPanel} role="tabpanel" id="product-tab-panel" aria-labelledby={`product-tab-${activeTab}`}>
         {activeTab === "overview" ? <ProductOverviewPanel product={selectedProduct} documentCount={documentCount} acceptedFactCount={acceptedFactCount} proposedClaimCount={proposedClaimCount} onSpecifications={() => setActiveTab("specifications")} onDocuments={() => setActiveTab("documents")} /> : null}
-        {activeTab === "specifications" ? <AcceptedFactsPanel product={selectedProduct} claims={selectedClaims.filter((claim) => claim.status === "accepted")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onCorrectionStart={(claim) => { setReviewClaimId(null); startCorrection(claim); }} onCorrectionDraft={setCorrectionDraft} onSubmitCorrection={(claim) => { void submitCorrection(claim); }} onCloseCorrection={() => setCorrectionClaimId(null)} onRetry={reloadDetails} /> : null}
-        {activeTab === "documents" ? <DocumentsPanel documents={selectedDocuments} detailsLoading={detailsLoading} detailsError={detailsError} canUpload={canUpload} busyAction={busyAction} fileInputRef={fileInputRef} onFileSelected={onFileSelected} onOpen={openDocument} onRetry={reloadDetails} /> : null}
-        {activeTab === "pending" ? <PendingClaimsPanel claims={selectedClaims.filter((claim) => claim.status === "proposed")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} reviewClaimId={reviewClaimId} reviewReason={reviewReason} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onReviewStart={(claim) => { setReviewClaimId(claim.id); setCorrectionClaimId(null); }} onReviewReason={setReviewReason} onReview={(claim, decision) => { void reviewClaim(claim, decision); }} onClose={() => setReviewClaimId(null)} onRetry={reloadDetails} /> : null}
+        {activeTab === "specifications" ? <AcceptedFactsPanel product={selectedProduct} claims={selectedClaims.filter((claim) => claim.status === "accepted")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onCorrectionStart={(claim) => { setReviewClaimId(null); startCorrection(claim); }} onCorrectionDraft={setCorrectionDraft} onSubmitCorrection={(claim) => { void submitCorrection(claim); }} onCloseCorrection={() => setCorrectionClaimId(null)} onRetry={retryDetails} /> : null}
+        {activeTab === "documents" ? <DocumentsPanel documents={selectedDocuments} detailsLoading={detailsLoading} detailsError={detailsError} canUpload={canUpload} busyAction={busyAction} fileInputRef={fileInputRef} onFileSelected={onFileSelected} onOpen={openDocument} onRetry={retryDetails} /> : null}
+        {activeTab === "pending" ? <PendingClaimsPanel claims={selectedClaims.filter((claim) => claim.status === "proposed")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} reviewClaimId={reviewClaimId} reviewReason={reviewReason} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onReviewStart={(claim) => { setReviewClaimId(claim.id); setCorrectionClaimId(null); }} onReviewReason={setReviewReason} onReview={(claim, decision) => { void reviewClaim(claim, decision); }} onClose={() => setReviewClaimId(null)} onRetry={retryDetails} /> : null}
       </div>
 
       {jobMessage ? <div className={`${styles.notice} ${styles.jobNotice}`}><span className={styles.noticeMessage}><Icon name={job?.status === "failed" ? "warning" : job?.status === "succeeded" ? "check" : "clock"} size={15} />{jobMessage}</span>{job ? <span>{jobStatusLabel(job.status)}</span> : null}</div> : null}

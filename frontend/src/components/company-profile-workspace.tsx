@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CollectionPagination } from "@/components/collection-pagination";
 import { WorkspaceShell } from "@/components/app-shell";
-import { ApiError, productApi } from "@/lib/product-api/client";
+import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type {
   Claim,
   CompanyDetail,
@@ -13,8 +13,8 @@ import type {
   DealListItem,
   DocumentSummary,
   Evidence,
-  Subject,
 } from "@/lib/product-api/types";
+import { useApiReadVersion } from "@/lib/use-api-read-version";
 import {
   EmptyState,
   ErrorState,
@@ -29,6 +29,10 @@ import { regionLabel, shortRecordId } from "@/lib/display-format";
 import styles from "./company-profile-workspace.module.css";
 
 const DEAL_PAGE_SIZE = 10;
+
+function relatedDealsReadArgs(companyId: string, status: "active" | "archived", cursor?: string) {
+  return { company_id: companyId, status, cursor, limit: DEAL_PAGE_SIZE };
+}
 
 type RelatedDealsRequest = {
   pageIndex: number;
@@ -111,21 +115,26 @@ export function CompanyProfileWorkspace({ companyId }: { companyId: string }) {
 }
 
 function CompanyProfileContent({ companyId }: { companyId: string }) {
-  const [company, setCompany] = useState<CompanyDetail | null>(null);
-  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
-  const [claims, setClaims] = useState<Claim[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [recordsLoading, setRecordsLoading] = useState(true);
+  const companySubject = useMemo(() => ({ type: "company" as const, id: companyId }), [companyId]);
+  const initialCompany = peekApiRead("getCompany", companyId);
+  const initialDocuments = peekApiRead("getDocuments", companySubject);
+  const initialClaims = peekApiRead("getClaims", companySubject);
+  const initialDeals = peekApiRead("listDeals", relatedDealsReadArgs(companyId, "active"));
+  const [company, setCompany] = useState<CompanyDetail | null>(() => initialCompany ?? null);
+  const [documents, setDocuments] = useState<DocumentSummary[]>(() => initialDocuments?.items ?? []);
+  const [claims, setClaims] = useState<Claim[]>(() => initialClaims?.items ?? []);
+  const [loading, setLoading] = useState(() => initialCompany === undefined);
+  const [recordsLoading, setRecordsLoading] = useState(() => initialDocuments === undefined || initialClaims === undefined);
   const [recordsError, setRecordsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [dealFilter, setDealFilter] = useState<"active" | "archived">("active");
-  const [deals, setDeals] = useState<DealListItem[]>([]);
+  const [deals, setDeals] = useState<DealListItem[]>(() => initialDeals?.items ?? []);
   const [dealsPageIndex, setDealsPageIndex] = useState(0);
   const [dealsPageCursors, setDealsPageCursors] = useState<Array<string | undefined>>([undefined]);
-  const [dealsCursor, setDealsCursor] = useState<string | null>(null);
-  const [dealsTotal, setDealsTotal] = useState<number | null>(null);
-  const [dealsLoading, setDealsLoading] = useState(true);
+  const [dealsCursor, setDealsCursor] = useState<string | null>(() => initialDeals?.next_cursor ?? null);
+  const [dealsTotal, setDealsTotal] = useState<number | null>(() => initialDeals?.total ?? null);
+  const [dealsLoading, setDealsLoading] = useState(() => initialDeals === undefined);
   const [dealsError, setDealsError] = useState<string | null>(null);
   const [dealsNavigationError, setDealsNavigationError] = useState<string | null>(null);
   const dealsRequestIdRef = useRef(0);
@@ -135,10 +144,23 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
   const [sourceLoadingId, setSourceLoadingId] = useState<string | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
 
+  const companyReadVersion = useApiReadVersion("getCompany", [companyId]);
+  const recordsReadVersion = useApiReadVersion("getDocuments", [companySubject]);
+  const claimsReadVersion = useApiReadVersion("getClaims", [companySubject]);
+  const dealsReadArgs = relatedDealsReadArgs(companyId, dealFilter, dealsPageCursors[dealsPageIndex]);
+  const dealsReadVersion = useApiReadVersion("listDeals", [dealsReadArgs]);
+  const dealsReadKey = apiReadKey("listDeals", [dealsReadArgs]);
+
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      setLoading(true);
+      const cached = peekApiRead("getCompany", companyId);
+      if (cached) {
+        setCompany(cached);
+        setLoading(false);
+      } else {
+        setLoading(true);
+      }
       setError(null);
       productApi.getCompany(companyId)
         .then((companyResult) => {
@@ -155,15 +177,18 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [companyId, reloadToken]);
+  }, [companyId, companyReadVersion, reloadToken]);
 
   useEffect(() => {
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      setRecordsLoading(true);
+      const cachedDocuments = peekApiRead("getDocuments", companySubject);
+      const cachedClaims = peekApiRead("getClaims", companySubject);
+      if (cachedDocuments) setDocuments(cachedDocuments.items);
+      if (cachedClaims) setClaims(cachedClaims.items);
+      setRecordsLoading(!(cachedDocuments && cachedClaims));
       setRecordsError(null);
-      const subject: Subject = { type: "company", id: companyId };
-      Promise.all([productApi.getDocuments(subject), productApi.getClaims(subject)])
+      Promise.all([productApi.getDocuments(companySubject), productApi.getClaims(companySubject)])
         .then(([documentResult, claimResult]) => {
           if (cancelled) return;
           setDocuments(documentResult.items);
@@ -180,21 +205,47 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [companyId, reloadToken]);
+  }, [companyId, claimsReadVersion, companySubject, recordsReadVersion, reloadToken]);
 
-  async function loadDealsPage(request: RelatedDealsRequest) {
+  const currentDealsRequest = useMemo<RelatedDealsRequest>(() => ({
+    pageIndex: dealsPageIndex,
+    cursor: dealsPageCursors[dealsPageIndex],
+    companyId,
+    status: dealFilter,
+    reset: false,
+  }), [companyId, dealFilter, dealsPageCursors, dealsPageIndex]);
+
+  const loadDealsPage = useCallback(async (request: RelatedDealsRequest) => {
     const requestId = dealsRequestIdRef.current + 1;
     dealsRequestIdRef.current = requestId;
     lastDealsRequestRef.current = request;
-    setDealsLoading(true);
     setDealsError(null);
     setDealsNavigationError(null);
+    const readArgs = relatedDealsReadArgs(request.companyId, request.status, request.cursor);
+    const cached = peekApiRead("listDeals", readArgs);
+    if (cached) {
+      setDeals(cached.items);
+      setDealsCursor(cached.next_cursor);
+      setDealsTotal(cached.total);
+      setDealsPageIndex(request.pageIndex);
+      setDealsPageCursors((current) => {
+        const next = request.reset ? [undefined] : [...current];
+        next[request.pageIndex] = request.cursor;
+        next[request.pageIndex + 1] = cached.next_cursor ?? undefined;
+        return next;
+      });
+      setDealsLoading(false);
+    } else {
+      setDealsLoading(true);
+    }
     if (request.reset) {
-      setDeals([]);
-      setDealsPageIndex(0);
-      setDealsPageCursors([undefined]);
-      setDealsCursor(null);
-      setDealsTotal(null);
+      if (!cached) {
+        setDeals([]);
+        setDealsPageIndex(0);
+        setDealsPageCursors([undefined]);
+        setDealsCursor(null);
+        setDealsTotal(null);
+      }
     }
     try {
       const result: CountedPage<DealListItem> = await productApi.listDeals({
@@ -222,7 +273,7 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
       if (request.reset) setDealsError(message);
       else setDealsNavigationError(message);
     }
-  }
+  }, []);
 
   useEffect(() => {
     const effectId = dealsRequestIdRef.current + 1;
@@ -243,7 +294,20 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
       dealsRequestIdRef.current += 1;
       window.clearTimeout(timer);
     };
-  }, [companyId, dealFilter, reloadToken]);
+  }, [companyId, dealFilter, loadDealsPage, reloadToken]);
+
+  const didMountDealsVersionRef = useRef(false);
+  const previousDealsReadRef = useRef({ key: dealsReadKey, version: dealsReadVersion });
+  useEffect(() => {
+    const previous = previousDealsReadRef.current;
+    previousDealsReadRef.current = { key: dealsReadKey, version: dealsReadVersion };
+    if (!didMountDealsVersionRef.current) {
+      didMountDealsVersionRef.current = true;
+      return;
+    }
+    if (previous.key !== dealsReadKey || previous.version === dealsReadVersion) return;
+    void loadDealsPage(currentDealsRequest);
+  }, [currentDealsRequest, dealsReadKey, dealsReadVersion, loadDealsPage]);
 
   function resetDealsPagination() {
     dealsRequestIdRef.current += 1;
@@ -260,7 +324,19 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
 
   function retryDealsRequest() {
     const request = lastDealsRequestRef.current;
-    if (request) void loadDealsPage(request);
+    if (request) {
+      invalidateApiRead("listDeals", relatedDealsReadArgs(request.companyId, request.status, request.cursor));
+      void loadDealsPage(request);
+    }
+  }
+
+  function reload() {
+    invalidateApiRead("getCompany", companyId);
+    invalidateApiRead("getDocuments", companySubject);
+    invalidateApiRead("getClaims", companySubject);
+    invalidateApiRead("listDeals", relatedDealsReadArgs(companyId, dealFilter));
+    resetDealsPagination();
+    setReloadToken((value) => value + 1);
   }
 
   function navigateDeals(delta: -1 | 1) {
@@ -297,11 +373,16 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
   }
 
   async function openSource(evidenceId: string) {
-    setSourceLoadingId(evidenceId);
     setSourceError(null);
+    const cached = peekApiRead("getSharedEvidence", companySubject, evidenceId);
+    if (cached) {
+      setSelectedEvidence(cached);
+      return;
+    }
+    setSourceLoadingId(evidenceId);
     try {
       const evidence = await productApi.getSharedEvidence(
-        { type: "company", id: companyId },
+        companySubject,
         evidenceId,
       );
       setSelectedEvidence(evidence);
@@ -320,7 +401,7 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
     );
   }
   if (error && !company) {
-    return <ErrorState message={error} onRetry={() => setReloadToken((value) => value + 1)} />;
+    return <ErrorState message={error} onRetry={reload} />;
   }
   if (!company) {
     return (
@@ -365,8 +446,7 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
       closeEvidence={() => setSelectedEvidence(null)}
       error={error}
       reload={() => {
-        resetDealsPagination();
-        setReloadToken((value) => value + 1);
+        reload();
       }}
     />
   );
