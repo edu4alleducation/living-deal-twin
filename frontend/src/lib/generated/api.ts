@@ -109,6 +109,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/compliance/library/filters": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compliance Filters */
+        get: operations["compliance_filters_api_v1_compliance_library_filters_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/compliance/library/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Search Compliance */
+        get: operations["search_compliance_api_v1_compliance_library_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/compliance/relationships": {
         parameters: {
             query?: never;
@@ -1121,6 +1155,84 @@ export interface components {
             jurisdiction: string | null;
             /** Legal Name */
             legal_name: string;
+        };
+        /** ComplianceFiltersResponse */
+        ComplianceFiltersResponse: {
+            /** Companies */
+            companies: components["schemas"]["ComplianceOption"][];
+            /** Countries */
+            countries: components["schemas"]["ComplianceOption"][];
+            /** Products */
+            products: components["schemas"]["ComplianceOption"][];
+            /** Twins */
+            twins: components["schemas"]["ComplianceOption"][];
+        };
+        /** ComplianceLibraryItem */
+        ComplianceLibraryItem: {
+            /** Companies */
+            companies?: components["schemas"]["ComplianceOption"][];
+            /** Country */
+            country?: string | null;
+            /** Description */
+            description: string;
+            /** Document Type */
+            document_type?: ("uploaded_pdf" | "external_reference" | "source_excerpt") | null;
+            /** Finding Key */
+            finding_key?: string | null;
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "requirement" | "document" | "reference";
+            product?: components["schemas"]["ComplianceOption"] | null;
+            /** Reference */
+            reference?: {
+                [key: string]: unknown;
+            } | null;
+            /** Review Status */
+            review_status?: ("pending" | "accepted" | "rejected") | null;
+            /** Sources */
+            sources?: components["schemas"]["ComplianceSource"][];
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title: string;
+            twin?: components["schemas"]["ComplianceOption"] | null;
+        };
+        /** ComplianceOption */
+        ComplianceOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** ComplianceSearchResponse */
+        ComplianceSearchResponse: {
+            /** Items */
+            items: components["schemas"]["ComplianceLibraryItem"][];
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+            /** Total */
+            total: number;
+        };
+        /** ComplianceSource */
+        ComplianceSource: {
+            /** Document Id */
+            document_id?: string | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Page Index */
+            page_index?: number | null;
+            /** Quote */
+            quote?: string | null;
+            /** Url */
+            url?: string | null;
         };
         /** CreateDeal */
         CreateDeal: {
@@ -3002,6 +3114,85 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    compliance_filters_api_v1_compliance_library_filters_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceFiltersResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_compliance_api_v1_compliance_library_search_get: {
+        parameters: {
+            query?: {
+                scope?: "deals" | "all";
+                kind?: "requirements" | "documents";
+                q?: string | null;
+                company_id?: string | null;
+                product_id?: string | null;
+                twin_id?: string | null;
+                country?: string | null;
+                document_type?: ("uploaded_pdf" | "external_reference" | "source_excerpt") | null;
+                review_status?: ("pending" | "accepted" | "rejected") | null;
+                industry?: ("machinery" | "electrical" | "textiles") | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceSearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
