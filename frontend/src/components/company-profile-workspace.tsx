@@ -22,6 +22,7 @@ import {
   stageLabel,
   StatusPill,
 } from "@/components/ui";
+import { regionLabel, shortRecordId } from "@/lib/display-format";
 
 import styles from "./company-profile-workspace.module.css";
 
@@ -75,6 +76,20 @@ function parseTone(state: DocumentSummary["latest_version"]["parse_state"]) {
   if (state === "needs_review" || state === "processing") return "warn" as const;
   if (state === "failed") return "bad" as const;
   return "muted" as const;
+}
+
+function fileSizeLabel(value: number | null | undefined) {
+  if (value === null || value === undefined) return null;
+  if (value < 1024) return `${value} B`;
+  const kilobytes = value / 1024;
+  if (kilobytes < 1024) return `${Math.round(kilobytes)} KB`;
+  return `${(kilobytes / 1024).toFixed(1)} MB`;
+}
+
+function visibleCounterparty(deal: DealListItem) {
+  const name = deal.counterparty_name?.trim();
+  if (!name) return "交易对手待确认";
+  return deal.title.toLocaleLowerCase().includes(name.toLocaleLowerCase()) ? null : name;
 }
 
 export function CompanyProfileWorkspace({ companyId }: { companyId: string }) {
@@ -339,10 +354,11 @@ function CompanyProfileLayout({
           identifier.scheme === claim.value.scheme && identifier.value === claim.value.identifier,
       ),
   );
-  const description = company.description ?? "公司简介尚未补充。";
+  const description = company.description?.trim() ?? "";
   const contextStart = description.indexOf("当前正在");
   const companyDescription = contextStart > 0 ? description.slice(0, contextStart).trim() : description;
   const companyContext = contextStart > 0 ? description.slice(contextStart).trim() : null;
+  const hasHeroFacts = Boolean(companyContext || company.jurisdiction || company.identifiers.length);
 
   return (
     <div className={styles.page}>
@@ -356,19 +372,20 @@ function CompanyProfileLayout({
             <div className={styles.heroIdentity}>
               <div className={styles.heroText}>
                 <h1 id="company-profile-heading">{company.legal_name}</h1>
-                <p>{companyDescription}</p>
+                {companyDescription ? <p>{companyDescription}</p> : <p className={styles.missingField}>公司简介未提供</p>}
+                <span className={styles.recordId} title={`记录 ID：${company.id}`}>记录 ID {shortRecordId(company.id)}</span>
               </div>
             </div>
           </div>
         </div>
 
-        <div className={styles.heroFacts}>
+        {hasHeroFacts ? <div className={styles.heroFacts}>
           <span className={styles.heroIcon} aria-hidden="true">
             <Icon name="building" size={53} stroke={1.2} />
           </span>
           <div className={styles.heroContext}>
             {companyContext ? <p className={styles.contextDescription}>{companyContext}</p> : null}
-            <p className={styles.registrationLine}>注册地：<strong>{company.jurisdiction ?? "未提供"}</strong></p>
+            {company.jurisdiction ? <p className={styles.registrationLine}>注册地：<strong>{regionLabel(company.jurisdiction)}</strong></p> : null}
             {company.identifiers.length ? (
               <div className={styles.identifierList}>
                 {company.identifiers.map((identifier) => (
@@ -377,7 +394,7 @@ function CompanyProfileLayout({
                     className={styles.identifierRow}
                   >
                     <div className={styles.identifierCopy}>
-                      <p><span className={styles.identifierLabel}>公司标识：</span>{identifier.scheme} / <strong>{identifier.value}{identifier.jurisdiction ? ` · ${identifier.jurisdiction}` : ""}</strong></p>
+                      <p><span className={styles.identifierLabel}>公司标识：</span>{identifier.scheme} / <strong>{identifier.value}{identifier.jurisdiction ? ` · ${regionLabel(identifier.jurisdiction)}` : ""}</strong></p>
                     </div>
                     <SourceButton
                       evidenceId={identifier.evidence_id}
@@ -389,7 +406,7 @@ function CompanyProfileLayout({
               </div>
             ) : null}
           </div>
-        </div>
+        </div> : <p className={styles.compactEmpty}>暂无更多公司资料</p>}
       </section>
 
       <section className={styles.relatedPanel} aria-labelledby="related-twins-heading">
@@ -399,17 +416,17 @@ function CompanyProfileLayout({
               <Icon name="network" size={22} stroke={1.35} />
             </span>
             <div>
-              <h2 id="related-twins-heading">相关 Twin</h2>
+              <h2 id="related-twins-heading">相关商机</h2>
             </div>
           </div>
 
-          <div className={styles.toggle} role="group" aria-label="Twin 状态">
+          <div className={styles.toggle} role="group" aria-label="商机状态">
             <button
               type="button"
               aria-pressed={dealFilter === "active"}
               onClick={() => setDealFilter("active")}
             >
-              进行中
+              未归档
             </button>
             <button
               type="button"
@@ -435,7 +452,7 @@ function CompanyProfileLayout({
           ) : (
             <EmptyState
               icon="grid"
-              title={dealFilter === "active" ? "没有进行中的 Twin" : "没有已归档的 Twin"}
+              title={dealFilter === "active" ? "没有未归档的 Twin" : "没有已归档的 Twin"}
               description="这个公司资料下暂时没有匹配的商机分身。"
             />
           )}
@@ -545,18 +562,20 @@ function CompanyProfileLayout({
 }
 
 function DealRow({ deal, companyId }: { deal: DealListItem; companyId: string }) {
+  const counterparty = visibleCounterparty(deal);
   return (
     <Link href={`/twins/${deal.id}?from_company=${encodeURIComponent(companyId)}`} className={styles.dealRow}>
       <span className={styles.dealIcon} aria-hidden="true">
         <Icon name="layers" size={22} stroke={1.35} />
       </span>
       <div className={styles.dealCopy}>
-        <h3>{deal.title}</h3>
+        <h3 title={deal.title}>{deal.title}</h3>
         <p>
-          {deal.counterparty_name ?? "交易对手待确认"} · {stageLabel(deal.commercial_stage)}
+          {counterparty ? `${counterparty} · ` : ""}{stageLabel(deal.commercial_stage)}
         </p>
       </div>
       <div className={styles.dealMeta}>
+        <span className={styles.recordId} title={`记录 ID：${deal.id}`}>ID {shortRecordId(deal.id)}</span>
         <span>{formatDate(deal.updated_at)}</span>
         <Icon name="arrow" size={18} />
       </div>
@@ -574,6 +593,7 @@ function DocumentRow({
   onOpen: () => void;
 }) {
   const version = document.latest_version;
+  const sizeLabel = fileSizeLabel(version.size_bytes);
   return (
     <article className={styles.documentRow}>
       <span className={styles.recordIcon} aria-hidden="true">
@@ -585,7 +605,7 @@ function DocumentRow({
           <StatusPill tone={parseTone(version.parse_state)}>{parseLabel(version.parse_state)}</StatusPill>
         </div>
         <p>
-          {version.file_name} · v{version.version_no}{version.size_bytes === null ? "" : ` · ${Math.max(1, Math.round(version.size_bytes / 1024))} KB`}
+          {version.file_name} · v{version.version_no}{sizeLabel ? ` · ${sizeLabel}` : ""}
         </p>
         <button type="button" onClick={onOpen} disabled={busy} className={styles.documentLink}>
           <Icon name="external" size={12} />

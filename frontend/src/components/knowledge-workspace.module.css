@@ -114,9 +114,37 @@
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
+.emptyInline {
+  color: var(--muted, #aeb6c6);
+  font-size: 13px;
+}
+.descriptionDetails {
+  display: inline;
+  color: inherit;
+}
+.descriptionDetails summary {
+  display: inline;
+  cursor: pointer;
+}
+.descriptionDetails summary span {
+  color: var(--text, #f0f3f8);
+  white-space: nowrap;
+}
+.descriptionDetails p {
+  margin: 8px 0 0;
+  color: inherit;
+}
 .heroMetaInline {
   color: var(--muted, #aeb6c6);
   white-space: nowrap;
+}
+.recordId {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted, #aeb6c6);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
 }
 .heroMeta {
   display: grid;
@@ -244,32 +272,37 @@
   letter-spacing: -0.02em;
 }
 .attributePanel {
-  display: flex;
+  display: grid;
   min-width: 0;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px 18px;
-  padding: 7px 0 0;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 1px;
+  margin-top: 16px;
+  border: 1px solid var(--line, #3a4458);
+  background: var(--line, #3a4458);
 }
 .attribute {
-  display: inline-flex;
+  display: grid;
   min-width: 0;
-  align-items: baseline;
-  gap: 8px;
+  gap: 4px;
+  background: rgb(15 22 34 / 0.74);
+  padding: 10px 12px;
 }
 .attributeLabel {
-  color: var(--text, #f0f3f8);
-  font-size: 16px;
+  color: var(--muted, #aeb6c6);
+  font-size: 12px;
   line-height: 1.4;
 }
 .attributeValue {
   color: var(--text, #f0f3f8);
-  font-size: 18px;
+  font-size: 16px;
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .attributeEmpty {
+  grid-column: 1 / -1;
   margin: 0;
+  background: rgb(15 22 34 / 0.74);
+  padding: 12px;
   color: var(--muted, #aeb6c6);
   font-size: 13px;
   line-height: 1.6;
@@ -652,6 +685,41 @@
 .panelEmpty {
   margin-top: 16px;
 }
+.panelEmpty :global(.subtle-panel) {
+  min-height: 0;
+  border-radius: 8px;
+  background: transparent;
+  padding: 14px 12px;
+}
+.panelEmpty :global(.subtle-panel > div:first-child) {
+  width: 34px;
+  height: 34px;
+}
+.panelEmpty :global(.subtle-panel h3) {
+  margin-top: 9px;
+}
+.panelEmpty :global(.subtle-panel p) {
+  margin-top: 4px;
+}
+.compactEmptyState {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  border-top: 1px solid var(--line, #3a4458);
+  padding: 12px 0;
+  text-align: left;
+}
+.compactEmptyHeader {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+}
+.compactEmptyState p {
+  margin: 0;
+  color: var(--muted, #aeb6c6);
+  font-size: 13px;
+  line-height: 1.5;
+}
 .documentsPanel .panelEmpty {
   margin-top: 3px;
 }
@@ -1004,7 +1072,7 @@
 }
 .profileGrid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 1px;
   margin-top: 21px;
   overflow: hidden;
@@ -1231,7 +1299,7 @@
 }
 .summaryCards {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
   margin-top: 23px;
 }
@@ -1255,13 +1323,37 @@
   font-weight: 450;
 }
 .overviewAttributes {
-  display: flex;
+  display: grid;
   min-width: 0;
-  flex-wrap: wrap;
-  gap: 10px 20px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
   margin-top: 23px;
   border-top: 1px solid var(--line, #3a4458);
-  padding-top: 16px;
+  border-bottom: 1px solid var(--line, #3a4458);
+  padding-top: 0;
+  background: transparent;
+}
+.overviewAttributes .attribute {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  border-bottom: 1px solid var(--line, #3a4458);
+  background: transparent;
+  padding: 11px 12px;
+}
+.overviewAttributes .attributeLabel {
+  color: var(--muted, #aeb6c6);
+  font-size: 12px;
+}
+.overviewAttributes .attributeValue {
+  font-size: 14px;
+  text-align: right;
+}
+.overviewAttributes .attributeEmpty {
+  background: transparent;
+  padding: 12px 0;
 }
 .overviewActions {
   display: flex;
@@ -1375,6 +1467,9 @@
   .summaryCards {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+  .overviewAttributes {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .productHeroMeta {
     grid-template-columns: repeat(2, auto);
   }
@@ -1386,6 +1481,9 @@
   .profileGrid,
   .summaryCards {
     grid-template-columns: 1fr 1fr;
+  }
+  .overviewAttributes {
+    grid-template-columns: 1fr;
   }
   .productHero {
     grid-template-columns: auto minmax(0, 1fr);

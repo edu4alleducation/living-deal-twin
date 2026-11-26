@@ -8,6 +8,7 @@ import { WorkspaceShell } from "@/components/app-shell";
 import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { CompanySummary } from "@/lib/product-api/types";
+import { regionLabel, shortRecordId } from "@/lib/display-format";
 
 import styles from "./companies-workspace.module.css";
 
@@ -155,6 +156,9 @@ function CompaniesContent() {
 }
 
 function CompanyCard({ company }: { company: CompanySummary }) {
+  const description = company.description?.split(/。|\n/)[0]?.trim() || null;
+  const rawRegion = company.jurisdiction?.trim();
+  const displayRegion = rawRegion && regionLabel(rawRegion) !== rawRegion ? regionLabel(rawRegion) : null;
   return (
     <Link href={`/companies/${company.id}`} className={`signal-card ${styles.card}`}>
       <span className={`signal-icon ${styles.companyIcon}`} aria-hidden="true">
@@ -162,11 +166,11 @@ function CompanyCard({ company }: { company: CompanySummary }) {
       </span>
       <span className={styles.identityDivider} aria-hidden="true" />
       <div className={styles.companyHeading}>
-        <h2>{company.legal_name}</h2>
-        <span className={styles.countryBadge}>{company.jurisdiction ?? "注册地未提供"}</span>
+        <h2 title={company.legal_name}>{company.legal_name}</h2>
+        {displayRegion ? <span className={styles.countryBadge}>{displayRegion}</span> : null}
       </div>
       <span className={styles.descriptionDivider} aria-hidden="true" />
-      <p className={styles.description}>{company.description?.split(/。|\n/)[0] || "公司简介尚未补充。"}</p>
+      {description ? <p className={styles.description} title={company.description ?? undefined}>{description}</p> : <span className={styles.descriptionEmpty} title={`记录 ID：${company.id}`}>记录编号 {shortRecordId(company.id)}</span>}
       <span className={styles.cardArrow} aria-hidden="true">
         <Icon name="chevron" size={18} />
       </span>

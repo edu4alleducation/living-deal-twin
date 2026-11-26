@@ -73,6 +73,32 @@ function attributeValue(value: string, unit: string | null | undefined) {
   return `${value}${unit ? ` ${attributeUnit(unit)}` : ""}`;
 }
 
+function fileSizeLabel(value: number | null | undefined) {
+  if (value === null || value === undefined) return null;
+  if (value < 1024) return `${value} B`;
+  const kilobytes = value / 1024;
+  if (kilobytes < 1024) return `${Math.round(kilobytes)} KB`;
+  return `${(kilobytes / 1024).toFixed(1)} MB`;
+}
+
+function productModelLabel(product: ProductSummary) {
+  const sku = product.sku.trim();
+  if (!sku || product.name.toLocaleLowerCase().includes(sku.toLocaleLowerCase())) return null;
+  return sku;
+}
+
+function normalizedDocumentLabel(value: string) {
+  return value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+
+function sourceSystemLabel(value: string) {
+  return ({
+    product_document: "产品资料",
+    feishu: "飞书",
+    feishu_document: "飞书文档",
+  } as Record<string, string>)[value] ?? value;
+}
+
 function DescriptionText({ value, fallback }: { value: string | null | undefined; fallback: string }) {
   const text = value?.trim();
   if (!text) return <span className={styles.emptyInline}>{fallback}</span>;
@@ -83,7 +109,6 @@ function DescriptionText({ value, fallback }: { value: string | null | undefined
     <p>{text}</p>
   </details>;
 }
-
 
 function jobStatusLabel(status: Job["status"]) {
   return ({ queued: "排队中", running: "处理中", needs_review: "等待复核", succeeded: "已完成", failed: "处理失败" } as Record<Job["status"], string>)[status];
@@ -213,21 +238,20 @@ function CompanyOverview() {
 
       <section className={styles.companyOverview} aria-labelledby="company-overview-title">
         <div className={styles.companyProfilePanel}>
-          <div className={styles.sectionLead}><div><p className={styles.eyebrow}>Company profile</p><h2 id="company-overview-title" className={styles.sectionHeading}>公司概况</h2></div><StatusPill tone="good" dot>资料已载入</StatusPill></div>
+          <div className={styles.sectionLead}><div><h2 id="company-overview-title" className={styles.sectionHeading}>公司概况</h2></div></div>
           <div className={styles.profileGrid}>
-            <div className={styles.profileFact}><span className={styles.profileLabel}>法定名称</span><strong>{manufacturer.legal_name}</strong></div>
-            <div className={styles.profileFact}><span className={styles.profileLabel}>注册地</span><strong>{registrationPlace}</strong></div>
+            {registrationPlace !== "未提供" ? <div className={styles.profileFact}><span className={styles.profileLabel}>注册地</span><strong>{registrationPlace}</strong></div> : null}
             <div className={styles.profileFact}><span className={styles.profileLabel}>产品数量</span><strong>{knowledge.products.length}</strong></div>
-            <div className={styles.profileFact}><span className={styles.profileLabel}>资料 / 待复核</span><strong>{knowledge.document_count} / {knowledge.proposed_claim_count}</strong></div>
+            <div className={styles.profileFact}><span className={styles.profileLabel}>资料数量</span><strong>{knowledge.document_count}</strong></div>
           </div>
           {companyDetails?.identifiers.length ? <div className={styles.identifierList}><span className={styles.profileLabel}>已记录标识</span>{companyDetails.identifiers.map((identifier) => <span key={`${identifier.scheme}:${identifier.value}`} className={styles.identifier}>{identifier.scheme} · {identifier.value}</span>)}</div> : null}
         </div>
 
         <div className={styles.productsSection}>
-          <div className={styles.sectionLead}><div><p className={styles.eyebrow}>Product catalog</p><h2 className={styles.sectionHeading}>产品列表</h2></div><span className={styles.productCount}>{knowledge.products.length} 个产品</span></div>
+          <div className={styles.sectionLead}><div><h2 className={styles.sectionHeading}>产品列表</h2></div><span className={styles.productCount}>{knowledge.products.length} 个产品</span></div>
           {knowledge.products.length ? <div className={styles.productGrid}>
             {knowledge.products.map((product) => <Link key={product.id} href={`/knowledge/products/${encodeURIComponent(product.id)}`} className={styles.productLink} aria-label={`打开 ${product.sku} ${product.name} 产品详情`}>
-              <article className={styles.productCard}><div className={styles.productCardIcon} aria-hidden="true"><Icon name="cube" size={22} /></div><div className={styles.productCardBody}><p className={styles.productCardSku}>{product.sku}</p><h3>{product.name}</h3><p className={styles.productCardMeta}>{product.attributes.length ? product.attributes.map((attribute) => `${attributeLabel(attribute.name)} ${attributeValue(attribute.value, attribute.unit)}`).join(" · ") : "规格尚未补充"}</p></div><Icon name="arrow" size={18} /></article>
+              <article className={styles.productCard}><div className={styles.productCardIcon} aria-hidden="true"><Icon name="cube" size={22} /></div><div className={styles.productCardBody}>{productModelLabel(product) ? <p className={styles.productCardSku}>{productModelLabel(product)}</p> : null}<h3>{product.name}</h3><p className={styles.productCardMeta}>{product.attributes.length ? product.attributes.map((attribute) => `${attributeLabel(attribute.name)} ${attributeValue(attribute.value, attribute.unit)}`).join(" · ") : "规格尚未补充"}</p></div><Icon name="arrow" size={18} /></article>
             </Link>)}
           </div> : <EmptyState icon="cube" title="还没有产品" description="完成公司初始化后，产品列表会出现在这里。" />}
         </div>
@@ -533,7 +557,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
 
       <section className={styles.productHero} aria-labelledby="product-hero-title">
         <div className={styles.productHeroIcon} aria-hidden="true"><Icon name="cube" size={34} /></div>
-        <div className={styles.productHeroCopy}><p className={styles.eyebrow}>Product detail</p><h2 id="product-hero-title" className={styles.productHeroName}>{selectedProduct.sku}<span> · {selectedProduct.name}</span></h2><p className={styles.productHeroDescription}>制造商：{manufacturer.legal_name} · 知识版本 {selectedProduct.knowledge_revision}</p></div>
+        <div className={styles.productHeroCopy}><h2 id="product-hero-title" className={styles.productHeroName} title={selectedProduct.name}>{selectedProduct.name}</h2><p className={styles.productHeroDescription}>{productModelLabel(selectedProduct) ? <>型号：{productModelLabel(selectedProduct)} · </> : null}制造商：{manufacturer.legal_name} · 知识版本 {selectedProduct.knowledge_revision}</p></div>
         <div className={styles.productHeroMeta}><span>资料</span><strong>{documentCount ?? "—"}</strong><span>待复核</span><strong>{proposedClaimCount ?? "—"}</strong></div>
       </section>
 
@@ -571,7 +595,7 @@ function ProductOverviewPanel({ product, documentCount, acceptedFactCount, propo
 }
 
 function AcceptedFactsPanel({ product, claims, detailsLoading, detailsError, canReview, busyAction, correctionClaimId, correctionDraft, evidenceById, evidenceLoadingId, onEvidence, onCorrectionStart, onCorrectionDraft, onSubmitCorrection, onCloseCorrection, onRetry }: { product: ProductSummary; claims: Claim[]; detailsLoading: boolean; detailsError: string | null; canReview: boolean; busyAction: string | null; correctionClaimId: string | null; correctionDraft: CorrectionDraft; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onCorrectionStart: (claim: Claim) => void; onCorrectionDraft: (draft: CorrectionDraft) => void; onSubmitCorrection: (claim: Claim) => void; onCloseCorrection: () => void; onRetry: () => void }) {
-  return <section className={styles.specificationPanel} aria-labelledby="product-specifications-title"><div className={styles.sectionLead}><div><p className={styles.eyebrow}>Specifications</p><h2 id="product-specifications-title" className={styles.panelTitle}>规格与已接受事实</h2><p className={styles.panelDescription}>每一行事实都可以展开查看来源和历史；更正会作为独立候选进入待复核。</p></div></div><div className={styles.attributePanel}>{product.attributes.length ? product.attributes.map((attribute) => <div key={`${attribute.name}:${attribute.value}`} className={styles.attribute}><span className={styles.attributeLabel}>{attributeLabel(attribute.name)}</span><span className={styles.attributeValue}>{attributeValue(attribute.value, attribute.unit)}</span></div>) : <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p>}</div>{detailsLoading ? <div className={styles.panelEmpty}><LoadingBlock lines={5} /></div> : detailsError ? <div className={styles.panelEmpty}><ErrorState message={detailsError} onRetry={onRetry} /></div> : claims.length ? <AcceptedFactTable claims={claims} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={onEvidence} onCorrectionStart={onCorrectionStart} onCorrectionDraft={onCorrectionDraft} onSubmitCorrection={onSubmitCorrection} onCloseCorrection={onCloseCorrection} /> : <div className={styles.panelEmpty}><EmptyState icon="check" title="还没有已接受事实" description="资料解析并完成复核后，事实会带着来源出现在这里。" /></div>}</section>;
+  return <section className={styles.specificationPanel} aria-labelledby="product-specifications-title"><div className={styles.sectionLead}><div><h2 id="product-specifications-title" className={styles.panelTitle}>规格与已接受事实</h2><p className={styles.panelDescription}>每一行事实都可以展开查看来源和历史；更正会作为独立候选进入待复核。</p></div></div><div className={styles.attributePanel}>{product.attributes.length ? product.attributes.map((attribute) => <div key={`${attribute.name}:${attribute.value}`} className={styles.attribute}><span className={styles.attributeLabel}>{attributeLabel(attribute.name)}</span><span className={styles.attributeValue}>{attributeValue(attribute.value, attribute.unit)}</span></div>) : <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p>}</div>{detailsLoading ? <div className={styles.panelEmpty}><LoadingBlock lines={5} /></div> : detailsError ? <div className={styles.panelEmpty}><ErrorState message={detailsError} onRetry={onRetry} /></div> : claims.length ? <AcceptedFactTable claims={claims} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={onEvidence} onCorrectionStart={onCorrectionStart} onCorrectionDraft={onCorrectionDraft} onSubmitCorrection={onSubmitCorrection} onCloseCorrection={onCloseCorrection} /> : <div className={styles.panelEmpty}><div className={styles.compactEmptyState}><div className={styles.compactEmptyHeader}><StatusPill tone="muted">还没有已接受事实</StatusPill></div><p>资料解析并完成复核后，事实会带着来源出现在这里。</p></div></div>}</section>;
 }
 
 function AcceptedFactTable({ claims, canReview, busyAction, correctionClaimId, correctionDraft, evidenceById, evidenceLoadingId, onEvidence, onCorrectionStart, onCorrectionDraft, onSubmitCorrection, onCloseCorrection }: { claims: Claim[]; canReview: boolean; busyAction: string | null; correctionClaimId: string | null; correctionDraft: CorrectionDraft; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onCorrectionStart: (claim: Claim) => void; onCorrectionDraft: (draft: CorrectionDraft) => void; onSubmitCorrection: (claim: Claim) => void; onCloseCorrection: () => void }) {
@@ -587,21 +611,24 @@ function CorrectionForm({ claim, busy, draft, evidenceById, onDraft, onSubmit, o
 }
 
 function DocumentsPanel({ documents, detailsLoading, detailsError, canUpload, busyAction, fileInputRef, onFileSelected, onOpen, onRetry }: { documents: DocumentSummary[]; detailsLoading: boolean; detailsError: string | null; canUpload: boolean; busyAction: string | null; fileInputRef: RefObject<HTMLInputElement | null>; onFileSelected: (event: ChangeEvent<HTMLInputElement>) => void; onOpen: (document: DocumentSummary) => void; onRetry: () => void }) {
-  return <section className={styles.documentsPanel} aria-labelledby="product-documents-title"><div className={styles.panelHeading}><div><p className={styles.eyebrow}>Documents</p><h2 id="product-documents-title" className={styles.panelTitle}>产品资料</h2><p className={styles.panelDescription}>保留版本、解析状态和来源说明，上传后的候选事实仍需人工复核。</p></div><div className={styles.panelAction}><input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={onFileSelected} /><Button className="signal-button" onClick={() => fileInputRef.current?.click()} disabled={!canUpload || busyAction === "upload"}><Icon name="upload" size={14} />{busyAction === "upload" ? "上传中…" : "上传 PDF"}</Button></div></div>{!canUpload ? <p className={styles.companyError}>当前角色没有上传权限。</p> : null}{documents.length ? <div className={styles.documentHeader} aria-hidden="true"><span>资料名称</span><span>版本与大小</span><span>解析状态</span><span>来源说明</span><span>原文件</span></div> : null}<div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={4} /> : detailsError ? <ErrorState message={detailsError} onRetry={onRetry} /> : documents.length ? <div className={styles.documentsList}>{documents.map((document) => <DocumentCard key={document.id} document={document} busy={busyAction === `file:${document.latest_version.id}`} onOpen={() => onOpen(document)} />)}</div> : <EmptyState icon="file" title="还没有产品文档" description="上传 PDF 后，这里会显示可追溯的文档版本。" />}</div></section>;
+  const hasDocumentSize = documents.some((document) => document.latest_version.size_bytes !== null && document.latest_version.size_bytes !== undefined);
+  return <section className={styles.documentsPanel} aria-labelledby="product-documents-title"><div className={styles.panelHeading}><div><h2 id="product-documents-title" className={styles.panelTitle}>产品资料</h2><p className={styles.panelDescription}>保留版本、解析状态和来源说明，上传后的候选事实仍需人工复核。</p></div><div className={styles.panelAction}><input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={onFileSelected} /><Button className="signal-button" onClick={() => fileInputRef.current?.click()} disabled={!canUpload || busyAction === "upload"}><Icon name="upload" size={14} />{busyAction === "upload" ? "上传中…" : "上传 PDF"}</Button></div></div>{!canUpload ? <p className={styles.companyError}>当前角色没有上传权限。</p> : null}{documents.length ? <div className={styles.documentHeader} aria-hidden="true"><span>资料名称</span><span>{hasDocumentSize ? "版本与大小" : "版本"}</span><span>解析状态</span><span>来源说明</span><span>原文件</span></div> : null}<div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={4} /> : detailsError ? <ErrorState message={detailsError} onRetry={onRetry} /> : documents.length ? <div className={styles.documentsList}>{documents.map((document) => <DocumentCard key={document.id} document={document} busy={busyAction === `file:${document.latest_version.id}`} onOpen={() => onOpen(document)} />)}</div> : <EmptyState icon="file" title="还没有产品文档" description="上传 PDF 后，这里会显示可追溯的文档版本。" />}</div></section>;
 }
 
 function PendingClaimsPanel({ claims, detailsLoading, detailsError, canReview, busyAction, reviewClaimId, reviewReason, evidenceById, evidenceLoadingId, onEvidence, onReviewStart, onReviewReason, onReview, onClose, onRetry }: { claims: Claim[]; detailsLoading: boolean; detailsError: string | null; canReview: boolean; busyAction: string | null; reviewClaimId: string | null; reviewReason: string; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onReviewStart: (claim: Claim) => void; onReviewReason: (value: string) => void; onReview: (claim: Claim, decision: "accept" | "reject") => void; onClose: () => void; onRetry: () => void }) {
-  return <section className={styles.pendingPanel} aria-labelledby="product-pending-title"><div className={styles.sectionLead}><div><p className={styles.eyebrow}>Pending review</p><h2 id="product-pending-title" className={styles.panelTitle}>待复核候选</h2><p className={styles.panelDescription}>新解析事实与已提交的规格更正分开保留，接受前不会替代当前事实。</p></div><StatusPill tone={claims.length ? "warn" : "good"} dot>{claims.length ? `${claims.length} 条候选` : "当前无待复核"}</StatusPill></div><div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={5} /> : detailsError ? <ErrorState message={detailsError} onRetry={onRetry} /> : claims.length ? <div className={styles.claimsList}>{claims.map((claim) => <ClaimCard key={claim.id} claim={claim} canReview={canReview} busy={busyAction === claim.id} reviewOpen={reviewClaimId === claim.id} correctionOpen={false} reviewReason={reviewReason} correctionDraft={{ attribute: "", value: "", unit: "", evidenceId: "", reason: "" }} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(evidenceId) => onEvidence(claim, evidenceId)} onReviewStart={() => onReviewStart(claim)} onCorrectionStart={() => undefined} onReviewReason={onReviewReason} onCorrectionDraft={() => undefined} onReview={(decision) => onReview(claim, decision)} onSubmitCorrection={() => undefined} onClose={onClose} />)}</div> : <EmptyState icon="check" title="没有待复核候选" description="上传产品资料或提交规格更正后，候选事实会出现在这里。" />}</div></section>;
+  return <section className={styles.pendingPanel} aria-labelledby="product-pending-title"><div className={styles.sectionLead}><div><h2 id="product-pending-title" className={styles.panelTitle}>待复核候选</h2><p className={styles.panelDescription}>新解析事实与已提交的规格更正分开保留，接受前不会替代当前事实。</p></div><StatusPill tone={claims.length ? "warn" : "good"} dot>{claims.length ? `${claims.length} 条候选` : "当前无待复核"}</StatusPill></div><div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={5} /> : detailsError ? <ErrorState message={detailsError} onRetry={onRetry} /> : claims.length ? <div className={styles.claimsList}>{claims.map((claim) => <ClaimCard key={claim.id} claim={claim} canReview={canReview} busy={busyAction === claim.id} reviewOpen={reviewClaimId === claim.id} correctionOpen={false} reviewReason={reviewReason} correctionDraft={{ attribute: "", value: "", unit: "", evidenceId: "", reason: "" }} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(evidenceId) => onEvidence(claim, evidenceId)} onReviewStart={() => onReviewStart(claim)} onCorrectionStart={() => undefined} onReviewReason={onReviewReason} onCorrectionDraft={() => undefined} onReview={(decision) => onReview(claim, decision)} onSubmitCorrection={() => undefined} onClose={onClose} />)}</div> : <div className={styles.compactEmptyState}><div className={styles.compactEmptyHeader}><StatusPill tone="good" dot>没有待复核候选</StatusPill></div><p>上传产品资料或提交规格更正后，候选事实会出现在这里。</p></div>}</div></section>;
 }
 
 function DocumentCard({ document, busy, onOpen }: { document: DocumentSummary; busy: boolean; onOpen: () => void }) {
   const version = document.latest_version;
+  const sizeLabel = fileSizeLabel(version.size_bytes);
+  const showFileName = normalizedDocumentLabel(document.title) !== normalizedDocumentLabel(version.file_name);
   return <article className={styles.documentCard}>
     <div className={styles.documentBody}>
-      <div className={styles.documentPrimary}><h3 className={styles.documentTitle}>{document.title}</h3><p className={styles.documentMeta}>{version.file_name}</p></div>
-      <span className={styles.documentVersion}>v{version.version_no}{version.size_bytes === null ? "" : ` · ${Math.max(1, Math.round(version.size_bytes / 1024))} KB`}</span>
+      <div className={styles.documentPrimary}><h3 className={styles.documentTitle}>{document.title}</h3>{showFileName ? <p className={styles.documentMeta}>{version.file_name}</p> : null}</div>
+      <span className={styles.documentVersion}>v{version.version_no}{sizeLabel ? ` · ${sizeLabel}` : ""}</span>
       <span className={styles.documentStatus}><StatusPill tone={parseTone(version.parse_state)}>{parseLabel(version.parse_state)}</StatusPill></span>
-      <span className={styles.documentSource}>{version.provenance.provenance === "synthetic" ? "预设解析结果" : version.provenance.source_system}</span>
+      <span className={styles.documentSource}>{version.provenance.provenance === "synthetic" ? "预设解析结果" : sourceSystemLabel(version.provenance.source_system)}</span>
       <button type="button" onClick={onOpen} disabled={busy} className={`${styles.documentOpen} signal-button`}><Icon name="external" size={12} />{busy ? "打开中…" : "打开原文件"}</button>
     </div>
   </article>;
