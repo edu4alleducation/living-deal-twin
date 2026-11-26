@@ -6,7 +6,8 @@ import type { ChangeEvent } from "react";
 
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { DeliveryTimeline, DeliveryWorkflow, SharedBenchCalendar, useDeliveryCase, useSchedule } from "@/components/delivery-workspace";
-import { ApiError, productApi } from "@/lib/product-api/client";
+import { ApiError, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
+import { useApiReadVersion } from "@/lib/use-api-read-version";
 import type { Action, Claim, DealDetail, Evidence, Job, Requirement, RequirementReview, Stage, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
@@ -42,6 +43,14 @@ function stageOptions(): Array<{ value: Stage; label: string }> {
   ];
 }
 
+const nextStepDestinationLabels: Record<NonNullable<ReturnType<typeof getDetailNextStep>["context"]>, string> = {
+  requirements: "查看产品适配",
+  risks: "查看风险核验",
+  compliance: "查看合规资料",
+  evidence: "打开证据档案",
+  commercial: "进入报价与交付",
+};
+
 type TwinDetailProps = {
   dealId: string;
   returnCompanyId?: string;
@@ -60,15 +69,17 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
 function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery }: TwinDetailProps) {
   const sessionState = useSession();
   const nativeEvidence = sessionState.source === "backend";
-  const [deal, setDeal] = useState<DealDetail | null>(null);
-  const [loading, setLoading] = useState(true);
+  const dealCacheVersion = useApiReadVersion("getDeal", [dealId]);
+  const historyCacheVersion = useApiReadVersion("getActivity", [dealId]);
+  const [deal, setDeal] = useState<DealDetail | null>(() => peekApiRead("getDeal", dealId) ?? null);
+  const [loading, setLoading] = useState(() => !peekApiRead("getDeal", dealId));
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" : "overview");
   const deliveryCase = useDeliveryCase(dealId, deal?.revision, activeTab === "commercial");
   const ongoing = deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won";
-  const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(null);
+  const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(() => peekApiRead("getActivity", dealId) ?? null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
@@ -129,7 +140,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [dealId, initialFinding, initialEvidence, initialRequirements, reloadToken, selectSection]);
+  }, [dealId, initialFinding, initialEvidence, initialRequirements, reloadToken, selectSection, dealCacheVersion]);
 
   useEffect(() => {
     if (!sessionState.session || editing || saving || busyAction !== null) return;
@@ -167,10 +178,12 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
     let cancelled = false;
     const sequence = ++historyRequest.current;
     const timer = window.setTimeout(() => {
-      setHistoryLoading(true);
+      setHistoryLoading(!peekApiRead("getActivity", dealId));
       setHistoryError(null);
       productApi.getActivity(dealId).then(page => {
-        if (!cancelled && historyRequest.current === sequence) setHistory(page);
+        if (!cancelled && historyRequest.current === sequence) setHistory(current =>
+          current && current.items.length > page.items.length && page.items.every((item, index) => current.items[index]?.id === item.id)
+            ? current : page);
       }).catch(reason => {
         if (!cancelled && historyRequest.current === sequence) setHistoryError(apiMessage(reason, "活动记录暂时无法读取。"));
       }).finally(() => {
@@ -178,7 +191,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       });
     }, 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [activeTab, dealId, historyRevision, historyAttempt]);
+  }, [activeTab, dealId, historyRevision, historyAttempt, historyCacheVersion]);
 
   async function loadMoreHistory() {
     if (!history?.next_cursor || historyLoading) return;
@@ -480,7 +493,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   }
 
   if (loading) return <div className="glass-panel rounded-3xl p-7"><LoadingBlock lines={8} /></div>;
-  if (error && !deal) return <ErrorState message={error} onRetry={() => { setLoading(true); setReloadToken((value) => value + 1); }} />;
+  if (error && !deal) return <ErrorState message={error} onRetry={() => { invalidateApiRead("getDeal", dealId); setLoading(!deal); setReloadToken((value) => value + 1); }} />;
   if (!deal) return <EmptyState icon="grid" title="Twin 不存在或已移除" description="返回 Twins 列表，打开工作区中仍可访问的机会。" action={<Link href="/twins"><Button>返回 Twins</Button></Link>} />;
 
   const companyBack = returnCompanyId && deal.parties.some(party => party.company_id === returnCompanyId) ? `/companies/${returnCompanyId}` : null;
@@ -510,9 +523,9 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => setActiveTab("activity")}>活动记录</button>
     </nav>
     {currentTab === "overview" ? <div className={styles.progressSummary} aria-label="当前进展">
-      <div><span>当前阶段</span><strong>{nextStep.stage}</strong></div>
-      <div className={styles.nextStep}><span>下一步</span><strong>{nextStep.text}</strong>
-        {nextStep.context ? <button type="button" onClick={openNextStep}>查看 <Icon name="arrow" size={14} /></button> : null}
+      <div className={styles.progressItem}><span>当前阶段</span><strong>{nextStep.stage}</strong></div>
+      <div className={`${styles.progressItem} ${styles.nextStep}`}><span>下一步</span><strong>{nextStep.text}</strong>
+        {nextStep.context ? <button type="button" className={styles.progressAction} onClick={openNextStep}>{nextStepDestinationLabels[nextStep.context]} <Icon name="arrow" size={14} /></button> : null}
       </div>
     </div> : null}
     {feishuUpload ? <div className={styles.notice}>
@@ -583,7 +596,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
         reviewDocumentId={reviewDocumentId} onSelectDocumentReview={setReviewDocumentId}
         onReviewDocument={reviewDocument} onReviewRequirement={reviewRequirement}
         onShowReviews={() => { selectSection("evidence"); void loadClaims(); }} />}
-      {historyError ? <ErrorState message={historyError} onRetry={() => setHistoryAttempt(value => value + 1)} /> : null}
+      {historyError ? <ErrorState message={historyError} onRetry={() => { invalidateApiRead("getActivity", dealId); setHistoryAttempt(value => value + 1); }} /> : null}
       {history?.next_cursor ? <Button tone="quiet" disabled={historyLoading} onClick={() => void loadMoreHistory()}>{historyLoading ? "正在读取…" : "加载更多活动记录"}</Button> : null}
     </section> : null}
 

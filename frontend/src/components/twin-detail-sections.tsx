@@ -116,13 +116,17 @@ function sourceSystemLabel(sourceSystem: string) {
 }
 
 function documentSourceLabel(deal: DealDetail, evidenceId: string) {
-  const document = deal.documents.find((item) => [
+  const document = documentForEvidence(deal, evidenceId);
+  const title = document?.title.trim();
+  return title ? `${title}摘录` : undefined;
+}
+
+function documentForEvidence(deal: DealDetail, evidenceId: string) {
+  return deal.documents.find((item) => [
     item.id,
     item.latest_version.id,
     item.latest_version.source_snapshot_id,
   ].includes(evidenceId));
-  const title = document?.title.trim();
-  return title ? `${title}摘录` : undefined;
 }
 
 function findingSourceLabel(finding: Finding, requirement?: Requirement) {
@@ -204,6 +208,55 @@ function citedEvidenceIds(deal: DealDetail) {
     ...deal.findings.flatMap((finding) => finding.evidence_ids ?? []),
     ...deal.requirements.flatMap((requirement) => requirement.clause_evidence_id ? [requirement.clause_evidence_id] : []),
   ]));
+}
+
+type EvidenceArchiveEntry = {
+  id: string;
+  label: string;
+  isDocument: boolean;
+};
+
+type EvidenceArchiveGroup = {
+  key: string;
+  title: string;
+  kind: string;
+  items: EvidenceArchiveEntry[];
+};
+
+function evidenceArchiveGroups(
+  deal: DealDetail,
+  evidenceIds: string[],
+  buyerFileEvidence: string | undefined,
+  marketResearchIds: Set<string>,
+) {
+  const groups = new Map<string, EvidenceArchiveGroup>();
+  evidenceIds.forEach((id) => {
+    const document = documentForEvidence(deal, id);
+    const provenance = deal.provenance.find((item) => item.source_snapshot_id === id);
+    const requirement = deal.requirements.find(item => item.clause_evidence_id === id);
+    const finding = deal.findings.find(item => item.evidence_ids?.includes(id) ||
+      item.provider_response_evidence_id === id || item.zhihu_discovery_evidence_id === id || item.zhihu_search_evidence_id === id);
+    const citationLabel = requirement?.label ?? (finding ? findingAppearance(deal, finding, false).title : undefined);
+    const label = id === buyerFileEvidence ? "买方档案" : marketResearchIds.has(id)
+      ? "市场调研记录" : evidenceReferenceLabel(deal, id);
+    const key = document ? `document:${document.id}` : provenance ? `source:${provenance.source_system}` : `label:${label}`;
+    const group = groups.get(key) ?? {
+      key,
+      title: document?.title ?? (provenance ? sourceSystemLabel(provenance.source_system) : label),
+      kind: document ? `已连接文档 · ${document.latest_version.content_type === "application/pdf" ? "PDF" : document.latest_version.content_type}` : provenance ? "来源系统" : "引用来源",
+      items: [],
+    };
+    group.items.push({
+      id,
+      label: document
+        ? id === document.latest_version.id ? `版本 ${document.latest_version.version_no}`
+          : id === document.latest_version.source_snapshot_id ? "来源快照" : "文档记录"
+        : displayBusinessText(citationLabel) ?? label,
+      isDocument: Boolean(document),
+    });
+    groups.set(key, group);
+  });
+  return Array.from(groups.values());
 }
 
 export function getTwinOverviewCounts(deal: DealDetail) {
@@ -534,7 +587,7 @@ function findingAppearance(deal: DealDetail, finding: Finding, demoIdentity: boo
     case "market_product_compliance":
       return { title: "EUR-Lex 官方合规", asset: "eu.svg", icon: "shield" };
     case "counterparty_identity":
-      return { title: demoIdentity ? "演练买方档案" : "买方身份核实", icon: "file" };
+      return { title: demoIdentity ? "买方档案" : "买方身份核实", icon: "file" };
     case "adverse_news":
     case "people_adverse_news":
       return { title: findingKindLabels[finding.check_key], icon: "shield", asset: finding.zhihu_search_evidence_id ? "zhihu.png" : undefined };
@@ -823,11 +876,20 @@ function EvidenceSection({
     </div>
     <div>
       <div className={styles.subheading}><h3>当前被引用的来源</h3><span>{evidenceIds.length}</span></div>
-      {evidenceIds.length ? <div className={styles.sourceArchive}>{evidenceIds.map((id, index) => {
-        const label = id === buyerFileEvidence ? "演练买方档案" : marketResearchIds.has(id)
-          ? "市场调研记录" : evidenceReferenceLabel(deal, id);
-        return <SourceButton key={id} id={id} label={`${label} · ${index + 1}`} onClick={onEvidence} />;
-      })}</div> : <p className={styles.emptyInline}>当前判断没有绑定可见来源。</p>}
+      {evidenceIds.length ? <div className={styles.sourceArchive} aria-label="引用来源分组">
+        {evidenceArchiveGroups(deal, evidenceIds, buyerFileEvidence, marketResearchIds).map((group) => <details key={group.key} className={styles.sourceDisclosure}>
+          <summary className={styles.sourceSummary}>
+            <span className={styles.sourceSummaryTitle}><strong>{group.title}</strong>{group.kind.startsWith("已连接文档") ? <small>PDF</small> : null}</span>
+            <span className={styles.sourceSummaryCount}>{group.items.length} 条引用</span>
+          </summary>
+          <div className={styles.sourceArchiveItems}>
+            {group.items.map((entry) => <div key={entry.id} className={styles.sourceArchiveItem}>
+              <span className={styles.sourceArchiveItemLabel}>{entry.label}</span>
+              <SourceButton id={entry.id} label={entry.isDocument ? "查看摘录" : "查看证据"} onClick={onEvidence} />
+            </div>)}
+          </div>
+        </details>)}
+      </div> : <p className={styles.emptyInline}>当前判断没有绑定可见来源。</p>}
     </div>
   </div>;
 }

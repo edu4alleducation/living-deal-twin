@@ -495,7 +495,6 @@
   margin-top: 0.8rem;
 }
 .sourceList,
-.sourceArchive,
 .reviewControls,
 .actionControls {
   display: flex;
@@ -588,7 +587,98 @@
   align-self: center;
 }
 .sourceArchive {
-  padding: 0.85rem 0 1.15rem;
+  display: grid;
+  gap: 0;
+  padding: 0 0 1rem;
+}
+.sourceDisclosure {
+  border-bottom: 1px solid rgba(166, 183, 207, 0.18);
+}
+.sourceSummary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  min-height: 2.5rem;
+  padding: 0.5rem 0.2rem;
+  color: #e9edf4;
+  cursor: pointer;
+  list-style: none;
+}
+.sourceSummary::-webkit-details-marker {
+  display: none;
+}
+.sourceSummary::before {
+  content: "›";
+  flex: 0 0 auto;
+  margin-right: -0.25rem;
+  color: #48b4ff;
+  font-size: 1.1rem;
+  line-height: 0.8;
+  transform: rotate(0deg);
+  transition: transform 160ms ease;
+}
+.sourceDisclosure[open] .sourceSummary::before {
+  transform: rotate(90deg);
+}
+.sourceSummaryTitle {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  min-width: 0;
+  gap: 0.25rem 0.6rem;
+  flex: 1 1 auto;
+}
+.sourceSummaryTitle strong {
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+  font-weight: 620;
+  line-height: 1.35;
+}
+.sourceSummaryTitle small {
+  color: #aeb8c8;
+  font-size: 0.68rem;
+  line-height: 1.35;
+}
+.sourceSummaryCount {
+  flex: 0 0 auto;
+  color: #aeb8c8;
+  font-size: 0.7rem;
+  font-variant-numeric: tabular-nums;
+}
+.sourceArchiveItems {
+  display: grid;
+  padding: 0.15rem 0.2rem 0.45rem 1.1rem;
+  border-top: 1px solid rgba(166, 183, 207, 0.14);
+}
+.sourceArchiveItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  min-width: 0;
+  padding: 0.55rem 0;
+  border-bottom: 1px solid rgba(166, 183, 207, 0.09);
+}
+.sourceArchiveItem:last-child {
+  border-bottom: 0;
+}
+.sourceArchiveItemLabel {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: #c5cfdd;
+  font-size: 0.72rem;
+  line-height: 1.45;
+}
+.sourceArchiveItem .sourceButton {
+  flex: 0 0 auto;
+}
+@media (max-width: 520px) {
+  .sourceArchiveItem {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
 }
 .actionState {
   flex: 0 0 auto;
