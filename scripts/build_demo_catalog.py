@@ -114,7 +114,7 @@ def library():
         ),
         (
             "HL-F160",
-            "hl-f160-baseline-performance",
+            "electric-factory-report-e100",
             "HPS-FAT-E100 / Rev C / 2026-11-12",
             "Electric pump factory test report",
             [

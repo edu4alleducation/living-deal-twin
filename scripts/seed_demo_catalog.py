@@ -1,6 +1,7 @@
 """Load the demo catalog and capture five explicitly selected synthetic cases."""
 
 from argparse import ArgumentParser
+from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -17,6 +18,7 @@ from app.db.models import (
     utc_now,
 )
 from app.db.session import SessionLocal
+from app.db.workflows import ProductDocument
 from app.services.delivery import schedule
 from app.services.demo_reset import BASELINE, capture_baseline
 from app.services.product_documents import ingest_product_document
@@ -116,8 +118,15 @@ def seed(workspace_id, manufacturer_id, identifiers, library, *, apply):
                 raise ValueError(f"Missing PDF for {sku}.")
             for file in files:
                 document_key = file.stem.removeprefix(f"{sku}-").rsplit("-rev-", 1)[0]
+                data = file.read_bytes()
+                if db.scalar(select(ProductDocument.id).where(
+                    ProductDocument.workspace_id == workspace.id, ProductDocument.product_id == row.id,
+                    ProductDocument.document_key == document_key,
+                    ProductDocument.digest == sha256(data).hexdigest(),
+                )):
+                    continue
                 ingest_product_document(
-                    db, actor, row.id, document_key, file.name, file.read_bytes()
+                    db, actor, row.id, document_key, file.name, data
                 )
         by_id = {deal.id: deal for deal in active}
         for identifier, stage in zip(identifiers, STAGES, strict=True):
