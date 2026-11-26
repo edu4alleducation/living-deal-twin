@@ -20,7 +20,10 @@ test("collection shells stay visible while the first page is loading", async ({ 
 
 test("twin pages replace cursor pages, expose counts, and reset on filters", async ({ page }) => {
   await page.route(/\/api\/v1\/deals(?:\?.*)?$/, async (route) => {
-    const response = await route.fetch();
+    // Seed the mocked list from a valid fixture request; "page-two" is a test-only cursor.
+    const seedUrl = new URL(route.request().url());
+    seedUrl.searchParams.delete("cursor");
+    const response = await route.fetch({ url: seedUrl.href });
     const body = await response.json() as { items: Array<Record<string, unknown>>; next_cursor: string | null; total?: number };
     const url = new URL(route.request().url());
     const base = body.items[0] ?? {
@@ -75,7 +78,10 @@ test("twin pages replace cursor pages, expose counts, and reset on filters", asy
 
 test("company pages use replacement navigation and counted filter results", async ({ page }) => {
   await page.route(/\/api\/v1\/companies(?:\?.*)?$/, async (route) => {
-    const response = await route.fetch();
+    // Seed the mocked list from a valid fixture request; "page-two" is a test-only cursor.
+    const seedUrl = new URL(route.request().url());
+    seedUrl.searchParams.delete("cursor");
+    const response = await route.fetch({ url: seedUrl.href });
     const body = await response.json() as { items: Array<Record<string, unknown>>; next_cursor: string | null; total?: number };
     const url = new URL(route.request().url());
     const base = body.items[0] ?? {
@@ -116,7 +122,10 @@ test("company pages use replacement navigation and counted filter results", asyn
 
 test("company profile related twins replace cursor pages and reset on status", async ({ page }) => {
   await page.route(/\/api\/v1\/deals\?.*company_id=/, async (route) => {
-    const response = await route.fetch();
+    // Seed the mocked list from a valid fixture request; "page-two" is a test-only cursor.
+    const seedUrl = new URL(route.request().url());
+    seedUrl.searchParams.delete("cursor");
+    const response = await route.fetch({ url: seedUrl.href });
     const body = await response.json() as { items: Array<Record<string, unknown>>; next_cursor: string | null; total?: number };
     const url = new URL(route.request().url());
     const base = body.items[0] ?? {

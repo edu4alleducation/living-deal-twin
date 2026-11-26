@@ -1,5 +1,6 @@
 "use client";
 
+import { Icon } from "@/components/ui";
 import styles from "./collection-pagination.module.css";
 
 type CollectionPaginationProps = {
@@ -60,8 +61,11 @@ export function CollectionPagination({
           onClick={onPrevious}
           disabled={loading || !canPrevious}
           aria-label="上一页"
+          title="上一页"
         >
-          上一页
+          <span className={styles.previousIcon}>
+            <Icon name="chevron" size={18} />
+          </span>
         </button>
         <span className={styles.pageLabel} aria-live="polite">第 {currentPage} 页，共 {safePageCount} 页</span>
         <button
@@ -70,8 +74,9 @@ export function CollectionPagination({
           onClick={onNext}
           disabled={loading || !canNext}
           aria-label="下一页"
+          title="下一页"
         >
-          下一页
+          <Icon name="chevron" size={18} />
         </button>
       </div>
     </nav>
