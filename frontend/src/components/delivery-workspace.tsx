@@ -39,6 +39,7 @@ function transitArrival(departure: FormDataEntryValue | null, transit: FormDataE
 export function useSchedule(enabled = true) {
   const [schedule, setSchedule] = useState<Schedule | null>(null);
   const [error, setError] = useState("");
+  const [reloadToken, setReloadToken] = useState(0);
   useEffect(() => {
     if (!enabled) return;
     let active = true;
@@ -61,7 +62,7 @@ export function useSchedule(enabled = true) {
     void read();
     const interval = window.setInterval(() => {
       if (document.visibilityState === "visible") void read();
-    }, 3000);
+    }, 30000);
     window.addEventListener("focus", read);
     document.addEventListener("visibilitychange", read);
     return () => {
@@ -70,19 +71,24 @@ export function useSchedule(enabled = true) {
       window.removeEventListener("focus", read);
       document.removeEventListener("visibilitychange", read);
     };
-  }, [enabled]);
-  return { schedule, setSchedule, error };
+  }, [enabled, reloadToken]);
+  return { schedule, setSchedule, error, retry: () => setReloadToken(value => value + 1) };
 }
 
 export function useDeliveryCase(dealId: string, revision: number | undefined, enabled: boolean) {
   const [data, setData] = useState<Case | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const loaded = useRef<{ dealId: string; revision: number; attempt: number } | null>(null);
   useEffect(() => {
-    if (!enabled || revision === undefined) return;
+    if (!enabled) return;
+    // A deep link can start this read before the independent deal read finishes.
+    // Avoid refetching the same revision when that read catches up.
+    if (revision !== undefined && loaded.current?.dealId === dealId && loaded.current.revision >= revision && loaded.current.attempt === retry) return;
     let current = true;
     productApi.getDelivery(dealId).then(result => {
       if (!current) return;
+      loaded.current = { dealId, revision: result.revision, attempt: retry };
       setData(previous => previous && previous.revision > result.revision ? previous : result);
       setError("");
     }).catch(reason => {

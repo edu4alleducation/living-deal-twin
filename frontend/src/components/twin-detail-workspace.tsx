@@ -126,9 +126,10 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       if (document.visibilityState !== "visible" || checking) return;
       checking = true;
       try {
-        const latest = await productApi.getDeal(dealId);
-        if (!cancelled) {
-          setDeal(current => current?.id === latest.id && latest.revision > current.revision ? latest : current);
+        const latest = await productApi.getDealRevision(dealId);
+        if (latest.revision > (deal?.revision ?? 0)) {
+          const updated = await productApi.getDeal(dealId);
+          if (!cancelled) setDeal(current => current?.id === updated.id && updated.revision > current.revision ? updated : current);
         }
       } catch {
         // A transient refresh failure leaves the last loaded Twin available.
@@ -136,7 +137,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
         checking = false;
       }
     }
-    const timer = window.setInterval(() => void checkRevision(), 10_000);
+    const timer = window.setInterval(() => void checkRevision(), 30_000);
     window.addEventListener("focus", checkRevision);
     document.addEventListener("visibilitychange", checkRevision);
     return () => {
@@ -145,7 +146,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       window.removeEventListener("focus", checkRevision);
       document.removeEventListener("visibilitychange", checkRevision);
     };
-  }, [dealId, sessionState.session, editing, saving, busyAction]);
+  }, [dealId, deal?.revision, sessionState.session, editing, saving, busyAction]);
 
   const loadDeal = useCallback(async () => {
     try {

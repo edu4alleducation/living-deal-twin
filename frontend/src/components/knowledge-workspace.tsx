@@ -6,9 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { WorkspaceOnboarding } from "@/components/workspace-onboarding";
 import { PageEntrance } from "@/components/page-entrance";
-import { ApiError, productApi } from "@/lib/product-api/client";
+import { ApiError, getApiSource, productApi } from "@/lib/product-api/client";
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, formatDate, Icon, LoadingBlock, StatusPill } from "@/components/ui";
+import { regionLabel, shortRecordId } from "@/lib/display-format";
 
 import styles from "./knowledge-workspace.module.css";
 
@@ -72,6 +73,18 @@ function attributeValue(value: string, unit: string | null | undefined) {
   return `${value}${unit ? ` ${attributeUnit(unit)}` : ""}`;
 }
 
+function DescriptionText({ value, fallback }: { value: string | null | undefined; fallback: string }) {
+  const text = value?.trim();
+  if (!text) return <span className={styles.emptyInline}>{fallback}</span>;
+  if (text.length <= 180) return <span>{text}</span>;
+  const preview = text.slice(0, 180).trimEnd();
+  return <details className={styles.descriptionDetails}>
+    <summary>{preview}… <span>展开</span></summary>
+    <p>{text}</p>
+  </details>;
+}
+
+
 function jobStatusLabel(status: Job["status"]) {
   return ({ queued: "排队中", running: "处理中", needs_review: "等待复核", succeeded: "已完成", failed: "处理失败" } as Record<Job["status"], string>)[status];
 }
@@ -124,12 +137,12 @@ function CompanyOverview() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [companyError, setCompanyError] = useState<string | null>(null);
-  const [companySettledFor, setCompanySettledFor] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
 
   const loadKnowledge = useCallback(async () => {
     setLoading(true);
     setError(null);
+    setCompanyError(null);
     try {
       setKnowledge(await productApi.getKnowledge());
     } catch (reason) {
@@ -148,15 +161,13 @@ function CompanyOverview() {
   useEffect(() => {
     if (!manufacturerId) return;
     let cancelled = false;
+    if (getApiSource() === "backend") return () => { cancelled = true; };
     productApi.getCompany(manufacturerId).then((result) => {
       if (!cancelled) {
         setCompany(result);
-        setCompanyError(null);
       }
     }).catch((reason: unknown) => {
       if (!cancelled) setCompanyError(apiMessage(reason, "公司详情暂时无法读取，先显示已缓存的概要。"));
-    }).finally(() => {
-      if (!cancelled) setCompanySettledFor(manufacturerId);
     });
     return () => { cancelled = true; };
   }, [manufacturerId, reloadToken]);
@@ -170,10 +181,11 @@ function CompanyOverview() {
   if (!knowledge.manufacturer) return <EmptyState icon="building" title="公司知识尚未完成设置" description="工作区还没有可用的制造商。完成初始化后，这里会显示公司资料和产品列表。" />;
 
   const manufacturer = knowledge.manufacturer;
-  const registrationPlace = company?.jurisdiction ?? manufacturer.jurisdiction ?? "未提供";
-  const ready = !loading && !sessionState.loading && (companySettledFor === manufacturer.id || Boolean(companyError));
+  const companyDetails = getApiSource() === "backend" || company?.id !== manufacturer.id ? null : company;
+  const registrationPlace = regionLabel(companyDetails?.jurisdiction ?? manufacturer.jurisdiction);
+  const manufacturerDescription = companyDetails?.description ?? manufacturer.description;
 
-  return <PageEntrance ready={ready}>
+  return <PageEntrance ready={!loading}>
     <div className={styles.page}>
       {error || companyError ? <div className={styles.alertStack}>
         {companyError ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{companyError}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => setReloadToken((value) => value + 1)}><Icon name="refresh" size={13} />刷新</Button></div> : null}
@@ -186,7 +198,8 @@ function CompanyOverview() {
           <div className={styles.heroCopy}>
             <p className={styles.eyebrow}>公司档案</p>
             <h2 id="company-hero-title" className={styles.heroName}>{manufacturer.legal_name}</h2>
-            <p className={styles.heroDescription}>{company?.description ?? manufacturer.description ?? "公司介绍尚未补充。"}<span className={styles.heroMetaInline}> · 注册地 {registrationPlace}</span></p>
+            <div className={styles.heroDescription}><DescriptionText value={manufacturerDescription} fallback="公司介绍尚未补充。" /><span className={styles.heroMetaInline}> · 注册地 {registrationPlace}</span></div>
+            <span className={styles.recordId} title={`记录 ID：${manufacturer.id}`}>记录 ID {shortRecordId(manufacturer.id)}</span>
             {manufacturer.profile_details && Object.keys(manufacturer.profile_details).length ? <details className={styles.profileDetails}>
               <summary>展开公司档案</summary>
               {Object.entries(manufacturer.profile_details).map(([key, detail]) => <div key={key} className={styles.profileDetail}>
@@ -207,7 +220,7 @@ function CompanyOverview() {
             <div className={styles.profileFact}><span className={styles.profileLabel}>产品数量</span><strong>{knowledge.products.length}</strong></div>
             <div className={styles.profileFact}><span className={styles.profileLabel}>资料 / 待复核</span><strong>{knowledge.document_count} / {knowledge.proposed_claim_count}</strong></div>
           </div>
-          {company?.identifiers.length ? <div className={styles.identifierList}><span className={styles.profileLabel}>已记录标识</span>{company.identifiers.map((identifier) => <span key={`${identifier.scheme}:${identifier.value}`} className={styles.identifier}>{identifier.scheme} · {identifier.value}</span>)}</div> : null}
+          {companyDetails?.identifiers.length ? <div className={styles.identifierList}><span className={styles.profileLabel}>已记录标识</span>{companyDetails.identifiers.map((identifier) => <span key={`${identifier.scheme}:${identifier.value}`} className={styles.identifier}>{identifier.scheme} · {identifier.value}</span>)}</div> : null}
         </div>
 
         <div className={styles.productsSection}>
@@ -227,9 +240,10 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   const sessionState = useSession();
   const [knowledge, setKnowledge] = useState<Knowledge | null>(null);
   const [selectedProductId, setSelectedProductId] = useState<string | null>(null);
-  const [productDetailsSettledFor, setProductDetailsSettledFor] = useState<string | null>(null);
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [claims, setClaims] = useState<Claim[]>([]);
+  const [documentsLoadedFor, setDocumentsLoadedFor] = useState<string | null>(null);
+  const [claimsLoadedFor, setClaimsLoadedFor] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -280,29 +294,39 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   }, [loadKnowledge, reloadToken]);
 
   const selectedProductIdForEffect = selectedProduct?.id;
-  const selectedProductRevision = selectedProduct?.knowledge_revision;
   useEffect(() => {
     if (!selectedProductIdForEffect) return;
+    const needsDocuments = activeTab === "documents";
+    const needsClaims = activeTab === "specifications" || activeTab === "pending";
+    if (!needsDocuments && !needsClaims) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
       setDetailsLoading(true);
       setDetailsError(null);
       const subject = { type: "product" as const, id: selectedProductIdForEffect };
-      Promise.all([productApi.getDocuments(subject), productApi.getClaims(subject)]).then(([documentResult, claimResult]) => {
+      Promise.all([
+        needsDocuments ? productApi.getDocuments(subject) : Promise.resolve(null),
+        needsClaims ? productApi.getClaims(subject) : Promise.resolve(null),
+      ]).then(([documentResult, claimResult]) => {
         if (cancelled) return;
-        setDocuments(documentResult.items);
-        setClaims(claimResult.items);
+        if (documentResult) {
+          setDocuments(documentResult.items);
+          setDocumentsLoadedFor(selectedProductIdForEffect);
+        }
+        if (claimResult) {
+          setClaims(claimResult.items);
+          setClaimsLoadedFor(selectedProductIdForEffect);
+        }
       }).catch((reason: unknown) => {
         if (!cancelled) setDetailsError(apiMessage(reason, "产品资料暂时无法读取，请重试。"));
       }).finally(() => {
         if (!cancelled) {
           setDetailsLoading(false);
-          setProductDetailsSettledFor(selectedProductIdForEffect);
         }
       });
     }, 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [selectedProductIdForEffect, selectedProductRevision, detailsReloadToken]);
+  }, [activeTab, selectedProductIdForEffect, detailsReloadToken]);
 
   const reloadDetails = useCallback(() => setDetailsReloadToken((value) => value + 1), []);
 
@@ -473,7 +497,6 @@ function KnowledgeContent({ productId }: { productId?: string }) {
     }
   }
 
-  const proposedClaimCount = claims.filter((claim) => claim.status === "proposed").length;
   const selectedEvidence = selectedEvidenceId ? evidenceById[selectedEvidenceId] : undefined;
 
   if (loading && !knowledge) return <div className={`${styles.panel} signal-panel p-7`}><LoadingBlock lines={8} /></div>;
@@ -486,15 +509,22 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   if (!selectedProduct) return <InvalidProduct productId={productId ?? "unknown"} />;
 
   const manufacturer = knowledge.manufacturer;
-  const ready = Boolean(
-    selectedProduct &&
-    !loading &&
-    !sessionState.loading &&
-    productDetailsSettledFor === selectedProduct.id,
-  );
+  const selectedDocuments = documentsLoadedFor === selectedProduct.id ? documents : [];
+  const selectedClaims = claimsLoadedFor === selectedProduct.id ? claims : [];
+  const documentCount = knowledge.products.length === 1 && typeof knowledge.document_count === "number"
+    ? knowledge.document_count
+    : documentsLoadedFor === selectedProduct.id ? selectedDocuments.length : null;
+  const acceptedFactCount = claimsLoadedFor === selectedProduct.id
+    ? selectedClaims.filter((claim) => claim.status === "accepted").length
+    : null;
+  const proposedClaimCount = knowledge.proposed_claim_count === 0
+    ? 0
+    : claimsLoadedFor === selectedProduct.id
+      ? selectedClaims.filter((claim) => claim.status === "proposed").length
+      : null;
 
   return (
-    <PageEntrance ready={ready}>
+    <PageEntrance ready={!loading}>
       <div className={styles.page}>
       {toast || error ? <div className={styles.alertStack}>
         {toast ? <div className={styles.notice}><span className={styles.noticeMessage}><Icon name="check" size={15} />{toast}</span><button type="button" onClick={() => setToast(null)} className={styles.noticeClose}>关闭</button></div> : null}
@@ -504,7 +534,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       <section className={styles.productHero} aria-labelledby="product-hero-title">
         <div className={styles.productHeroIcon} aria-hidden="true"><Icon name="cube" size={34} /></div>
         <div className={styles.productHeroCopy}><p className={styles.eyebrow}>Product detail</p><h2 id="product-hero-title" className={styles.productHeroName}>{selectedProduct.sku}<span> · {selectedProduct.name}</span></h2><p className={styles.productHeroDescription}>制造商：{manufacturer.legal_name} · 知识版本 {selectedProduct.knowledge_revision}</p></div>
-        <div className={styles.productHeroMeta}><span>资料</span><strong>{documents.length}</strong><span>待复核</span><strong>{proposedClaimCount}</strong></div>
+        <div className={styles.productHeroMeta}><span>资料</span><strong>{documentCount ?? "—"}</strong><span>待复核</span><strong>{proposedClaimCount ?? "—"}</strong></div>
       </section>
 
       <nav className={styles.productTabs} role="tablist" aria-label="产品详情页签">
@@ -513,16 +543,16 @@ function KnowledgeContent({ productId }: { productId?: string }) {
           const index = tabs.indexOf(tab);
           const next = event.key === "ArrowRight" ? tabs[(index + 1) % tabs.length] : event.key === "ArrowLeft" ? tabs[(index + tabs.length - 1) % tabs.length] : event.key === "Home" ? tabs[0] : event.key === "End" ? tabs[tabs.length - 1] : undefined;
           if (next) { event.preventDefault(); setActiveTab(next); document.getElementById(`product-tab-${next}`)?.focus(); }
-        }} className={styles.productTab} onClick={() => setActiveTab(tab)}>{label}{tab === "pending" && proposedClaimCount ? <span className={styles.tabCount}>{proposedClaimCount}</span> : null}</button>)}
+        }} className={styles.productTab} onClick={() => setActiveTab(tab)}>{label}{tab === "pending" && proposedClaimCount !== null && proposedClaimCount > 0 ? <span className={styles.tabCount}>{proposedClaimCount}</span> : null}</button>)}
       </nav>
 
       {selectedEvidenceId ? <EvidenceInspector evidence={selectedEvidence} loading={evidenceLoadingId === selectedEvidenceId} error={evidenceError} onClose={() => { setSelectedEvidenceId(null); setEvidenceError(null); }} /> : null}
 
       <div className={styles.productTabPanel} role="tabpanel" id="product-tab-panel" aria-labelledby={`product-tab-${activeTab}`}>
-        {activeTab === "overview" ? <ProductOverviewPanel product={selectedProduct} documents={documents} acceptedClaims={claims.filter((claim) => claim.status === "accepted")} proposedClaimCount={proposedClaimCount} onSpecifications={() => setActiveTab("specifications")} onDocuments={() => setActiveTab("documents")} /> : null}
-        {activeTab === "specifications" ? <AcceptedFactsPanel product={selectedProduct} claims={claims.filter((claim) => claim.status === "accepted")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onCorrectionStart={(claim) => { setReviewClaimId(null); startCorrection(claim); }} onCorrectionDraft={setCorrectionDraft} onSubmitCorrection={(claim) => { void submitCorrection(claim); }} onCloseCorrection={() => setCorrectionClaimId(null)} onRetry={reloadDetails} /> : null}
-        {activeTab === "documents" ? <DocumentsPanel documents={documents} detailsLoading={detailsLoading} detailsError={detailsError} canUpload={canUpload} busyAction={busyAction} fileInputRef={fileInputRef} onFileSelected={onFileSelected} onOpen={openDocument} onRetry={reloadDetails} /> : null}
-        {activeTab === "pending" ? <PendingClaimsPanel claims={claims.filter((claim) => claim.status === "proposed")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} reviewClaimId={reviewClaimId} reviewReason={reviewReason} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onReviewStart={(claim) => { setReviewClaimId(claim.id); setCorrectionClaimId(null); }} onReviewReason={setReviewReason} onReview={(claim, decision) => { void reviewClaim(claim, decision); }} onClose={() => setReviewClaimId(null)} onRetry={reloadDetails} /> : null}
+        {activeTab === "overview" ? <ProductOverviewPanel product={selectedProduct} documentCount={documentCount} acceptedFactCount={acceptedFactCount} proposedClaimCount={proposedClaimCount} onSpecifications={() => setActiveTab("specifications")} onDocuments={() => setActiveTab("documents")} /> : null}
+        {activeTab === "specifications" ? <AcceptedFactsPanel product={selectedProduct} claims={selectedClaims.filter((claim) => claim.status === "accepted")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onCorrectionStart={(claim) => { setReviewClaimId(null); startCorrection(claim); }} onCorrectionDraft={setCorrectionDraft} onSubmitCorrection={(claim) => { void submitCorrection(claim); }} onCloseCorrection={() => setCorrectionClaimId(null)} onRetry={reloadDetails} /> : null}
+        {activeTab === "documents" ? <DocumentsPanel documents={selectedDocuments} detailsLoading={detailsLoading} detailsError={detailsError} canUpload={canUpload} busyAction={busyAction} fileInputRef={fileInputRef} onFileSelected={onFileSelected} onOpen={openDocument} onRetry={reloadDetails} /> : null}
+        {activeTab === "pending" ? <PendingClaimsPanel claims={selectedClaims.filter((claim) => claim.status === "proposed")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} reviewClaimId={reviewClaimId} reviewReason={reviewReason} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onReviewStart={(claim) => { setReviewClaimId(claim.id); setCorrectionClaimId(null); }} onReviewReason={setReviewReason} onReview={(claim, decision) => { void reviewClaim(claim, decision); }} onClose={() => setReviewClaimId(null)} onRetry={reloadDetails} /> : null}
       </div>
 
       {jobMessage ? <div className={`${styles.notice} ${styles.jobNotice}`}><span className={styles.noticeMessage}><Icon name={job?.status === "failed" ? "warning" : job?.status === "succeeded" ? "check" : "clock"} size={15} />{jobMessage}</span>{job ? <span>{jobStatusLabel(job.status)}</span> : null}</div> : null}
@@ -536,8 +566,8 @@ function InvalidProduct({ productId }: { productId: string }) {
   return <section className={styles.invalidProduct} role="alert" aria-labelledby="invalid-product-title"><div className={styles.invalidProductIcon}><Icon name="warning" size={22} /></div><h2 id="invalid-product-title">找不到这个产品</h2><p>产品编号「{productId}」不存在，或者已经不属于当前工作区。</p><Link href="/knowledge" className="signal-button">返回公司总览</Link></section>;
 }
 
-function ProductOverviewPanel({ product, documents, acceptedClaims, proposedClaimCount, onSpecifications, onDocuments }: { product: ProductSummary; documents: DocumentSummary[]; acceptedClaims: Claim[]; proposedClaimCount: number; onSpecifications: () => void; onDocuments: () => void }) {
-  return <section className={styles.summaryPanel} aria-labelledby="product-overview-title"><div className={styles.sectionLead}><div><p className={styles.eyebrow}>Overview</p><h2 id="product-overview-title" className={styles.panelTitle}>产品概览</h2><p className={styles.panelDescription}>从产品目录、来源资料和已接受事实快速了解当前可复用信息。</p></div><StatusPill tone={proposedClaimCount ? "warn" : "good"} dot>{proposedClaimCount ? `${proposedClaimCount} 条待复核` : "当前无待复核"}</StatusPill></div><div className={styles.summaryCards}><div className={styles.summaryCard}><span>产品型号</span><strong>{product.sku}</strong></div><div className={styles.summaryCard}><span>结构化规格</span><strong>{product.attributes.length}</strong></div><div className={styles.summaryCard}><span>已接受事实</span><strong>{acceptedClaims.length}</strong></div><div className={styles.summaryCard}><span>来源资料</span><strong>{documents.length}</strong></div></div><div className={styles.overviewAttributes}>{product.attributes.length ? product.attributes.map((attribute) => <div key={`${attribute.name}:${attribute.value}`} className={styles.attribute}><span className={styles.attributeLabel}>{attributeLabel(attribute.name)}</span><span className={styles.attributeValue}>{attributeValue(attribute.value, attribute.unit)}</span></div>) : <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p>}</div><div className={styles.overviewActions}><Button tone="quiet" className="signal-button" onClick={onSpecifications}><Icon name="layers" size={14} />查看规格与事实</Button><Button tone="quiet" className="signal-button" onClick={onDocuments}><Icon name="file" size={14} />查看产品资料</Button></div></section>;
+function ProductOverviewPanel({ product, documentCount, acceptedFactCount, proposedClaimCount, onSpecifications, onDocuments }: { product: ProductSummary; documentCount: number | null; acceptedFactCount: number | null; proposedClaimCount: number | null; onSpecifications: () => void; onDocuments: () => void }) {
+  return <section className={styles.summaryPanel} aria-labelledby="product-overview-title"><div className={styles.sectionLead}><div><h2 id="product-overview-title" className={styles.panelTitle}>产品概览</h2><p className={styles.panelDescription}>从产品目录、来源资料和已接受事实快速了解当前可复用信息。</p></div>{proposedClaimCount === null ? null : <StatusPill tone={proposedClaimCount ? "warn" : "good"} dot>{proposedClaimCount ? `${proposedClaimCount} 条待复核` : "当前无待复核"}</StatusPill>}</div><div className={styles.summaryCards}><div className={styles.summaryCard}><span>结构化规格</span><strong>{product.attributes.length}</strong></div><div className={styles.summaryCard}><span>已接受事实</span><strong>{acceptedFactCount ?? "—"}</strong></div><div className={styles.summaryCard}><span>来源资料</span><strong>{documentCount ?? "—"}</strong></div></div><div className={styles.overviewAttributes}>{product.attributes.length ? product.attributes.map((attribute) => <div key={`${attribute.name}:${attribute.value}`} className={styles.attribute}><span className={styles.attributeLabel}>{attributeLabel(attribute.name)}</span><span className={styles.attributeValue}>{attributeValue(attribute.value, attribute.unit)}</span></div>) : <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p>}</div><div className={styles.overviewActions}><Button tone="quiet" className="signal-button" onClick={onSpecifications}><Icon name="layers" size={14} />查看规格与事实</Button><Button tone="quiet" className="signal-button" onClick={onDocuments}><Icon name="file" size={14} />查看产品资料</Button></div></section>;
 }
 
 function AcceptedFactsPanel({ product, claims, detailsLoading, detailsError, canReview, busyAction, correctionClaimId, correctionDraft, evidenceById, evidenceLoadingId, onEvidence, onCorrectionStart, onCorrectionDraft, onSubmitCorrection, onCloseCorrection, onRetry }: { product: ProductSummary; claims: Claim[]; detailsLoading: boolean; detailsError: string | null; canReview: boolean; busyAction: string | null; correctionClaimId: string | null; correctionDraft: CorrectionDraft; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onCorrectionStart: (claim: Claim) => void; onCorrectionDraft: (draft: CorrectionDraft) => void; onSubmitCorrection: (claim: Claim) => void; onCloseCorrection: () => void; onRetry: () => void }) {

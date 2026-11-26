@@ -1,6 +1,6 @@
 import type { components } from "@/lib/generated/api";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
-import { backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
+import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
 import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
 type Schemas = components["schemas"];
 
@@ -11,12 +11,23 @@ let csrfToken = '';
 let sessionPromise: Promise<Session> | null = null;
 let source: 'fixtures' | 'backend' | null = null;
 export function getApiSource() { return source; }
-// Let the web proxy return its structured error after its 20-second upstream timeout.
-const responseTimeoutMs = 25_000;
+// Keep client reads above the web proxy's 60-second upstream timeout; mutations retain a shorter budget.
+const readResponseTimeoutMs = 65_000;
+const mutationResponseTimeoutMs = 25_000;
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
-    if (path !== '/session' && !csrfToken)
-        await productApi.getSession();
+// Share only reads that are currently in flight; completed responses are never cached.
+const pendingReads = new Map<string, Promise<unknown>>();
+function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+    const method = (init.method ?? "GET").toUpperCase();
+    if (method !== "GET" || init.signal) return performRequest<T>(path, init);
+    const key = JSON.stringify([path, [...new Headers(init.headers).entries()]]);
+    const existing = pendingReads.get(key);
+    if (existing) return existing as Promise<T>;
+    const pending = performRequest<T>(path, init).finally(() => { if (pendingReads.get(key) === pending) pendingReads.delete(key); });
+    pendingReads.set(key, pending);
+    return pending;
+}
+async function performRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
     const headers = new Headers(init.headers);
     headers.set('Accept', 'application/json');
     if (typeof init.body === 'string')
@@ -28,6 +39,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
         headers.set('Idempotency-Key', crypto.randomUUID());
     }
     let response: Response;
+    const responseTimeoutMs = ['GET', 'HEAD'].includes(init.method ?? 'GET') ? readResponseTimeoutMs : mutationResponseTimeoutMs;
     try {
         response = await fetch('/api/v1' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(responseTimeoutMs) });
     }
@@ -37,6 +49,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const hint = response.headers.get('X-Data-Source');
     if (hint === 'fixtures' || hint === 'backend')
         source = hint;
+    if (response.ok && !["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase())) pendingReads.clear();
     if (response.status === 204)
         return undefined as T;
     const payload = await response.json().catch(() => null);
@@ -100,8 +113,8 @@ export const productApi = {
             source === "backend" ? { items: (result as Schemas["TwinListResponse"]).items.map(backendDealListItem), next_cursor: result.next_cursor ?? null, total: result.total } : result as CountedPage<DealListItem>);
     },
     async getDeal(dealId: string): Promise<DealDetail> {
-        const path = '/deals/' + id(dealId);
-        return await inBackendMode() ? backendDeal(await request<Schemas["DealDetail"]>(path)) : request<DealDetail>(path);
+        const result = await request<Schemas["DealDetail"] | DealDetail>('/deals/' + id(dealId));
+        return source === "backend" ? backendDeal(result as Schemas["DealDetail"]) : result as DealDetail;
     },
     getDelivery: (dealId: string) => request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`),
     decideDelivery: (dealId: string, body: Schemas["QuoteDecision"]) =>
@@ -137,13 +150,13 @@ export const productApi = {
     },
     async getEvidence(dealId: string, evidenceId: string): Promise<Evidence> {
         const path = `/deals/${id(dealId)}/evidence/${id(evidenceId)}`;
-        if (!await inBackendMode()) return request<Evidence>(path);
-        const result = await request<Schemas["EvidenceDetail"]>(path);
-        return { ...result, language: null, translation_zh: null, highlight_verified: false };
+        const result = await request<Schemas["EvidenceDetail"] | Evidence>(path);
+        return source === "backend" ? { ...result, language: null, translation_zh: null, highlight_verified: false } : result as Evidence;
     },
-    async getActivity(dealId: string): Promise<Page<Activity>> {
-        if (await inBackendMode()) return { items: (await productApi.getDeal(dealId)).activity, next_cursor: null };
-        return request<Page<Activity>>(`/deals/${id(dealId)}/activity`);
+    getDealRevision: (dealId: string) => request<{ revision: number }>(`/deals/${id(dealId)}/revision`),
+    async getActivity(dealId: string, cursor?: string): Promise<Page<Activity>> {
+        const result = await request<{ items: Schemas["ActivityResponse"][]; next_cursor: string | null } | Page<Activity>>(`/deals/${id(dealId)}/activity` + query({ cursor, limit: 25 }));
+        return source === "backend" ? { items: result.items.map(event => backendActivity(event as Schemas["ActivityResponse"])), next_cursor: result.next_cursor } : result as Page<Activity>;
     },
     async listCompanies(filters: { q?: string; cursor?: string; limit?: number } = {}): Promise<CountedPage<CompanySummary>> {
         const path = '/companies' + query(filters);
@@ -153,18 +166,18 @@ export const productApi = {
     getSharedEvidence: (subject: { type: 'company' | 'product'; id: string }, evidenceId: string) => request<Evidence>('/evidence/' + id(evidenceId) + query({ subject_type: subject.type, subject_id: subject.id })),
     async getCompany(companyId: string): Promise<CompanyDetail> {
         const path = '/companies/' + id(companyId);
-        return await inBackendMode() ? backendCompanyDetail(await request<Schemas["CompanyDetail"]>(path)) : request<CompanyDetail>(path);
+        const result = await request<Schemas["CompanyDetail"] | CompanyDetail>(path);
+        return source === "backend" ? backendCompanyDetail(result as Schemas["CompanyDetail"]) : result as CompanyDetail;
     },
     getKnowledge: () => request<Knowledge>('/knowledge'),
     getClaims: (subject: Subject, status?: ReviewState) => request<Page<Claim>>('/claims' + query({ subject_type: subject.type, subject_id: subject.id, status })),
     async getDocuments(subject: Subject): Promise<Page<DocumentSummary>> {
         const path = '/documents' + query({ subject_type: subject.type, subject_id: subject.id });
-        if (subject.type !== "product" || !await inBackendMode()) {
-            return request<Page<DocumentSummary>>(path);
-        }
-        const result = await request<Page<Schemas["ProductDocumentVersion"]>>(path);
+        const result = await request<Page<Schemas["ProductDocumentVersion"]> | Page<DocumentSummary>>(path);
+        if (subject.type !== "product" || source !== "backend") return result as Page<DocumentSummary>;
+        const backendResult = result as Page<Schemas["ProductDocumentVersion"]>;
         return {
-            items: result.items.map(row => ({
+            items: backendResult.items.map(row => ({
                 id: row.id, title: row.filename, subject, updated_at: row.created_at,
                 latest_version: {
                     id: row.id, version_no: row.version, file_name: row.filename,
@@ -188,7 +201,8 @@ export const productApi = {
     },
     async getJob(jobId: string): Promise<Job> {
         const path = '/jobs/' + id(jobId);
-        return await inBackendMode() ? backendJob(await request<Schemas["JobStatus"]>(path)) : request<Job>(path);
+        const result = await request<Schemas["JobStatus"] | Job>(path);
+        return source === "backend" ? backendJob(result as Schemas["JobStatus"]) : result as Job;
     },
     async refreshDeal(dealId: string, revision: number): Promise<JobAccepted> {
         const path = `/deals/${id(dealId)}/refresh`;

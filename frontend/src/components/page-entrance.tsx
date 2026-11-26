@@ -1,14 +1,9 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 
-import { LoadingBlock } from "@/components/ui";
-
-/** Reveal the first complete page once; later filters keep their controls mounted. */
+/** Keep the page shell mounted while section-local data settles. */
 export function PageEntrance({ ready, children }: { ready: boolean; children: ReactNode }) {
-  const [hasEntered, setHasEntered] = useState(ready);
-  if (ready && !hasEntered) setHasEntered(true);
-
-  if (!ready && !hasEntered) return <LoadingBlock lines={5} />;
+  void ready;
   return <div className="motion-page-cohort">{children}</div>;
 }

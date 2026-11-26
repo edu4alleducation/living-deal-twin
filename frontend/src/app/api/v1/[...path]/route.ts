@@ -30,7 +30,7 @@ async function handle(request: Request, context: Context) {
             if (value)
                 headers.set(key, value);
         }
-        const response = await fetch(target, { method: request.method, headers, body: ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer(), redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(20000) });
+        const response = await fetch(target, { method: request.method, headers, body: ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer(), redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(["GET", "HEAD"].includes(request.method) ? 60000 : 20000) });
         const output = new Headers(response.headers);
         for (const key of ["content-encoding", "content-length", "transfer-encoding", "connection"])
             output.delete(key);

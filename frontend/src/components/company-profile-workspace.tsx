@@ -90,6 +90,8 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
   const [documents, setDocuments] = useState<DocumentSummary[]>([]);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [loading, setLoading] = useState(true);
+  const [recordsLoading, setRecordsLoading] = useState(true);
+  const [recordsError, setRecordsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [dealFilter, setDealFilter] = useState<"active" | "archived">("active");
@@ -108,23 +110,40 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
     const timer = window.setTimeout(() => {
       setLoading(true);
       setError(null);
-      const subject: Subject = { type: "company", id: companyId };
-      Promise.all([
-        productApi.getCompany(companyId),
-        productApi.getDocuments(subject),
-        productApi.getClaims(subject),
-      ])
-        .then(([companyResult, documentResult, claimResult]) => {
-          if (cancelled) return;
-          setCompany(companyResult);
-          setDocuments(documentResult.items);
-          setClaims(claimResult.items);
+      productApi.getCompany(companyId)
+        .then((companyResult) => {
+          if (!cancelled) setCompany(companyResult);
         })
         .catch((reason: unknown) => {
           if (!cancelled) setError(apiMessage(reason, "公司资料暂时无法读取，请重试。"));
         })
         .finally(() => {
           if (!cancelled) setLoading(false);
+        });
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [companyId, reloadToken]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      setRecordsLoading(true);
+      setRecordsError(null);
+      const subject: Subject = { type: "company", id: companyId };
+      Promise.all([productApi.getDocuments(subject), productApi.getClaims(subject)])
+        .then(([documentResult, claimResult]) => {
+          if (cancelled) return;
+          setDocuments(documentResult.items);
+          setClaims(claimResult.items);
+        })
+        .catch((reason: unknown) => {
+          if (!cancelled) setRecordsError(apiMessage(reason, "公司资料详情暂时无法读取，请重试。"));
+        })
+        .finally(() => {
+          if (!cancelled) setRecordsLoading(false);
         });
     }, 0);
     return () => {
@@ -237,6 +256,8 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
       company={company}
       documents={documents}
       claims={claims}
+      recordsLoading={recordsLoading}
+      recordsError={recordsError}
       dealFilter={dealFilter}
       setDealFilter={setDealFilter}
       deals={deals}
@@ -263,6 +284,8 @@ type CompanyProfileLayoutProps = {
   company: CompanyDetail;
   documents: DocumentSummary[];
   claims: Claim[];
+  recordsLoading: boolean;
+  recordsError: string | null;
   dealFilter: "active" | "archived";
   setDealFilter: (value: "active" | "archived") => void;
   deals: DealListItem[];
@@ -287,6 +310,8 @@ function CompanyProfileLayout({
   company,
   documents,
   claims,
+  recordsLoading,
+  recordsError,
   dealFilter,
   setDealFilter,
   deals,
@@ -433,7 +458,19 @@ function CompanyProfileLayout({
         ) : null}
       </section>
 
-      {documents.length || visibleClaims.length ? (
+      {recordsLoading ? (
+        <section className={styles.recordsGrid} aria-label="公司资料详情">
+          <article className={styles.recordPanel}>
+            <LoadingBlock lines={5} />
+          </article>
+        </section>
+      ) : recordsError ? (
+        <section className={styles.recordsGrid} aria-label="公司资料详情">
+          <article className={styles.recordPanel}>
+            <ErrorState message={recordsError} onRetry={reload} />
+          </article>
+        </section>
+      ) : documents.length || visibleClaims.length ? (
         <section className={styles.recordsGrid} aria-label="公司资料详情">
           {documents.length ? (
             <article className={styles.recordPanel}>
