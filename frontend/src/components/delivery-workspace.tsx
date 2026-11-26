@@ -167,6 +167,18 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
     }
   }
 
+  if (data.phase === "completed" && data.record.completion) {
+    const receipt = data.record.completion;
+    return <section ref={tradeSection} className={`${styles.workspace} ${styles.quoteWorkflow} glass-panel my-5 rounded-2xl p-4 sm:p-5`} aria-label="交付记录">
+      <header className={styles.quoteHeader}>
+        <h2 className="text-base font-semibold text-white">交付记录</h2>
+        <StatusPill tone="good">已交付</StatusPill>
+      </header>
+      <p className={styles.stageText}>{shortDate(receipt.at)}（北京时间） · {receipt.text}</p>
+      <a href={`/api/v1/deals/${dealId}/documents/${receipt.document_id}/file`} className="text-sm text-sky-300 hover:underline">下载签收单</a>
+    </section>;
+  }
+
   const rejectionText = displayBusinessText(data.record.rejected?.text);
   const orderText = displayBusinessText(data.record.order?.text);
   const tradeReviews = data.trade_reviews ?? [];

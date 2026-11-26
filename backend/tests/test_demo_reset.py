@@ -148,3 +148,42 @@ def test_demo_reset_restores_seed_and_allows_identical_feishu_pdfs(webhooks):
     assert client.post(RESET, json=CONFIRMATION).json()["deleted_deals"] == 0
     with sessions() as db:
         assert db.get(Deal, SYNTHETIC_DEAL_ID).revision == initial_revision + 2
+
+
+def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webhooks):
+    client, _, _, _, sessions = webhooks
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        buyer_receipt = {
+            "actor": str(deal.created_by),
+            "at": "2026-11-24T15:20:00+08:00",
+        }
+        deal.commercial_stage = "won"
+        deal.delivery = {
+            "order": buyer_receipt,
+            "completion": {**buyer_receipt, "document_id": str(uuid4()), "text": "六台已签收"},
+        }
+        db.flush()
+        capture_baseline(db, DEMO_WORKSPACE_ID, [deal.id])
+
+    route = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}"
+    delivery = client.get(f"{route}/delivery").json()
+    assert delivery["phase"] == "completed"
+    assert delivery["record"]["completion"]["text"] == "六台已签收"
+    assert client.get("/api/v1/delivery/schedule").json()["orders"] == []
+    assert client.get(route).json()["delivery_completed"]
+    assert client.get("/api/v1/deals?status=active").json()["items"][0]["delivery_completed"]
+    response = client.post(
+        f"{route}/delivery/decision",
+        json={"base_revision": delivery["revision"], "decision": "reject_deal", "reason": "Cancel"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "delivery_completed"
+
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        deal.delivery = None
+        deal.revision += 1
+    assert client.post(RESET, json=CONFIRMATION).status_code == 200
+    assert client.get(f"{route}/delivery").json()["phase"] == "completed"
+    assert client.get("/api/v1/delivery/schedule").json()["orders"] == []

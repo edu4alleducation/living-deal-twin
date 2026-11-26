@@ -271,14 +271,16 @@ function DealCard({ deal }: { deal: DealListItem }) {
   const activeJob = deal.active_jobs[0];
   const counterparty = visibleCounterparty(deal);
   const nextStep = getListNextStep(deal);
-  return <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, lifecycleLabel(deal.status), `评估建议：${recommendationLabel(deal.recommendation_state)}`, `商业阶段：${stageLabel(deal.commercial_stage)}`, `下一步：${nextStep}`, `最近更新：${relativeDate(deal.updated_at)}`].filter(Boolean).join(" · ")} className={`signal-card ${styles.deal}`}>
+  const stage = deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage);
+  const recommendation = deal.delivery_completed ? "已签收" : recommendationDisplay(deal.recommendation_state);
+  return <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, lifecycleLabel(deal.status), `评估建议：${recommendation}`, `商业阶段：${stage}`, `下一步：${nextStep}`, `最近更新：${relativeDate(deal.updated_at)}`].filter(Boolean).join(" · ")} className={`signal-card ${styles.deal}`}>
     <div className={styles.dealPrimary}>
       <h3 title={deal.title}>{deal.title}</h3>
       {counterparty ? <p className={styles.counterparty}>{counterparty}</p> : null}
       {activeJob ? <div className={styles.primaryMeta}><span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span></div> : null}
     </div>
-    <div className={styles.dealMeta}><span className={styles.mobileLabel}>评估建议</span><span className={styles.recommendation} data-state={deal.recommendation_state}>{recommendationDisplay(deal.recommendation_state)}</span></div>
-    <div className={styles.dealMeta}><span className={styles.mobileLabel}>商业阶段</span><span className={styles.stage}>{stageLabel(deal.commercial_stage)}</span></div>
+    <div className={styles.dealMeta}><span className={styles.mobileLabel}>评估建议</span><span className={styles.recommendation} data-state={deal.recommendation_state}>{recommendation}</span></div>
+    <div className={styles.dealMeta}><span className={styles.mobileLabel}>商业阶段</span><span className={styles.stage}>{stage}</span></div>
     <div className={styles.next}><span className={styles.mobileLabel}>下一步</span><span className={styles.nextText}>{nextStep}</span></div>
     <div className={styles.date}><span className={styles.mobileLabel}>最近更新</span>{relativeDate(deal.updated_at)}</div>
     <span className={styles.arrow} aria-hidden="true"><Icon name="arrow" size={18} /></span>

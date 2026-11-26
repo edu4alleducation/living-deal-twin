@@ -740,6 +740,13 @@ def _recorded_fact(
     review_note = ("\n证据待复核：" if chinese else "\nEvidence pending review: ") + (
         "\n".join(reviews)
     ) if reviews else ""
+    if delivery.record.completion and kind in {"quote", "quote_overview", "missing", "timeline", "inspection"}:
+        receipt = delivery.record.completion
+        completed_at = _local_time(receipt.at)
+        return (
+            f"已交付 · {completed_at}（北京时间）。{receipt.text or ''}" if chinese
+            else f"Delivery completed on {completed_at} Beijing time. See the receiving record."
+        )
     if kind == "quote_overview":
         return "\n".join(
             _recorded_fact(db, item, deal, opportunity, delivery, order, question)

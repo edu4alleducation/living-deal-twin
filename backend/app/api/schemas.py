@@ -194,6 +194,7 @@ class DealListItem(StrictModel):
     status: DealStatus
     counterparty_name: str | None = None
     commercial_stage: CommercialStage = CommercialStage.evaluating
+    delivery_completed: bool = False
     recommendation_state: RecommendationState = RecommendationState.investigate
     next_action: ActionResponse | None = None
     updated_at: datetime
@@ -221,6 +222,7 @@ class DealDetail(StrictModel):
     title: str
     status: DealStatus
     commercial_stage: CommercialStage = CommercialStage.evaluating
+    delivery_completed: bool = False
     manufacturer: DealCompany | None = None
     product: DealProduct | None = None
     documents: list[DealDocument] = Field(default_factory=list)

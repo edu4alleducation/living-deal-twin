@@ -92,6 +92,10 @@ class Receipt(StrictModel):
     text: str | None = None
 
 
+class CompletionReceipt(Receipt):
+    document_id: UUID
+
+
 class RecoveryLead(StrictModel):
     title: str = Field(min_length=1, max_length=150)
     url: HttpUrl
@@ -179,6 +183,7 @@ class DeliveryRecord(StrictModel):
     quote_history: list[QuotePacket] = Field(default_factory=list)
     accepted_risks: list[RiskAcceptance] = Field(default_factory=list)
     order: Receipt | None = None
+    completion: CompletionReceipt | None = None
     rejected: Receipt | None = None
     inputs: DeliveryInputs | None = None
     disruption: Disruption | None = None
@@ -196,7 +201,7 @@ class TradeReviewItem(StrictModel):
 
 class DeliveryCase(StrictModel):
     revision: int
-    phase: Literal["review", "awaiting_buyer", "ongoing", "rejected"]
+    phase: Literal["review", "awaiting_buyer", "ongoing", "completed", "rejected"]
     blockers: list[str]
     screening_hold: bool = False
     record: DeliveryRecord
@@ -616,6 +621,8 @@ def case_view(db: Session, deal: Deal) -> DeliveryCase:
     record = record_for(deal)
     if deal.commercial_stage == "lost" or record.rejected:
         return DeliveryCase(revision=deal.revision, phase="rejected", blockers=[], record=record)
+    if record.completion:
+        return DeliveryCase(revision=deal.revision, phase="completed", blockers=[], record=record)
     current_findings = list(db.scalars(select(Finding).where(
         Finding.workspace_id == deal.workspace_id,
         Finding.deal_id == deal.id,
@@ -724,6 +731,8 @@ def decide_quote(
     deal = lock_deal(db, identity, deal_id)
     current = case_view(db, deal)
     record = current.record
+    if current.phase == "completed":
+        raise APIError(409, "delivery_completed", "订单已交付。")
     if current.phase == "rejected":
         if decision == "reject_deal":
             return current, None
@@ -906,7 +915,7 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
         Deal.commercial_stage == "won", Deal.delivery.is_not(None),
     ).order_by(Deal.id)):
         record = record_for(deal)
-        if record.order:
+        if record.order and not record.completion:
             orders.append(ScheduledOrder(
                 deal_id=deal.id, title=deal.title, record=record, revision=deal.revision
             ))

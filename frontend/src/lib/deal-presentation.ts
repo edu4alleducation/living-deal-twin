@@ -47,6 +47,7 @@ export function sortOpenActions(deal: DealDetail): Action[] {
 
 export function getListNextStep(deal: DealListItem): string {
   if (deal.status === "archived") return "已归档";
+  if (deal.delivery_completed) return "查看签收记录";
   if (deal.commercial_stage === "lost") return "商机已结束";
   const title = displayBusinessText(deal.next_action?.title);
   if (title) return title;
@@ -61,6 +62,9 @@ export function getListNextStep(deal: DealListItem): string {
 export function getDetailNextStep(deal: DealDetail, commercial?: Schemas["DeliveryCase"] | null, order?: Schemas["ScheduledOrder"]): DealNextStep {
   if (deal.status === "archived") return { stage: "已归档", text: "此商机已归档", context: null };
   if (deal.commercial_stage === "lost" || commercial?.phase === "rejected") return { stage: "已结束", text: "商机已结束", context: null };
+  if (deal.delivery_completed || commercial?.phase === "completed") {
+    return { stage: "已交付", text: "查看签收记录", context: "commercial" };
+  }
   const stage = commercial?.phase === "ongoing" || deal.commercial_stage === "won" ? "履约中"
     : commercial?.phase === "awaiting_buyer" ? "待买方确认"
     : deal.commercial_stage === "preparing_quote" ? "准备报价"

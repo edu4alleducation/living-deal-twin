@@ -53,6 +53,7 @@
       }
     ],
     "commercial_stage": "evaluating",
+    "delivery_completed": false,
     "documents": [],
     "findings": [
       {

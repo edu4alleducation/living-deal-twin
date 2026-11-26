@@ -1846,6 +1846,9 @@ def _delivery_notification(
     from app.services import delivery
 
     case_view = delivery.case_view(db, deal)
+    if case_view.phase == "completed":
+        return _card("已交付", deal.title, _case_link(settings, deal.id),
+                     sections=(("收货记录", case_view.record.completion.text),), template="green")
     if case_view.phase == "rejected":
         receipt = case_view.record.rejected
         return _card(

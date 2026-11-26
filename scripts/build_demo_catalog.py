@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from demo_portfolio_data import PROJECTS
 from reportlab.lib.colors import HexColor, white
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.utils import simpleSplit
@@ -9,13 +10,22 @@ from reportlab.pdfgen.canvas import Canvas
 
 ROOT = Path(__file__).resolve().parents[1] / "output" / "pdf" / "catalog-demo"
 CATALOG = ROOT / "Company library"
+PORTFOLIO = ROOT / "Portfolio documents"
 REHEARSAL = ROOT / "Feishu uploads"
 INK = HexColor("#113044")
 ACCENT = HexColor("#137968")
 SUBTLE = HexColor("#516777")
 
 
-def make_pdf(path, code, title, pages, *, organization="HUALAN PUMP SYSTEMS"):
+def make_pdf(
+    path,
+    code,
+    title,
+    pages,
+    *,
+    organization="HUALAN PUMP SYSTEMS",
+    footer="SYNTHETIC DEMO SPECIMEN  /  No certification or commercial commitment",
+):
     path.parent.mkdir(parents=True, exist_ok=True)
     canvas = Canvas(str(path), pagesize=A4, invariant=1)
     canvas.setTitle(title)
@@ -53,7 +63,7 @@ def make_pdf(path, code, title, pages, *, organization="HUALAN PUMP SYSTEMS"):
         canvas.drawString(
             47,
             39,
-            "SYNTHETIC DEMO SPECIMEN  /  No certification or commercial commitment",
+            footer,
         )
         canvas.drawRightString(548, 39, f"{page_no} / {len(pages)}")
         canvas.showPage()
@@ -322,15 +332,14 @@ def rehearsal():
     cases = [
         (
             "01-dt96-multi-item-rfq.pdf",
-            "RFQ-HB-062 / 2026-11-27",
+            "KW-26-062 / 2026-11-27",
             "Request for quotation",
-            "HARBOR BIRCH PROCUREMENT",
+            "KANALWERK VERSORGUNGSTECHNIK GMBH",
             [
                 (
                     "Purchase request",
                     [
-                        "SIMULATED BUYER ENQUIRY",
-                        "Buyer: Harbor Birch Industrial Test Buyers. Destination: Germany.",
+                        "Buyer: Kanalwerk Versorgungstechnik GmbH. Destination: Germany.",
                         "Please quote the pump and controller items in the purchase schedule below.",
                         "Line 1 | DT-96 | Quantity: 3 units | Industrial centrifugal pump",
                         "Line 2 | HL-C90 | Quantity: 2 units | Electric fire pump control panel",
@@ -349,15 +358,14 @@ def rehearsal():
         ),
         (
             "02-hlf160-evidence-gap-rfq.pdf",
-            "RFQ-SB-118 / 2026-11-27",
+            "FB-26-118 / 2026-11-27",
             "Request for quotation",
-            "SILVER BIRCH TEST BUYERS",
+            "FALKENRIED BRANDSCHUTZTECHNIK GMBH",
             [
                 (
                     "Purchase request",
                     [
-                        "SIMULATED BUYER ENQUIRY",
-                        "Buyer: Silver Birch Industrial Test Buyers. Destination: Germany.",
+                        "Buyer: Falkenried Brandschutztechnik GmbH. Destination: Germany.",
                         "Please quote the electrically driven vertical turbine fire pump and controller listed below.",
                         "Line 1 | HL-F160 | Quantity: 2 units | Electric vertical turbine fire pump",
                         "Line 2 | HL-C90 | Quantity: 2 units | Electric fire pump control panel",
@@ -413,9 +421,86 @@ def rehearsal():
         ),
     ]
     for filename, code, title, organization, pages in cases:
-        make_pdf(REHEARSAL / filename, code, title, pages, organization=organization)
+        make_pdf(
+            REHEARSAL / filename,
+            code,
+            title,
+            pages,
+            organization=organization,
+            footer="Controlled copy  /  Refer to the document number and revision",
+        )
+
+
+def portfolio_files():
+    footer = "Controlled copy  /  Refer to the document number and revision"
+    for project in PROJECTS:
+        make_pdf(
+            PORTFOLIO / f"{project.reference}-procurement-brief.pdf",
+            f"{project.reference} / Issue 1",
+            "Procurement brief",
+            [
+                (
+                    "Purchase schedule",
+                    (
+                        f"Buyer: {project.buyer}. Destination: {project.country}.",
+                        f"Installation location: {project.site}.",
+                        *(
+                            f"Line {index} | {sku} | Quantity: {count} units | {description}"
+                            for index, (sku, count, description) in enumerate(
+                                project.items, 1
+                            )
+                        ),
+                        "Technical scope:",
+                        project.specification,
+                        "Delivery and commercial terms:",
+                        project.commercial_terms,
+                    ),
+                ),
+            ],
+            organization=project.buyer.upper(),
+            footer=footer,
+        )
+    make_pdf(
+        PORTFOLIO / "NK-26118-flow-verification-addendum.pdf",
+        "NK-26118 / QA-96-411 / Rev A",
+        "Flow verification addendum",
+        [
+            (
+                "Nordvik cooling-loop build",
+                (
+                    "Unit: DT-96, serial HPS-D96-411. Impeller: 198 mm after trim.",
+                    "DT-96 measured water flow 101 m3/h at 30 m head.",
+                    "Witness disposition: Comparison with the 202 mm reference unit is required before release.",
+                    "Retain raw meter readings and the approved impeller drawing with the release pack.",
+                ),
+            ),
+        ],
+        footer=footer,
+    )
+
+    make_pdf(
+        PORTFOLIO / "TC-26-087-goods-receipt.pdf",
+        "GRN-SG-261124 / Release 2",
+        "Goods receiving note",
+        [
+            (
+                "Jurong plant fire-controls retrofit",
+                (
+                    "Purchase order: TC-26-087. Receiving location: Jurong plant, Singapore.",
+                    "Release 1: three HL-C90 cabinets received 17 November 2026 under GRN-SG-261117.",
+                    "Six HL-C90 cabinets received in full across both releases.",
+                    "Final release: three cabinets received 24 November 2026 at 15:20 SGT.",
+                    "Receiving staff checked the cabinet identification labels, outer packaging and terminal schedules. No discrepancies were recorded.",
+                    "Disposition: Released to the electrical installation team. Purchase order receiving complete.",
+                ),
+            ),
+        ],
+        organization="TEMBUSU CONTROLS PTE. LTD.",
+        footer=footer,
+    )
 
 
 if __name__ == "__main__":
+    portfolio_files()
     print(f"Generated {len(list(library()))} catalog PDFs.")
     rehearsal()

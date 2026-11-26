@@ -487,6 +487,7 @@ def _detail(
         title=deal.title,
         status=_status(deal.lifecycle_state),
         commercial_stage=CommercialStage(deal.commercial_stage),
+        delivery_completed=bool((deal.delivery or {}).get("completion")),
         manufacturer=DealCompany(
             id=manufacturer.id,
             legal_name=manufacturer.legal_name,
@@ -792,6 +793,7 @@ def list_deals(
                 revision=deal.revision,
                 status=_status(deal.lifecycle_state),
                 commercial_stage=CommercialStage(deal.commercial_stage),
+                delivery_completed=bool((deal.delivery or {}).get("completion")),
                 recommendation_state=_recommendation(deal).state,
                 next_action=next_actions.get(deal.id) if deal.lifecycle_state == "active" else None,
                 counterparty_name=counterparty_names.get(deal.id),

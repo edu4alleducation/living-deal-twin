@@ -79,7 +79,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" : "overview");
   const deliveryCase = useDeliveryCase(dealId, deal?.revision, activeTab === "commercial");
-  const ongoing = deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won";
+  const ongoing = !deal?.delivery_completed && (deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won");
   const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(() => peekApiRead("getActivity", dealId) ?? null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -516,7 +516,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
     </div>
     <header className={styles.heading}>
       <h1>{deal.title}</h1>
-      <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : stageLabel(deal.commercial_stage)}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+      <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
     </header>
     <nav className={styles.detailNav} aria-label="商机详情">
       <button type="button" aria-current={currentTab === "overview" ? "page" : undefined} onClick={() => setActiveTab("overview")}>概览</button>

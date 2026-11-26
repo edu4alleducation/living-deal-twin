@@ -202,6 +202,8 @@ def update_delivery(
     case = lock_deal(db, identity, deal_id)
     require_revision(case, body.base_revision)
     record = delivery.record_for(case)
+    if record.completion:
+        raise APIError(409, "delivery_completed", "订单已交付。")
     if not record.order or case.commercial_stage != "won":
         raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
     if record.inputs == body.inputs:

@@ -312,7 +312,7 @@ function deliveryTwin(primary: DealDetail): DealDetail {
     return deal;
 }
 function initial(): State {
-    const deal = clone(changed) as DealDetail;
+    const deal = { ...clone(changed), delivery_completed: false } as DealDetail;
     deal.title = 'P100 工业泵 · 德国供货合作';
     deal.manufacturer.legal_name = '华源流体设备';
     deal.manufacturer.description = '工业流体设备制造商 · 产品资料由团队共享';
@@ -504,7 +504,7 @@ function complete(state: State, entry: FixtureJob) {
         const changedActions: string[] = [];
         if (claim.kind === 'test_result' && entry.accept && JSON.stringify(claim.value) === JSON.stringify(proposed.items[0].value)) {
             const priorFinding=state.deal.findings.find(f=>f.check_key==='p100_model_test_report');
-            const resolved = (clone(updated) as DealDetail).findings.find(f => f.check_key === 'p100_model_test_report')!;
+            const resolved = (clone(updated.findings) as DealDetail['findings']).find(f => f.check_key === 'p100_model_test_report')!;
             resolved.id=crypto.randomUUID();
             resolved.explanation = '已接受的 P100 型号测试样例支持该项要求。交易方筛查状态保持待确认。';
             resolved.created_revision = state.deal.revision + 1;
@@ -769,7 +769,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             const stage = url.searchParams.get('commercial_stage');
             if (stage)
                 items = items.filter(d => d.commercial_stage === stage);
-            return finish(paginate(url, items.map(d => ({ id: d.id, title: d.title, revision: d.revision, status: d.status, updated_at: d.updated_at, counterparty_name: d.parties[1]?.company_name ?? null, commercial_stage: d.commercial_stage, recommendation_state: d.recommendation.state, next_action: (() => { const action = sortOpenActions(d)[0]; return action ? { id: action.id, title: action.title } : null; })(), active_jobs: d.active_jobs }))));
+            return finish(paginate(url, items.map(d => ({ id: d.id, title: d.title, revision: d.revision, status: d.status, updated_at: d.updated_at, counterparty_name: d.parties[1]?.company_name ?? null, commercial_stage: d.commercial_stage, delivery_completed: d.delivery_completed, recommendation_state: d.recommendation.state, next_action: (() => { const action = sortOpenActions(d)[0]; return action ? { id: action.id, title: action.title } : null; })(), active_jobs: d.active_jobs }))));
         }
         if (path[0] === 'deals' && path[1] === DELIVERY_TWIN_ID) {
             requireDeliveryDeal(state, path[1]);

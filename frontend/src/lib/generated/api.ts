@@ -1226,6 +1226,28 @@ export interface components {
             /** Legal Name */
             legal_name: string;
         };
+        /** CompletionReceipt */
+        CompletionReceipt: {
+            /**
+             * Actor
+             * Format: uuid
+             */
+            actor: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Message Id */
+            message_id?: string | null;
+            /** Text */
+            text?: string | null;
+        };
         /** ComplianceFiltersResponse */
         ComplianceFiltersResponse: {
             /** Companies */
@@ -1354,6 +1376,11 @@ export interface components {
             activity: components["schemas"]["ActivityResponse"][];
             /** @default evaluating */
             commercial_stage: components["schemas"]["CommercialStage"];
+            /**
+             * Delivery Completed
+             * @default false
+             */
+            delivery_completed: boolean;
             /** Documents */
             documents?: components["schemas"]["DealDocument"][];
             /** Findings */
@@ -1432,6 +1459,11 @@ export interface components {
             commercial_stage: components["schemas"]["CommercialStage"];
             /** Counterparty Name */
             counterparty_name?: string | null;
+            /**
+             * Delivery Completed
+             * @default false
+             */
+            delivery_completed: boolean;
             /**
              * Id
              * Format: uuid
@@ -1541,7 +1573,7 @@ export interface components {
              * Phase
              * @enum {string}
              */
-            phase: "review" | "awaiting_buyer" | "ongoing" | "rejected";
+            phase: "review" | "awaiting_buyer" | "ongoing" | "completed" | "rejected";
             /** Qa Owner */
             qa_owner?: string | null;
             record: components["schemas"]["DeliveryRecord"];
@@ -1595,6 +1627,7 @@ export interface components {
             accepted_risks?: components["schemas"]["RiskAcceptance"][];
             /** Approved Findings */
             approved_findings?: string[];
+            completion?: components["schemas"]["CompletionReceipt"] | null;
             disruption?: components["schemas"]["Disruption"] | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
             latest_update?: components["schemas"]["Receipt"] | null;

@@ -736,7 +736,7 @@ function DealRow({ deal, companyId }: { deal: DealListItem; companyId: string })
       <div className={styles.dealCopy}>
         <h3 title={deal.title}>{deal.title}</h3>
         <p>
-          {counterparty ? `${counterparty} · ` : ""}{stageLabel(deal.commercial_stage)}
+          {counterparty ? `${counterparty} · ` : ""}{(deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}
         </p>
       </div>
       <div className={styles.dealMeta}>

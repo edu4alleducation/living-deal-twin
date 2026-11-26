@@ -633,6 +633,55 @@
         "title": "CompanySummary",
         "type": "object"
       },
+      "CompletionReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "actor": {
+            "format": "uuid",
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "actor",
+          "at",
+          "document_id"
+        ],
+        "title": "CompletionReceipt",
+        "type": "object"
+      },
       "ComplianceFiltersResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1111,6 +1160,11 @@
             "$ref": "#/components/schemas/CommercialStage",
             "default": "evaluating"
           },
+          "delivery_completed": {
+            "default": false,
+            "title": "Delivery Completed",
+            "type": "boolean"
+          },
           "documents": {
             "items": {
               "$ref": "#/components/schemas/DealDocument"
@@ -1391,6 +1445,11 @@
             ],
             "title": "Counterparty Name"
           },
+          "delivery_completed": {
+            "default": false,
+            "title": "Delivery Completed",
+            "type": "boolean"
+          },
           "id": {
             "format": "uuid",
             "title": "Id",
@@ -1643,6 +1702,7 @@
               "review",
               "awaiting_buyer",
               "ongoing",
+              "completed",
               "rejected"
             ],
             "title": "Phase",
@@ -1805,6 +1865,16 @@
             },
             "title": "Approved Findings",
             "type": "array"
+          },
+          "completion": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CompletionReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "disruption": {
             "anyOf": [

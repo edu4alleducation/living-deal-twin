@@ -3,6 +3,7 @@
     {
       "commercial_stage": "evaluating",
       "counterparty_name": "Synthetic Procurement Counterparty (illustrative)",
+      "delivery_completed": false,
       "id": "10000000-0000-4000-8000-000000000001",
       "next_action": null,
       "recommendation_state": "investigate",
