@@ -17,7 +17,7 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
   editable: boolean;
   onChanged: () => void;
 }) {
-  const [runs, setRuns] = useState<Run[]>([]);
+  const [runs, setRuns] = useState<Run[] | null>(null);
   const [requirement, setRequirement] = useState("");
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -25,19 +25,31 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
   const load = useCallback(async () => {
     const result = await productApi.getInvestigations(deal.id);
     setRuns(result.items);
+    setError(null);
     if (result.items.some(item => item.revision > deal.revision)) onChanged();
   }, [deal.id, deal.revision, onChanged]);
 
   useEffect(() => {
     let mounted = true;
+    let checking = false;
     const refresh = () => {
-      if (document.visibilityState === "visible") {
-        void load().catch(() => { if (mounted) setError("暂时无法读取证据核查。"); });
-      }
+      if (checking) return;
+      checking = true;
+      void load().catch(() => { if (mounted) setError("暂时无法读取证据核查。"); })
+        .finally(() => { checking = false; });
     };
     refresh();
-    const timer = window.setInterval(refresh, 5_000);
-    return () => { mounted = false; window.clearInterval(timer); };
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "hidden") refresh();
+    }, 5_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      mounted = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [load]);
 
   async function submit(action: () => Promise<Run>) {
@@ -73,7 +85,7 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
         onClick={() => void submit(() => productApi.startInvestigation(deal.id, requirement))}>开始核查</Button>
     </div>}
     {error && <p role="alert" className="text-sm">{error}</p>}
-    {runs.map(run => <details key={run.id} className="rounded-lg border border-white/10 p-3">
+    {runs?.map(run => <details key={run.id} className="rounded-lg border border-white/10 p-3">
       <summary className="cursor-pointer">{run.goal} · {statusLabel[run.status]} · {run.mode === "zhida" ? "知乎直答" : "固定流程"}</summary>
       {run.outcome && <p className="my-2 text-sm">{run.outcome}</p>}
       {run.question && <p className="my-2 text-sm">{run.question}</p>}
@@ -94,6 +106,7 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
         </li>)}
       </ol>
     </details>)}
-    {runs.length === 0 && <p className="text-sm">暂无证据核查记录。</p>}
+    {!runs && !error && <p role="status" className="text-sm">正在读取证据核查…</p>}
+    {runs?.length === 0 && <p className="text-sm">暂无证据核查记录。</p>}
   </section>;
 }

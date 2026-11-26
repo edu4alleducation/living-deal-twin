@@ -549,7 +549,16 @@ def _documents(deal, catalog, files, settings):
         if row.storage_key and row.storage_key.startswith(f"{deal.workspace_id}/{deal.id}/"):
             data = PrivateStorage(settings).get(row.storage_key)
         if data:
-            rows.append(Document(row.id, row.filename, row.digest[:12], data, False))
+            rows.append(
+                Document(
+                    row.id,
+                    row.filename,
+                    row.digest[:12],
+                    data,
+                    False,
+                    f"/api/v1/deals/{deal.id}/documents/{row.id}/file?preview=true",
+                )
+            )
     return rows
 
 
