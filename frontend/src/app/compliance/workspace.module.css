@@ -916,3 +916,11 @@
 }
 
 .selected button { display: inline-flex; align-items: center; padding: 2px; border: 0; background: none; color: inherit; cursor: pointer; }
+
+@media (min-width: 851px) {
+  .layout > .library {
+    position: sticky;
+    top: 24px;
+    align-self: start;
+  }
+}

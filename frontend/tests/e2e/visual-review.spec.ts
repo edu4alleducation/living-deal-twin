@@ -9,7 +9,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
     const errors: string[] = [];
     page.on('pageerror', error => errors.push(error.message));
     for (const [name, path, ready] of [
-      ['twins', '/twins', '我的商机分身'],
+      ['twins', '/twins', '商机分身'],
       ['twin-detail', '/twins/10000000-0000-4000-8000-000000000001', 'P100 工业泵 · 德国供货合作'],
       ['companies', '/companies', 'Nordic Flow Partners'],
       ['company-detail', '/companies/00000000-0000-4000-8000-000000000011', '相关 Twin'],

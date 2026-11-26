@@ -1,13 +1,32 @@
 .page {
   display: flex;
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
   flex-direction: column;
-  padding-bottom: 2rem;
+  padding-bottom: 0;
   color: var(--text, #f3f5fa);
+}
+.header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(240px, 400px);
+  align-items: start;
+  flex: 0 0 auto;
+  gap: 16px 24px;
+  padding-bottom: 16px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line, rgb(170 181 199 / 0.52));
+}
+.identity {
+  min-width: 0;
 }
 .panel {
   position: relative;
+  display: flex;
+  flex: 1 1 auto;
   min-width: 0;
+  min-height: 0;
+  flex-direction: column;
   padding: 0;
   border: 0;
   border-radius: 0;
@@ -41,7 +60,8 @@
   display: flex;
   align-items: center;
   min-height: 0;
-  padding-bottom: 2.2rem;
+  min-width: 0;
+  padding: 0;
 }
 .searchControl {
   position: relative;
@@ -61,14 +81,14 @@
 }
 .searchInput {
   width: 100%;
-  min-height: 3.35rem;
+  min-height: 44px;
   border: 1px solid var(--line, rgb(170 181 199 / 0.52));
   border-radius: 0.65rem;
   outline: none;
   background: var(--surface, rgb(35 42 55 / 0.72));
-  padding: 0.8rem 1rem 0.8rem 3rem;
+  padding: 8px 12px 8px 42px;
   color: var(--text, #f3f5fa);
-  font-size: 1rem;
+  font-size: 0.875rem;
   transition: border-color 160ms ease, background-color 160ms ease, box-shadow 160ms ease;
 }
 .page .searchControl .searchInput {
@@ -82,11 +102,21 @@
   background: var(--surface, rgb(40 47 62 / 0.88));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue, #2f80ed) 20%, transparent);
 }
-.rule {
-  display: none;
-}
 .content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  padding-right: 4px;
   padding-top: 0;
+}
+.paginationFooter {
+  flex: 0 0 auto;
+  margin-top: 12px;
+}
+.paginationFooter :global(nav) {
+  margin-top: 0;
 }
 .loadingState {
   min-height: 13rem;
@@ -218,11 +248,19 @@
   }
 }
 @media (max-width: 720px) {
+  .header {
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+    gap: 16px;
+  }
   .searchRow {
-    padding-bottom: 1.25rem;
+    width: 100%;
   }
   .searchControl {
     width: 100%;
+  }
+  .searchInput {
+    min-height: 44px;
   }
   .card {
     grid-template-columns: 3rem 1px minmax(0, 1fr) 1.4rem;
@@ -307,7 +345,7 @@
     border-radius: 7px;
   }
   .page .searchRow {
-    padding-bottom: 29px;
+    padding-bottom: 0;
   }
   .page .companyHeading h2 {
     font-weight: 400;
@@ -328,7 +366,7 @@
     font-size: 17px
   }
   .page .searchRow {
-    padding-top: 5px
+    padding-top: 0
   }
 }
 .page .card .description { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

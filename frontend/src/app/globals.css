@@ -545,3 +545,34 @@ a.signal-card:hover {
     padding-bottom: 20px;
   }
 }
+
+/* Keep collection headings and controls outside their independently scrolling lists. */
+.signal-app:has([data-collection-index]) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+}
+.signal-app:has([data-collection-index]) > .workspace-error {
+  flex: 0 0 auto;
+}
+.signal-app:has([data-collection-index]) > .signal-main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  padding-bottom: 24px;
+  overflow: hidden;
+}
+.signal-app:has([data-collection-index]) > .signal-main > .motion-page-cohort {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+}
+@media (max-width: 700px) {
+  .signal-app:has([data-collection-index]) > .signal-main {
+    padding-bottom: 20px;
+  }
+}

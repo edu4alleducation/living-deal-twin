@@ -33,11 +33,7 @@ function companyReadArgs(query: string | undefined, cursor?: string) {
 
 export function CompaniesWorkspace() {
   return (
-    <WorkspaceShell
-      active="/companies"
-      title="公司"
-      description="管理潜在或合作中的公司，洞察需求与商机进展。"
-    >
+    <WorkspaceShell active="/companies">
       <CompaniesContent />
     </WorkspaceShell>
   );
@@ -54,6 +50,7 @@ function CompaniesContent() {
   const [loading, setLoading] = useState(() => initialRead === undefined);
   const [error, setError] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const requestIdRef = useRef(0);
   const lastRequestRef = useRef<CompanyPageRequest | null>(null);
 
@@ -150,6 +147,10 @@ function CompaniesContent() {
     void loadPage(currentRequest);
   }, [currentReadKey, currentRequest, loadPage, readVersion]);
 
+  useEffect(() => {
+    listRef.current?.scrollTo({ top: 0 });
+  }, [pageIndex, query]);
+
   function resetPagination() {
     requestIdRef.current += 1;
     lastRequestRef.current = null;
@@ -186,8 +187,12 @@ function CompaniesContent() {
   const canNext = pageIndex < pageCount - 1 && Boolean(nextCursor);
 
   return (
-    <PageEntrance ready={!loading}><div className={styles.page}>
-      <section className={`signal-panel ${styles.panel}`} aria-label="公司列表">
+    <PageEntrance ready={!loading}><div className={styles.page} data-company-index data-collection-index>
+      <header className={`signal-page-heading ${styles.header}`}>
+        <div className={styles.identity}>
+          <h1>公司</h1>
+          <p>管理潜在或合作中的公司，洞察需求与商机进展。</p>
+        </div>
         <div className={styles.searchRow}>
           <label className={styles.searchControl}>
             <span className="sr-only">搜索公司</span>
@@ -202,10 +207,17 @@ function CompaniesContent() {
             />
           </label>
         </div>
+      </header>
 
-        <div className={styles.rule} aria-hidden="true" />
-
-        <div className={styles.content}>
+      <section className={`signal-panel ${styles.panel}`}>
+        <div
+          ref={listRef}
+          className={styles.content}
+          data-company-list-scroll
+          role="region"
+          aria-label="公司列表"
+          tabIndex={0}
+        >
           {loading ? (
             <div className={styles.loadingState}>
               <LoadingBlock lines={5} />
@@ -224,20 +236,22 @@ function CompaniesContent() {
             </div>
           )}
         </div>
-        {total !== null || (loading && !error) ? <CollectionPagination
-          pageIndex={pageIndex}
-          pageCount={pageCount}
-          total={total}
-          itemCount={items.length}
-          loading={loading}
-          canPrevious={canPrevious}
-          canNext={canNext}
-          error={navigationError}
-          onRetry={retryLastRequest}
-          onPrevious={() => navigate(-1)}
-          onNext={() => navigate(1)}
-          label="公司列表分页"
-        /> : null}
+        {total !== null || (loading && !error) ? <div className={styles.paginationFooter}>
+          <CollectionPagination
+            pageIndex={pageIndex}
+            pageCount={pageCount}
+            total={total}
+            itemCount={items.length}
+            loading={loading}
+            canPrevious={canPrevious}
+            canNext={canNext}
+            error={navigationError}
+            onRetry={retryLastRequest}
+            onPrevious={() => navigate(-1)}
+            onNext={() => navigate(1)}
+            label="公司列表分页"
+          />
+        </div> : null}
       </section>
     </div></PageEntrance>
   );

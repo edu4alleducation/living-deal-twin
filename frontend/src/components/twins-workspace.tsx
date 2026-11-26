@@ -82,6 +82,7 @@ export function TwinsWorkspace() {
   const [loading, setLoading] = useState(() => initialRead === undefined);
   const [error, setError] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const requestIdRef = useRef(0);
   const lastRequestRef = useRef<DealPageRequest | null>(null);
 
@@ -193,6 +194,10 @@ export function TwinsWorkspace() {
     void loadPage(currentRequest);
   }, [currentReadKey, currentRequest, loadPage, readVersion]);
 
+  useEffect(() => {
+    if (listRef.current) listRef.current.scrollTop = 0;
+  }, [pageIndex, query, stage, status]);
+
   function resetPagination() {
     requestIdRef.current += 1;
     lastRequestRef.current = null;
@@ -228,35 +233,36 @@ export function TwinsWorkspace() {
   const canPrevious = pageIndex > 0;
   const canNext = pageIndex < pageCount - 1 && Boolean(nextCursor);
 
-  return <PageEntrance ready={!loading}><div className={styles.page}>
-    <section className="signal-page-heading" aria-label="商机工作区">
-      <h1>商机分身</h1><p>为每一个商机，构建专属的 Deal Twin</p>
+  return <PageEntrance ready={!loading}><div className={styles.page} data-collection-index>
+    <section className={`signal-page-heading ${styles.toolbar}`} aria-label="商机工作区">
+      <div><h1>商机分身</h1><p>为每一个商机，构建专属的 Deal Twin</p></div>
+      <div className={styles.filters}>
+        <label className={styles.search}><span className="sr-only">搜索机会</span><Icon name="search" size={18} /><input value={query} onChange={event => { resetPagination(); setQuery(event.target.value); }} placeholder="搜索买方、产品或机会" /></label>
+        <select value={stage} onChange={event => { resetPagination(); setStage(event.target.value as Stage | ""); }} aria-label="按商业阶段筛选">{stageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
+        <select value={status} onChange={event => { resetPagination(); setStatus(event.target.value as Lifecycle); }} aria-label="按状态筛选"><option value="active">未归档</option><option value="archived">已归档</option></select>
+      </div>
     </section>
     <section className={`signal-panel ${styles.indexPanel}`}>
-      <div className={styles.toolbar}>
-        <div className={styles.listIdentity}><h2>我的商机分身</h2></div>
-        <div className={styles.filters}>
-          <label className={styles.search}><span className="sr-only">搜索机会</span><Icon name="search" size={18} /><input value={query} onChange={event => { resetPagination(); setQuery(event.target.value); }} placeholder="搜索买方、产品或机会" /></label>
-          <select value={stage} onChange={event => { resetPagination(); setStage(event.target.value as Stage | ""); }} aria-label="按商业阶段筛选">{stageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
-          <select value={status} onChange={event => { resetPagination(); setStatus(event.target.value as Lifecycle); }} aria-label="按状态筛选"><option value="active">未归档</option><option value="archived">已归档</option></select>
-        </div>
+      <div ref={listRef} className={styles.listScroll} role="region" aria-label="商机列表" tabIndex={0} data-twin-list-scroll>
+        <div className={styles.tableHeader} aria-hidden="true"><span>商机</span><span>评估建议</span><span>商业阶段</span><span>下一步</span><span>最近更新</span><span /></div>
+        <div className={styles.rows}>{loading ? <LoadingBlock lines={5} /> : error ? <ErrorState message={error} onRetry={retryLastRequest} /> : !items.length ? <EmptyState icon="grid" title="还没有匹配的机会" description="换一个搜索词或筛选条件。" /> : items.map(item => <DealCard key={item.id} deal={item} />)}</div>
       </div>
-      <div className={styles.tableHeader} aria-hidden="true"><span>商机</span><span>评估建议</span><span>商业阶段</span><span>下一步</span><span>最近更新</span><span /></div>
-      <div className={styles.rows}>{loading ? <LoadingBlock lines={5} /> : error ? <ErrorState message={error} onRetry={retryLastRequest} /> : !items.length ? <EmptyState icon="grid" title="还没有匹配的机会" description="换一个搜索词或筛选条件。" /> : items.map(item => <DealCard key={item.id} deal={item} />)}</div>
-      {total !== null || (loading && !error) ? <CollectionPagination
-        pageIndex={pageIndex}
-        pageCount={pageCount}
-        total={total}
-        itemCount={items.length}
-        loading={loading}
-        canPrevious={canPrevious}
-        canNext={canNext}
-        error={navigationError}
-        onRetry={retryLastRequest}
-        onPrevious={() => navigate(-1)}
-        onNext={() => navigate(1)}
-        label="商机列表分页"
-      /> : null}
+      {total !== null || (loading && !error) ? <div className={styles.paginationFooter}>
+        <CollectionPagination
+          pageIndex={pageIndex}
+          pageCount={pageCount}
+          total={total}
+          itemCount={items.length}
+          loading={loading}
+          canPrevious={canPrevious}
+          canNext={canNext}
+          error={navigationError}
+          onRetry={retryLastRequest}
+          onPrevious={() => navigate(-1)}
+          onNext={() => navigate(1)}
+          label="商机列表分页"
+        />
+      </div> : null}
     </section>
   </div></PageEntrance>;
 }

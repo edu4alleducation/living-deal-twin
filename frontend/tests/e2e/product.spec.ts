@@ -366,7 +366,7 @@ test('risk findings remain readable inside the Twin inspector', async ({ page })
 test('workspace pages share the root gradient and icon rail while retaining readable mobile layouts', async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 1000 });
   await page.goto('/twins');
-  await expect(page.getByRole('heading', { name: '我的商机分身', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '商机分身', exact: true })).toBeVisible();
   await expect(page.locator(`a[href="/twins/${dealId}"]`)).toBeVisible();
   const shellTreatment = await page.locator('.product-theme').evaluate(element => {
     const style = getComputedStyle(element);

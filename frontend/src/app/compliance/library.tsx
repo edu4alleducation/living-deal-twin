@@ -128,7 +128,7 @@ export function ComplianceLibrary({
   const [resultRetry, setResultRetry] = useState(0);
   const [filterRetry, setFilterRetry] = useState(0);
   const resultRequestRef = useRef(0);
-  const resultsHeadingRef = useRef<HTMLDivElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
   const [pageState, setPageState] = useState<{ contextKey: string; index: number }>({ contextKey: "", index: 0 });
 
   const effectiveIndustry: Industry | undefined = scope === "all" && kind === "requirements" ? filters.industry : undefined;
@@ -231,6 +231,10 @@ export function ComplianceLibrary({
     return () => { cancelled = true; };
   }, [contextKey, effectivePageIndex, readArgs, resultKey, resultReadVersion, resultRetry, visible]);
 
+  useEffect(() => {
+    if (resultsRef.current) resultsRef.current.scrollTop = 0;
+  }, [contextKey, effectivePageIndex]);
+
   function resetPagination() {
     resultRequestRef.current += 1;
     setPageState({ contextKey, index: 0 });
@@ -306,7 +310,7 @@ export function ComplianceLibrary({
     setResultsError(null);
     setResultsErrorKey(null);
     setPageState({ contextKey, index: nextPage });
-    resultsHeadingRef.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (resultsRef.current) resultsRef.current.scrollTop = 0;
   }
 
   const knownTotal = currentResult?.total ?? (resultState?.contextKey === contextKey ? resultState.data.total : null);
@@ -373,27 +377,29 @@ export function ComplianceLibrary({
       </div> : null}
     </div> : null}
 
-    <div ref={resultsHeadingRef} className={styles.resultsHeader}>
+    <div className={styles.resultsHeader}>
       <div><h3>{kind === "requirements" ? "合规要求" : "证据文档"}</h3><span>{scope === "deals" ? "当前工作区" : "全部资料"}</span></div>
       {showResultsLoading && currentResult ? <span className={styles.refreshNote} role="status">正在更新…</span> : currentResult ? <span className={styles.total}>{currentResult.total} 条</span> : null}
     </div>
-    <div className={styles.results} aria-live="polite" aria-busy={showResultsLoading}>
+    <div ref={resultsRef} className={styles.results} role="region" aria-label="合规资料结果" tabIndex={0} data-compliance-list-scroll aria-live="polite" aria-busy={showResultsLoading}>
       {showResultsLoading && !currentResult ? <p className={styles.loading} role="status">正在读取合规资料…</p> : currentResultsError && !currentResult ? <div className={styles.error} role="alert"><span>{currentResultsError}</span><button type="button" onClick={retryResults}>重试</button></div> : currentResult?.items.length ? currentResult.items.map((item) => <ComplianceResult key={`${item.kind}:${item.id}`} item={item} />) : currentResult ? <p className={styles.empty}>没有匹配的合规资料。</p> : null}
     </div>
-    {currentResult || showResultsLoading ? <CollectionPagination
-      pageIndex={effectivePageIndex}
-      pageCount={pageCount}
-      total={currentResult?.total ?? null}
-      itemCount={currentResult?.items.length ?? 0}
-      loading={showResultsLoading}
-      canPrevious={canPrevious}
-      canNext={canNext}
-      error={null}
-      onPrevious={() => navigate(-1)}
-      onNext={() => navigate(1)}
-      onRetry={retryResults}
-      label="合规资料分页"
-    /> : null}
+    {currentResult || showResultsLoading ? <div className={styles.paginationFooter}>
+      <CollectionPagination
+        pageIndex={effectivePageIndex}
+        pageCount={pageCount}
+        total={currentResult?.total ?? null}
+        itemCount={currentResult?.items.length ?? 0}
+        loading={showResultsLoading}
+        canPrevious={canPrevious}
+        canNext={canNext}
+        error={null}
+        onPrevious={() => navigate(-1)}
+        onNext={() => navigate(1)}
+        onRetry={retryResults}
+        label="合规资料分页"
+      />
+    </div> : null}
   </section>;
 }
 
