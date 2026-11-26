@@ -94,6 +94,10 @@ const uncachedProductApi = {
     },
     getComplianceCatalog: (market: string, industry: Industry) =>
         request<MarketCatalog>(`/compliance/${id(market)}/${id(industry)}`),
+    resetDemo: (filesOnly: boolean) =>
+        request<Schemas["WorkspaceResetResult"]>('/workspace/demo/reset', json('POST', {
+            confirmation: '重置演示', files_only: filesOnly,
+        })),
     resetWorkspace: (filesOnly: boolean) =>
         request<Schemas["WorkspaceResetResult"]>('/workspace/reset', json('POST', {
             confirmation: '清空工作区数据', files_only: filesOnly,

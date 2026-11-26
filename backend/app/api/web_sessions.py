@@ -33,6 +33,7 @@ from app.db.models import Company, Membership, Workspace, utc_now
 from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.feishu_http import open_feishu_http, secret_value
+from app.services.demo_reset import BASELINE
 
 router = APIRouter(prefix="/api/v1", tags=["web session"])
 STATE_COOKIE = "ldt_feishu_oauth"
@@ -97,6 +98,12 @@ def current_session(
         raise APIError(401, "unauthorised", "Authentication required")
     workspace, company_id = workspace_row
     response.headers["Cache-Control"] = "no-store"
+    capabilities = (
+        ["deal_write", "evidence_upload", "fact_review", "refresh"]
+        if context.membership.role in {"owner", "editor"} else []
+    )
+    if context.membership.role == "owner" and (workspace.setup or {}).get(BASELINE):
+        capabilities.append("demo_reset")
     return WebSession(
         user=SessionUser(
             id=context.user.id, display_name=context.user.display_name or "工作区成员"
@@ -105,9 +112,7 @@ def current_session(
             id=workspace.id, name=workspace.name, primary_company_id=company_id
         ),
         role=context.membership.role,
-        capabilities=["deal_write", "evidence_upload", "fact_review", "refresh"]
-        if context.membership.role in {"owner", "editor"}
-        else [],
+        capabilities=capabilities,
         csrf_token=context.session.csrf_token,
         expires_at=context.session.expires_at,
     )

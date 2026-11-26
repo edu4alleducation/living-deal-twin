@@ -523,9 +523,10 @@ def _delivery_thread(
 
 def enqueue_delivery_update(
     db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID,
-    revision: int, kind: str, *, notify: bool = True,
+    revision: int, kind: str, *, notify: bool = True, reset: bool = False,
 ) -> None:
     """Queue calendar reconciliation and optionally a reply in the authorized deal thread."""
+    reset_marker = {"reset": True} if reset else {}
     card = _delivery_thread(db, settings, workspace_id, deal_id)
     if card is None:
         if settings.feishu_calendar_id and workspace_id == settings.feishu_workspace_id:
@@ -540,7 +541,7 @@ def enqueue_delivery_update(
             if previous:
                 _enqueue_outbound(db, previous, CALENDAR_SYNC, {
                     "deal_id": str(deal_id), "revision": revision, "kind": kind,
-                    "calendar_id": settings.feishu_calendar_id,
+                    "calendar_id": settings.feishu_calendar_id, **reset_marker,
                     **({"calendar_event": str(uuid.uuid4())} if kind == "calendar_updated" else {}),
                 })
         return
@@ -555,7 +556,7 @@ def enqueue_delivery_update(
         _enqueue_outbound(db, card, "delivery_update", parameters)
     if settings.feishu_calendar_id:
         _enqueue_outbound(db, card, CALENDAR_SYNC, {
-            **parameters, "calendar_id": settings.feishu_calendar_id,
+            **parameters, "calendar_id": settings.feishu_calendar_id, **reset_marker,
         })
 
 
@@ -1138,6 +1139,13 @@ def _prior_enquiry(
     if digest is not None:
         same_source = or_(
             same_source, FeishuInbox.parameters["enquiry_sha256"].as_string() == digest
+        )
+    workspace = db.get(Workspace, job.workspace_id)
+    setup = workspace.setup or {} if workspace else {}
+    generation = setup.get("generation")
+    if setup.get("demo_baseline") and generation:
+        same_source = same_source & (
+            FeishuInbox.parameters["workspace_generation"].as_string() == generation
         )
     return db.scalar(
         select(FeishuInbox)

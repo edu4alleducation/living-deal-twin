@@ -39,9 +39,8 @@ function matchesPath(pathname: string, href: string) {
   return href === "/twins" ? pathname === "/twins" || pathname.startsWith("/twins/") : pathname === href || pathname.startsWith(`${href}/`);
 }
 
-const resetConfirmation = "清空工作区数据";
-
-function DealResetButton({ workspaceName }: { workspaceName: string }) {
+function DealResetButton({ workspaceName, demo }: { workspaceName: string; demo: boolean }) {
+  const resetConfirmation = demo ? "重置演示" : "清空工作区数据";
   const dialog = useRef<HTMLDialogElement>(null);
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
@@ -55,9 +54,10 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
     setBusy(true);
     setError(null);
     try {
-      const result = await productApi.resetWorkspace(cleanupPending);
+      const reset = demo ? productApi.resetDemo : productApi.resetWorkspace;
+      const result = await reset(cleanupPending);
       if (result.pending_files === 0 && !result.pending_calendar) {
-        window.location.replace("/knowledge");
+        window.location.replace(demo ? "/twins" : "/knowledge");
         return;
       }
       setPendingFiles(result.pending_files);
@@ -71,7 +71,7 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
 
   return <>
     <Button tone="danger" className="shrink-0 text-xs" onClick={() => dialog.current?.showModal()}>
-      清空工作区数据
+      {resetConfirmation}
     </Button>
     <dialog
       ref={dialog}
@@ -82,11 +82,13 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
       onClose={() => { setConfirmation(""); setError(null); }}
     >
       <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="space-y-4">
-        <h2 id="deal-reset-title" className="text-lg font-semibold">{cleanupPending ? "工作区已清空，正在清理" : "清空工作区数据？"}</h2>
+        <h2 id="deal-reset-title" className="text-lg font-semibold">{cleanupPending ? "正在清理附件和日历" : `${resetConfirmation}？`}</h2>
         <p id="deal-reset-description" className="text-sm leading-6 text-slate-300">
           {cleanupPending
             ? `还有 ${pendingFiles} 个附件及 ${pendingCalendar} 个飞书日历预约待清理。`
-            : `将永久清空「${workspaceName}」的公司档案、产品、文件、商机、排程及本工作区发现的合规规则，并清理系统创建的飞书日历预约。成员、飞书连接、聊天记录及默认合规规则会保留。`}
+            : demo
+              ? "恢复 5 个预置商机及原始排程，清除本轮演示新增的商机、附件和日历预约。"
+              : `将永久清空「${workspaceName}」的公司档案、产品、文件、商机、排程及本工作区发现的合规规则，并清理系统创建的飞书日历预约。成员、飞书连接、聊天记录及默认合规规则会保留。`}
         </p>
         {!cleanupPending ? <label className="block text-sm">
           输入「{resetConfirmation}」确认
@@ -102,7 +104,7 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
         <div className="flex justify-end gap-2">
           <Button type="button" tone="quiet" disabled={busy} onClick={() => dialog.current?.close()}>取消</Button>
           <Button type="submit" tone="danger" disabled={busy || (!cleanupPending && confirmation !== resetConfirmation)}>
-            {busy ? "正在清理…" : cleanupPending ? "检查并重试清理" : "永久删除"}
+            {busy ? "正在清理…" : cleanupPending ? "检查并重试清理" : demo ? "重置演示" : "永久删除"}
           </Button>
         </div>
       </form>
@@ -269,7 +271,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
                 <div className="account-identity"><p>{state.session.user.display_name}</p><p>{state.session.workspace.name}</p></div>
                 <Link href="/settings" role="menuitem"><Icon name="sliders" size={17} />工作区设置</Link>
                 <button type="button" role="menuitem" onClick={() => void logout()}><Icon name="logout" size={17} />退出登录</button>
-                {state.session.role === "owner" && state.source === "backend" ? <DealResetButton key={state.session.workspace.id} workspaceName={state.session.workspace.name} /> : null}
+                {state.session.role === "owner" && state.source === "backend" ? <DealResetButton key={state.session.workspace.id} workspaceName={state.session.workspace.name} demo={state.session.capabilities.includes("demo_reset")} /> : null}
               </div>
             </> : state.loading ? <span className="rail-avatar" role="status" aria-label="正在确认登录状态"><Icon name="user" size={21} /></span> : <Link href="/sign-in" className="rail-avatar" aria-label="登录" title="登录"><Icon name="user" size={21} /></Link>}
           </div>

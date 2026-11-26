@@ -39,6 +39,8 @@ def reset_deals(
         from app.integrations.feishu import CALENDAR_SYNC
 
         workspace_row = db.scalar(select(Workspace).where(Workspace.id == workspace).with_for_update())
+        if (workspace_row.setup or {}).get("demo_baseline"):
+            raise APIError(409, "demo_reset_required", "请使用「重置演示」恢复演示基线。")
         pending = db.scalars(select(FeishuInbox).where(
             FeishuInbox.workspace_id == workspace, FeishuInbox.finished_at.is_(None),
             FeishuInbox.operation != CALENDAR_SYNC,
@@ -145,6 +147,10 @@ def reset_deals(
             ).values(parameters={}, response=None))
         db.commit()
 
+    return removed, cleanup_deal_files(db, settings, workspace)
+
+
+def cleanup_deal_files(db: Session, settings: Settings, workspace: UUID) -> int:
     scope = DealFileCleanup.workspace_id == workspace
     keys = db.scalars(
         select(DealFileCleanup.storage_key)
@@ -161,7 +167,7 @@ def reset_deals(
             db.execute(delete(DealFileCleanup).where(scope, DealFileCleanup.storage_key.in_(keys)))
             db.commit()
     remaining = db.scalar(select(func.count()).select_from(DealFileCleanup).where(scope)) or 0
-    return removed, remaining
+    return remaining
 
 
 def calendar_cleanup_status(db: Session, workspace_id: UUID, *, retry: bool = False) -> int:

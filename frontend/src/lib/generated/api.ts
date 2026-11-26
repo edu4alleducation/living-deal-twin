@@ -814,6 +814,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/demo/reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reset Workspace Demo */
+        post: operations["reset_workspace_demo_api_v1_workspace_demo_reset_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/onboarding": {
         parameters: {
             query?: never;
@@ -1519,6 +1536,19 @@ export interface components {
             rejected?: components["schemas"]["Receipt"] | null;
             /** Reschedules */
             reschedules?: components["schemas"]["Reschedule"][];
+        };
+        /** DemoResetRequest */
+        DemoResetRequest: {
+            /**
+             * Confirmation
+             * @constant
+             */
+            confirmation: "重置演示";
+            /**
+             * Files Only
+             * @default false
+             */
+            files_only: boolean;
         };
         /** DiscoverSearchRequest */
         DiscoverSearchRequest: {
@@ -5467,6 +5497,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DealResetResult"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    reset_workspace_demo_api_v1_workspace_demo_reset_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DemoResetRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceResetResult"];
                 };
             };
             /** @description Invalid request */

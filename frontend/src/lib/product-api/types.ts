@@ -23,7 +23,7 @@ export type FindingState = "met" | "not_met" | "unresolved" | "stale" | "not_app
 export type ReviewState = "proposed" | "accepted" | "rejected" | "superseded";
 export type JobState = "queued" | "running" | "needs_review" | "succeeded" | "failed";
 export type RecommendationState = "investigate" | "clarify_and_prepare" | "ready_for_next_step" | "deprioritise";
-export type Capability = "deal_write" | "evidence_upload" | "fact_review" | "refresh" | "connections_manage" | "members_manage";
+export type Capability = "deal_write" | "evidence_upload" | "fact_review" | "refresh" | "connections_manage" | "members_manage" | "demo_reset";
 export type Subject = {
     type: "company" | "product" | "deal";
     id: UUID;

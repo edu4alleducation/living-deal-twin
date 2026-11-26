@@ -45,7 +45,8 @@ from app.db.workflows import CaseJob, EvidenceDocument
 from app.errors import APIError
 from app.integrations.providers import ProviderClient
 from app.services import mutations
-from app.services.deal_reset import calendar_cleanup_status, reset_deals
+from app.services.deal_reset import calendar_cleanup_status, cleanup_deal_files, reset_deals
+from app.services.demo_reset import BASELINE, reset_demo
 from app.services.documents import MAX_PDF_BYTES, PrivateStorage
 from app.services.monitoring import fetch_notice
 from app.services.onboarding import WorkflowKey, pinned_workflow
@@ -107,6 +108,29 @@ def reset_workspace(
     settings: Settings = Depends(get_settings),
 ) -> WorkspaceResetResult:
     deleted, pending = reset_deals(db, identity, settings, files_only=body.files_only, full=True)
+    calendar = calendar_cleanup_status(db, identity.workspace_id, retry=body.files_only)
+    return WorkspaceResetResult(deleted_deals=deleted, pending_files=pending, pending_calendar=calendar)
+
+
+class DemoResetRequest(StrictModel):
+    confirmation: Literal["重置演示"]
+    files_only: bool = False
+
+
+@router.post("/workspace/demo/reset", response_model=WorkspaceResetResult)
+def reset_workspace_demo(
+    body: DemoResetRequest,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> WorkspaceResetResult:
+    if identity.role != "owner":
+        raise APIError(403, "owner_required", "只有工作区所有者可以重置演示。")
+    workspace = db.get(Workspace, identity.workspace_id)
+    if not workspace or not (workspace.setup or {}).get(BASELINE):
+        raise APIError(409, "demo_unconfigured", "此工作区尚未配置演示基线。")
+    deleted = 0 if body.files_only else reset_demo(db, identity, settings)
+    pending = cleanup_deal_files(db, settings, identity.workspace_id)
     calendar = calendar_cleanup_status(db, identity.workspace_id, retry=body.files_only)
     return WorkspaceResetResult(deleted_deals=deleted, pending_files=pending, pending_calendar=calendar)
 
