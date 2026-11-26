@@ -17,6 +17,9 @@ type SessionState = {
   retry: () => void;
 };
 
+// Keep the last verified identity while another page revalidates the session.
+let previousSession: Omit<SessionState, "retry"> | null = null;
+
 const SessionContext = createContext<SessionState>({ session: null, loading: true, error: null, source: null, retry: () => undefined });
 
 export function useSession() {
@@ -132,21 +135,26 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
     setNavigationFocused(false);
     if (window.matchMedia("(max-width: 700px)").matches) setPinned(false);
   }
-  const [state, setState] = useState<Omit<SessionState, "retry">>({ session: null, loading: true, error: null, source: null });
+  const [state, setState] = useState<Omit<SessionState, "retry">>(() => previousSession?.session && Date.parse(previousSession.session.expires_at) > Date.now() ? previousSession : { session: null, loading: true, error: null, source: null });
 
   useEffect(() => {
     let cancelled = false;
     productApi.getSession().then((session) => {
-      if (!cancelled) setState({ session, loading: false, error: null, source: getApiSource() });
+      if (!cancelled) {
+        previousSession = { session, loading: false, error: null, source: getApiSource() };
+        setState(previousSession);
+      }
     }).catch((error: unknown) => {
       if (cancelled) return;
-      if (error instanceof ApiError && error.status === 401 && getApiSource() === "backend") {
+      if (error instanceof ApiError && error.status === 401) {
+        previousSession = null;
+        setState({ session: null, loading: false, error: null, source: getApiSource() });
         const search = new URLSearchParams(window.location.search);
         const finding = search.get("finding");
         let returnTo = pathname;
         if (/^\/twins\/[a-z0-9-]+$/i.test(pathname)) {
           const view = search.get("view");
-          if (view === "upload" || view === "trade" || view === "evidence") returnTo += `?view=${view}`;
+          if (["upload", "trade", "evidence", "delivery", "requirements"].includes(view ?? "")) returnTo += `?view=${view}`;
           else if (finding && /^[a-z0-9_-]{1,120}$/i.test(finding)) returnTo += `?finding=${finding}`;
           else {
             const company = search.get("from_company");
@@ -157,7 +165,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
         return;
       }
       const message = error instanceof ApiError ? error.message : "登录状态暂时不可用，请重试。";
-      setState({ session: null, loading: false, error: message, source: getApiSource() });
+      setState(current => ({ ...current, loading: false, error: message, source: getApiSource() }));
     });
     return () => { cancelled = true; };
   }, [attempt, pathname, router]);
@@ -193,9 +201,11 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
     setMenuOpen(false);
     try {
       await productApi.logout();
+      previousSession = null;
       router.push("/sign-in");
     } catch (error: unknown) {
       if (error instanceof ApiError && error.status === 401) {
+        previousSession = null;
         router.push("/sign-in");
         return;
       }
@@ -243,7 +253,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
                 <button type="button" role="menuitem" onClick={() => void logout()}><Icon name="logout" size={17} />退出登录</button>
                 {state.session.role === "owner" && state.source === "backend" ? <DealResetButton key={state.session.workspace.id} workspaceName={state.session.workspace.name} /> : null}
               </div>
-            </> : <Link href="/sign-in" className="rail-avatar" aria-label="登录" title="登录"><Icon name="user" size={21} /></Link>}
+            </> : state.loading ? <span className="rail-avatar" role="status" aria-label="正在确认登录状态"><Icon name="user" size={21} /></span> : <Link href="/sign-in" className="rail-avatar" aria-label="登录" title="登录"><Icon name="user" size={21} /></Link>}
           </div>
         </aside>
         {state.error ? <div className="workspace-error"><div role="alert" className="signal-inset flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"><span className="flex items-center gap-2"><Icon name="warning" size={17} />{state.error}</span><div className="flex items-center gap-2"><Button tone="quiet" onClick={context.retry}><Icon name="refresh" size={14} />重试</Button><Link href="/sign-in">查看登录入口</Link></div></div></div> : null}

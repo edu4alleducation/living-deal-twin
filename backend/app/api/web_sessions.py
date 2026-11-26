@@ -16,20 +16,20 @@ import httpx
 import jwt
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import select
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
 from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID
 from app.browser_auth import (
     COOKIE,
-    read_browser_session,
+    read_browser_session_context,
     require_web_origin,
     start_browser_session,
     web_origin,
 )
 from app.config import Settings, get_settings
-from app.db.models import Company, Membership, User, Workspace, utc_now
+from app.db.models import Company, Membership, Workspace, utc_now
 from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.feishu_http import open_feishu_http, secret_value
@@ -64,7 +64,7 @@ class WebSession(StrictModel):
 def _return_path(path: str) -> str:
     if not re.fullmatch(
         r"/(?:twins(?:/[a-zA-Z0-9-]+(?:\?(?:finding=[a-zA-Z0-9_-]{1,120}"
-        r"|view=(?:upload|trade|evidence)|from_company=[0-9a-fA-F]{8}"
+        r"|view=(?:upload|trade|evidence|delivery|requirements)|from_company=[0-9a-fA-F]{8}"
         r"(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}))?)?"
         r"|companies(?:/[a-zA-Z0-9-]+)?|knowledge(?:/products/[0-9a-fA-F]{8}"
         r"(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})?|schedule"
@@ -82,26 +82,34 @@ def current_session(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> WebSession:
-    session, membership = read_browser_session(db, request, settings)
-    user = db.get(User, membership.user_id)
-    workspace = db.get(Workspace, membership.workspace_id)
-    company_id = db.scalar(
-        select(Company.id).where(
-            Company.workspace_id == membership.workspace_id, Company.is_our_company
+    context = read_browser_session_context(db, request, settings)
+    if context.user is None:
+        raise APIError(401, "unauthorised", "Authentication required")
+    workspace_row = db.execute(
+        select(Workspace, Company.id)
+        .outerjoin(
+            Company,
+            and_(Company.workspace_id == Workspace.id, Company.is_our_company),
         )
-    )
+        .where(Workspace.id == context.membership.workspace_id)
+    ).first()
+    if workspace_row is None:
+        raise APIError(401, "unauthorised", "Authentication required")
+    workspace, company_id = workspace_row
     response.headers["Cache-Control"] = "no-store"
     return WebSession(
-        user=SessionUser(id=user.id, display_name=user.display_name or "工作区成员"),
+        user=SessionUser(
+            id=context.user.id, display_name=context.user.display_name or "工作区成员"
+        ),
         workspace=SessionWorkspace(
             id=workspace.id, name=workspace.name, primary_company_id=company_id
         ),
-        role=membership.role,
+        role=context.membership.role,
         capabilities=["deal_write", "evidence_upload", "fact_review", "refresh"]
-        if membership.role in {"owner", "editor"}
+        if context.membership.role in {"owner", "editor"}
         else [],
-        csrf_token=session.csrf_token,
-        expires_at=session.expires_at,
+        csrf_token=context.session.csrf_token,
+        expires_at=context.session.expires_at,
     )
 
 
@@ -111,8 +119,8 @@ def logout(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    session, _ = read_browser_session(db, request, settings)
-    db.delete(session)
+    context = read_browser_session_context(db, request, settings)
+    db.delete(context.session)
     db.commit()
     response = Response(status_code=204, headers={"Cache-Control": "no-store"})
     response.delete_cookie(

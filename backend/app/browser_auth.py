@@ -5,20 +5,28 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
+from dataclasses import dataclass
 from datetime import timedelta
 from urllib.parse import urlsplit
 
 from fastapi import Request, Response
-from sqlalchemy import delete
+from sqlalchemy import and_, delete, select
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.db.models import Membership, utc_now
+from app.db.models import Membership, User, utc_now
 from app.db.workflows import BrowserSession
 from app.errors import APIError
 
 COOKIE = "ldt_session"
 SESSION_TTL = timedelta(hours=8)
+
+
+@dataclass(frozen=True)
+class BrowserSessionContext:
+    session: BrowserSession
+    membership: Membership
+    user: User | None
 
 
 def web_origin(settings: Settings) -> str:
@@ -80,19 +88,42 @@ def start_browser_session(
     response.headers["Cache-Control"] = "no-store"
 
 
-def read_browser_session(
+def read_browser_session_context(
     db: Session, request: Request, settings: Settings
-) -> tuple[BrowserSession, Membership]:
+) -> BrowserSessionContext:
     token = request.cookies.get(COOKIE)
-    session = db.get(BrowserSession, _digest(token)) if token and len(token) == 43 else None
-    if session is None or session.expires_at <= utc_now():
+    if not token or len(token) != 43:
         raise APIError(401, "unauthorised", "Authentication required")
-    membership = db.get(Membership, (session.workspace_id, session.user_id))
-    if membership is None:
+
+    row = db.execute(
+        select(BrowserSession, Membership, User)
+        .join(
+            Membership,
+            and_(
+                Membership.workspace_id == BrowserSession.workspace_id,
+                Membership.user_id == BrowserSession.user_id,
+            ),
+        )
+        .outerjoin(User, User.id == Membership.user_id)
+        .where(
+            BrowserSession.token_digest == _digest(token),
+            BrowserSession.expires_at > utc_now(),
+        )
+    ).one_or_none()
+    if row is None:
         raise APIError(401, "unauthorised", "Authentication required")
+
+    session, membership, user = row
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
         require_web_origin(request, settings)
         csrf = request.headers.get("x-csrf-token", "")
         if not hmac.compare_digest(csrf.encode(), session.csrf_token.encode()):
             raise APIError(403, "csrf_rejected", "Reload the workspace before retrying")
-    return session, membership
+    return BrowserSessionContext(session, membership, user)
+
+
+def read_browser_session(
+    db: Session, request: Request, settings: Settings
+) -> tuple[BrowserSession, Membership]:
+    context = read_browser_session_context(db, request, settings)
+    return context.session, context.membership
