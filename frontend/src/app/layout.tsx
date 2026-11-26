@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { NavigationProvider } from "@/components/navigation-state";
+import { CompliancePageHost } from "@/components/compliance-page-host";
 import "./globals.css";
 import "./motion.css";
 
@@ -13,7 +14,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="zh-CN">
       {/* Extensions such as Grammarly add body attributes before hydration.
           Tolerate those attributes only; descendants keep hydration checks. */}
-      <body suppressHydrationWarning><NavigationProvider>{children}</NavigationProvider></body>
+      <body suppressHydrationWarning><NavigationProvider>{children}<CompliancePageHost /></NavigationProvider></body>
     </html>
   );
 }

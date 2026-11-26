@@ -14,7 +14,12 @@ import styles from "./workspace.module.css";
 type Country = Feature<Geometry, { name: string }>;
 type Atlas = Topology<{ countries: GeometryCollection<{ name: string }> }>;
 type Command = "in" | "out" | "reset";
-type GlobeController = { focus: (market: Market) => void; command: (command: Command) => void; refresh: () => void };
+type GlobeController = {
+  focus: (market: Market) => void;
+  command: (command: Command) => void;
+  refresh: () => void;
+  setVisible: (visible: boolean) => void;
+};
 type RelationshipMarker = { market: Market; companyCount: number; activeDeals: number; incomplete?: boolean };
 const pointMarkets = new Set(["SG", "HK", "MO", "LI", "MC", "SM", "VA", "AD", "LU", "MT"]);
 
@@ -81,7 +86,7 @@ function findMarket(country: Country) {
   return markets.find(({ english }) => english === country.properties.name);
 }
 
-export function ComplianceGlobe({ selected, onSelect, relationships = [] }: { selected: Market; onSelect: (market: Market) => void; relationships?: RelationshipMarker[] }) {
+export function ComplianceGlobe({ selected, onSelect, relationships = [], visible = true }: { selected: Market; onSelect: (market: Market) => void; relationships?: RelationshipMarker[]; visible?: boolean }) {
   const surface = useRef<HTMLDivElement>(null);
   const pin = useRef<HTMLDivElement>(null);
   const markerNodes = useRef(new Map<string, HTMLButtonElement>());
@@ -89,6 +94,7 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [] }: { se
   const controller = useRef<GlobeController | null>(null);
   const current = useRef(selected);
   const select = useRef(onSelect);
+  const visibleRef = useRef(visible);
   const [state, setState] = useState<"loading" | "ready" | "unavailable">("loading");
 
   useEffect(() => { select.current = onSelect; }, [onSelect]);
@@ -97,6 +103,10 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [] }: { se
     current.current = selected;
     controller.current?.focus(selected);
   }, [selected]);
+  useEffect(() => {
+    visibleRef.current = visible;
+    controller.current?.setVisible(visible);
+  }, [visible]);
 
   useEffect(() => {
     const host = surface.current;
@@ -171,18 +181,29 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [] }: { se
     let height = 0;
     let active = current.current;
     let drag: { x: number; y: number; lon: number; lat: number; moved: boolean } | null = null;
+    let documentVisible = document.visibilityState !== "hidden";
 
     function unavailable() {
       if (abort.signal.aborted) return;
       failed = true;
       setState("unavailable");
     }
+    function canRender() {
+      return visibleRef.current && documentVisible;
+    }
+    function pause() {
+      if (frame) window.cancelAnimationFrame(frame);
+      frame = 0;
+      if (revealFrame) window.cancelAnimationFrame(revealFrame);
+      revealFrame = 0;
+    }
     function requestRender() {
+      if (!canRender()) return;
       if (!frame) frame = window.requestAnimationFrame(draw);
     }
     function draw() {
       frame = 0;
-      if (failed || !earthReady || !geographyReady || !width || !height) return;
+      if (!canRender() || failed || !earthReady || !geographyReady || !width || !height) return;
       if (!revealed) {
         longitude = targetLongitude;
         latitude = targetLatitude;
@@ -334,6 +355,15 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [] }: { se
     controller.current = {
       focus,
       refresh: requestRender,
+      setVisible: (nextVisible) => {
+        visibleRef.current = nextVisible;
+        if (!nextVisible) {
+          pause();
+          return;
+        }
+        resize();
+        requestRender();
+      },
       command: (command) => {
         if (command === "reset") {
           targetZoom = 1;
@@ -349,6 +379,15 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [] }: { se
     canvas.addEventListener("wheel", wheel, { passive: false });
     const observer = new ResizeObserver(resize);
     observer.observe(host);
+    const onVisibilityChange = () => {
+      documentVisible = document.visibilityState !== "hidden";
+      if (!documentVisible) pause();
+      else if (visibleRef.current) {
+        resize();
+        requestRender();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
 
     fetch("/compliance/countries.json", { signal: abort.signal })
       .then((response) => {
@@ -392,6 +431,7 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [] }: { se
     return () => {
       abort.abort();
       observer.disconnect();
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.cancelAnimationFrame(frame);
       window.cancelAnimationFrame(revealFrame);
       controller.current = null;

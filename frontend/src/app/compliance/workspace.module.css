@@ -504,17 +504,6 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.libraryFooter {
-  margin-top: 18px;
-  padding-top: 14px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 0.72rem;
-  line-height: 1.55;
-}
-.libraryFooter p {
-  margin-top: 4px;
-}
 .srOnly {
   position: absolute;
   width: 1px;
@@ -545,7 +534,6 @@
 .marketButtons button span { color: var(--muted); font-size: 13px; }
 .marketButtons i,.activeDot,.inactiveDot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #818a98; margin-right: 4px; }
 .marketButtons button[data-active="true"] i,.activeDot { background: #078aff; }
-.referenceNote { color: var(--muted); padding-bottom: 12px; }
 @media (max-width: 850px) {
   .layout {
     grid-template-columns: 1fr;
@@ -757,22 +745,6 @@
   font-size: 16px;
   color: #42b7ff;
 }
-.libraryFooter {
-  margin-top: 26px;
-  padding-top: 13px;
-  font-size: 14px;
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-  flex-wrap: wrap;
-}
-.libraryFooter p {
-  margin: 0;
-}
-.libraryFooter p::before {
-  content: "/";
-  margin-right: 10px;
-}
 @media(max-width:850px) {
   .layout {
     grid-template-columns: 1fr;
@@ -811,9 +783,6 @@
   }
   .heading h1 {
     font-size: 24px;
-  }
-  .libraryFooter {
-    font-size: 13px;
   }
 }
 @media(max-width:480px) {
@@ -854,3 +823,94 @@
 .relatedDeals ul { max-height: 260px; overflow-y: auto; }
 .relatedDeals li a { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .relatedDeals small { flex-shrink: 0; color: #96a3b8; font-size: 12px; }
+
+/* The market shortcuts sit directly below the globe instead of becoming a
+   second full-width footer. The visual keeps its fixed canvas geometry while
+   the surrounding map column can grow with the compact shortcut list. */
+.map {
+  height: auto;
+}
+.mapVisual {
+  position: relative;
+  height: 565px;
+  isolation: isolate;
+  overflow: visible;
+  background: transparent;
+}
+.mapVisual .mapTools,
+.mapVisual .globeFooter {
+  right: 0;
+}
+.marketConnections {
+  margin-top: 10px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+}
+.marketConnections .relationshipHeading {
+  margin-bottom: 8px;
+}
+.marketButtons {
+  gap: 7px;
+}
+.marketButtons button {
+  padding: 7px 9px;
+  font-size: 13px;
+}
+.marketButtons button span {
+  font-size: 12px;
+}
+.infoDisclosure {
+  margin-top: 10px;
+  border-top: 1px solid var(--line-soft);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.infoDisclosure summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 0;
+  color: #b9d4ff;
+  cursor: pointer;
+  list-style: none;
+}
+.infoDisclosure summary::-webkit-details-marker {
+  display: none;
+}
+.infoDisclosure summary svg {
+  color: var(--blue);
+}
+.infoDisclosure > div {
+  padding: 0 0 6px 21px;
+}
+.infoDisclosure p {
+  margin: 4px 0;
+}
+.reviewedOn {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+@media(max-width:850px) {
+  .map {
+    height: auto;
+  }
+  .mapVisual {
+    height: 500px;
+  }
+  .reviewedOn {
+    margin-left: 0;
+    width: 100%;
+  }
+}
+@media(max-width:480px) {
+  .map {
+    height: auto;
+  }
+  .mapVisual {
+    height: 390px;
+  }
+}
