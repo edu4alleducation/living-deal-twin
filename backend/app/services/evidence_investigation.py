@@ -41,6 +41,7 @@ from app.integrations.feishu_documents import (
     _same_test,
     _unit_key,
     meets_threshold,
+    pending_measurement_conflict,
 )
 from app.integrations.providers import ZHIDA_THINKING, ProviderRateLimit, UpstreamError
 from app.services.documents import PrivateStorage, parse_enquiry_pdf
@@ -613,6 +614,8 @@ def _documents(deal, catalog, files, settings):
 
 
 def _write_finding(db, actor, deal, finding, requirement, tools, state, *, writes):
+    if pending_measurement_conflict(db, deal, finding.id):
+        return "needs_review", "已有报告中的冲突读数仍待复核。"
     criterion = tools.criterion
     verified = [item["result"] for item in state["steps"] if "passes" in item["result"]]
     report_set = {}

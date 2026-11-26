@@ -185,7 +185,7 @@ def reassess_catalog_jobs(db: Session, settings: Settings, *, limit: int = 3) ->
     from app.integrations.feishu import enqueue_delivery_update
     from app.integrations.feishu_documents import (
         RULE, Measurement, _explicit_report, _linked_measurements, _quote_page,
-        _reopen_report_action, _same_test, meets_threshold,
+        _reopen_report_action, _same_test, meets_threshold, pending_measurement_conflict,
     )
 
     jobs = db.execute(select(CaseJob.id, CaseJob.deal_id, CaseJob.workspace_id).where(
@@ -219,6 +219,8 @@ def reassess_catalog_jobs(db: Session, settings: Settings, *, limit: int = 3) ->
         for identifier in (job.result_payload or {}).get("findings", []):
             previous = db.get(Finding, UUID(identifier))
             if not previous or previous.deal_id != deal.id or not previous.is_current:
+                continue
+            if pending_measurement_conflict(db, deal, previous.id):
                 continue
             requirement = db.get(Requirement, previous.requirement_id) if previous.requirement_id else None
             if parsed.incomplete_pages or not requirement or requirement.rule_type != RULE:

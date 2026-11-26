@@ -2119,8 +2119,11 @@ def apply_report(
         comparisons = comparable_observations(parsed, criterion)
         if len({meets_threshold(criterion, item) for item in comparisons}) > 1:
             status = "unresolved"
-            explanation = "该报告包含结论冲突的可比实测记录，请人工核对适用的读数。"
+            explanation = MEASUREMENT_CONFLICT
             relation = "context"
+        elif pending_measurement_conflict(db, twin, old.id):
+            status = "unresolved"
+            explanation += "已有报告中的冲突读数仍待复核。"
     if isinstance(report, Measurement) and relation != "context":
         opposite = "contradicts" if relation == "supports" else "supports"
         conflicting = old.status == ("not_met" if relation == "supports" else "met") or (
@@ -2301,7 +2304,7 @@ def _linked_measurements(
     reviews = []
     seen = set()
     for source, snapshot, document in sources:
-        if source.id in seen:
+        if source.id in seen or source.summary == MEASUREMENT_CONFLICT:
             continue
         seen.add(source.id)
         if snapshot.source_system == "product_document" and (row := catalog.get(snapshot.external_id)):
@@ -2338,6 +2341,28 @@ def _reopen_report_action(db: Session, twin: Deal, finding: Finding, label: str)
     db.flush()
 
 
+MEASUREMENT_CONFLICT = "该报告包含结论冲突的可比实测记录，请人工核对适用的读数。"
+
+
+def _pending_measurement_conflicts(twin: Deal, finding_id: UUID):
+    return (
+        select(EvidenceDocument.id)
+        .join(Evidence, Evidence.id == EvidenceDocument.id)
+        .join(FindingEvidence, FindingEvidence.evidence_id == Evidence.id)
+        .where(
+            EvidenceDocument.workspace_id == twin.workspace_id,
+            EvidenceDocument.deal_id == twin.id,
+            EvidenceDocument.review_state == "pending",
+            Evidence.summary == MEASUREMENT_CONFLICT,
+            FindingEvidence.finding_id == finding_id,
+        )
+    )
+
+
+def pending_measurement_conflict(db: Session, twin: Deal, finding_id: UUID) -> bool:
+    return db.scalar(_pending_measurement_conflicts(twin, finding_id).limit(1)) is not None
+
+
 def review_measurement(
     db: Session, twin: Deal, document: EvidenceDocument, decision: str, reason: str | None,
 ) -> bool:
@@ -2359,13 +2384,21 @@ def review_measurement(
     criterion = Measurement.model_validate(requirement.rule_inputs_json)
     reports = _linked_measurements(db, twin, finding, criterion)
     if decision == "accept":
+        source = db.get(Evidence, document.id)
+        if (source and source.summary == MEASUREMENT_CONFLICT
+                or pending_measurement_conflict(db, twin, finding.id)):
+            raise APIError(422, "measurement_conflict", "请先处理冲突报告，再采纳可核验的实测资料。")
         reports = [(identifier, report) for identifier, report in reports if identifier == document.id]
         if not reports:
             raise APIError(
                 422, "measurement_not_verified", "此报告仍无法核验。请补充完整、可读且工况匹配的文件。",
             )
+    pending_conflict = pending_measurement_conflict(db, twin, finding.id)
     passed = [meets_threshold(criterion, report) for _, report in reports]
-    status = "met" if passed and all(passed) else "not_met" if passed and not any(passed) else "unresolved"
+    status = (
+        "unresolved" if pending_conflict or not passed or (any(passed) and not all(passed))
+        else "met" if all(passed) else "not_met"
+    )
     evaluation = {"met": "通过", "not_met": "未达标", "unresolved": "仍待核对"}[status]
     explanation = f"人工复核实测报告 · {evaluation}。{reason}"
     updated = replace_finding(
@@ -2373,6 +2406,10 @@ def review_measurement(
     )
     links = [(identifier, "supports" if meets_threshold(criterion, report) else "contradicts")
              for identifier, report in reports]
+    if pending_conflict:
+        links.extend((identifier, "context") for identifier in db.scalars(
+            _pending_measurement_conflicts(twin, finding.id)
+        ))
     if requirement.clause_evidence_id:
         links.append((requirement.clause_evidence_id, "context"))
     for identifier, relation in links:
@@ -2382,4 +2419,6 @@ def review_measurement(
         ))
     if status != "met":
         _reopen_report_action(db, twin, updated, requirement.label)
+    from app.services.findings import update_evidence_recommendation
+    update_evidence_recommendation(db, twin, explanation)
     return True
