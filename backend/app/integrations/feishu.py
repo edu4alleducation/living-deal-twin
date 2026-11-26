@@ -1953,18 +1953,6 @@ def _response_for(
         return _enquiry(db, settings, upstream, job, identity)
     if job.operation == "revise_enquiry":
         return _revise_enquiry(db, settings, upstream, job, identity)
-    if job.operation in {"conversation", "ask"} and (
-        prompt := _thread_card(db, job, identity.workspace_id, ("investigation_update",))
-    ):
-        from app.services.evidence_investigation import wake
-
-        deal = _get_deal(db, identity, uuid.UUID(prompt.parameters["deal_id"]))
-        if prompt.parameters.get("status") == "waiting" and wake(
-            db, identity, deal, answer=job.parameters["question"],
-            run_id=uuid.UUID(prompt.parameters["run_id"]), question_round=prompt.parameters["update"],
-        ):
-            job.parameters = {**job.parameters, "reply_to": prompt.parameters["sent_message_id"]}
-            return _text("已记录补充说明，继续核查证据。")
     if job.operation in {"conversation", "ask", "status"}:
         if card := _thread_card(db, job, identity.workspace_id):
             job.parameters = {
@@ -1972,6 +1960,27 @@ def _response_for(
                 "deal_id": card.parameters["deal_id"],
                 "reply_to": card.parameters["sent_message_id"],
             }
+        if job.operation == "conversation" and not re.search(r"[?？]", job.parameters["question"]):
+            from app.services.evidence_investigation import list_runs, policy, wake
+
+            prompt = _thread_card(db, job, identity.workspace_id, ("investigation_update",))
+            if ((prompt or card) and identity.role in {"editor", "owner"}
+                    and policy(db.get(Workspace, identity.workspace_id))):
+                anchor = prompt or card
+                deal = _get_deal(db, identity, uuid.UUID(anchor.parameters["deal_id"]))
+                if prompt and prompt.parameters.get("status") == "waiting":
+                    run_id = uuid.UUID(prompt.parameters["run_id"])
+                    round_number = prompt.parameters["update"]
+                else:
+                    run_id, round_number = None, None
+                if not prompt and sum(run.status == "waiting" for run in list_runs(db, deal)) > 1:
+                    return _text("此商机有多项核查待补充，请在网页选择要回复的核查事项。")
+                if (not prompt or run_id) and wake(
+                    db, identity, deal, answer=job.parameters["question"],
+                    run_id=run_id, question_round=round_number,
+                ):
+                    job.parameters = {**job.parameters, "reply_to": anchor.parameters["sent_message_id"]}
+                    return _text("已记录补充说明，继续核查证据。")
     if job.operation == "conversation":
         if contextual := _contextual_workspace_reply(db, settings, upstream, identity, job):
             return contextual

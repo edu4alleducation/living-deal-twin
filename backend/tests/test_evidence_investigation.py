@@ -121,7 +121,9 @@ def test_pause_feishu_reply_catalog_resume_and_atomic_change(webhooks):
     assert "证据核查待补充" in deliveries[-1]["content"]
 
     event = _message("factory_reply", {"text": "找到了，公司资料里面有新版。"})
-    event["event"]["message"]["parent_id"] = message_id
+    assert message_id
+    event["event"]["message"]["parent_id"] = "om_investigation_seed"
+    event["event"]["message"]["root_id"] = "om_investigation_seed"
     client.post(f"{ROOT}/events", json=event)
     drain()
     assert "已记录补充说明" in deliveries[-1]["content"]
