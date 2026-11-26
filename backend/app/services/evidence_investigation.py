@@ -866,9 +866,18 @@ def evidence_changed(db, actor, deal, finding):
         return
     if not finding.requirement_id:
         return
-    for run in list_runs(db, deal):
-        if run.request_key == str(finding.requirement_id) and run.status == "waiting":
-            wake(db, actor, deal, run_id=run.id)
+    run = next(
+        (row for row in list_runs(db, deal) if row.request_key == str(finding.requirement_id)), None
+    )
+    if run and run.status == "waiting":
+        wake(db, actor, deal, run_id=run.id)
+    elif run and run.status == "needs_review" and finding.status in {"met", "not_met"}:
+        run.status = "queued"
+        run.result_payload = {
+            **run.result_payload,
+            "question": None,
+            "next_at": utc_now().isoformat(),
+        }
     if finding.status in {"unresolved", "stale"}:
         start(db, actor, deal, finding.requirement_id)
 

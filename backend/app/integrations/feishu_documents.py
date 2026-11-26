@@ -601,9 +601,21 @@ def _explicit_observations(
             rf" was (?P<value>\d+(?:\.\d+)?)\s*{unit}\.?",
             re.IGNORECASE,
         )
+        heading = re.compile(rf"(?:(?:product |test |tested )?model|型号)\s*[:：]\s*{model}\.?", re.I)
+        scoped_result = re.compile(
+            rf"(?:measured|recorded|observed) {metric}(?: of| was)?"
+            rf" (?P<value>\d+(?:\.\d+)?)\s*{unit} (?:at|under) (?P<condition>.+?)\.?",
+            re.I,
+        )
+        previous = ""
         for line in re.split(r"\n|(?<=[.!?。！？])\s+", parsed.passage or ""):
             quote = " ".join(line.split())
             match = sentence.fullmatch(quote) or alternate.fullmatch(quote)
+            if not match and heading.fullmatch(previous):
+                match = scoped_result.fullmatch(quote)
+                if match:
+                    quote = f"{previous}\n{quote}"
+            previous = " ".join(line.split())
             if not match:
                 continue
             try:
@@ -2159,20 +2171,24 @@ def apply_report(
         current.valid_until = expires
     if status != "met":
         _reopen_report_action(db, twin, current, requirement.label)
-    remaining = [
-        row.label
-        for finding, row in current_rows
-        if finding.id != old.id and finding.status != "met"
-    ]
-    risk = remaining_risk(db, twin)
-    next_step = f"其余买方要求：{'、'.join(remaining)[:260]}。{risk}" if remaining else risk
-    twin.recommendation_summary = f"{explanation}{next_step}"
-    twin.recommendation_main_blocker = (next_step or None) if status == "met" else explanation
-    if (
-        demo_input_labels(db, twin) == []
-        and import_clearance.RESEARCH_KEY not in _current_findings(db, twin)
-    ):
-        twin.recommendation_state = "ready_for_next_step"
+    if isinstance(report, Measurement):
+        from app.services.findings import update_evidence_recommendation
+        update_evidence_recommendation(db, twin, explanation)
+    else:
+        remaining = [
+            row.label
+            for finding, row in current_rows
+            if finding.id != old.id and finding.status != "met"
+        ]
+        risk = remaining_risk(db, twin)
+        next_step = f"其余买方要求：{'、'.join(remaining)[:260]}。{risk}" if remaining else risk
+        twin.recommendation_summary = f"{explanation}{next_step}"
+        twin.recommendation_main_blocker = (next_step or None) if status == "met" else explanation
+        if (
+            demo_input_labels(db, twin) == []
+            and import_clearance.RESEARCH_KEY not in _current_findings(db, twin)
+        ):
+            twin.recommendation_state = "ready_for_next_step"
     _record_event(
         db,
         twin,

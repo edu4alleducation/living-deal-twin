@@ -60,6 +60,7 @@ def dossiers(variant: int):
             "later_page",
             "contradiction",
             "same_page_conflict",
+            "mixed_layout_conflict",
             "nominal",
             "table",
             "ambiguous",
@@ -105,6 +106,15 @@ def dossiers(variant: int):
         elif kind == "same_page_conflict":
             pages = [[observed, observed.replace(str(limit + 8), str(limit - 11))]]
             expected = "open"
+        elif kind == "mixed_layout_conflict":
+            pages = [
+                [
+                    observed,
+                    f"Tested model: {model}",
+                    f"Measured water flow {limit - 11} m3/h at {condition}.",
+                ]
+            ]
+            expected = "open"
         elif kind == "nominal":
             pages = [[observed.replace("measured", "rated"), "No test was performed."]]
             expected = "open"
@@ -138,7 +148,21 @@ def dossiers(variant: int):
         )
 
 
-def run_case(case, mode):
+class PacedZhihu(ProviderClient):
+    def __init__(self, http, settings, interval):
+        super().__init__(http, settings)
+        self.interval = interval
+        self.next_call = 0.0
+
+    def analysis_completion(self, *args, **kwargs):
+        sleep(max(0, self.next_call - monotonic()))
+        try:
+            return super().analysis_completion(*args, **kwargs)
+        finally:
+            self.next_call = monotonic() + self.interval
+
+
+def run_case(case, mode, interval=5.0):
     kind, expected, criterion, document = case
     started = monotonic()
     engine = create_engine("sqlite://")
@@ -225,7 +249,9 @@ def run_case(case, mode):
 
             with open_feishu_http() as http:
                 provider = (
-                    ProviderClient(http, provider_settings) if mode == "zhida" else None
+                    PacedZhihu(http, provider_settings, interval)
+                    if mode == "zhida"
+                    else None
                 )
                 for _ in range(investigation.DECISION_LIMIT + 6):
                     _progress = investigation.process_one(db, settings, provider)
@@ -315,13 +341,16 @@ def main():
     parser.add_argument("--case", nargs="+")
     parser.add_argument("--workers", type=int, default=1)
     parser.add_argument("--variant", type=int, default=0)
+    parser.add_argument("--min-call-interval", type=float, default=5.0)
     args = parser.parse_args()
     cases = [
         case for case in dossiers(args.variant) if not args.case or case[0] in args.case
     ]
     with ThreadPoolExecutor(max_workers=args.workers) as pool:
         futures = [
-            pool.submit(run_case, case, mode) for case in cases for mode in args.mode
+            pool.submit(run_case, case, mode, args.min_call_interval)
+            for case in cases
+            for mode in args.mode
         ]
         for future in futures:
             print(json.dumps(future.result(), ensure_ascii=False), flush=True)
