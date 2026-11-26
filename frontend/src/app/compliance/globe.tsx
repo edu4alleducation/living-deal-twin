@@ -15,7 +15,7 @@ type Country = Feature<Geometry, { name: string }>;
 type Atlas = Topology<{ countries: GeometryCollection<{ name: string }> }>;
 type Command = "in" | "out" | "reset";
 type GlobeController = { focus: (market: Market) => void; command: (command: Command) => void; refresh: () => void };
-type RelationshipMarker = { market: Market; companyCount: number; activeDeals: number };
+type RelationshipMarker = { market: Market; companyCount: number; activeDeals: number; incomplete?: boolean };
 const pointMarkets = new Set(["SG", "HK", "MO", "LI", "MC", "SM", "VA", "AD", "LU", "MT"]);
 
 const vertex = `
@@ -412,9 +412,9 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [] }: { se
       <div className={styles.pin} ref={pin} hidden aria-hidden="true"><span>{selected.name}</span></div>
       {relationships.map(item => <button type="button" key={item.market.code} hidden={state !== "ready"}
         ref={node => { if (node) markerNodes.current.set(item.market.code, node); else markerNodes.current.delete(item.market.code); }}
-        className={styles.companyPin} data-active={item.activeDeals > 0} aria-pressed={selected.code === item.market.code}
-        aria-label={`${item.market.name}公司标记：${item.companyCount} 家公司，${item.activeDeals} 个进行中商机`}
-        title={`${item.market.name} · ${item.companyCount} 家公司 · ${item.activeDeals} 个进行中商机`}
+        className={styles.companyPin} data-active={item.activeDeals > 0} data-incomplete={item.incomplete} aria-pressed={selected.code === item.market.code}
+        aria-label={`${item.market.name}公司标记：${item.companyCount} 家公司，${item.incomplete ? "至少 " : ""}${item.activeDeals} 个未归档商机${item.incomplete ? "，部分关联待确认" : ""}`}
+        title={`${item.market.name} · ${item.companyCount} 家公司 · ${item.incomplete ? "至少 " : ""}${item.activeDeals} 个未归档商机${item.incomplete ? "，部分关联待确认" : ""}`}
         onClick={() => select.current(item.market)}>{item.activeDeals || "·"}</button>)}
     </div>
     <div className={styles.fallback} data-loading={state === "loading"} role="status" aria-hidden={state !== "loading"}>正在加载地球…</div>

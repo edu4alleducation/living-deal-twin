@@ -4,6 +4,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
+import { shortRecordId } from "@/lib/display-format";
 import { Icon } from "@/components/ui";
 import { productApi } from "@/lib/product-api/client";
 import { industries, type Industry, type MarketCatalog } from "./catalog";
@@ -27,6 +28,7 @@ export function ComplianceWorkspace() {
   const [market, setMarket] = useState(homeMarket);
   const [industry, setIndustry] = useState<Industry>("machinery");
   const [query, setQuery] = useState("");
+  const [referenceQuery, setReferenceQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
   const [active, setActive] = useState(-1);
   const [catalog, setCatalog] = useState<{ key: string; data?: MarketCatalog }>();
@@ -36,7 +38,7 @@ export function ComplianceWorkspace() {
   const [relationshipsReady, setRelationshipsReady] = useState(false);
   const [relationshipRetry, setRelationshipRetry] = useState(0);
   const related = relationships.find(item => item.code === market.code);
-  const markers = relationships.flatMap(item => { const location = markets.find(market => market.code === item.code); return location ? [{ market: location, companyCount: item.companies.length, activeDeals: item.activeDeals }] : []; });
+  const markers = relationships.flatMap(item => { const location = markets.find(market => market.code === item.code); return location ? [{ market: location, companyCount: item.companies.length, activeDeals: item.activeDeals, incomplete: item.companies.some(company => company.unavailable) }] : []; });
 
   useEffect(() => {
     let active = true;
@@ -50,6 +52,7 @@ export function ComplianceWorkspace() {
   const selection = `${market.code}:${industry}`;
   const current = catalog?.key === selection ? catalog : undefined;
   const entries = current?.data?.entries ?? [];
+  const matchingEntries = entries.filter(entry => [entry.title, entry.detail, entry.scope ?? "", ...(entry.documents ?? [])].join(" ").toLocaleLowerCase().includes(referenceQuery.trim().toLocaleLowerCase()));
   const hasIndustryRules = entries.some((entry) => !entry.kind);
   const hasCustomsRules = entries.some((entry) => entry.kind === "customs");
 
@@ -92,7 +95,7 @@ export function ComplianceWorkspace() {
 
   return <div className={styles.workspace}>
     <header className={styles.heading}>
-      <p className={styles.breadcrumb}><span className={styles.backIcon}><Icon name="arrow" size={16} /></span>全球合规</p>
+      <p className={styles.breadcrumb}>全球合规</p>
       <h1>按市场与行业查看合规要求</h1>
     </header>
     <div className={styles.layout}>
@@ -136,11 +139,11 @@ export function ComplianceWorkspace() {
           <div><h2 id="selected-compliance-market">{market.name}</h2><p>{groupLabels[market.group]}</p></div>
         </header>
         <section className={styles.relationships} aria-label="所选市场的公司与商机">
-          <div className={styles.relationshipHeading}><h3>公司与商机</h3><span>按公司注册地关联</span></div>
-          {relationshipError ? <p role="alert">公司关联暂时无法读取。<button type="button" onClick={() => setRelationshipRetry(value => value + 1)}>重试</button></p> : !relationshipsReady ? <p role="status">正在读取公司关联…</p> : related?.companies.length ? related.companies.map(({ company, deals }) => <div key={company.id} className={styles.relationshipRow}>
+          <div className={styles.relationshipHeading}><h3>公司与商机</h3><span>公司注册地</span></div>
+          {relationshipError ? <p role="alert">公司关联暂时无法读取。<button type="button" onClick={() => setRelationshipRetry(value => value + 1)}>重试</button></p> : !relationshipsReady ? <p role="status">正在读取公司关联…</p> : related?.companies.length ? related.companies.map(({ company, deals, unavailable }) => <div key={company.id} className={styles.relationshipRow}>
             <Link href={`/companies/${company.id}`}>{company.legal_name}<Icon name="arrow" size={14} /></Link>
-            {deals.length ? <ul>{deals.map(deal => <li key={deal.id}><Link href={`/twins/${deal.id}?from_company=${company.id}`}>{deal.title}</Link></li>)}</ul> : <p>暂无进行中商机</p>}
-          </div>) : <p>此市场尚未关联公司。</p>}
+            {deals.length ? <details className={styles.relatedDeals}><summary>{deals.length} 个未归档商机</summary><ul>{deals.map(deal => <li key={deal.id}><Link href={`/twins/${deal.id}?from_company=${company.id}`}>{deal.title}<small>{shortRecordId(deal.id)}</small></Link></li>)}</ul></details> : <p>{unavailable ? <>商机关联暂未读取。<button type="button" onClick={() => setRelationshipRetry(value => value + 1)}>重试</button></> : "暂无未归档商机"}</p>}
+          </div>) : <p>此市场暂无已登记注册地的公司。</p>}
         </section>
         <div className={styles.industries} role="group" aria-label="选择行业">
           {options.map(([key, item]) => <button key={key} type="button" aria-pressed={key === industry}
@@ -150,11 +153,16 @@ export function ComplianceWorkspace() {
           <h3>合规参考</h3>
           {current?.data ? <span>{hasIndustryRules ? "已整理行业条目" : hasCustomsRules ? "通用海关要求" : "官方查询入口"}</span> : null}
         </div>
+        <label className={styles.referenceSearch}>
+          <span className="sr-only">搜索当前市场合规参考</span><Icon name="search" size={17} />
+          <input value={referenceQuery} onChange={event => setReferenceQuery(event.target.value)} placeholder="搜索标题、适用范围或所需资料" />
+        </label>
         <div className={styles.cards} key={`${market.code}-${industry}`}>
           {!current ? <p role="status">正在读取合规库…</p> : !current.data ? <p role="alert">
             暂时无法读取合规库。 <button type="button" onClick={() => { setCatalog(undefined); setRetry((value) => value + 1); }}>重试</button>
           </p> : null}
-          {entries.map((entry) => <details key={entry.title} className={styles.card}>
+          {current?.data && !matchingEntries.length ? <p className={styles.empty}>没有匹配的合规参考，请换一个关键词。</p> : null}
+          {matchingEntries.map((entry) => <details key={entry.title} className={styles.card}>
             <summary>
               <div><h4>{entry.title}</h4><p><span>{entry.kind === "guide" ? "查询指引" : entry.kind === "customs" ? "海关要求" : "产品要求"}</span><span>{entry.source[0].split(" · ")[0]}</span>{entry.discoveredBy ? <span>知乎发现</span> : null}</p></div>
               <span className={styles.chevron} aria-hidden="true"><Icon name="chevron" size={18} /></span>
@@ -175,11 +183,12 @@ export function ComplianceWorkspace() {
       </section>
     </div>
     <section className={styles.marketConnections} aria-label="公司所在市场">
-      <div className={styles.relationshipHeading}><h3>公司所在市场</h3><span><i className={styles.activeDot} />进行中商机 <i className={styles.inactiveDot} />无进行中商机</span></div>
-      <div className={styles.marketButtons}>{markers.map(item => <button type="button" key={item.market.code} aria-pressed={market.code === item.market.code} data-active={item.activeDeals > 0} onClick={() => choose(item.market)} aria-label={`${item.market.name} · ${item.companyCount} 家公司 · ${item.activeDeals ? `${item.activeDeals} 个进行中商机` : "无进行中商机"}`}>
-        <i />{item.market.name}<span>{item.companyCount} 家公司 · {item.activeDeals ? `${item.activeDeals} 个进行中` : "无进行中商机"}</span>
+      <div className={styles.relationshipHeading}><h3>公司所在市场</h3><span><i className={styles.activeDot} />未归档商机 <i className={styles.inactiveDot} />无未归档商机</span></div>
+      <div className={styles.marketButtons}>{markers.map(item => <button type="button" key={item.market.code} aria-pressed={market.code === item.market.code} data-active={item.activeDeals > 0} onClick={() => choose(item.market)} aria-label={`${item.market.name} · ${item.companyCount} 家公司 · ${item.activeDeals ? `${item.activeDeals} 个未归档商机` : item.incomplete ? "商机关联待确认" : "无未归档商机"}`}>
+        <i />{item.market.name}<span>{item.companyCount} 家公司 · {item.activeDeals ? `${item.activeDeals} 个未归档` : item.incomplete ? "商机关联待确认" : "无未归档商机"}</span>
       </button>)}</div>
-      <p>国家级标记，非公司办公地址。</p>
+      {!relationshipsReady && !relationshipError ? <p role="status">正在读取公司所在市场…</p> : null}
+      <p>标记显示公司注册国家或地区。</p>
       {relationships.some(item => !markets.some(market => market.code === item.code)) ? <p>部分公司注册地未提供或暂未覆盖，仍可在公司页面查看。</p> : null}
     </section>
         {current?.data ? <footer className={styles.libraryFooter}>

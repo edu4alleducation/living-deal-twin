@@ -843,3 +843,14 @@
     grid-template-columns: 80px minmax(0,1fr);
   }
 }
+
+.referenceSearch { position: relative; display: flex; align-items: center; gap: 10px; margin: 0 0 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 6px; color: #aeb8c8; }
+.referenceSearch input { background: transparent; border: 0; outline: 0; width: 100%; min-width: 0; color: #e4eaf3; font-size: 14px; }
+.referenceSearch:focus-within { border-color: #078aff; }
+
+.companyPin[data-incomplete="true"] { outline: 1px dashed #c6d0de; outline-offset: 3px; }
+
+.relatedDeals > summary { padding: 8px 0; cursor: pointer; color: #aeb9c9; font-size: 14px; }
+.relatedDeals ul { max-height: 260px; overflow-y: auto; }
+.relatedDeals li a { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.relatedDeals small { flex-shrink: 0; color: #96a3b8; font-size: 12px; }
