@@ -10,7 +10,9 @@ Generate the PDFs with `python scripts/build_demo_catalog.py` in an environment 
 | Nordvik Kjøleteknikk AS | Bergen cold-storage expansion | Reconcile the two DT-96 flow reports against the impeller drawing |
 | Tembusu Controls Pte. Ltd. | Jurong fire-control panel retrofit | Open the goods receiving note for both shipments of three HL-C90 panels |
 | Rheinkai Anlagenbau GmbH | Duisburg logistics park fire-water package | Agree a new witness inspection for the HL-F160 and HL-J25 package |
-| Lévalois Protection Incendie SAS | Le Havre diesel fire-pump shipment | Prepare the HL-F160D inspection record and freight handoff |
+| Rheinkai Anlagenbau GmbH | Le Havre diesel fire-pump shipment | Prepare the HL-F160D inspection record and freight handoff |
+
+Rheinkai is the buyer on two separate projects. Duisburg and Le Havre have different equipment, destination sites and inspection decisions.
 
 The two reserved bench windows are December 1, 09:00–11:00, and December 2, 13:00–15:00, Beijing time. The wider screening and Elbe compliance walkthrough remains in the Numbered Demo folder.
 

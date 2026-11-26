@@ -1,6 +1,8 @@
 """Provision the five distinct projects and rebase the existing demo calendar."""
 
 from argparse import ArgumentParser
+from base64 import b64encode
+from copy import deepcopy
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
@@ -41,9 +43,12 @@ from app.services.delivery import (
 from app.services.delivery import (
     save as delivery_save,
 )
-from app.services.demo_reset import BASELINE, capture_baseline
+from app.services.demo_reset import BASELINE, capture_baseline, reset_demo
 from app.services.documents import parse_enquiry_pdf
-from app.services.purchase_schedule import record_purchase_schedule
+from app.services.purchase_schedule import (
+    parse_purchase_lines,
+    record_purchase_schedule,
+)
 from demo_portfolio_data import PROJECTS
 from sqlalchemy import select
 
@@ -200,18 +205,98 @@ def delivery_record(old, actor, project, stamp, slot_labels):
     )
 
 
+def portfolio_buyer(db, workspace, project):
+    buyer = db.scalars(
+        select(Company).where(
+            Company.workspace_id == workspace.id,
+            Company.legal_name == project.buyer,
+            Company.jurisdiction == project.jurisdiction,
+        )
+    ).one_or_none()
+    if buyer is None:
+        buyer = Company(
+            id=uuid4(),
+            workspace_id=workspace.id,
+            legal_name=project.buyer,
+            jurisdiction=project.jurisdiction,
+        )
+        db.add(buyer)
+        db.flush()
+    return buyer
+
+
+def reconcile_portfolio_buyer(
+    db, workspace, deals, project, folder, stamp, actor, settings
+):
+    deal_id = uuid5(
+        NAMESPACE_URL, f"{workspace.id}/portfolio/2026-11/{project.reference}"
+    )
+    deal = next(row for row in deals if row.id == deal_id)
+    opportunity = db.get(Opportunity, deal.opportunity_id)
+    if opportunity is None or opportunity.external_id != project.reference:
+        raise ValueError("The procurement reference differs from the seeded project.")
+    party = db.scalars(
+        select(DealParty).where(
+            DealParty.workspace_id == workspace.id,
+            DealParty.deal_id == deal.id,
+            DealParty.role == "buyer",
+        )
+    ).one()
+    buyer = portfolio_buyer(db, workspace, project)
+    if party.company_id == buyer.id and opportunity.buyer_label == buyer.legal_name:
+        return False
+
+    previous_buyer_id = str(party.company_id)
+    old_source = str(opportunity.source_snapshot_id)
+    pdf = folder / f"{project.reference}-procurement-brief.pdf"
+    data = pdf.read_bytes()
+    digest = sha256(data).hexdigest()
+    source = snapshot(db, workspace.id, "procurement_document", pdf.name, digest, stamp)
+    baseline = deepcopy(workspace.setup[BASELINE])
+    rows = baseline["rows"]
+    for row in rows["deal_parties"]:
+        if row["deal_id"] == str(deal_id) and row["role"] == "buyer":
+            row["company_id"] = str(buyer.id)
+    for row in rows["evidence"]:
+        if row["deal_id"] == str(deal_id) and row["source_snapshot_id"] == old_source:
+            row["source_snapshot_id"] = str(source.id)
+    for row in rows["evidence_documents"]:
+        if row["deal_id"] == str(deal_id) and row["filename"] == pdf.name:
+            row.update(digest=digest, local_bytes=b64encode(data).decode("ascii"))
+    lines = parse_purchase_lines(parse_enquiry_pdf(data))
+    line_evidence = {
+        row["id"]: row for row in rows["evidence"] if row["deal_id"] == str(deal_id)
+    }
+    for row in rows["deal_events"]:
+        if row["deal_id"] != str(deal_id) or row["kind"] != "enquiry.purchase_schedule":
+            continue
+        for item, line in zip(row["payload_json"]["items"], lines, strict=True):
+            assert (item["model"], item["quantity"]) == (
+                line["model"],
+                line["quantity"],
+            )
+            item.update(line)
+            line_evidence[item["evidence_id"]].update(
+                quote=line["quote"], page_index=line["page_index"]
+            )
+    baseline["companies"] = [
+        value for value in baseline["companies"] if value != previous_buyer_id
+    ]
+    opportunity.buyer_label = buyer.legal_name
+    opportunity.source_snapshot_id = source.id
+    deal.revision += 1
+    workspace.setup = {**workspace.setup, BASELINE: baseline}
+    db.flush()
+    reset_demo(db, actor, settings)
+    db.expire_all()
+    return True
+
+
 def create_project(
     db, workspace, manufacturer_id, products, project, actor, folder, stamp, old, labels
 ):
     model = project.items[0][0]
-    buyer = Company(
-        id=uuid4(),
-        workspace_id=workspace.id,
-        legal_name=project.buyer,
-        jurisdiction=project.jurisdiction,
-        description=f"{project.site} · {project.title}",
-    )
-    db.add(buyer)
+    buyer = portfolio_buyer(db, workspace, project)
     deal = Deal(
         id=uuid5(
             NAMESPACE_URL, f"{workspace.id}/portfolio/2026-11/{project.reference}"
@@ -539,13 +624,27 @@ def seed(workspace_id, folder, apply):
                 f"{workspace.id}/portfolio/2026-11/TC-26-087",
             )
         )
-        if record_for(tembusu).completion:
-            print("Portfolio already provisioned.")
-            return
+        settings = get_settings()
+        if already_seeded:
+            buyer_changed = False
+            for project in PROJECTS:
+                buyer_changed |= reconcile_portfolio_buyer(
+                    db, workspace, new, project, folder, stamp, actor, settings
+                )
+            if record_for(tembusu).completion:
+                assert booked_windows(db, workspace) == before
+                if apply:
+                    db.commit()
+                print(
+                    "Updated portfolio"
+                    if buyer_changed
+                    else "Portfolio already provisioned."
+                )
+                return
         complete_tembusu(db, tembusu, actor, folder, stamp)
         workspace.setup = {
             key: value
-            for key, value in setup.items()
+            for key, value in workspace.setup.items()
             if key not in {BASELINE, "demo_reset_revisions"}
         }
         db.flush()
@@ -553,7 +652,6 @@ def seed(workspace_id, folder, apply):
             "Existing inspection windows would move"
         )
         capture_baseline(db, workspace.id, [deal.id for deal in new])
-        settings = get_settings()
         if settings.feishu_calendar_id and settings.feishu_workspace_id == workspace_id:
             anchor = db.scalars(
                 select(FeishuInbox)

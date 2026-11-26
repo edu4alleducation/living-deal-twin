@@ -445,7 +445,7 @@ def portfolio_files():
                         f"Buyer: {project.buyer}. Destination: {project.country}.",
                         f"Installation location: {project.site}.",
                         *(
-                            f"Line {index} | {sku} | Quantity: {count} units | {description}"
+                            f"Line {index} | {sku} | Quantity: {count} {'unit' if count == 1 else 'units'} | {description}"
                             for index, (sku, count, description) in enumerate(
                                 project.items, 1
                             )
