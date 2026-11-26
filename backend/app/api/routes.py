@@ -4,9 +4,11 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, or_, select
+from pydantic import Field
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.api.pagination import InvalidCursor, decode_cursor, encode_cursor
 from app.api.schemas import (
     EVIDENCE_ACTION_TYPES,
     FEISHU_REPORT_ACTION,
@@ -29,6 +31,7 @@ from app.api.schemas import (
     RecommendationState,
     RequirementApplicability,
     RequirementResponse,
+    StrictModel,
     TwinListResponse,
 )
 from app.auth import Identity, get_current_identity
@@ -60,6 +63,39 @@ ERROR_RESPONSES = {
     422: {"model": ErrorEnvelope, "description": "Request validation failed"},
 }
 
+_COUNTERPARTY_ROLES = ("buyer", "counterparty", "partner", "distributor")
+_DEAL_CURSOR_SORT_KEYS = ("updated_at", "id")
+_ACTIVITY_CURSOR_SORT_KEYS = ("occurred_at", "sequence", "id")
+
+
+class DealRevisionResponse(StrictModel):
+    revision: int = Field(ge=1)
+
+
+class ActivityListResponse(StrictModel):
+    items: list[ActivityResponse]
+    next_cursor: str | None = None
+
+
+class RelationshipCompany(StrictModel):
+    id: uuid.UUID
+    legal_name: str
+    jurisdiction: str | None
+
+
+class RelationshipDeal(StrictModel):
+    id: uuid.UUID
+    title: str
+
+
+class CompanyRelationship(StrictModel):
+    company: RelationshipCompany
+    deals: list[RelationshipDeal]
+
+
+class CompanyRelationshipsResponse(StrictModel):
+    items: list[CompanyRelationship]
+
 
 @router.get("/compliance/{market}/{industry}")
 def compliance_catalog(
@@ -71,6 +107,60 @@ def compliance_catalog(
     from app.integrations.compliance_library import catalog
 
     return catalog(db, identity.workspace_id, market, industry)
+
+
+@router.get(
+    "/compliance/relationships",
+    response_model=CompanyRelationshipsResponse,
+    responses=ERROR_RESPONSES,
+    summary="List company relationships",
+)
+def compliance_relationships(
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> CompanyRelationshipsResponse:
+    rows = db.execute(
+        select(Company, Deal.id, Deal.title)
+        .outerjoin(
+            DealParty,
+            and_(
+                DealParty.company_id == Company.id,
+                DealParty.workspace_id == Company.workspace_id,
+                DealParty.workspace_id == identity.workspace_id,
+            ),
+        )
+        .outerjoin(
+            Deal,
+            and_(
+                Deal.id == DealParty.deal_id,
+                Deal.workspace_id == DealParty.workspace_id,
+                Deal.lifecycle_state == "active",
+            ),
+        )
+        .where(
+            Company.workspace_id == identity.workspace_id,
+            Company.is_our_company.is_(False),
+        )
+        .order_by(Company.legal_name, Company.id, Deal.updated_at.desc(), Deal.id)
+    ).all()
+    relationships: dict[uuid.UUID, CompanyRelationship] = {}
+    seen_deals: dict[uuid.UUID, set[uuid.UUID]] = {}
+    for company, deal_id, title in rows:
+        relationship = relationships.setdefault(
+            company.id,
+            CompanyRelationship(
+                company=RelationshipCompany(
+                    id=company.id,
+                    legal_name=company.legal_name,
+                    jurisdiction=company.jurisdiction,
+                ),
+                deals=[],
+            ),
+        )
+        if deal_id is not None and deal_id not in seen_deals.setdefault(company.id, set()):
+            relationship.deals.append(RelationshipDeal(id=deal_id, title=title))
+            seen_deals[company.id].add(deal_id)
+    return CompanyRelationshipsResponse(items=list(relationships.values()))
 
 
 def _utc(value: datetime) -> datetime:
@@ -85,22 +175,29 @@ def _status(value: str) -> DealStatus:
     return DealStatus(value)
 
 
-def _counterparty_name(db: Session, workspace_id: uuid.UUID, deal_id: uuid.UUID) -> str | None:
-    statement = (
-        select(Company.legal_name)
-        .join(
-            DealParty,
-            (DealParty.company_id == Company.id) & (DealParty.workspace_id == Company.workspace_id),
-        )
-        .where(
-            DealParty.workspace_id == workspace_id,
-            DealParty.deal_id == deal_id,
-            DealParty.role.in_(["buyer", "counterparty", "partner", "distributor"]),
-        )
-        .order_by(DealParty.id)
-        .limit(1)
+def _decode_cursor(
+    cursor: str,
+    endpoint: str,
+    workspace_id: uuid.UUID,
+    filters: dict[str, str | None],
+    sort_keys: tuple[str, ...],
+) -> dict[str, object]:
+    try:
+        return decode_cursor(cursor, endpoint, workspace_id, filters, sort_keys)
+    except InvalidCursor as exc:
+        raise APIError(400, "invalid_parameter", "Cursor is invalid", {}) from exc
+
+
+def _activity_response(item: DealEvent) -> ActivityResponse:
+    return ActivityResponse(
+        id=item.id,
+        revision=item.revision,
+        sequence=item.sequence,
+        kind=item.kind,
+        actor_id=item.actor_id,
+        occurred_at=_utc(item.occurred_at),
+        payload=item.payload_json,
     )
-    return db.scalar(statement)
 
 
 def _provenance(snapshot: SourceSnapshot) -> ProvenanceResponse:
@@ -193,52 +290,70 @@ def _action_response(
     )
 
 
-def _detail(db: Session, deal: Deal) -> DealDetail:
+def _detail(
+    db: Session,
+    deal: Deal,
+    *,
+    include_activity: bool = True,
+    related: tuple[Opportunity | None, SourceSnapshot | None, Product | None] | None = None,
+) -> DealDetail:
     from app.services.delivery import review_owner_role, workflow_owners
 
-    opportunity = (
-        db.scalar(
-            select(Opportunity).where(
-                Opportunity.id == deal.opportunity_id,
-                Opportunity.workspace_id == deal.workspace_id,
-            )
+    if related is None:
+        opportunity_row = (
+            db.execute(
+                select(Opportunity, SourceSnapshot)
+                .outerjoin(
+                    SourceSnapshot,
+                    (SourceSnapshot.id == Opportunity.source_snapshot_id)
+                    & (SourceSnapshot.workspace_id == Opportunity.workspace_id),
+                )
+                .where(
+                    Opportunity.id == deal.opportunity_id,
+                    Opportunity.workspace_id == deal.workspace_id,
+                )
+            ).one_or_none()
+            if deal.opportunity_id
+            else None
         )
-        if deal.opportunity_id
-        else None
-    )
-    opportunity_snapshot = (
-        db.get(SourceSnapshot, opportunity.source_snapshot_id)
-        if opportunity and opportunity.source_snapshot_id
-        else None
-    )
+        opportunity, opportunity_snapshot = opportunity_row or (None, None)
+    else:
+        opportunity, opportunity_snapshot, _product = related
     opportunity_response = (
         opportunity_summary(opportunity, opportunity_snapshot) if opportunity else None
     )
 
-    parties = db.scalars(
-        select(DealParty).where(
-            DealParty.workspace_id == deal.workspace_id, DealParty.deal_id == deal.id
+    party_company_ids = select(DealParty.company_id).where(
+        DealParty.workspace_id == deal.workspace_id,
+        DealParty.deal_id == deal.id,
+    )
+    party_company_rows = db.execute(
+        select(Company, DealParty)
+        .outerjoin(
+            DealParty,
+            and_(
+                DealParty.company_id == Company.id,
+                DealParty.workspace_id == Company.workspace_id,
+                DealParty.workspace_id == deal.workspace_id,
+                DealParty.deal_id == deal.id,
+            ),
         )
+        .where(
+            Company.workspace_id == deal.workspace_id,
+            or_(
+                Company.id == deal.manufacturer_company_id,
+                Company.id.in_(party_company_ids),
+            ),
+        )
+        .order_by(DealParty.id)
     ).all()
-    company_ids = [party.company_id for party in parties]
-    companies = (
-        {
-            company.id: company
-            for company in db.scalars(
-                select(Company).where(
-                    Company.workspace_id == deal.workspace_id, Company.id.in_(company_ids)
-                )
-            ).all()
-        }
-        if company_ids
-        else {}
-    )
+    parties: list[DealParty] = []
+    companies: dict[uuid.UUID, Company] = {}
+    for company, party in party_company_rows:
+        companies[company.id] = company
+        if party is not None:
+            parties.append(party)
 
-    superseded = select(Requirement.supersedes_id).where(
-        Requirement.workspace_id == deal.workspace_id,
-        Requirement.deal_id == deal.id,
-        Requirement.supersedes_id.is_not(None),
-    )
     requirements = db.scalars(
         select(Requirement)
         .where(
@@ -247,28 +362,26 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         )
         .order_by(Requirement.id)
     ).all()
-    superseded_ids = set(db.scalars(superseded))
-    findings = db.scalars(
-        select(Finding)
+    superseded_ids = {item.supersedes_id for item in requirements if item.supersedes_id is not None}
+    finding_rows = db.execute(
+        select(Finding, FindingEvidence)
+        .outerjoin(
+            FindingEvidence,
+            and_(
+                FindingEvidence.workspace_id == Finding.workspace_id,
+                FindingEvidence.deal_id == Finding.deal_id,
+                FindingEvidence.finding_id == Finding.id,
+            ),
+        )
         .where(
             Finding.workspace_id == deal.workspace_id,
             Finding.deal_id == deal.id,
             Finding.is_current.is_(True),
         )
-        .order_by(Finding.id)
+        .order_by(Finding.id, FindingEvidence.id)
     ).all()
-    finding_ids = [item.id for item in findings]
-    finding_evidence = (
-        db.scalars(
-            select(FindingEvidence).where(
-                FindingEvidence.workspace_id == deal.workspace_id,
-                FindingEvidence.deal_id == deal.id,
-                FindingEvidence.finding_id.in_(finding_ids),
-            )
-        ).all()
-        if finding_ids
-        else []
-    )
+    findings = list({finding.id: finding for finding, _link in finding_rows}.values())
+    finding_evidence = [link for _finding, link in finding_rows if link is not None]
     evidence_by_finding: dict[uuid.UUID, list[uuid.UUID]] = {}
     for link in finding_evidence:
         evidence_by_finding.setdefault(link.finding_id, []).append(link.evidence_id)
@@ -283,33 +396,62 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         item.id: review_owner_role(item, requirement_types.get(item.requirement_id))
         for item in findings
     }
-    events = db.scalars(
-        select(DealEvent)
-        .where(DealEvent.workspace_id == deal.workspace_id, DealEvent.deal_id == deal.id)
-        .order_by(DealEvent.occurred_at.desc(), DealEvent.sequence.desc())
-    ).all()
-    evidence = db.scalars(
-        select(Evidence).where(
-            Evidence.workspace_id == deal.workspace_id, Evidence.deal_id == deal.id
+    events = (
+        db.scalars(
+            select(DealEvent)
+            .where(DealEvent.workspace_id == deal.workspace_id, DealEvent.deal_id == deal.id)
+            .order_by(DealEvent.occurred_at.desc(), DealEvent.sequence.desc(), DealEvent.id)
+        ).all()
+        if include_activity
+        else []
+    )
+    evidence_rows = db.execute(
+        select(
+            Evidence, SourceSnapshot, EvidenceDocument, func.length(EvidenceDocument.local_bytes)
         )
+        .outerjoin(
+            EvidenceDocument,
+            and_(
+                EvidenceDocument.id == Evidence.id,
+                EvidenceDocument.workspace_id == Evidence.workspace_id,
+                EvidenceDocument.deal_id == Evidence.deal_id,
+            ),
+        )
+        .outerjoin(
+            SourceSnapshot,
+            (SourceSnapshot.id == Evidence.source_snapshot_id)
+            & (SourceSnapshot.workspace_id == Evidence.workspace_id),
+        )
+        .where(Evidence.workspace_id == deal.workspace_id, Evidence.deal_id == deal.id)
     ).all()
-    snapshot_ids = {item.source_snapshot_id for item in evidence}
-    snapshots = (
-        {
-            snapshot.id: snapshot
-            for snapshot in db.scalars(
-                select(SourceSnapshot).where(
-                    SourceSnapshot.workspace_id == deal.workspace_id,
-                    SourceSnapshot.id.in_(snapshot_ids),
+    evidence = [item for item, _snapshot, _document, _size in evidence_rows]
+    snapshots = {
+        snapshot.id: snapshot
+        for _item, snapshot, _document, _size in evidence_rows
+        if snapshot is not None
+    }
+
+    manufacturer = companies.get(deal.manufacturer_company_id)
+    if manufacturer is None:
+        raise APIError(500, "invalid_state", "Deal manufacturer is not in its workspace", {})
+    product = (
+        (
+            db.scalar(
+                select(Product).where(
+                    Product.id == deal.product_id,
+                    Product.workspace_id == deal.workspace_id,
                 )
-            ).all()
-        }
-        if snapshot_ids
-        else {}
+            )
+            if deal.product_id
+            else None
+        )
+        if related is None
+        else related[2]
     )
 
     zhihu_evidence = {
-        item.id: item for item in evidence
+        item.id: item
+        for item in evidence
         if (snapshot := snapshots.get(item.source_snapshot_id)) is not None
         and snapshot.source_system in {"zhihu", "zhihu_global"}
         and snapshot.provenance == "live"
@@ -327,17 +469,13 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         if (item.summary or "").startswith("知乎发现 · "):
             zhihu_discovery_by_finding.setdefault(link.finding_id, link.evidence_id)
 
-    manufacturer = db.get(Company, deal.manufacturer_company_id)
-    product = db.get(Product, deal.product_id) if deal.product_id else None
-    documents = db.execute(
-        select(EvidenceDocument, func.length(EvidenceDocument.local_bytes), SourceSnapshot)
-        .join(Evidence, Evidence.id == EvidenceDocument.id)
-        .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
-        .where(
-            EvidenceDocument.workspace_id == deal.workspace_id,
-            EvidenceDocument.deal_id == deal.id,
-        )
-        .order_by(EvidenceDocument.created_at.desc(), EvidenceDocument.id)
+    documents = sorted(
+        [
+            (document, size, snapshot)
+            for _evidence, snapshot, document, size in evidence_rows
+            if document is not None and snapshot is not None
+        ],
+        key=lambda row: (-_utc(row[0].created_at).timestamp(), row[0].id),
     )
 
     return DealDetail(
@@ -404,14 +542,23 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
                 review_fields={
                     key: item.rule_inputs_json.get(key)
                     for key in {
-                        "documented_minimum_performance": ("model", "metric", "value", "unit", "conditions"),
+                        "documented_minimum_performance": (
+                            "model",
+                            "metric",
+                            "value",
+                            "unit",
+                            "conditions",
+                        ),
                         "buyer_document": ("kind", "model", "language"),
                     }.get(item.rule_type, ())
                 },
                 test_conditions=[
-                    value for value in (item.rule_inputs_json or {}).get("conditions", [])
+                    value
+                    for value in (item.rule_inputs_json or {}).get("conditions", [])
                     if isinstance(value, str)
-                ] if item.rule_type == "documented_minimum_performance" else [],
+                ]
+                if item.rule_type == "documented_minimum_performance"
+                else [],
             )
             for item in requirements
         ],
@@ -436,22 +583,15 @@ def _detail(db: Session, deal: Deal) -> DealDetail:
         recommendation=_recommendation(deal),
         actions=[
             _action_response(
-                item, active=deal.lifecycle_state == "active",
-                assignee_name=owners.get(roles_by_finding.get(item.finding_id, "bd"), (None, None))[1],
-            ) for item in actions
-        ],
-        activity=[
-            ActivityResponse(
-                id=item.id,
-                revision=item.revision,
-                sequence=item.sequence,
-                kind=item.kind,
-                actor_id=item.actor_id,
-                occurred_at=_utc(item.occurred_at),
-                payload=item.payload_json,
+                item,
+                active=deal.lifecycle_state == "active",
+                assignee_name=owners.get(roles_by_finding.get(item.finding_id, "bd"), (None, None))[
+                    1
+                ],
             )
-            for item in events
+            for item in actions
         ],
+        activity=[_activity_response(item) for item in events],
         provenance=[
             _provenance(snapshots[item.source_snapshot_id])
             for item in evidence
@@ -474,15 +614,15 @@ def list_deals(
     commercial_stage: CommercialStage | None = Query(default=None),
     company_id: uuid.UUID | None = Query(default=None),
     q: str | None = Query(default=None, max_length=200),
-    limit: int | None = Query(default=None, ge=1, le=100),
+    limit: int = Query(default=25, ge=1, le=100),
 ) -> TwinListResponse:
-    if cursor is not None:
-        raise APIError(
-            400,
-            "invalid_parameter",
-            "Cursor pagination is not enabled in the bootstrap read path",
-            {},
-        )
+    term = q.strip() if q and q.strip() else None
+    filters = {
+        "status": status.value if status else None,
+        "commercial_stage": commercial_stage.value if commercial_stage else None,
+        "company_id": str(company_id) if company_id else None,
+        "q": term,
+    }
     statement = (
         select(Deal)
         .where(Deal.workspace_id == identity.workspace_id)
@@ -502,13 +642,18 @@ def list_deals(
             )
             .exists()
         )
-    if q and (term := q.strip()):
+    if term:
         matching_company = (
             select(DealParty.id)
-            .join(Company, Company.id == DealParty.company_id)
+            .join(
+                Company,
+                (Company.id == DealParty.company_id)
+                & (Company.workspace_id == DealParty.workspace_id),
+            )
             .where(
                 DealParty.deal_id == Deal.id,
                 DealParty.workspace_id == Deal.workspace_id,
+                Company.workspace_id == identity.workspace_id,
                 Company.legal_name.icontains(term, autoescape=True),
             )
             .exists()
@@ -516,20 +661,96 @@ def list_deals(
         statement = statement.where(
             or_(Deal.title.icontains(term, autoescape=True), matching_company)
         )
-    deals = db.scalars(statement.limit(limit) if limit else statement).all()
-    actions = db.scalars(
-        select(Action)
+    # Count the full filtered set before applying the seek cursor, in the same round trip.
+    total_count = (
+        select(func.count()).select_from(statement.order_by(None).subquery()).scalar_subquery()
+    )
+    if cursor is not None:
+        sort = _decode_cursor(
+            cursor,
+            "deals",
+            identity.workspace_id,
+            filters,
+            _DEAL_CURSOR_SORT_KEYS,
+        )
+        try:
+            if type(sort["updated_at"]) is not str or type(sort["id"]) is not str:
+                raise ValueError("invalid cursor sort types")
+            updated_at = datetime.fromisoformat(sort["updated_at"])
+            deal_id = uuid.UUID(sort["id"])
+        except (TypeError, ValueError) as exc:
+            raise APIError(400, "invalid_parameter", "Cursor is invalid", {}) from exc
+        if updated_at.tzinfo is None:
+            updated_at = updated_at.replace(tzinfo=UTC)
+        statement = statement.where(
+            or_(
+                Deal.updated_at < updated_at,
+                and_(Deal.updated_at == updated_at, Deal.id > deal_id),
+            )
+        )
+    counterparty_name = (
+        select(Company.legal_name)
+        .join(
+            DealParty,
+            and_(
+                Company.id == DealParty.company_id, Company.workspace_id == DealParty.workspace_id
+            ),
+        )
         .where(
-            Action.workspace_id == identity.workspace_id,
-            Action.deal_id.in_([deal.id for deal in deals]),
+            DealParty.workspace_id == Deal.workspace_id,
+            DealParty.deal_id == Deal.id,
+            DealParty.role.in_(_COUNTERPARTY_ROLES),
+        )
+        .order_by(DealParty.id)
+        .limit(1)
+        .correlate(Deal)
+        .scalar_subquery()
+    )
+    first_action_id = (
+        select(Action.id)
+        .where(
+            Action.workspace_id == Deal.workspace_id,
+            Action.deal_id == Deal.id,
             Action.state == "open",
         )
         .order_by(Action.id)
+        .limit(1)
+        .correlate(Deal)
+        .scalar_subquery()
     )
-    next_actions: dict[uuid.UUID, ActionResponse] = {}
-    for action in actions:
-        next_actions.setdefault(action.deal_id, _action_response(action))
+    page_rows = db.execute(
+        statement.add_columns(Action, counterparty_name, total_count)
+        .outerjoin(
+            Action,
+            and_(
+                Action.id == first_action_id,
+                Action.workspace_id == Deal.workspace_id,
+                Action.deal_id == Deal.id,
+            ),
+        )
+        .limit(limit + 1)
+    ).all()
+    total = page_rows[0][3] if page_rows else (db.scalar(select(total_count)) if cursor else 0)
+    has_next = len(page_rows) > limit
+    page_rows = page_rows[:limit]
+    deals = [deal for deal, _action, _name, _total in page_rows]
+    next_actions = {
+        deal.id: _action_response(action)
+        for deal, action, _name, _total in page_rows
+        if action is not None
+    }
+    counterparty_names = {deal.id: name for deal, _action, name, _total in page_rows}
+    next_cursor = None
+    if has_next:
+        last = deals[-1]
+        next_cursor = encode_cursor(
+            "deals",
+            identity.workspace_id,
+            filters,
+            {"updated_at": _utc(last.updated_at).isoformat(), "id": str(last.id)},
+        )
     return TwinListResponse(
+        total=total,
         items=[
             DealListItem(
                 id=deal.id,
@@ -539,12 +760,12 @@ def list_deals(
                 commercial_stage=CommercialStage(deal.commercial_stage),
                 recommendation_state=_recommendation(deal).state,
                 next_action=next_actions.get(deal.id) if deal.lifecycle_state == "active" else None,
-                counterparty_name=_counterparty_name(db, identity.workspace_id, deal.id),
+                counterparty_name=counterparty_names.get(deal.id),
                 updated_at=_utc(deal.updated_at),
             )
             for deal in deals
         ],
-        next_cursor=None,
+        next_cursor=next_cursor,
     )
 
 
@@ -558,8 +779,140 @@ def get_deal(
     deal_id: uuid.UUID,
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    include_activity: bool = Query(default=True),
 ) -> DealDetail:
-    return _detail(db, _get_deal(db, identity, deal_id))
+    row = db.execute(
+        select(Deal, Opportunity, SourceSnapshot, Product)
+        .outerjoin(
+            Opportunity,
+            and_(
+                Opportunity.id == Deal.opportunity_id, Opportunity.workspace_id == Deal.workspace_id
+            ),
+        )
+        .outerjoin(
+            SourceSnapshot,
+            and_(
+                SourceSnapshot.id == Opportunity.source_snapshot_id,
+                SourceSnapshot.workspace_id == Opportunity.workspace_id,
+            ),
+        )
+        .outerjoin(
+            Product, and_(Product.id == Deal.product_id, Product.workspace_id == Deal.workspace_id)
+        )
+        .where(Deal.id == deal_id, Deal.workspace_id == identity.workspace_id)
+    ).one_or_none()
+    if row is None:
+        raise APIError(404, "not_found", "Deal not found", {})
+    deal, opportunity, snapshot, product = row
+    return _detail(
+        db, deal, include_activity=include_activity, related=(opportunity, snapshot, product)
+    )
+
+
+@router.get(
+    "/deals/{deal_id}/revision",
+    response_model=DealRevisionResponse,
+    responses=ERROR_RESPONSES,
+    summary="Read a deal revision",
+)
+def get_deal_revision(
+    deal_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> DealRevisionResponse:
+    revision = db.scalar(
+        select(Deal.revision).where(
+            Deal.id == deal_id,
+            Deal.workspace_id == identity.workspace_id,
+        )
+    )
+    if revision is None:
+        raise APIError(404, "not_found", "Deal not found", {})
+    return DealRevisionResponse(revision=revision)
+
+
+@router.get(
+    "/deals/{deal_id}/activity",
+    response_model=ActivityListResponse,
+    responses=ERROR_RESPONSES,
+    summary="List deal activity",
+)
+def get_deal_activity(
+    deal_id: uuid.UUID,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    cursor: str | None = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
+) -> ActivityListResponse:
+    _get_deal(db, identity, deal_id)
+    filters = {"deal_id": str(deal_id)}
+    statement = (
+        select(DealEvent)
+        .where(DealEvent.workspace_id == identity.workspace_id, DealEvent.deal_id == deal_id)
+        .order_by(
+            DealEvent.occurred_at.desc(),
+            DealEvent.sequence.desc(),
+            DealEvent.id,
+        )
+    )
+    if cursor is not None:
+        sort = _decode_cursor(
+            cursor,
+            "deal_activity",
+            identity.workspace_id,
+            filters,
+            _ACTIVITY_CURSOR_SORT_KEYS,
+        )
+        try:
+            if (
+                type(sort["occurred_at"]) is not str
+                or type(sort["sequence"]) is not int
+                or type(sort["id"]) is not str
+                or sort["sequence"] < 1
+            ):
+                raise ValueError("invalid cursor sort types")
+            occurred_at = datetime.fromisoformat(sort["occurred_at"])
+            sequence = sort["sequence"]
+            event_id = uuid.UUID(sort["id"])
+        except (TypeError, ValueError) as exc:
+            raise APIError(400, "invalid_parameter", "Cursor is invalid", {}) from exc
+        if occurred_at.tzinfo is None:
+            occurred_at = occurred_at.replace(tzinfo=UTC)
+        statement = statement.where(
+            or_(
+                DealEvent.occurred_at < occurred_at,
+                and_(
+                    DealEvent.occurred_at == occurred_at,
+                    DealEvent.sequence < sequence,
+                ),
+                and_(
+                    DealEvent.occurred_at == occurred_at,
+                    DealEvent.sequence == sequence,
+                    DealEvent.id > event_id,
+                ),
+            )
+        )
+    events = db.scalars(statement.limit(limit + 1)).all()
+    has_next = len(events) > limit
+    if has_next:
+        events = events[:limit]
+    next_cursor = None
+    if has_next:
+        last = events[-1]
+        next_cursor = encode_cursor(
+            "deal_activity",
+            identity.workspace_id,
+            filters,
+            {
+                "occurred_at": _utc(last.occurred_at).isoformat(),
+                "sequence": last.sequence,
+                "id": str(last.id),
+            },
+        )
+    return ActivityListResponse(
+        items=[_activity_response(item) for item in events],
+        next_cursor=next_cursor,
+    )
 
 
 @router.get(

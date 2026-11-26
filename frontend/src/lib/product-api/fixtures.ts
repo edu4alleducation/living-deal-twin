@@ -243,7 +243,7 @@ function paginate<T>(url: URL, items: T[]) {
         } catch { fail(400, 'invalid_cursor', '分页已失效，请重新加载。'); }
     }
     const end = offset + limit;
-    return { items: items.slice(offset, end), next_cursor: end < items.length ? Buffer.from(JSON.stringify({ signature, offset: end })).toString('base64url') : null };
+    return { items: items.slice(offset, end), total: items.length, next_cursor: end < items.length ? Buffer.from(JSON.stringify({ signature, offset: end })).toString('base64url') : null };
 }
 function dealEvidence(state: State, evidenceId: string): Evidence {
     const linked = state.deal.findings.some(f => (f.evidence_ids ?? []).includes(evidenceId))
@@ -604,6 +604,8 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
         }
         const finish = (payload: unknown, status = 200) => { if (receiptKey)
             state!.receipts.set(receiptKey, { body: bodyText, status, payload: clone(payload) }); return result(payload, status, setCookie); };
+        if (key === 'compliance/relationships' && method === 'GET')
+            return finish({ items: externalCompanies(state).map(company => ({ company, deals: [state.deal, state.deliveryDeal].filter(deal => deal.status === 'active' && (deal.manufacturer.id === company.id || deal.parties.some(party => party.company_id === company.id))).map(deal => ({ id: deal.id, title: deal.title })) })) });
         if (path[0] === 'compliance' && path.length === 3 && method === 'GET')
             return finish({ entries: complianceBaseline.entries[`${path[1]}:${path[2]}`] ?? [], reviewedOn: complianceBaseline.reviewedOn });
         if (key === 'session' && method === 'DELETE') {
@@ -653,8 +655,9 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
         }
         if (path[0] === 'deals' && path[1] === DELIVERY_TWIN_ID) {
             requireDeliveryDeal(state, path[1]);
+            if (path[2] === 'revision' && method === 'GET') return finish({ revision: state.deliveryDeal.revision });
             if (path.length === 2 && method === 'GET')
-                return finish(state.deliveryDeal);
+                return finish(url.searchParams.get('include_activity') === 'false' ? { ...state.deliveryDeal, activity: [] } : state.deliveryDeal);
             if (path.length === 2 && method === 'PATCH') {
                 revision(state.deliveryDeal.revision, body.base_revision);
                 const previous = JSON.stringify([state.deliveryDeal.title, state.deliveryDeal.status, state.deliveryDeal.commercial_stage]);
@@ -678,7 +681,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
                 return finish(state.deliveryDeal);
             }
             if (path[2] === 'activity' && method === 'GET')
-                return finish({ items: state.deliveryDeal.activity, next_cursor: null });
+                return finish(paginate(url, state.deliveryDeal.activity));
             if (path[2] === 'delivery') {
                 if (path.length === 3 && method === 'GET')
                     return finish(deliveryView(state.schedule, state.deliveryDeal.revision));
@@ -729,6 +732,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
         }
         if (path[0] === 'deals') {
             requireDeal(state, path[1]);
+            if (path[2] === 'revision' && method === 'GET') return finish({ revision: state.deal.revision });
             if (path[2] === 'delivery') {
                 if (path.length === 3 && method === 'GET')
                     return finish(primaryDeliveryView(state));
@@ -736,7 +740,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             }
             if (path.length === 2) {
                 if (method === 'GET')
-                    return finish(state.deal);
+                    return finish(url.searchParams.get('include_activity') === 'false' ? { ...state.deal, activity: [] } : state.deal);
                 if (method === 'PATCH') {
                     revision(state.deal.revision, body.base_revision);
                     const previous=JSON.stringify([state.deal.title,state.deal.status,state.deal.commercial_stage]);
@@ -764,7 +768,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             }
             if (path[2] === 'evidence' && method === 'GET') return finish(dealEvidence(state, path[3]));
             if (path[2] === 'activity' && method === 'GET')
-                return finish({ items: state.deal.activity, next_cursor: null });
+                return finish(paginate(url, state.deal.activity));
             if (path[2] === 'refresh' && method === 'POST') {
                 revision(state.deal.revision, body.base_revision);
                 return finish(job(state, 'refresh'), 202);

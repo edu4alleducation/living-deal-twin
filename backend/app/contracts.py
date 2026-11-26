@@ -274,6 +274,7 @@ def fixture_payloads() -> dict[str, tuple[type, dict[str, Any]]]:
         "twin-list.json": (
             TwinListResponse,
             {
+                "total": 1,
                 "items": [
                     {
                         "id": detail["id"],

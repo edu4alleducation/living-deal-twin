@@ -201,6 +201,7 @@ class DealListItem(StrictModel):
 
 class TwinListResponse(StrictModel):
     items: list[DealListItem]
+    total: int = Field(ge=0)
     next_cursor: str | None = None
 
 

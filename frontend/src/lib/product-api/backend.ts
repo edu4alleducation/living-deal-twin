@@ -1,5 +1,5 @@
 import type { components } from "@/lib/generated/api";
-import type { CompanyDetail, CompanySummary, DealDetail, DealListItem, Job, JobAccepted } from "./types";
+import type { CompanyDetail, CompanySummary, DealDetail, DealListItem, Job, JobAccepted, Activity } from "./types";
 
 type Schemas = components["schemas"];
 
@@ -23,6 +23,17 @@ const activityLabels: Record<string, string> = {
   "screening.checked": "核查交易方",
   "research.evidence_added": "添加调研证据",
 };
+
+export function backendActivity(event: Schemas["ActivityResponse"]): Activity {
+  return {
+    ...event,
+    actor_kind: event.actor_id ? "human" : "system",
+    actor_display_name: null,
+    summary: typeof event.payload?.summary === "string" ? event.payload.summary : activityLabels[event.kind] ?? event.kind,
+    changed_finding_ids: [],
+    changed_action_ids: [],
+  };
+}
 
 export function backendDealListItem(deal: Schemas["DealListItem"]): DealListItem {
   return { ...deal, next_action: deal.next_action ?? null, active_jobs: [] };
@@ -71,14 +82,7 @@ export function backendDeal(deal: Schemas["DealDetail"]): DealDetail {
       comparison: null,
     })),
     actions,
-    activity: deal.activity.map((event) => ({
-      ...event,
-      actor_kind: event.actor_id ? "human" : "system",
-      actor_display_name: null,
-      summary: typeof event.payload?.summary === "string" ? event.payload.summary : activityLabels[event.kind] ?? event.kind,
-      changed_finding_ids: [],
-      changed_action_ids: [],
-    })),
+    activity: deal.activity.map(backendActivity),
     activity_next_cursor: null,
     documents: (deal.documents ?? []).map((doc) => ({
       id: doc.id,

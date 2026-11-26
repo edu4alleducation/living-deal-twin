@@ -1,7 +1,7 @@
 import type { components } from "@/lib/generated/api";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
-import type { Session, Page, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
+import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
 type Schemas = components["schemas"];
 
 export class ApiError extends Error {
@@ -60,6 +60,10 @@ async function inBackendMode() {
 }
 
 export const productApi = {
+    async getCompanyRelationships(): Promise<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }> {
+        const result = await request<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }>("/compliance/relationships");
+        return { items: result.items.map(item => ({ ...item, company: source === "backend" ? backendCompany(item.company) : item.company })) };
+    },
     getComplianceCatalog: (market: string, industry: Industry) =>
         request<MarketCatalog>(`/compliance/${id(market)}/${id(industry)}`),
     resetWorkspace: (filesOnly: boolean) =>
@@ -90,13 +94,10 @@ export const productApi = {
         company_id?: string;
         cursor?: string;
         limit?: number;
-    } = {}) => {
+    } = {}): Promise<CountedPage<DealListItem>> => {
         const path = '/deals' + query(filters);
-        return inBackendMode().then(async (live) => {
-            if (!live) return request<Page<DealListItem>>(path);
-            const result = await request<Schemas["TwinListResponse"]>(path);
-            return { items: result.items.map(backendDealListItem), next_cursor: result.next_cursor ?? null };
-        });
+        return request<Schemas["TwinListResponse"] | CountedPage<DealListItem>>(path).then(result =>
+            source === "backend" ? { items: (result as Schemas["TwinListResponse"]).items.map(backendDealListItem), next_cursor: result.next_cursor ?? null, total: result.total } : result as CountedPage<DealListItem>);
     },
     async getDeal(dealId: string): Promise<DealDetail> {
         const path = '/deals/' + id(dealId);
@@ -144,11 +145,10 @@ export const productApi = {
         if (await inBackendMode()) return { items: (await productApi.getDeal(dealId)).activity, next_cursor: null };
         return request<Page<Activity>>(`/deals/${id(dealId)}/activity`);
     },
-    async listCompanies(filters: { q?: string; cursor?: string; limit?: number } = {}): Promise<Page<CompanySummary>> {
+    async listCompanies(filters: { q?: string; cursor?: string; limit?: number } = {}): Promise<CountedPage<CompanySummary>> {
         const path = '/companies' + query(filters);
-        if (!await inBackendMode()) return request<Page<CompanySummary>>(path);
-        const result = await request<Schemas["CompanyList"]>(path);
-        return { items: result.items.map(backendCompany), next_cursor: result.next_cursor ?? null };
+        const result = await request<Schemas["CompanyList"] | CountedPage<CompanySummary>>(path);
+        return source === "backend" ? { items: (result as Schemas["CompanyList"]).items.map(backendCompany), next_cursor: result.next_cursor ?? null, total: result.total } : result as CountedPage<CompanySummary>;
     },
     getSharedEvidence: (subject: { type: 'company' | 'product'; id: string }, evidenceId: string) => request<Evidence>('/evidence/' + id(evidenceId) + query({ subject_type: subject.type, subject_id: subject.id })),
     async getCompany(companyId: string): Promise<CompanyDetail> {

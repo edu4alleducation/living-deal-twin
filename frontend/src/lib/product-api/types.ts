@@ -15,6 +15,7 @@ export type Page<T> = {
     items: T[];
     next_cursor: string | null;
 };
+export type CountedPage<T> = Page<T> & { total: number };
 export type Role = "owner" | "editor" | "viewer";
 export type Stage = "evaluating" | "preparing_quote" | "negotiating" | "won" | "lost";
 export type Lifecycle = "active" | "archived";

@@ -8,11 +8,11 @@ from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, File, Path, Query, Response, UploadFile
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.routes import _utc
 from app.api.providers import get_provider_client
+from app.api.routes import _utc
 from app.api.schemas import StrictModel
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
@@ -196,35 +196,78 @@ def knowledge(
     identity: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ) -> KnowledgeView:
-    demo_profiles = db.scalars(
-        select(Company)
-        .join(Product, Product.manufacturer_company_id == Company.id)
+    demo_product_exists = (
+        select(Product.id)
         .where(
-            Company.workspace_id == identity.workspace_id,
             Product.workspace_id == identity.workspace_id,
+            Product.manufacturer_company_id == Company.id,
             Product.attributes_json["feishu_simulation"].as_boolean().is_(True),
             Product.attributes_json["show_in_company_profile"].as_boolean().is_(True),
         )
-        .distinct()
-        .limit(2)
-    ).all()
-    manufacturer = demo_profiles[0] if len(demo_profiles) == 1 else db.scalar(
-        select(Company).where(
+        .correlate(Company)
+        .exists()
+    )
+    candidate_rows = db.execute(
+        select(Company, Workspace.setup, demo_product_exists.label("has_demo_product"))
+        .join(Workspace, Workspace.id == Company.workspace_id)
+        .where(
             Company.workspace_id == identity.workspace_id,
-            Company.is_our_company.is_(True),
+            or_(Company.is_our_company.is_(True), demo_product_exists),
+        )
+    ).all()
+    demo_profiles = [
+        company for company, _setup, has_demo_product in candidate_rows if has_demo_product
+    ]
+    manufacturer = (
+        demo_profiles[0]
+        if len(demo_profiles) == 1
+        else next(
+            (
+                company
+                for company, _setup, _has_demo_product in candidate_rows
+                if company.is_our_company
+            ),
+            None,
         )
     )
     if manufacturer is None:
         return KnowledgeView(manufacturer=None, products=[], setup_required=True)
-    workspace = db.get(Workspace, identity.workspace_id)
-    rows = db.scalars(
-        select(Product)
+    workspace_setup = next(
+        (
+            setup
+            for company, setup, _has_demo_product in candidate_rows
+            if company.id == manufacturer.id
+        ),
+        None,
+    )
+    document_count = (
+        select(func.count())
+        .select_from(
+            select(ProductDocument.product_id, ProductDocument.document_key)
+            .join(
+                Product,
+                (Product.workspace_id == ProductDocument.workspace_id)
+                & (Product.id == ProductDocument.product_id),
+            )
+            .where(
+                ProductDocument.workspace_id == identity.workspace_id,
+                Product.workspace_id == identity.workspace_id,
+                Product.manufacturer_company_id == manufacturer.id,
+            )
+            .distinct()
+            .subquery()
+        )
+        .scalar_subquery()
+    )
+    product_rows = db.execute(
+        select(Product, document_count.label("document_count"))
         .where(
             Product.workspace_id == identity.workspace_id,
             Product.manufacturer_company_id == manufacturer.id,
         )
         .order_by(Product.sku, Product.id)
     ).all()
+    rows = [product for product, _document_count in product_rows]
     products = [
         KnowledgeProduct(
             id=row.id,
@@ -235,27 +278,19 @@ def knowledge(
         )
         for row in rows
     ]
+    document_total = int(product_rows[0][1] or 0) if product_rows else 0
     return KnowledgeView(
         manufacturer=KnowledgeCompany(
             id=manufacturer.id,
             legal_name=manufacturer.legal_name,
             jurisdiction=manufacturer.jurisdiction,
             description=manufacturer.description,
-            profile_details=(workspace.setup or {}).get("profile", {}) if manufacturer.is_our_company else {},
+            profile_details=(workspace_setup or {}).get("profile", {})
+            if manufacturer.is_our_company
+            else {},
         ),
         products=products,
-        document_count=db.scalar(
-            select(func.count()).select_from(
-                select(ProductDocument.product_id, ProductDocument.document_key)
-                .where(
-                    ProductDocument.workspace_id == identity.workspace_id,
-                    ProductDocument.product_id.in_([row.id for row in rows]),
-                )
-                .distinct()
-                .subquery()
-            )
-        )
-        or 0,
+        document_count=document_total,
         setup_required=not products,
     )
 

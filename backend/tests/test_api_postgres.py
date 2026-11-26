@@ -270,7 +270,7 @@ def test_missing_identity_is_fail_closed() -> None:
     assert response.json()["error"]["code"] == "unauthorised"
 
 
-def test_cursor_is_rejected_until_opaque_pagination_is_implemented(client: TestClient) -> None:
+def test_malformed_cursor_is_rejected(client: TestClient) -> None:
     response = client.get("/api/v1/deals?cursor=not-supported")
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "invalid_parameter"

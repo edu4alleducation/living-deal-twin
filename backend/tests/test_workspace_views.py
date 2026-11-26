@@ -1,12 +1,15 @@
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
+from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -16,6 +19,7 @@ from app.config import Settings, get_settings
 from app.db.base import Base
 from app.db.models import Company, Membership, Product, User, Workspace
 from app.db.session import get_db
+from app.db.workflows import ProductDocument
 from app.errors import APIError, api_error_handler
 from app.integrations.feishu_models import FeishuInbox
 
@@ -28,6 +32,34 @@ MANUFACTURER = UUID(int=6)
 COUNTERPARTY = UUID(int=7)
 PRODUCT = UUID(int=8)
 OTHER_COMPANY = UUID(int=9)
+SECOND_DEMO_COMPANY = UUID(int=10)
+OTHER_PRODUCT = UUID(int=11)
+DEMO_PRODUCT_A = UUID(int=12)
+DEMO_PRODUCT_B = UUID(int=13)
+
+
+@contextmanager
+def count_selects(sessions: sessionmaker) -> Iterator[list[str]]:
+    statements: list[str] = []
+    engine = sessions.kw["bind"]
+    assert isinstance(engine, Engine)
+
+    def before_execute(
+        _connection: Any,
+        _cursor: Any,
+        statement: str,
+        _parameters: Any,
+        _context: Any,
+        _executemany: bool,
+    ) -> None:
+        if statement.lstrip().upper().startswith("SELECT"):
+            statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", before_execute)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", before_execute)
 
 
 @pytest.fixture
@@ -128,6 +160,138 @@ def test_knowledge_shows_only_the_workspace_manufacturer_and_its_products(worksp
         "proposed_claim_count": 0,
         "setup_required": False,
     }
+
+
+@pytest.mark.parametrize(
+    ("demo_count", "expected_manufacturer"),
+    [(0, MANUFACTURER), (1, COUNTERPARTY), (2, MANUFACTURER)],
+)
+def test_knowledge_selects_unique_demo_company_with_two_selects(
+    workspace_api, demo_count, expected_manufacturer
+):
+    client, _, sessions = workspace_api
+    with sessions.begin() as db:
+        db.get(Workspace, WORKSPACE).setup = {"profile": {"segment": {"value": "industrial"}}}
+        if demo_count >= 1:
+            db.add(
+                Product(
+                    id=DEMO_PRODUCT_A,
+                    workspace_id=WORKSPACE,
+                    manufacturer_company_id=COUNTERPARTY,
+                    sku="DEMO-A",
+                    name="Demo A",
+                    attributes_json={
+                        "feishu_simulation": True,
+                        "show_in_company_profile": True,
+                    },
+                )
+            )
+        if demo_count >= 2:
+            db.add(
+                Company(
+                    id=SECOND_DEMO_COMPANY,
+                    workspace_id=WORKSPACE,
+                    legal_name="Second demo company",
+                )
+            )
+            db.add(
+                Product(
+                    id=DEMO_PRODUCT_B,
+                    workspace_id=WORKSPACE,
+                    manufacturer_company_id=SECOND_DEMO_COMPANY,
+                    sku="DEMO-B",
+                    name="Demo B",
+                    attributes_json={
+                        "feishu_simulation": True,
+                        "show_in_company_profile": True,
+                    },
+                )
+            )
+
+    with count_selects(sessions) as statements:
+        response = client.get("/api/v1/knowledge")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["manufacturer"]["id"] == str(expected_manufacturer)
+    assert len(statements) == 2
+    assert body["manufacturer"]["profile_details"] == (
+        {"segment": {"value": "industrial"}} if expected_manufacturer == MANUFACTURER else {}
+    )
+
+
+def _document(product_id: UUID, document_key: str, version: int, workspace_id: UUID = WORKSPACE):
+    return ProductDocument(
+        id=uuid4(),
+        workspace_id=workspace_id,
+        product_id=product_id,
+        document_key=document_key,
+        version=version,
+        filename=f"{document_key}-{version}.pdf",
+        digest="d" * 64,
+        passage="Synthetic passage",
+        data=b"%PDF-1.4 synthetic",
+        created_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+
+def test_knowledge_counts_document_keys_for_multiple_products_without_cross_workspace_data(
+    workspace_api,
+):
+    client, _, sessions = workspace_api
+    with sessions.begin() as db:
+        db.add_all(
+            [
+                Product(
+                    id=DEMO_PRODUCT_A,
+                    workspace_id=WORKSPACE,
+                    manufacturer_company_id=COUNTERPARTY,
+                    sku="DEMO-A",
+                    name="Demo A",
+                    attributes_json={
+                        "feishu_simulation": True,
+                        "show_in_company_profile": True,
+                    },
+                ),
+                Product(
+                    id=DEMO_PRODUCT_B,
+                    workspace_id=WORKSPACE,
+                    manufacturer_company_id=COUNTERPARTY,
+                    sku="DEMO-B",
+                    name="Demo B",
+                    attributes_json={
+                        "feishu_simulation": True,
+                        "show_in_company_profile": True,
+                    },
+                ),
+                Product(
+                    id=OTHER_PRODUCT,
+                    workspace_id=OTHER_WORKSPACE,
+                    manufacturer_company_id=OTHER_COMPANY,
+                    sku="OTHER",
+                    name="Other workspace product",
+                ),
+                _document(DEMO_PRODUCT_A, "spec", 1),
+                _document(DEMO_PRODUCT_A, "spec", 2),
+                _document(DEMO_PRODUCT_A, "manual", 1),
+                _document(DEMO_PRODUCT_B, "spec", 1),
+                _document(OTHER_PRODUCT, "foreign", 1, OTHER_WORKSPACE),
+            ]
+        )
+
+    with count_selects(sessions) as statements:
+        response = client.get("/api/v1/knowledge")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["manufacturer"]["id"] == str(COUNTERPARTY)
+    assert [product["id"] for product in body["products"]] == [
+        str(DEMO_PRODUCT_A),
+        str(DEMO_PRODUCT_B),
+    ]
+    assert body["document_count"] == 3
+    assert len(statements) == 2
+    assert "product_documents.data" not in " ".join(statements).lower()
 
 
 def test_demo_company_profile_keeps_the_primary_manufacturer(workspace_api):

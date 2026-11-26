@@ -12,5 +12,6 @@
       "updated_at": "2026-01-01T12:00:00Z"
     }
   ],
-  "next_cursor": null
+  "next_cursor": null,
+  "total": 1
 }

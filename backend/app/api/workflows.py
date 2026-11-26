@@ -9,9 +9,10 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, Header, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import Field, HttpUrl, StringConstraints, field_validator, model_validator
-from sqlalchemy import select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
+from app.api.pagination import InvalidCursor, decode_cursor, encode_cursor
 from app.api.providers import get_provider_client
 from app.api.routes import ERROR_RESPONSES, _detail, _get_deal, opportunity_summary
 from app.api.schemas import (
@@ -178,6 +179,7 @@ class CompanyDetail(CompanySummary):
 
 class CompanyList(StrictModel):
     items: list[CompanySummary]
+    total: int = Field(ge=0)
     next_cursor: str | None = None
 
 
@@ -300,19 +302,65 @@ def companies(
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
     q: str | None = Query(default=None, max_length=200),
-    limit: int = Query(default=100, ge=1, le=100),
+    cursor: str | None = Query(default=None),
+    limit: int = Query(default=25, ge=1, le=100),
 ) -> CompanyList:
     statement = select(Company).where(
         Company.workspace_id == identity.workspace_id, Company.is_our_company.is_(False)
     )
-    if q and (term := q.strip()):
+    term = q.strip() if q and q.strip() else None
+    filters = {"q": term}
+    if term:
         statement = statement.where(Company.legal_name.icontains(term, autoescape=True))
-    rows = db.scalars(statement.order_by(Company.legal_name, Company.id).limit(limit))
+    total_count = select(func.count()).select_from(statement.subquery()).scalar_subquery()
+    if cursor is not None:
+        try:
+            sort = decode_cursor(
+                cursor,
+                "companies",
+                identity.workspace_id,
+                filters,
+                ("legal_name", "id"),
+            )
+        except InvalidCursor as exc:
+            raise APIError(400, "invalid_parameter", "Cursor is invalid", {}) from exc
+        try:
+            if type(sort["legal_name"]) is not str or type(sort["id"]) is not str:
+                raise ValueError("invalid cursor sort types")
+            legal_name = sort["legal_name"]
+            company_id = uuid.UUID(sort["id"])
+        except (TypeError, ValueError) as exc:
+            raise APIError(400, "invalid_parameter", "Cursor is invalid", {}) from exc
+        statement = statement.where(
+            or_(
+                Company.legal_name > legal_name,
+                and_(Company.legal_name == legal_name, Company.id > company_id),
+            )
+        )
+    page_rows = db.execute(
+        statement.add_columns(total_count).order_by(Company.legal_name, Company.id).limit(limit + 1)
+    ).all()
+    total = page_rows[0][1] if page_rows else (db.scalar(select(total_count)) if cursor else 0)
+    rows = [company for company, _total in page_rows]
+    has_next = len(rows) > limit
+    if has_next:
+        rows = rows[:limit]
+    next_cursor = None
+    if has_next:
+        last = rows[-1]
+        next_cursor = encode_cursor(
+            "companies",
+            identity.workspace_id,
+            filters,
+            {"legal_name": last.legal_name, "id": str(last.id)},
+        )
     return CompanyList(
+        total=total,
         items=[
             CompanySummary(id=r.id, legal_name=r.legal_name, jurisdiction=r.jurisdiction)
             for r in rows
-        ]
+        ],
+        next_cursor=next_cursor,
     )
 
 
@@ -330,7 +378,7 @@ def company_detail(
     )
     if company is None:
         raise APIError(404, "not_found", "Company not found", {})
-    deal_ids = db.scalars(
+    party_deals = (
         select(DealParty.deal_id)
         .where(
             DealParty.company_id == company_id,
@@ -339,20 +387,23 @@ def company_detail(
         .distinct()
         .order_by(DealParty.deal_id)
         .limit(100)
+        .subquery()
+    )
+    linked_rows = db.execute(
+        select(party_deals.c.deal_id, Deal.id, Deal.title)
+        .outerjoin(
+            Deal, and_(Deal.id == party_deals.c.deal_id, Deal.workspace_id == identity.workspace_id)
+        )
+        .order_by(Deal.updated_at.desc(), Deal.id)
     ).all()
     return CompanyDetail(
         id=company.id,
         legal_name=company.legal_name,
         jurisdiction=company.jurisdiction,
         description=company.description,
-        deal_ids=list(deal_ids),
+        deal_ids=sorted(row.deal_id for row in linked_rows),
         linked_deals=[
-            LinkedDeal(id=row.id, title=row.title)
-            for row in db.execute(
-                select(Deal.id, Deal.title)
-                .where(Deal.workspace_id == identity.workspace_id, Deal.id.in_(deal_ids))
-                .order_by(Deal.updated_at.desc(), Deal.id)
-            )
+            LinkedDeal(id=row.id, title=row.title) for row in linked_rows if row.id is not None
         ],
     )
 
