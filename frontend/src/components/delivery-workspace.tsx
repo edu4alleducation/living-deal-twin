@@ -6,6 +6,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 
 import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
+import { displayBusinessText } from "@/lib/deal-presentation";
 import type { components } from "@/lib/generated/api";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import styles from "./delivery-workspace.module.css";
@@ -99,9 +100,9 @@ export function useDeliveryCase(dealId: string, revision: number | undefined, en
   return { data, setData, error, retry: () => setRetry(value => value + 1) };
 }
 
-export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
+export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, readOnly = false }: {
   dealId: string; state: ReturnType<typeof useDeliveryCase>; onTransition: (phase: Case["phase"]) => void;
-  onEvidence: (id: string) => void;
+  onEvidence: (id: string) => void; readOnly?: boolean;
 }) {
   const { session } = useSession();
   const [busy, setBusy] = useState(false);
@@ -119,7 +120,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
   }, [hasTradeReviews]);
   const { data, setData, retry } = state;
   if (!data) return state.error ? <p role="alert">{state.error}</p> : null;
-  const canWrite = session?.capabilities.includes("deal_write");
+  const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
 
   async function advance(decision: Schemas["QuoteDecision"]["decision"]) {
     if (!data || busy) return;
@@ -160,55 +161,142 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
     }
   }
 
-  return <section ref={tradeSection} className={`${styles.workspace} ${styles.quoteWorkflow} glass-panel my-5 scroll-mt-24 space-y-4 rounded-2xl p-4 sm:p-5`} aria-label="报价与交付">
-    <div className="flex flex-wrap items-center justify-between gap-3">
+  const rejectionText = displayBusinessText(data.record.rejected?.text);
+  const orderText = displayBusinessText(data.record.order?.text);
+  const tradeReviews = data.trade_reviews ?? [];
+  const historicalPackets = data.record.quote_history ?? [];
+  const ongoing = data.phase === "ongoing";
+  const readinessLabel = data.phase === "rejected" ? "已拒绝" : data.screening_hold ? "暂停报价" :
+    ongoing ? data.exceptions?.length ? "需重新核对" : "履约中" :
+    data.phase === "awaiting_buyer" ? "待买方确认" : data.blockers.length ? "待核验" : "文件已齐 · 待审批";
+  const approvalVisible = Boolean(data.packet || data.phase === "review" || data.screening_hold);
+
+  return <section ref={tradeSection} className={`${styles.workspace} ${styles.quoteWorkflow} glass-panel my-5 scroll-mt-24 rounded-2xl p-4 sm:p-5`} aria-label="报价与交付">
+    <header className={styles.quoteHeader}>
       <div className="flex flex-wrap items-center gap-3">
-        <h2 className="text-base font-semibold text-white">{data.phase === "ongoing" ? "报价记录" : "报价审批"}</h2>
+        <h2 className="text-base font-semibold text-white">{ongoing ? "报价记录" : "报价与交付"}</h2>
         <StatusPill tone={data.blockers.length || data.exceptions?.length || data.phase === "rejected" ? "warn" : "good"}>
-          {data.phase === "rejected" ? "已拒绝" : data.screening_hold ? "暂停报价" :
-            data.phase === "ongoing" ? data.exceptions?.length ? "需重新核对" : "履约中" :
-            data.phase === "awaiting_buyer" ? "待买方确认" : data.blockers.length ? "待核验" : "文件已齐 · 待审批"}
+          {readinessLabel}
         </StatusPill>
       </div>
-      {canWrite && data.phase !== "rejected" && data.phase !== "ongoing" ? <div className="flex flex-wrap gap-2">
-        <Button disabled={busy || data.blockers.length > 0}
-          onClick={() => void advance(data.phase === "review" ? "approve_quote" : "confirm_buyer")}>
-          {data.phase === "review" ? "批准报价" : "确认买方已接受"}
-        </Button>
-        {data.screening_hold && !rejecting ? <Button tone="quiet" disabled={busy} onClick={() => setRejecting(true)}>
-          拒绝商机
-        </Button> : null}
-      </div> : null}
-    </div>
-    {data.screening_hold ? <p className="text-sm text-amber-100">请在「风险」中核对 OpenSanctions 筛查记录。</p> : null}
-    {data.record.rejected?.text ? <p className="text-sm text-slate-200">{data.record.rejected.text}</p> : null}
-    {canWrite && data.phase === "awaiting_buyer" ? <label className="block text-sm">
-      买方回复或沟通记录（选填）
-      <input className={fieldClass()} maxLength={500} value={buyerReply}
-        onChange={event => setBuyerReply(event.target.value)} />
-    </label> : null}
-    {data.record.order?.text ? <p className="text-sm">{data.record.order.text}</p> : null}
-    {data.phase === "ongoing" && data.qa_owner && !data.record.inputs ?
-      <p className="text-sm">验收交接 · {data.qa_owner} 请确认可用时段，再填写交付条件。</p> : null}
-    {rejecting && canWrite && data.phase !== "rejected" ? <form className="space-y-3"
-      onSubmit={event => { event.preventDefault(); void advance("reject_deal"); }}>
-      <label className="block space-y-1 text-sm">
-        <span>拒绝原因</span>
-        <textarea className={fieldClass()} rows={2} required maxLength={500}
-          value={rejectionReason} onChange={event => setRejectionReason(event.target.value)} />
-      </label>
-      <div className="flex flex-wrap gap-2">
-        <Button type="submit" disabled={busy || !rejectionReason.trim()}>确认拒绝</Button>
-        <Button tone="quiet" type="button" disabled={busy} onClick={() => setRejecting(false)}>取消</Button>
-      </div>
-    </form> : null}
-    {data.blockers.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
-      {data.blockers.map(item => <li key={item}>{item}</li>)}
-    </ul> : null}
-    {data.exceptions?.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
-      {data.exceptions.map(item => <li key={item}>{item}</li>)}
-    </ul> : null}
-    {session?.role === "owner" && data.waivable_risk ? <details className="rounded-xl border border-amber-200/20 p-3 text-sm">
+      <span className={styles.quoteRevision}>版本 {data.revision}</span>
+    </header>
+
+    {ongoing ? <>
+      <section className={styles.quoteStage} aria-labelledby="delivery-quote-history-heading">
+        <div className={styles.stageHeader}>
+          <div>
+            <p className={styles.stageEyebrow}>报价结论</p>
+            <h3 id="delivery-quote-history-heading" className={styles.stageTitle}>当前交付已按批准报价推进</h3>
+          </div>
+          <StatusPill tone={data.exceptions?.length ? "warn" : "good"}>{data.exceptions?.length ? "需要核对" : "已批准"}</StatusPill>
+        </div>
+        {orderText ? <p className={styles.stageText}>{orderText}</p> : null}
+        {data.qa_owner && !data.record.inputs ? <p className={styles.stageText}>验收交接 · {data.qa_owner} 请确认可用时段，再填写交付条件。</p> : null}
+        {data.exceptions?.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
+          {data.exceptions.map(item => <li key={item}>{item}</li>)}
+        </ul> : null}
+      </section>
+      {(data.packet || historicalPackets.length) ? <details className={styles.quoteHistory}>
+        <summary className={styles.quoteHistorySummary}>
+          <span>历史报价核对</span>
+          <span className={styles.quoteHistoryCount}>{historicalPackets.length + (data.packet ? 1 : 0)} 个版本</span>
+        </summary>
+        <div className={styles.quoteHistoryBody}>
+          {data.packet ? <QuotePacket packet={data.packet} historical onEvidence={onEvidence} /> : null}
+          {historicalPackets.map(packet => <QuotePacket key={packet.revision} packet={packet} historical onEvidence={onEvidence} />)}
+        </div>
+      </details> : null}
+    </> : <>
+      <section className={styles.quoteStage} aria-labelledby="delivery-readiness-heading">
+        <div className={styles.stageHeader}>
+          <div>
+            <p className={styles.stageEyebrow}>第一步 · 准备度</p>
+            <h3 id="delivery-readiness-heading" className={styles.stageTitle}>确认报价所需资料与风险</h3>
+          </div>
+          <StatusPill tone={data.blockers.length || data.screening_hold ? "warn" : "good"}>
+            {data.blockers.length ? `${data.blockers.length} 项待核验` : data.screening_hold ? "风险待处理" : data.phase === "awaiting_buyer" ? "报价核验已通过" : "可以进入报价审批"}
+          </StatusPill>
+        </div>
+        {data.screening_hold ? <p className={styles.stageText}>请在「风险」中核对 OpenSanctions 筛查记录，再决定是否继续。</p> : null}
+        {data.blockers.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
+          {data.blockers.map(item => <li key={item}>{item}</li>)}
+        </ul> : <p className={styles.stageText}>{data.phase === "awaiting_buyer" ? "报价已批准，等待买方确认。" : "当前要求已具备可供审批的依据。"}</p>}
+        {data.exceptions?.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
+          {data.exceptions.map(item => <li key={item}>{item}</li>)}
+        </ul> : null}
+      </section>
+
+      {tradeReviews.length ? <section className={styles.quoteStage} aria-labelledby="delivery-documents-heading">
+        <div className={styles.stageHeader}>
+          <div>
+            <p className={styles.stageEyebrow}>第二步 · 资料</p>
+            <h3 id="delivery-documents-heading" className={styles.stageTitle}>贸易资料核对</h3>
+          </div>
+          <span className={styles.stageHint}>按名称逐项补齐或查看状态</span>
+        </div>
+        <div className={styles.tradeReviewList}>
+          {tradeReviews.map(item => <TradeEvidenceForm key={item.key} item={item} dealId={dealId} revision={data.revision}
+            canUpload={Boolean(canWrite)}
+            canReview={Boolean(canWrite && (session?.role === "owner" || session?.user.id === data.trade_reviewer_id))}
+            onEvidence={onEvidence} onChange={result => { setData(result); onTransition(result.phase); }} />)}
+        </div>
+      </section> : null}
+
+      {approvalVisible ? <section className={styles.quoteStage} aria-labelledby="delivery-approval-heading">
+        <div className={styles.stageHeader}>
+          <div>
+            <p className={styles.stageEyebrow}>第三步 · 审批</p>
+            <h3 id="delivery-approval-heading" className={styles.stageTitle}>报价审批</h3>
+          </div>
+          {data.phase === "review" ? <StatusPill tone={data.blockers.length ? "warn" : "good"}>{data.blockers.length ? "待核验" : "待审批"}</StatusPill> : null}
+        </div>
+        {data.packet ? <QuotePacket packet={data.packet} onEvidence={onEvidence} /> : <p className={styles.stageText}>报价核对记录正在准备。</p>}
+        {canWrite && data.phase === "review" ? <div className={styles.stageActions}>
+          <Button disabled={busy || data.blockers.length > 0} onClick={() => void advance("approve_quote")}>批准报价</Button>
+          {data.screening_hold && !rejecting ? <Button tone="quiet" disabled={busy} onClick={() => setRejecting(true)}>拒绝商机</Button> : null}
+        </div> : null}
+        {rejecting && canWrite && data.phase !== "rejected" ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); void advance("reject_deal"); }}>
+          <label className="block space-y-1 text-sm">
+            <span>拒绝原因</span>
+            <textarea className={fieldClass()} rows={2} required maxLength={500}
+              value={rejectionReason} onChange={event => setRejectionReason(event.target.value)} />
+          </label>
+          <div className={styles.stageActions}>
+            <Button type="submit" disabled={busy || !rejectionReason.trim()}>确认拒绝</Button>
+            <Button tone="quiet" type="button" disabled={busy} onClick={() => setRejecting(false)}>取消</Button>
+          </div>
+        </form> : null}
+      </section> : null}
+
+      {data.phase === "awaiting_buyer" ? <section className={styles.quoteStage} aria-labelledby="delivery-confirmation-heading">
+        <div className={styles.stageHeader}>
+          <div>
+            <p className={styles.stageEyebrow}>第四步 · 买方</p>
+            <h3 id="delivery-confirmation-heading" className={styles.stageTitle}>等待买方确认</h3>
+          </div>
+          <StatusPill tone="warn">待买方确认</StatusPill>
+        </div>
+        {canWrite ? <label className="block text-sm">
+          买方回复或沟通记录（选填）
+          <input className={fieldClass()} maxLength={500} value={buyerReply}
+            onChange={event => setBuyerReply(event.target.value)} />
+        </label> : <p className={styles.stageText}>等待有权限的成员记录买方回复。</p>}
+        {canWrite ? <div className={styles.stageActions}>
+          <Button disabled={busy || data.blockers.length > 0} onClick={() => void advance("confirm_buyer")}>确认买方已接受</Button>
+          {data.screening_hold && !rejecting ? <Button tone="quiet" disabled={busy} onClick={() => setRejecting(true)}>拒绝商机</Button> : null}
+        </div> : null}
+        {rejecting && canWrite ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); void advance("reject_deal"); }}>
+          <label className="block space-y-1 text-sm"><span>拒绝原因</span><textarea className={fieldClass()} rows={2} required maxLength={500}
+            value={rejectionReason} onChange={event => setRejectionReason(event.target.value)} /></label>
+          <div className={styles.stageActions}><Button type="submit" disabled={busy || !rejectionReason.trim()}>确认拒绝</Button>
+            <Button tone="quiet" type="button" disabled={busy} onClick={() => setRejecting(false)}>取消</Button></div>
+        </form> : null}
+      </section> : null}
+    </>}
+
+    {rejectionText ? <p className={styles.businessReceipt}>{rejectionText}</p> : null}
+    {canWrite && session?.role === "owner" && data.waivable_risk ? <details className={styles.riskDetails}>
       <summary>记录已评估的负面新闻风险</summary>
       <form className="mt-2 grid gap-2" onSubmit={(event) => { event.preventDefault(); void acceptRisk(); }}>
         <label>说明接受此风险的原因
@@ -218,23 +306,15 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence }: {
         <div><Button type="submit" tone="quiet" disabled={busy || !riskReason.trim()}>记录风险处置</Button></div>
       </form>
     </details> : null}
-    {canWrite ? data.trade_reviews?.map(item => (
-      <TradeEvidenceForm key={item.key} item={item} dealId={dealId} revision={data.revision}
-        canReview={session?.role === "owner" || session?.user.id === data.trade_reviewer_id}
-        onEvidence={onEvidence} onChange={result => { setData(result); onTransition(result.phase); }} />
-    )) : null}
-    {data.packet ? <QuotePacket packet={data.packet} onEvidence={onEvidence} /> : null}
-    {data.record.quote_history?.map((packet) =>
-      <QuotePacket key={packet.revision} packet={packet} historical onEvidence={onEvidence} />
-    )}
     {error ? <p className="text-sm text-rose-200" role="alert">{error}</p> : null}
   </section>;
 }
 
-function TradeEvidenceForm({ item, dealId, revision, canReview, onEvidence, onChange }: {
+function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvidence, onChange }: {
   item: Schemas["TradeReviewItem"];
   dealId: string;
   revision: number;
+  canUpload: boolean;
   canReview: boolean;
   onEvidence: (id: string) => void;
   onChange: (result: Case) => void;
@@ -244,8 +324,11 @@ function TradeEvidenceForm({ item, dealId, revision, canReview, onEvidence, onCh
   const [code, setCode] = useState("");
   const [reason, setReason] = useState("");
   const [expires, setExpires] = useState("");
+  const fileInput = useRef<HTMLInputElement>(null);
   const label = item.key === "market_export" ? "出口贸易资料" : "进口贸易资料";
   const documentId = item.document_id;
+  const statusLabel = item.status === "met" ? "已核对" : item.status === "not_met" ? "未通过，需重新提交" :
+    documentId ? item.filename || "已提交文件，待复核" : "尚未提交文件";
 
   async function run(action: () => Promise<Case>) {
     setError("");
@@ -271,19 +354,24 @@ function TradeEvidenceForm({ item, dealId, revision, canReview, onEvidence, onCh
     }));
   }
 
-  return <details className="rounded-xl border border-white/15 p-3 text-sm">
-    <summary className="cursor-pointer font-medium">{label} · {documentId ? "待复核" :
-      item.status === "met" ? "已核对" : item.status === "not_met" ? "未通过" : "待补充"}</summary>
-    <label className="mt-2 block">上传{label} PDF
-      <input className="mt-1 block max-w-full" type="file" accept=".pdf,application/pdf" disabled={busy}
+  return <details className={`${styles.tradeReviewRow} rounded-xl border border-white/15 p-3 text-sm`}>
+    <summary className="cursor-pointer font-medium">{label} · {item.status === "met" ? "已核对" :
+      item.status === "not_met" ? "未通过" : documentId ? "待复核" : "待补充"}</summary>
+    <div className={styles.evidenceUploadRow}>
+      {canUpload ? <Button type="button" tone="quiet" disabled={busy} onClick={() => fileInput.current?.click()}>
+        {documentId ? "替换 PDF" : "上传 PDF"}
+      </Button> : null}
+      <span className={styles.evidenceStatus}>{statusLabel}</span>
+      <input ref={fileInput} className={styles.fileInput} type="file" accept=".pdf,application/pdf" disabled={busy || !canUpload}
+        aria-label={`上传${label} PDF`}
         onChange={event => {
           const file = event.target.files?.[0];
           event.target.value = "";
           if (file) void run(() => productApi.submitTradeEvidence(dealId, item.key, revision, file));
         }} />
-    </label>
-    {documentId ? <button type="button" className="mt-2 text-teal-200 underline"
-      onClick={() => onEvidence(documentId)}>{item.filename || "查看待复核资料"}</button> : null}
+    </div>
+    {documentId ? <button type="button" className={styles.documentButton}
+      onClick={() => onEvidence(documentId)}>{item.filename || "查看已提交资料"}</button> : null}
     {documentId && canReview ? <form className="mt-2 grid gap-2"
       onSubmit={event => { event.preventDefault(); decide("accept"); }}>
       <label>资料中的 HS 或商品编码
@@ -307,6 +395,13 @@ function TradeEvidenceForm({ item, dealId, revision, canReview, onEvidence, onCh
   </details>;
 }
 
+function quoteItemStatus(status: string) {
+  if (status === "met") return { label: "已满足", tone: "good" as const, icon: "check" };
+  if (status === "not_applicable") return { label: "不适用", tone: "muted" as const, icon: "file" };
+  if (status === "not_met") return { label: "未满足", tone: "bad" as const, icon: "warning" };
+  return { label: "待核验", tone: "warn" as const, icon: "clock" };
+}
+
 function QuotePacket({ packet, historical = false, onEvidence }: {
   packet: Schemas["QuotePacket"]; historical?: boolean; onEvidence: (id: string) => void;
 }) {
@@ -319,23 +414,42 @@ function QuotePacket({ packet, historical = false, onEvidence }: {
       setCopied("无法自动复制，请选中草稿复制。");
     }
   }
-  return <details className="rounded-xl border border-white/15 p-3">
+  return <details className={`${styles.quotePacket} rounded-xl border border-white/15 p-3`}>
     <summary className="cursor-pointer font-medium">{historical ? "已批准的历史核对记录" : "报价前核对"} · 第 {packet.revision} 版</summary>
-    <ul className="mt-3 grid gap-3 text-sm">
-      {packet.items.map((item, index) => <li key={index} className="space-y-1">
-        <div>{item.status === "met" ? "✅" : item.status === "not_applicable" ? "—" : "⚠️"} {item.label}</div>
-        {item.assignee_name ? <p className="text-slate-300">负责人 · {item.assignee_name}</p> : null}
-        <p className="text-slate-300">{item.explanation}</p>
-        {item.exception ? <p className="text-amber-200">已接受的风险 · {item.exception}</p> : null}
-        {item.evidence_ids.map((id, evidenceIndex) => <button type="button" key={id} onClick={() => onEvidence(id)}
-          className="mr-3 text-xs text-teal-200 underline">来源 {evidenceIndex + 1}</button>)}
-      </li>)}
+    <ul className={styles.quoteItems}>
+      {packet.items.map((item, index) => {
+        const status = quoteItemStatus(item.status);
+        const explanation = displayBusinessText(item.explanation);
+        const exception = displayBusinessText(item.exception);
+        const hasDetails = Boolean(explanation || exception || item.evidence_ids.length);
+        return <li key={index} className={styles.quoteItem}>
+          <div className={styles.quoteItemHeader}>
+            <span className={styles.quoteItemIcon} aria-hidden="true"><Icon name={status.icon} size={15} /></span>
+            <span className={styles.quoteItemLabel}>{item.label}</span>
+            <StatusPill tone={status.tone}>{status.label}</StatusPill>
+          </div>
+          {item.assignee_name ? <p className={styles.quoteItemAssignee}>负责人 · {item.assignee_name}</p> : null}
+          {hasDetails ? <details className={styles.quoteItemDetails}>
+            <summary>查看核对说明{item.evidence_ids.length ? ` · ${item.evidence_ids.length} 个来源` : ""}</summary>
+            {explanation ? <p>{explanation}</p> : null}
+            {exception ? <p className={styles.quoteItemException}>已接受的风险 · {exception}</p> : null}
+            {item.evidence_ids.length ? <div className={styles.quoteItemSources}>
+              {item.evidence_ids.map((id, evidenceIndex) => <button type="button" key={id} onClick={() => onEvidence(id)}>
+                来源 {evidenceIndex + 1}
+              </button>)}
+            </div> : null}
+          </details> : null}
+        </li>;
+      })}
     </ul>
     {[["中文", packet.questions_zh], ["英文", packet.questions_en], ["德文", packet.questions_de]].map(([language, text]) => text ?
-      <div key={language} className="mt-3 whitespace-pre-wrap rounded-lg bg-white/5 p-3 text-sm">
-        <p>{text}</p>
-        <Button type="button" tone="quiet" onClick={() => void copy(text, language || "")}>复制{language}草稿</Button>
-      </div> : null)}
+      <details key={language} className={styles.questionDraft}>
+        <summary>{language}沟通草稿</summary>
+        <div className="mt-2 whitespace-pre-wrap rounded-lg bg-white/5 p-3 text-sm">
+          <p>{displayBusinessText(text)}</p>
+          {displayBusinessText(text) ? <Button type="button" tone="quiet" onClick={() => void copy(displayBusinessText(text)!, language || "")}>复制{language}草稿</Button> : null}
+        </div>
+      </details> : null)}
     {copied ? <p role="status" className="mt-2 text-sm">{copied}</p> : null}
   </details>;
 }
@@ -378,11 +492,12 @@ function ZhihuRecoverySources({ leads }: { leads?: Schemas["RecoveryLead"][] }) 
   </details>;
 }
 
-export function DeliveryTimeline({ order, error, refresh, onShowCalendar }: {
+export function DeliveryTimeline({ order, error, refresh, onShowCalendar, readOnly = false }: {
   order?: Order;
   error: string;
   refresh: () => Promise<void>;
   onShowCalendar?: () => void;
+  readOnly?: boolean;
 }) {
   const { session } = useSession();
   const [editing, setEditing] = useState<boolean | null>(null);
@@ -393,8 +508,12 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar }: {
   const currentHeld = awaitingReplacement || Boolean(order.infeasible_slot);
   const currentLabel = currentHeld ? "原时段暂留" : assignment?.mode === "remote" ? "视频验收" : assignment ? "工厂验收" : "待安排";
   const currentStatus = awaitingReplacement ? "待重新确认" : order.infeasible_slot ? "待改期" : assignment ? "已确认" : "待安排";
-  const canWrite = session?.capabilities.includes("deal_write");
+  const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
   const editPlan = canWrite && (editing ?? !record.inputs);
+  const nextAction = !record.inputs ? canWrite ? "填写验收、到货期限与运输时间" : "等待负责人填写交付条件" :
+    awaitingReplacement ? "确认新的验收方案" : order.infeasible_slot ? "在共享验收排程中选择符合条件的时段" :
+    !assignment ? "在共享验收排程中确认验收时段" : assignment.lateness_seconds ? "核对预计晚到，并确认是否改期" :
+    "按当前验收时段准备发运";
   const changes = record.reschedules ?? [];
   const activity = changes.map(change => ({
     at: change.receipt.at,
@@ -409,8 +528,8 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar }: {
         <span aria-hidden="true" className={styles.historyArrow}>→</span>
         <span><span className={styles.historyRouteLabel}>新</span><time dateTime={change.confirmed.start}>{shortDate(change.confirmed.start)}</time></span>
       </div>
-      {change.disruption?.reported.text ? <p className={styles.historyNote}>改期原因 · {change.disruption.reported.text}</p> : null}
-      {change.receipt.text ? <p className={styles.historyNote}>{change.receipt.message_id ? "飞书" : "网页"}确认 · {change.receipt.text}</p> : null}
+      {displayBusinessText(change.disruption?.reported.text) ? <p className={styles.historyNote}>改期原因 · {displayBusinessText(change.disruption?.reported.text)}</p> : null}
+      {displayBusinessText(change.receipt.text) ? <p className={styles.historyNote}>{change.receipt.message_id ? "飞书" : "网页"}确认 · {displayBusinessText(change.receipt.text)}</p> : null}
       <ZhihuRecoverySources leads={change.disruption?.leads} />
     </div>,
   }));
@@ -422,7 +541,8 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar }: {
         <time dateTime={restoration.receipt.at} className={styles.historyTime}>{shortDate(restoration.receipt.at)}</time>
         <span className={styles.historyChangeType}>现场验收已恢复</span>
       </div>
-      <p className={styles.historyNote}>按原时段 {shortDate(restoration.disruption.slot.start)} 现场验收。</p>
+      {displayBusinessText(`按原时段 ${shortDate(restoration.disruption.slot.start)} 现场验收。`) ?
+        <p className={styles.historyNote}>{displayBusinessText(`按原时段 ${shortDate(restoration.disruption.slot.start)} 现场验收。`)}</p> : null}
       {restoration.receipt.message_id && restoration.receipt.text ? <details className={styles.historySource}>
         <summary>飞书原文</summary>
         <p>{restoration.receipt.text}</p>
@@ -444,17 +564,22 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar }: {
   });
   activity.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   return <section className={styles.workspace} aria-labelledby="delivery-timeline-heading">
-    <header className="flex flex-wrap items-center gap-3 border-b border-teal-200/15 bg-teal-100/[.03] px-5 py-4">
-      <Icon name="activity" size={21} />
-      <h2 id="delivery-timeline-heading" className="text-xl font-semibold text-white">交付时间线</h2>
-      {!record.inputs ? <StatusPill tone="warn">待填写交付条件</StatusPill> : null}
-      {!awaitingReplacement && assignment?.lateness_seconds ? <StatusPill tone="warn">{latenessLabel(assignment.lateness_seconds)}</StatusPill> : null}
-      {awaitingReplacement ? <StatusPill tone="warn">验收待重新确认</StatusPill> : null}
-      {order.infeasible_slot ? <StatusPill tone="warn">原时段已不满足交付条件</StatusPill> : null}
+    <header className={styles.timelineHeader}>
+      <div className={styles.timelineHeading}>
+        <div className="flex flex-wrap items-center gap-3">
+          <Icon name="activity" size={21} />
+          <h2 id="delivery-timeline-heading" className="text-xl font-semibold text-white">交付时间线</h2>
+          {!record.inputs ? <StatusPill tone="warn">待填写交付条件</StatusPill> : null}
+          {!awaitingReplacement && assignment?.lateness_seconds ? <StatusPill tone="warn">{latenessLabel(assignment.lateness_seconds)}</StatusPill> : null}
+          {awaitingReplacement ? <StatusPill tone="warn">验收待重新确认</StatusPill> : null}
+          {order.infeasible_slot ? <StatusPill tone="warn">原时段已不满足交付条件</StatusPill> : null}
+        </div>
+      </div>
+      <Image src="/artwork/liu-kanshan-clipboard.webp" width={140} height={140} sizes="(max-width: 640px) 72px, 110px"
+        alt="" className={styles.deliveryMascot} />
     </header>
     <div className={styles.timelineBody}>
       <ol className={styles.timeline}>
-        <TimelineEntry completed><div className={styles.timelineLine}><span className={styles.timelineLabel}>订单</span><span className={styles.timelineValue}>{shortDate(record.order?.at)} · 已确认</span></div></TimelineEntry>
         {record.inputs ? <>
           <TimelineEntry completed current>
             <div className={styles.currentBlock}>
@@ -469,6 +594,7 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar }: {
                 <span>计划发运 {shortDate(assignment.freight.departure)}</span>
                 {record.inputs.buyer_timezone ? <span>买方当地时间 {buyerTime(assignment.slot.start, record.inputs.buyer_timezone)}</span> : null}
               </div> : null}
+              <div className={styles.nextAction}><span>下一步</span><strong>{nextAction}</strong></div>
             </div>
           </TimelineEntry>
           {!awaitingReplacement ? <TimelineEntry>
@@ -476,6 +602,17 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar }: {
             <p className={styles.timelineMeta}>买方期限 · {shortDate(record.inputs.due_at)}</p>
           </TimelineEntry> : null}
         </> : null}
+        {!record.inputs ? <TimelineEntry current>
+          <div className={styles.currentBlock}>
+            <div className={styles.currentHeader}>
+              <span className={styles.currentLabel}>交付准备</span>
+              <StatusPill tone="warn">待填写</StatusPill>
+            </div>
+            <p className={styles.currentValue}>尚未安排验收</p>
+            <div className={styles.nextAction}><span>下一步</span><strong>{nextAction}</strong></div>
+          </div>
+        </TimelineEntry> : null}
+        <TimelineEntry completed><div className={styles.timelineLine}><span className={styles.timelineLabel}>订单</span><span className={styles.timelineValue}>{shortDate(record.order?.at)} · 已确认</span></div></TimelineEntry>
         {activity.length ? <TimelineEntry>
           <details className={styles.historyDetails}>
             <summary className={styles.historySummary}>
@@ -489,17 +626,16 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar }: {
       </ol>
       {!record.inputs ? <p className="mb-3 text-sm text-slate-300">填写验收、到货期限和运输时间后，即可计算本单排程。</p> : null}
       {editPlan ? <PlanEditor order={order} close={() => setEditing(false)} refresh={refresh} /> : null}
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-teal-200">
+      <div className={styles.timelineActions}>
         {canWrite && !editPlan ? <Button tone="quiet" onClick={() => setEditing(true)}>
           {record.inputs ? "编辑交付条件" : "填写交付条件"}
         </Button> : null}
-        {record.inputs ? <a href="#shared-bench-calendar" onClick={() => onShowCalendar?.()} className="ml-auto font-semibold hover:underline">
-          {awaitingReplacement ? "比较验收方案 ↓" : "查看共享排程 ↓"}
-        </a> : null}
+        {record.inputs ? <Button type="button" tone="quiet" className={styles.calendarButton} disabled={!onShowCalendar}
+          onClick={() => onShowCalendar?.()}>{awaitingReplacement ? "比较验收方案" : "查看共享验收排程"}</Button> : null}
       </div>
       {record.inputs && !assignment ? <p className="mt-3 text-sm text-slate-300">
         {order.infeasible_slot ? <>原时段 {shortDate(order.infeasible_slot.start)} 暂留。请在下方确认一个符合新条件的时段。</>
-          : <>暂无匹配时段。可在<Link href="/schedule" className="text-teal-200 underline">完整排程</Link>中补充或调整验收时段。</>}
+          : <>暂无匹配时段。可在下方共享验收排程中补充或调整验收时段。</>}
       </p> : null}
     </div>
   </section>;
@@ -537,8 +673,8 @@ function compareRecoveryPlans(a: Schemas["Assignment"], b: Schemas["Assignment"]
     Date.parse(a.test_end) - Date.parse(b.test_end) || a.freight.cost - b.freight.cost;
 }
 
-export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdate }: {
-  schedule: Schedule; dealId: string; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void;
+export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdate, readOnly = false }: {
+  schedule: Schedule; dealId: string; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean;
 }) {
   const { session } = useSession();
   const [view, setView] = useState<RecoveryView | null>(null);
@@ -576,7 +712,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
     (activeView === "local" ? originalWindow : defaultWindow ?? options[0]) : undefined;
   const preview = moving ? target?.assignment : activeView === "video" ? assignment : undefined;
   const occupied = reservedOrdersByStart(schedule);
-  const canWrite = session?.capabilities.includes("deal_write");
+  const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
 
   async function recordDecision(decision: Schemas["RecoveryDecision"]["decision"]) {
     if (!focus || !currentSlot || busy) return;
@@ -627,7 +763,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
     {focus?.infeasible_slot ? <div className="mb-5 grid gap-3 rounded-xl border border-amber-200/25 p-4">
       <h3 className="font-semibold text-amber-100">原验收时段已不可行 · {shortDate(focus.infeasible_slot.start)}</h3>
       {defaultWindow ? <label>选择新的现场验收时段
-        <select className={fieldClass()} value={selectedOnsite?.slot.start ?? defaultWindow.slot.start}
+        <select className={fieldClass()} disabled={!canWrite} value={selectedOnsite?.slot.start ?? defaultWindow.slot.start}
           onChange={(event) => setTargetStarts({ ...targetStarts, onsite: event.target.value })}>
           {windows.filter((window) => window.assignment).map((window) => <option key={window.slot.start} value={window.slot.start}>
             {shortDate(window.slot.start)}{focus.record.inputs?.buyer_timezone ? ` · 买方当地 ${buyerTime(window.slot.start, focus.record.inputs.buyer_timezone)}` : ""} · 预计到货 {shortDate(window.assignment?.freight.arrival)}
@@ -695,7 +831,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         {moving && options.length ? <div className="flex flex-wrap items-end gap-3">
           <label className="grid gap-1 text-xs text-slate-300">
             预览验收时段
-            <select className={fieldClass()} value={target?.slot.start ?? ""}
+            <select className={fieldClass()} disabled={!canWrite} value={target?.slot.start ?? ""}
               onChange={event => { setTargetStarts({ ...targetStarts, [activeView]: event.target.value }); setError(""); }}>
               {options.map(window => <option key={window.slot.start} value={window.slot.start}>
                 {shortDate(window.slot.start)}{window.occupied_by ? " · 已占用" :
@@ -829,9 +965,9 @@ function Editor({ title, onSave, onClose, children }: {
   }
   return <form onSubmit={submit} className={`${styles.editor} signal-inset space-y-3 p-4`}>
     <h3 className="text-sm font-semibold">{title}<span className="ml-2 text-xs font-normal text-slate-400">北京时间</span></h3>
-    <fieldset disabled={busy} className="space-y-3">
+    <fieldset disabled={busy} className={`${styles.editorFieldset} space-y-3`}>
       {children}
-      <div className="flex gap-2">
+      <div className={styles.editorActions}>
         <Button type="submit">保存</Button>
         <Button type="button" tone="quiet" onClick={onClose}>取消</Button>
       </div>
@@ -850,7 +986,7 @@ function CalendarEditor({ slots, save, close }: {
     label: String(data.get(`label-${key}`)), start: fromLocal(data.get(`start-${key}`)),
     end: fromLocal(data.get(`end-${key}`)),
   })))}>
-    {rows.map(({ key, slot }) => <div key={key} className="grid gap-2 sm:grid-cols-[1fr_1fr_1fr_auto] sm:items-end">
+    {rows.map(({ key, slot }) => <div key={key} className={`${styles.calendarRow} grid gap-2`}>
       <Input label="时段名称"><input className={fieldClass()} name={`label-${key}`} required maxLength={100} defaultValue={slot?.label} /></Input>
       <Input label="开始"><input className={fieldClass()} name={`start-${key}`} type="datetime-local" required defaultValue={localDate(slot?.start)} /></Input>
       <Input label="结束"><input className={fieldClass()} name={`end-${key}`} type="datetime-local" required defaultValue={localDate(slot?.end)} /></Input>
@@ -902,7 +1038,7 @@ function PlanEditor({ order, close, refresh }: { order: Order; close: () => void
     await refresh();
   }
   return <Editor title="交付条件" onClose={close} onSave={save}>
-    <div className="grid gap-2 sm:grid-cols-2">
+    <div className={`${styles.editorGrid} grid gap-2`}>
       <Input label="可开始验收"><input name="ready" type="datetime-local" required className={fieldClass()} defaultValue={localDate(saved?.ready_at)} /></Input>
       <Input label="买方到货期限"><input name="due" type="datetime-local" required className={fieldClass()} defaultValue={localDate(saved?.due_at)} /></Input>
       <Input label="验收时长（分钟）"><input name="test" type="number" min={1} max={1440} required className={fieldClass()} defaultValue={saved?.test_minutes} /></Input>
@@ -916,7 +1052,7 @@ function PlanEditor({ order, close, refresh }: { order: Order; close: () => void
     {rows.map(row => {
       const { key } = row;
       const option = "option" in row ? row.option : undefined;
-      return <div key={key} className="grid gap-2 border-t border-white/10 pt-3 sm:grid-cols-2">
+      return <div key={key} className={`${styles.freightRow} grid gap-2 border-t border-white/10 pt-3`}>
         <Input label="运输方式"><input name={`freight-${key}`} required maxLength={100} className={fieldClass()} defaultValue={option?.label} /></Input>
         <Input label="截货"><input name={`cutoff-${key}`} type="datetime-local" required className={fieldClass()} defaultValue={localDate(option?.cutoff)} /></Input>
         <FreightTiming rowKey={key} option={option} />
@@ -1032,40 +1168,45 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
       </div>
     </div>
     <dialog ref={dialog} aria-labelledby={titleId}
-      onClose={() => { setSelectedDay(null); setEditingOrder(null); }}
-      className={`${styles.dayDialog} m-auto max-h-[85dvh] w-[calc(100%_-_2rem)] max-w-xl overflow-y-auto rounded-2xl border border-teal-200/25 bg-[#111824] p-4 text-slate-100 backdrop:bg-black/65 sm:p-6`}>
-      <header className="mb-4 flex items-center justify-between gap-3">
-        <h3 id={titleId} className="text-lg font-semibold text-white">
-          {selectedDay ? dayName.format(new Date(`${selectedDay}T00:00:00Z`)) : "时段详情"}
-        </h3>
-        <Button tone="quiet" onClick={() => dialog.current?.close()}>关闭</Button>
-      </header>
-      {!selectedSlots.length ? <p className="text-sm text-slate-300">当天没有验收时段。</p> : <ul className="space-y-2">
-        {selectedSlots.map(slot => {
-          const order = ordersByStart.get(Date.parse(slot.start));
-          const assignment = order?.assignment;
-          const status = order ? scheduleStatus(order) : { tone: "muted", label: "可用" } as const;
-          return <li key={slot.start} className="signal-inset grid gap-2 rounded-xl p-3 text-sm">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold tabular-nums text-white">{benchTime.format(new Date(slot.start))}–{benchTime.format(new Date(assignment?.test_end ?? slot.end))}</span>
-              <StatusPill tone={status.tone}>{status.label}</StatusPill>
-            </div>
-            {order ? <>
-              <Link href={`/twins/${order.deal_id}?view=delivery`} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
-                {assignment && assignment.mode !== "remote_declined" ? <>
-                  <span>截货 {shortDate(assignment.freight.cutoff)}</span>
-                  <span>{assignment.mode === "remote_pending" ? "按原时段预计到货" : "预计到货"} {shortDate(assignment.freight.arrival)}</span>
-                </> : null}
-                {order.record.inputs ? <span>到货期限 {shortDate(order.record.inputs.due_at)}</span> : null}
-              </div>
-              {canWrite && editingOrder !== order.deal_id ? <Button tone="quiet" className="justify-self-start"
-                onClick={() => setEditingOrder(order.deal_id)}>编辑交付条件</Button> : null}
-              {editingOrder === order.deal_id ? <PlanEditor order={order} close={() => setEditingOrder(null)} refresh={refresh} /> : null}
-            </> : <span className="text-xs text-slate-300">可用验收时段</span>}
-          </li>;
-        })}
-      </ul>}
+      onClose={() => { setSelectedDay(null); setEditingOrder(null); }} className={styles.dayDialog}>
+      <div className={styles.dayDialogFrame}>
+        <header className={styles.dayDialogHeader}>
+          <h3 id={titleId} className="text-lg font-semibold text-white">
+            {selectedDay ? dayName.format(new Date(`${selectedDay}T00:00:00Z`)) : "时段详情"}
+          </h3>
+        </header>
+        <div className={styles.dayDialogBody}>
+          {!selectedSlots.length ? <p className="text-sm text-slate-300">当天没有验收时段。</p> : <ul className="space-y-2">
+            {selectedSlots.map(slot => {
+              const order = ordersByStart.get(Date.parse(slot.start));
+              const assignment = order?.assignment;
+              const status = order ? scheduleStatus(order) : { tone: "muted", label: "可用" } as const;
+              return <li key={slot.start} className="signal-inset grid gap-2 rounded-xl p-3 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold tabular-nums text-white">{benchTime.format(new Date(slot.start))}–{benchTime.format(new Date(assignment?.test_end ?? slot.end))}</span>
+                  <StatusPill tone={status.tone}>{status.label}</StatusPill>
+                </div>
+                {order ? <>
+                  <Link href={`/twins/${order.deal_id}?view=delivery`} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+                    {assignment && assignment.mode !== "remote_declined" ? <>
+                      <span>截货 {shortDate(assignment.freight.cutoff)}</span>
+                      <span>{assignment.mode === "remote_pending" ? "按原时段预计到货" : "预计到货"} {shortDate(assignment.freight.arrival)}</span>
+                    </> : null}
+                    {order.record.inputs ? <span>到货期限 {shortDate(order.record.inputs.due_at)}</span> : null}
+                  </div>
+                  {canWrite && editingOrder !== order.deal_id ? <Button tone="quiet" className="justify-self-start"
+                    onClick={() => setEditingOrder(order.deal_id)}>编辑交付条件</Button> : null}
+                  {editingOrder === order.deal_id ? <PlanEditor order={order} close={() => setEditingOrder(null)} refresh={refresh} /> : null}
+                </> : <span className="text-xs text-slate-300">可用验收时段</span>}
+              </li>;
+            })}
+          </ul>}
+        </div>
+        <footer className={styles.dayDialogFooter}>
+          <Button type="button" tone="quiet" onClick={() => dialog.current?.close()}>关闭</Button>
+        </footer>
+      </div>
     </dialog>
   </div>;
 }

@@ -70,10 +70,14 @@
 .workspace :global(input:not([type="checkbox"]):not([type="radio"]):not([type="file"])),
 .workspace :global(select),
 .workspace :global(textarea) {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
   border-color: var(--line);
   border-radius: 6px;
   background: rgb(174 191 218 / 0.08);
   color: var(--text);
+  font-size: clamp(0.8125rem, 1.6vw, 0.9rem);
 }
 
 .workspace :global(input:not([type="checkbox"]):not([type="radio"]):not([type="file"])):focus,
@@ -117,21 +121,305 @@
   background: linear-gradient(180deg, #078aff, #0064f4);
 }
 
+.quoteWorkflow {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.quoteHeader,
+.stageHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+}
+
+.quoteRevision,
+.stageHint {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.quoteStage {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.stageEyebrow {
+  margin: 0 0 3px;
+  color: #8abaff;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.stageTitle {
+  margin: 0;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 650;
+}
+
+.stageText,
+.businessReceipt {
+  margin: 0;
+  color: #d5deeb;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.stageActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tradeReviewList {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tradeReviewRow {
+  min-width: 0;
+}
+
+.quotePacket {
+  min-width: 0;
+}
+
+.quoteItems {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quoteItem {
+  min-width: 0;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.quoteItem:last-child {
+  border-bottom: 0;
+}
+
+.quoteItemHeader {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.quoteItemIcon {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  color: #9dc5ff;
+}
+
+.quoteItemLabel {
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.quoteItemAssignee {
+  margin: 4px 0 0 23px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.quoteItemDetails,
+.questionDraft {
+  margin: 6px 0 0 23px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.quoteItemDetails summary,
+.questionDraft summary {
+  cursor: pointer;
+  color: #9dc5ff;
+}
+
+.quoteItemDetails p {
+  margin: 6px 0 0;
+  line-height: 1.5;
+}
+
+.quoteItemException {
+  color: #e4cf9e;
+}
+
+.quoteItemSources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 7px;
+}
+
+.quoteItemSources button {
+  color: #a9c9ff;
+  text-decoration: underline;
+}
+
+.quoteHistory {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: linear-gradient(145deg, rgb(17 28 45 / 0.74), rgb(16 24 37 / 0.48));
+}
+
+.quoteHistorySummary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  color: var(--text);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  list-style: none;
+}
+
+.quoteHistorySummary::-webkit-details-marker {
+  display: none;
+}
+
+.quoteHistorySummary::after {
+  content: "+";
+  margin-left: auto;
+  color: #83baff;
+  font-size: 18px;
+  font-weight: 400;
+}
+
+.quoteHistory[open] .quoteHistorySummary::after {
+  content: "−";
+}
+
+.quoteHistoryCount {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.quoteHistoryBody {
+  display: grid;
+  gap: 8px;
+  padding: 0 12px 12px;
+  border-top: 1px solid var(--line);
+}
+
+.riskDetails {
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.riskDetails summary {
+  cursor: pointer;
+}
+
+.evidenceUploadRow {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 10px;
+}
+
+.evidenceStatus {
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.fileInput {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.fileInput:focus-visible + * {
+  outline: 2px solid #8fc6ff;
+}
+
+.documentButton {
+  max-width: 100%;
+  margin-top: 7px;
+  color: #a9c9ff;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  text-align: left;
+  text-decoration: underline;
+}
+
 .timelineBody {
   padding: 18px 20px 20px;
   background: linear-gradient(180deg, rgb(23 33 49 / 0.26), rgb(13 20 32 / 0.12));
 }
 
+.timelineHeader {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 20px 10px;
+  border-bottom: 1px solid rgb(103 160 225 / 0.24);
+  background: linear-gradient(110deg, rgb(23 33 49 / 0.56), rgb(13 20 32 / 0.2));
+}
+
+.timelineHeading {
+  min-width: 0;
+}
+
+.deliveryMascot {
+  display: block;
+  flex: 0 0 auto;
+  width: clamp(72px, 10vw, 110px);
+  height: auto;
+  object-fit: contain;
+}
+
 .timeline {
   list-style: none;
   margin: 0;
+  max-width: 860px;
   padding: 0 0 0 4px;
 }
 
 .timelineEntry {
   position: relative;
-  min-height: 30px;
-  padding: 0 0 15px 28px;
+  min-height: 26px;
+  padding: 0 0 11px 28px;
   border-left: 1px solid rgb(103 160 225 / 0.35);
 }
 
@@ -200,6 +488,7 @@
 
 .currentBlock {
   display: grid;
+  max-width: 760px;
   gap: 7px;
   padding: 12px 14px;
   border: 1px solid rgb(57 139 255 / 0.38);
@@ -207,6 +496,23 @@
   border-radius: 8px;
   background: linear-gradient(135deg, rgb(57 139 255 / 0.14), rgb(17 34 57 / 0.32));
   box-shadow: inset 0 1px rgb(170 213 255 / 0.08);
+}
+
+.nextAction {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding-top: 5px;
+  border-top: 1px solid rgb(174 191 218 / 0.18);
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.nextAction strong {
+  color: #dceaff;
+  font-weight: 600;
 }
 
 .currentHeader,
@@ -486,10 +792,53 @@
 }
 
 .dayDialog {
+  box-sizing: border-box;
+  width: min(calc(100% - 2rem), 38rem);
+  max-width: 38rem;
+  max-height: min(85dvh, 46rem);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong) !important;
   border-color: var(--line-strong) !important;
   border-radius: 8px !important;
   background: #111824 !important;
   color: var(--text) !important;
+}
+
+.dayDialogFrame {
+  display: grid;
+  min-width: 0;
+  max-height: min(85dvh, 46rem);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.dayDialogHeader,
+.dayDialogFooter {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  background: #111824;
+}
+
+.dayDialogHeader {
+  border-bottom: 1px solid var(--line);
+}
+
+.dayDialogFooter {
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+}
+
+.dayDialogBody {
+  min-width: 0;
+  min-height: 0;
+  padding: 14px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .dayDialog::backdrop {
@@ -515,9 +864,54 @@
 }
 
 .editor {
+  box-sizing: border-box;
+  min-width: 0;
+  width: 100%;
   border-color: var(--line) !important;
   border-radius: 6px !important;
   background: rgb(174 191 218 / 0.055) !important;
+}
+
+.editorFieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.editorGrid,
+.freightRow,
+.calendarRow {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.freightRow,
+.calendarRow {
+  align-items: end;
+}
+
+.timelineActions {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.calendarButton {
+  margin-left: auto;
+}
+
+.timelineActions .calendarButton {
+  margin-left: auto;
+}
+
+.editorActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 @media (min-width: 901px) {
@@ -549,7 +943,27 @@
   }
 }
 
+@media (min-width: 640px) {
+  .editorGrid,
+  .freightRow {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .calendarRow {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+  }
+}
+
 @media (max-width: 640px) {
+  .timelineHeader {
+    align-items: flex-start;
+    padding: 11px 14px 9px;
+  }
+
+  .deliveryMascot {
+    width: 72px;
+  }
+
   .timelineBody {
     padding: 16px 14px 18px;
   }
@@ -560,6 +974,29 @@
 
   .currentBlock {
     padding: 11px 12px;
+  }
+
+  .timelineActions .calendarButton {
+    margin-left: 0;
+  }
+
+  .dayDialog {
+    width: calc(100% - 1rem);
+    max-height: 90dvh;
+  }
+
+  .dayDialogFrame {
+    max-height: 90dvh;
+  }
+
+  .dayDialogHeader,
+  .dayDialogFooter,
+  .dayDialogBody {
+    padding-inline: 12px;
+  }
+
+  .quoteHistoryBody {
+    padding-inline: 8px;
   }
 
   .calendarGrid {
@@ -597,7 +1034,3 @@
     border-bottom: 1px solid var(--line);
   }
 }
-
-.quoteWorkflow { padding: 0 !important; margin-block: 0 !important; border: 0 !important; background: transparent !important; }
-.quoteWorkflow > details { border-width: 0 0 1px !important; border-radius: 0 !important; padding: 14px 0 !important; background: transparent !important; }
-.quoteWorkflow > details > summary { font-weight: 400; }

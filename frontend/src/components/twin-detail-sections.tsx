@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useEffect, useState } from "react";
 
 import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate, fieldClass } from "@/components/ui";
+import { actionSection, activityDisplayTitle, displayBusinessText } from "@/lib/deal-presentation";
 import { productApi } from "@/lib/product-api/client";
 import type { Action, Capability, DealDetail, Evidence, Finding, Requirement, RequirementReview } from "@/lib/product-api/types";
 
@@ -16,6 +17,7 @@ type ReviewInput = Omit<RequirementReview, "base_revision">;
 type ReviewRequirement = (requirement: Requirement, review: ReviewInput) => Promise<boolean>;
 
 type TwinSectionName = "requirements" | "risks" | "compliance" | "evidence" | "actions" | "activity";
+type ActionContext = "requirements" | "risks" | "compliance" | "evidence" | "commercial";
 
 export type TwinSectionProps = {
   section: TwinSectionName;
@@ -233,6 +235,30 @@ function EmptySection({ icon, children }: { icon: string; children: string }) {
   return <div className={styles.empty}><Icon name={icon} size={19} /><p>{children}</p></div>;
 }
 
+export type ContextualActionsProps = Pick<TwinSectionProps, "deal" | "busyAction" | "capabilities" | "nativeEvidence" | "onUpload" | "onResolve"> & {
+  context: ActionContext;
+};
+
+export function ContextualActions({ deal, busyAction, capabilities, nativeEvidence, onUpload, onResolve, context }: ContextualActionsProps) {
+  const hasOpenActions = deal.actions.some((action) => action.state === "open" && actionSection(deal, action) === context);
+  if (!hasOpenActions) return null;
+
+  const headingId = `${context}-contextual-actions-heading`;
+  return <div className={styles.contextualActions} aria-labelledby={headingId}>
+    <div className={styles.subheading}><h3 id={headingId}>待处理事项</h3></div>
+    <ActionsSection
+      deal={deal}
+      busyAction={busyAction}
+      capabilities={capabilities}
+      nativeEvidence={nativeEvidence}
+      onUpload={onUpload}
+      onResolve={onResolve}
+      context={context}
+      showCompleted={false}
+    />
+  </div>;
+}
+
 export function TwinSection({
   section, deal, busyAction, capabilities, onEvidence, onDocument, onUpload, onResolve,
   onReviewRequirement, onShowReviews, nativeEvidence, reviewDocumentId,
@@ -240,8 +266,8 @@ export function TwinSection({
 }: TwinSectionProps) {
   const copy = sectionCopy[section];
   const claimsReady = !nativeEvidence && deal.active_jobs.some((job) => job.status === "needs_review");
-  const canUpload = capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence");
-  const canReview = capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
+  const canUpload = deal.status === "active" && capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence");
+  const canReview = deal.status === "active" && capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
 
   return <section className={styles.section} aria-labelledby={`${section}-heading`}>
     <div className={styles.heading}>
@@ -252,7 +278,7 @@ export function TwinSection({
         </h2>
       </div>
       {section === "evidence" && nativeEvidence && canUpload ? <button type="button" className={styles.headingAction} disabled={busyAction !== null} onClick={() => onUpload()}><Icon name="upload" size={14} />上传 PDF 证据</button> : null}
-      {section === "actions" && claimsReady && canReview ? <button type="button" className={styles.headingAction} onClick={onShowReviews}><Icon name="shield" size={14} />打开事实复核</button> : null}
+      {section === "evidence" && claimsReady && canReview ? <button type="button" className={styles.headingAction} onClick={onShowReviews}><Icon name="shield" size={14} />打开事实复核</button> : null}
     </div>
     <div className={styles.content}>
       {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} canUpload={canUpload} initialFinding={initialFinding} /> : null}
@@ -274,6 +300,17 @@ export function TwinSection({
       ) : null}
       {section === "actions" ? <ActionsSection deal={deal} busyAction={busyAction} capabilities={capabilities} nativeEvidence={nativeEvidence} onUpload={onUpload} onResolve={onResolve} /> : null}
       {section === "activity" ? <ActivitySection deal={deal} /> : null}
+      {section === "requirements" || section === "risks" || section === "compliance" || section === "evidence" ? (
+        <ContextualActions
+          deal={deal}
+          busyAction={busyAction}
+          capabilities={capabilities}
+          nativeEvidence={nativeEvidence}
+          onUpload={onUpload}
+          onResolve={onResolve}
+          context={section}
+        />
+      ) : null}
     </div>
   </section>;
 }
@@ -290,10 +327,16 @@ function RequirementsSection({
   onReview: ReviewRequirement;
   onUpload: (id: string) => void;
 }) {
-  const [expandedId, setExpandedId] = useState<string | null>(() =>
-    deal.findings.find((finding) => finding.is_current && finding.check_key === initialFinding)?.requirement_id ?? deal.requirements.find(requirement => !isRequirementHistory(requirement) && requirement.applicability !== "not_applicable" && !requirementSupported(requirement, findingForRequirement(deal, requirement.id)))?.id ?? null,
-  );
-  const canReview = capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
+    const initialRequirementId = deal.findings.find((finding) => finding.is_current && finding.check_key === initialFinding)?.requirement_id;
+    const firstPendingRequirementId = deal.requirements.find((requirement) =>
+      !isRequirementHistory(requirement) && requirement.applicability !== "not_applicable" &&
+      !requirementSupported(requirement, findingForRequirement(deal, requirement.id)),
+    )?.id;
+    const firstExpandedId = initialRequirementId ?? firstPendingRequirementId;
+    return firstExpandedId ? new Set([firstExpandedId]) : new Set();
+  });
+  const canReview = deal.status === "active" && capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
 
   if (!deal.requirements.length) return <EmptySection icon="file">还没有结构化要求，识别到要求后会出现在这里。</EmptySection>;
 
@@ -312,11 +355,12 @@ function RequirementsSection({
     {rows.map(({ requirement, finding, supported, needsAttention }) => {
       const comparison = finding?.comparison;
       const isProposed = requirement.review_status === "proposed";
-      const expanded = expandedId === requirement.id;
+      const expanded = expandedIds.has(requirement.id);
       const uploadAction = canUpload && finding ? deal.actions.find((action) =>
         action.finding_id === finding.id && action.state === "open" && action.allowed_commands.includes("supply_evidence")
       ) : undefined;
       const sources = new Set([...(requirement.clause_evidence_id ? [requirement.clause_evidence_id] : []), ...(finding?.evidence_ids ?? [])]);
+      const explanation = displayBusinessText(finding?.explanation);
       return (
         <li key={requirement.id} className={styles.requirement} data-pending={needsAttention}>
           <div className={styles.requirementHead}>
@@ -325,7 +369,12 @@ function RequirementsSection({
               className={styles.requirementToggle}
               aria-expanded={expanded}
               aria-controls={`requirement-${requirement.id}`}
-              onClick={() => setExpandedId(expanded ? null : requirement.id)}
+              onClick={() => setExpandedIds((current) => {
+                const next = new Set(current);
+                if (expanded) next.delete(requirement.id);
+                else next.add(requirement.id);
+                return next;
+              })}
             >
               <span className={styles.requirementSupply}>
               {supported ? <StatusPill tone="good"><Icon name="check" size={16} />已有证据支持</StatusPill> : requirement.applicability === "not_applicable" ? (
@@ -365,9 +414,9 @@ function RequirementsSection({
                 <span>要求 {comparison.required}{comparison.unit ? ` ${comparison.unit}` : ""}</span>
               </div>
             ) : null}
-            {finding?.explanation ? <div className={styles.requirementExplanation}>
+            {explanation ? <div className={styles.requirementExplanation}>
               <span className={styles.detailLabel}>核验说明</span>
-              <p className={styles.explanation}>{finding.explanation}</p>
+              <p className={styles.explanation}>{explanation}</p>
             </div> : null}
             <div className={styles.requirementSources}>
               <span className={styles.detailLabel}>证据来源</span>
@@ -592,7 +641,7 @@ function VerificationDisclosure({ dealId, section, finding, evidenceIds, onEvide
 function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding"> & {
   section: "requirements" | "risks" | "compliance";
 }) {
-  const [expanded, setExpanded] = useState(initialFinding);
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => initialFinding ? new Set([initialFinding]) : new Set());
   const findings = deal.findings.filter((finding) =>
     finding.is_current && !isRequirementFinding(deal, finding) && findingPanel(deal, finding) === section
       && !(finding.check_key === "market_import" && finding.status === "not_applicable"
@@ -615,12 +664,18 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
 
   function findingCard(finding: Finding) {
     const { title, icon, asset, light } = findingAppearance(deal, finding, demoIdentity);
-    const open = expanded === finding.check_key;
+    const open = expandedIds.has(finding.check_key);
     const detailId = `risk-${finding.id}`;
     const evidenceIds = finding.evidence_ids ?? [];
+    const explanation = displayBusinessText(finding.explanation);
     return <article key={finding.check_key} className={styles.riskCard} data-open={open}>
       <button type="button" className={styles.riskToggle} aria-expanded={open} aria-controls={detailId}
-        onClick={() => setExpanded(open ? undefined : finding.check_key)}>
+        onClick={() => setExpandedIds((current) => {
+          const next = new Set(current);
+          if (open) next.delete(finding.check_key);
+          else next.add(finding.check_key);
+          return next;
+        })}>
         <span className={styles.riskMark} data-light={light}>
           {asset ? <Image src={`/artwork/sources/${asset}`} alt="" width={32} height={32} unoptimized /> : <Icon name={icon} size={21} />}
         </span>
@@ -640,7 +695,7 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
       </button>
       <div id={detailId} className={styles.riskDetail} hidden={!open}>
         {open ? <>
-          <p className={styles.explanation}>{finding.explanation}</p>
+          {explanation ? <p className={styles.explanation}>{explanation}</p> : null}
           {finding.comparison ? <div className={styles.measurement}>
             <span>观测 {finding.comparison.observed ?? "未提供"}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span>
             <span className={styles.measurementDivider}>/</span>
@@ -777,10 +832,19 @@ function EvidenceSection({
   </div>;
 }
 
-function ActionsSection({ deal, busyAction, capabilities, nativeEvidence, onUpload, onResolve }: { deal: DealDetail; busyAction: string | null; capabilities: Capability[]; nativeEvidence: boolean; onUpload: (id: string) => void; onResolve: (action: Action, command: "acknowledge" | "dismiss") => void }) {
-  const canUpload = capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence");
-  const canResolve = capabilities.includes("deal_write");
-  const openActions = deal.actions.filter((action) => action.state === "open");
+function ActionsSection({ deal, busyAction, capabilities, nativeEvidence, onUpload, onResolve, context, showCompleted = true }: {
+  deal: DealDetail;
+  busyAction: string | null;
+  capabilities: Capability[];
+  nativeEvidence: boolean;
+  onUpload: (id: string) => void;
+  onResolve: (action: Action, command: "acknowledge" | "dismiss") => void;
+  context?: ActionContext;
+  showCompleted?: boolean;
+}) {
+  const canUpload = deal.status === "active" && capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence");
+  const canResolve = deal.status === "active" && capabilities.includes("deal_write") && deal.allowed_commands.includes("edit");
+  const openActions = deal.actions.filter((action) => action.state === "open" && (!context || actionSection(deal, action) === context));
   const completedActions = deal.actions.filter((action) => action.state !== "open");
 
   return <div className={styles.actionContent}>
@@ -806,7 +870,7 @@ function ActionsSection({ deal, busyAction, capabilities, nativeEvidence, onUplo
         </div>
       </article>;
     })}</div> : <EmptySection icon="check">当前没有需要人工推进的开放行动。</EmptySection>}
-    {completedActions.length ? <details className={styles.completedDetails}><summary><span>已处理行动</span><span className={styles.summaryCount}>{completedActions.length}</span></summary><div className={styles.completedList}>{completedActions.map((action) => <div key={action.id} className={styles.completedRow}><span>{action.title}</span><StatusPill tone={action.state === "completed" ? "good" : "muted"}>{action.state === "completed" ? "已完成" : "已关闭"}</StatusPill></div>)}</div></details> : null}
+    {showCompleted && completedActions.length ? <details className={styles.completedDetails}><summary><span>已处理行动</span><span className={styles.summaryCount}>{completedActions.length}</span></summary><div className={styles.completedList}>{completedActions.map((action) => <div key={action.id} className={styles.completedRow}><span>{action.title}</span><StatusPill tone={action.state === "completed" ? "good" : "muted"}>{action.state === "completed" ? "已完成" : "已关闭"}</StatusPill></div>)}</div></details> : null}
   </div>;
 }
 
@@ -818,7 +882,7 @@ function ActivitySection({ deal }: { deal: DealDetail }) {
       <span className={styles.activityMarker} aria-hidden="true" />
       <div className={styles.activityBody}>
         <div className={styles.activityMeta}><span>版本 {activity.revision}</span><span>{formatDate(activity.occurred_at, true)}</span><span>{activity.actor_display_name?.trim() || actorLabels[activity.actor_kind] || "未标注"}</span></div>
-        <p className={styles.activityTitle}>{activity.summary}</p>
+        <p className={styles.activityTitle}>{activityDisplayTitle(activity)}</p>
       </div>
     </article>)}
   </div>;

@@ -12,7 +12,8 @@ import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLa
 
 import { CounterpartyPanel } from "@/components/twin-context-panels";
 import { TwinOverview, type TwinPanel } from "@/components/twin-overview";
-import { getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
+import { ContextualActions, getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
+import { displayBusinessText, getDetailNextStep } from "@/lib/deal-presentation";
 import styles from "./twin-detail-workspace.module.css";
 
 function apiMessage(error: unknown, fallback: string) {
@@ -64,18 +65,18 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "quote" | "delivery" | "actions" | "activity">(initialWorkflow ? "quote" : initialDelivery ? "delivery" : "overview");
-  const deliveryCase = useDeliveryCase(dealId, deal?.revision, activeTab === "quote");
+  const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" : "overview");
+  const deliveryCase = useDeliveryCase(dealId, deal?.revision, activeTab === "commercial");
   const ongoing = deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won";
   const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const historyRequest = useRef(0);
-  const { schedule, setSchedule, error: scheduleError, retry: retrySchedule } = useSchedule(activeTab === "delivery");
+  const { schedule, setSchedule, error: scheduleError, retry: retrySchedule } = useSchedule(activeTab === "commercial" && ongoing);
   const currentOrder = schedule?.orders.find(order => order.deal_id === dealId);
   const panel = selectedPanel ?? "requirements";
-  const currentTab = activeTab === "quote" && ((!nativeEvidence && !sessionState.loading) || deal?.status === "archived") ? "overview" : activeTab;
+  const currentTab = activeTab;
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState("");
   const [draftStage, setDraftStage] = useState<Stage>("evaluating");
@@ -97,11 +98,12 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const evidenceRequest = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
-  const calendarRef = useRef<HTMLDetailsElement>(null);
+  const calendarRef = useRef<HTMLDivElement>(null);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const reviewRef = useRef<HTMLDivElement>(null);
   const selectSection = useCallback((section: TwinPanel) => {
-    setPanel(section);
-    setActiveTab(section === "actions" || section === "activity" ? section : "overview");
+    setPanel(section === "actions" ? "evidence" : section);
+    setActiveTab(section === "activity" ? "activity" : section === "delivery" ? "commercial" : "overview");
     if (window.matchMedia("(max-width: 960px)").matches) {
       window.requestAnimationFrame(() => {
         panelRef.current?.focus({ preventScroll: true });
@@ -207,7 +209,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
     } finally {
       setLoading(false);
     }
-  }, [dealId]);
+  }, [dealId, setDraftTitle, setDraftStage]);
 
   const loadClaims = useCallback(async () => {
     setClaimsLoading(true);
@@ -220,7 +222,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
     } finally {
       setClaimsLoading(false);
     }
-  }, [dealId]);
+  }, [dealId, setClaims, setToast]);
 
   const refreshAfterJob = useCallback(async (message: string) => {
     const result = await loadDeal();
@@ -229,7 +231,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
     setReviewClaimId(null);
     setClaims([]);
     if (result) setToast(message);
-  }, [loadDeal]);
+  }, [loadDeal, setReviewClaimId, setClaims, setToast]);
 
   const pollJob = useCallback(async (jobId: string, completed = "Twin 已更新，相关判断与行动已重新读取。") => {
     setJob(null);
@@ -271,7 +273,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       await new Promise<void>((resolve) => window.setTimeout(resolve, 2000));
     }
     setJobMessage("任务仍在后台处理，稍后可以再次打开本 Twin 查看结果。");
-  }, [loadClaims, loadDeal, nativeEvidence, refreshAfterJob, selectSection]);
+  }, [loadClaims, loadDeal, nativeEvidence, refreshAfterJob, selectSection, setReviewDocumentId, setToast]);
 
   async function saveEdits() {
     if (!deal || !draftTitle.trim()) return;
@@ -290,7 +292,8 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   }
 
   async function requestRefresh() {
-    if (!deal || busyAction) return;
+    if (!deal || deal.status !== "active" || busyAction || !deal.allowed_commands.includes("refresh") ||
+        !sessionState.session?.capabilities.includes("refresh")) return;
     setBusyAction("refresh");
     setError(null);
     try {
@@ -481,12 +484,19 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   if (!deal) return <EmptyState icon="grid" title="Twin 不存在或已移除" description="返回 Twins 列表，打开工作区中仍可访问的机会。" action={<Link href="/twins"><Button>返回 Twins</Button></Link>} />;
 
   const companyBack = returnCompanyId && deal.parties.some(party => party.company_id === returnCompanyId) ? `/companies/${returnCompanyId}` : null;
+  const nextStep = getDetailNextStep(deal, deliveryCase.data, currentOrder);
+  const actionProps = { deal, busyAction, capabilities: sessionState.session?.capabilities ?? [], nativeEvidence, onUpload: beginUpload, onResolve: resolveAction };
+  function openNextStep() {
+    if (nextStep.context === "commercial") setActiveTab("commercial");
+    else if (nextStep.context) selectSection(nextStep.context);
+  }
+
 
   return <div className={styles.page}>
     <div className={styles.toolbar}>
       <Link href={companyBack ?? "/twins"} className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>{companyBack ? "返回公司资料" : "全部商机"}</Link>
       <div className={styles.tools}>
-        <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} title="检查来源更新与证据有效期；不会重新运行全部风险调查" aria-label="刷新" onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />刷新</button>
+        <button type="button" className={styles.tool} disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} title="检查来源更新与证据有效期；不会重新运行全部风险调查" aria-label="刷新" onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />刷新</button>
         <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("edit") || !sessionState.session?.capabilities.includes("deal_write")} onClick={() => { setDraftTitle(deal.title); setDraftStage(deal.commercial_stage); setEditing(true); }}><Icon name="edit" size={14} />编辑</button>
       </div>
     </div>
@@ -496,11 +506,15 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
     </header>
     <nav className={styles.detailNav} aria-label="商机详情">
       <button type="button" aria-current={currentTab === "overview" ? "page" : undefined} onClick={() => setActiveTab("overview")}>概览</button>
-      {nativeEvidence && deal.status === "active" ? <button type="button" aria-current={currentTab === "quote" ? "page" : undefined} onClick={() => setActiveTab("quote")}>报价与贸易</button> : null}
-      {ongoing || deal.commercial_stage === "won" ? <button type="button" aria-current={currentTab === "delivery" ? "page" : undefined} onClick={() => setActiveTab("delivery")}>交付</button> : null}
-      <button type="button" aria-current={currentTab === "actions" ? "page" : undefined} onClick={() => selectSection("actions")}>待办{deal.actions.filter(action => action.state === "open").length ? ` · ${deal.actions.filter(action => action.state === "open").length}` : ""}</button>
-      <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => selectSection("activity")}>活动记录</button>
+      <button type="button" aria-current={currentTab === "commercial" ? "page" : undefined} onClick={() => setActiveTab("commercial")}>报价与交付</button>
+      <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => setActiveTab("activity")}>活动记录</button>
     </nav>
+    {currentTab === "overview" ? <div className={styles.progressSummary} aria-label="当前进展">
+      <div><span>当前阶段</span><strong>{nextStep.stage}</strong></div>
+      <div className={styles.nextStep}><span>下一步</span><strong>{nextStep.text}</strong>
+        {nextStep.context ? <button type="button" onClick={openNextStep}>查看 <Icon name="arrow" size={14} /></button> : null}
+      </div>
+    </div> : null}
     {feishuUpload ? <div className={styles.notice}>
       <span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span>
       <Button disabled={!nativeEvidence || busyAction !== null || saving ||
@@ -509,12 +523,6 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       onClick={() => beginUpload(undefined, true)}>
         上传资料
       </Button>
-    </div> : null}
-    {nativeEvidence && deal.status === "active" ? <div hidden={currentTab !== "quote"} className={styles.workflow}>
-      {!deliveryCase.data && !deliveryCase.error ? <LoadingBlock lines={4} /> : null}
-      {deliveryCase.error && !deliveryCase.data ? <ErrorState message={deliveryCase.error} onRetry={deliveryCase.retry} /> : <DeliveryWorkflow key={deal.id} dealId={deal.id}
-        onEvidence={(id) => { void openEvidence(id); }}
-        state={deliveryCase} onTransition={phase => { if (phase === "ongoing") setActiveTab("delivery"); void loadDeal(); }} />}
     </div> : null}
     {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
     {currentTab === "overview" ? <TwinOverview
@@ -543,41 +551,43 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
           onUpload={beginUpload}
           onResolve={resolveAction}
           onReviewRequirement={reviewRequirement}
-          onShowReviews={() => { selectSection("actions"); void loadClaims(); }}
+          onShowReviews={() => { selectSection("evidence"); void loadClaims(); }}
         />
       )}
+      {panel === "evidence" && !nativeEvidence && (claims.length > 0 || claimsLoading) ? <div ref={reviewRef} className={styles.review}>
+        <ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} />
+      </div> : null}
     </TwinOverview> : null}
-    {currentTab === "delivery" ? <section className={styles.deliveryContent} aria-label="交付安排">
+    {currentTab === "commercial" ? <section className={styles.deliveryContent} aria-label="报价与交付">
+      {ongoing ? <>
+        {scheduleError && !schedule ? <ErrorState message={scheduleError} onRetry={retrySchedule} />
+          : schedule && !currentOrder ? <EmptyState icon="calendar" title="暂无交付安排" description="这里将显示此商机的验收与运输安排。" />
+          : <DeliveryTimeline order={currentOrder} error={scheduleError} readOnly={deal.status === "archived"}
+            refresh={async () => setSchedule(await productApi.getSchedule())}
+            onShowCalendar={() => { setCalendarOpen(true); window.requestAnimationFrame(() => reveal(calendarRef.current)); }} />}
+        {calendarOpen && schedule && currentOrder?.record.inputs ? <div ref={calendarRef} className={styles.calendarDisclosure}>
+          <div className={styles.calendarHeading}><Button tone="quiet" aria-label="收起共享验收排程" onClick={() => setCalendarOpen(false)}>收起</Button></div>
+          <SharedBenchCalendar schedule={schedule} dealId={deal.id} onUpdate={setSchedule} readOnly={deal.status === "archived"} onSelectCurrent={() => reveal(document.getElementById("delivery-timeline-heading"))} />
+        </div> : null}
+      </> : null}
+      {!deliveryCase.data && !deliveryCase.error ? <LoadingBlock lines={4} /> : null}
       {deliveryCase.error && !deliveryCase.data ? <ErrorState message={deliveryCase.error} onRetry={deliveryCase.retry} />
-        : scheduleError && !schedule ? <ErrorState message={scheduleError} onRetry={retrySchedule} />
-        : !ongoing || (schedule && !currentOrder) ? <EmptyState icon="calendar" title="暂无交付安排" description="买方接受报价后，可在这里查看验收与运输安排。" action={<Button tone="quiet" onClick={() => setActiveTab("quote")}>查看报价记录</Button>} />
-        : <DeliveryTimeline order={currentOrder} error={scheduleError}
-          refresh={async () => setSchedule(await productApi.getSchedule())}
-          onShowCalendar={() => { if (calendarRef.current) { calendarRef.current.open = true; reveal(calendarRef.current); } }} />}
-
-      {ongoing && schedule && currentOrder?.record.inputs ? <details ref={calendarRef} className={styles.calendarDisclosure}>
-        <summary>查看共享验收台与改期选项</summary>
-        <SharedBenchCalendar schedule={schedule} dealId={deal.id} onUpdate={setSchedule} onSelectCurrent={() => { document.querySelector('[aria-label="交付安排"]')?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />
-      </details> : null}
-      <Link href="/schedule" className={styles.scheduleLink}>查看全部交付排程 <Icon name="arrow" size={14} /></Link>
+        : <DeliveryWorkflow key={deal.id} dealId={deal.id} readOnly={deal.status === "archived"}
+          onEvidence={(id) => { void openEvidence(id); }} state={deliveryCase} onTransition={() => { void loadDeal(); }} />}
+      <ContextualActions {...actionProps} context="commercial" />
     </section> : null}
-    {currentTab === "actions" || currentTab === "activity" ? <section className={styles.tabContent} aria-label={currentTab === "actions" ? "商机待办" : "活动记录"}>
-      {currentTab === "activity" && !history && !historyError ? <LoadingBlock lines={5} /> : <TwinSection section={currentTab} deal={currentTab === "activity" ? { ...deal, activity: history?.items ?? [], activity_next_cursor: history?.next_cursor ?? null } : deal} busyAction={busyAction}
+    {currentTab === "activity" ? <section className={styles.tabContent} aria-label="活动记录">
+      {!history && !historyError ? <LoadingBlock lines={5} /> : <TwinSection section="activity" deal={{ ...deal, activity: history?.items ?? [], activity_next_cursor: history?.next_cursor ?? null }} busyAction={busyAction}
         capabilities={sessionState.session?.capabilities ?? []} nativeEvidence={nativeEvidence}
         onEvidence={openEvidence} onDocument={openDocument} onUpload={beginUpload} onResolve={resolveAction}
         reviewDocumentId={reviewDocumentId} onSelectDocumentReview={setReviewDocumentId}
         onReviewDocument={reviewDocument} onReviewRequirement={reviewRequirement}
-        onShowReviews={() => void loadClaims()} />}
-      {currentTab === "activity" && historyError ? <ErrorState message={historyError} onRetry={() => setHistoryAttempt(value => value + 1)} /> : null}
-      {currentTab === "activity" && history?.next_cursor ? <Button tone="quiet" disabled={historyLoading} onClick={() => void loadMoreHistory()}>{historyLoading ? "正在读取…" : "加载更多活动记录"}</Button> : null}
-      {currentTab === "actions" && !nativeEvidence && (claims.length > 0 || claimsLoading) ? (
-        <div ref={reviewRef} className={styles.review}>
-          <ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} />
-        </div>
-      ) : null}
+        onShowReviews={() => { selectSection("evidence"); void loadClaims(); }} />}
+      {historyError ? <ErrorState message={historyError} onRetry={() => setHistoryAttempt(value => value + 1)} /> : null}
+      {history?.next_cursor ? <Button tone="quiet" disabled={historyLoading} onClick={() => void loadMoreHistory()}>{historyLoading ? "正在读取…" : "加载更多活动记录"}</Button> : null}
     </section> : null}
 
-    {jobMessage ? <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{jobMessage}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{!nativeEvidence && job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("actions"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
+    {jobMessage ? <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{displayBusinessText(jobMessage) ?? "商机正在更新"}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{!nativeEvidence && job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("evidence"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
 
     <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(event) => void onFileSelected(event)} />
     {editing ? <EditPanel title={draftTitle} stage={draftStage} saving={saving} onTitle={setDraftTitle} onStage={setDraftStage} onSave={() => void saveEdits()} onClose={() => setEditing(false)} /> : null}

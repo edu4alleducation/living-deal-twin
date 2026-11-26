@@ -552,6 +552,11 @@
   display: grid;
   gap: 1.25rem;
 }
+.contextualActions {
+  margin-top: 1.35rem;
+  padding-top: 0.2rem;
+  border-top: 1px solid var(--line);
+}
 .documentIcon,
 .actionSignal {
   display: grid;
