@@ -20,6 +20,7 @@ from app.db.models import (
     Evidence,
     FindingEvidence,
     Membership,
+    Requirement,
     SourceSnapshot,
     User,
     Workspace,
@@ -85,18 +86,44 @@ def policy(workspace: Workspace | None) -> dict:
     return {}
 
 
-def _allowed(settings, deal):
+def _allowed(db: Session, settings: dict, deal: Deal) -> bool:
+    if deal.lifecycle_state != "active" or deal.commercial_stage in {"won", "lost"}:
+        return False
     targets = settings.get("deal_ids")
+    enquiry_digests = settings.get("enquiry_digests")
+    if targets is None and enquiry_digests is None:
+        return True
+    if isinstance(targets, list) and str(deal.id) in targets:
+        return True
+    if not isinstance(enquiry_digests, list) or not enquiry_digests:
+        return False
+    # Original buyer clauses identify the inquiry across demo resets. A later
+    # attachment or requirement revision cannot extend the configured scope.
     return (
-        deal.lifecycle_state == "active"
-        and deal.commercial_stage not in {"won", "lost"}
-        and (targets is None or str(deal.id) in targets)
+        db.scalar(
+            select(Requirement.id)
+            .join(Evidence, Requirement.clause_evidence_id == Evidence.id)
+            .join(SourceSnapshot, Evidence.source_snapshot_id == SourceSnapshot.id)
+            .where(
+                Requirement.workspace_id == deal.workspace_id,
+                Requirement.deal_id == deal.id,
+                Requirement.supersedes_id.is_(None),
+                Requirement.proposed_replacement_for.is_(None),
+                Evidence.workspace_id == deal.workspace_id,
+                Evidence.deal_id == deal.id,
+                SourceSnapshot.workspace_id == deal.workspace_id,
+                SourceSnapshot.source_system == "feishu_pdf",
+                SourceSnapshot.content_sha256.in_(enquiry_digests),
+            )
+            .limit(1)
+        )
+        is not None
     )
 
 
-def available(workspace: Workspace | None, deal: Deal) -> bool:
+def available(db: Session, workspace: Workspace | None, deal: Deal) -> bool:
     settings = policy(workspace)
-    return bool(settings) and _allowed(settings, deal)
+    return bool(settings) and _allowed(db, settings, deal)
 
 
 def _eligible(db, deal):
@@ -145,10 +172,10 @@ def start(
     settings = policy(workspace)
     if actor.workspace_id != deal.workspace_id or actor.role not in {"owner", "editor"}:
         raise APIError(403, "forbidden", "只有商机编辑者可以核查证据。")
-    if not settings or not _allowed(settings, deal):
+    if not settings or not _allowed(db, settings, deal):
         return None
     db.refresh(deal, with_for_update=True)
-    if not _allowed(settings, deal):
+    if not _allowed(db, settings, deal):
         return None
     checks = [
         (finding, requirement)
@@ -824,7 +851,7 @@ def wake(
         actor.workspace_id != deal.workspace_id
         or actor.role not in {"editor", "owner"}
         or not current_policy
-        or not _allowed(current_policy, deal)
+        or not _allowed(db, current_policy, deal)
     ):
         return None
     waiting = [
@@ -942,7 +969,7 @@ def _context(db, workspace_id, deal_id, run, state):
         or not member
         or not user
         or member.role not in {"owner", "editor"}
-        or not _allowed(latest_policy, deal)
+        or not _allowed(db, latest_policy, deal)
         or (workspace.setup or {}).get("generation") != state["generation"]
     ):
         return None

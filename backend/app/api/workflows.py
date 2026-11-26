@@ -856,7 +856,7 @@ def investigations(deal_id: uuid.UUID, db: Session = Depends(get_db),
 
     deal = _get_deal(db, identity, deal_id)
     return InvestigationList(
-        enabled=evidence_investigation.available(db.get(Workspace, deal.workspace_id), deal),
+        enabled=evidence_investigation.available(db, db.get(Workspace, deal.workspace_id), deal),
         items=[InvestigationRun.model_validate(evidence_investigation.public_run(run))
                for run in evidence_investigation.list_runs(db, deal)],
     )

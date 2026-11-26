@@ -473,3 +473,44 @@ def test_feishu_keeps_same_page_conflict_pending(webhooks):
             == "pending"
         )
     assert "冲突" in deliveries[-1]["content"]
+
+
+def test_configured_enquiry_digest_scopes_fixed_investigations(webhooks):
+    from hashlib import sha256
+
+    from app.integrations.feishu_documents import _pdf
+    from app.services.documents import parse_enquiry_pdf
+
+    client, _, _, _, sessions = webhooks
+    requirement_id = setup_measurement(sessions)
+    data = _text_pdf(["NZ-42 requires at least 150 m3/h water flow at 35 m head."])
+    with sessions.begin() as db:
+        workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
+        workspace.setup = {
+            **workspace.setup,
+            investigation.PILOT: {
+                "mode": "fixed",
+                "write": True,
+                "enquiry_digests": [sha256(data).hexdigest()],
+            },
+        }
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        evidence = _pdf(
+            db,
+            deal,
+            data,
+            "scope.pdf",
+            parse_enquiry_pdf(data),
+            quote="NZ-42 requires at least 150 m3/h water flow at 35 m head.",
+            summary="Original buyer clause",
+        )
+        evidence_id = evidence.id
+
+    assert not client.get(PATH).json()["enabled"]
+    assert client.post(PATH, json={"requirement_id": str(requirement_id)}).status_code == 409
+
+    with sessions.begin() as db:
+        db.get(Requirement, requirement_id).clause_evidence_id = evidence_id
+    assert client.get(PATH).json()["enabled"]
+    result = client.post(PATH, json={"requirement_id": str(requirement_id)})
+    assert result.status_code == 202 and result.json()["mode"] == "fixed"
