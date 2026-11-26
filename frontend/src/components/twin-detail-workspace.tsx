@@ -112,10 +112,10 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const calendarRef = useRef<HTMLDivElement>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const reviewRef = useRef<HTMLDivElement>(null);
-  const selectSection = useCallback((section: TwinPanel) => {
+  const selectSection = useCallback((section: TwinPanel, options?: { reveal?: boolean }) => {
     setPanel(section === "actions" ? "evidence" : section);
     setActiveTab(section === "activity" ? "activity" : section === "delivery" ? "commercial" : "overview");
-    if (window.matchMedia("(max-width: 960px)").matches) {
+    if (options?.reveal !== false && window.matchMedia("(max-width: 960px)").matches) {
       window.requestAnimationFrame(() => {
         panelRef.current?.focus({ preventScroll: true });
         reveal(panelRef.current);

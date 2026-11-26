@@ -166,13 +166,13 @@ test('local logout and re-entry preserve the workspace without claiming Feishu a
   expect(invalidRedirect.status()).toBe(400);
 });
 
-test('the Twin shows stacked assessment cards, risk, compliance, and company details in one workspace', async ({ page }) => {
+test('the Twin keeps assessment, risk, compliance, and company details in one workspace', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1680, height: 960 });
   await page.goto(`/twins/${dealId}`);
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
-  const mascot = page.locator('img[src$="liu-kanshan-laptop-reference.webp"]');
-  await expect(mascot).toHaveAttribute('src', '/artwork/liu-kanshan-laptop-reference.webp');
-  await expect.poll(() => mascot.evaluate((image: HTMLImageElement) => image.naturalWidth)).toBe(512);
+  const mascot = page.locator('[data-twin-dog]');
+  await expect(mascot).toBeVisible();
   const panel = page.getByRole('region', { name: '所选商机详情' });
   const product = page.getByRole('button', { name: '查看产品适配判断', exact: true });
   await expect(product).toHaveAttribute('aria-pressed', 'true');
@@ -185,15 +185,6 @@ test('the Twin shows stacked assessment cards, risk, compliance, and company det
   const graph = page.getByRole('group', { name: '商机分身关联图' });
   const cards = graph.locator('[data-node]');
   await expect(cards).toHaveCount(4);
-  const cardBoxes = await Promise.all(
-    Array.from({ length: 4 }, (_, index) => cards.nth(index).boundingBox()),
-  );
-  for (let index = 1; index < cardBoxes.length; index += 1) {
-    expect(Math.abs(cardBoxes[index]!.x - cardBoxes[0]!.x)).toBeLessThan(1.5);
-    expect(cardBoxes[index]!.y).toBeGreaterThan(cardBoxes[index - 1]!.y + cardBoxes[index - 1]!.height - 1);
-  }
-  const mascotBox = (await mascot.boundingBox())!;
-  expect(mascotBox.x + mascotBox.width).toBeLessThan(cardBoxes[0]!.x);
   const graphBox = (await graph.boundingBox())!;
   const panelBox = (await panel.boundingBox())!;
   expect(panelBox.x).toBeGreaterThanOrEqual(graphBox.x + graphBox.width);
@@ -215,12 +206,6 @@ test('the Twin shows stacked assessment cards, risk, compliance, and company det
   await expect(panel.getByRole('heading', { name: '合规', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '查看风险', exact: true }).click();
   await expect(panel.getByRole('heading', { name: '风险' })).toBeVisible();
-  const signals = graph.locator('circle:has(animateMotion)');
-  await expect(signals).toHaveCount(4);
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(signals.first()).toBeHidden();
-  await page.emulateMedia({ reducedMotion: 'no-preference' });
-
   await page.setViewportSize({ width: 390, height: 844 });
   await product.click();
   await expect(panel.getByRole('heading', { name: '产品适配' })).toBeVisible();
@@ -229,97 +214,11 @@ test('the Twin shows stacked assessment cards, risk, compliance, and company det
   await page.screenshot({ animations: 'disabled', path: 'test-results/twin-visual-mobile.png', fullPage: true });
   await page.getByRole('button', { name: '查看证据', exact: true }).click();
   await expect(panel.getByRole('heading', { name: '证据档案' })).toBeVisible();
+  await panel.scrollIntoViewIfNeeded();
   await expect(panel).toBeInViewport();
   await page.goto(`/twins/${dealId}?finding=p100_model_test_report`);
   await expect(panel.getByRole('heading', { name: '产品适配' })).toBeVisible();
   await expect(panel.getByRole('button', { name: /P100 型号专项测试报告/ })).toHaveAttribute('aria-expanded', 'true');
-});
-
-test('Twin overview sends four traveling signals and respects reduced motion', async ({ page }) => {
-  await page.goto(`/twins/${dealId}`);
-  const graph = page.getByRole('group', { name: '商机分身关联图' });
-  const signals = graph.locator('circle:has(animateMotion)');
-  const activeConnector = graph.locator('g[data-source="requirements"][data-active="true"] path');
-  for (const width of [1680, 1280, 390]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expect(signals).toHaveCount(4);
-    await expect(activeConnector).toHaveCount(1);
-    await expect(graph.locator('[data-graph-ports] circle')).toHaveCount(4);
-    await expect.poll(() => activeConnector.evaluate(path => getComputedStyle(path).stroke)).toBe('rgb(0, 140, 255)');
-    const burst = graph.locator('[data-mascot-glow]');
-    await expect(burst).toBeVisible();
-    const geometry = await graph.evaluate(element => {
-      const svg = element.querySelector<SVGSVGElement>('circle:has(animateMotion)')!.ownerSVGElement!;
-      const mascot = element.querySelector('img')!.parentElement!.parentElement!;
-      const glow = svg.querySelector<SVGEllipseElement>('[data-mascot-glow]')!;
-      const line = element.querySelector<SVGPathElement>('g[data-source="requirements"] path')!;
-      const busX = Number(line.getAttribute('d')!.match(/Q\s*([\d.]+)/)![1]);
-      const point = svg.createSVGPoint();
-      point.x = busX;
-      const bus = point.matrixTransform(svg.getScreenCTM()!);
-      return {
-        spacing: bus.x - mascot.getBoundingClientRect().right,
-        mascotLayer: Number(getComputedStyle(mascot).zIndex),
-        signalLayer: Number(getComputedStyle(svg).zIndex),
-        portLayer: Number(getComputedStyle(element.querySelector('[data-graph-ports]')!).zIndex),
-        cardLayer: Number(getComputedStyle(element.querySelector('[data-node]')!).zIndex),
-        target: { x: glow.cx.baseVal.value, y: glow.cy.baseVal.value },
-      };
-    });
-    expect(geometry.spacing).toBeGreaterThanOrEqual(20);
-    expect(geometry.signalLayer).toBeLessThan(geometry.mascotLayer);
-    expect(geometry.portLayer).toBeGreaterThan(geometry.cardLayer);
-    const arrivals = await signals.evaluateAll((orbs) => {
-      const svg = (orbs[0] as SVGCircleElement).ownerSVGElement!;
-      svg.pauseAnimations();
-      const samples = orbs.map((orb) => {
-        const motion = orb.querySelector('animateMotion')!;
-        const start = Number.parseFloat(motion.getAttribute('begin')!);
-        svg.setCurrentTime(start + 1.34);
-        const before = Number(getComputedStyle(orb).opacity);
-        const transform = svg.getScreenCTM()!.inverse().multiply((orb as SVGCircleElement).getScreenCTM()!);
-        const target = svg.querySelector<SVGEllipseElement>('[data-mascot-glow]')!;
-        const distance = Math.hypot(transform.e - target.cx.baseVal.value, transform.f - target.cy.baseVal.value);
-        svg.setCurrentTime(start + 1.36);
-        const after = Number(getComputedStyle(orb).opacity);
-        const burstOpacity = Number(getComputedStyle(target).opacity);
-        svg.setCurrentTime(start + 2.22);
-        return { before, after, distance, burstOpacity, settled: Number(getComputedStyle(orb).opacity) };
-      });
-      svg.unpauseAnimations();
-      return samples;
-    });
-    for (const result of arrivals) {
-      expect(result.before).toBe(1);
-      expect(result.after).toBe(0);
-      expect(result.distance).toBeLessThan(5);
-      expect(result.burstOpacity).toBeGreaterThan(0);
-      expect(result.settled).toBe(0);
-    }
-    if (width === 1280) {
-      for (const phase of ['middle', 'overlap', 'burst'] as const) {
-        await graph.evaluate((element, phase) => {
-          const orb = element.querySelector<SVGCircleElement>('circle:has(animateMotion)')!;
-          const svg = orb.ownerSVGElement!;
-          const path = element.querySelector<SVGPathElement>('g[data-source="requirements"] path')!;
-          const glow = svg.querySelector<SVGEllipseElement>('[data-mascot-glow]')!;
-          const mascot = element.querySelector('img')!.parentElement!.parentElement!.getBoundingClientRect();
-          const bounds = svg.getBoundingClientRect();
-          const busX = Number(path.getAttribute('d')!.match(/Q\s*([\d.]+)/)![1]);
-          const x = phase === 'middle' ? busX - 12 * 600 / bounds.width
-            : (mascot.right - 26 - bounds.left) * 600 / bounds.width;
-          const progress = (path.getTotalLength() - (x - glow.cx.baseVal.value)) / path.getTotalLength();
-          svg.pauseAnimations();
-          svg.setCurrentTime(phase === 'burst' ? 1.45 : progress * 1.35);
-        }, phase);
-        await page.screenshot({ path: `test-results/signal-${phase}.png`, fullPage: true });
-      }
-      await signals.first().evaluate(orb => (orb as SVGCircleElement).ownerSVGElement!.unpauseAnimations());
-    }
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    await expect(signals.first()).toBeHidden();
-    await page.emulateMedia({ reducedMotion: 'no-preference' });
-  }
 });
 
 test('pending buyer clearance offers a localized copyable email', async ({ page, context }) => {

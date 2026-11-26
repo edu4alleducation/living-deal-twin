@@ -1,0 +1,54 @@
+.root {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  isolation: isolate;
+  outline: none;
+}
+
+.root:focus-visible:not([data-pointer-focus="true"])::after {
+  content: "";
+  position: absolute;
+  z-index: 2;
+  inset: 2px;
+  border: 2px solid rgb(95 183 255 / 0.95);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.still,
+.root > [data-twin-dog-canvas] {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.still {
+  z-index: 1;
+  object-fit: contain;
+  padding: 10%;
+  pointer-events: none;
+  opacity: 1;
+}
+
+.root[data-state="ready"] .still {
+  visibility: hidden;
+  opacity: 0;
+}
+
+.root > [data-twin-dog-canvas] {
+  z-index: 0;
+  pointer-events: auto;
+}
+
+.root[data-state="ready"] {
+  cursor: grab;
+}
+
+.root[data-state="ready"] > [data-twin-dog-canvas]:active {
+  cursor: grabbing;
+}

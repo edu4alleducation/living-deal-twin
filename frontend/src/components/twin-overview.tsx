@@ -1,8 +1,8 @@
-import Image from "next/image";
-import { useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode, RefObject } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 
 import { Icon } from "@/components/ui";
+import { TwinDog } from "@/components/twin-dog";
 import type { TwinOverviewCounts } from "@/components/twin-detail-sections";
 import { regionLabel } from "@/lib/display-format";
 import type { DealDetail } from "@/lib/product-api/types";
@@ -19,160 +19,269 @@ export function getCounterparties(deal: DealDetail) {
   ];
 }
 
-const graphNodes = ["requirements", "risks", "compliance", "evidence"] as const;
-type GraphGeometry = {
-  connections: { node: typeof graphNodes[number]; path: string; x: number; y: number }[];
-  cx: number;
-  cy: number;
-  rx: number;
-  ry: number;
-};
-
-const signalInterval = 2.4;
-const travelTime = 1.35;
-const cycle = signalInterval * graphNodes.length;
-const arrival = travelTime / cycle;
-const orbRadius = 5;
-
-function useGraphGeometry(graphRef: RefObject<HTMLDivElement | null>, mascotRef: RefObject<HTMLSpanElement | null>, ongoing: boolean) {
-  const [geometry, setGeometry] = useState<GraphGeometry>();
-  useLayoutEffect(() => {
-    const graph = graphRef.current;
-    const mascot = mascotRef.current;
-    const svg = graph?.querySelector<SVGSVGElement>("[data-graph-lines]");
-    if (!graph || !mascot || !svg) return;
-    const cards = graphNodes.map(node => graph.querySelector<HTMLElement>(`[data-node="${node}"]`)!);
-    const measure = () => {
-      const bounds = svg.getBoundingClientRect();
-      if (!bounds.width || !bounds.height) return;
-      const scaleX = bounds.width / 600;
-      const scaleY = bounds.height / 450;
-      const dog = mascot.getBoundingClientRect();
-      const cx = (dog.left + dog.width / 2 - bounds.left) / scaleX;
-      const cy = (dog.top + dog.height / 2 - bounds.top) / scaleY;
-      const ports = cards.map(card => card.getBoundingClientRect());
-      // Keep the shared trunk centered in the clear gap between the dog and cards.
-      const busX = ((dog.right + ports[0].left) / 2 - bounds.left) / scaleX;
-      const connections = ports.map((port, index) => {
-        const x = (port.left - bounds.left) / scaleX;
-        const y = (port.top + port.height / 2 - bounds.top) / scaleY;
-        const direction = Math.sign(cy - y);
-        const radius = Math.min(8 / scaleX, Math.abs(cy - y) / 2);
-        return {
-          node: graphNodes[index], x, y,
-          path: `M${x} ${y}H${busX + radius}Q${busX} ${y} ${busX} ${y + direction * radius}V${cy - direction * radius}Q${busX} ${cy} ${busX - radius} ${cy}H${cx}`,
-        };
-      });
-      setGeometry({ connections, cx, cy, rx: dog.width / 2 / scaleX, ry: dog.width / 2 / scaleY });
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    [svg, mascot, ...cards].forEach(element => observer.observe(element));
-    return () => observer.disconnect();
-  }, [graphRef, mascotRef, ongoing]);
-  return geometry;
-}
-
-function GraphConnections({ active, geometry }: { active: TwinPanel; geometry?: GraphGeometry }) {
-  const connections = geometry?.connections ?? [];
-  return <>
-    <svg data-graph-lines className={styles.lines} viewBox="0 0 600 450" preserveAspectRatio="none" aria-hidden="true">
-      {[...connections.filter(item => item.node !== active), ...connections.filter(item => item.node === active)].map(({ node, path }) => (
-        <g key={node} data-source={node} data-active={active === node}>
-          <path d={path} />
-        </g>
-      ))}
-    </svg>
-    <svg data-graph-ports className={`${styles.lines} ${styles.ports}`} viewBox="0 0 600 450" preserveAspectRatio="none" aria-hidden="true">
-      {connections.map(({ node, x, y }) => <g key={node} data-source={node} data-active={active === node}>
-        <circle cx={x} cy={y} r="7" fill="currentColor" />
-      </g>)}
-    </svg>
-  </>;
-}
-
-function TravelingSignals({ geometry }: { geometry?: GraphGeometry }) {
-  if (!geometry) return null;
-  const { connections, cx, cy, rx, ry } = geometry;
-  const glowTiming = { begin: `${travelTime}s`, dur: `${signalInterval}s`, repeatCount: "indefinite" };
-  return (
-    <svg className={`${styles.lines} ${styles.signals}`} viewBox="0 0 600 450" preserveAspectRatio="none" aria-hidden="true">
-      {connections.map(({ node, path }, index) => {
-        const timing = { begin: `${index * signalInterval}s`, dur: `${cycle}s`, repeatCount: "indefinite" };
-        return (
-          <circle key={node} data-source={node} className={styles.signal} r={orbRadius} opacity="0">
-            <animateMotion {...timing} path={path} keyPoints="0;1;1" keyTimes={`0;${arrival};1`} calcMode="linear" />
-            <animate {...timing} attributeName="opacity" values="1;0;0" keyTimes={`0;${arrival};1`} calcMode="discrete" />
-          </circle>
-        );
-      })}
-      <ellipse className={styles.arrival} data-mascot-glow cx={cx} cy={cy} rx={rx} ry={ry} opacity="0">
-        <animate {...glowTiming} attributeName="opacity" values="1;.64;0;0" keyTimes="0;.07;.31;1" />
-      </ellipse>
-      <ellipse className={styles.arrivalRipple} cx={cx} cy={cy} rx={rx} ry={ry} opacity="0">
-        <animate {...glowTiming} attributeName="rx" values={`${rx};${rx * 1.3};${rx * 1.3}`} keyTimes="0;.31;1" />
-        <animate {...glowTiming} attributeName="ry" values={`${ry};${ry * 1.3};${ry * 1.3}`} keyTimes="0;.31;1" />
-        <animate {...glowTiming} attributeName="opacity" values=".72;0;0" keyTimes="0;.31;1" />
-      </ellipse>
-    </svg>
-  );
-}
+type GraphNode = "requirements" | "risks" | "compliance" | "evidence";
+type TooltipPlacement = "top" | "bottom" | "stage-top";
+type TooltipPosition = { left: number; top: number; side: "left" | "right"; placement: TooltipPlacement };
 
 type TwinOverviewProps = {
   deal: DealDetail;
   selected: TwinPanel;
   ongoing: boolean;
   counts: TwinOverviewCounts;
-  onSelect: (section: TwinPanel) => void;
+  onSelect: (section: TwinPanel, options?: { reveal?: boolean }) => void;
   panelRef: RefObject<HTMLElement | null>;
   children: ReactNode;
 };
 
-export function TwinOverview({ deal, selected, ongoing, counts, onSelect, panelRef, children }: TwinOverviewProps) {
+type OrbitNode = {
+  id: GraphNode;
+  icon: string;
+  label: string;
+  accessibleLabel: string;
+  count: number;
+  status: string;
+  warn: boolean;
+};
+
+const ORBIT_PHASE: Record<GraphNode, string> = {
+  requirements: "-45deg",
+  risks: "45deg",
+  compliance: "225deg",
+  evidence: "135deg",
+};
+
+function pendingStatus(count: number) {
+  return count ? `${count} 项待确认` : "暂无待确认";
+}
+
+export function TwinOverview({ deal, selected, counts, onSelect, panelRef, children }: TwinOverviewProps) {
   const graphRef = useRef<HTMLDivElement>(null);
-  const mascotRef = useRef<HTMLSpanElement>(null);
-  const geometry = useGraphGeometry(graphRef, mascotRef, ongoing);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const dogRef = useRef<HTMLDivElement>(null);
+  const tooltipTimer = useRef<number | null>(null);
+  const tooltipPositions = useRef(new Map<GraphNode, TooltipPosition>());
+  const [activeTooltip, setActiveTooltip] = useState<GraphNode | null>(null);
+  const [tooltipPosition, setTooltipPosition] = useState<TooltipPosition | null>(null);
+  const [touchTooltip, setTouchTooltip] = useState<GraphNode | null>(null);
+  const [focusedNode, setFocusedNode] = useState<GraphNode | null>(null);
   const counterparty = getCounterparties(deal)[0];
   const partySummary = counterparty?.company_name ?? deal.opportunity?.buyer_label ?? "交易方待确认";
   const market = deal.opportunity?.market;
   const marketName = market ? regionLabel(market) : null;
   const role = { buyer: "买方", distributor: "经销伙伴", partner: "合作伙伴", counterparty: "交易方" }[counterparty?.role ?? ""] ?? "交易方";
-  const mascot = <span ref={mascotRef} className={styles.mascotOrb}>
-    <Image src="/artwork/liu-kanshan-laptop-reference.webp" alt="" width={230} height={220} unoptimized preload />
-  </span>;
-  const pending = (count: number) => count ? `${count} 项待确认` : "暂无待确认";
-  const nodes = [
-    { id: "requirements", icon: "cube", label: "产品适配", accessibleLabel: "查看产品适配判断", count: pending(counts.pendingRequirements), warn: counts.pendingRequirements > 0 },
-    { id: "risks", icon: "warning", label: "风险", accessibleLabel: "查看风险", count: pending(counts.pendingRisks), warn: counts.pendingRisks > 0 },
-    { id: "compliance", icon: "shield", label: "合规", accessibleLabel: "查看合规", count: pending(counts.pendingCompliance), warn: counts.pendingCompliance > 0 },
-    { id: "evidence", icon: "layers", label: "证据", accessibleLabel: "查看证据", count: `${counts.sources} 个来源`, warn: false },
-  ] as const;
+  const nodes: readonly OrbitNode[] = [
+    { id: "requirements", icon: "cube", label: "产品适配", accessibleLabel: "查看产品适配判断", count: counts.pendingRequirements, status: pendingStatus(counts.pendingRequirements), warn: counts.pendingRequirements > 0 },
+    { id: "risks", icon: "warning", label: "风险", accessibleLabel: "查看风险", count: counts.pendingRisks, status: pendingStatus(counts.pendingRisks), warn: counts.pendingRisks > 0 },
+    { id: "compliance", icon: "shield", label: "合规", accessibleLabel: "查看合规", count: counts.pendingCompliance, status: pendingStatus(counts.pendingCompliance), warn: counts.pendingCompliance > 0 },
+    { id: "evidence", icon: "layers", label: "证据", accessibleLabel: "查看证据", count: counts.sources, status: `${counts.sources} 个来源`, warn: false },
+  ];
+  const activeNode = activeTooltip ? nodes.find((node) => node.id === activeTooltip) : undefined;
+
+  useEffect(() => {
+    const dismissOutside = (event: PointerEvent) => {
+      if (graphRef.current && event.target instanceof Node && graphRef.current.contains(event.target)) return;
+      if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+      tooltipTimer.current = null;
+      setActiveTooltip(null);
+      setTooltipPosition(null);
+      setTouchTooltip(null);
+      setFocusedNode(null);
+    };
+    const dismissEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+      tooltipTimer.current = null;
+      setActiveTooltip(null);
+      setTooltipPosition(null);
+      setTouchTooltip(null);
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissEscape);
+    return () => {
+      if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissEscape);
+    };
+  }, []);
+
+  const positionTooltip = useCallback((node: GraphNode, button: HTMLButtonElement) => {
+    const stage = stageRef.current;
+    const dog = dogRef.current;
+    if (!stage) return null;
+    const stageBounds = stage.getBoundingClientRect();
+    const buttonBounds = button.getBoundingClientRect();
+    const dogBounds = dog?.getBoundingClientRect();
+    const buttonCenterX = buttonBounds.left + buttonBounds.width / 2;
+    const buttonCenterY = buttonBounds.top + buttonBounds.height / 2;
+    const stageCenterX = stageBounds.left + stageBounds.width / 2;
+    const stageCenterY = stageBounds.top + stageBounds.height / 2;
+    const side: TooltipPosition["side"] = buttonCenterX < stageCenterX ? "left" : "right";
+    const tooltipWidth = 140;
+    const anchor = side === "left" ? buttonBounds.left - stageBounds.left : buttonBounds.right - stageBounds.left;
+    const stageMin = side === "left" ? 0 : tooltipWidth;
+    const stageMax = side === "left" ? Math.max(0, stageBounds.width - tooltipWidth) : stageBounds.width;
+    const viewportMin = side === "left" ? Math.max(0, -stageBounds.left) : Math.max(tooltipWidth, -stageBounds.left + tooltipWidth);
+    const viewportMax = side === "left" ? window.innerWidth - stageBounds.left - tooltipWidth : window.innerWidth - stageBounds.left;
+    const lower = Math.max(stageMin, viewportMin);
+    const upper = Math.min(stageMax, viewportMax);
+    const left = upper >= lower ? Math.min(Math.max(anchor, lower), upper) : anchor;
+    const estimatedHeight = 58;
+    const gap = 10;
+    const reserve = 56;
+    const dogTop = dogBounds ? dogBounds.top - stageBounds.top : stageBounds.height * .34;
+    const dogBottom = dogBounds ? dogBounds.bottom - stageBounds.top : stageBounds.height * .66;
+    const aboveAnchor = buttonBounds.top - stageBounds.top - gap;
+    const belowAnchor = buttonBounds.bottom - stageBounds.top + gap;
+    const candidate = buttonCenterY < stageCenterY ? "top" : "bottom";
+    let placement: TooltipPlacement = candidate;
+    let top = candidate === "top" ? aboveAnchor : belowAnchor;
+    const candidateTop = candidate === "top" ? top - estimatedHeight : top;
+    const overlapsDog = candidateTop < dogBottom && candidateTop + estimatedHeight > dogTop;
+    if (overlapsDog) {
+      top = candidate === "top"
+        ? Math.min(buttonBounds.top, dogBounds?.top ?? buttonBounds.top) - stageBounds.top - gap
+        : Math.max(buttonBounds.bottom, dogBounds?.bottom ?? buttonBounds.bottom) - stageBounds.top + gap;
+    }
+    const actualTop = candidate === "top" ? top - estimatedHeight : top;
+    const viewportTop = stageBounds.top + actualTop;
+    const viewportBottom = stageBounds.top + top + (candidate === "top" ? 0 : estimatedHeight);
+    if (viewportTop < reserve || viewportBottom > window.innerHeight - reserve) {
+      placement = "stage-top";
+      top = Math.max(-reserve, reserve - stageBounds.top);
+    }
+    const position = { left, top, side, placement };
+    tooltipPositions.current.set(node, position);
+    return position;
+  }, []);
+
+  useEffect(() => {
+    if (!activeTooltip) return;
+    const followMoon = () => {
+      const button = stageRef.current?.querySelector<HTMLButtonElement>(`[data-node="${activeTooltip}"]`);
+      if (!button || document.hidden) return;
+      setTooltipPosition(positionTooltip(activeTooltip, button));
+    };
+    const timer = window.setInterval(followMoon, 100);
+    return () => window.clearInterval(timer);
+  }, [activeTooltip, positionTooltip]);
+
+  function cancelTooltipHide() {
+    if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+    tooltipTimer.current = null;
+  }
+
+  function showTooltip(node: GraphNode, button: HTMLButtonElement, pointerType?: string) {
+    cancelTooltipHide();
+    const position = positionTooltip(node, button) ?? tooltipPositions.current.get(node) ?? null;
+    setActiveTooltip(node);
+    setTooltipPosition(position);
+    if (pointerType === "touch") setTouchTooltip(node);
+    else if (pointerType) setTouchTooltip(null);
+  }
+
+  function hideTooltip(node: GraphNode, ignoreFocus = false) {
+    if (touchTooltip === node || (!ignoreFocus && focusedNode === node)) return;
+    cancelTooltipHide();
+    tooltipTimer.current = window.setTimeout(() => {
+      tooltipTimer.current = null;
+      if (focusedNode && !(ignoreFocus && focusedNode === node)) {
+        setActiveTooltip(focusedNode);
+        setTooltipPosition(tooltipPositions.current.get(focusedNode) ?? null);
+      } else {
+        setActiveTooltip((current) => current === node ? null : current);
+      }
+    }, 180);
+  }
 
   return (
     <div className={styles.scene}>
-      <div ref={graphRef} className={styles.graph} data-ongoing={ongoing} role="group" aria-label="商机分身关联图">
-        <GraphConnections active={selected} geometry={geometry} />
-        {nodes.map((node) => (
-          <button
-            key={node.id}
-            type="button"
-            data-node={node.id}
-            className={styles.node}
-            aria-label={node.accessibleLabel}
-            aria-pressed={selected === node.id}
-            aria-controls="twin-inspector"
-            onClick={() => onSelect(node.id)}
-          >
-            <Icon name={node.icon} size={23} />
-            <span className={styles.nodeLabel}>{node.label}</span>
-            <span className={styles.nodeBadge} data-warn={node.warn}>
-              {node.count}
-            </span>
-          </button>
-        ))}
+      <div
+        ref={graphRef}
+        className={styles.graph}
+        role="group"
+        aria-label="商机分身关联图"
+        onPointerDown={(event) => {
+          const target = event.target;
+          if (!(target instanceof Element) || !target.closest("[data-node]")) {
+            cancelTooltipHide();
+            setActiveTooltip(null);
+            setTooltipPosition(null);
+            setTouchTooltip(null);
+            setFocusedNode(null);
+          }
+        }}
+      >
+        <div
+          ref={stageRef}
+          className={styles.orbitStage}
+          data-orbit-stage
 
-        <div className={styles.mascot} aria-hidden="true">{mascot}</div>
-        <TravelingSignals geometry={geometry} />
+        >
+          <div className={styles.orbitPath} data-orbit-path aria-hidden="true" />
+          <div className={styles.orbitRipples} aria-hidden="true">
+            <span className={styles.orbitRipple} data-dog-ripple />
+            <span className={styles.orbitRipple} data-dog-ripple />
+            <span className={styles.orbitRipple} data-dog-ripple />
+          </div>
+          <div className={styles.orbitRotor} data-orbit-rotor>
+            {nodes.map((node) => (
+              <div
+                key={node.id}
+                className={styles.orbitMoon}
+                style={{ "--orbit-phase": ORBIT_PHASE[node.id] } as CSSProperties}
+              >
+                <button
+                  type="button"
+                  data-node={node.id}
+                  className={styles.node}
+                  aria-label={node.accessibleLabel}
+                  aria-describedby={`twin-node-${node.id}-description`}
+                  aria-pressed={selected === node.id}
+                  aria-controls="twin-inspector"
+                  onClick={() => onSelect(node.id, { reveal: false })}
+                  onPointerDown={(event) => showTooltip(node.id, event.currentTarget, event.pointerType)}
+                  onPointerEnter={(event) => showTooltip(node.id, event.currentTarget, event.pointerType)}
+                  onPointerLeave={() => hideTooltip(node.id)}
+                  onFocus={(event) => {
+                    setFocusedNode(node.id);
+                    showTooltip(node.id, event.currentTarget);
+                  }}
+                  onBlur={() => {
+                    setFocusedNode(null);
+                    if (touchTooltip !== node.id) hideTooltip(node.id, true);
+                  }}
+                >
+                  <span className={styles.nodeCounter}>
+                    <Icon name={node.icon} size={27} />
+                    <span className={styles.nodeBadge} data-node-count aria-hidden="true">{node.count}</span>
+                    {node.warn ? <span className={styles.nodeWarning} data-warning-dot aria-hidden="true" /> : null}
+                  </span>
+                  <span id={`twin-node-${node.id}-description`} className={styles.nodeDescription}>{`${node.label}：${node.status}`}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div ref={dogRef} className={styles.orbitDog}>
+            <TwinDog />
+          </div>
+
+          {activeNode && tooltipPosition ? (
+            <span
+              className={styles.orbitTooltip}
+              role="tooltip"
+              data-tooltip-for={activeNode.id}
+              data-side={tooltipPosition.side}
+              data-placement={tooltipPosition.placement}
+              style={{ left: `${tooltipPosition.left}px`, top: `${tooltipPosition.top}px` }}
+              onPointerEnter={cancelTooltipHide}
+              onPointerLeave={() => hideTooltip(activeNode.id)}
+            >
+              <strong>{activeNode.label}</strong>
+              <span>{activeNode.status}</span>
+            </span>
+          ) : null}
+        </div>
 
         <button
           type="button"
