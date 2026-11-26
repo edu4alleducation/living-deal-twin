@@ -40,12 +40,15 @@
 }
 
 .workspace :global(.product-button) {
-  min-height: 36px;
-  border-color: rgb(57 139 255 / 0.72);
+  min-height: 32px;
+  padding: 6px 12px;
+  border-color: #4a83b3;
   border-radius: 6px;
-  background: var(--blue);
-  color: #fff;
+  background: #214e73;
+  color: #e8f2ff;
   box-shadow: none;
+  font-size: 14px;
+  line-height: 1.3;
 }
 
 .workspace :global(.product-button[data-tone="quiet"]),
@@ -56,9 +59,10 @@
 }
 
 .workspace :global(.product-button:not(:disabled):hover) {
-  border-color: rgb(57 139 255 / 0.95);
-  background: #4b96ff;
+  border-color: #5d94c0;
+  background: #2c648f;
   box-shadow: none;
+  filter: none;
 }
 
 .workspace :global(.product-button[data-tone="quiet"]:not(:disabled):hover),
@@ -93,6 +97,18 @@
   color: #7e8ca2;
 }
 
+.workspace :global(label) {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.workspace :global(label > input),
+.workspace :global(label > select),
+.workspace :global(label > textarea) {
+  margin-top: 0 !important;
+}
+
 .workspace :global([class*="text-teal"]),
 .workspace :global([class*="text-emerald"]) {
   color: #a9c9ff !important;
@@ -118,7 +134,7 @@
 }
 
 .workspace :global(.product-button[data-tone="default"]) {
-  background: linear-gradient(180deg, #078aff, #0064f4);
+  background: #214e73;
 }
 
 .quoteWorkflow {
@@ -144,9 +160,9 @@
 
 .quoteStage {
   display: grid;
-  gap: 10px;
+  gap: 16px;
   min-width: 0;
-  padding: 14px 0;
+  padding: 18px 0;
   border-bottom: 1px solid var(--line);
 }
 
@@ -177,7 +193,8 @@
 .stageActions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
+  margin-top: 4px;
 }
 
 .tradeReviewList {
@@ -391,20 +408,26 @@
   min-width: 0;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 12px 20px 10px;
+  gap: 16px;
+  padding: 10px 16px;
   border-bottom: 1px solid rgb(103 160 225 / 0.24);
   background: linear-gradient(110deg, rgb(23 33 49 / 0.56), rgb(13 20 32 / 0.2));
 }
 
 .timelineHeading {
+  flex: 1 1 auto;
   min-width: 0;
+}
+
+.timelineHeading :global(h2) {
+  font-size: 22px;
+  line-height: 1.3;
 }
 
 .deliveryMascot {
   display: block;
   flex: 0 0 auto;
-  width: clamp(72px, 10vw, 110px);
+  width: 64px;
   height: auto;
   object-fit: contain;
 }
@@ -886,6 +909,12 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.workspace .editorGrid,
+.workspace .freightRow,
+.workspace .calendarRow {
+  gap: 14px 16px;
+}
+
 .freightRow,
 .calendarRow {
   align-items: end;
@@ -911,7 +940,14 @@
 .editorActions {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+@media (max-width: 640px) {
+  .workspace :global(.product-button) {
+    min-height: 44px;
+  }
 }
 
 @media (min-width: 901px) {
@@ -956,12 +992,12 @@
 
 @media (max-width: 640px) {
   .timelineHeader {
-    align-items: flex-start;
-    padding: 11px 14px 9px;
+    align-items: center;
+    padding: 10px 16px;
   }
 
   .deliveryMascot {
-    width: 72px;
+    width: 56px;
   }
 
   .timelineBody {

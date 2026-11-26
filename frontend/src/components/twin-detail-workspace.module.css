@@ -17,8 +17,8 @@
   white-space: nowrap;
 }
 .heading {
-  margin: 19px 0 31px;
-  padding: 0 0 25px;
+  margin: 12px 0 16px;
+  padding: 0 0 14px;
   border-bottom: 1px solid var(--line);
   display: flex;
   align-items: center;
@@ -71,8 +71,8 @@
 .tool svg {
   display: block;
 }
-.detailNav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: -12px 0 26px; border-bottom: 1px solid var(--line); }
-.detailNav button { padding: 8px 0 12px; color: #aeb8c8; border-bottom: 2px solid transparent; font-size: 15px; }
+.detailNav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
+.detailNav button { padding: 8px 0 10px; color: #aeb8c8; border-bottom: 2px solid transparent; font-size: 15px; }
 .detailNav button[aria-current="page"] { color: #edf3ff; border-color: #078aff; }
 .detailNav button:focus-visible { outline: 2px solid #078aff; outline-offset: 3px; }
 .tool:last-child {
@@ -105,7 +105,7 @@
 @media(max-width:1150px) {
   .heading {
     padding-top: 0;
-    margin-top: 20px;
+    margin-top: 12px;
     flex-wrap: wrap;
     padding-right: 0;
   }
@@ -137,8 +137,8 @@
     flex-wrap: wrap;
   }
   .heading {
-    margin-block: 18px 24px;
-    padding-bottom: 20px;
+    margin: 12px 0 16px;
+    padding-bottom: 14px;
     gap: 10px;
   }
   .heading h1 {
@@ -157,41 +157,43 @@
 
 .progressSummary {
   display: grid;
-  grid-template-columns: minmax(150px, 0.36fr) minmax(0, 1fr);
-  align-items: start;
-  gap: 22px 40px;
-  margin: 24px 0 34px;
-  padding: 18px 0 20px 17px;
+  grid-template-columns: minmax(150px, auto) minmax(0, 1fr);
+  align-items: center;
+  gap: 12px 24px;
+  margin: 12px 0 18px;
+  padding: 10px 12px 10px 14px;
   border-block: 1px solid rgb(72 139 201 / .32);
   border-left: 3px solid #078aff;
   background: linear-gradient(90deg, rgb(7 138 255 / .1), transparent 72%);
 }
 .progressSummary > div {
-  display: grid;
-  align-content: start;
-  gap: 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   min-width: 0;
 }
 .progressSummary span {
   color: #b6c1d1;
   flex-shrink: 0;
-  font-size: 15px;
+  font-size: 13px;
   line-height: 1.35;
 }
 .progressSummary strong {
+  min-width: 0;
   color: #f1f5fb;
-  font-size: 16px;
+  font-size: 14px;
   font-weight: 650;
-  line-height: 1.5;
+  line-height: 1.4;
   overflow-wrap: anywhere;
 }
 .progressSummary .nextStep {
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 6px 18px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px 12px;
 }
 .progressSummary .nextStep span {
-  grid-column: 1 / -1;
+  grid-column: auto;
 }
 .progressAction {
   display: inline-flex;
@@ -199,7 +201,7 @@
   gap: 6px;
   margin: 0;
   color: #47b6ff;
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 1.35;
   white-space: nowrap;
@@ -212,18 +214,19 @@
 @media(max-width: 650px) {
   .progressSummary {
     grid-template-columns: 1fr;
-    gap: 16px;
-    margin-block: 22px 30px;
+    gap: 8px;
+    margin-block: 12px 18px;
   }
   .progressSummary .nextStep {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: 46px minmax(0, 1fr);
+    gap: 6px 10px;
   }
+  .progressSummary .nextStep span { grid-column: 1; grid-row: 1; }
+  .progressSummary .nextStep strong { grid-column: 2; grid-row: 1; }
+  .progressSummary .nextStep .progressAction { grid-column: 2; grid-row: 2; justify-self: start; }
   .detailNav { gap: 20px; }
 }
 @media(max-width: 420px) {
-  .progressSummary .nextStep {
-    grid-template-columns: 1fr;
-  }
   .progressAction {
     justify-self: start;
   }

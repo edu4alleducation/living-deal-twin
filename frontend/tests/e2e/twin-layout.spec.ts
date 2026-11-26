@@ -6,7 +6,7 @@ test("a delivery case opens on the stable assessment overview", async ({ page })
   await expect(page.getByRole("button", { name: "概览", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("navigation", { name: "商机详情" }).getByRole("button")).toHaveCount(3);
   await expect(page.getByRole("button", { name: "待办", exact: true })).toHaveCount(0);
-  await expect(page.locator('img[src*="laptop-reference"]')).toBeVisible();
+  await expect(page.locator("[data-twin-dog]")).toBeVisible();
   await expect(page.locator('img[src*="clipboard"]')).toHaveCount(0);
   await page.getByRole("button", { name: "报价与交付", exact: true }).click();
   await expect(page.getByRole("heading", { name: "交付时间线" })).toBeVisible();
@@ -21,4 +21,41 @@ test("delivery sign-in return preserves its selected tab", async ({ page }) => {
   await page.goto(`/sign-in?return_to=${encodeURIComponent(target)}`);
   const href = await page.locator('a[href^="/api/v1/auth/feishu/start"]').getAttribute("href");
   expect(new URL(href!, "http://localhost").searchParams.get("return_to")).toBe(target);
+});
+
+test("the complete Twin overview fits a laptop viewport with a long partner name", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const twinId = "10000000-0000-4000-8000-000000000002";
+  const partnerName = "Elbe Industrial Safety Test Buyers";
+  await page.route(`**/api/v1/deals/${twinId}?*`, async route => {
+    const response = await route.fetch();
+    const deal = await response.json();
+    deal.title = `HL–F160 · ${partnerName}`;
+    for (const party of deal.parties) {
+      if (party.role === "buyer") party.company_name = partnerName;
+    }
+    await route.fulfill({ response, json: deal });
+  });
+  await page.setViewportSize({ width: 1366, height: 768 });
+  await page.goto(`/twins/${twinId}`, { waitUntil: "domcontentloaded" });
+  const graph = page.getByRole("group", { name: "商机分身关联图" });
+  await expect(graph).toBeVisible();
+  const partner = graph.getByRole("button", { name: "查看交易方资料", exact: true });
+  await expect(partner).toContainText(partnerName);
+  for (const viewport of [{ width: 1366, height: 768 }, { width: 1440, height: 820 }, { width: 1280, height: 720 }]) {
+    await page.setViewportSize(viewport);
+    const box = (await graph.boundingBox())!;
+    expect(box.y).toBeGreaterThan(0);
+    expect(box.y + box.height, `entire overview fits ${viewport.width}×${viewport.height}`).toBeLessThanOrEqual(viewport.height - 12);
+    const banner = (await page.locator('[aria-label="当前进展"]').boundingBox())!;
+    expect(banner.height).toBeLessThanOrEqual(60);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    expect(await page.evaluate(() => scrollY)).toBe(0);
+    await page.screenshot({ path: `/tmp/twin-laptop-fit-${viewport.width}.png` });
+  }
+  for (const path of ["/twins", "/companies", "/knowledge", "/schedule", "/settings"]) {
+    await page.goto(path, { waitUntil: "domcontentloaded" });
+    await expect(page.locator("main")).toBeVisible();
+    expect(await page.locator("main").evaluate(element => getComputedStyle(element).paddingTop)).toBe("24px");
+  }
 });

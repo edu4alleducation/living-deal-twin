@@ -247,7 +247,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 .signal-main {
   position: relative;
   margin-left: var(--content-offset);
-  padding: 40px 28px 64px;
+  padding: 24px 28px 64px;
   min-height: 100dvh;
   max-width: none;
   width: calc(100% - var(--content-offset));
@@ -476,7 +476,7 @@ a.signal-card:hover {
   .signal-main {
     margin-left: var(--content-offset);
     width: calc(100% - var(--content-offset));
-    padding: 25px 17px 45px;
+    padding: 20px 17px 45px;
   }
   .signal-page-heading {
     padding-bottom: 18px;
@@ -518,7 +518,7 @@ a.signal-card:hover {
 }
 @media(min-width:701px) {
   .signal-app[data-page="/settings"]>.signal-main {
-    padding-top: 32px;
+    padding-top: 24px;
   }
   .signal-app[data-page="/settings"]>.signal-main>.signal-page-heading {
     padding-bottom: 14px;
