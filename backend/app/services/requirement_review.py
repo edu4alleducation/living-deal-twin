@@ -9,10 +9,18 @@ from sqlalchemy.orm import Session
 from app.api.routes import _detail
 from app.api.schemas import DealDetail
 from app.auth import Identity
-from app.db.models import Action, Finding, FindingEvidence, Requirement, utc_now
+from app.db.models import Action, Deal, Finding, FindingEvidence, Requirement, utc_now
 from app.errors import APIError
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_revision
+
+
+def pending_proposals(db: Session, deal: Deal) -> list[Requirement]:
+    scope = (Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id)
+    superseded = select(Requirement.supersedes_id).where(*scope, Requirement.supersedes_id.is_not(None))
+    return list(db.scalars(select(Requirement).where(
+        *scope, Requirement.review_status == "proposed", Requirement.id.not_in(superseded),
+    )))
 
 
 def review_requirement(
@@ -73,8 +81,7 @@ def review_requirement(
             if not isinstance(label, str) or not label.strip() or len(label) > 500:
                 raise APIError(422, "invalid_requirement_correction", "请填写要求名称（最多 500 字）。")
             label = label.strip()
-        if replacement:
-            requirement.review_status = "superseded"
+        requirement.review_status = "superseded"
         current = Requirement(
             id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, type=requirement.type,
             label=label, applicability=requirement.applicability, jurisdiction=requirement.jurisdiction,

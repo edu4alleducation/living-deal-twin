@@ -315,7 +315,10 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
             Requirement.supersedes_id.is_not(None),
         )
     ))
-    pending = [f"买方要求待审核：{label}" for _, label, _, state, _ in requirements if state == "proposed"]
+    pending = [
+        f"买方要求待审核：{label}" for key, label, _, state, _ in requirements
+        if state == "proposed" and key not in successors
+    ]
     checks = [(label, applicability, finding)
               for key, label, applicability, state, finding in requirements
               if key not in successors and state != "proposed"]
@@ -385,6 +388,7 @@ def review_owner_role(finding: Finding | None, requirement_type: str | None) -> 
 
 def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacket:
     from app.db.workflows import EvidenceDocument
+    from app.services.requirement_review import pending_proposals
 
     scope = Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id
     rows = db.execute(select(Finding, Requirement).outerjoin(
@@ -411,11 +415,7 @@ def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacke
     questions = []
     import_questions = []
     now = utc_now()
-    proposals = db.scalars(select(Requirement).where(
-        Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id,
-        Requirement.review_status == "proposed",
-    ))
-    for proposal in proposals:
+    for proposal in pending_proposals(db, deal):
         assignee, assignee_name = owners.get("bd", (None, None))
         items.append(QuotePacketItem(
             label=f"买方要求待审核：{proposal.label}", status="unresolved",

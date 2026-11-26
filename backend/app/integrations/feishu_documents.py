@@ -1192,12 +1192,10 @@ def _current_requirements(db: Session, twin: Deal) -> list[tuple[Finding, Requir
 
 
 def pending_document_labels(db: Session, twin: Deal) -> list[str]:
+    from app.services.requirement_review import pending_proposals
+
     labels = []
-    proposals = db.scalars(select(Requirement).where(
-        Requirement.workspace_id == twin.workspace_id, Requirement.deal_id == twin.id,
-        Requirement.review_status == "proposed",
-    ))
-    for requirement in proposals:
+    for requirement in pending_proposals(db, twin):
         conditions = "、".join(requirement.rule_inputs_json.get("conditions", []))
         label = f"{requirement.label}（{conditions}）" if conditions else requirement.label
         labels.append(f"审核买方要求：{label}")

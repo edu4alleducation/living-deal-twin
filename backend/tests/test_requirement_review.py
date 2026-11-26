@@ -2,7 +2,7 @@ from sqlalchemy import select
 
 from app.api.routes import _detail
 from app.db.models import Requirement
-from app.services.delivery import quote_checks
+from app.services.delivery import quotation_packet, quote_checks
 from tests.test_evidence_audit_regressions import ACTOR, setup_deal
 from tests.test_feishu import webhooks
 
@@ -28,6 +28,13 @@ def test_review_decisions_preserve_source_and_reopen_readiness(webhooks):
         current = next(row for row in corrected.requirements if row.review_status == "accepted")
         assert current.test_conditions == ["40 m"]
         assert current.clause_evidence_id == requirement.clause_evidence_id
+        assert requirement.review_status == "superseded"
+        # A correction saved by the first release kept this predecessor state.
+        requirement.review_status = "proposed"
+        db.flush()
+        blockers, _ = quote_checks(db, deal)
+        assert not any("待审核" in blocker for blocker in blockers)
+        assert not any("待审核" in item.label for item in quotation_packet(db, deal, blockers).items)
         assert any(row.id == requirement.id and row.review_status == "superseded"
                    for row in corrected.requirements)
         assert not any(finding.status == "met" and finding.requirement_id == current.id
