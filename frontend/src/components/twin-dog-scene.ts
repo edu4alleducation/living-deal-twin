@@ -10,6 +10,7 @@ export type TwinDogScene = {
 
 type TwinDogSceneOptions = {
   host: HTMLElement;
+  trackingArea?: HTMLElement;
   onReady: () => void;
   onUnavailable: () => void;
 };
@@ -19,7 +20,8 @@ type TexturedMaterial = THREE.Material & { map?: THREE.Texture | null };
 const MODEL_URL = "/artwork/twin-dog/blue-earth-dog.glb";
 const MODEL_PATH = "/artwork/twin-dog/";
 const CAMERA_TARGET = new THREE.Vector3(0, 0.35, 0.55);
-const REFERENCE_DIRECTION = new THREE.Vector3(-6, 0.35, 8);
+const REST_PITCH = 0.30;
+const REFERENCE_DIRECTION = new THREE.Vector3(0, Math.sin(REST_PITCH), Math.cos(REST_PITCH)).multiplyScalar(10);
 const FALLBACK_FIT_RADIUS = 1.515;
 const MAX_HALO_OFFSET = 0.075;
 
@@ -163,7 +165,7 @@ function featureCenterForReferencedVertices(geometry: THREE.BufferGeometry) {
   return bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
 }
 
-export function createTwinDogScene({ host, onReady, onUnavailable }: TwinDogSceneOptions): TwinDogScene {
+export function createTwinDogScene({ host, trackingArea = host, onReady, onUnavailable }: TwinDogSceneOptions): TwinDogScene {
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene | null = null;
   let camera: THREE.OrthographicCamera | null = null;
@@ -171,6 +173,15 @@ export function createTwinDogScene({ host, onReady, onUnavailable }: TwinDogScen
   let model: THREE.Object3D | null = null;
   let pendingFrame: number | null = null;
   let renderCount = 0;
+  let following = false;
+  let dragging = false;
+  let dragUsesHover = false;
+  let pointerInside = false;
+  let applyingTracking = false;
+  let targetYaw = 0;
+  let targetPitch = REST_PITCH;
+  let trackingTime = 0;
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let documentVisible = document.visibilityState !== "hidden";
   let onScreen = true;
   let failed = false;
@@ -206,6 +217,70 @@ export function createTwinDogScene({ host, onReady, onUnavailable }: TwinDogScen
     if (!renderer || !model || !canRender() || pendingFrame !== null) return;
     pendingFrame = window.requestAnimationFrame(draw);
     host.dataset.pendingFrame = "1";
+  }
+
+  function onControlsChange() {
+    if (!applyingTracking) scheduleDraw();
+  }
+
+  function follow(yaw: number, pitch: number) {
+    targetYaw = yaw;
+    targetPitch = pitch;
+    if (!following) trackingTime = 0;
+    following = true;
+    scheduleDraw();
+  }
+
+  function onPointerMove(event: PointerEvent) {
+    if ((event.pointerType !== "mouse" && event.pointerType !== "pen") || event.buttons || dragging) return;
+    const bounds = host.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+    pointerInside = true;
+    // Aim from the dog's center, even when the cursor is over the partner below it.
+    // Angular mapping keeps the motion responsive without hitting a shallow tilt cap.
+    const x = event.clientX - (bounds.left + bounds.width / 2);
+    const y = event.clientY - (bounds.top + bounds.height / 2);
+    const tilt = Math.atan2(y, bounds.height * .65);
+    // Looking down needs less camera travel to keep the protruding nose in view.
+    follow(-Math.atan2(x, bounds.width * .7), REST_PITCH + tilt * (y > 0 ? .60 : 1));
+  }
+
+  function onPointerLeave(event: PointerEvent) {
+    if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
+    pointerInside = false;
+    if (!dragging) follow(0, REST_PITCH);
+  }
+
+  function onPointerDown(event: PointerEvent) {
+    dragUsesHover = event.pointerType === "mouse" || event.pointerType === "pen";
+  }
+
+  function onDragStart() {
+    dragging = true;
+    following = false;
+  }
+
+  function onDragEnd() {
+    dragging = false;
+    if (dragUsesHover && !pointerInside) follow(0, REST_PITCH);
+  }
+
+  function updateTracking() {
+    if (!following || dragging || !camera || !controls) return false;
+    const now = performance.now();
+    const delta = trackingTime ? Math.min(now - trackingTime, 50) : 16;
+    trackingTime = now;
+    const alpha = reducedMotion.matches ? 1 : 1 - Math.exp(-delta / 18);
+    const yaw = controls.getAzimuthalAngle();
+    const pitch = Math.PI / 2 - controls.getPolarAngle();
+    const nextYaw = Math.abs(targetYaw - yaw) < .001 ? targetYaw : yaw + (targetYaw - yaw) * alpha;
+    const nextPitch = Math.abs(targetPitch - pitch) < .001 ? targetPitch : pitch + (targetPitch - pitch) * alpha;
+    const distance = camera.position.distanceTo(controls.target);
+    applyingTracking = true;
+    camera.position.setFromSphericalCoords(distance, Math.PI / 2 - nextPitch, nextYaw).add(controls.target);
+    controls.update();
+    applyingTracking = false;
+    return nextYaw !== targetYaw || nextPitch !== targetPitch;
   }
 
   function collectTextureResources(material: THREE.Material, target = ownedTextures) {
@@ -300,7 +375,13 @@ export function createTwinDogScene({ host, onReady, onUnavailable }: TwinDogScen
     intersectionObserver = null;
     document.removeEventListener("visibilitychange", onVisibilityChange);
     if (renderer) renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
-    controls?.removeEventListener("change", scheduleDraw);
+    trackingArea.removeEventListener("pointerdown", onPointerDown, true);
+    trackingArea.removeEventListener("pointerenter", onPointerMove);
+    trackingArea.removeEventListener("pointermove", onPointerMove, true);
+    trackingArea.removeEventListener("pointerleave", onPointerLeave);
+    controls?.removeEventListener("start", onDragStart);
+    controls?.removeEventListener("end", onDragEnd);
+    controls?.removeEventListener("change", onControlsChange);
     controls?.dispose();
     controls = null;
     disposeResources();
@@ -497,6 +578,7 @@ export function createTwinDogScene({ host, onReady, onUnavailable }: TwinDogScen
     host.dataset.pendingFrame = "0";
     if (!renderer || !camera || !scene || !model || !canRender()) return;
 
+    const trackingMoving = updateTracking();
     const toward = camera.position.clone().sub(new THREE.Vector3(0, 0.1, 0.3)).normalize();
     model.traverse((object) => {
       if (!isMesh(object) || !object.userData.featureCenter) return;
@@ -518,6 +600,9 @@ export function createTwinDogScene({ host, onReady, onUnavailable }: TwinDogScen
       return;
     }
 
+    host.dataset.yaw = String(controls?.getAzimuthalAngle() ?? 0);
+    host.dataset.pitch = String(Math.PI / 2 - (controls?.getPolarAngle() ?? Math.PI / 2));
+    if (trackingMoving) scheduleDraw();
     renderCount += 1;
     host.dataset.renderCount = String(renderCount);
     if (modelReady && !readyNotified) {
@@ -552,7 +637,13 @@ export function createTwinDogScene({ host, onReady, onUnavailable }: TwinDogScen
   controls.enableZoom = false;
   controls.enablePan = false;
   controls.enableRotate = true;
-  controls.addEventListener("change", scheduleDraw);
+  controls.addEventListener("change", onControlsChange);
+  controls.addEventListener("start", onDragStart);
+  controls.addEventListener("end", onDragEnd);
+  trackingArea.addEventListener("pointerdown", onPointerDown, { passive: true, capture: true });
+  trackingArea.addEventListener("pointerenter", onPointerMove, { passive: true });
+  trackingArea.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
+  trackingArea.addEventListener("pointerleave", onPointerLeave, { passive: true });
   controls.update();
 
   renderer.domElement.addEventListener("webglcontextlost", onContextLost, { passive: false });
@@ -596,11 +687,13 @@ export function createTwinDogScene({ host, onReady, onUnavailable }: TwinDogScen
   return {
     rotate: (horizontal, vertical) => {
       if (disposed || failed || !controls) return;
+      following = false;
       controls.rotateLeft(horizontal);
       controls.rotateUp(vertical);
     },
     reset: () => {
       if (disposed || failed || !controls) return;
+      following = false;
       controls.reset();
       scheduleDraw();
     },

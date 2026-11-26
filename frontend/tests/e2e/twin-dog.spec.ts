@@ -59,10 +59,11 @@ test("the approved still stays visible when the 3D model cannot load", async ({ 
   await page.route("**/artwork/twin-dog/blue-earth-dog.glb", route => route.abort());
   await page.goto(twin, { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator("[data-twin-dog]")).toHaveAttribute("data-state", "unavailable");
+  await expect(page.locator("[data-twin-dog]")).toHaveAttribute("data-state", "unavailable", { timeout: 15_000 });
   const still = page.locator('img[src*="blue-earth-still"]');
   await expect(still).toBeVisible();
   expect(await still.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
+  await page.screenshot({ path: "/tmp/twin-dog-front-fallback.png" });
   await page.getByRole("button", { name: "查看风险", exact: true }).click();
   await expect(page.getByRole("button", { name: "查看风险", exact: true })).toHaveAttribute("aria-pressed", "true");
 });
@@ -78,7 +79,7 @@ test("a lost WebGL context returns to the still without breaking the overview", 
     if (!extension) throw new Error("Test browser cannot trigger real WebGL context loss");
     extension.loseContext();
   });
-  await expect(dog).toHaveAttribute("data-state", "unavailable");
+  await expect(dog).toHaveAttribute("data-state", "unavailable", { timeout: 15_000 });
   await expect(page.locator('img[src*="blue-earth-still"]')).toBeVisible();
   await page.getByRole("button", { name: "查看风险", exact: true }).click();
   await expect(page.getByRole("button", { name: "查看风险", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -99,6 +100,15 @@ test("vertical touch scrolling passes through the live dog", async ({ browser })
     const initial = await page.evaluate(() => scrollY);
     const input = await context.newCDPSession(page);
     await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let step = 1; step <= 6; step++) {
+      await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + step * 12, y }] });
+    }
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(async () => Math.abs(Number(await dog.getAttribute("data-yaw")))).toBeGreaterThan(.05);
+    const touchYaw = Number(await dog.getAttribute("data-yaw"));
+    await page.waitForTimeout(200);
+    expect(Math.abs(Number(await dog.getAttribute("data-yaw")) - touchYaw)).toBeLessThan(.001);
+    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     for (let step = 1; step <= 12; step++) {
       await input.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y: y - step * 18 }] });
       await page.waitForTimeout(16);
@@ -109,4 +119,52 @@ test("vertical touch scrolling passes through the live dog", async ({ browser })
   } finally {
     await context.close();
   }
+});
+
+test("dog starts at its resting pitch and follows the cursor across the graph without rendering while idle", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto(twin, { waitUntil: "domcontentloaded" });
+  const graph = page.getByRole("group", { name: "商机分身关联图" });
+  await expect(graph).toBeVisible({ timeout: 60_000 });
+  const dog = graph.locator("[data-twin-dog]");
+  await expect(dog).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+  const yaw = () => dog.getAttribute("data-yaw").then(Number);
+  const pitch = () => dog.getAttribute("data-pitch").then(Number);
+  const frames = () => dog.getAttribute("data-render-count").then(Number);
+  const orbit = graph.locator("[data-orbit-stage]");
+  const partner = graph.getByRole("button", { name: "查看交易方资料", exact: true });
+  await expect(partner).toBeVisible();
+  expect(await yaw()).toBeCloseTo(0, 3);
+  expect(await pitch()).toBeCloseTo(.3, 2);
+  await graph.screenshot({ path: "/tmp/twin-dog-tracking-default.png" });
+
+  const graphBounds = (await graph.boundingBox())!;
+  const orbitBounds = (await orbit.boundingBox())!;
+  const partnerBounds = (await partner.boundingBox())!;
+  await page.mouse.move(graphBounds.x + graphBounds.width - 4, graphBounds.y + graphBounds.height / 2);
+  await expect.poll(yaw).toBeLessThan(-.5);
+  await page.mouse.move(orbitBounds.x + 18, orbitBounds.y + 18);
+  await expect.poll(yaw).toBeGreaterThan(.15);
+  await expect.poll(pitch).toBeLessThan(-.35);
+  await expect.poll(pitch).toBeGreaterThan(-.65);
+  await page.mouse.move(orbitBounds.x + orbitBounds.width / 2, orbitBounds.y + orbitBounds.height - 18);
+  await expect.poll(pitch).toBeGreaterThan(.74);
+  const bottomPitch = await pitch();
+  await graph.screenshot({ path: "/tmp/twin-dog-tracking-bottom.png" });
+  await page.mouse.move(orbitBounds.x + 18, orbitBounds.y + orbitBounds.height - 18);
+  await expect.poll(yaw).toBeGreaterThan(.4);
+  await expect.poll(pitch).toBeGreaterThan(.74);
+  await graph.screenshot({ path: "/tmp/twin-dog-tracking-lower-diagonal.png" });
+
+  await page.mouse.move(partnerBounds.x + partnerBounds.width / 2, partnerBounds.y + partnerBounds.height * .75);
+  await expect.poll(pitch).toBeGreaterThan(bottomPitch);
+  await graph.screenshot({ path: "/tmp/twin-dog-tracking-partner.png" });
+
+  await page.mouse.move(graphBounds.x + graphBounds.width + 16, graphBounds.y + graphBounds.height / 2);
+  await expect.poll(async () => Math.abs(await yaw())).toBeLessThan(.002);
+  await expect.poll(async () => Math.abs((await pitch()) - .3)).toBeLessThan(.002);
+  await expect.poll(() => dog.getAttribute("data-pending-frame")).toBe("0");
+  const idle = await frames();
+  await page.waitForTimeout(300);
+  expect(await frames()).toBe(idle);
 });

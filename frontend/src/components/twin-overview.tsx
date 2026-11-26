@@ -263,7 +263,7 @@ export function TwinOverview({ deal, selected, counts, onSelect, panelRef, child
           </div>
 
           <div ref={dogRef} className={styles.orbitDog}>
-            <TwinDog />
+            <TwinDog trackingAreaRef={graphRef} />
           </div>
 
           {activeNode && tooltipPosition ? (

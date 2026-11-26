@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import Image from "next/image";
 
 import styles from "./twin-dog.module.css";
@@ -8,7 +8,7 @@ import type { TwinDogScene } from "./twin-dog-scene";
 
 type TwinDogState = "loading" | "ready" | "unavailable";
 
-export function TwinDog() {
+export function TwinDog({ trackingAreaRef }: { trackingAreaRef?: RefObject<HTMLElement | null> }) {
   const root = useRef<HTMLSpanElement>(null);
   const scene = useRef<TwinDogScene | null>(null);
   const [state, setState] = useState<TwinDogState>("loading");
@@ -22,6 +22,7 @@ export function TwinDog() {
 
         scene.current = createTwinDogScene({
           host: root.current,
+          trackingArea: trackingAreaRef?.current ?? root.current,
           onReady: () => {
             if (active) setState("ready");
           },
@@ -39,7 +40,7 @@ export function TwinDog() {
       scene.current?.dispose();
       scene.current = null;
     };
-  }, []);
+  }, [trackingAreaRef]);
 
   function onKeyDown(event: React.KeyboardEvent<HTMLSpanElement>) {
     if (state !== "ready" || !scene.current) return;

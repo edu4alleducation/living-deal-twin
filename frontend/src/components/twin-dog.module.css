@@ -30,7 +30,7 @@
 .still {
   z-index: 1;
   object-fit: contain;
-  padding: 10%;
+  padding: 0;
   pointer-events: none;
   opacity: 1;
 }
