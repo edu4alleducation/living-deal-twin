@@ -408,6 +408,7 @@ test("owner clears company data and publishes a new workflow from a PDF", async 
   await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
   await expect(page).toHaveURL(/\/twins$/);
 
+  await page.getByRole("button", { name: "用户菜单", exact: true }).click();
   await page.getByRole("button", { name: "清空工作区数据", exact: true }).click();
   const reset = page.getByRole("dialog", { name: "清空工作区数据？", exact: true });
   await expect(reset.getByRole("button", { name: "永久删除" })).toBeDisabled();
