@@ -1,0 +1,79 @@
+"use client";
+
+import styles from "./collection-pagination.module.css";
+
+type CollectionPaginationProps = {
+  pageIndex: number;
+  pageCount: number;
+  total: number | null;
+  itemCount: number;
+  loading: boolean;
+  canPrevious: boolean;
+  canNext: boolean;
+  error?: string | null;
+  onPrevious: () => void;
+  onNext: () => void;
+  onRetry?: () => void;
+  label: string;
+};
+
+function rangeLabel(pageIndex: number, itemCount: number, total: number | null) {
+  if (total === null) return "正在加载…";
+  if (total === 0 || itemCount === 0) return `显示 0 条，共 ${total} 条`;
+  const start = pageIndex * 10 + 1;
+  const end = Math.min(start + itemCount - 1, total);
+  return `显示 ${start}–${end} 条，共 ${total} 条`;
+}
+
+export function CollectionPagination({
+  pageIndex,
+  pageCount,
+  total,
+  itemCount,
+  loading,
+  canPrevious,
+  canNext,
+  error,
+  onPrevious,
+  onNext,
+  onRetry,
+  label,
+}: CollectionPaginationProps) {
+  const safePageCount = Math.max(pageCount, 1);
+  const currentPage = Math.min(Math.max(pageIndex + 1, 1), safePageCount);
+
+  return (
+    <nav className={styles.pagination} aria-label={label} aria-busy={loading}>
+      <p className={styles.summary} aria-live="polite">
+        {rangeLabel(pageIndex, itemCount, total)}
+      </p>
+      {error ? (
+        <div className={styles.error} role="alert">
+          <span>{error}</span>
+          {onRetry ? <button type="button" onClick={onRetry}>重试</button> : null}
+        </div>
+      ) : null}
+      <div className={styles.controls}>
+        <button
+          type="button"
+          className={styles.button}
+          onClick={onPrevious}
+          disabled={loading || !canPrevious}
+          aria-label="上一页"
+        >
+          上一页
+        </button>
+        <span className={styles.pageLabel} aria-live="polite">第 {currentPage} 页，共 {safePageCount} 页</span>
+        <button
+          type="button"
+          className={styles.button}
+          onClick={onNext}
+          disabled={loading || !canNext}
+          aria-label="下一页"
+        >
+          下一页
+        </button>
+      </div>
+    </nav>
+  );
+}

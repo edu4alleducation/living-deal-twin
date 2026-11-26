@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
+import { CollectionPagination } from "@/components/collection-pagination";
 import { WorkspaceShell } from "@/components/app-shell";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type {
   Claim,
   CompanyDetail,
+  CountedPage,
   DealListItem,
   DocumentSummary,
   Evidence,
@@ -27,6 +29,14 @@ import { regionLabel, shortRecordId } from "@/lib/display-format";
 import styles from "./company-profile-workspace.module.css";
 
 const DEAL_PAGE_SIZE = 10;
+
+type RelatedDealsRequest = {
+  pageIndex: number;
+  cursor?: string;
+  companyId: string;
+  status: "active" | "archived";
+  reset: boolean;
+};
 
 function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
@@ -111,10 +121,15 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
   const [reloadToken, setReloadToken] = useState(0);
   const [dealFilter, setDealFilter] = useState<"active" | "archived">("active");
   const [deals, setDeals] = useState<DealListItem[]>([]);
+  const [dealsPageIndex, setDealsPageIndex] = useState(0);
+  const [dealsPageCursors, setDealsPageCursors] = useState<Array<string | undefined>>([undefined]);
   const [dealsCursor, setDealsCursor] = useState<string | null>(null);
+  const [dealsTotal, setDealsTotal] = useState<number | null>(null);
   const [dealsLoading, setDealsLoading] = useState(true);
   const [dealsError, setDealsError] = useState<string | null>(null);
-  const [dealsMoreLoading, setDealsMoreLoading] = useState(false);
+  const [dealsNavigationError, setDealsNavigationError] = useState<string | null>(null);
+  const dealsRequestIdRef = useRef(0);
+  const lastDealsRequestRef = useRef<RelatedDealsRequest | null>(null);
   const [documentBusy, setDocumentBusy] = useState<string | null>(null);
   const [selectedEvidence, setSelectedEvidence] = useState<Evidence | null>(null);
   const [sourceLoadingId, setSourceLoadingId] = useState<string | null>(null);
@@ -167,55 +182,106 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
     };
   }, [companyId, reloadToken]);
 
+  async function loadDealsPage(request: RelatedDealsRequest) {
+    const requestId = dealsRequestIdRef.current + 1;
+    dealsRequestIdRef.current = requestId;
+    lastDealsRequestRef.current = request;
+    setDealsLoading(true);
+    setDealsError(null);
+    setDealsNavigationError(null);
+    if (request.reset) {
+      setDeals([]);
+      setDealsPageIndex(0);
+      setDealsPageCursors([undefined]);
+      setDealsCursor(null);
+      setDealsTotal(null);
+    }
+    try {
+      const result: CountedPage<DealListItem> = await productApi.listDeals({
+        company_id: request.companyId,
+        status: request.status,
+        cursor: request.cursor,
+        limit: DEAL_PAGE_SIZE,
+      });
+      if (requestId !== dealsRequestIdRef.current) return;
+      setDeals(result.items);
+      setDealsCursor(result.next_cursor);
+      setDealsTotal(result.total);
+      setDealsPageIndex(request.pageIndex);
+      setDealsPageCursors((current) => {
+        const next = request.reset ? [undefined] : [...current];
+        next[request.pageIndex] = request.cursor;
+        next[request.pageIndex + 1] = result.next_cursor ?? undefined;
+        return next;
+      });
+      setDealsLoading(false);
+    } catch (reason: unknown) {
+      if (requestId !== dealsRequestIdRef.current) return;
+      setDealsLoading(false);
+      const message = apiMessage(reason, "相关 Twin 暂时无法读取，请重试。");
+      if (request.reset) setDealsError(message);
+      else setDealsNavigationError(message);
+    }
+  }
+
   useEffect(() => {
+    const effectId = dealsRequestIdRef.current + 1;
+    dealsRequestIdRef.current = effectId;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      setDeals([]);
-      setDealsCursor(null);
-      setDealsLoading(true);
-      setDealsError(null);
-      productApi
-        .listDeals({ company_id: companyId, status: dealFilter, limit: DEAL_PAGE_SIZE })
-        .then((result) => {
-          if (cancelled) return;
-          setDeals(result.items);
-          setDealsCursor(result.next_cursor);
-        })
-        .catch((reason: unknown) => {
-          if (!cancelled) setDealsError(apiMessage(reason, "相关 Twin 暂时无法读取，请重试。"));
-        })
-        .finally(() => {
-          if (!cancelled) setDealsLoading(false);
-        });
+      if (cancelled || effectId !== dealsRequestIdRef.current) return;
+      void loadDealsPage({
+        pageIndex: 0,
+        cursor: undefined,
+        companyId,
+        status: dealFilter,
+        reset: true,
+      });
     }, 0);
     return () => {
       cancelled = true;
+      dealsRequestIdRef.current += 1;
       window.clearTimeout(timer);
     };
   }, [companyId, dealFilter, reloadToken]);
 
-  async function loadMoreDeals() {
-    if (!dealsCursor || dealsMoreLoading) return;
-    setDealsMoreLoading(true);
+  function resetDealsPagination() {
+    dealsRequestIdRef.current += 1;
+    lastDealsRequestRef.current = null;
+    setDeals([]);
+    setDealsPageIndex(0);
+    setDealsPageCursors([undefined]);
+    setDealsCursor(null);
+    setDealsTotal(null);
+    setDealsLoading(true);
     setDealsError(null);
-    try {
-      const result = await productApi.listDeals({
-        company_id: companyId,
-        status: dealFilter,
-        cursor: dealsCursor,
-        limit: DEAL_PAGE_SIZE,
-      });
-      setDeals((current) => [
-        ...current,
-        ...result.items.filter((item) => !current.some((candidate) => candidate.id === item.id)),
-      ]);
-      setDealsCursor(result.next_cursor);
-    } catch (reason) {
-      setDealsError(apiMessage(reason, "更多 Twin 暂时无法读取，请重试。"));
-    } finally {
-      setDealsMoreLoading(false);
-    }
+    setDealsNavigationError(null);
   }
+
+  function retryDealsRequest() {
+    const request = lastDealsRequestRef.current;
+    if (request) void loadDealsPage(request);
+  }
+
+  function navigateDeals(delta: -1 | 1) {
+    if (dealsLoading) return;
+    const pageCount = dealsTotal === null ? 1 : Math.max(1, Math.ceil(dealsTotal / DEAL_PAGE_SIZE));
+    const targetPage = dealsPageIndex + delta;
+    if (targetPage < 0 || targetPage >= pageCount) return;
+    const cursor = dealsPageCursors[targetPage] ?? (delta === 1 ? dealsCursor ?? undefined : undefined);
+    if (targetPage > 0 && !cursor) return;
+    void loadDealsPage({
+      pageIndex: targetPage,
+      cursor,
+      companyId,
+      status: dealFilter,
+      reset: false,
+    });
+  }
+
+  const dealsPageCount = dealsTotal === null ? 1 : Math.max(1, Math.ceil(dealsTotal / DEAL_PAGE_SIZE));
+  const dealsCanPrevious = dealsPageIndex > 0;
+  const dealsCanNext = dealsPageIndex < dealsPageCount - 1 && Boolean(dealsCursor);
 
   async function openDocument(document: DocumentSummary) {
     setDocumentBusy(document.latest_version.id);
@@ -274,13 +340,21 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
       recordsLoading={recordsLoading}
       recordsError={recordsError}
       dealFilter={dealFilter}
-      setDealFilter={setDealFilter}
+      setDealFilter={(value) => {
+        if (value !== dealFilter) resetDealsPagination();
+        setDealFilter(value);
+      }}
       deals={deals}
-      dealsCursor={dealsCursor}
+      dealsPageIndex={dealsPageIndex}
+      dealsPageCount={dealsPageCount}
+      dealsTotal={dealsTotal}
       dealsLoading={dealsLoading}
       dealsError={dealsError}
-      dealsMoreLoading={dealsMoreLoading}
-      loadMoreDeals={loadMoreDeals}
+      dealsNavigationError={dealsNavigationError}
+      dealsCanPrevious={dealsCanPrevious}
+      dealsCanNext={dealsCanNext}
+      navigateDeals={navigateDeals}
+      retryDealsRequest={retryDealsRequest}
       documentBusy={documentBusy}
       openDocument={openDocument}
       sourceLoadingId={sourceLoadingId}
@@ -290,7 +364,10 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
       selectedEvidence={selectedEvidence}
       closeEvidence={() => setSelectedEvidence(null)}
       error={error}
-      reload={() => setReloadToken((value) => value + 1)}
+      reload={() => {
+        resetDealsPagination();
+        setReloadToken((value) => value + 1);
+      }}
     />
   );
 }
@@ -304,11 +381,16 @@ type CompanyProfileLayoutProps = {
   dealFilter: "active" | "archived";
   setDealFilter: (value: "active" | "archived") => void;
   deals: DealListItem[];
-  dealsCursor: string | null;
+  dealsPageIndex: number;
+  dealsPageCount: number;
+  dealsTotal: number | null;
   dealsLoading: boolean;
   dealsError: string | null;
-  dealsMoreLoading: boolean;
-  loadMoreDeals: () => Promise<void>;
+  dealsNavigationError: string | null;
+  dealsCanPrevious: boolean;
+  dealsCanNext: boolean;
+  navigateDeals: (delta: -1 | 1) => void;
+  retryDealsRequest: () => void;
   documentBusy: string | null;
   openDocument: (document: DocumentSummary) => Promise<void>;
   sourceLoadingId: string | null;
@@ -330,11 +412,16 @@ function CompanyProfileLayout({
   dealFilter,
   setDealFilter,
   deals,
-  dealsCursor,
+  dealsPageIndex,
+  dealsPageCount,
+  dealsTotal,
   dealsLoading,
   dealsError,
-  dealsMoreLoading,
-  loadMoreDeals,
+  dealsNavigationError,
+  dealsCanPrevious,
+  dealsCanNext,
+  navigateDeals,
+  retryDealsRequest,
   documentBusy,
   openDocument,
   sourceLoadingId,
@@ -442,7 +529,7 @@ function CompanyProfileLayout({
           {dealsLoading ? (
             <LoadingBlock lines={3} />
           ) : dealsError && !deals.length ? (
-            <ErrorState message={dealsError} onRetry={reload} />
+            <ErrorState message={dealsError} onRetry={retryDealsRequest} />
           ) : deals.length ? (
             <div className={styles.dealList}>
               {deals.map((deal) => (
@@ -457,22 +544,20 @@ function CompanyProfileLayout({
             />
           )}
         </div>
-
-        {dealsError && deals.length ? <p className={styles.inlineError}>{dealsError}</p> : null}
-
-        {dealsCursor ? (
-          <div className={styles.loadMoreRow}>
-            <button
-              type="button"
-              onClick={() => void loadMoreDeals()}
-              disabled={dealsMoreLoading}
-              className={`signal-button ${styles.loadMore}`}
-            >
-              {dealsMoreLoading ? "加载中…" : "加载更多"}
-              <Icon name="chevron" size={13} />
-            </button>
-          </div>
-        ) : null}
+        {dealsTotal !== null || (dealsLoading && !dealsError) ? <CollectionPagination
+          pageIndex={dealsPageIndex}
+          pageCount={dealsPageCount}
+          total={dealsTotal}
+          itemCount={deals.length}
+          loading={dealsLoading}
+          canPrevious={dealsCanPrevious}
+          canNext={dealsCanNext}
+          error={dealsNavigationError}
+          onRetry={retryDealsRequest}
+          onPrevious={() => navigateDeals(-1)}
+          onNext={() => navigateDeals(1)}
+          label="相关商机分页"
+        /> : null}
       </section>
 
       {recordsLoading ? (

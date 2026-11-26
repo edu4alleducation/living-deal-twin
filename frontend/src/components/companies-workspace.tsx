@@ -1,18 +1,26 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { PageEntrance } from "@/components/page-entrance";
 import { WorkspaceShell } from "@/components/app-shell";
 import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
-import type { CompanySummary } from "@/lib/product-api/types";
+import type { CompanySummary, CountedPage } from "@/lib/product-api/types";
 import { regionLabel, shortRecordId } from "@/lib/display-format";
 
+import { CollectionPagination } from "@/components/collection-pagination";
 import styles from "./companies-workspace.module.css";
 
-const PAGE_SIZE = 12;
+const PAGE_SIZE = 10;
+
+type CompanyPageRequest = {
+  pageIndex: number;
+  cursor?: string;
+  query?: string;
+  reset: boolean;
+};
 
 function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
@@ -32,61 +40,100 @@ export function CompaniesWorkspace() {
 
 function CompaniesContent() {
   const [query, setQuery] = useState("");
-  const [reloadToken, setReloadToken] = useState(0);
   const [items, setItems] = useState<CompanySummary[]>([]);
+  const [pageIndex, setPageIndex] = useState(0);
+  const [pageCursors, setPageCursors] = useState<Array<string | undefined>>([undefined]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [moreError, setMoreError] = useState<string | null>(null);
+  const [navigationError, setNavigationError] = useState<string | null>(null);
+  const requestIdRef = useRef(0);
+  const lastRequestRef = useRef<CompanyPageRequest | null>(null);
+
+  async function loadPage(request: CompanyPageRequest) {
+    const requestId = requestIdRef.current + 1;
+    requestIdRef.current = requestId;
+    lastRequestRef.current = request;
+    setLoading(true);
+    setError(null);
+    setNavigationError(null);
+    if (request.reset) {
+      setItems([]);
+      setPageIndex(0);
+      setPageCursors([undefined]);
+      setNextCursor(null);
+      setTotal(null);
+    }
+    try {
+      const result: CountedPage<CompanySummary> = await productApi.listCompanies({ q: request.query, cursor: request.cursor, limit: PAGE_SIZE });
+      if (requestId !== requestIdRef.current) return;
+      setItems(result.items);
+      setNextCursor(result.next_cursor);
+      setTotal(result.total);
+      setPageIndex(request.pageIndex);
+      setPageCursors((current) => {
+        const next = request.reset ? [undefined] : [...current];
+        next[request.pageIndex] = request.cursor;
+        next[request.pageIndex + 1] = result.next_cursor ?? undefined;
+        return next;
+      });
+      setLoading(false);
+    } catch (reason: unknown) {
+      if (requestId !== requestIdRef.current) return;
+      setLoading(false);
+      const message = apiMessage(reason, "公司列表暂时无法读取，请重试。");
+      if (request.reset) setError(message);
+      else setNavigationError(message);
+    }
+  }
 
   useEffect(() => {
+    const effectId = requestIdRef.current + 1;
+    requestIdRef.current = effectId;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      setLoading(true);
-      setError(null);
-      setMoreError(null);
-      productApi
-        .listCompanies({ q: query.trim() || undefined, limit: PAGE_SIZE })
-        .then((result) => {
-          if (cancelled) return;
-          setItems(result.items);
-          setNextCursor(result.next_cursor);
-        })
-        .catch((reason: unknown) => {
-          if (!cancelled) setError(apiMessage(reason, "公司列表暂时无法读取，请重试。"));
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
+      if (cancelled || effectId !== requestIdRef.current) return;
+      void loadPage({ pageIndex: 0, cursor: undefined, query: query.trim() || undefined, reset: true });
     }, 160);
     return () => {
       cancelled = true;
+      requestIdRef.current += 1;
       window.clearTimeout(timer);
     };
-  }, [query, reloadToken]);
+  }, [query]);
 
-  async function loadMore() {
-    if (!nextCursor || loadingMore) return;
-    setLoadingMore(true);
-    setMoreError(null);
-    try {
-      const result = await productApi.listCompanies({
-        q: query.trim() || undefined,
-        cursor: nextCursor,
-        limit: PAGE_SIZE,
-      });
-      setItems((current) => [
-        ...current,
-        ...result.items.filter((item) => !current.some((candidate) => candidate.id === item.id)),
-      ]);
-      setNextCursor(result.next_cursor);
-    } catch (reason) {
-      setMoreError(apiMessage(reason, "更多公司暂时无法读取，请重试。"));
-    } finally {
-      setLoadingMore(false);
-    }
+  function resetPagination() {
+    requestIdRef.current += 1;
+    lastRequestRef.current = null;
+    setItems([]);
+    setPageIndex(0);
+    setPageCursors([undefined]);
+    setNextCursor(null);
+    setTotal(null);
+    setError(null);
+    setNavigationError(null);
+    setLoading(true);
   }
+
+  function retryLastRequest() {
+    const request = lastRequestRef.current;
+    if (request) void loadPage(request);
+  }
+
+  function navigate(delta: -1 | 1) {
+    if (loading) return;
+    const pageCount = total === null ? 1 : Math.max(1, Math.ceil(total / PAGE_SIZE));
+    const targetPage = pageIndex + delta;
+    if (targetPage < 0 || targetPage >= pageCount) return;
+    const cursor = pageCursors[targetPage] ?? (delta === 1 ? nextCursor ?? undefined : undefined);
+    if (targetPage > 0 && !cursor) return;
+    void loadPage({ pageIndex: targetPage, cursor, query: query.trim() || undefined, reset: false });
+  }
+
+  const pageCount = total === null ? 1 : Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const canPrevious = pageIndex > 0;
+  const canNext = pageIndex < pageCount - 1 && Boolean(nextCursor);
 
   return (
     <PageEntrance ready={!loading}><div className={styles.page}>
@@ -99,7 +146,7 @@ function CompaniesContent() {
             </span>
             <input
               value={query}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => { resetPagination(); setQuery(event.target.value); }}
               className={styles.searchInput}
               placeholder="搜索公司名称"
             />
@@ -114,7 +161,7 @@ function CompaniesContent() {
               <LoadingBlock lines={5} />
             </div>
           ) : error ? (
-            <ErrorState message={error} onRetry={() => setReloadToken((value) => value + 1)} />
+            <ErrorState message={error} onRetry={retryLastRequest} />
           ) : items.length === 0 ? (
             <EmptyState
               icon="building"
@@ -127,29 +174,20 @@ function CompaniesContent() {
             </div>
           )}
         </div>
-
-        {moreError ? (
-          <div className={styles.moreError}>
-            <span>{moreError}</span>
-            <button type="button" onClick={() => void loadMore()}>
-              重试
-            </button>
-          </div>
-        ) : null}
-
-        {nextCursor ? (
-          <div className={styles.loadMoreRow}>
-            <button
-              type="button"
-              onClick={() => void loadMore()}
-              disabled={loadingMore}
-              className={`signal-button ${styles.loadMore}`}
-            >
-              {loadingMore ? "加载中…" : "加载更多"}
-              <Icon name="chevron" size={13} />
-            </button>
-          </div>
-        ) : null}
+        {total !== null || (loading && !error) ? <CollectionPagination
+          pageIndex={pageIndex}
+          pageCount={pageCount}
+          total={total}
+          itemCount={items.length}
+          loading={loading}
+          canPrevious={canPrevious}
+          canNext={canNext}
+          error={navigationError}
+          onRetry={retryLastRequest}
+          onPrevious={() => navigate(-1)}
+          onNext={() => navigate(1)}
+          label="公司列表分页"
+        /> : null}
       </section>
     </div></PageEntrance>
   );
