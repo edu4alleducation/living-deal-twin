@@ -17,6 +17,7 @@ from app.db.models import (
     Action, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
     User, Workspace, utc_now,
 )
+from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.services.mutations import lock_deal, require_editor, require_revision
 
@@ -273,21 +274,37 @@ CHECK_LABELS = {
 }
 
 
-def _screening_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
-    findings = db.scalars(select(Finding).where(
-        Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
-        Finding.is_current.is_(True), Finding.check_key.in_(SCREENING_LABELS),
-    ))
+def _screening_checks(
+    db: Session,
+    deal: Deal,
+    *,
+    current_findings: list[Finding] | None = None,
+    buyer_contact_exists: bool | None = None,
+) -> tuple[list[str], list[UUID]]:
+    if current_findings is None:
+        findings = list(db.scalars(select(Finding).where(
+            Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
+            Finding.is_current.is_(True), Finding.check_key.in_(SCREENING_LABELS),
+        )))
+    else:
+        findings = [finding for finding in current_findings if (
+            finding.workspace_id == deal.workspace_id
+            and finding.deal_id == deal.id
+            and finding.is_current
+            and finding.check_key in SCREENING_LABELS
+        )]
     now = utc_now()
-    findings = list(findings)
     missing = [] if any(
         finding.check_key == "counterparty_screening" for finding in findings
     ) else [SCREENING_LABELS["counterparty_screening"]]
-    buyer_contact = db.scalar(select(Evidence.id).where(
-        Evidence.workspace_id == deal.workspace_id, Evidence.deal_id == deal.id,
-        Evidence.summary == "询盘中列出的买方联系人",
-    ).limit(1))
-    if buyer_contact and not any(finding.check_key == "counterparty_person_screening" for finding in findings):
+    if buyer_contact_exists is None:
+        buyer_contact_exists = db.scalar(select(Evidence.id).where(
+            Evidence.workspace_id == deal.workspace_id, Evidence.deal_id == deal.id,
+            Evidence.summary == "询盘中列出的买方联系人",
+        ).limit(1)) is not None
+    if buyer_contact_exists and not any(
+        finding.check_key == "counterparty_person_screening" for finding in findings
+    ):
         missing.append(SCREENING_LABELS["counterparty_person_screening"])
     approved = []
     for finding in findings:
@@ -298,29 +315,72 @@ def _screening_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
     return missing, approved
 
 
-def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
+def quote_checks(
+    db: Session,
+    deal: Deal,
+    *,
+    requirements: list[Requirement] | None = None,
+    current_findings: list[Finding] | None = None,
+    action_titles: list[str] | None = None,
+) -> tuple[list[str], list[UUID]]:
     scope = (Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id)
-    requirements = db.execute(
-        select(Requirement.id, Requirement.label, Requirement.applicability, Requirement.review_status, Finding)
-        .outerjoin(Finding, (Finding.requirement_id == Requirement.id) & (
-            Finding.is_current.is_(True)
-        ) & scope[0] & scope[1])
-        .where(Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id,
-               Requirement.applicability != "not_applicable",
-               Requirement.review_status.not_in(("rejected", "retired", "superseded")))
-    ).all()
-    successors = set(db.scalars(
-        select(Requirement.supersedes_id).where(
-            Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id,
-            Requirement.supersedes_id.is_not(None),
-        )
-    ))
+    if requirements is None:
+        requirement_rows = db.execute(
+            select(Requirement.id, Requirement.label, Requirement.applicability, Requirement.review_status, Finding)
+            .outerjoin(Finding, (Finding.requirement_id == Requirement.id) & (
+                Finding.is_current.is_(True)
+            ) & scope[0] & scope[1])
+            .where(Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id,
+                   Requirement.applicability != "not_applicable",
+                   Requirement.review_status.not_in(("rejected", "retired", "superseded")))
+        ).all()
+        successors = set(db.scalars(
+            select(Requirement.supersedes_id).where(
+                Requirement.workspace_id == deal.workspace_id, Requirement.deal_id == deal.id,
+                Requirement.supersedes_id.is_not(None),
+            )
+        ))
+    else:
+        if current_findings is None:
+            current_findings = list(db.scalars(select(Finding).where(*scope, Finding.is_current.is_(True))))
+        findings_by_requirement: dict[UUID, list[Finding]] = {}
+        for finding in current_findings:
+            if (
+                finding.workspace_id == deal.workspace_id
+                and finding.deal_id == deal.id
+                and finding.is_current
+                and finding.requirement_id is not None
+            ):
+                findings_by_requirement.setdefault(finding.requirement_id, []).append(finding)
+        requirement_rows = []
+        for requirement in requirements:
+            if (
+                requirement.applicability == "not_applicable"
+                or requirement.review_status in {"rejected", "retired", "superseded"}
+            ):
+                continue
+            linked = findings_by_requirement.get(requirement.id) or [None]
+            requirement_rows.extend(
+                (
+                    requirement.id,
+                    requirement.label,
+                    requirement.applicability,
+                    requirement.review_status,
+                    finding,
+                )
+                for finding in linked
+            )
+        successors = {
+            requirement.supersedes_id
+            for requirement in requirements
+            if requirement.supersedes_id is not None
+        }
     pending = [
-        f"买方要求待审核：{label}" for key, label, _, state, _ in requirements
+        f"买方要求待审核：{label}" for key, label, _, state, _ in requirement_rows
         if state == "proposed" and key not in successors
     ]
     checks = [(label, applicability, finding)
-              for key, label, applicability, state, finding in requirements
+              for key, label, applicability, state, finding in requirement_rows
               if key not in successors and state != "proposed"]
     compliance_labels = {
         "market_product_compliance": "欧盟产品合规",
@@ -336,9 +396,18 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
         compliance_labels.update(
             adverse_news="买方企业负面新闻与监管记录", people_adverse_news="买方负责人公开记录",
         )
-    compliance_findings = {finding.check_key: finding for finding in db.scalars(select(Finding).where(
-        *scope, Finding.is_current.is_(True), Finding.check_key.in_(compliance_labels),
-    ))}
+    if current_findings is None:
+        current_findings = list(db.scalars(select(Finding).where(*scope, Finding.is_current.is_(True))))
+    compliance_findings = {
+        finding.check_key: finding
+        for finding in current_findings
+        if (
+            finding.workspace_id == deal.workspace_id
+            and finding.deal_id == deal.id
+            and finding.is_current
+            and finding.check_key in compliance_labels
+        )
+    }
     required = {"counterparty_identity", "market_export", "market_import"} if deal.workflow else set()
     if (deal.workflow or {}).get("require_adverse_news"):
         required.add("adverse_news")
@@ -358,11 +427,13 @@ def quote_checks(db: Session, deal: Deal) -> tuple[list[str], list[UUID]]:
             blockers.append(label)
         else:
             approved.append(finding.id)
-    blockers.extend(db.scalars(select(Action.title).where(
-        Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
-        Action.state == "open",
-        Action.action_type.in_(("provide_reference", "provide_performance_report")),
-    )))
+    if action_titles is None:
+        action_titles = list(db.scalars(select(Action.title).where(
+            Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
+            Action.state == "open",
+            Action.action_type.in_(("provide_reference", "provide_performance_report")),
+        )))
+    blockers.extend(action_titles)
     if not checks and not pending:
         blockers.append("尚无已核验的报价要求")
     return list(dict.fromkeys(blockers)), sorted(approved)
@@ -386,15 +457,50 @@ def review_owner_role(finding: Finding | None, requirement_type: str | None) -> 
     return "compliance"
 
 
-def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacket:
-    from app.db.workflows import EvidenceDocument
-    from app.services.requirement_review import pending_proposals
+def quotation_packet(
+    db: Session,
+    deal: Deal,
+    blockers: list[str],
+    *,
+    requirements: list[Requirement] | None = None,
+    current_findings: list[Finding] | None = None,
+    owners: dict[str, tuple[UUID, str]] | None = None,
+    proposals: list[Requirement] | None = None,
+) -> QuotePacket:
+    from app.services.requirement_review import pending_proposals as load_pending_proposals
 
     scope = Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id
-    rows = db.execute(select(Finding, Requirement).outerjoin(
-        Requirement, (Requirement.id == Finding.requirement_id)
-        & (Requirement.workspace_id == Finding.workspace_id),
-    ).where(*scope, Finding.is_current.is_(True)).order_by(Finding.check_key)).all()
+    if current_findings is None:
+        rows = db.execute(select(Finding, Requirement).outerjoin(
+            Requirement, (Requirement.id == Finding.requirement_id)
+            & (Requirement.workspace_id == Finding.workspace_id),
+        ).where(*scope, Finding.is_current.is_(True)).order_by(Finding.check_key)).all()
+    else:
+        if requirements is None:
+            requirements = list(db.scalars(select(Requirement).where(
+                Requirement.workspace_id == deal.workspace_id,
+                Requirement.deal_id == deal.id,
+            )))
+        requirements_by_id = {
+            requirement.id: requirement
+            for requirement in requirements
+            if requirement.workspace_id == deal.workspace_id
+        }
+        rows = sorted(
+            [
+                (
+                    finding,
+                    requirements_by_id.get(finding.requirement_id),
+                )
+                for finding in current_findings
+                if (
+                    finding.workspace_id == deal.workspace_id
+                    and finding.deal_id == deal.id
+                    and finding.is_current
+                )
+            ],
+            key=lambda row: row[0].check_key,
+        )
     references: dict[UUID, list[UUID]] = {}
     for finding_id, evidence_id in db.execute(select(
         FindingEvidence.finding_id, FindingEvidence.evidence_id,
@@ -405,7 +511,8 @@ def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacke
         ids = references.setdefault(finding_id, [])
         if evidence_id not in ids:
             ids.append(evidence_id)
-    owners = workflow_owners(db, deal)
+    if owners is None:
+        owners = workflow_owners(db, deal)
     exceptions = {risk.finding_id: risk.receipt.text for risk in record_for(deal).accepted_risks}
     pending_documents = set(db.scalars(select(EvidenceDocument.id).where(
         EvidenceDocument.workspace_id == deal.workspace_id, EvidenceDocument.deal_id == deal.id,
@@ -415,7 +522,9 @@ def quotation_packet(db: Session, deal: Deal, blockers: list[str]) -> QuotePacke
     questions = []
     import_questions = []
     now = utc_now()
-    for proposal in pending_proposals(db, deal):
+    if proposals is None:
+        proposals = load_pending_proposals(db, deal)
+    for proposal in proposals:
         assignee, assignee_name = owners.get("bd", (None, None))
         items.append(QuotePacketItem(
             label=f"买方要求待审核：{proposal.label}", status="unresolved",
@@ -507,8 +616,50 @@ def case_view(db: Session, deal: Deal) -> DeliveryCase:
     record = record_for(deal)
     if deal.commercial_stage == "lost" or record.rejected:
         return DeliveryCase(revision=deal.revision, phase="rejected", blockers=[], record=record)
-    blockers, checks = quote_checks(db, deal)
-    screening, screened = _screening_checks(db, deal)
+    current_findings = list(db.scalars(select(Finding).where(
+        Finding.workspace_id == deal.workspace_id,
+        Finding.deal_id == deal.id,
+        Finding.is_current.is_(True),
+    )))
+    requirements = list(db.scalars(select(Requirement).where(
+        Requirement.workspace_id == deal.workspace_id,
+        Requirement.deal_id == deal.id,
+    )))
+    action_titles = list(db.scalars(select(Action.title).where(
+        Action.workspace_id == deal.workspace_id,
+        Action.deal_id == deal.id,
+        Action.state == "open",
+        Action.action_type.in_(("provide_reference", "provide_performance_report")),
+    )))
+    buyer_contact_exists = db.scalar(select(Evidence.id).where(
+        Evidence.workspace_id == deal.workspace_id,
+        Evidence.deal_id == deal.id,
+        Evidence.summary == "询盘中列出的买方联系人",
+    ).limit(1)) is not None
+    owners = workflow_owners(db, deal)
+    superseded = {
+        requirement.supersedes_id
+        for requirement in requirements
+        if requirement.supersedes_id is not None
+    }
+    proposals = [
+        requirement
+        for requirement in requirements
+        if requirement.review_status == "proposed" and requirement.id not in superseded
+    ]
+    blockers, checks = quote_checks(
+        db,
+        deal,
+        requirements=requirements,
+        current_findings=current_findings,
+        action_titles=action_titles,
+    )
+    screening, screened = _screening_checks(
+        db,
+        deal,
+        current_findings=current_findings,
+        buyer_contact_exists=buyer_contact_exists,
+    )
     blockers = [*screening, *blockers]
     approved = bool(record.quote and not blockers and sorted([*checks, *screened]) == record.approved_findings)
     phase = "ongoing" if record.order else "awaiting_buyer" if approved else "review"
@@ -522,14 +673,21 @@ def case_view(db: Session, deal: Deal) -> DeliveryCase:
             Finding.status == "unresolved",
             Finding.id.not_in([risk.finding_id for risk in record.accepted_risks]),
         ))
-    owners = workflow_owners(db, deal)
     return DeliveryCase(
         revision=deal.revision, phase=phase, blockers=[] if record.order else blockers,
         screening_hold=bool(screening) and not record.order, record=record,
         exceptions=blockers if record.order else [],
-        packet=quotation_packet(db, deal, blockers),
+        packet=quotation_packet(
+            db,
+            deal,
+            blockers,
+            requirements=requirements,
+            current_findings=current_findings,
+            owners=owners,
+            proposals=proposals,
+        ),
         waivable_risk=waivable,
-        trade_reviews=review_items(db, deal),
+        trade_reviews=review_items(db, deal, current_findings=current_findings),
         trade_reviewer_id=owners.get("compliance", (None, None))[0],
         qa_owner=owners.get("qa", (None, None))[1]
         if (deal.workflow or {}).get("key") == "buyer_inspection" else None,

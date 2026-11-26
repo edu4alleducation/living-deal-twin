@@ -45,9 +45,68 @@ def _document(db: Session, deal: Deal, finding: Finding) -> EvidenceDocument | N
     )
 
 
-def review_items(db: Session, deal: Deal) -> list[delivery.TradeReviewItem]:
+def _batch_documents(
+    db: Session, deal: Deal, findings: list[Finding]
+) -> dict[UUID, EvidenceDocument]:
+    if not findings:
+        return {}
+    documents: dict[UUID, EvidenceDocument] = {}
+    for finding_id, document in db.execute(
+        select(FindingEvidence.finding_id, EvidenceDocument)
+        .join(
+            EvidenceDocument,
+            (FindingEvidence.evidence_id == EvidenceDocument.id)
+            & (FindingEvidence.workspace_id == EvidenceDocument.workspace_id)
+            & (FindingEvidence.deal_id == EvidenceDocument.deal_id),
+        )
+        .join(Evidence, Evidence.id == EvidenceDocument.id)
+        .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
+        .where(
+            FindingEvidence.workspace_id == deal.workspace_id,
+            FindingEvidence.deal_id == deal.id,
+            FindingEvidence.finding_id.in_([finding.id for finding in findings]),
+            EvidenceDocument.workspace_id == deal.workspace_id,
+            EvidenceDocument.deal_id == deal.id,
+            SourceSnapshot.source_system == SOURCE_SYSTEM,
+        )
+        .order_by(
+            FindingEvidence.finding_id,
+            EvidenceDocument.created_at.desc(),
+            EvidenceDocument.id.desc(),
+        )
+    ):
+        documents.setdefault(finding_id, document)
+    return documents
+
+
+def review_items(
+    db: Session,
+    deal: Deal,
+    *,
+    current_findings: list[Finding] | None = None,
+) -> list[delivery.TradeReviewItem]:
     if deal.lifecycle_state != "active":
         return []
+    if current_findings is None:
+        findings = list(_findings(db, deal))
+        documents = None
+    else:
+        findings = sorted(
+            [
+                finding
+                for finding in current_findings
+                if (
+                    finding.workspace_id == deal.workspace_id
+                    and finding.deal_id == deal.id
+                    and finding.check_key in ("market_export", "market_import")
+                    and finding.is_current
+                    and finding.status != "not_applicable"
+                )
+            ],
+            key=lambda finding: finding.check_key,
+            reverse=True,
+        )
+        documents = _batch_documents(db, deal, findings)
     return [
         delivery.TradeReviewItem(
             key=finding.check_key,
@@ -56,8 +115,10 @@ def review_items(db: Session, deal: Deal) -> list[delivery.TradeReviewItem]:
             document_id=doc.id if doc and doc.review_state == "pending" else None,
             filename=doc.filename if doc and doc.review_state == "pending" else None,
         )
-        for finding in _findings(db, deal)
-        for doc in [_document(db, deal, finding)]
+        for finding in findings
+        for doc in [
+            documents.get(finding.id) if documents is not None else _document(db, deal, finding)
+        ]
     ]
 
 
