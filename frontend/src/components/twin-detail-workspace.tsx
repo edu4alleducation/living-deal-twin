@@ -11,6 +11,7 @@ import { useApiReadVersion } from "@/lib/use-api-read-version";
 import type { Action, Claim, DealDetail, Evidence, Job, Requirement, RequirementReview, Stage, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
+import { EvidenceInvestigations } from "@/components/evidence-investigations";
 import { CounterpartyPanel } from "@/components/twin-context-panels";
 import { TwinOverview, type TwinPanel } from "@/components/twin-overview";
 import { ContextualActions, getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
@@ -590,6 +591,8 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       <ContextualActions {...actionProps} context="commercial" />
     </section> : null}
     {currentTab === "activity" ? <section className={styles.tabContent} aria-label="活动记录">
+      {sessionState.session?.capabilities.includes("evidence_investigation") && <EvidenceInvestigations
+        deal={deal} editable={sessionState.session.role !== "viewer"} onChanged={loadDeal} />}
       {!history && !historyError ? <LoadingBlock lines={5} /> : <TwinSection section="activity" deal={{ ...deal, activity: history?.items ?? [], activity_next_cursor: history?.next_cursor ?? null }} busyAction={busyAction}
         capabilities={sessionState.session?.capabilities ?? []} nativeEvidence={nativeEvidence}
         onEvidence={openEvidence} onDocument={openDocument} onUpload={beginUpload} onResolve={resolveAction}

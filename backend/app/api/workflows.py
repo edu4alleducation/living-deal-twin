@@ -815,6 +815,83 @@ def refresh_deal(
     )
 
 
+class InvestigationStep(StrictModel):
+    action: str
+    summary: str
+    source: uuid.UUID | None = None
+    name: str | None = None
+    page: int | None = None
+    version: str | None = None
+    url: str | None = None
+
+
+class InvestigationRun(StrictModel):
+    id: uuid.UUID
+    mode: Literal["fixed", "zhida"]
+    goal: str
+    status: Literal["queued", "running", "waiting", "succeeded", "needs_review", "cancelled"]
+    question: str | None = None
+    outcome: str | None = None
+    steps: list[InvestigationStep]
+    revision: int
+
+
+class InvestigationList(StrictModel):
+    enabled: bool
+    items: list[InvestigationRun]
+
+
+class InvestigationStart(StrictModel):
+    requirement_id: uuid.UUID | None = None
+
+
+class InvestigationReply(StrictModel):
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+@router.get("/deals/{deal_id}/investigations", response_model=InvestigationList)
+def investigations(deal_id: uuid.UUID, db: Session = Depends(get_db),
+                   identity: Identity = Depends(get_current_identity)) -> InvestigationList:
+    from app.services import evidence_investigation
+
+    deal = _get_deal(db, identity, deal_id)
+    return InvestigationList(
+        enabled=bool(evidence_investigation.policy(db.get(Workspace, deal.workspace_id))),
+        items=[InvestigationRun.model_validate(evidence_investigation.public_run(run))
+               for run in evidence_investigation.list_runs(db, deal)],
+    )
+
+
+@router.post("/deals/{deal_id}/investigations", response_model=InvestigationRun, status_code=202)
+def start_investigation(deal_id: uuid.UUID, body: InvestigationStart, db: Session = Depends(get_db),
+                        identity: Identity = Depends(get_current_identity)) -> InvestigationRun:
+    from app.services import evidence_investigation
+
+    deal = _get_deal(db, identity, deal_id)
+    run = evidence_investigation.start(db, identity, deal, body.requirement_id)
+    if run is None:
+        raise APIError(409, "investigation_unavailable", "请选择一项待核验且已审核的实测要求。")
+    result = InvestigationRun.model_validate(evidence_investigation.public_run(run))
+    db.commit()
+    return result
+
+
+@router.post("/deals/{deal_id}/investigations/{run_id}/reply", response_model=InvestigationRun)
+def reply_to_investigation(deal_id: uuid.UUID, run_id: uuid.UUID, body: InvestigationReply,
+                           db: Session = Depends(get_db),
+                           identity: Identity = Depends(get_current_identity)) -> InvestigationRun:
+    from app.services import evidence_investigation
+
+    deal = _get_deal(db, identity, deal_id)
+    mutations.require_editor(identity)
+    run = evidence_investigation.wake(db, identity, deal, answer=body.answer, run_id=run_id)
+    if run is None:
+        raise APIError(409, "investigation_not_waiting", "此核查已更新，请刷新后重试。")
+    result = InvestigationRun.model_validate(evidence_investigation.public_run(run))
+    db.commit()
+    return result
+
+
 class RequirementReviewRequest(RevisionRequest):
     decision: Literal["accept", "reject", "correct", "retire"]
     reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
@@ -831,12 +908,21 @@ def review_buyer_requirement(
     settings: Settings = Depends(get_settings),
 ) -> DealDetail:
     from app.integrations.feishu import enqueue_delivery_update
+    from app.services import evidence_investigation
     from app.services.requirement_review import review_requirement
 
     detail = review_requirement(
         db, identity, deal_id, requirement_id, body.base_revision, body.decision,
         body.reason, body.correction,
     )
+    deal = _get_deal(db, identity, deal_id)
+    if body.decision in {"accept", "correct"} and evidence_investigation.policy(db.get(Workspace, deal.workspace_id)):
+        recorded = db.scalar(select(DealEvent).where(
+            DealEvent.workspace_id == deal.workspace_id, DealEvent.deal_id == deal.id,
+            DealEvent.revision == detail.revision, DealEvent.sequence == 1,
+        ))
+        if recorded:
+            evidence_investigation.start(db, identity, deal, uuid.UUID(recorded.payload_json["requirement_id"]))
     enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, detail.revision, "requirement_reviewed")
     db.commit()
     return detail

@@ -610,6 +610,7 @@ def _ack_callback(
         callback.operation == "conversation"
         and not callback.parameters["addressed"]
         and not _thread_card(db, callback, identity.workspace_id)
+        and not _thread_card(db, callback, identity.workspace_id, ("investigation_update",))
         and not _uploaded_document(db, callback, identity.workspace_id)
         and not _reset_thread(db, callback, identity.workspace_id)
     ):
@@ -1049,6 +1050,8 @@ def _attach_pdf(
             attachment=(message_id, parameters["file_key"], parameters["filename"]),
         )
     intake = _thread_card(db, job, identity.workspace_id, INTAKE_OPERATIONS)
+    if not intake and (prompt := _thread_card(db, job, identity.workspace_id, ("investigation_update",))):
+        intake = _delivery_thread(db, settings, identity.workspace_id, uuid.UUID(prompt.parameters["deal_id"]))
     if intake:
         job.parameters = {**parameters, "reply_to": intake.parameters["sent_message_id"]}
         workflow = intake.parameters.get("workflow", "p100")
@@ -1078,6 +1081,10 @@ def _attach_pdf(
             )
         else:
             twin, finding = apply_demo_report(db, identity, target.id, file, filename)
+        if workflow == "performance":
+            from app.services.evidence_investigation import evidence_changed
+
+            evidence_changed(db, identity, twin, finding)
         return _report_result_card(db, settings, twin, finding)
     if getattr(settings, "feishu_document_agent", False):
         return _enquiry(
@@ -1946,6 +1953,18 @@ def _response_for(
         return _enquiry(db, settings, upstream, job, identity)
     if job.operation == "revise_enquiry":
         return _revise_enquiry(db, settings, upstream, job, identity)
+    if job.operation in {"conversation", "ask"} and (
+        prompt := _thread_card(db, job, identity.workspace_id, ("investigation_update",))
+    ):
+        from app.services.evidence_investigation import wake
+
+        deal = _get_deal(db, identity, uuid.UUID(prompt.parameters["deal_id"]))
+        if prompt.parameters.get("status") == "waiting" and wake(
+            db, identity, deal, answer=job.parameters["question"],
+            run_id=uuid.UUID(prompt.parameters["run_id"]), question_round=prompt.parameters["update"],
+        ):
+            job.parameters = {**job.parameters, "reply_to": prompt.parameters["sent_message_id"]}
+            return _text("已记录补充说明，继续核查证据。")
     if job.operation in {"conversation", "ask", "status"}:
         if card := _thread_card(db, job, identity.workspace_id):
             job.parameters = {
@@ -2001,6 +2020,10 @@ def _response_for(
             updated, finding = apply_demo_report(db, actor, deal.id, data, filename)
         else:
             raise APIError(409, "feishu_workflow_disabled", "此商机的文件处理流程未启用。")
+        if job.parameters["workflow"] == "performance":
+            from app.services.evidence_investigation import evidence_changed
+
+            evidence_changed(db, actor, updated, finding)
         job.parameters = {
             **job.parameters, "result_revision": updated.revision,
             "result_finding": finding.status, "result_message": finding.explanation,
@@ -2038,6 +2061,20 @@ def _response_for(
             job.parameters["report_id"], exhausted=job.attempts >= MAX_ATTEMPTS,
         )
         return _delivery_card(settings, deal, result) if result else None
+    if job.operation == "investigation_update":
+        from app.services.evidence_investigation import list_runs
+
+        run = next((run for run in list_runs(db, deal) if str(run.id) == job.parameters["run_id"]), None)
+        if (not run or run.status != job.parameters["status"]
+                or run.result_payload.get("question_rounds", 0) != job.parameters["update"]):
+            return None
+        state = run.result_payload
+        title = {"waiting": "证据核查待补充", "succeeded": "证据核查已更新",
+                 "needs_review": "证据核查待复核"}[run.status]
+        instruction = state.get("question") or state.get("outcome", "")
+        return _card(title, deal.title, _case_link(settings, deal.id),
+                     sections=(("核查事项", state["goal"]), ("下一步", instruction)),
+                     template="green" if run.status == "succeeded" else "orange")
     if job.operation == "delivery_update":
         if job.parameters.get("kind") == "trade_review":
             if int(job.parameters["revision"]) != deal.revision:
@@ -2354,7 +2391,7 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
             _finish_job(db, job, "workspace_cleared")
             return "skipped"
         message_id = upstream.send(job.chat_id, job.event_key, job.response, reply_to=reply_to)
-        if job.operation == "enquiry_prompt" or job.parameters.get("document_context") or (
+        if job.operation in {"enquiry_prompt", "investigation_update"} or job.parameters.get("document_context") or (
             job.response.get("delivery_context") and job.parameters.get("deal_id")
         ) or (
             job.parameters.get("answer_deals")
@@ -2391,7 +2428,9 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
     return "delivered"
 
 
-def drain_pending(db: Session, settings: Settings, *, limit: int = 5) -> dict[str, int]:
+def drain_pending(
+    db: Session, settings: Settings, *, limit: int = 5, investigate: bool = True,
+) -> dict[str, int]:
     results = {"delivered": 0, "retrying": 0, "failed": 0}
     if not settings.feishu_app_id or not settings.feishu_app_secret:
         return results
@@ -2404,6 +2443,10 @@ def drain_pending(db: Session, settings: Settings, *, limit: int = 5) -> dict[st
             outcome = _run_job(db, settings, upstream, job)
             if outcome != "skipped":
                 results[outcome] += 1
+        if investigate:
+            from app.services.evidence_investigation import process_one
+
+            process_one(db, settings, ProviderClient(client, settings))
     return results
 
 

@@ -105,6 +105,8 @@ def ingest_product_document(
     )
     db.add(row)
     db.flush()
+    from app.services.evidence_investigation import catalog_changed
+    catalog_changed(db, actor, product_id)
     if latest is not None:
         _invalidate_linked_findings(db, actor, latest, row)
     return row

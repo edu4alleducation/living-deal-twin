@@ -85,6 +85,14 @@ async function inBackendMode() {
 }
 
 const uncachedProductApi = {
+    getInvestigations: (dealId: string) =>
+        request<Schemas["InvestigationList"]>(`/deals/${id(dealId)}/investigations`),
+    startInvestigation: (dealId: string, requirementId?: string) =>
+        request<Schemas["InvestigationRun"]>(`/deals/${id(dealId)}/investigations`,
+            json("POST", { requirement_id: requirementId ?? null })),
+    replyToInvestigation: (dealId: string, runId: string, answer: string) =>
+        request<Schemas["InvestigationRun"]>(`/deals/${id(dealId)}/investigations/${id(runId)}/reply`,
+            json("POST", { answer })),
     searchCompliance: (params: ComplianceSearchParams = {}) =>
         request<ComplianceSearchResult>("/compliance/library/search" + query(params)),
     getComplianceFilters: () => request<ComplianceFilters>("/compliance/library/filters"),

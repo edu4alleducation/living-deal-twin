@@ -104,6 +104,10 @@ def current_session(
     )
     if context.membership.role == "owner" and (workspace.setup or {}).get(BASELINE):
         capabilities.append("demo_reset")
+    from app.services.evidence_investigation import policy as investigation_policy
+
+    if investigation_policy(workspace):
+        capabilities.append("evidence_investigation")
     return WebSession(
         user=SessionUser(
             id=context.user.id, display_name=context.user.display_name or "工作区成员"
