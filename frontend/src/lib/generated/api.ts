@@ -126,6 +126,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/compliance/library/references": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Compliance References */
+        get: operations["compliance_references_api_v1_compliance_library_references_get"];
+        put?: never;
+        /** Save Compliance Reference */
+        post: operations["save_compliance_reference_api_v1_compliance_library_references_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/compliance/library/search": {
         parameters: {
             query?: never;
@@ -1234,6 +1252,11 @@ export interface components {
             /** Id */
             id: string;
             /**
+             * In Workspace
+             * @default true
+             */
+            in_workspace: boolean;
+            /**
              * Kind
              * @enum {string}
              */
@@ -1259,6 +1282,17 @@ export interface components {
             id: string;
             /** Label */
             label: string;
+        };
+        /** ComplianceReferenceSaveRequest */
+        ComplianceReferenceSaveRequest: {
+            /** Reference Id */
+            reference_id: string;
+        };
+        /** ComplianceReferenceSaveResponse */
+        ComplianceReferenceSaveResponse: {
+            /** Already Added */
+            already_added: boolean;
+            item: components["schemas"]["ComplianceLibraryItem"];
         };
         /** ComplianceSearchResponse */
         ComplianceSearchResponse: {
@@ -3265,6 +3299,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComplianceFiltersResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compliance_references_api_v1_compliance_library_references_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+                country?: string | null;
+                industry?: ("machinery" | "electrical" | "textiles") | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceSearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_compliance_reference_api_v1_compliance_library_references_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComplianceReferenceSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceReferenceSaveResponse"];
                 };
             };
             /** @description Validation Error */

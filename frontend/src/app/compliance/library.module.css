@@ -604,3 +604,12 @@
     transition: none;
   }
 }
+
+.headingActions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; justify-content: flex-end; }
+.addReference { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 7px 11px; border: 1px solid #398bff; border-radius: 6px; background: linear-gradient(180deg,#168bff,#0064ef); color: #fff; font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.addReference:disabled { opacity: .5; cursor: default; }
+.addReference:focus-visible,.addedNotice button:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
+.addedNotice { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line-soft); color: #a8d6ff; font-size: 13px; }
+.addedNotice span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.addedNotice button { display: inline-flex; flex: 0 0 auto; border: 0; background: none; color: #61b9ff; cursor: pointer; font: inherit; }
+@media(max-width:700px) { .headingActions { justify-content: flex-start; width: 100%; } }

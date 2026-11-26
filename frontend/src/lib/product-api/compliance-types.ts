@@ -17,6 +17,8 @@ export type ComplianceSearchParams = {
   page?: number;
   page_size?: number;
 };
+export type ComplianceReferenceSearchParams = Pick<ComplianceSearchParams, "q" | "country" | "industry" | "page" | "page_size">;
+export type ComplianceReferenceSaveResult = { item: ComplianceLibraryItem; already_added: boolean };
 export type ComplianceSource = {
   id: string;
   label: string;
@@ -40,6 +42,7 @@ export type ComplianceLibraryItem = {
   companies: ComplianceOption[];
   sources: ComplianceSource[];
   reference: Entry | null;
+  in_workspace?: boolean;
 };
 export type ComplianceSearchResult = {
   items: ComplianceLibraryItem[];

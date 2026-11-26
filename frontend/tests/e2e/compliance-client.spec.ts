@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { productApi } from "../../src/lib/product-api/client";
+import { ApiError, peekApiRead, productApi } from "../../src/lib/product-api/client";
 import { readCache } from "../../src/lib/product-api/read-cache";
 
 test("compliance search passes combined filters and pagination without dropping Unicode", async () => {
@@ -38,4 +38,52 @@ test("compliance result cache separates pages and filters and clears at workspac
     if (windowDescriptor) Object.defineProperty(globalThis, "window", windowDescriptor);
     else Reflect.deleteProperty(globalThis, "window");
   }
+});
+
+test("compliance reference search rejects legacy catalog payloads before caching", async () => {
+  const originalFetch = globalThis.fetch;
+  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { value: {}, configurable: true });
+  const params = { q: "CE", country: "DE", industry: "machinery" as const, page: 1, page_size: 10 };
+  let calls = 0;
+  globalThis.fetch = async () => {
+    calls += 1;
+    return Response.json(calls === 1
+      ? { entries: [], reviewedOn: "2026-11-27" }
+      : { items: [], total: 0, page: 1, page_size: 10 });
+  };
+  readCache.setScope("compliance:legacy-response");
+  try {
+    const error = await productApi.searchComplianceReferences(params).then(() => null, reason => reason);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({
+      status: 502,
+      code: "invalid_response",
+      message: "合规资料服务返回的数据格式不正确，请重试。",
+    });
+    expect(peekApiRead("searchComplianceReferences", params)).toBeUndefined();
+    await expect(productApi.searchComplianceReferences(params)).resolves.toEqual({ items: [], total: 0, page: 1, page_size: 10 });
+    expect(calls).toBe(2);
+  } finally {
+    readCache.setScope(null);
+    globalThis.fetch = originalFetch;
+    if (windowDescriptor) Object.defineProperty(globalThis, "window", windowDescriptor);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+test("compliance reference search forwards filters and pagination", async () => {
+  const originalFetch = globalThis.fetch;
+  const urls: string[] = [];
+  const result = { items: [], total: 0, page: 2, page_size: 10 };
+  globalThis.fetch = async input => {
+    urls.push(String(input));
+    return Response.json(result);
+  };
+  try {
+    await expect(productApi.searchComplianceReferences({ q: "包装 & CE", country: "DE", industry: "machinery", page: 2, page_size: 10 })).resolves.toEqual(result);
+    const url = new URL(urls[0], "http://localhost");
+    expect(url.pathname).toBe("/api/v1/compliance/library/references");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ q: "包装 & CE", country: "DE", industry: "machinery", page: "2", page_size: "10" });
+  } finally { globalThis.fetch = originalFetch; }
 });

@@ -4,7 +4,7 @@ import type { Session, DealDetail, Knowledge, Claim, Connection, Member, Job, Ve
 import type { components } from '../generated/api';
 import type { Entry } from '@/app/compliance/catalog';
 import type { ComplianceDocumentType, ComplianceReviewStatus, ComplianceSearchParams } from './compliance-types';
-import { complianceFilters, normalizeComplianceCountry, searchComplianceFixtures, type ComplianceDealInput } from './compliance-fixtures';
+import { complianceFilters, complianceReferenceFixture, normalizeComplianceCountry, searchComplianceFixtures, type ComplianceDealInput } from './compliance-fixtures';
 import { markets } from '@/app/compliance/markets';
 import { addRecoveryReceipt, createScheduleFixture, deliveryView, fixedSlot, orderedSlots, reschedule, sameSlotList, scheduleView, type ScheduleFixtureState } from './schedule-fixtures';
 import changed from '../../../../docs/api-examples/deal-requirement-change.json';
@@ -63,6 +63,7 @@ type State = {
     versions:Map<string,DocumentSummary["latest_version"]>;
     downloads:Map<string,{versionId:string;expires:number}>;
     claimUploads:Map<string,string>;
+    savedComplianceReferences: string[];
     schedule: ScheduleFixtureState;
     onboarding: FixtureOnboardingView;
 };
@@ -341,7 +342,7 @@ function initial(): State {
     know.manufacturer = clone(deal.manufacturer);
     know.products = [clone(deal.product!)];
     const claims: Claim[] = [{ id: crypto.randomUUID(), subject: { type: 'product', id: deal.product!.id }, kind: 'product_spec', value: { attribute: '额定流量', value: '110', unit: 'm³/h' }, status: 'accepted', evidence_ids: [e200.id], supersedes_id: null, created_at: now(), reviewed_at: now() }];
-    return { session, deal, deliveryDeal, knowledge: know, claims, connections: [{ id: '00000000-0000-4000-8000-000000000900', provider: 'feishu', tenant_name: '华源流体', status: 'needs_setup', revision: 1, last_success_at: null, error_code: null, resources: [{ id: crypto.randomUUID(), resource_type: 'chat', external_id: 'oc_local_export_team', title: '海外业务协作群', enabled: true, access_status: 'unknown' }, { id: crypto.randomUUID(), resource_type: 'document', external_id: 'doc_local_p100', title: 'P100 产品与交付资料', enabled: true, access_status: 'unknown' }] }], members: [{ id: crypto.randomUUID(), user_id: session.user.id, display_name: session.user.display_name, feishu_open_id: 'ou_local_owner', role: 'owner', status: 'active', revision: 1 }], jobs: new Map(), uploads: new Map(), receipts: new Map(), expires: Date.now() + 8 * 3600000, signedOut: false,versions:new Map(deal.documents.map(d=>[d.latest_version.id,clone(d.latest_version)])),downloads:new Map(),claimUploads:new Map(), schedule: createScheduleFixture(session.user.id), onboarding: fixtureOnboarding(session.user.id) };
+    return { session, deal, deliveryDeal, savedComplianceReferences: [], knowledge: know, claims, connections: [{ id: '00000000-0000-4000-8000-000000000900', provider: 'feishu', tenant_name: '华源流体', status: 'needs_setup', revision: 1, last_success_at: null, error_code: null, resources: [{ id: crypto.randomUUID(), resource_type: 'chat', external_id: 'oc_local_export_team', title: '海外业务协作群', enabled: true, access_status: 'unknown' }, { id: crypto.randomUUID(), resource_type: 'document', external_id: 'doc_local_p100', title: 'P100 产品与交付资料', enabled: true, access_status: 'unknown' }] }], members: [{ id: crypto.randomUUID(), user_id: session.user.id, display_name: session.user.display_name, feishu_open_id: 'ou_local_owner', role: 'owner', status: 'active', revision: 1 }], jobs: new Map(), uploads: new Map(), receipts: new Map(), expires: Date.now() + 8 * 3600000, signedOut: false,versions:new Map(deal.documents.map(d=>[d.latest_version.id,clone(d.latest_version)])),downloads:new Map(),claimUploads:new Map(), schedule: createScheduleFixture(session.user.id), onboarding: fixtureOnboarding(session.user.id) };
 }
 function result(data: unknown, status = 200, cookie?: string): Response { const headers: Record<string, string> = { 'Cache-Control': 'no-store', 'X-Data-Source': 'fixtures' }; if (cookie)
     headers['Set-Cookie'] = cookie; return status === 204 ? new Response(null, { status, headers }) : Response.json(data, { status, headers }); }
@@ -691,12 +692,37 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
                 try { return dealEvidence(state!, evidenceId); }
                 catch { return undefined; }
             };
-            return finish(searchComplianceFixtures({ deals, baselineEntries: complianceBaseline.entries, params, resolveEvidence }));
+            return finish(searchComplianceFixtures({ deals, baselineEntries: complianceBaseline.entries, params, resolveEvidence, savedReferenceIds: state.savedComplianceReferences }));
+        }
+        if (key === 'compliance/library/references' && method === 'GET') {
+            const params = complianceSearchParams(url);
+            return finish(searchComplianceFixtures({ deals: [], baselineEntries: complianceBaseline.entries,
+                savedReferenceIds: state.savedComplianceReferences,
+                params: { scope: 'all', kind: 'requirements', q: params.q, country: params.country, industry: params.industry, page: params.page, page_size: params.page_size } }));
+        }
+        if (key === 'compliance/library/references' && method === 'POST') {
+            if (Object.keys(body).some(key => key !== 'reference_id') || typeof body.reference_id !== 'string' || !body.reference_id.trim() || body.reference_id.length > 256)
+                fail(422, 'validation_error', '请选择有效的合规参考。');
+            const item = complianceReferenceFixture({ deals: [], baselineEntries: complianceBaseline.entries,
+                savedReferenceIds: state.savedComplianceReferences }, body.reference_id.trim());
+            if (!item) fail(404, 'not_found', '未找到该合规参考。');
+            const alreadyAdded = Boolean(item.in_workspace);
+            if (!alreadyAdded) state.savedComplianceReferences.push(item.id);
+            return finish({ item: { ...item, in_workspace: true }, already_added: alreadyAdded });
         }
         if (key === 'compliance/library/filters' && method === 'GET') {
             const deals = [state.deal, state.deliveryDeal] as unknown as ComplianceDealInput[];
             const countryLabels = Object.fromEntries(markets.map(market => [market.code, market.name]));
-            return finish(complianceFilters(deals, countryLabels));
+            const filters = complianceFilters(deals, countryLabels);
+            const countryIds = new Set(filters.countries.map(item => item.id));
+            for (const referenceId of state.savedComplianceReferences) {
+                const item = complianceReferenceFixture({ deals: [], baselineEntries: complianceBaseline.entries }, referenceId);
+                if (item?.country && !countryIds.has(item.country)) {
+                    filters.countries.push({ id: item.country, label: countryLabels[item.country] ?? item.country });
+                    countryIds.add(item.country);
+                }
+            }
+            return finish(filters);
         }
         if (path[0] === 'compliance' && path.length === 3 && method === 'GET')
             return finish({ entries: complianceBaseline.entries[`${path[1]}:${path[2]}`] ?? [], reviewedOn: complianceBaseline.reviewedOn });

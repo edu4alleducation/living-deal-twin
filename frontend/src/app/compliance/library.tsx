@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
+import { useSession } from "@/components/app-shell";
+import { ComplianceReferencePicker } from "./reference-picker";
 import { CollectionPagination } from "@/components/collection-pagination";
 import { Icon } from "@/components/ui";
 import {
@@ -85,10 +87,6 @@ function reviewLabel(value: ComplianceReviewStatus | null) {
   return reviewStatusLabels[value] ?? value;
 }
 
-function kindLabel(kind: ComplianceLibraryItem["kind"]) {
-  return kind === "requirement" ? "合规要求" : kind === "document" ? "证据文档" : "通用参考";
-}
-
 function twinHref(item: ComplianceLibraryItem) {
   if (!item.twin || (item.kind !== "requirement" && item.kind !== "document")) return null;
   const twinId = encodeURIComponent(item.twin.id);
@@ -119,6 +117,10 @@ export function ComplianceLibrary({
   country?: string;
   onCountryChange: (country: string | undefined) => void;
 }) {
+  const { session } = useSession();
+  const canAdd = session?.role === "owner" || session?.role === "editor";
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [lastAdded, setLastAdded] = useState<ComplianceLibraryItem | null>(null);
   const [scope, setScope] = useState<Scope>("deals");
   const [kind, setKind] = useState<Kind>("requirements");
   const [query, setQuery] = useState("");
@@ -319,16 +321,32 @@ export function ComplianceLibrary({
   const canNext = effectivePageIndex < pageCount - 1;
   const activeCount = activeFilters.length;
 
+  function viewAddedReference() {
+    if (!lastAdded) return;
+    resetPagination();
+    setScope("deals");
+    setKind("requirements");
+    setFilters({});
+    setQuery(lastAdded.title);
+    setDebouncedQuery(lastAdded.title);
+    onCountryChange(lastAdded.country ?? undefined);
+    setLastAdded(null);
+  }
+
   return <section className={styles.library} aria-labelledby="compliance-library-title">
     <header className={styles.heading}>
       <div>
         <h2 id="compliance-library-title">合规资料库</h2>
       </div>
+      <div className={styles.headingActions}>
       <div className={styles.scopeTabs} role="tablist" aria-label="合规资料范围">
         <button type="button" role="tab" aria-selected={scope === "deals"} onClick={() => changeScope("deals")}>本工作区</button>
         <button type="button" role="tab" aria-selected={scope === "all"} onClick={() => changeScope("all")}>探索全部</button>
       </div>
+      <button type="button" className={styles.addReference} onClick={() => setPickerOpen(true)} disabled={!canAdd} title={canAdd ? undefined : "需要工作区编辑权限"}><Icon name="plus" size={16} />添加合规资料</button>
+      </div>
     </header>
+    {lastAdded ? <div className={styles.addedNotice} role="status"><span>已添加：{lastAdded.title}</span><button type="button" onClick={viewAddedReference}>查看</button><button type="button" onClick={() => setLastAdded(null)} aria-label="关闭添加提示"><Icon name="close" size={14} /></button></div> : null}
 
     <div className={styles.toolbar}>
       <div className={styles.kindTabs} role="tablist" aria-label="合规资料类型">
@@ -378,7 +396,7 @@ export function ComplianceLibrary({
     </div> : null}
 
     <div className={styles.resultsHeader}>
-      <div><h3>{kind === "requirements" ? "合规要求" : "证据文档"}</h3><span>{scope === "deals" ? "当前工作区" : "全部资料"}</span></div>
+      <h3>匹配结果</h3>
       {showResultsLoading && currentResult ? <span className={styles.refreshNote} role="status">正在更新…</span> : currentResult ? <span className={styles.total}>{currentResult.total} 条</span> : null}
     </div>
     <div ref={resultsRef} className={styles.results} role="region" aria-label="合规资料结果" tabIndex={0} data-compliance-list-scroll aria-live="polite" aria-busy={showResultsLoading}>
@@ -400,6 +418,7 @@ export function ComplianceLibrary({
         label="合规资料分页"
       />
     </div> : null}
+    {pickerOpen && visible ? <ComplianceReferencePicker country={country} onClose={() => setPickerOpen(false)} onAdded={setLastAdded} /> : null}
   </section>;
 }
 
@@ -438,7 +457,7 @@ function ComplianceResult({ item }: { item: ComplianceLibraryItem }) {
       <summary>
         <div className={styles.resultSummary}>
           <div className={styles.resultTitle}>
-            <div className={styles.resultMeta}><span className={styles.kindLabel}>{kindLabel(item.kind)}</span>{resultStatus ? <span className={styles.status} data-status={(item.kind === "document" ? item.review_status : item.status) ?? ""}>{resultStatus}</span> : null}</div>
+            {item.kind === "reference" || resultStatus ? <div className={styles.resultMeta}>{item.kind === "reference" ? <span className={styles.kindLabel}>通用参考</span> : null}{resultStatus ? <span className={styles.status} data-status={(item.kind === "document" ? item.review_status : item.status) ?? ""}>{resultStatus}</span> : null}</div> : null}
             <h4>{item.title}</h4>
             <p className={styles.resultContext}>{[item.country, item.twin?.label, item.product?.label].filter(Boolean).join(" · ")}</p>
           </div>

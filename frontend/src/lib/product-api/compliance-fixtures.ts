@@ -99,6 +99,7 @@ export type ComplianceFixtureSearchInput = {
   learnedReferences?: readonly ComplianceLearnedReference[];
   resolveEvidence?: ComplianceEvidenceResolver;
   params?: ComplianceSearchParams;
+  savedReferenceIds?: readonly string[];
 };
 
 type FixtureLibraryItem = ComplianceLibraryItem & { finding_key: string | null };
@@ -378,6 +379,7 @@ function referenceItem(id: string, country: string, entry: Entry): FixtureLibrar
     companies: [],
     sources: referenceSources(id, entry),
     reference: { ...entry },
+    in_workspace: !id.startsWith("baseline:"),
   };
 }
 
@@ -446,21 +448,39 @@ function stableItemOrder(left: ComplianceLibraryItem, right: ComplianceLibraryIt
   return left.title.toLocaleLowerCase().localeCompare(right.title.toLocaleLowerCase()) || left.id.localeCompare(right.id);
 }
 
+function referenceIdentity(country: string | null, entry: Entry): string {
+  return JSON.stringify([country, entry.title, entry.scope, entry.responsibility, entry.detail,
+    entry.documents, entry.source, entry.alternate, entry.discoveredBy, entry.kind]);
+}
+
 function baselineItems(
   entries: Readonly<Record<string, readonly Entry[]>> | undefined,
   learnedReferences: readonly ComplianceLearnedReference[] | undefined,
   params: ComplianceSearchParams,
+  savedReferenceIds: readonly string[] = [],
 ): FixtureLibraryItem[] {
-  if (params.scope !== "all" || (params.kind ?? "requirements") !== "requirements" || linkedFilterPresent(params)) return [];
+  if ((params.kind ?? "requirements") !== "requirements" || linkedFilterPresent(params)) return [];
   const countryFilter = normalizeComplianceCountry(params.country);
   const industryFilter = params.industry?.toLowerCase();
   const items: FixtureLibraryItem[] = [];
+  const savedKeys = new Set<string>();
+  for (const [key, values] of Object.entries(entries ?? {})) {
+    const [rawCountry, rawIndustry] = key.split(":", 2);
+    const country = normalizeComplianceCountry(rawCountry);
+    values.forEach((entry, index) => {
+      if (country && savedReferenceIds.includes(`baseline:v1:${country}:${rawIndustry?.toLowerCase()}:${index}`)) savedKeys.add(referenceIdentity(country, entry));
+    });
+  }
   for (const [key, values] of Object.entries(entries ?? {})) {
     const [rawCountry, rawIndustry] = key.split(":", 2);
     const country = normalizeComplianceCountry(rawCountry);
     const industry = rawIndustry?.toLowerCase();
     if (!country || !industry || (countryFilter && country !== countryFilter) || (industryFilter && industry !== industryFilter)) continue;
-    values.forEach((entry, index) => items.push(referenceItem(`baseline:v1:${country}:${industry}:${index}`, country, entry)));
+    values.forEach((entry, index) => {
+      const item = referenceItem(`baseline:v1:${country}:${industry}:${index}`, country, entry);
+      item.in_workspace = savedKeys.has(referenceIdentity(country, entry));
+      if (params.scope === "all" || item.in_workspace) items.push(item);
+    });
   }
   for (const learned of learnedReferences ?? []) {
     const country = normalizeComplianceCountry(learned.country);
@@ -500,12 +520,18 @@ export function searchComplianceFixtures(input: ComplianceFixtureSearchInput): C
   }
 
   if (kind === "requirements") {
-    for (const item of baselineItems(input.baselineEntries, input.learnedReferences, { ...params, kind })) add(item);
+    for (const item of baselineItems(input.baselineEntries, input.learnedReferences, { ...params, kind }, input.savedReferenceIds)) add(item);
   }
   const { page, pageSize } = pagination(params);
+  const uniqueReferences = new Map<string, FixtureLibraryItem>();
+  for (const item of items.filter(item => item.kind === "reference").sort(stableItemOrder)) {
+    const key = referenceIdentity(item.country, item.reference!);
+    const previous = uniqueReferences.get(key);
+    if (!previous || (item.in_workspace && !previous.in_workspace)) uniqueReferences.set(key, item);
+  }
   const ordered = [
     ...items.filter(item => item.kind !== "reference").sort(stableItemOrder),
-    ...items.filter(item => item.kind === "reference").sort(stableItemOrder),
+    ...uniqueReferences.values(),
   ];
   const total = ordered.length;
   const start = (page - 1) * pageSize;
@@ -534,4 +560,8 @@ export function complianceFilters(deals: readonly ComplianceDealInput[], country
     twins: [...twins.values()].sort(sort),
     countries: [...countries.values()].sort(sort),
   };
+}
+
+export function complianceReferenceFixture(input: ComplianceFixtureSearchInput, referenceId: string): ComplianceLibraryItem | undefined {
+  return baselineItems(input.baselineEntries, input.learnedReferences, { scope: "all", kind: "requirements" }, input.savedReferenceIds).find(item => item.id === referenceId);
 }

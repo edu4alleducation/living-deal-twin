@@ -1,6 +1,6 @@
 import { defaultReadPolicy, readCache, readKey } from "./read-cache";
 import type { components } from "@/lib/generated/api";
-import type { ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters } from "./compliance-types";
+import type { ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters, ComplianceReferenceSearchParams, ComplianceReferenceSaveResult } from "./compliance-types";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
 import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
@@ -96,6 +96,18 @@ const uncachedProductApi = {
     searchCompliance: (params: ComplianceSearchParams = {}) =>
         request<ComplianceSearchResult>("/compliance/library/search" + query(params)),
     getComplianceFilters: () => request<ComplianceFilters>("/compliance/library/filters"),
+    searchComplianceReferences: (params: ComplianceReferenceSearchParams = {}) =>
+        request<ComplianceSearchResult>("/compliance/library/references" + query(params)).then(result => {
+            if (!Array.isArray(result.items)
+                || !Number.isInteger(result.total) || result.total < 0
+                || !Number.isInteger(result.page) || result.page < 1
+                || !Number.isInteger(result.page_size) || result.page_size < 1) {
+                throw new ApiError(502, "invalid_response", "合规资料服务返回的数据格式不正确，请重试。");
+            }
+            return result;
+        }),
+    addComplianceReference: (referenceId: string) =>
+        request<ComplianceReferenceSaveResult>("/compliance/library/references", json("POST", { reference_id: referenceId })),
     async getCompanyRelationships(): Promise<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }> {
         const result = await request<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }>("/compliance/relationships");
         return { items: result.items.map(item => ({ ...item, company: source === "backend" ? backendCompany(item.company) : item.company })) };
@@ -355,7 +367,7 @@ const cachedReadNames = [
     "listDeals", "getDeal", "getCompanyRelationships", "getComplianceCatalog",
     "getDelivery", "getSchedule", "getActivity", "listCompanies", "getSharedEvidence",
     "getCompany", "getKnowledge", "getClaims", "getDocuments", "getEvidence", "getConnections",
-    "getMembers", "getOnboarding", "searchCompliance", "getComplianceFilters",
+    "getMembers", "getOnboarding", "searchCompliance", "getComplianceFilters", "searchComplianceReferences",
 ] as const satisfies readonly (keyof typeof uncachedProductApi)[];
 export type CachedReadName = typeof cachedReadNames[number];
 type ReadArgs<K extends CachedReadName> = Parameters<typeof uncachedProductApi[K]>;

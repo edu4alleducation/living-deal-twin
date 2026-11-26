@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
@@ -33,6 +34,7 @@ from app.db.workflows import EvidenceDocument
 from app.integrations.due_diligence import MARKETS, market_key, market_label
 from app.integrations.import_clearance import EU
 from app.integrations.providers import API_RESPONSE_LOCATOR
+from app.services.compliance_selections import saved_reference_ids
 
 router = APIRouter(prefix="/api/v1/compliance/library", tags=["compliance library"])
 
@@ -72,6 +74,7 @@ class ComplianceLibraryItem(StrictModel):
     sources: list[ComplianceSource] = Field(default_factory=list)
     reference: dict[str, Any] | None = None
     finding_key: str | None = None
+    in_workspace: bool = True
 
 
 class ComplianceSearchResponse(StrictModel):
@@ -1080,7 +1083,22 @@ def _reference_item(
         sources=sources,
         reference=entry,
         finding_key=None,
+        in_workspace=not item_id.startswith("baseline:"),
     )
+
+
+def _reference_identity(country: str | None, entry: dict[str, Any]) -> tuple[str | None, str]:
+    return country, json.dumps(entry, ensure_ascii=False, sort_keys=True)
+
+
+def deduplicate_references(items: list[ComplianceLibraryItem]) -> list[ComplianceLibraryItem]:
+    unique: dict[tuple[str | None, str], ComplianceLibraryItem] = {}
+    for item in items:
+        key = _reference_identity(item.country, item.reference or {})
+        previous = unique.get(key)
+        if previous is None or (item.in_workspace and not previous.in_workspace):
+            unique[key] = item
+    return list(unique.values())
 
 
 def _entry_matches(entry: dict[str, Any], q: str) -> bool:
@@ -1122,10 +1140,21 @@ def _reference_entries(
     baseline = next((row for row in rows if row.id == "baseline:v1"), None)
     learned_rows = [row for row in rows if row.kind == "learned"]
     result: list[ComplianceLibraryItem] = []
+    saved = saved_reference_ids(db, workspace_id)
+    saved_keys: set[tuple[str | None, str]] = set()
     country_key = _country_key(country)
     if baseline is not None and isinstance(baseline.payload, dict):
         entries = baseline.payload.get("entries", {})
         if isinstance(entries, dict):
+            for key, values in entries.items():
+                if not isinstance(key, str) or ":" not in key or not isinstance(values, list):
+                    continue
+                market, entry_industry = key.split(":", 1)
+                normalized_market = _country_key(market)
+                for index, value in enumerate(values):
+                    item_id = f"baseline:v1:{normalized_market or market}:{entry_industry}:{index}"
+                    if item_id in saved and isinstance(value, dict):
+                        saved_keys.add(_reference_identity(normalized_market, value))
             for market_industry, values in entries.items():
                 if not isinstance(market_industry, str) or ":" not in market_industry:
                     continue
@@ -1141,7 +1170,9 @@ def _reference_entries(
                     if not isinstance(value, dict) or (q and not _entry_matches(value, q)):
                         continue
                     item_id = f"baseline:v1:{normalized_market or market}:{entry_industry}:{index}"
-                    result.append(_reference_item(item_id, dict(value), normalized_market))
+                    item = _reference_item(item_id, dict(value), normalized_market)
+                    item.in_workspace = _reference_identity(normalized_market, value) in saved_keys
+                    result.append(item)
     for row in learned_rows:
         payload = row.payload if isinstance(row.payload, dict) else {}
         normalized_market = (
@@ -1165,6 +1196,9 @@ def _reference_entries(
         if payload.get("zhihu_url"):
             entry["discoveredBy"] = ["知乎发现", payload["zhihu_url"]]
         result.append(_reference_item(f"learned:{row.id}", entry, normalized_market))
+    for item in result:
+        if item.id in saved:
+            item.in_workspace = True
     result.sort(key=lambda item: (item.country or "", item.title.casefold(), item.id))
     return result
 
@@ -1298,6 +1332,11 @@ def _filters(db: Session, workspace_id: uuid.UUID) -> ComplianceFiltersResponse:
         for jurisdiction, market in country_rows
         if (key := _country_key(jurisdiction or market)) is not None
     }
+    countries.update(
+        item.country
+        for item in _reference_entries(db, workspace_id, q=None, country=None, industry=None)
+        if item.in_workspace and item.country
+    )
     return ComplianceFiltersResponse(
         companies=[_option(company_id, label) for company_id, label in company_rows],
         products=[_option(product_id, label) for product_id, label in product_rows],
@@ -1326,8 +1365,7 @@ def search_compliance(
     normalized_q = q.strip() if q and q.strip() else None
     offset = (page - 1) * page_size
     include_references = (
-        scope == "all"
-        and kind == "requirements"
+        kind == "requirements"
         and company_id is None
         and product_id is None
         and twin_id is None
@@ -1345,6 +1383,9 @@ def search_compliance(
         if include_references
         else []
     )
+    if scope == "deals":
+        references = [item for item in references if item.in_workspace]
+    references = deduplicate_references(references)
     deal_total, deal_items = _search_deals(
         db,
         identity.workspace_id,

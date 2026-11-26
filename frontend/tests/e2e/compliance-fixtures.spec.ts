@@ -304,3 +304,29 @@ test("explicit jurisdictions take precedence over the Twin market and unrelated 
   }
   expect(complianceFilters([input]).countries).toEqual([{ id: "CN", label: "CN" }]);
 });
+
+
+test("workspace fixture references include saved selections and agent references without the global catalogue", () => {
+  const saved = "baseline:v1:DE:machinery:0";
+  const baselineEntries = { "DE:machinery": [{ title: "Selected rule", scope: "EU", responsibility: "Supplier", detail: "Read the source", documents: [], source: ["Source", "https://example.test/selected"] as const }],
+    "CA:machinery": [{ title: "Unselected rule", scope: "Canada", responsibility: "Supplier", detail: "Other reference", documents: [], source: ["Source", "https://example.test/other"] as const }] };
+  const result = searchComplianceFixtures({ deals: [], baselineEntries, savedReferenceIds: [saved], params: { scope: "deals" } });
+  expect(result.items.map(item => item.id)).toEqual([saved]);
+  expect(result.items[0].in_workspace).toBe(true);
+  expect(result.items[0].status).toBeNull();
+  const explore = searchComplianceFixtures({ deals: [], baselineEntries, savedReferenceIds: [saved], params: { scope: "all" } });
+  expect(explore.total).toBe(2);
+  expect(explore.items.find(item => item.id === "baseline:v1:CA:machinery:0")?.in_workspace).toBe(false);
+  expect(searchComplianceFixtures({ deals: [], baselineEntries, savedReferenceIds: [saved], params: { twin_id: "unlinked-twin" } }).total).toBe(0);
+});
+
+
+test("identical cross-industry fixture references share a workspace save", () => {
+  const entry = { title: "Common import reference", scope: "Importers", responsibility: "Importer", detail: "Import guidance", documents: [], source: ["Authority", "https://example.test/import"] as const };
+  const input = { deals: [], baselineEntries: { "DE:machinery": [entry], "DE:electrical": [entry] }, savedReferenceIds: ["baseline:v1:DE:machinery:0"] };
+  expect(searchComplianceFixtures({ ...input, params: { scope: "all" } }).total).toBe(1);
+  expect(searchComplianceFixtures(input).total).toBe(1);
+  const electrical = searchComplianceFixtures({ ...input, params: { scope: "all", industry: "electrical" } });
+  expect(electrical.total).toBe(1);
+  expect(electrical.items[0].in_workspace).toBe(true);
+});

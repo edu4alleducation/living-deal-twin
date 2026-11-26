@@ -9,6 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.compliance_saved import router as compliance_saved_router
 from app.api.compliance_search import router as compliance_search_router
 from app.api.delivery import router as delivery_router
 from app.api.operations import router as operations_router
@@ -54,6 +55,7 @@ def create_app() -> FastAPI:
         redoc_url="/redoc",
     )
     app.include_router(compliance_search_router)
+    app.include_router(compliance_saved_router)
     app.include_router(router)
     app.include_router(web_session_router)
     app.include_router(workflow_router)

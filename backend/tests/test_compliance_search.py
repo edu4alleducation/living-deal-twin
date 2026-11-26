@@ -579,3 +579,60 @@ def test_source_url_search_matches_the_visible_source_in_both_views(compliance_a
         )
         assert response.status_code == 200, response.text
         assert response.json()["total"] == expected
+
+
+def test_workspace_library_includes_explicitly_saved_references_only(compliance_api):
+    client, _engine, factory, _app = compliance_api
+    reference_id = "baseline:v1:DE:machinery:0"
+    before = client.get("/api/v1/compliance/library/search").json()
+    assert reference_id not in {item["id"] for item in before["items"]}
+    with factory() as db:
+        workspace = db.get(Workspace, WORKSPACE_A)
+        workspace.setup = {"compliance_reference_ids": [reference_id]}
+        db.commit()
+    after = client.get("/api/v1/compliance/library/search").json()
+    assert after["total"] == before["total"] + 1
+    saved = next(item for item in after["items"] if item["id"] == reference_id)
+    assert saved["in_workspace"] is True
+    assert saved["status"] is None
+    assert saved["sources"][0]["url"] == "https://eur-lex.europa.eu/example"
+    linked = client.get(
+        "/api/v1/compliance/library/search", params={"twin_id": str(DEAL_ID)}
+    ).json()
+    assert reference_id not in {item["id"] for item in linked["items"]}
+
+
+def test_agent_learned_references_are_in_workspace_and_foreign_saves_are_not(compliance_api):
+    client, _engine, factory, _app = compliance_api
+    with factory() as db:
+        db.get(Workspace, WORKSPACE_B).setup = {
+            "compliance_reference_ids": ["baseline:v1:DE:machinery:0"]
+        }
+        db.add(
+            ComplianceLibrary(
+                id="own-agent-reference",
+                workspace_id=WORKSPACE_A,
+                kind="learned",
+                payload={
+                    "key": "packing-guidance",
+                    "title": "Agent packing reference",
+                    "jurisdiction": "EU",
+                    "detail": "Packaging guidance",
+                    "source": ["Authority", "https://example.test/guidance"],
+                },
+            )
+        )
+        db.add(
+            ComplianceLibrary(
+                id="foreign-agent-reference",
+                workspace_id=WORKSPACE_B,
+                kind="learned",
+                payload={"key": "foreign", "title": "Foreign reference", "jurisdiction": "EU"},
+            )
+        )
+        db.commit()
+    response = client.get("/api/v1/compliance/library/search").json()
+    ids = {item["id"] for item in response["items"]}
+    assert "learned:own-agent-reference" in ids
+    assert "learned:foreign-agent-reference" not in ids
+    assert "baseline:v1:DE:machinery:0" not in ids
