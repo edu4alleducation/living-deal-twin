@@ -554,11 +554,7 @@ def seed(workspace_id, folder, apply):
         )
         capture_baseline(db, workspace.id, [deal.id for deal in new])
         settings = get_settings()
-        if (
-            not already_seeded
-            and settings.feishu_calendar_id
-            and settings.feishu_workspace_id == workspace_id
-        ):
+        if settings.feishu_calendar_id and settings.feishu_workspace_id == workspace_id:
             anchor = db.scalars(
                 select(FeishuInbox)
                 .where(
