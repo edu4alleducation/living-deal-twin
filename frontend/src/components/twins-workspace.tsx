@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { CountedPage, DealListItem, Lifecycle, Stage } from "@/lib/product-api/types";
 import { EmptyState, ErrorState, Icon, LoadingBlock, recommendationLabel, stageLabel } from "@/components/ui";
-import { shortRecordId } from "@/lib/display-format";
+import { getListNextStep } from "@/lib/deal-presentation";
 
 import { CollectionPagination } from "@/components/collection-pagination";
 import { PageEntrance } from "@/components/page-entrance";
@@ -216,19 +216,16 @@ export function TwinsWorkspace() {
 function DealCard({ deal }: { deal: DealListItem }) {
   const activeJob = deal.active_jobs[0];
   const counterparty = visibleCounterparty(deal);
-  return <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, lifecycleLabel(deal.status), `评估建议：${recommendationLabel(deal.recommendation_state)}`, `商业阶段：${stageLabel(deal.commercial_stage)}`, `下一步：${deal.next_action?.title ?? "暂无开放行动"}`, `最近更新：${relativeDate(deal.updated_at)}`].filter(Boolean).join(" · ")} className={`signal-card ${styles.deal}`}>
+  const nextStep = getListNextStep(deal);
+  return <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, lifecycleLabel(deal.status), `评估建议：${recommendationLabel(deal.recommendation_state)}`, `商业阶段：${stageLabel(deal.commercial_stage)}`, `下一步：${nextStep}`, `最近更新：${relativeDate(deal.updated_at)}`].filter(Boolean).join(" · ")} className={`signal-card ${styles.deal}`}>
     <div className={styles.dealPrimary}>
       <h3 title={deal.title}>{deal.title}</h3>
       {counterparty ? <p className={styles.counterparty}>{counterparty}</p> : null}
-      <div className={styles.primaryMeta}>
-        <span className={styles.status} data-state={deal.status}><i aria-hidden="true" />{lifecycleLabel(deal.status)}</span>
-        {activeJob ? <span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span> : null}
-        <span className={styles.recordId} title={`记录 ID：${deal.id}`}>ID {shortRecordId(deal.id)}</span>
-      </div>
+      {activeJob ? <div className={styles.primaryMeta}><span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span></div> : null}
     </div>
     <div className={styles.dealMeta}><span className={styles.mobileLabel}>评估建议</span><span className={styles.recommendation} data-state={deal.recommendation_state}>{recommendationDisplay(deal.recommendation_state)}</span></div>
     <div className={styles.dealMeta}><span className={styles.mobileLabel}>商业阶段</span><span className={styles.stage}>{stageLabel(deal.commercial_stage)}</span></div>
-    <div className={styles.next}><span className={styles.mobileLabel}>下一步</span><span className={styles.nextText}>{deal.next_action ? deal.next_action.title : "暂无开放行动"}</span></div>
+    <div className={styles.next}><span className={styles.mobileLabel}>下一步</span><span className={styles.nextText}>{nextStep}</span></div>
     <div className={styles.date}><span className={styles.mobileLabel}>最近更新</span>{relativeDate(deal.updated_at)}</div>
     <span className={styles.arrow} aria-hidden="true"><Icon name="arrow" size={18} /></span>
   </Link>;

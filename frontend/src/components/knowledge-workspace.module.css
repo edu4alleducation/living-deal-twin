@@ -1520,3 +1520,152 @@
     padding: 13px;
   }
 }
+
+/* Product detail uses one readable type scale across all four tabs. */
+.productHeroName {
+  font-size: 24px;
+  font-weight: 500;
+  line-height: 1.25;
+}
+.productHeroName span {
+  font-size: 18px;
+  font-weight: 500;
+}
+.productHeroDescription {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.productHeroMeta {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.productHeroMeta strong {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.productTab {
+  min-height: 40px;
+  padding-inline: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.tabCount {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+}
+.productTabPanel {
+  font-size: 14px;
+  line-height: 1.4;
+}
+.productTabPanel .panelTitle {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.productTabPanel .panelDescription {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.productTabPanel .summaryCard span,
+.productTabPanel .overviewAttributes .attributeLabel,
+.productTabPanel .attributeLabel,
+.productTabPanel .factTableHeader,
+.productTabPanel .documentHeader,
+.productTabPanel .documentMeta,
+.productTabPanel .documentVersion,
+.productTabPanel .documentSource,
+.productTabPanel .factSources,
+.productTabPanel .claimEvidenceCount,
+.productTabPanel .claimReviewed,
+.productTabPanel .claimPermission,
+.productTabPanel .factHistory {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.productTabPanel .summaryCard strong,
+.productTabPanel .overviewAttributes .attributeValue,
+.productTabPanel .attributeValue,
+.productTabPanel .factValue {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.productTabPanel .documentTitle,
+.productTabPanel .factKind,
+.productTabPanel .claimKind {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.productTabPanel .claimSummary {
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.productTabPanel .attributeEmpty,
+.productTabPanel .compactEmptyState p {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.productTabPanel .documentOpen,
+.productTabPanel .evidenceButton,
+.productTabPanel .formLabel,
+.productTabPanel :global(.product-button) {
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.productTabPanel :global(.product-field) {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.productTabPanel :global(.product-status) {
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.35;
+}
+.evidenceInspector .inspectorTitle {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.evidenceInspector .inspectorDescription,
+.evidenceInspector .inspectorMeta,
+.evidenceInspector .inspectorSourceMeta {
+  font-size: 12px;
+  line-height: 1.4;
+}
+.evidenceInspector .inspectorQuote,
+.evidenceInspector .inspectorTranslation {
+  font-size: 14px;
+  line-height: 1.6;
+}
+.jobNotice {
+  font-size: 13px;
+  line-height: 1.4;
+}
+@media (max-width: 720px) {
+  .productHeroName {
+    font-size: 21px;
+  }
+  .productTab {
+    padding-inline: 10px;
+    font-size: 13px;
+  }
+  .productTabPanel .panelTitle {
+    font-size: 17px;
+  }
+}
+@media (max-width: 560px) {
+  .productHeroName {
+    font-size: 20px;
+  }
+  .productHeroName span {
+    font-size: 16px;
+  }
+}
