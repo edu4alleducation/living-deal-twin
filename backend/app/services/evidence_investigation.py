@@ -441,6 +441,18 @@ def model_decision(provider, criterion, state):
 def advance(tools: Tools, state: dict, provider) -> tuple[str, dict]:
     """Execute at most one decision, returning the persisted state and its next status."""
     steps = list(state["steps"])
+    hits = {
+        (hit["source"], hit["page"]) for step in steps for hit in step["result"].get("hits", [])
+    }
+    evaluated = {
+        (step["result"].get("source"), step["result"].get("page"))
+        for step in steps
+        if step["input"]["action"] == "evaluate"
+    }
+    results = {step["result"]["passes"] for step in steps if "passes" in step["result"]}
+    incomplete = any(step["result"].get("error") == "incomplete_pdf" for step in steps)
+    if hits and hits <= evaluated and len(results) == 1 and not incomplete:
+        return "proposed", state
     if (
         len(steps) + len(state.get("history", [])) >= TOOL_LIMIT
         or state["decisions"] >= DECISION_LIMIT
