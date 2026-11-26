@@ -3,6 +3,9 @@ import 'server-only';
 import type { Session, DealDetail, Knowledge, Claim, Connection, Member, Job, VersionedSubject, DocumentSummary, Activity, ClaimValue, CompanyDetail, CompanySummary, Evidence } from './types';
 import type { components } from '../generated/api';
 import type { Entry } from '@/app/compliance/catalog';
+import type { ComplianceDocumentType, ComplianceReviewStatus, ComplianceSearchParams } from './compliance-types';
+import { complianceFilters, normalizeComplianceCountry, searchComplianceFixtures, type ComplianceDealInput } from './compliance-fixtures';
+import { markets } from '@/app/compliance/markets';
 import { addRecoveryReceipt, createScheduleFixture, deliveryView, fixedSlot, orderedSlots, reschedule, sameSlotList, scheduleView, type ScheduleFixtureState } from './schedule-fixtures';
 import changed from '../../../../docs/api-examples/deal-requirement-change.json';
 import updated from '../../../../docs/api-examples/deal-updated.json';
@@ -207,6 +210,25 @@ const companyEvidence: Evidence = {
     document_version_id: null, locator: '公司资料样例',
     provenance: { ...e203.provenance, source_snapshot_id: '00000000-0000-4000-8000-000000000026', external_id: 'local-company-note', provenance: 'synthetic' },
 };
+const complianceReference = complianceBaseline.entries['DE:machinery'][0];
+const complianceEvidence: Evidence = {
+    ...clone(e203),
+    id: '00000000-0000-4000-8000-000000000206',
+    quote: complianceReference.detail,
+    summary: complianceReference.title,
+    translation_zh: null,
+    source_url: complianceReference.source[1],
+    page_index: null,
+    box: null,
+    locator: 'public_reference',
+    document_version_id: null,
+    highlight_verified: false,
+    provenance: { ...e203.provenance,
+        source_snapshot_id: '00000000-0000-4000-8000-000000000027',
+        source_system: 'compliance_reference', external_id: 'de-machinery-reference',
+        source_url: complianceReference.source[1], provenance: 'provided',
+    },
+};
 function externalCompanies(state: State): CompanySummary[] {
     return [
         { id: state.deal.parties[1].company_id, legal_name: state.deal.parties[1].company_name, jurisdiction: 'DE', description: '德国工业设备采购方。当前正在评估 P100 工业泵供货合作。', knowledge_revision: 1 },
@@ -250,7 +272,7 @@ function dealEvidence(state: State, evidenceId: string): Evidence {
     const linked = state.deal.findings.some(f => (f.evidence_ids ?? []).includes(evidenceId))
         || state.deal.actions.some(a => a.completion_evidence_id === evidenceId)
         || state.claims.some(c => c.subject.type === 'deal' && c.subject.id === state.deal.id && c.evidence_ids.includes(evidenceId));
-    const evidence = [e200, e201, e202, e203, e204, companyEvidence].find(e => e.id === evidenceId);
+    const evidence = [e200, e201, e202, e203, e204, companyEvidence, complianceEvidence].find(e => e.id === evidenceId);
     if (!linked || !evidence) fail(404, 'not_found', '此商机没有关联该证据。');
     const upload = evidenceId === e204.id ? [...state.uploads.values()].find(u => u.finalised) : undefined;
     return clone(upload ? { ...evidence, document_version_id: upload.versionId } : evidence) as Evidence;
@@ -306,6 +328,13 @@ function initial(): State {
     deal.recommendation = { state: 'clarify_and_prepare', summary: '产品流量与英文手册已有证据支持。补齐型号测试报告，并继续核实交易方信息。', main_blocker: 'P100 型号专项测试证据缺失' };
     deal.documents.forEach((d, i) => d.title = i === 0 ? 'P100 产品规格书' : 'P100 英文安装手册');
     deal.activity.forEach((a, i) => { a.summary = i === 0 ? '买方新增型号专项测试要求；现有流量与手册判定保持不变。' : '已接收询盘并关联公司现有产品资料。'; a.actor_display_name = '商机助手'; });
+    deal.findings.push({ ...clone(deal.findings[0]),
+        id: '70000000-0000-4000-8000-000000000099',
+        check_key: 'market_product_compliance', kind: 'requirement', requirement_id: null,
+        status: 'unresolved',
+        explanation: '核对所供设备的市场准入要求，并补齐适用的符合性资料。',
+        evidence_ids: [complianceEvidence.id],
+    });
     const deliveryDeal = deliveryTwin(deal);
     const session: Session = { user: { id: crypto.randomUUID(), display_name: '林岚' }, workspace: { id: crypto.randomUUID(), name: '华源流体 · 海外业务', primary_company_id: deal.manufacturer.id }, role: 'owner', mode: 'team', capabilities: ['deal_write', 'evidence_upload', 'fact_review', 'refresh', 'connections_manage', 'members_manage'], csrf_token: crypto.randomUUID(), expires_at: new Date(Date.now() + 8 * 3600000).toISOString() };
     const know = clone(knowledge) as Knowledge;
@@ -519,6 +548,53 @@ function simplePdf(): Uint8Array { const stream = 'BT /F1 14 Tf 40 750 Td (LOCAL
     offsets.push(pdf.length);
     pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
 } const start = pdf.length; pdf += `xref\n0 6\n0000000000 65535 f \n` + offsets.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`; return new TextEncoder().encode(pdf); }
+
+function complianceSearchParams(url: URL): ComplianceSearchParams {
+    const scope = url.searchParams.get('scope') ?? 'deals';
+    const kind = url.searchParams.get('kind') ?? 'requirements';
+    if (scope !== 'deals' && scope !== 'all') fail(422, 'validation_error', '合规资料库范围不正确。');
+    if (kind !== 'requirements' && kind !== 'documents') fail(422, 'validation_error', '合规资料库类型不正确。');
+    const documentType = url.searchParams.get('document_type') as ComplianceDocumentType | null;
+    if (documentType !== null && !['uploaded_pdf', 'external_reference', 'source_excerpt'].includes(documentType))
+        fail(422, 'validation_error', '合规资料文档类型不正确。');
+    const reviewStatus = url.searchParams.get('review_status') as ComplianceReviewStatus | null;
+    if (reviewStatus !== null && !['pending', 'accepted', 'rejected'].includes(reviewStatus))
+        fail(422, 'validation_error', '合规资料复核状态不正确。');
+    const q = url.searchParams.get('q');
+    if (q !== null && q.length > 200) fail(422, 'validation_error', '合规资料搜索词过长。');
+    const rawCountry = url.searchParams.get('country');
+    if (rawCountry !== null && rawCountry.length > 120) fail(422, 'validation_error', '合规资料国家筛选过长。');
+    const industry = url.searchParams.get('industry');
+    if (industry !== null && !['machinery', 'electrical', 'textiles'].includes(industry))
+        fail(422, 'validation_error', '合规资料行业筛选不正确。');
+    for (const name of ['company_id', 'product_id', 'twin_id']) {
+        const value = url.searchParams.get(name);
+        if (value !== null && !validUuid(value)) fail(422, 'validation_error', '合规资料对象编号格式不正确。');
+    }
+    const integer = (name: string, fallback: number) => {
+        const raw = url.searchParams.get(name);
+        if (raw === null || raw === '') return fallback;
+        const value = Number(raw);
+        if (!Number.isInteger(value) || value < 1 || (name === 'page_size' && value > 50))
+            fail(422, 'validation_error', '合规资料分页参数不正确。');
+        return value;
+    };
+    return {
+        scope: scope as 'deals' | 'all',
+        kind: kind as 'requirements' | 'documents',
+        q: q || undefined,
+        company_id: url.searchParams.get('company_id') || undefined,
+        product_id: url.searchParams.get('product_id') || undefined,
+        twin_id: url.searchParams.get('twin_id') || undefined,
+        country: rawCountry ? normalizeComplianceCountry(rawCountry) ?? undefined : undefined,
+        document_type: documentType ?? undefined,
+        review_status: reviewStatus ?? undefined,
+        industry: (industry || undefined) as ComplianceSearchParams['industry'],
+        page: integer('page', 1),
+        page_size: integer('page_size', 10),
+    };
+}
+
 export async function fixtureResponse(request: Request, path: string[]): Promise<Response> {
     try {
         const url = new URL(request.url), method = request.method, key = path.join('/');
@@ -607,6 +683,21 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             state!.receipts.set(receiptKey, { body: bodyText, status, payload: clone(payload) }); return result(payload, status, setCookie); };
         if (key === 'compliance/relationships' && method === 'GET')
             return finish({ items: externalCompanies(state).map(company => ({ company, deals: [state.deal, state.deliveryDeal].filter(deal => deal.status === 'active' && (deal.manufacturer.id === company.id || deal.parties.some(party => party.company_id === company.id))).map(deal => ({ id: deal.id, title: deal.title })) })) });
+        if (key === 'compliance/library/search' && method === 'GET') {
+            const params = complianceSearchParams(url);
+            const deals = [state.deal, state.deliveryDeal] as unknown as ComplianceDealInput[];
+            const resolveEvidence = (evidenceId: string, deal: ComplianceDealInput) => {
+                if (deal.id !== state!.deal.id) return undefined;
+                try { return dealEvidence(state!, evidenceId); }
+                catch { return undefined; }
+            };
+            return finish(searchComplianceFixtures({ deals, baselineEntries: complianceBaseline.entries, params, resolveEvidence }));
+        }
+        if (key === 'compliance/library/filters' && method === 'GET') {
+            const deals = [state.deal, state.deliveryDeal] as unknown as ComplianceDealInput[];
+            const countryLabels = Object.fromEntries(markets.map(market => [market.code, market.name]));
+            return finish(complianceFilters(deals, countryLabels));
+        }
         if (path[0] === 'compliance' && path.length === 3 && method === 'GET')
             return finish({ entries: complianceBaseline.entries[`${path[1]}:${path[2]}`] ?? [], reviewedOn: complianceBaseline.reviewedOn });
         if (key === 'session' && method === 'DELETE') {

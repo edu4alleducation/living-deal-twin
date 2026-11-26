@@ -1,5 +1,6 @@
 import { defaultReadPolicy, readCache, readKey } from "./read-cache";
 import type { components } from "@/lib/generated/api";
+import type { ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters } from "./compliance-types";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
 import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
@@ -84,6 +85,9 @@ async function inBackendMode() {
 }
 
 const uncachedProductApi = {
+    searchCompliance: (params: ComplianceSearchParams = {}) =>
+        request<ComplianceSearchResult>("/compliance/library/search" + query(params)),
+    getComplianceFilters: () => request<ComplianceFilters>("/compliance/library/filters"),
     async getCompanyRelationships(): Promise<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }> {
         const result = await request<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }>("/compliance/relationships");
         return { items: result.items.map(item => ({ ...item, company: source === "backend" ? backendCompany(item.company) : item.company })) };
@@ -339,7 +343,7 @@ const cachedReadNames = [
     "listDeals", "getDeal", "getCompanyRelationships", "getComplianceCatalog",
     "getDelivery", "getSchedule", "getActivity", "listCompanies", "getSharedEvidence",
     "getCompany", "getKnowledge", "getClaims", "getDocuments", "getEvidence", "getConnections",
-    "getMembers", "getOnboarding",
+    "getMembers", "getOnboarding", "searchCompliance", "getComplianceFilters",
 ] as const satisfies readonly (keyof typeof uncachedProductApi)[];
 export type CachedReadName = typeof cachedReadNames[number];
 type ReadArgs<K extends CachedReadName> = Parameters<typeof uncachedProductApi[K]>;
