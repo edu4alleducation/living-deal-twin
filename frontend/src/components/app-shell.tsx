@@ -2,9 +2,10 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { ApiError, getApiSource, productApi } from "@/lib/product-api/client";
+import { getReadCacheScope, subscribeReadCacheScope } from "@/lib/product-api/read-cache";
 import type { Session } from "@/lib/product-api/types";
 import { Button, Icon, LogoMark } from "@/components/ui";
 import { useNavigationState } from "@/components/navigation-state";
@@ -109,9 +110,11 @@ function DealResetButton({ workspaceName }: { workspaceName: string }) {
   </>;
 }
 
-export function WorkspaceShell(props: { children: ReactNode; active?: string; eyebrow?: string; title?: string; description?: string; backHref?: string; backLabel?: string; variant?: "twin-detail" }) {
-  const { children, active, title, description, backHref, backLabel, variant } = props;
+export function WorkspaceShell(props: { children: ReactNode; active?: string; eyebrow?: string; title?: string; description?: string; backHref?: string; backLabel?: string; variant?: "twin-detail"; enabled?: boolean }) {
+  const { children, active, title, description, backHref, backLabel, variant, enabled = true } = props;
   const compactTwin = variant === "twin-detail";
+  const cacheScope = useSyncExternalStore(subscribeReadCacheScope, getReadCacheScope, () => null);
+  const [identityLost, setIdentityLost] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const menuRef = useRef<HTMLDivElement>(null);
@@ -138,6 +141,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
   const [state, setState] = useState<Omit<SessionState, "retry">>(() => previousSession?.session && Date.parse(previousSession.session.expires_at) > Date.now() ? previousSession : { session: null, loading: true, error: null, source: null });
 
   useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
     productApi.getSession().then((session) => {
       if (!cancelled) {
@@ -168,7 +172,21 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
       setState(current => ({ ...current, loading: false, error: message, source: getApiSource() }));
     });
     return () => { cancelled = true; };
-  }, [attempt, pathname, router]);
+  }, [attempt, pathname, router, enabled]);
+
+  useEffect(() => {
+    let previousScope = getReadCacheScope();
+    return subscribeReadCacheScope(() => {
+      const nextScope = getReadCacheScope();
+      if (previousScope !== null && nextScope === null) {
+        previousSession = null;
+        setIdentityLost(true);
+        setState({ session: null, loading: false, error: null, source: getApiSource() });
+        if (enabled) router.replace(`/sign-in?return_to=${encodeURIComponent(pathname + window.location.search)}`);
+      }
+      previousScope = nextScope;
+    });
+  }, [enabled, pathname, router]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setMenuOpen(false), 0);
@@ -176,7 +194,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
   }, [pathname]);
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen || !enabled) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setMenuOpen(false);
@@ -192,7 +210,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("pointerdown", onPointerDown);
     };
-  }, [menuOpen]);
+  }, [menuOpen, enabled]);
 
   const context = useMemo(() => ({ ...state, retry: () => setAttempt((value) => value + 1) }), [state]);
   const activeHref = active ?? pathname;
@@ -260,7 +278,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
         <main className="signal-main">
           {backHref ? <Link href={backHref} className="workspace-back"><span className="rotate-180"><Icon name="chevron" size={17} /></span>{backLabel ?? "返回"}</Link> : null}
           {title ? <div className="signal-page-heading"><div><h1>{title}</h1>{description ? <p>{description}</p> : null}</div></div> : null}
-          {children}
+          <Fragment key={cacheScope ?? "unverified"}>{identityLost ? null : children}</Fragment>
         </main>
       </div>
     </SessionContext.Provider>

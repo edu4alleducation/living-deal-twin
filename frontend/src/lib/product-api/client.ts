@@ -1,3 +1,4 @@
+import { defaultReadPolicy, readCache, readKey } from "./read-cache";
 import type { components } from "@/lib/generated/api";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
@@ -8,14 +9,16 @@ export class ApiError extends Error {
     constructor(public status: number, public code: string, message: string, public details: Record<string, unknown> = {}) { super(message); this.name = 'ApiError'; }
 }
 let csrfToken = '';
+let authEpoch = 0;
 let sessionPromise: Promise<Session> | null = null;
 let source: 'fixtures' | 'backend' | null = null;
+const observedJobs = new Map<string, string>();
 export function getApiSource() { return source; }
 // Keep client reads above the web proxy's 60-second upstream timeout; mutations retain a shorter budget.
 const readResponseTimeoutMs = 65_000;
 const mutationResponseTimeoutMs = 25_000;
 
-// Share only reads that are currently in flight; completed responses are never cached.
+// Deduplicate transport work. Completed, mapped reads use the scoped cache below.
 const pendingReads = new Map<string, Promise<unknown>>();
 function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     const method = (init.method ?? "GET").toUpperCase();
@@ -39,6 +42,7 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
         headers.set('Idempotency-Key', crypto.randomUUID());
     }
     let response: Response;
+    const requestEpoch = authEpoch;
     const responseTimeoutMs = ['GET', 'HEAD'].includes(init.method ?? 'GET') ? readResponseTimeoutMs : mutationResponseTimeoutMs;
     try {
         response = await fetch('/api/v1' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(responseTimeoutMs) });
@@ -49,13 +53,20 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
     const hint = response.headers.get('X-Data-Source');
     if (hint === 'fixtures' || hint === 'backend')
         source = hint;
-    if (response.ok && !["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase())) pendingReads.clear();
+    if (response.ok && !["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase())) {
+        pendingReads.clear();
+        readCache.invalidate();
+    }
     if (response.status === 204)
         return undefined as T;
     const payload = await response.json().catch(() => null);
     if (!response.ok) {
-        if (response.status === 401)
+        if (response.status === 401 && requestEpoch === authEpoch) {
+            authEpoch++;
             csrfToken = '';
+            pendingReads.clear();
+            readCache.setScope(null);
+        }
         throw new ApiError(response.status, payload?.error?.code ?? 'request_failed', payload?.error?.message ?? '请求失败，请稍后重试。', payload?.error?.details ?? {});
     }
     if (payload === null)
@@ -72,7 +83,7 @@ async function inBackendMode() {
     return source === "backend";
 }
 
-export const productApi = {
+const uncachedProductApi = {
     async getCompanyRelationships(): Promise<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }> {
         const result = await request<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }>("/compliance/relationships");
         return { items: result.items.map(item => ({ ...item, company: source === "backend" ? backendCompany(item.company) : item.company })) };
@@ -96,8 +107,20 @@ export const productApi = {
     saveWorkflowSettings: (settings: Schemas["WorkflowSettings"]) =>
         request<Schemas["OnboardingView"]>('/workspace/onboarding/settings', json('PUT', settings)),
     getSession(): Promise<Session> {
-        if (!sessionPromise)
-            sessionPromise = request<Session>('/session').then(result => { csrfToken = result.csrf_token; return result; }).finally(() => { sessionPromise = null; });
+        if (!sessionPromise) {
+            const epoch = authEpoch;
+            const pending = request<Session>('/session').then(result => {
+                if (epoch !== authEpoch) throw new ApiError(401, 'session_changed', '登录状态已变更，请重新确认。');
+                csrfToken = result.csrf_token;
+                if (typeof window !== 'undefined' && result.user?.id && result.workspace?.id) {
+                    const scope = JSON.stringify([source, result.workspace.id, result.user.id, result.role, [...result.capabilities].sort()]);
+                    if (readCache.getScope() && readCache.getScope() !== scope) { authEpoch++; pendingReads.clear(); }
+                    readCache.setScope(scope);
+                }
+                return result;
+            }).finally(() => { if (sessionPromise === pending) sessionPromise = null; });
+            sessionPromise = pending;
+        }
         return sessionPromise;
     },
     listDeals: (filters: {
@@ -153,7 +176,13 @@ export const productApi = {
         const result = await request<Schemas["EvidenceDetail"] | Evidence>(path);
         return source === "backend" ? { ...result, language: null, translation_zh: null, highlight_verified: false } : result as Evidence;
     },
-    getDealRevision: (dealId: string) => request<{ revision: number }>(`/deals/${id(dealId)}/revision`),
+    async getDealRevision(dealId: string): Promise<{ revision: number }> {
+        const result = await request<{ revision: number }>(`/deals/${id(dealId)}/revision`);
+        const detail = peekApiRead("getDeal", dealId);
+        const delivery = peekApiRead("getDelivery", dealId);
+        if ((detail && result.revision > detail.revision) || (delivery && result.revision > delivery.revision)) { pendingReads.clear(); readCache.invalidate(); }
+        return result;
+    },
     async getActivity(dealId: string, cursor?: string): Promise<Page<Activity>> {
         const result = await request<{ items: Schemas["ActivityResponse"][]; next_cursor: string | null } | Page<Activity>>(`/deals/${id(dealId)}/activity` + query({ cursor, limit: 25 }));
         return source === "backend" ? { items: result.items.map(event => backendActivity(event as Schemas["ActivityResponse"])), next_cursor: result.next_cursor } : result as Page<Activity>;
@@ -202,7 +231,11 @@ export const productApi = {
     async getJob(jobId: string): Promise<Job> {
         const path = '/jobs/' + id(jobId);
         const result = await request<Schemas["JobStatus"] | Job>(path);
-        return source === "backend" ? backendJob(result as Schemas["JobStatus"]) : result as Job;
+        const job = source === "backend" ? backendJob(result as Schemas["JobStatus"]) : result as Job;
+        if (["needs_review", "succeeded", "failed"].includes(job.status) && observedJobs.get(jobId) !== job.status) { pendingReads.clear(); readCache.invalidate(); }
+        observedJobs.set(jobId, job.status);
+        if (observedJobs.size > 100) observedJobs.delete(observedJobs.keys().next().value!);
+        return job;
     },
     async refreshDeal(dealId: string, revision: number): Promise<JobAccepted> {
         const path = `/deals/${id(dealId)}/refresh`;
@@ -287,5 +320,51 @@ export const productApi = {
         role?: Role;
         status?: 'active' | 'disabled';
     }) => request<Member>(`/members/${id(memberId)}`, json('PATCH', { base_revision: revision, ...changes })),
-    async logout() { await request<void>('/session', { method: 'DELETE' }); csrfToken = ''; },
+    async logout() {
+        authEpoch++;
+        sessionPromise = null;
+        try { await request<void>('/session', { method: 'DELETE' }); }
+        finally {
+            csrfToken = '';
+            pendingReads.clear();
+            readCache.setScope(null);
+        }
+    },
 };
+
+
+// These are ordinary JSON reads only. Identity, revision probes, job polling and
+// expiring download URLs deliberately bypass completed-response caching.
+const cachedReadNames = [
+    "listDeals", "getDeal", "getCompanyRelationships", "getComplianceCatalog",
+    "getDelivery", "getSchedule", "getActivity", "listCompanies", "getSharedEvidence",
+    "getCompany", "getKnowledge", "getClaims", "getDocuments", "getEvidence", "getConnections",
+    "getMembers", "getOnboarding",
+] as const satisfies readonly (keyof typeof uncachedProductApi)[];
+export type CachedReadName = typeof cachedReadNames[number];
+type ReadArgs<K extends CachedReadName> = Parameters<typeof uncachedProductApi[K]>;
+type ReadResult<K extends CachedReadName> = Awaited<ReturnType<typeof uncachedProductApi[K]>>;
+export function apiReadKey(name: CachedReadName, args: readonly unknown[]) { return readKey(name, args); }
+function readPolicy(name: CachedReadName) {
+    return name === "getComplianceCatalog" ? { freshFor: 5 * 60_000, retainFor: 30 * 60_000 }
+        : name === "getSchedule" || name === "getDelivery" ? { ...defaultReadPolicy, freshFor: 15_000 }
+        : defaultReadPolicy;
+}
+export function peekApiRead<K extends CachedReadName>(name: K, ...args: ReadArgs<K>): ReadResult<K> | undefined {
+    if (typeof window === "undefined") return undefined;
+    return readCache.peek<ReadResult<K>>(apiReadKey(name, args), readPolicy(name));
+}
+export function invalidateApiRead<K extends CachedReadName>(name: K, ...args: ReadArgs<K>) {
+    pendingReads.clear();
+    readCache.invalidate(apiReadKey(name, args), true);
+}
+export function setApiRead<K extends CachedReadName>(name: K, args: ReadArgs<K>, value: ReadResult<K>) {
+    if (typeof window !== "undefined") readCache.put(apiReadKey(name, args), value);
+}
+export const productApi = { ...uncachedProductApi };
+const readRegistry = productApi as unknown as Record<CachedReadName, (...args: unknown[]) => Promise<unknown>>;
+for (const name of cachedReadNames) {
+    const load = uncachedProductApi[name] as (...args: unknown[]) => Promise<unknown>;
+    readRegistry[name] = (...args) => typeof window === "undefined" ? load(...args)
+        : readCache.read(apiReadKey(name, args), () => load(...args), readPolicy(name));
+}
