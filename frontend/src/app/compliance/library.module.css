@@ -613,3 +613,89 @@
 .addedNotice span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .addedNotice button { display: inline-flex; flex: 0 0 auto; border: 0; background: none; color: #61b9ff; cursor: pointer; font: inherit; }
 @media(max-width:700px) { .headingActions { justify-content: flex-start; width: 100%; } }
+
+/* Team document library additions. The existing palette and scroll model stay intact. */
+.toolbar {
+  grid-template-columns: minmax(150px, 1fr) auto;
+}
+
+.associationSection {
+  margin-top: 13px;
+  border-block: 1px solid var(--line-soft);
+  padding: 10px 0;
+}
+
+.sectionHeading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sectionHeading h5 {
+  margin: 0;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.manageButton {
+  border: 0;
+  background: transparent;
+  padding: 3px 0;
+  color: #8fbcff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.twinLinks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px 14px;
+  margin-top: 8px;
+}
+
+.twinLinks a {
+  color: #8fbcff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.teamReference {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.scopeLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-top: 11px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.scopeLine strong {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.manageButton:focus-visible,
+.twinLinks a:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 2px;
+}
+
+@media (max-width: 450px) {
+  .toolbar {
+    grid-template-columns: 1fr;
+  }
+
+  .filterButton {
+    justify-self: start;
+  }
+}

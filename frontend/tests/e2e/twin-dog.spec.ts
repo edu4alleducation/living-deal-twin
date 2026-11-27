@@ -22,7 +22,7 @@ test("live dog rotates on input, stays idle, and leaves with the overview", asyn
   await expect(dog).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
   const canvas = dog.locator("canvas");
   await expect(canvas).toBeVisible();
-  await expect(page.locator('img[src*="blue-earth-still"]')).toBeHidden();
+  await expect(page.locator('[data-twin-dog] img[src*="blue-earth-still"]')).toBeHidden();
   const frames = () => dog.getAttribute("data-render-count").then(Number);
   const initial = await frames();
   await page.waitForTimeout(800);
@@ -60,7 +60,7 @@ test("the approved still stays visible when the 3D model cannot load", async ({ 
   await page.goto(twin, { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toBeVisible({ timeout: 60_000 });
   await expect(page.locator("[data-twin-dog]")).toHaveAttribute("data-state", "unavailable", { timeout: 15_000 });
-  const still = page.locator('img[src*="blue-earth-still"]');
+  const still = page.locator('[data-twin-dog] img[src*="blue-earth-still"]');
   await expect(still).toBeVisible();
   expect(await still.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
   await page.screenshot({ path: "/tmp/twin-dog-front-fallback.png" });
@@ -80,7 +80,7 @@ test("a lost WebGL context returns to the still without breaking the overview", 
     extension.loseContext();
   });
   await expect(dog).toHaveAttribute("data-state", "unavailable", { timeout: 15_000 });
-  await expect(page.locator('img[src*="blue-earth-still"]')).toBeVisible();
+  await expect(page.locator('[data-twin-dog] img[src*="blue-earth-still"]')).toBeVisible();
   await page.getByRole("button", { name: "查看风险", exact: true }).click();
   await expect(page.getByRole("button", { name: "查看风险", exact: true })).toHaveAttribute("aria-pressed", "true");
 });

@@ -11,6 +11,7 @@ export type TwinDogScene = {
 type TwinDogSceneOptions = {
   host: HTMLElement;
   trackingArea?: HTMLElement;
+  trackingMode?: "local" | "page";
   onReady: () => void;
   onUnavailable: () => void;
 };
@@ -165,7 +166,8 @@ function featureCenterForReferencedVertices(geometry: THREE.BufferGeometry) {
   return bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
 }
 
-export function createTwinDogScene({ host, trackingArea = host, onReady, onUnavailable }: TwinDogSceneOptions): TwinDogScene {
+export function createTwinDogScene({ host, trackingArea = host, trackingMode = "local", onReady, onUnavailable }: TwinDogSceneOptions): TwinDogScene {
+  const pointerArea = trackingMode === "page" ? document.documentElement : trackingArea;
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene | null = null;
   let camera: THREE.OrthographicCamera | null = null;
@@ -233,6 +235,7 @@ export function createTwinDogScene({ host, trackingArea = host, onReady, onUnava
 
   function onPointerMove(event: PointerEvent) {
     if ((event.pointerType !== "mouse" && event.pointerType !== "pen") || event.buttons || dragging) return;
+    if (trackingMode === "page" && (reducedMotion.matches || !window.matchMedia("(hover: hover) and (pointer: fine)").matches)) return;
     const bounds = host.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     pointerInside = true;
@@ -240,6 +243,12 @@ export function createTwinDogScene({ host, trackingArea = host, onReady, onUnava
     // Angular mapping keeps the motion responsive without hitting a shallow tilt cap.
     const x = event.clientX - (bounds.left + bounds.width / 2);
     const y = event.clientY - (bounds.top + bounds.height / 2);
+    if (trackingMode === "page") {
+      const horizontal = THREE.MathUtils.clamp(x / Math.max(window.innerWidth / 2, 1), -1, 1);
+      const vertical = THREE.MathUtils.clamp(y / Math.max(window.innerHeight / 2, 1), -1, 1);
+      follow(-horizontal * .75, REST_PITCH + vertical * .35);
+      return;
+    }
     const tilt = Math.atan2(y, bounds.height * .65);
     // Looking down needs less camera travel to keep the protruding nose in view.
     follow(-Math.atan2(x, bounds.width * .7), REST_PITCH + tilt * (y > 0 ? .60 : 1));
@@ -375,10 +384,10 @@ export function createTwinDogScene({ host, trackingArea = host, onReady, onUnava
     intersectionObserver = null;
     document.removeEventListener("visibilitychange", onVisibilityChange);
     if (renderer) renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
-    trackingArea.removeEventListener("pointerdown", onPointerDown, true);
-    trackingArea.removeEventListener("pointerenter", onPointerMove);
-    trackingArea.removeEventListener("pointermove", onPointerMove, true);
-    trackingArea.removeEventListener("pointerleave", onPointerLeave);
+    pointerArea.removeEventListener("pointerdown", onPointerDown, true);
+    pointerArea.removeEventListener("pointerenter", onPointerMove);
+    pointerArea.removeEventListener("pointermove", onPointerMove, true);
+    pointerArea.removeEventListener("pointerleave", onPointerLeave);
     controls?.removeEventListener("start", onDragStart);
     controls?.removeEventListener("end", onDragEnd);
     controls?.removeEventListener("change", onControlsChange);
@@ -636,14 +645,14 @@ export function createTwinDogScene({ host, trackingArea = host, onReady, onUnava
   controls.autoRotate = false;
   controls.enableZoom = false;
   controls.enablePan = false;
-  controls.enableRotate = true;
+  controls.enableRotate = trackingMode === "local";
   controls.addEventListener("change", onControlsChange);
   controls.addEventListener("start", onDragStart);
   controls.addEventListener("end", onDragEnd);
-  trackingArea.addEventListener("pointerdown", onPointerDown, { passive: true, capture: true });
-  trackingArea.addEventListener("pointerenter", onPointerMove, { passive: true });
-  trackingArea.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
-  trackingArea.addEventListener("pointerleave", onPointerLeave, { passive: true });
+  pointerArea.addEventListener("pointerdown", onPointerDown, { passive: true, capture: true });
+  pointerArea.addEventListener("pointerenter", onPointerMove, { passive: true });
+  pointerArea.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
+  pointerArea.addEventListener("pointerleave", onPointerLeave, { passive: true });
   controls.update();
 
   renderer.domElement.addEventListener("webglcontextlost", onContextLost, { passive: false });

@@ -512,3 +512,117 @@
     transition: none;
   }
 }
+
+.controls {
+  grid-template-columns: minmax(0, 1fr) minmax(135px, 0.32fr) minmax(135px, 0.32fr) auto;
+}
+
+.searchSubmit,
+.cancelButton {
+  min-height: 40px;
+  border-radius: 7px;
+  padding: 7px 12px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.searchSubmit {
+  border: 1px solid #398bff;
+  background: linear-gradient(180deg, #168bff, #0064ef);
+  color: #fff;
+}
+
+.cancelButton {
+  border: 1px solid rgb(174 196 230 / 0.25);
+  background: transparent;
+  color: #c3d0e4;
+}
+
+.formError {
+  margin: 0;
+  padding: 0 30px 12px;
+  color: #ffc4ca;
+  font-size: 12px;
+}
+
+.formErrorPlaceholder {
+  display: block;
+  min-height: 0;
+}
+
+.searchBody {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.twinDetails {
+  margin: 0 30px 12px;
+  border-top: 1px solid rgb(174 196 230 / 0.12);
+  border-bottom: 1px solid rgb(174 196 230 / 0.12);
+}
+
+.twinDetails > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 0;
+  color: #a4c9ff;
+  cursor: pointer;
+  font-size: 12px;
+  list-style: none;
+}
+
+.twinDetails > summary::-webkit-details-marker {
+  display: none;
+}
+
+.twinDetails > summary svg {
+  flex: 0 0 auto;
+  transition: transform 150ms ease;
+}
+
+.twinDetails[open] > summary svg {
+  transform: rotate(90deg);
+}
+
+.twinDetailsBody {
+  padding: 2px 0 13px;
+}
+
+.searchSubmit:focus-visible,
+.cancelButton:focus-visible,
+.twinDetails :global(input:focus-visible),
+.twinDetails :global(button:focus-visible) {
+  outline: 2px solid #77b7ff;
+  outline-offset: 2px;
+}
+
+.searchBody .results {
+  flex: 1 1 auto;
+  overflow: visible;
+}
+
+@media (max-width: 700px) {
+  .controls {
+    grid-template-columns: 1fr;
+  }
+
+  .searchSubmit {
+    justify-self: start;
+  }
+
+  .formError {
+    padding-inline: 18px;
+  }
+
+  .twinDetails {
+    margin-inline: 18px;
+  }
+}

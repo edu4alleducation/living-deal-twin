@@ -3,8 +3,8 @@ import 'server-only';
 import type { Session, DealDetail, Knowledge, Claim, Connection, Member, Job, VersionedSubject, DocumentSummary, Activity, ClaimValue, CompanyDetail, CompanySummary, Evidence } from './types';
 import type { components } from '../generated/api';
 import type { Entry } from '@/app/compliance/catalog';
-import type { ComplianceDocumentType, ComplianceReviewStatus, ComplianceSearchParams } from './compliance-types';
-import { complianceFilters, complianceReferenceFixture, normalizeComplianceCountry, searchComplianceFixtures, type ComplianceDealInput } from './compliance-fixtures';
+import type { ComplianceDocumentType } from './compliance-types';
+import { complianceFilters, complianceReferenceFixture, normalizeComplianceCountry, searchComplianceFixtures, searchComplianceReferences, type ComplianceDealInput, type ComplianceDocumentLinks, type ComplianceFixtureParams } from './compliance-fixtures';
 import { markets } from '@/app/compliance/markets';
 import { addRecoveryReceipt, createScheduleFixture, deliveryView, fixedSlot, orderedSlots, reschedule, sameSlotList, scheduleView, type ScheduleFixtureState } from './schedule-fixtures';
 import changed from '../../../../docs/api-examples/deal-requirement-change.json';
@@ -64,6 +64,7 @@ type State = {
     downloads:Map<string,{versionId:string;expires:number}>;
     claimUploads:Map<string,string>;
     savedComplianceReferences: string[];
+    complianceDocumentLinks: Map<string, string[]>;
     schedule: ScheduleFixtureState;
     onboarding: FixtureOnboardingView;
 };
@@ -342,7 +343,7 @@ function initial(): State {
     know.manufacturer = clone(deal.manufacturer);
     know.products = [clone(deal.product!)];
     const claims: Claim[] = [{ id: crypto.randomUUID(), subject: { type: 'product', id: deal.product!.id }, kind: 'product_spec', value: { attribute: '额定流量', value: '110', unit: 'm³/h' }, status: 'accepted', evidence_ids: [e200.id], supersedes_id: null, created_at: now(), reviewed_at: now() }];
-    return { session, deal, deliveryDeal, savedComplianceReferences: [], knowledge: know, claims, connections: [{ id: '00000000-0000-4000-8000-000000000900', provider: 'feishu', tenant_name: '华源流体', status: 'needs_setup', revision: 1, last_success_at: null, error_code: null, resources: [{ id: crypto.randomUUID(), resource_type: 'chat', external_id: 'oc_local_export_team', title: '海外业务协作群', enabled: true, access_status: 'unknown' }, { id: crypto.randomUUID(), resource_type: 'document', external_id: 'doc_local_p100', title: 'P100 产品与交付资料', enabled: true, access_status: 'unknown' }] }], members: [{ id: crypto.randomUUID(), user_id: session.user.id, display_name: session.user.display_name, feishu_open_id: 'ou_local_owner', role: 'owner', status: 'active', revision: 1 }], jobs: new Map(), uploads: new Map(), receipts: new Map(), expires: Date.now() + 8 * 3600000, signedOut: false,versions:new Map(deal.documents.map(d=>[d.latest_version.id,clone(d.latest_version)])),downloads:new Map(),claimUploads:new Map(), schedule: createScheduleFixture(session.user.id), onboarding: fixtureOnboarding(session.user.id) };
+    return { session, deal, deliveryDeal, savedComplianceReferences: [], complianceDocumentLinks: new Map(), knowledge: know, claims, connections: [{ id: '00000000-0000-4000-8000-000000000900', provider: 'feishu', tenant_name: '华源流体', status: 'needs_setup', revision: 1, last_success_at: null, error_code: null, resources: [{ id: crypto.randomUUID(), resource_type: 'chat', external_id: 'oc_local_export_team', title: '海外业务协作群', enabled: true, access_status: 'unknown' }, { id: crypto.randomUUID(), resource_type: 'document', external_id: 'doc_local_p100', title: 'P100 产品与交付资料', enabled: true, access_status: 'unknown' }] }], members: [{ id: crypto.randomUUID(), user_id: session.user.id, display_name: session.user.display_name, feishu_open_id: 'ou_local_owner', role: 'owner', status: 'active', revision: 1 }], jobs: new Map(), uploads: new Map(), receipts: new Map(), expires: Date.now() + 8 * 3600000, signedOut: false,versions:new Map(deal.documents.map(d=>[d.latest_version.id,clone(d.latest_version)])),downloads:new Map(),claimUploads:new Map(), schedule: createScheduleFixture(session.user.id), onboarding: fixtureOnboarding(session.user.id) };
 }
 function result(data: unknown, status = 200, cookie?: string): Response { const headers: Record<string, string> = { 'Cache-Control': 'no-store', 'X-Data-Source': 'fixtures' }; if (cookie)
     headers['Set-Cookie'] = cookie; return status === 204 ? new Response(null, { status, headers }) : Response.json(data, { status, headers }); }
@@ -550,17 +551,13 @@ function simplePdf(): Uint8Array { const stream = 'BT /F1 14 Tf 40 750 Td (LOCAL
     pdf += `${i + 1} 0 obj\n${objects[i]}\nendobj\n`;
 } const start = pdf.length; pdf += `xref\n0 6\n0000000000 65535 f \n` + offsets.slice(1).map(o => String(o).padStart(10, '0') + ' 00000 n \n').join('') + `trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n${start}\n%%EOF`; return new TextEncoder().encode(pdf); }
 
-function complianceSearchParams(url: URL): ComplianceSearchParams {
-    const scope = url.searchParams.get('scope') ?? 'deals';
-    const kind = url.searchParams.get('kind') ?? 'requirements';
-    if (scope !== 'deals' && scope !== 'all') fail(422, 'validation_error', '合规资料库范围不正确。');
-    if (kind !== 'requirements' && kind !== 'documents') fail(422, 'validation_error', '合规资料库类型不正确。');
+function complianceSearchParams(url: URL): ComplianceFixtureParams {
+    const scope = url.searchParams.get('scope');
+    if (scope === 'all') fail(400, 'invalid_parameter', '合规资料库仅支持团队文档。');
+    if (scope !== null && scope !== 'deals') fail(400, 'invalid_parameter', '合规资料库范围不正确。');
     const documentType = url.searchParams.get('document_type') as ComplianceDocumentType | null;
     if (documentType !== null && !['uploaded_pdf', 'external_reference', 'source_excerpt'].includes(documentType))
         fail(422, 'validation_error', '合规资料文档类型不正确。');
-    const reviewStatus = url.searchParams.get('review_status') as ComplianceReviewStatus | null;
-    if (reviewStatus !== null && !['pending', 'accepted', 'rejected'].includes(reviewStatus))
-        fail(422, 'validation_error', '合规资料复核状态不正确。');
     const q = url.searchParams.get('q');
     if (q !== null && q.length > 200) fail(422, 'validation_error', '合规资料搜索词过长。');
     const rawCountry = url.searchParams.get('country');
@@ -581,19 +578,59 @@ function complianceSearchParams(url: URL): ComplianceSearchParams {
         return value;
     };
     return {
-        scope: scope as 'deals' | 'all',
-        kind: kind as 'requirements' | 'documents',
         q: q || undefined,
         company_id: url.searchParams.get('company_id') || undefined,
         product_id: url.searchParams.get('product_id') || undefined,
         twin_id: url.searchParams.get('twin_id') || undefined,
         country: rawCountry ? normalizeComplianceCountry(rawCountry) ?? undefined : undefined,
         document_type: documentType ?? undefined,
-        review_status: reviewStatus ?? undefined,
-        industry: (industry || undefined) as ComplianceSearchParams['industry'],
+        industry: (industry || undefined) as ComplianceFixtureParams['industry'],
         page: integer('page', 1),
         page_size: integer('page_size', 10),
     };
+}
+
+function complianceDeals(state: State): ComplianceDealInput[] {
+    return [state.deal, state.deliveryDeal] as unknown as ComplianceDealInput[];
+}
+
+function complianceFixtureInput(state: State): {
+    deals: ComplianceDealInput[];
+    baselineEntries: Readonly<Record<string, readonly Entry[]>>;
+    resolveEvidence: (evidenceId: string, deal: ComplianceDealInput) => import('./compliance-fixtures').ComplianceEvidenceInput | undefined;
+    savedReferenceIds: readonly string[];
+    documentLinks: ComplianceDocumentLinks;
+} {
+    const resolveEvidence = (evidenceId: string, deal: ComplianceDealInput) => {
+        if (deal.id !== state.deal.id) return undefined;
+        try { return dealEvidence(state, evidenceId); }
+        catch { return undefined; }
+    };
+    return {
+        deals: complianceDeals(state),
+        baselineEntries: complianceBaseline.entries,
+        resolveEvidence,
+        savedReferenceIds: state.savedComplianceReferences,
+        documentLinks: state.complianceDocumentLinks,
+    };
+}
+
+function validateComplianceTwinIds(state: State, raw: unknown): string[] {
+    if (!Array.isArray(raw)) fail(422, 'validation_error', '关联 Twin 必须是编号数组。');
+    const ids: string[] = [];
+    const known = new Set(complianceDeals(state).map(deal => deal.id));
+    for (const value of raw) {
+        if (!validUuid(value)) fail(422, 'validation_error', '关联 Twin 编号不正确。');
+        if (!known.has(value)) fail(404, 'not_found', '关联 Twin 不属于当前工作区。');
+        if (!ids.includes(value)) ids.push(value);
+    }
+    return ids;
+}
+
+function complianceReferenceItem(state: State, referenceId: string) {
+    const item = complianceReferenceFixture(complianceFixtureInput(state), referenceId);
+    if (!item) fail(404, 'not_found', '未找到该合规文档。');
+    return item;
 }
 
 export async function fixtureResponse(request: Request, path: string[]): Promise<Response> {
@@ -625,7 +662,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
         }
         if (key === 'auth/feishu/start') {
             if (method !== 'GET') fail(405, 'method_not_allowed', '请使用登录入口。');
-            const returnTo = url.searchParams.get('return_to') ?? '/twins';
+            const returnTo = url.searchParams.get('return_to') ?? '/';
             const target = new URL(returnTo, 'https://local-fixture.invalid');
             if (!returnTo.startsWith('/') || returnTo.startsWith('//') || /[\\\r\n]/.test(returnTo)
                 || target.origin !== 'https://local-fixture.invalid' || target.pathname.startsWith('/api/'))
@@ -686,43 +723,49 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             return finish({ items: externalCompanies(state).map(company => ({ company, deals: [state.deal, state.deliveryDeal].filter(deal => deal.status === 'active' && (deal.manufacturer.id === company.id || deal.parties.some(party => party.company_id === company.id))).map(deal => ({ id: deal.id, title: deal.title })) })) });
         if (key === 'compliance/library/search' && method === 'GET') {
             const params = complianceSearchParams(url);
-            const deals = [state.deal, state.deliveryDeal] as unknown as ComplianceDealInput[];
-            const resolveEvidence = (evidenceId: string, deal: ComplianceDealInput) => {
-                if (deal.id !== state!.deal.id) return undefined;
-                try { return dealEvidence(state!, evidenceId); }
-                catch { return undefined; }
-            };
-            return finish(searchComplianceFixtures({ deals, baselineEntries: complianceBaseline.entries, params, resolveEvidence, savedReferenceIds: state.savedComplianceReferences }));
+            return finish(searchComplianceFixtures({ ...complianceFixtureInput(state), params }));
         }
         if (key === 'compliance/library/references' && method === 'GET') {
             const params = complianceSearchParams(url);
-            return finish(searchComplianceFixtures({ deals: [], baselineEntries: complianceBaseline.entries,
-                savedReferenceIds: state.savedComplianceReferences,
-                params: { scope: 'all', kind: 'requirements', q: params.q, country: params.country, industry: params.industry, page: params.page, page_size: params.page_size } }));
+            return finish(searchComplianceReferences({ ...complianceFixtureInput(state), params }));
         }
         if (key === 'compliance/library/references' && method === 'POST') {
-            if (Object.keys(body).some(key => key !== 'reference_id') || typeof body.reference_id !== 'string' || !body.reference_id.trim() || body.reference_id.length > 256)
+            rejectUnknown(body, ['reference_id', 'twin_ids'], '合规文档');
+            if (typeof body.reference_id !== 'string' || !body.reference_id.trim() || body.reference_id.length > 256)
                 fail(422, 'validation_error', '请选择有效的合规参考。');
-            const item = complianceReferenceFixture({ deals: [], baselineEntries: complianceBaseline.entries,
-                savedReferenceIds: state.savedComplianceReferences }, body.reference_id.trim());
-            if (!item) fail(404, 'not_found', '未找到该合规参考。');
-            const alreadyAdded = Boolean(item.in_workspace);
-            if (!alreadyAdded) state.savedComplianceReferences.push(item.id);
-            return finish({ item: { ...item, in_workspace: true }, already_added: alreadyAdded });
+            const item = complianceReferenceItem(state, body.reference_id.trim());
+            const suppliedTwinIds = body.twin_ids === undefined ? [] : validateComplianceTwinIds(state, body.twin_ids);
+            const alreadyAdded = item.in_workspace;
+            if (!alreadyAdded) {
+                if (!state.savedComplianceReferences.some(id => id === item.id)) state.savedComplianceReferences.push(item.id);
+                state.complianceDocumentLinks.set(item.id, suppliedTwinIds);
+            } else if (suppliedTwinIds.length) {
+                const mergedTwinIds = [...new Set([...item.twins.map(twin => twin.id), ...suppliedTwinIds])];
+                state.complianceDocumentLinks.set(item.id, mergedTwinIds);
+            }
+            const saved = complianceReferenceItem(state, item.id);
+            return finish({ item: { ...saved, in_workspace: true }, already_added: alreadyAdded });
+        }
+        if (key === 'compliance/library/references/links' && method === 'PUT') {
+            rejectUnknown(body, ['reference_id', 'twin_ids'], '合规文档关联');
+            if (typeof body.reference_id !== 'string' || !body.reference_id.trim() || body.reference_id.length > 256)
+                fail(422, 'validation_error', '请选择有效的合规文档。');
+            if (body.twin_ids === undefined) fail(422, 'validation_error', '请提供关联 Twin。');
+            const item = complianceReferenceItem(state, body.reference_id.trim());
+            if (!item.in_workspace) fail(404, 'not_found', '未找到该团队合规文档。');
+            const twinIds = validateComplianceTwinIds(state, body.twin_ids);
+            state.complianceDocumentLinks.set(item.id, twinIds);
+            return finish({ item: complianceReferenceItem(state, item.id) });
         }
         if (key === 'compliance/library/filters' && method === 'GET') {
-            const deals = [state.deal, state.deliveryDeal] as unknown as ComplianceDealInput[];
             const countryLabels = Object.fromEntries(markets.map(market => [market.code, market.name]));
-            const filters = complianceFilters(deals, countryLabels);
-            const countryIds = new Set(filters.countries.map(item => item.id));
-            for (const referenceId of state.savedComplianceReferences) {
-                const item = complianceReferenceFixture({ deals: [], baselineEntries: complianceBaseline.entries }, referenceId);
-                if (item?.country && !countryIds.has(item.country)) {
-                    filters.countries.push({ id: item.country, label: countryLabels[item.country] ?? item.country });
-                    countryIds.add(item.country);
-                }
-            }
-            return finish(filters);
+            const input = complianceFixtureInput(state);
+            return finish(complianceFilters(input.deals, countryLabels, {
+                baselineEntries: input.baselineEntries,
+                resolveEvidence: input.resolveEvidence,
+                savedReferenceIds: input.savedReferenceIds,
+                documentLinks: input.documentLinks,
+            }));
         }
         if (path[0] === 'compliance' && path.length === 3 && method === 'GET')
             return finish({ entries: complianceBaseline.entries[`${path[1]}:${path[2]}`] ?? [], reviewedOn: complianceBaseline.reviewedOn });

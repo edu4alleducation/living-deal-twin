@@ -5,6 +5,6 @@ test('sign-in keeps known product/settings destinations and rejects external ret
     await page.goto(`/sign-in?return_to=${encodeURIComponent(target)}`);
     const link = page.locator('a[href^="/api/v1/auth/feishu/start"]');
     const href = await link.getAttribute('href');
-    expect(new URL(href!, 'http://localhost').searchParams.get('return_to')).toBe(target.startsWith('https:') ? '/twins' : target);
+    expect(new URL(href!, 'http://localhost').searchParams.get('return_to')).toBe(target.startsWith('https:') ? '/' : target);
   }
 });

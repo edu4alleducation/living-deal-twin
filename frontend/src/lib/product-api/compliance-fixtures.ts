@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { markets } from "@/app/compliance/markets";
 import type { Entry, Industry } from "@/app/compliance/catalog";
 import type {
@@ -5,7 +7,7 @@ import type {
   ComplianceFilters,
   ComplianceLibraryItem,
   ComplianceOption,
-  ComplianceReviewStatus,
+  ComplianceReferenceSearchParams,
   ComplianceSearchParams,
   ComplianceSearchResult,
   ComplianceSource,
@@ -49,13 +51,32 @@ export type ComplianceDocumentInput = {
   id: string;
   title: string;
   subject?: { type: string; id: string } | null;
-  review_state?: ComplianceReviewStatus | null;
+  review_state?: "pending" | "accepted" | "rejected" | null;
   updated_at?: string | null;
+  /** Fixture-only identity metadata; production document fields stay unchanged. */
+  pdf_digest?: string | null;
+  digest?: string | null;
   latest_version: {
     id: string;
     file_name?: string | null;
     parse_state?: string | null;
+    /** Fixture-only identity metadata for cross-Twin PDF copies. */
+    pdf_digest?: string | null;
+    digest?: string | null;
+    content_sha256?: string | null;
+    source_snapshot_id?: string | null;
+    provenance?: ComplianceEvidenceProvenance | null;
   };
+};
+
+export type ComplianceEvidenceProvenance = {
+  source_url?: string | null;
+  source_system?: string | null;
+  external_id?: string | null;
+  source_snapshot_id?: string | null;
+  content_sha256?: string | null;
+  digest?: string | null;
+  provenance?: string | null;
 };
 
 export type ComplianceEvidenceInput = {
@@ -66,19 +87,7 @@ export type ComplianceEvidenceInput = {
   locator?: string | null;
   source_url?: string | null;
   document_version_id?: string | null;
-  provenance?: {
-    source_url?: string | null;
-    source_system?: string | null;
-    external_id?: string | null;
-    provenance?: string | null;
-  } | null;
-};
-
-type RelatedSource = {
-  evidence: ComplianceEvidenceInput;
-  source: ComplianceSource;
-  document?: ComplianceDocumentInput;
-  document_type: ComplianceDocumentType;
+  provenance?: ComplianceEvidenceProvenance | null;
 };
 
 export type ComplianceEvidenceResolver = (
@@ -93,16 +102,21 @@ export type ComplianceLearnedReference = {
   industry: Industry;
 };
 
+export type ComplianceDocumentLinks = Readonly<Record<string, readonly string[]>> | ReadonlyMap<string, readonly string[]>;
+
+export type ComplianceFixtureParams = ComplianceSearchParams & Pick<ComplianceReferenceSearchParams, "industry">;
+
 export type ComplianceFixtureSearchInput = {
   deals: readonly ComplianceDealInput[];
   baselineEntries?: Readonly<Record<string, readonly Entry[]>>;
   learnedReferences?: readonly ComplianceLearnedReference[];
   resolveEvidence?: ComplianceEvidenceResolver;
-  params?: ComplianceSearchParams;
+  params?: ComplianceFixtureParams;
   savedReferenceIds?: readonly string[];
+  documentLinks?: ComplianceDocumentLinks;
 };
 
-type FixtureLibraryItem = ComplianceLibraryItem & { finding_key: string | null };
+export type ComplianceReferenceSearchInput = ComplianceFixtureSearchInput;
 
 const euMarkets = new Set(markets.filter(market => market.group === "eu").map(market => market.code));
 
@@ -141,28 +155,46 @@ const EXPLICIT_COMPLIANCE_KINDS = new Set([
   "certification",
 ]);
 
-const NON_COMPLIANCE_KEYS = new Set([
-  "market_export",
-  "market_import",
-]);
-
-const NON_COMPLIANCE_KINDS = new Set([
-  "context",
-  "screening",
-  "screening.checked",
-  "research.evidence_added",
-]);
-
-const GENERIC_TRADE_KINDS = new Set([
-  "export",
-  "import",
-  "seller_import_clearance",
-  "trade",
-  "trade_check",
-  "trade_review",
-]);
-
+const NON_COMPLIANCE_KEYS = new Set(["market_export", "market_import"]);
+const NON_COMPLIANCE_KINDS = new Set(["context", "screening", "screening.checked", "research.evidence_added"]);
+const GENERIC_TRADE_KINDS = new Set(["export", "import", "seller_import_clearance", "trade", "trade_check", "trade_review"]);
 const API_RESPONSE_LOCATOR = "provider_api_response";
+
+type RelatedSource = {
+  evidence: ComplianceEvidenceInput;
+  source: ComplianceSource;
+  document?: ComplianceDocumentInput;
+  document_type: ComplianceDocumentType;
+  country: string | null;
+};
+
+type TwinContext = {
+  twin: ComplianceOption;
+  product: ComplianceOption | null;
+  companies: ComplianceOption[];
+  country: string | null;
+};
+
+type Candidate = {
+  id: string;
+  aliases: Set<string>;
+  title: string;
+  description: string;
+  documentType: ComplianceDocumentType;
+  countries: Set<string>;
+  industries: Set<Industry>;
+  twins: Map<string, TwinContext>;
+  sources: ComplianceSource[];
+  reference: Entry | null;
+  inWorkspace: boolean;
+  richness: number;
+};
+
+type CandidateCollection = {
+  candidates: Map<string, Candidate>;
+  byAlias: Map<string, Candidate>;
+  knownTwins: Map<string, TwinContext>;
+};
 
 export function normalizeComplianceCountry(value: string | null | undefined): string | null {
   const normalized = value?.trim().toUpperCase();
@@ -174,47 +206,55 @@ export function isComplianceFinding(finding: Pick<ComplianceFindingInput, "check
   const checkKey = finding.check_key.trim().toLowerCase();
   const kind = finding.kind.trim().toLowerCase();
   const explicitKey = EXPLICIT_COMPLIANCE_KEYS.has(checkKey);
-  const explicit = explicitKey
-    || EXPLICIT_COMPLIANCE_KINDS.has(kind)
-    || /compliance|certif/.test(checkKey);
+  const explicit = explicitKey || EXPLICIT_COMPLIANCE_KINDS.has(kind) || /compliance|certif/.test(checkKey);
   if (!explicit || NON_COMPLIANCE_KEYS.has(checkKey) || NON_COMPLIANCE_KINDS.has(kind)) return false;
   return explicitKey || !GENERIC_TRADE_KINDS.has(kind);
 }
 
-function isCurrentFinding(finding: ComplianceFindingInput): boolean {
-  return finding.is_current !== false;
+function text(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
 }
 
 function option(id: string, label: string): ComplianceOption {
   return { id, label };
 }
 
+function dedupeOptions(values: readonly ComplianceOption[]): ComplianceOption[] {
+  const result = new Map<string, ComplianceOption>();
+  for (const value of values) {
+    if (!value.id) continue;
+    const prior = result.get(value.id);
+    result.set(value.id, prior && prior.label !== prior.id ? prior : { id: value.id, label: value.label || value.id });
+  }
+  return [...result.values()].sort((left, right) => left.label.localeCompare(right.label, "zh-CN") || left.id.localeCompare(right.id));
+}
+
 function dealCompanies(deal: ComplianceDealInput): ComplianceOption[] {
   const companies = new Map<string, ComplianceOption>();
-  if (deal.manufacturer?.id) companies.set(deal.manufacturer.id, option(deal.manufacturer.id, deal.manufacturer.legal_name));
+  if (deal.manufacturer?.id) companies.set(deal.manufacturer.id, option(deal.manufacturer.id, text(deal.manufacturer.legal_name) || deal.manufacturer.id));
   for (const party of deal.parties ?? []) {
     if (!party.company_id) continue;
-    const label = party.company_name?.trim() || companies.get(party.company_id)?.label || party.company_id;
+    const label = text(party.company_name) || companies.get(party.company_id)?.label || party.company_id;
     companies.set(party.company_id, option(party.company_id, label));
   }
   return [...companies.values()];
 }
 
 function dealCountry(deal: ComplianceDealInput, requirement?: ComplianceRequirementInput): string | null {
-  const jurisdiction = normalizeComplianceCountry(requirement?.jurisdiction);
-  return jurisdiction ?? normalizeComplianceCountry(deal.opportunity?.market);
+  return normalizeComplianceCountry(requirement?.jurisdiction) ?? normalizeComplianceCountry(deal.opportunity?.market);
 }
 
-function dealTwin(deal: ComplianceDealInput): ComplianceOption {
-  return option(deal.id, deal.title);
-}
-
-function dealProduct(deal: ComplianceDealInput): ComplianceOption | null {
-  return deal.product?.id ? option(deal.product.id, deal.product.name) : null;
-}
-
-function text(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
+function dealContext(deal: ComplianceDealInput, requirement?: ComplianceRequirementInput): TwinContext {
+  return {
+    twin: option(deal.id, text(deal.title) || deal.id),
+    product: deal.product?.id ? option(deal.product.id, text(deal.product.name) || deal.product.id) : null,
+    companies: dealCompanies(deal),
+    country: dealCountry(deal, requirement),
+  };
 }
 
 function isExcludedEvidence(evidence: ComplianceEvidenceInput): boolean {
@@ -222,11 +262,12 @@ function isExcludedEvidence(evidence: ComplianceEvidenceInput): boolean {
 }
 
 function sourceUrl(evidence: ComplianceEvidenceInput): string | null {
-  const url = text(evidence.source_url) || text(evidence.provenance?.source_url);
-  if (!/^https?:\/\//i.test(url)) return null;
+  const raw = text(evidence.source_url) || text(evidence.provenance?.source_url);
+  if (!/^https?:\/\//i.test(raw)) return null;
+  const withoutFragment = raw.split("#", 1)[0];
   try {
-    new URL(url);
-    return url;
+    new URL(withoutFragment);
+    return withoutFragment;
   } catch {
     return null;
   }
@@ -236,7 +277,7 @@ function sourceLabel(evidence: ComplianceEvidenceInput): string {
   return text(evidence.summary) || text(evidence.quote).replace(/\s+/g, " ").slice(0, 96) || `来源 ${evidence.id}`;
 }
 
-function sourceFor(evidence: ComplianceEvidenceInput, documentId: string | null): ComplianceSource {
+function sourceFor(evidence: ComplianceEvidenceInput, documentId: string | null, twinId: string): ComplianceSource {
   return {
     id: evidence.id,
     label: sourceLabel(evidence),
@@ -244,6 +285,7 @@ function sourceFor(evidence: ComplianceEvidenceInput, documentId: string | null)
     quote: text(evidence.quote) || null,
     page_index: typeof evidence.page_index === "number" ? evidence.page_index : null,
     document_id: documentId,
+    twin_id: twinId,
   };
 }
 
@@ -252,17 +294,24 @@ function sourceTypeFor(evidence: ComplianceEvidenceInput, document?: ComplianceD
   return sourceUrl(evidence) ? "external_reference" : "source_excerpt";
 }
 
-function titleForFinding(finding: ComplianceFindingInput, requirement?: ComplianceRequirementInput): string {
-  if (text(requirement?.label)) return text(requirement?.label);
-  const known: Record<string, string> = {
-    market_product_compliance: "产品市场合规",
-    market_import_clearance: "进口清关资料",
-    buyer_import_clearance: "买方进口清关资料",
-    market_compliance_review: "市场合规审核",
-    market_compliance_gap_scan: "包装合规",
-    supplier_compliance_evidence: "供应商合规资料",
-  };
-  return known[finding.check_key] ?? (text(finding.explanation).split("｜", 1)[0] || finding.check_key);
+function referenceSources(alias: string, entry: Entry): ComplianceSource[] {
+  const pairs: readonly (readonly [string, string])[] = [
+    entry.source,
+    ...(entry.alternate ? [entry.alternate] : []),
+    ...(entry.discoveredBy ? [entry.discoveredBy] : []),
+  ];
+  return pairs.map(([label, value], index) => {
+    const rawUrl = text(value);
+    const url = /^https?:\/\//i.test(rawUrl) ? rawUrl.split("#", 1)[0] : null;
+    return {
+      id: `${alias}:source:${index}`,
+      label: text(label),
+      url,
+      quote: null,
+      page_index: null,
+      document_id: null,
+    };
+  });
 }
 
 function sourcesForFinding(
@@ -270,116 +319,225 @@ function sourcesForFinding(
   deal: ComplianceDealInput,
   documentsByVersion: ReadonlyMap<string, ComplianceDocumentInput>,
   resolveEvidence?: ComplianceEvidenceResolver,
-): { sources: RelatedSource[] } {
+): RelatedSource[] {
   const sources: RelatedSource[] = [];
   const seenEvidence = new Set<string>();
-  const blockedEvidence = new Set([
-    finding.provider_response_evidence_id,
-  ].filter((value): value is string => Boolean(value)));
+  const blockedEvidence = new Set([finding.provider_response_evidence_id].filter((value): value is string => Boolean(value)));
+  const requirement = (deal.requirements ?? []).find(item => item.id === finding.requirement_id);
   for (const evidenceId of finding.evidence_ids ?? []) {
     if (seenEvidence.has(evidenceId) || blockedEvidence.has(evidenceId)) continue;
     seenEvidence.add(evidenceId);
     const evidence = resolveEvidence?.(evidenceId, deal);
     if (!evidence || evidence.id !== evidenceId || isExcludedEvidence(evidence)) continue;
     const document = evidence.document_version_id ? documentsByVersion.get(evidence.document_version_id) : undefined;
-    const documentId = document?.id ?? null;
     sources.push({
       evidence,
-      source: sourceFor(evidence, documentId),
+      source: sourceFor(evidence, document?.id ?? null, deal.id),
       document,
       document_type: sourceTypeFor(evidence, document),
+      country: dealCountry(deal, requirement),
     });
   }
-  return { sources };
+  return sources;
 }
 
-function reviewStatus(value: string | null | undefined): ComplianceReviewStatus | null {
-  return value === "pending" || value === "accepted" || value === "rejected" ? value : null;
-}
-
-function requirementItem(
-  deal: ComplianceDealInput,
-  finding: ComplianceFindingInput,
-  requirement: ComplianceRequirementInput | undefined,
-  sources: readonly RelatedSource[],
-): FixtureLibraryItem {
+function latestVersionMetadata(document?: ComplianceDocumentInput): {
+  pdfDigest: string;
+  sourceSystem: string;
+  externalId: string;
+  sourceSnapshotId: string;
+  contentSha256: string;
+} {
+  const version = document?.latest_version;
+  const provenance = version?.provenance;
   return {
-    id: finding.id,
-    finding_key: finding.check_key,
-    kind: "requirement",
-    title: titleForFinding(finding, requirement),
-    description: text(finding.explanation) || text(requirement?.label),
-    status: text(finding.status) || null,
-    // Requirement evaluation status and document review state are separate concepts.
-    review_status: null,
-    country: dealCountry(deal, requirement),
-    document_type: null,
-    twin: dealTwin(deal),
-    product: dealProduct(deal),
-    companies: dealCompanies(deal),
-    sources: sources.map(item => item.source),
-    reference: null,
+    pdfDigest: text(document?.pdf_digest) || text(document?.digest) || text(version?.pdf_digest) || text(version?.digest),
+    sourceSystem: text(provenance?.source_system),
+    externalId: text(provenance?.external_id),
+    sourceSnapshotId: text(version?.source_snapshot_id) || text(provenance?.source_snapshot_id),
+    contentSha256: text(version?.content_sha256) || text(provenance?.content_sha256) || text(provenance?.digest),
   };
 }
 
-function documentItem(
-  deal: ComplianceDealInput,
-  finding: ComplianceFindingInput,
-  related: RelatedSource,
-  requirement?: ComplianceRequirementInput,
-): FixtureLibraryItem {
-  const document = related.document;
-  return {
-    id: related.evidence.id,
-    finding_key: null,
-    kind: "document",
-    title: text(document?.latest_version.file_name) || text(document?.title) || related.source.label,
-    description: text(related.evidence.summary) || text(related.evidence.quote),
-    status: text(finding.status) || null,
-    review_status: reviewStatus(document?.review_state),
-    country: dealCountry(deal, requirement),
-    document_type: related.document_type,
-    twin: dealTwin(deal),
-    product: dealProduct(deal),
-    companies: dealCompanies(deal),
-    sources: [related.source],
-    reference: null,
-  };
+function evidenceIdentity(related: RelatedSource): string {
+  const url = sourceUrl(related.evidence);
+  const metadata = latestVersionMetadata(related.document);
+  if (metadata.pdfDigest || (related.document && metadata.contentSha256)) return `pdf:${metadata.pdfDigest || metadata.contentSha256}`;
+  if (url) return `url:${sha256(url)}`;
+  const provenance = related.evidence.provenance;
+  const sourceSystem = text(provenance?.source_system) || metadata.sourceSystem;
+  const externalId = text(provenance?.external_id) || metadata.externalId || text(provenance?.source_snapshot_id) || metadata.sourceSnapshotId;
+  const contentSha256 = text(provenance?.content_sha256) || text(provenance?.digest) || metadata.contentSha256;
+  if (sourceSystem || externalId || contentSha256) return `source:${sha256(`${sourceSystem}:${externalId}:${contentSha256}`)}`;
+  return `source:${sha256(`evidence:${related.evidence.id}`)}`;
 }
 
-function referenceSources(id: string, entry: Entry): ComplianceSource[] {
-  const pairs: readonly (readonly [string, string])[] = [
-    entry.source,
-    ...(entry.alternate ? [entry.alternate] : []),
-    ...(entry.discoveredBy ? [entry.discoveredBy] : []),
-  ];
-  return pairs.map(([label, url], index) => ({
-    id: `${id}:source:${index}`,
-    label,
-    url: /^https?:\/\//i.test(url) ? url : null,
-    quote: null,
-    page_index: null,
-    document_id: null,
-  }));
+function referenceIdentity(country: string | null, entry: Entry): string {
+  const url = [entry.source, entry.alternate, entry.discoveredBy]
+    .map(source => source?.[1])
+    .map(value => text(value))
+    .find(value => /^https?:\/\//i.test(value));
+  if (url) return `url:${sha256(url.split("#", 1)[0])}`;
+  return `reference:${sha256(JSON.stringify([entry.title, entry.scope, entry.responsibility, entry.detail, entry.documents, entry.source, entry.alternate, entry.discoveredBy, entry.kind]))}`;
 }
 
-function referenceItem(id: string, country: string, entry: Entry): FixtureLibraryItem {
-  return {
-    id,
-    finding_key: null,
-    kind: "reference",
+function baselineAlias(country: string, industry: string, index: number): string {
+  return `baseline:v1:${country}:${industry.toLowerCase()}:${index}`;
+}
+
+function addAlias(candidate: Candidate, alias: string, byAlias: Map<string, Candidate>): void {
+  if (!alias) return;
+  candidate.aliases.add(alias);
+  byAlias.set(alias, candidate);
+}
+
+function candidateFor(candidates: Map<string, Candidate>, byAlias: Map<string, Candidate>, id: string, defaults: Omit<Candidate, "id" | "aliases">): Candidate {
+  const existing = candidates.get(id);
+  if (existing) return existing;
+  const candidate: Candidate = { id, aliases: new Set([id]), ...defaults };
+  candidates.set(id, candidate);
+  byAlias.set(id, candidate);
+  return candidate;
+}
+
+function addReference(
+  collection: CandidateCollection,
+  entry: Entry,
+  country: string,
+  industry: Industry,
+  alias: string,
+): void {
+  const id = referenceIdentity(country, entry);
+  const candidate = candidateFor(collection.candidates, collection.byAlias, id, {
     title: entry.title,
-    description: entry.detail || entry.scope,
-    status: null,
-    review_status: null,
-    country,
-    document_type: "external_reference",
-    twin: null,
-    product: null,
-    companies: [],
-    sources: referenceSources(id, entry),
-    reference: { ...entry },
-    in_workspace: !id.startsWith("baseline:"),
+    description: text(entry.detail) || text(entry.scope),
+    documentType: referenceSources(alias, entry).some(source => source.url) ? "external_reference" : "source_excerpt",
+    countries: new Set<string>(),
+    industries: new Set<Industry>(),
+    twins: new Map<string, TwinContext>(),
+    sources: [],
+    reference: null,
+    inWorkspace: false,
+    richness: 0,
+  });
+  addAlias(candidate, alias, collection.byAlias);
+  candidate.countries.add(country);
+  const incomingSources = referenceSources(alias, entry);
+  for (const source of incomingSources) {
+    if (!candidate.sources.some(existing => existing.id === source.id)) candidate.sources.push(source);
+  }
+  candidate.industries.add(industry);
+  const richness = text(entry.detail).length + text(entry.scope).length + entry.documents.length * 8 + 32;
+  if (!candidate.reference || richness > candidate.richness) {
+    candidate.reference = { ...entry };
+    candidate.title = entry.title;
+    candidate.description = text(entry.detail) || text(entry.scope);
+    candidate.richness = richness;
+  }
+}
+
+function addSource(collection: CandidateCollection, related: RelatedSource, context: TwinContext): void {
+  const id = evidenceIdentity(related);
+  const candidate = candidateFor(collection.candidates, collection.byAlias, id, {
+    title: text(related.document?.latest_version.file_name) || text(related.document?.title) || related.source.label,
+    description: text(related.evidence.summary) || text(related.evidence.quote),
+    documentType: related.document_type,
+    countries: new Set<string>(),
+    industries: new Set<Industry>(),
+    twins: new Map<string, TwinContext>(),
+    sources: [],
+    reference: null,
+    inWorkspace: true,
+    richness: 0,
+  });
+  addAlias(candidate, related.evidence.id, collection.byAlias);
+  const sourceSnapshotId = text(related.evidence.provenance?.source_snapshot_id) || text(related.document?.latest_version.source_snapshot_id);
+  if (sourceSnapshotId) addAlias(candidate, sourceSnapshotId, collection.byAlias);
+  candidate.inWorkspace = true;
+  candidate.countries.add(related.country ?? "");
+  const priorTypeRank = { source_excerpt: 0, external_reference: 1, uploaded_pdf: 2 } as const;
+  if (priorTypeRank[related.document_type] > priorTypeRank[candidate.documentType]) candidate.documentType = related.document_type;
+  candidate.twins.set(context.twin.id, context);
+  const sourceKey = `${related.source.id}:${related.source.twin_id ?? ""}`;
+  if (!candidate.sources.some(source => `${source.id}:${source.twin_id ?? ""}` === sourceKey)) candidate.sources.push(related.source);
+}
+
+function addSavedAliases(collection: CandidateCollection, savedReferenceIds: readonly string[]): void {
+  for (const savedId of savedReferenceIds) {
+    const candidate = collection.byAlias.get(savedId) ?? collection.candidates.get(savedId);
+    if (candidate) candidate.inWorkspace = true;
+  }
+}
+
+function collectCandidates(input: ComplianceFixtureSearchInput): CandidateCollection {
+  const collection: CandidateCollection = { candidates: new Map(), byAlias: new Map(), knownTwins: new Map() };
+  for (const deal of input.deals) {
+    const requirementsById = new Map((deal.requirements ?? []).map(requirement => [requirement.id, requirement]));
+    const documentsByVersion = new Map((deal.documents ?? []).map(document => [document.latest_version.id, document]));
+    collection.knownTwins.set(deal.id, dealContext(deal));
+    for (const finding of deal.findings ?? []) {
+      if (!isComplianceFinding(finding)) continue;
+      const requirement = finding.requirement_id ? requirementsById.get(finding.requirement_id) : undefined;
+      const context = dealContext(deal, requirement);
+      for (const related of sourcesForFinding(finding, deal, documentsByVersion, input.resolveEvidence)) addSource(collection, related, context);
+    }
+  }
+  for (const [key, entries] of Object.entries(input.baselineEntries ?? {})) {
+    const [rawCountry, rawIndustry] = key.split(":", 2);
+    const country = normalizeComplianceCountry(rawCountry);
+    const industry = rawIndustry?.toLowerCase() as Industry | undefined;
+    if (!country || !industry) continue;
+    entries.forEach((entry, index) => addReference(collection, entry, country, industry, baselineAlias(country, industry, index)));
+  }
+  for (const learned of input.learnedReferences ?? []) {
+    const country = normalizeComplianceCountry(learned.country);
+    if (!country) continue;
+    addReference(collection, learned.entry, country, learned.industry.toLowerCase() as Industry, `learned:${learned.id}`);
+    const candidate = collection.byAlias.get(`learned:${learned.id}`);
+    if (candidate) candidate.inWorkspace = true;
+  }
+  addSavedAliases(collection, input.savedReferenceIds ?? []);
+  return collection;
+}
+
+function mapLinkOverride(documentLinks: ComplianceDocumentLinks | undefined, candidate: Candidate): readonly string[] | undefined {
+  if (!documentLinks) return undefined;
+  if (typeof (documentLinks as ReadonlyMap<string, readonly string[]>).get === "function") {
+    const links = documentLinks as ReadonlyMap<string, readonly string[]>;
+    if (links.has(candidate.id)) return links.get(candidate.id) ?? [];
+    for (const alias of candidate.aliases) if (links.has(alias)) return links.get(alias) ?? [];
+    return undefined;
+  }
+  const links = documentLinks as Readonly<Record<string, readonly string[]>>;
+  if (Object.prototype.hasOwnProperty.call(links, candidate.id)) return links[candidate.id] ?? [];
+  for (const alias of candidate.aliases) if (Object.prototype.hasOwnProperty.call(links, alias)) return links[alias] ?? [];
+  return undefined;
+}
+
+function effectiveTwinIds(candidate: Candidate, documentLinks: ComplianceDocumentLinks | undefined): string[] {
+  const override = mapLinkOverride(documentLinks, candidate);
+  return [...new Set(override ?? [...candidate.twins.keys()])];
+}
+
+function projectCandidate(candidate: Candidate, documentLinks?: ComplianceDocumentLinks, knownTwins: ReadonlyMap<string, TwinContext> = new Map()): ComplianceLibraryItem {
+  const twinIds = effectiveTwinIds(candidate, documentLinks);
+  const linkedContexts = twinIds.map(id => candidate.twins.get(id) ?? knownTwins.get(id)).filter((value): value is TwinContext => Boolean(value));
+  const twins = dedupeOptions(linkedContexts.map(context => context.twin).concat(twinIds.filter(id => !candidate.twins.has(id) && !knownTwins.has(id)).map(id => option(id, id))));
+  const products = dedupeOptions(linkedContexts.flatMap(context => context.product ? [context.product] : []));
+  const companies = dedupeOptions(linkedContexts.flatMap(context => context.companies));
+  const countries = [...candidate.countries].filter(Boolean).sort();
+  return {
+    id: candidate.id,
+    title: candidate.title,
+    description: candidate.description,
+    document_type: candidate.documentType,
+    countries,
+    twins,
+    products,
+    companies,
+    sources: candidate.sources.map(source => ({ ...source })).sort((left, right) => left.id.localeCompare(right.id)),
+    reference: candidate.reference ? { ...candidate.reference } : null,
+    in_workspace: candidate.inWorkspace,
   };
 }
 
@@ -387,10 +545,9 @@ function searchable(item: ComplianceLibraryItem): string {
   return [
     item.title,
     item.description,
-    item.finding_key,
-    item.country,
-    item.twin?.label,
-    item.product?.label,
+    ...item.countries,
+    ...item.twins.map(twin => twin.label),
+    ...item.products.map(product => product.label),
     ...item.companies.map(company => company.label),
     ...item.sources.flatMap(source => [source.label, source.quote ?? "", source.url ?? ""]),
     item.reference?.scope,
@@ -405,153 +562,82 @@ function searchable(item: ComplianceLibraryItem): string {
   ].filter(Boolean).join(" ").toLocaleLowerCase();
 }
 
-function matches(item: ComplianceLibraryItem, params: ComplianceSearchParams, related: readonly RelatedSource[] = []): boolean {
+function countryMatches(item: ComplianceLibraryItem, country: string | null): boolean {
+  if (!country) return true;
+  return item.countries.some(value => value === country || (value === "EU" && euMarkets.has(country)));
+}
+
+function matches(item: ComplianceLibraryItem, params: ComplianceSearchParams): boolean {
   const query = text(params.q).toLocaleLowerCase();
   if (query && !searchable(item).includes(query)) return false;
-  const country = normalizeComplianceCountry(params.country);
-  if (country && item.country !== country
-    && !(item.country === "EU" && euMarkets.has(country))) return false;
+  if (!countryMatches(item, normalizeComplianceCountry(params.country))) return false;
   if (params.company_id && !item.companies.some(company => company.id === params.company_id)) return false;
-  if (params.product_id && item.product?.id !== params.product_id) return false;
-  if (params.twin_id && item.twin?.id !== params.twin_id) return false;
-  if (params.document_type || params.review_status) {
-    const matchesSource = item.kind === "requirement"
-      ? related.some(source =>
-        (!params.document_type || source.document_type === params.document_type)
-        && (!params.review_status || reviewStatus(source.document?.review_state) === params.review_status))
-      : (!params.document_type || item.document_type === params.document_type)
-        && (!params.review_status || item.review_status === params.review_status);
-    if (!matchesSource) return false;
-  }
+  if (params.product_id && !item.products.some(product => product.id === params.product_id)) return false;
+  if (params.twin_id && !item.twins.some(twin => twin.id === params.twin_id)) return false;
+  if (params.document_type && item.document_type !== params.document_type) return false;
   return true;
 }
 
 function pagination(params: ComplianceSearchParams): { page: number; pageSize: number } {
   const page = Number.isInteger(params.page) && (params.page ?? 0) >= 1 ? params.page as number : 1;
-  const pageSize = Number.isInteger(params.page_size) && (params.page_size ?? 0) >= 1
-    ? Math.min(params.page_size as number, 50)
-    : 10;
+  const pageSize = Number.isInteger(params.page_size) && (params.page_size ?? 0) >= 1 ? Math.min(params.page_size as number, 50) : 10;
   return { page, pageSize };
-}
-
-function linkedFilterPresent(params: ComplianceSearchParams): boolean {
-  return Boolean(
-    params.company_id
-    || params.product_id
-    || params.twin_id
-    || params.review_status
-    || (params.document_type && params.document_type !== "external_reference"),
-  );
 }
 
 function stableItemOrder(left: ComplianceLibraryItem, right: ComplianceLibraryItem): number {
   return left.title.toLocaleLowerCase().localeCompare(right.title.toLocaleLowerCase()) || left.id.localeCompare(right.id);
 }
 
-function referenceIdentity(country: string | null, entry: Entry): string {
-  return JSON.stringify([country, entry.title, entry.scope, entry.responsibility, entry.detail,
-    entry.documents, entry.source, entry.alternate, entry.discoveredBy, entry.kind]);
+function itemList(collection: CandidateCollection, input: ComplianceFixtureSearchInput, predicate: (candidate: Candidate, item: ComplianceLibraryItem) => boolean): ComplianceLibraryItem[] {
+  return [...collection.candidates.values()]
+    .map(candidate => ({ candidate, item: projectCandidate(candidate, input.documentLinks, collection.knownTwins) }))
+    .filter(({ candidate, item }) => predicate(candidate, item))
+    .map(({ item }) => item)
+    .sort(stableItemOrder);
 }
 
-function baselineItems(
-  entries: Readonly<Record<string, readonly Entry[]>> | undefined,
-  learnedReferences: readonly ComplianceLearnedReference[] | undefined,
-  params: ComplianceSearchParams,
-  savedReferenceIds: readonly string[] = [],
-): FixtureLibraryItem[] {
-  if ((params.kind ?? "requirements") !== "requirements" || linkedFilterPresent(params)) return [];
-  const countryFilter = normalizeComplianceCountry(params.country);
-  const industryFilter = params.industry?.toLowerCase();
-  const items: FixtureLibraryItem[] = [];
-  const savedKeys = new Set<string>();
-  for (const [key, values] of Object.entries(entries ?? {})) {
-    const [rawCountry, rawIndustry] = key.split(":", 2);
-    const country = normalizeComplianceCountry(rawCountry);
-    values.forEach((entry, index) => {
-      if (country && savedReferenceIds.includes(`baseline:v1:${country}:${rawIndustry?.toLowerCase()}:${index}`)) savedKeys.add(referenceIdentity(country, entry));
-    });
-  }
-  for (const [key, values] of Object.entries(entries ?? {})) {
-    const [rawCountry, rawIndustry] = key.split(":", 2);
-    const country = normalizeComplianceCountry(rawCountry);
-    const industry = rawIndustry?.toLowerCase();
-    if (!country || !industry || (countryFilter && country !== countryFilter) || (industryFilter && industry !== industryFilter)) continue;
-    values.forEach((entry, index) => {
-      const item = referenceItem(`baseline:v1:${country}:${industry}:${index}`, country, entry);
-      item.in_workspace = savedKeys.has(referenceIdentity(country, entry));
-      if (params.scope === "all" || item.in_workspace) items.push(item);
-    });
-  }
-  for (const learned of learnedReferences ?? []) {
-    const country = normalizeComplianceCountry(learned.country);
-    const industry = learned.industry.toLowerCase();
-    if (!country || (countryFilter && country !== countryFilter && !(country === "EU" && euMarkets.has(countryFilter))) || (industryFilter && industry !== industryFilter)) continue;
-    items.push(referenceItem(`learned:${learned.id}`, country, learned.entry));
-  }
-  return items;
+function paged(items: ComplianceLibraryItem[], params: ComplianceSearchParams): ComplianceSearchResult {
+  const { page, pageSize } = pagination(params);
+  const start = (page - 1) * pageSize;
+  return { items: items.slice(start, start + pageSize), total: items.length, page, page_size: pageSize };
 }
 
 export function searchComplianceFixtures(input: ComplianceFixtureSearchInput): ComplianceSearchResult {
   const params = input.params ?? {};
-  const kind = params.kind ?? "requirements";
-  const items: FixtureLibraryItem[] = [];
-  const seen = new Set<string>();
-  const add = (item: FixtureLibraryItem, related: readonly RelatedSource[] = []) => {
-    if (seen.has(item.id)) return;
-    seen.add(item.id);
-    if (matches(item, params, related)) items.push(item);
-  };
-
-  for (const deal of input.deals) {
-    const requirements = deal.requirements ?? [];
-    const requirementsById = new Map(requirements.map(requirement => [requirement.id, requirement]));
-    const documentsByVersion = new Map((deal.documents ?? []).map(document => [document.latest_version.id, document]));
-    for (const finding of deal.findings ?? []) {
-      if (!isCurrentFinding(finding) || !isComplianceFinding(finding)) continue;
-      const requirement = finding.requirement_id ? requirementsById.get(finding.requirement_id) : undefined;
-      const related = sourcesForFinding(finding, deal, documentsByVersion, input.resolveEvidence);
-      if (kind === "requirements") add(requirementItem(deal, finding, requirement, related.sources), related.sources);
-      if (kind === "documents") {
-        for (const source of related.sources) {
-          add(documentItem(deal, finding, source, requirement), [source]);
-        }
-      }
-    }
-  }
-
-  if (kind === "requirements") {
-    for (const item of baselineItems(input.baselineEntries, input.learnedReferences, { ...params, kind }, input.savedReferenceIds)) add(item);
-  }
-  const { page, pageSize } = pagination(params);
-  const uniqueReferences = new Map<string, FixtureLibraryItem>();
-  for (const item of items.filter(item => item.kind === "reference").sort(stableItemOrder)) {
-    const key = referenceIdentity(item.country, item.reference!);
-    const previous = uniqueReferences.get(key);
-    if (!previous || (item.in_workspace && !previous.in_workspace)) uniqueReferences.set(key, item);
-  }
-  const ordered = [
-    ...items.filter(item => item.kind !== "reference").sort(stableItemOrder),
-    ...uniqueReferences.values(),
-  ];
-  const total = ordered.length;
-  const start = (page - 1) * pageSize;
-  return { items: ordered.slice(start, start + pageSize), total, page, page_size: pageSize };
+  const collection = collectCandidates(input);
+  const items = itemList(collection, input, (_candidate, item) => item.in_workspace && matches(item, params));
+  return paged(items, params);
 }
 
-export function complianceFilters(deals: readonly ComplianceDealInput[], countryLabels: Readonly<Record<string, string>> = {}): ComplianceFilters {
+export function searchComplianceReferences(input: ComplianceReferenceSearchInput): ComplianceSearchResult {
+  const params = input.params ?? {};
+  if (!text(params.q) && !text(params.country) && !params.industry) return paged([], params);
+  const collection = collectCandidates(input);
+  const industry = params.industry?.toLowerCase() as Industry | undefined;
+  const items = itemList(collection, input, (candidate, item) => {
+    if (industry && !candidate.industries.has(industry)) return false;
+    return matches(item, { ...params, company_id: undefined, product_id: undefined, twin_id: undefined, document_type: undefined });
+  });
+  return paged(items, params);
+}
+
+export function complianceFilters(
+  deals: readonly ComplianceDealInput[],
+  countryLabels: Readonly<Record<string, string>> = {},
+  options: Omit<ComplianceFixtureSearchInput, "deals" | "params"> = {},
+): ComplianceFilters {
+  const input: ComplianceFixtureSearchInput = { ...options, deals, params: {} };
+  const collection = collectCandidates(input);
+  const items = itemList(collection, input, (_candidate, item) => item.in_workspace);
   const companies = new Map<string, ComplianceOption>();
   const products = new Map<string, ComplianceOption>();
   const twins = new Map<string, ComplianceOption>();
   const countries = new Map<string, ComplianceOption>();
-  for (const deal of deals.filter(item => (item.findings ?? []).some(finding => isCurrentFinding(finding) && isComplianceFinding(finding)))) {
-    for (const company of dealCompanies(deal)) companies.set(company.id, company);
-    if (deal.product?.id) products.set(deal.product.id, option(deal.product.id, deal.product.name));
-    if (deal.id) twins.set(deal.id, option(deal.id, deal.title));
-    for (const finding of (deal.findings ?? []).filter(item => isCurrentFinding(item) && isComplianceFinding(item))) {
-      const requirement = deal.requirements?.find(item => item.id === finding.requirement_id);
-      const country = dealCountry(deal, requirement);
-      if (country) countries.set(country, option(country, countryLabels[country] ?? country));
-    }
+  for (const item of items) {
+    for (const company of item.companies) companies.set(company.id, company);
+    for (const product of item.products) products.set(product.id, product);
+    for (const twin of item.twins) twins.set(twin.id, twin);
+    for (const country of item.countries) countries.set(country, option(country, countryLabels[country] ?? country));
   }
   const sort = (left: ComplianceOption, right: ComplianceOption) => left.label.localeCompare(right.label, "zh-CN") || left.id.localeCompare(right.id);
   return {
@@ -563,5 +649,7 @@ export function complianceFilters(deals: readonly ComplianceDealInput[], country
 }
 
 export function complianceReferenceFixture(input: ComplianceFixtureSearchInput, referenceId: string): ComplianceLibraryItem | undefined {
-  return baselineItems(input.baselineEntries, input.learnedReferences, { scope: "all", kind: "requirements" }, input.savedReferenceIds).find(item => item.id === referenceId);
+  const collection = collectCandidates(input);
+  const candidate = collection.byAlias.get(referenceId) ?? collection.candidates.get(referenceId);
+  return candidate ? projectCandidate(candidate, input.documentLinks, collection.knownTwins) : undefined;
 }

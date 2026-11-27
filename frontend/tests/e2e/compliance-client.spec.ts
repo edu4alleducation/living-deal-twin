@@ -10,10 +10,10 @@ test("compliance search passes combined filters and pagination without dropping 
     return Response.json({ items: [], total: 23, page: 2, page_size: 10 });
   };
   try {
-    const result = await productApi.searchCompliance({ scope: "deals", kind: "documents", q: "包装 & CE", company_id: "company-one", product_id: "product-one", twin_id: "twin-one", country: "DE", document_type: "uploaded_pdf", review_status: "accepted", page: 2, page_size: 10 });
+    const result = await productApi.searchCompliance({ q: "包装 & CE", company_id: "company-one", product_id: "product-one", twin_id: "twin-one", country: "DE", document_type: "uploaded_pdf", page: 2, page_size: 10 });
     const url = new URL(urls[0], "http://localhost");
     expect(url.pathname).toBe("/api/v1/compliance/library/search");
-    expect(Object.fromEntries(url.searchParams)).toEqual({ scope: "deals", kind: "documents", q: "包装 & CE", company_id: "company-one", product_id: "product-one", twin_id: "twin-one", country: "DE", document_type: "uploaded_pdf", review_status: "accepted", page: "2", page_size: "10" });
+    expect(Object.fromEntries(url.searchParams)).toEqual({ q: "包装 & CE", company_id: "company-one", product_id: "product-one", twin_id: "twin-one", country: "DE", document_type: "uploaded_pdf", page: "2", page_size: "10" });
     expect(result).toEqual({ items: [], total: 23, page: 2, page_size: 10 });
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -85,5 +85,25 @@ test("compliance reference search forwards filters and pagination", async () => 
     const url = new URL(urls[0], "http://localhost");
     expect(url.pathname).toBe("/api/v1/compliance/library/references");
     expect(Object.fromEntries(url.searchParams)).toEqual({ q: "包装 & CE", country: "DE", industry: "machinery", page: "2", page_size: "10" });
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+
+test("saving and editing document links sends the selected Twins, including an empty general reference", async () => {
+  const originalFetch = globalThis.fetch;
+  const writes: Array<{ path: string; method: string; body: unknown }> = [];
+  globalThis.fetch = async (input, init) => {
+    const path = String(input);
+    if (path.endsWith("/session")) return Response.json({ csrf_token: "local-test-csrf" });
+    writes.push({ path, method: init?.method ?? "GET", body: JSON.parse(String(init?.body)) });
+    return Response.json({ item: { id: "url:example", title: "Reference", countries: [], twins: [], products: [], companies: [], sources: [], in_workspace: true }, already_added: false });
+  };
+  try {
+    await productApi.addComplianceReference("url:example", ["twin-a", "twin-b"]);
+    await productApi.updateComplianceLinks("url:example", []);
+    expect(writes).toEqual([
+      { path: "/api/v1/compliance/library/references", method: "POST", body: { reference_id: "url:example", twin_ids: ["twin-a", "twin-b"] } },
+      { path: "/api/v1/compliance/library/references/links", method: "PUT", body: { reference_id: "url:example", twin_ids: [] } },
+    ]);
   } finally { globalThis.fetch = originalFetch; }
 });

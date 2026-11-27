@@ -5,7 +5,7 @@ import "./globals.css";
 import "./motion.css";
 
 export const metadata: Metadata = {
-  title: "商机分身 · Living Deal Twin",
+  title: "知球",
   description: "把每个海外机会整理成可验证、可协作的判断空间。",
 };
 

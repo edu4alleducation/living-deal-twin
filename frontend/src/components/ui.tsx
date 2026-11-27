@@ -13,6 +13,7 @@ export function Button({ className = "", tone = "default", ...props }: ButtonHTM
 export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: number; stroke?: number }) {
   const common = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: stroke, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
   switch (name) {
+    case "home": return <svg {...common}><path d="m3 10 9-7 9 7v11h-7v-7h-4v7H3Z" /></svg>;
     case "menu": return <svg {...common}><path d="M3 5h18M3 12h18M3 19h18" /></svg>;
     case "briefcase": return <svg {...common}><rect x="3" y="7" width="18" height="14" rx="1" /><path d="M8 7V4h8v3M3 12l9 3 9-3M10 14h4" /></svg>;
     case "users": return <svg {...common}><circle cx="10" cy="8" r="4" /><path d="M2 22v-3a8 8 0 0 1 16 0v3M17 5a4 4 0 0 1 0 7M19 15a7 7 0 0 1 3 6" /></svg>;

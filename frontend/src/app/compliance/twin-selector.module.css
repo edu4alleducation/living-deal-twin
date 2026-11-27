@@ -1,0 +1,363 @@
+.selector {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.selectedHeading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: #e2ebfa;
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.selectedCount {
+  display: inline-grid;
+  min-width: 18px;
+  height: 18px;
+  place-items: center;
+  border-radius: 50%;
+  background: rgb(57 139 255 / 0.22);
+  color: #a9d1ff;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.selectedList {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.selectedPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  border: 1px solid rgb(57 139 255 / 0.4);
+  border-radius: 999px;
+  background: rgb(57 139 255 / 0.11);
+  padding: 4px 6px 4px 9px;
+  color: #d8e9ff;
+  font-size: 12px;
+}
+
+.selectedPill > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selectedPill button {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  padding: 1px;
+  color: #91bfff;
+  cursor: pointer;
+}
+
+.selectedPill button:disabled {
+  cursor: default;
+  opacity: 0.55;
+}
+
+.generalNote,
+.prompt,
+.loading {
+  margin: 0;
+  color: #95aaca;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.generalNote {
+  border: 1px dashed rgb(174 196 230 / 0.22);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+
+.searchForm {
+  display: flex;
+  align-items: stretch;
+  gap: 7px;
+}
+
+.search {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  min-height: 34px;
+  border: 1px solid rgb(174 196 230 / 0.25);
+  border-radius: 6px;
+  background: rgb(3 11 25 / 0.28);
+  padding: 0 9px;
+  color: #8ca6ca;
+}
+
+.search:focus-within {
+  border-color: #4c9dff;
+  box-shadow: 0 0 0 3px rgb(57 139 255 / 0.12);
+}
+
+.search input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: #f4f7ff;
+  font: inherit;
+  font-size: 12px;
+}
+
+.search input::placeholder {
+  color: #7f95b7;
+}
+
+.searchButton,
+.loadMore {
+  flex: 0 0 auto;
+  min-height: 34px;
+  border: 1px solid rgb(83 158 255 / 0.55);
+  border-radius: 6px;
+  background: rgb(57 139 255 / 0.12);
+  padding: 6px 9px;
+  color: #cfe3ff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.searchButton:hover:not(:disabled),
+.loadMore:hover:not(:disabled) {
+  border-color: #81bbff;
+  background: rgb(57 139 255 / 0.23);
+}
+
+.searchButton:disabled,
+.loadMore:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.options {
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+  border-top: 1px solid rgb(174 196 230 / 0.14);
+  border-bottom: 1px solid rgb(174 196 230 / 0.14);
+  padding: 7px 1px;
+  scrollbar-gutter: stable;
+}
+
+.option {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 31px;
+  border-radius: 5px;
+  padding: 4px 7px;
+  color: #d4e0f3;
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.option:hover {
+  background: rgb(57 139 255 / 0.1);
+}
+
+.option input {
+  accent-color: #398bff;
+}
+
+.error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #ffc4ca;
+  font-size: 12px;
+}
+
+.error button,
+.dialogError {
+  color: #ffc4ca;
+}
+
+.error button {
+  border: 0;
+  background: transparent;
+  padding: 3px;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  white-space: nowrap;
+}
+
+.loadMore {
+  justify-self: start;
+}
+
+.dialog {
+  width: min(620px, calc(100vw - 2rem));
+  max-height: min(760px, calc(100dvh - 2rem));
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid rgb(142 181 235 / 0.28);
+  border-radius: 8px;
+  padding: 0;
+  background: linear-gradient(142deg, #171c27 0%, #1a202b 54%, #1d2431 100%);
+  color: #f4f7ff;
+  box-shadow: 0 28px 90px rgb(0 0 0 / 0.62), inset 0 1px rgb(255 255 255 / 0.08);
+}
+
+.dialog::backdrop {
+  background: rgb(4 10 21 / 0.76);
+  backdrop-filter: blur(4px);
+}
+
+.dialogFrame {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  max-height: min(760px, calc(100dvh - 2rem));
+}
+
+.dialogHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 18px;
+  border-bottom: 1px solid rgb(174 196 230 / 0.18);
+  padding: 23px 25px 19px;
+  background: linear-gradient(135deg, rgb(42 97 164 / 0.17), transparent 55%);
+}
+
+.eyebrow {
+  margin: 0 0 6px;
+  color: #8fbfff;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+}
+
+.dialogHeader h2 {
+  margin: 0;
+  color: #f6f8ff;
+  font-size: 21px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.subtitle {
+  max-width: 500px;
+  margin: 8px 0 0;
+  color: #afbed4;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.closeButton {
+  display: grid;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid rgb(173 198 237 / 0.2);
+  border-radius: 9px;
+  background: rgb(255 255 255 / 0.05);
+  color: #b9c9e3;
+  cursor: pointer;
+}
+
+.dialogBody {
+  min-height: 0;
+  overflow: auto;
+  padding: 20px 25px;
+}
+
+.documentTitle {
+  margin: 0 0 17px;
+  color: #eef4ff;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+
+.dialogError {
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+
+.dialogFooter {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  border-top: 1px solid rgb(174 196 230 / 0.18);
+  padding: 14px 25px;
+}
+
+.quietButton,
+.primaryButton {
+  min-height: 35px;
+  border-radius: 6px;
+  padding: 7px 13px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+}
+
+.quietButton {
+  border: 1px solid rgb(174 196 230 / 0.25);
+  background: transparent;
+  color: #c3d0e4;
+}
+
+.primaryButton {
+  border: 1px solid #398bff;
+  background: linear-gradient(180deg, #168bff, #0064ef);
+  color: #fff;
+}
+
+.quietButton:disabled,
+.primaryButton:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.closeButton:focus-visible,
+.searchButton:focus-visible,
+.loadMore:focus-visible,
+.selectedPill button:focus-visible,
+.option:has(input:focus-visible),
+.quietButton:focus-visible,
+.primaryButton:focus-visible,
+.error button:focus-visible {
+  outline: 2px solid #398bff;
+  outline-offset: 2px;
+}
+
+@media (max-width: 520px) {
+  .dialogHeader,
+  .dialogBody,
+  .dialogFooter {
+    padding-inline: 18px;
+  }
+
+  .searchForm {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .searchButton {
+    justify-self: start;
+  }
+}

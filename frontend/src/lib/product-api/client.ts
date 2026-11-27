@@ -84,6 +84,20 @@ async function inBackendMode() {
     return source === "backend";
 }
 
+function complianceResult(result: ComplianceSearchResult): ComplianceSearchResult {
+    if (!Array.isArray(result.items)
+        || !Number.isInteger(result.total) || result.total < 0
+        || !Number.isInteger(result.page) || result.page < 1
+        || !Number.isInteger(result.page_size) || result.page_size < 1
+        || result.items.some(item => !item || typeof item.id !== "string" || typeof item.title !== "string"
+            || !Array.isArray(item.countries) || !Array.isArray(item.twins)
+            || !Array.isArray(item.products) || !Array.isArray(item.companies) || !Array.isArray(item.sources)
+            || typeof item.in_workspace !== "boolean")) {
+        throw new ApiError(502, "invalid_response", "合规资料服务返回的数据格式不正确，请重试。");
+    }
+    return result;
+}
+
 const uncachedProductApi = {
     getInvestigations: (dealId: string) =>
         request<Schemas["InvestigationList"]>(`/deals/${id(dealId)}/investigations`),
@@ -94,20 +108,20 @@ const uncachedProductApi = {
         request<Schemas["InvestigationRun"]>(`/deals/${id(dealId)}/investigations/${id(runId)}/reply`,
             json("POST", { answer })),
     searchCompliance: (params: ComplianceSearchParams = {}) =>
-        request<ComplianceSearchResult>("/compliance/library/search" + query(params)),
+        request<ComplianceSearchResult>("/compliance/library/search" + query(params)).then(complianceResult),
     getComplianceFilters: () => request<ComplianceFilters>("/compliance/library/filters"),
     searchComplianceReferences: (params: ComplianceReferenceSearchParams = {}) =>
-        request<ComplianceSearchResult>("/compliance/library/references" + query(params)).then(result => {
-            if (!Array.isArray(result.items)
-                || !Number.isInteger(result.total) || result.total < 0
-                || !Number.isInteger(result.page) || result.page < 1
-                || !Number.isInteger(result.page_size) || result.page_size < 1) {
-                throw new ApiError(502, "invalid_response", "合规资料服务返回的数据格式不正确，请重试。");
-            }
+        request<ComplianceSearchResult>("/compliance/library/references" + query(params)).then(complianceResult),
+    addComplianceReference: (referenceId: string, twinIds: string[] = []) =>
+        request<ComplianceReferenceSaveResult>("/compliance/library/references", json("POST", { reference_id: referenceId, twin_ids: twinIds })).then(result => {
+            complianceResult({ items: [result.item], total: 1, page: 1, page_size: 1 });
             return result;
         }),
-    addComplianceReference: (referenceId: string) =>
-        request<ComplianceReferenceSaveResult>("/compliance/library/references", json("POST", { reference_id: referenceId })),
+    updateComplianceLinks: (referenceId: string, twinIds: string[]) =>
+        request<{ item: ComplianceReferenceSaveResult["item"] }>("/compliance/library/references/links", json("PUT", { reference_id: referenceId, twin_ids: twinIds })).then(result => {
+            complianceResult({ items: [result.item], total: 1, page: 1, page_size: 1 });
+            return result;
+        }),
     async getCompanyRelationships(): Promise<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }> {
         const result = await request<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }>("/compliance/relationships");
         return { items: result.items.map(item => ({ ...item, company: source === "backend" ? backendCompany(item.company) : item.company })) };

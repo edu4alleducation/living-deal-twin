@@ -119,9 +119,35 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 }
 .rail-brand {
   display: grid;
-  place-items: center;
-  height: 36px;
-  margin-bottom: 10px;
+  align-items: center;
+  grid-template-columns: var(--rail-link-width, 46px) minmax(0,1fr);
+  width: var(--rail-link-width, 46px);
+  height: 48px;
+  flex-shrink: 0;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  margin-bottom: 0;
+  transition: width 260ms cubic-bezier(.2,.8,.2,1),background .15s,border-color .15s;
+}
+.rail-brand>img {
+  justify-self: center;
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+}
+.rail-brand:hover {
+  background: #ffffff0b;
+}
+.rail-brand[aria-current="page"] {
+  background: #0783ff12;
+  border-color: #2785d345;
+}
+.rail-brand-name {
+  color: #f1f2f5;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: .06em;
 }
 .rail-navigation {
   display: flex;
@@ -237,8 +263,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   margin-left: 5px;
 }
 .rail-expanded .rail-brand {
-  align-self: flex-start;
-  margin-left: 9px;
+  width: 100%;
 }
 .rail-expanded .rail-account {
   align-self: flex-start;
@@ -503,7 +528,7 @@ a.signal-card:hover {
   *,*::before,*::after {
     scroll-behavior: auto!important;
   }
-  .workspace-rail,.rail-link,.rail-label,.signal-main,.workspace-error {
+  .workspace-rail,.rail-brand,.rail-link,.rail-label,.signal-main,.workspace-error {
     transition-duration: 0s!important;
   }
 }
@@ -575,4 +600,23 @@ a.signal-card:hover {
   .signal-app:has([data-collection-index]) > .signal-main {
     padding-bottom: 20px;
   }
+}
+
+/* Homepage composition follows the compact workspace reference. */
+.signal-app[data-page="/"] {
+  background: linear-gradient(105deg, #181d27, #1d2330);
+}
+.signal-app[data-page="/"] > .signal-main {
+  padding: 33px 25px 27px 20px;
+}
+@media (max-width: 700px) {
+  .signal-app[data-page="/"] > .signal-main { padding: 18px 12px 24px; }
+}
+
+@media (min-width: 861px) {
+  .signal-app[data-page="/"] > .signal-main { display: flex; align-items: center; justify-content: center; padding-bottom: 33px; }
+}
+
+@media (min-width: 861px) {
+  .signal-app[data-page="/"] > .signal-main { padding-top: 24px; padding-bottom: 24px; }
 }

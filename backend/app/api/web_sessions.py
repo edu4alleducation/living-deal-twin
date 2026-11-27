@@ -63,12 +63,14 @@ class WebSession(StrictModel):
 
 
 def _return_path(path: str) -> str:
+    if path == "/":
+        return path
     if not re.fullmatch(
         r"/(?:twins(?:/[a-zA-Z0-9-]+(?:\?(?:finding=[a-zA-Z0-9_-]{1,120}"
         r"|view=(?:upload|trade|evidence|delivery|requirements)|from_company=[0-9a-fA-F]{8}"
         r"(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}))?)?"
         r"|companies(?:/[a-zA-Z0-9-]+)?|knowledge(?:/products/[0-9a-fA-F]{8}"
-        r"(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})?|schedule"
+        r"(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})?|schedule|compliance"
         r"|settings(?:/(?:connections|team|responsibilities|rules|workspace))?)",
         path,
     ):
@@ -100,7 +102,8 @@ def current_session(
     response.headers["Cache-Control"] = "no-store"
     capabilities = (
         ["deal_write", "evidence_upload", "fact_review", "refresh"]
-        if context.membership.role in {"owner", "editor"} else []
+        if context.membership.role in {"owner", "editor"}
+        else []
     )
     if context.membership.role == "owner" and (workspace.setup or {}).get(BASELINE):
         capabilities.append("demo_reset")
@@ -141,7 +144,7 @@ def logout(
 @router.get("/auth/local/start", response_class=RedirectResponse, status_code=303)
 def local_start(
     request: Request,
-    return_to: str = "/twins",
+    return_to: str = "/",
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
@@ -171,7 +174,7 @@ def _oauth_key(settings: Settings) -> bytes:
 @router.get("/auth/feishu/start", response_class=RedirectResponse, status_code=303)
 def feishu_start(
     request: Request,
-    return_to: str = "/twins",
+    return_to: str = "/",
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
     require_web_origin(request, settings, navigation=True)

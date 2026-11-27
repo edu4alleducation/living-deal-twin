@@ -743,7 +743,7 @@
   overflow-x: auto;
   border: 1px solid var(--line-strong) !important;
   border-radius: 8px !important;
-  background: rgb(17 24 36 / 0.28);
+  background: transparent !important;
 }
 
 .calendarGrid > :global(div) {
@@ -753,16 +753,16 @@
 .calendarGrid :global(button) {
   min-height: 90px;
   border-color: var(--line) !important;
-  background: rgb(21 34 52 / 0.84) !important;
+  background: transparent !important;
   color: var(--text);
 }
 
 .calendarGrid :global(button:hover) {
-  background: rgb(57 139 255 / 0.26) !important;
+  background: transparent !important;
 }
 
 .calendarGrid :global(button[aria-current="date"]) {
-  background: rgb(57 139 255 / 0.22) !important;
+  background: rgb(255 255 255 / 0.045) !important;
 }
 
 .calendarGrid :global(button time) {
@@ -770,8 +770,8 @@
 }
 
 .calendarGrid :global(button[aria-current="date"] time) {
-  background: var(--blue) !important;
-  color: #fff !important;
+  background: transparent !important;
+  color: var(--text) !important;
 }
 
 .sharedCalendarGrid {

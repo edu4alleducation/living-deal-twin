@@ -733,75 +733,40 @@
             "title": "Companies",
             "type": "array"
           },
-          "country": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Country"
+          "countries": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Countries",
+            "type": "array"
           },
           "description": {
             "title": "Description",
             "type": "string"
           },
           "document_type": {
-            "anyOf": [
-              {
-                "enum": [
-                  "uploaded_pdf",
-                  "external_reference",
-                  "source_excerpt"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "enum": [
+              "uploaded_pdf",
+              "external_reference",
+              "source_excerpt"
             ],
-            "title": "Document Type"
-          },
-          "finding_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Finding Key"
+            "title": "Document Type",
+            "type": "string"
           },
           "id": {
             "title": "Id",
             "type": "string"
           },
           "in_workspace": {
-            "default": true,
             "title": "In Workspace",
             "type": "boolean"
           },
-          "kind": {
-            "enum": [
-              "requirement",
-              "document",
-              "reference"
-            ],
-            "title": "Kind",
-            "type": "string"
-          },
-          "product": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ComplianceOption"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceOption"
+            },
+            "title": "Products",
+            "type": "array"
           },
           "reference": {
             "anyOf": [
@@ -815,22 +780,6 @@
             ],
             "title": "Reference"
           },
-          "review_status": {
-            "anyOf": [
-              {
-                "enum": [
-                  "pending",
-                  "accepted",
-                  "rejected"
-                ],
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Review Status"
-          },
           "sources": {
             "items": {
               "$ref": "#/components/schemas/ComplianceSource"
@@ -838,37 +787,24 @@
             "title": "Sources",
             "type": "array"
           },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status"
-          },
           "title": {
             "title": "Title",
             "type": "string"
           },
-          "twin": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ComplianceOption"
-              },
-              {
-                "type": "null"
-              }
-            ]
+          "twins": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceOption"
+            },
+            "title": "Twins",
+            "type": "array"
           }
         },
         "required": [
           "id",
-          "kind",
           "title",
-          "description"
+          "description",
+          "document_type",
+          "in_workspace"
         ],
         "title": "ComplianceLibraryItem",
         "type": "object"
@@ -892,6 +828,44 @@
         "title": "ComplianceOption",
         "type": "object"
       },
+      "ComplianceReferenceLinksRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "reference_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Reference Id",
+            "type": "string"
+          },
+          "twin_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Twin Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "reference_id",
+          "twin_ids"
+        ],
+        "title": "ComplianceReferenceLinksRequest",
+        "type": "object"
+      },
+      "ComplianceReferenceLinksResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/ComplianceLibraryItem"
+          }
+        },
+        "required": [
+          "item"
+        ],
+        "title": "ComplianceReferenceLinksResponse",
+        "type": "object"
+      },
       "ComplianceReferenceSaveRequest": {
         "additionalProperties": false,
         "properties": {
@@ -900,6 +874,14 @@
             "minLength": 1,
             "title": "Reference Id",
             "type": "string"
+          },
+          "twin_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Twin Ids",
+            "type": "array"
           }
         },
         "required": [
@@ -1005,6 +987,17 @@
               }
             ],
             "title": "Quote"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
           },
           "url": {
             "anyOf": [
@@ -6185,7 +6178,7 @@
             "name": "return_to",
             "required": false,
             "schema": {
-              "default": "/twins",
+              "default": "/",
               "title": "Return To",
               "type": "string"
             }
@@ -6221,7 +6214,7 @@
             "name": "return_to",
             "required": false,
             "schema": {
-              "default": "/twins",
+              "default": "/",
               "title": "Return To",
               "type": "string"
             }
@@ -6778,11 +6771,7 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "machinery",
-                    "electrical",
-                    "textiles"
-                  ],
+                  "maxLength": 120,
                   "type": "string"
                 },
                 {
@@ -6981,6 +6970,97 @@
         ]
       }
     },
+    "/api/v1/compliance/library/references/links": {
+      "put": {
+        "operationId": "update_compliance_links_api_v1_compliance_library_references_links_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceReferenceLinksRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComplianceReferenceLinksResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Compliance Links",
+        "tags": [
+          "compliance library"
+        ]
+      }
+    },
     "/api/v1/compliance/library/search": {
       "get": {
         "operationId": "search_compliance_api_v1_compliance_library_search_get",
@@ -6990,27 +7070,15 @@
             "name": "scope",
             "required": false,
             "schema": {
-              "default": "deals",
-              "enum": [
-                "deals",
-                "all"
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
               ],
-              "title": "Scope",
-              "type": "string"
-            }
-          },
-          {
-            "in": "query",
-            "name": "kind",
-            "required": false,
-            "schema": {
-              "default": "requirements",
-              "enum": [
-                "requirements",
-                "documents"
-              ],
-              "title": "Kind",
-              "type": "string"
+              "title": "Scope"
             }
           },
           {
@@ -7117,48 +7185,6 @@
                 }
               ],
               "title": "Document Type"
-            }
-          },
-          {
-            "in": "query",
-            "name": "review_status",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "pending",
-                    "accepted",
-                    "rejected"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Review Status"
-            }
-          },
-          {
-            "in": "query",
-            "name": "industry",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "enum": [
-                    "machinery",
-                    "electrical",
-                    "textiles"
-                  ],
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Industry"
             }
           },
           {

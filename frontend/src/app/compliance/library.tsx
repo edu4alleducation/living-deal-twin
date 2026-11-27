@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { useSession } from "@/components/app-shell";
-import { ComplianceReferencePicker } from "./reference-picker";
 import { CollectionPagination } from "@/components/collection-pagination";
 import { Icon } from "@/components/ui";
 import {
@@ -18,29 +17,24 @@ import type {
   ComplianceDocumentType,
   ComplianceFilters,
   ComplianceLibraryItem,
-  ComplianceReviewStatus,
+  ComplianceOption,
   ComplianceSearchParams,
   ComplianceSearchResult,
   ComplianceSource,
 } from "@/lib/product-api/compliance-types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
-import { shortRecordId } from "@/lib/display-format";
 import { displayBusinessText } from "@/lib/deal-presentation";
-import { industries, type Entry, type Industry } from "./catalog";
+import { shortRecordId } from "@/lib/display-format";
+import { type Entry } from "./catalog";
+import { markets } from "./markets";
+import { TwinLinkDialog } from "./twin-selector";
+import { ComplianceReferencePicker } from "./reference-picker";
 
 import styles from "./library.module.css";
 
 const PAGE_SIZE = 10;
 
-type Scope = NonNullable<ComplianceSearchParams["scope"]>;
-type Kind = NonNullable<ComplianceSearchParams["kind"]>;
-type LocalFilterKey =
-  | "company_id"
-  | "product_id"
-  | "twin_id"
-  | "document_type"
-  | "review_status"
-  | "industry";
+type LocalFilterKey = "company_id" | "product_id" | "twin_id" | "document_type";
 type LocalFilters = Pick<ComplianceSearchParams, LocalFilterKey>;
 type ResultState = { key: string; contextKey: string; data: ComplianceSearchResult };
 
@@ -50,62 +44,43 @@ const documentTypeLabels: Record<ComplianceDocumentType, string> = {
   source_excerpt: "来源摘录",
 };
 
-const reviewStatusLabels: Record<ComplianceReviewStatus, string> = {
-  pending: "待复核",
-  accepted: "已接受",
-  rejected: "已拒绝",
-};
-
-const findingLabels: Record<string, string> = {
-  met: "已满足",
-  not_met: "未满足",
-  unresolved: "待确认",
-  stale: "待重新评估",
-  not_applicable: "不适用",
-};
+const countryLabels = new Map<string, string>([
+  ["EU", "欧盟"],
+  ...markets.map((market) => [market.code, market.name] as const),
+]);
+const euMarketCodes = new Set(markets.filter((market) => market.group === "eu").map((market) => market.code));
 
 function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
 }
-
 function safeSourceUrl(url: string | null | undefined) {
-  return url && /^https:\/\//i.test(url) ? url : null;
+  return typeof url === "string" && /^https:\/\//i.test(url) ? url : null;
 }
 
-function optionLabel(options: ComplianceFilters["companies"], value: string | undefined) {
+function optionLabel(options: readonly ComplianceOption[], value: string | undefined) {
   if (!value) return "";
   return options.find((option) => option.id === value)?.label ?? value;
 }
 
-function findingLabel(value: string | null) {
-  if (!value) return null;
-  return findingLabels[value] ?? value;
+function countryLabel(country: string) {
+  return countryLabels.get(country) ?? country;
 }
 
-function reviewLabel(value: ComplianceReviewStatus | null) {
-  if (!value) return null;
-  return reviewStatusLabels[value] ?? value;
-}
-
-function twinHref(item: ComplianceLibraryItem) {
-  if (!item.twin || (item.kind !== "requirement" && item.kind !== "document")) return null;
-  const twinId = encodeURIComponent(item.twin.id);
-  return item.kind === "requirement"
-    ? item.finding_key ? `/twins/${twinId}?finding=${encodeURIComponent(item.finding_key)}` : `/twins/${twinId}`
-    : `/twins/${twinId}?view=evidence`;
-}
-
-function productHref(item: ComplianceLibraryItem) {
-  return item.product ? `/knowledge/products/${encodeURIComponent(item.product.id)}` : null;
-}
-
-function twinEvidenceHref(item: ComplianceLibraryItem) {
-  return item.twin ? `/twins/${encodeURIComponent(item.twin.id)}?view=evidence` : null;
+function compactCountryLabels(countries: readonly string[]) {
+  const codes = new Set(countries.map((country) => country.toUpperCase()));
+  const representsEu = codes.has("EU") || [...euMarketCodes].every((code) => codes.has(code));
+  const labels: string[] = representsEu ? ["欧盟"] : [];
+  for (const country of countries) {
+    const code = country.toUpperCase();
+    if (representsEu && (code === "EU" || euMarketCodes.has(code))) continue;
+    labels.push(countryLabel(country));
+  }
+  return labels.length <= 3 ? labels : [...labels.slice(0, 3), `另${labels.length - 3}个市场`];
 }
 
 function withSelectedOption(options: ComplianceFilters["countries"], value: string | undefined) {
   if (!value || options.some((option) => option.id === value)) return options;
-  return [{ id: value, label: value }, ...options];
+  return [{ id: value, label: countryLabel(value) }, ...options];
 }
 
 export function ComplianceLibrary({
@@ -118,11 +93,10 @@ export function ComplianceLibrary({
   onCountryChange: (country: string | undefined) => void;
 }) {
   const { session } = useSession();
-  const canAdd = session?.role === "owner" || session?.role === "editor";
+  const canEdit = session?.role === "owner" || session?.role === "editor";
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [linkItem, setLinkItem] = useState<ComplianceLibraryItem | null>(null);
   const [lastAdded, setLastAdded] = useState<ComplianceLibraryItem | null>(null);
-  const [scope, setScope] = useState<Scope>("deals");
-  const [kind, setKind] = useState<Kind>("requirements");
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [filters, setFilters] = useState<LocalFilters>({});
@@ -133,24 +107,16 @@ export function ComplianceLibrary({
   const resultsRef = useRef<HTMLDivElement>(null);
   const [pageState, setPageState] = useState<{ contextKey: string; index: number }>({ contextKey: "", index: 0 });
 
-  const effectiveIndustry: Industry | undefined = scope === "all" && kind === "requirements" ? filters.industry : undefined;
   const contextArgs = useMemo<ComplianceSearchParams>(() => ({
-    scope,
-    kind,
     q: debouncedQuery || undefined,
     company_id: filters.company_id,
     product_id: filters.product_id,
     twin_id: filters.twin_id,
     country: country || undefined,
     document_type: filters.document_type,
-    review_status: filters.review_status,
-    industry: effectiveIndustry,
-  }), [country, debouncedQuery, effectiveIndustry, filters.company_id, filters.document_type, filters.product_id, filters.review_status, filters.twin_id, kind, scope]);
+  }), [country, debouncedQuery, filters.company_id, filters.document_type, filters.product_id, filters.twin_id]);
   const contextKey = useMemo(() => apiReadKey("searchCompliance", [contextArgs]), [contextArgs]);
   const effectivePageIndex = pageState.contextKey === contextKey ? pageState.index : 0;
-  if (pageState.index > 0 && pageState.contextKey !== contextKey) {
-    setPageState({ contextKey, index: 0 });
-  }
 
   const readArgs = useMemo<ComplianceSearchParams>(() => ({
     ...contextArgs,
@@ -183,17 +149,15 @@ export function ComplianceLibrary({
     const values: Array<{ key: "country" | LocalFilterKey; label: string; value: string; display: string }> = [];
     if (filters.company_id) values.push({ key: "company_id", label: "公司", value: filters.company_id, display: optionLabel(availableFilters.companies, filters.company_id) });
     if (filters.product_id) values.push({ key: "product_id", label: "产品", value: filters.product_id, display: optionLabel(availableFilters.products, filters.product_id) });
-    if (country) values.push({ key: "country", label: "国家/地区", value: country, display: optionLabel(availableFilters.countries, country) });
+    if (country) values.push({ key: "country", label: "国家/地区", value: country, display: optionLabel(countryOptions, country) });
     if (filters.twin_id) values.push({ key: "twin_id", label: "Twin", value: filters.twin_id, display: optionLabel(availableFilters.twins, filters.twin_id) });
     if (filters.document_type) values.push({ key: "document_type", label: "资料类型", value: filters.document_type, display: documentTypeLabels[filters.document_type] });
-    if (filters.review_status) values.push({ key: "review_status", label: "资料复核状态", value: filters.review_status, display: reviewStatusLabels[filters.review_status] });
-    if (effectiveIndustry) values.push({ key: "industry", label: "行业", value: effectiveIndustry, display: industries[effectiveIndustry].label });
     return values;
-  }, [availableFilters.companies, availableFilters.products, availableFilters.twins, availableFilters.countries, country, effectiveIndustry, filters]);
+  }, [availableFilters.companies, availableFilters.products, availableFilters.twins, country, countryOptions, filters]);
 
   useEffect(() => {
     if (!visible) return;
-    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 220);
+    const timer = window.setTimeout(() => setDebouncedQuery(query.trim().slice(0, 200)), 220);
     return () => window.clearTimeout(timer);
   }, [query, visible]);
 
@@ -243,22 +207,6 @@ export function ComplianceLibrary({
     setResultsLoading(true);
     setResultsError(null);
     setResultsErrorKey(null);
-  }
-
-  function changeScope(next: Scope) {
-    if (next === scope) return;
-    resetPagination();
-    setScope(next);
-  }
-
-  function changeKind(next: Kind) {
-    if (next === kind) return;
-    resetPagination();
-    setKind(next);
-  }
-
-  function changeQuery(value: string) {
-    setQuery(value);
   }
 
   function changeFilter(key: LocalFilterKey, value: string | undefined) {
@@ -319,60 +267,44 @@ export function ComplianceLibrary({
   const pageCount = knownTotal === null ? 1 : Math.max(1, Math.ceil(knownTotal / PAGE_SIZE));
   const canPrevious = effectivePageIndex > 0;
   const canNext = effectivePageIndex < pageCount - 1;
-  const activeCount = activeFilters.length;
 
   function viewAddedReference() {
     if (!lastAdded) return;
-    resetPagination();
-    setScope("deals");
-    setKind("requirements");
-    setFilters({});
-    setQuery(lastAdded.title);
-    setDebouncedQuery(lastAdded.title);
-    onCountryChange(lastAdded.country ?? undefined);
+    const added = lastAdded;
     setLastAdded(null);
+    resetPagination();
+    setFilters({});
+    setQuery(added.title);
+    setDebouncedQuery(added.title);
+    if (country && !added.countries.includes(country)) onCountryChange(undefined);
   }
 
   return <section className={styles.library} aria-labelledby="compliance-library-title">
     <header className={styles.heading}>
       <div>
+        <p className={styles.eyebrow}>团队资料</p>
         <h2 id="compliance-library-title">合规资料库</h2>
       </div>
       <div className={styles.headingActions}>
-      <div className={styles.scopeTabs} role="tablist" aria-label="合规资料范围">
-        <button type="button" role="tab" aria-selected={scope === "deals"} onClick={() => changeScope("deals")}>本工作区</button>
-        <button type="button" role="tab" aria-selected={scope === "all"} onClick={() => changeScope("all")}>探索全部</button>
-      </div>
-      <button type="button" className={styles.addReference} onClick={() => setPickerOpen(true)} disabled={!canAdd} title={canAdd ? undefined : "需要工作区编辑权限"}><Icon name="plus" size={16} />添加合规资料</button>
+        <button type="button" className={styles.addReference} onClick={() => setPickerOpen(true)} disabled={!canEdit} title={canEdit ? undefined : "需要工作区编辑权限"}>
+          <Icon name="plus" size={16} />添加合规资料
+        </button>
       </div>
     </header>
-    {lastAdded ? <div className={styles.addedNotice} role="status"><span>已添加：{lastAdded.title}</span><button type="button" onClick={viewAddedReference}>查看</button><button type="button" onClick={() => setLastAdded(null)} aria-label="关闭添加提示"><Icon name="close" size={14} /></button></div> : null}
+    {lastAdded ? <div className={styles.addedNotice} role="status">
+      <span>已添加：{lastAdded.title}</span>
+      <button type="button" onClick={viewAddedReference}>查看</button>
+      <button type="button" onClick={() => setLastAdded(null)} aria-label="关闭添加提示"><Icon name="close" size={14} /></button>
+    </div> : null}
 
     <div className={styles.toolbar}>
-      <div className={styles.kindTabs} role="tablist" aria-label="合规资料类型">
-        <button type="button" role="tab" aria-selected={kind === "requirements"} onClick={() => changeKind("requirements")}>合规要求</button>
-        <button type="button" role="tab" aria-selected={kind === "documents"} onClick={() => changeKind("documents")}>证据文档</button>
-      </div>
       <label className={styles.search}>
         <span className="sr-only">搜索合规资料</span>
         <Icon name="search" size={17} />
-        <input
-          type="search"
-          value={query}
-          maxLength={200}
-          aria-label="搜索合规资料"
-          placeholder="搜索标题、公司、产品或来源"
-          onChange={(event) => changeQuery(event.target.value)}
-        />
+        <input type="search" value={query} maxLength={200} aria-label="搜索合规资料" placeholder="搜索标题、来源、公司或产品" onChange={(event) => setQuery(event.target.value.slice(0, 200))} />
       </label>
-      <button
-        type="button"
-        className={styles.filterButton}
-        aria-expanded={filterOpen}
-        aria-controls="compliance-library-filters"
-        onClick={() => setFilterOpen((open) => !open)}
-      >
-        <Icon name="sliders" size={16} />筛选{activeCount ? <span className={styles.filterCount}>{activeCount}</span> : null}
+      <button type="button" className={styles.filterButton} aria-expanded={filterOpen} aria-controls="compliance-library-filters" onClick={() => setFilterOpen((open) => !open)}>
+        <Icon name="sliders" size={16} />筛选{activeFilters.length ? <span className={styles.filterCount}>{activeFilters.length}</span> : null}
       </button>
     </div>
 
@@ -383,42 +315,26 @@ export function ComplianceLibrary({
         <FilterSelect label="国家/地区" ariaLabel="按国家或地区筛选" value={country ?? ""} options={countryOptions} onChange={changeCountry} />
         <FilterSelect label="Twin" ariaLabel="按 Twin 筛选" value={filters.twin_id ?? ""} options={availableFilters.twins} onChange={(value) => changeFilter("twin_id", value)} />
         <FilterSelect label="资料类型" ariaLabel="按资料类型筛选" value={filters.document_type ?? ""} options={Object.entries(documentTypeLabels).map(([id, label]) => ({ id, label }))} onChange={(value) => changeFilter("document_type", value as ComplianceDocumentType | undefined)} />
-        <FilterSelect label="资料复核状态" ariaLabel="按资料复核状态筛选" value={filters.review_status ?? ""} options={Object.entries(reviewStatusLabels).map(([id, label]) => ({ id, label }))} onChange={(value) => changeFilter("review_status", value as ComplianceReviewStatus | undefined)} />
-        {scope === "all" && kind === "requirements" ? <FilterSelect label="行业" ariaLabel="按行业筛选" value={filters.industry ?? ""} options={Object.entries(industries).map(([id, item]) => ({ id, label: item.label }))} onChange={(value) => changeFilter("industry", value as Industry | undefined)} /> : null}
       </div>}
       {filterData && filtersError ? <p className={styles.refreshNote} role="status">筛选项暂时无法更新，仍显示上次读取的选项。</p> : null}
-      {activeCount ? <div className={styles.activeFilters} aria-label="当前筛选条件">
-        {activeFilters.map((filter) => <button type="button" key={filter.key} className={styles.filterChip} onClick={() => clearFilter(filter.key)} aria-label={`移除${filter.label}筛选：${filter.display}`}>
-          <span>{filter.label}：{filter.display}</span><Icon name="close" size={13} />
-        </button>)}
+      {activeFilters.length ? <div className={styles.activeFilters} aria-label="当前筛选条件">
+        {activeFilters.map((filter) => <button type="button" key={filter.key} className={styles.filterChip} onClick={() => clearFilter(filter.key)} aria-label={`移除${filter.label}筛选：${filter.display}`}><span>{filter.label}：{filter.display}</span><Icon name="close" size={13} /></button>)}
         <button type="button" className={styles.clearFilters} onClick={clearFilters}>清除筛选</button>
       </div> : null}
     </div> : null}
 
     <div className={styles.resultsHeader}>
-      <h3>匹配结果</h3>
+      <h3>团队资料</h3>
       {showResultsLoading && currentResult ? <span className={styles.refreshNote} role="status">正在更新…</span> : currentResult ? <span className={styles.total}>{currentResult.total} 条</span> : null}
     </div>
     <div ref={resultsRef} className={styles.results} role="region" aria-label="合规资料结果" tabIndex={0} data-compliance-list-scroll aria-live="polite" aria-busy={showResultsLoading}>
-      {showResultsLoading && !currentResult ? <p className={styles.loading} role="status">正在读取合规资料…</p> : currentResultsError && !currentResult ? <div className={styles.error} role="alert"><span>{currentResultsError}</span><button type="button" onClick={retryResults}>重试</button></div> : currentResult?.items.length ? currentResult.items.map((item) => <ComplianceResult key={`${item.kind}:${item.id}`} item={item} />) : currentResult ? <p className={styles.empty}>没有匹配的合规资料。</p> : null}
+      {showResultsLoading && !currentResult ? <p className={styles.loading} role="status">正在读取合规资料…</p> : currentResultsError && !currentResult ? <div className={styles.error} role="alert"><span>{currentResultsError}</span><button type="button" onClick={retryResults}>重试</button></div> : currentResult?.items.length ? currentResult.items.map((item) => <ComplianceResult key={item.id} item={item} canEdit={canEdit} onManage={setLinkItem} />) : currentResult ? <p className={styles.empty}>没有匹配的团队资料。</p> : null}
     </div>
     {currentResult || showResultsLoading ? <div className={styles.paginationFooter}>
-      <CollectionPagination
-        pageIndex={effectivePageIndex}
-        pageCount={pageCount}
-        total={currentResult?.total ?? null}
-        itemCount={currentResult?.items.length ?? 0}
-        loading={showResultsLoading}
-        canPrevious={canPrevious}
-        canNext={canNext}
-        error={null}
-        onPrevious={() => navigate(-1)}
-        onNext={() => navigate(1)}
-        onRetry={retryResults}
-        label="合规资料分页"
-      />
+      <CollectionPagination pageIndex={effectivePageIndex} pageCount={pageCount} total={currentResult?.total ?? null} itemCount={currentResult?.items.length ?? 0} loading={showResultsLoading} canPrevious={canPrevious} canNext={canNext} error={null} onPrevious={() => navigate(-1)} onNext={() => navigate(1)} onRetry={retryResults} label="合规资料分页" />
     </div> : null}
     {pickerOpen && visible ? <ComplianceReferencePicker country={country} onClose={() => setPickerOpen(false)} onAdded={setLastAdded} /> : null}
+    {linkItem ? <TwinLinkDialog item={linkItem} onClose={() => setLinkItem(null)} /> : null}
   </section>;
 }
 
@@ -432,7 +348,7 @@ function FilterSelect({
   label: string;
   ariaLabel: string;
   value: string;
-  options: Array<{ id: string; label: string }>;
+  options: readonly ComplianceOption[];
   onChange: (value: string | undefined) => void;
 }) {
   const labelCounts = new Map<string, number>();
@@ -446,66 +362,68 @@ function FilterSelect({
   </label>;
 }
 
-function ComplianceResult({ item }: { item: ComplianceLibraryItem }) {
-  const resultTwinHref = twinHref(item);
-  const archiveHref = twinEvidenceHref(item);
-  const resultProductHref = productHref(item);
-  const resultStatus = item.kind === "requirement" ? findingLabel(item.status) : item.kind === "document" ? reviewLabel(item.review_status) : null;
-  const description = item.reference ? null : displayBusinessText(item.description)?.replace(/[（(](?:演练|测试|模拟)资料[）)]/g, "").trim();
+function ComplianceResult({ item, canEdit, onManage }: { item: ComplianceLibraryItem; canEdit: boolean; onManage: (item: ComplianceLibraryItem) => void }) {
+  const description = displayBusinessText(item.description)?.replace(/[（(](?:演练|测试|模拟)资料[）)]/g, "").trim();
+  const descriptionMatchesReference = Boolean(description && item.reference && [item.reference.detail, item.reference.scope].some((value) => typeof value === "string" && description === value.trim()));
+  const countries = item.countries.map(countryLabel);
+  const contextLabels = [...compactCountryLabels(item.countries), item.twins.length ? `关联 ${item.twins.length} 个 Twin` : "团队参考"];
   return <article className={styles.result}>
     <details>
       <summary>
         <div className={styles.resultSummary}>
           <div className={styles.resultTitle}>
-            {item.kind === "reference" || resultStatus ? <div className={styles.resultMeta}>{item.kind === "reference" ? <span className={styles.kindLabel}>通用参考</span> : null}{resultStatus ? <span className={styles.status} data-status={(item.kind === "document" ? item.review_status : item.status) ?? ""}>{resultStatus}</span> : null}</div> : null}
+            <div className={styles.resultMeta}><span className={styles.kindLabel}>{documentTypeLabels[item.document_type]}</span></div>
             <h4>{item.title}</h4>
-            <p className={styles.resultContext}>{[item.country, item.twin?.label, item.product?.label].filter(Boolean).join(" · ")}</p>
+            <p className={styles.resultContext}>{contextLabels.length ? contextLabels.join(" · ") : "未标注市场"}</p>
           </div>
           <Icon name="chevron" size={17} />
         </div>
       </summary>
       <div className={styles.resultBody}>
-        {description ? <p className={styles.description}>{description}</p> : null}
+        {description && !descriptionMatchesReference ? <p className={styles.description}>{description}</p> : null}
         {item.reference ? <ReferenceContent entry={item.reference} /> : null}
-        {item.companies.length || item.product || resultTwinHref ? <div className={styles.relatedLinks}>
-          {resultTwinHref && item.twin ? <Link href={resultTwinHref}>打开 Twin · {item.twin.label}</Link> : null}
-          {resultProductHref && item.product ? <Link href={resultProductHref}>查看产品 · {item.product.label}</Link> : null}
-          {item.companies.map((company) => <Link href={`/companies/${encodeURIComponent(company.id)}`} key={company.id}>查看公司 · {company.label}</Link>)}
+        <section className={styles.associationSection} aria-label="关联 Twin">
+          <div className={styles.sectionHeading}>
+            <h5>关联 Twin</h5>
+            {canEdit ? <button type="button" className={styles.manageButton} onClick={() => onManage(item)}>管理关联Twin</button> : null}
+          </div>
+          {item.twins.length ? <div className={styles.twinLinks}>{item.twins.map((twin) => <Link href={`/twins/${encodeURIComponent(twin.id)}`} key={twin.id}>{twin.label}</Link>)}</div> : <p className={styles.teamReference}>团队参考</p>}
+        </section>
+        {item.products.length || item.companies.length ? <div className={styles.relatedLinks}>
+          {item.products.map((product) => <Link href={`/knowledge/products/${encodeURIComponent(product.id)}`} key={`product:${product.id}`}>产品 · {product.label}</Link>)}
+          {item.companies.map((company) => <Link href={`/companies/${encodeURIComponent(company.id)}`} key={`company:${company.id}`}>公司 · {company.label}</Link>)}
         </div> : null}
-        {item.sources.length && !item.reference ? <div className={styles.sourceList}>
-          <h5>来源</h5>
-          {item.sources.map((source) => <SourceDetails key={source.id} source={source} archiveHref={archiveHref} />)}
-        </div> : null}
+        {countries.length ? <div className={styles.scopeLine}><strong>适用国家/地区</strong><span>{countries.join("、")}</span></div> : null}
+        {item.sources.length ? <div className={styles.sourceList}><h5>来源</h5>{item.sources.map((source) => <SourceDetails key={source.id} source={source} />)}</div> : null}
       </div>
     </details>
   </article>;
 }
 
-function SourceDetails({ source, archiveHref }: { source: ComplianceSource; archiveHref: string | null }) {
+function SourceDetails({ source }: { source: ComplianceSource }) {
   const sourceUrl = safeSourceUrl(source.url);
+  const twinHref = source.twin_id ? `/twins/${encodeURIComponent(source.twin_id)}?view=evidence` : null;
+  const sourceLabel = typeof source.label === "string" ? source.label : "来源";
+  const quote = typeof source.quote === "string" ? source.quote.trim() : "";
+  const pageIndex = typeof source.page_index === "number" && Number.isFinite(source.page_index) ? source.page_index : null;
   return <details className={styles.source}>
-    <summary><Icon name="quote" size={14} /><span>{source.label}</span></summary>
+    <summary><Icon name="quote" size={14} /><span>{sourceLabel}</span></summary>
     <div className={styles.sourceBody}>
-      {source.quote?.trim() ? <blockquote>{source.quote}</blockquote> : null}
-      {source.page_index !== null && source.page_index !== undefined ? <p>第 {source.page_index + 1} 页</p> : null}
+      {quote ? <blockquote>{quote}</blockquote> : null}
+      {pageIndex !== null ? <p>第 {pageIndex + 1} 页</p> : null}
       {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noreferrer">查看原始来源</a> : null}
-      {source.document_id && archiveHref ? <Link href={archiveHref}>在 Twin 中查看文档</Link> : null}
+      {source.document_id && twinHref ? <Link href={twinHref}>在原始 Twin 中查看文档</Link> : null}
     </div>
   </details>;
 }
 
 function ReferenceContent({ entry }: { entry: Entry }) {
-  const sources = [entry.source, entry.alternate, entry.discoveredBy].filter((source): source is readonly [string, string] => Array.isArray(source) && source.length >= 2);
+  const documents = Array.isArray(entry.documents)
+    ? entry.documents.filter((document): document is string => typeof document === "string")
+    : [];
   return <div className={styles.reference}>
     {entry.scope || entry.responsibility ? <dl>{entry.scope ? <><dt>适用范围</dt><dd>{entry.scope}</dd></> : null}{entry.responsibility ? <><dt>通常负责方</dt><dd>{entry.responsibility}</dd></> : null}</dl> : null}
     {entry.detail ? <p>{entry.detail}</p> : null}
-    {entry.documents?.length ? <><h5>通常需核对的资料</h5><ul>{entry.documents.map((document) => <li key={document}>{document}</li>)}</ul></> : null}
-    <div className={styles.referenceSources}>
-      {sources.map(([label, url], index) => {
-        const safeUrl = safeSourceUrl(url);
-        const key = `${url}:${index}`;
-        return safeUrl ? <a href={safeUrl} target="_blank" rel="noreferrer" key={key}>{label}</a> : <span key={key}>{label}</span>;
-      })}
-    </div>
+    {documents.length ? <><h5>通常需核对的资料</h5><ul>{documents.map((document) => <li key={document}>{document}</li>)}</ul></> : null}
   </div>;
 }

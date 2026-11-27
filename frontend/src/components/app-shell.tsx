@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
@@ -7,7 +8,7 @@ import { Fragment, createContext, useContext, useEffect, useMemo, useRef, useSta
 import { ApiError, getApiSource, productApi } from "@/lib/product-api/client";
 import { getReadCacheScope, subscribeReadCacheScope } from "@/lib/product-api/read-cache";
 import type { Session } from "@/lib/product-api/types";
-import { Button, Icon, LogoMark } from "@/components/ui";
+import { Button, Icon } from "@/components/ui";
 import { useNavigationState } from "@/components/navigation-state";
 
 type SessionState = {
@@ -36,6 +37,7 @@ const navItems = [
 ] as const;
 
 function matchesPath(pathname: string, href: string) {
+  if (href === "/") return pathname === "/";
   return href === "/twins" ? pathname === "/twins" || pathname.startsWith("/twins/") : pathname === href || pathname.startsWith(`${href}/`);
 }
 
@@ -257,7 +259,10 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
           }}>
 
           <button type="button" className="rail-menu" aria-label={pinned ? "收起导航" : navigationExpanded ? "固定导航" : "展开导航"} aria-expanded={navigationExpanded} aria-pressed={pinned} onClick={toggleNavigation}><Icon name="menu" size={23} /></button>
-          <Link href="/twins" className="rail-brand" aria-label="返回商机分身"><LogoMark /></Link>
+          <Link href="/" className="rail-brand" aria-label="知球" title="知球" aria-current={activeHref === "/" ? "page" : undefined} onClick={navigate}>
+            <Image src="/artwork/navbar-dog-front.png" width={48} height={48} alt="" unoptimized />
+            <span className="rail-label rail-brand-name">知球</span>
+          </Link>
           <nav className="rail-navigation" aria-label="主导航">
             {navItems.map(item => {
               const selected = matchesPath(pathname, item.href) || matchesPath(activeHref, item.href);

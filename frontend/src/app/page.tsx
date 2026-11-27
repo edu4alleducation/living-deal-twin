@@ -1,5 +1,6 @@
-import { redirect } from "next/navigation";
+import { WorkspaceShell } from "@/components/app-shell";
+import { HomeWorkspace } from "@/components/home-workspace";
 
 export default function HomePage() {
-  redirect("/twins");
+  return <WorkspaceShell active="/"><HomeWorkspace /></WorkspaceShell>;
 }

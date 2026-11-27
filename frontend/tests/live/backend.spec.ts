@@ -29,11 +29,11 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
 
     await page.goto("/sign-in");
     const signIn = page.getByRole("link", { name: "继续本地工作区", exact: true });
-    await expect(signIn).toHaveAttribute("href", "/api/v1/auth/local/start?return_to=/twins");
+    await expect(signIn).toHaveAttribute("href", "/api/v1/auth/local/start?return_to=/");
     const redirect = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/auth/local/start");
     await signIn.click();
     expectBackend(await redirect, 303);
-    await expect(page).toHaveURL(/\/twins$/);
+    await expect(page).toHaveURL('/');
 
     const session = await page.request.get("/api/v1/session");
     expectBackend(session);
@@ -45,6 +45,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
   });
 
   await test.step("read the stored opportunity and open its cited passage", async () => {
+    await page.getByRole("link", { name: "商机分身", exact: true }).click();
     await page.getByRole("link", { name: new RegExp(dealTitle) }).click();
     await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
     await expect(page.getByRole("heading", { name: dealTitle, exact: true })).toBeVisible();
@@ -317,6 +318,7 @@ test("a backend outage shows an explicit retry, then recovers the real deal list
   }
   await page.goto("/sign-in");
   await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
+  await page.getByRole("link", { name: "商机分身", exact: true }).click();
   const deal = page.locator(`a[href="/twins/${dealId}"]`);
   await expect(deal).toBeVisible();
   const search = page.getByPlaceholder("搜索买方、产品或机会");
@@ -406,7 +408,7 @@ test("reviews a sourced buyer requirement and retains version history", async ({
 test("owner clears company data and publishes a new workflow from a PDF", async ({ page }) => {
   await page.goto("/sign-in");
   await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
-  await expect(page).toHaveURL(/\/twins$/);
+  await expect(page).toHaveURL('/');
 
   await page.getByRole("button", { name: "用户菜单", exact: true }).click();
   await page.getByRole("button", { name: "清空工作区数据", exact: true }).click();

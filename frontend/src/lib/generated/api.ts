@@ -144,6 +144,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/compliance/library/references/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Compliance Links */
+        put: operations["update_compliance_links_api_v1_compliance_library_references_links_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/compliance/library/search": {
         parameters: {
             query?: never;
@@ -1263,40 +1280,31 @@ export interface components {
         ComplianceLibraryItem: {
             /** Companies */
             companies?: components["schemas"]["ComplianceOption"][];
-            /** Country */
-            country?: string | null;
+            /** Countries */
+            countries?: string[];
             /** Description */
             description: string;
-            /** Document Type */
-            document_type?: ("uploaded_pdf" | "external_reference" | "source_excerpt") | null;
-            /** Finding Key */
-            finding_key?: string | null;
-            /** Id */
-            id: string;
             /**
-             * In Workspace
-             * @default true
-             */
-            in_workspace: boolean;
-            /**
-             * Kind
+             * Document Type
              * @enum {string}
              */
-            kind: "requirement" | "document" | "reference";
-            product?: components["schemas"]["ComplianceOption"] | null;
+            document_type: "uploaded_pdf" | "external_reference" | "source_excerpt";
+            /** Id */
+            id: string;
+            /** In Workspace */
+            in_workspace: boolean;
+            /** Products */
+            products?: components["schemas"]["ComplianceOption"][];
             /** Reference */
             reference?: {
                 [key: string]: unknown;
             } | null;
-            /** Review Status */
-            review_status?: ("pending" | "accepted" | "rejected") | null;
             /** Sources */
             sources?: components["schemas"]["ComplianceSource"][];
-            /** Status */
-            status?: string | null;
             /** Title */
             title: string;
-            twin?: components["schemas"]["ComplianceOption"] | null;
+            /** Twins */
+            twins?: components["schemas"]["ComplianceOption"][];
         };
         /** ComplianceOption */
         ComplianceOption: {
@@ -1305,10 +1313,23 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** ComplianceReferenceLinksRequest */
+        ComplianceReferenceLinksRequest: {
+            /** Reference Id */
+            reference_id: string;
+            /** Twin Ids */
+            twin_ids: string[];
+        };
+        /** ComplianceReferenceLinksResponse */
+        ComplianceReferenceLinksResponse: {
+            item: components["schemas"]["ComplianceLibraryItem"];
+        };
         /** ComplianceReferenceSaveRequest */
         ComplianceReferenceSaveRequest: {
             /** Reference Id */
             reference_id: string;
+            /** Twin Ids */
+            twin_ids?: string[];
         };
         /** ComplianceReferenceSaveResponse */
         ComplianceReferenceSaveResponse: {
@@ -1339,6 +1360,8 @@ export interface components {
             page_index?: number | null;
             /** Quote */
             quote?: string | null;
+            /** Twin Id */
+            twin_id?: string | null;
             /** Url */
             url?: string | null;
         };
@@ -3372,7 +3395,7 @@ export interface operations {
             query?: {
                 q?: string | null;
                 country?: string | null;
-                industry?: ("machinery" | "electrical" | "textiles") | null;
+                industry?: string | null;
                 page?: number;
                 page_size?: number;
             };
@@ -3443,19 +3466,53 @@ export interface operations {
             };
         };
     };
+    update_compliance_links_api_v1_compliance_library_references_links_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComplianceReferenceLinksRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceReferenceLinksResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     search_compliance_api_v1_compliance_library_search_get: {
         parameters: {
             query?: {
-                scope?: "deals" | "all";
-                kind?: "requirements" | "documents";
+                scope?: string | null;
                 q?: string | null;
                 company_id?: string | null;
                 product_id?: string | null;
                 twin_id?: string | null;
                 country?: string | null;
                 document_type?: ("uploaded_pdf" | "external_reference" | "source_excerpt") | null;
-                review_status?: ("pending" | "accepted" | "rejected") | null;
-                industry?: ("machinery" | "electrical" | "textiles") | null;
                 page?: number;
                 page_size?: number;
             };

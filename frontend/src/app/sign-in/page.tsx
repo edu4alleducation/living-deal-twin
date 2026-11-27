@@ -6,10 +6,10 @@ import styles from "./sign-in.module.css";
 export const dynamic = "force-dynamic";
 
 function safeReturnTo(value: unknown): string {
-  if (typeof value !== "string") return "/twins";
-  return /^\/(?:twins(?:\/[a-z0-9-]+(?:\?(?:finding=[a-z0-9_-]{1,120}|view=(?:upload|trade|evidence|delivery|requirements)|from_company=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?)?|companies(?:\/[a-z0-9-]+)?|knowledge(?:\/products\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|schedule|settings(?:\/(?:connections|team|responsibilities|rules|workspace))?)$/i.test(value)
+  if (typeof value !== "string" || value === "/") return "/";
+  return /^\/(?:twins(?:\/[a-z0-9-]+(?:\?(?:finding=[a-z0-9_-]{1,120}|view=(?:upload|trade|evidence|delivery|requirements)|from_company=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?)?|companies(?:\/[a-z0-9-]+)?|knowledge(?:\/products\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|schedule|compliance|settings(?:\/(?:connections|team|responsibilities|rules|workspace))?)$/i.test(value)
     ? value
-    : "/twins";
+    : "/";
 }
 
 export default async function SignInPage({ searchParams }: {
@@ -25,7 +25,7 @@ export default async function SignInPage({ searchParams }: {
   return (
     <main className={`${styles.page} app-noise grid place-items-center px-5 py-12`}>
       <section className={styles.shell}>
-        <Link href="/twins" className={styles.back}>
+        <Link href="/" className={styles.back}>
           <span className={styles.backIcon}><Icon name="arrow" size={16} /></span>返回工作区
         </Link>
         <div className={styles.panel}>

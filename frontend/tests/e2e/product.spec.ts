@@ -157,7 +157,7 @@ test('local logout and re-entry preserve the workspace without claiming Feishu a
   expect((await page.request.get('/api/v1/session')).status()).toBe(401);
   await expect(page.getByText('本地样例工作区，未连接真实飞书认证。', { exact: true })).toBeVisible();
   await page.getByRole('link', { name: '继续本地工作区', exact: true }).click();
-  await expect(page).toHaveURL(/\/twins$/);
+  await expect(page).toHaveURL('/');
   await expect(page.locator(`a[href="/twins/${dealId}"]`)).toContainText(title);
   const afterSession = await (await page.request.get('/api/v1/session')).json();
   expect(afterSession.workspace.id).toBe(beforeSession.workspace.id);

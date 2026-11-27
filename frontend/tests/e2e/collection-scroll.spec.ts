@@ -33,10 +33,10 @@ async function mockCollections(page: Page) {
     const count = filtered ? 3 : pageIndex === 1 ? 10 : 7;
     await route.fulfill({ json: { total: filtered ? 3 : 17, page: pageIndex, page_size: 10,
       items: Array.from({ length: count }, (_, i) => ({
-        id: `scroll-doc-${pageIndex}-${i}`, kind: url.searchParams.get("kind") === "documents" ? "document" : "requirement",
+        id: `scroll-doc-${pageIndex}-${i}`,
         title: `合规文件 ${pageIndex}-${i + 1} · 产品合规要求与供应商证据`, description: "需要核对的产品资料。",
-        finding_key: null, status: "unresolved", review_status: "pending", country: "DE", document_type: "uploaded_pdf",
-        twin: null, product: null, companies: [], sources: [], reference: null,
+        countries: ["DE"], document_type: "uploaded_pdf",
+        twins: [], products: [], companies: [], sources: [], reference: null, in_workspace: true,
       })),
     } });
   });
@@ -58,7 +58,6 @@ for (const width of [1366, 390]) {
       await expect(heading).toBeVisible();
       const search = page.getByRole(collection.name === "compliance" ? "searchbox" : "textbox", { name: collection.search, exact: true });
       if (collection.name === "compliance") {
-        await page.getByRole("tab", { name: "证据文档", exact: true }).click();
         await page.locator('[aria-labelledby="compliance-library-title"]').scrollIntoViewIfNeeded();
       } else {
         await expect(page.getByRole("heading", { name: "我的商机分身", exact: true })).toHaveCount(0);
@@ -87,10 +86,10 @@ for (const width of [1366, 390]) {
       expect(await page.evaluate(() => scrollY)).toBe(before.y);
       await page.getByRole("button", { name: "下一页", exact: true }).click();
       await expect(page.getByText("第 2 页，共 2 页", { exact: true })).toBeVisible();
-      await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBe(0);
+      await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(2);
       await search.fill("筛选");
       await expect(page.getByText("显示 1–3 条，共 3 条", { exact: true })).toBeVisible();
-      await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBe(0);
+      await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(2);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
     }
   });

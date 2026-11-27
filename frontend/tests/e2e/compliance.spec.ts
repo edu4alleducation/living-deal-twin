@@ -38,26 +38,24 @@ test("the fixture compliance endpoint serves the reviewed baseline", async ({ pa
   await expect(unknown.json()).resolves.toEqual({ entries: [], reviewedOn: baseline.reviewedOn });
 });
 
-test("the standalone library browses official sources by market and industry", async ({ page }) => {
+test("globe market choices filter collected documents without browsing the corpus", async ({ page }) => {
   await page.goto("/compliance");
   await expect(page.getByRole("link", { name: "全球合规" }).first()).toHaveAttribute("aria-current", "page");
-  const library = page.getByRole("region", { name: "德国" });
-  await expect(library).toBeVisible();
-  await library.getByText("进口申报与 EORI", { exact: true }).click();
-  await expect(library.getByRole("link", { name: "欧盟委员会 · EORI" })).toHaveAttribute("href", /taxation-customs\.ec\.europa\.eu/);
-
+  await expect(page.getByRole("heading", { name: "合规资料库", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: /全部探索|合规要求|证据文档/ })).toHaveCount(0);
   const search = page.getByRole("combobox", { name: "搜索国家或地区" });
   await search.fill("Macau");
   await search.press("ArrowDown");
   await search.press("Enter");
-  await expect(page.getByRole("heading", { name: "中国澳门", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "电气设备" }).click();
-  await expect(page.getByText("受管制无线电通信器材")).toBeVisible();
-
-  await search.fill("Timor");
-  await page.getByRole("option", { name: /Timor-Leste/ }).click();
-  await expect(page.getByRole("heading", { name: "东帝汶", exact: true })).toBeVisible();
-  await expect(page.getByText("商业货物进口申报")).toBeVisible();
+  await expect(page.getByText("中国澳门 · 筛选中", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "合规资料结果" })).toContainText("没有匹配的团队资料");
+  const library = await (await page.request.get("/api/v1/compliance/library/search?country=MO")).json();
+  expect(library.total).toBe(0);
+  const corpus = await (await page.request.get("/api/v1/compliance/library/references?country=MO")).json();
+  expect(corpus.total).toBeGreaterThan(0);
+  await expect(page.getByRole("heading", { name: corpus.items[0].title, exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "清除国家筛选", exact: true }).click();
+  await expect(page.getByText("全部市场", { exact: true })).toBeVisible();
   await page.getByRole("link", { name: "商机分身", exact: true }).first().click();
   await expect(page).toHaveURL(/\/twins$/);
 });
@@ -69,14 +67,14 @@ test("drag, zoom and country selection work on the rendered globe", async ({ pag
   const box = (await canvas.boundingBox())!;
   const radius = Math.min(box.width, box.height) / 2.2;
   await canvas.click({ position: { x: box.width / 2 - .098 * radius, y: box.height / 2 - .047 * radius } });
-  await expect(page.getByRole("heading", { name: "法国", exact: true })).toBeVisible();
+  await expect(page.getByText("法国 · 筛选中", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "放大" }).click();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 110, box.y + box.height / 2 + 10, { steps: 6 });
   await page.mouse.up();
   await page.getByRole("button", { name: "重置视角" }).click();
-  await expect(page.getByRole("heading", { name: "法国", exact: true })).toBeVisible();
+  await expect(page.getByText("法国 · 筛选中", { exact: true })).toBeVisible();
 });
 
 for (const first of ["texture", "geography"] as const) {
@@ -123,6 +121,6 @@ test("a globe asset failure keeps market search available", async ({ page }) => 
   await expect(page.getByText("使用搜索或市场列表选择国家或地区")).toBeVisible();
   await page.getByRole("combobox", { name: "搜索国家或地区" }).fill("法国");
   await page.getByRole("option").filter({ hasText: "法国" }).click();
-  await expect(page.getByRole("heading", { name: "法国", exact: true })).toBeVisible();
+  await expect(page.getByText("法国 · 筛选中", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "放大", exact: true })).toHaveCount(0);
 });

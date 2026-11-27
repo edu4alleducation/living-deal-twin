@@ -8,7 +8,9 @@ import type { TwinDogScene } from "./twin-dog-scene";
 
 type TwinDogState = "loading" | "ready" | "unavailable";
 
-export function TwinDog({ trackingAreaRef }: { trackingAreaRef?: RefObject<HTMLElement | null> }) {
+export function TwinDog({ trackingAreaRef, trackingMode = "local" }: {
+  trackingAreaRef?: RefObject<HTMLElement | null>; trackingMode?: "local" | "page";
+}) {
   const root = useRef<HTMLSpanElement>(null);
   const scene = useRef<TwinDogScene | null>(null);
   const [state, setState] = useState<TwinDogState>("loading");
@@ -23,6 +25,7 @@ export function TwinDog({ trackingAreaRef }: { trackingAreaRef?: RefObject<HTMLE
         scene.current = createTwinDogScene({
           host: root.current,
           trackingArea: trackingAreaRef?.current ?? root.current,
+          trackingMode,
           onReady: () => {
             if (active) setState("ready");
           },
@@ -40,7 +43,7 @@ export function TwinDog({ trackingAreaRef }: { trackingAreaRef?: RefObject<HTMLE
       scene.current?.dispose();
       scene.current = null;
     };
-  }, [trackingAreaRef]);
+  }, [trackingAreaRef, trackingMode]);
 
   function onKeyDown(event: React.KeyboardEvent<HTMLSpanElement>) {
     if (state !== "ready" || !scene.current) return;
@@ -77,18 +80,18 @@ export function TwinDog({ trackingAreaRef }: { trackingAreaRef?: RefObject<HTMLE
       data-twin-dog
       data-state={state}
       data-render-count="0"
-      role="group"
+      role={trackingMode === "page" ? "img" : "group"}
       aria-label="3D商机分身"
-      title="拖动或用方向键旋转，Home复位"
+      title={trackingMode === "page" ? undefined : "拖动或用方向键旋转，Home复位"}
       aria-busy={state === "loading" ? "true" : undefined}
-      tabIndex={state === "ready" ? 0 : undefined}
+      tabIndex={state === "ready" && trackingMode === "local" ? 0 : undefined}
       onKeyDown={(event) => {
         root.current?.removeAttribute("data-pointer-focus");
         onKeyDown(event);
       }}
       onBlur={() => root.current?.removeAttribute("data-pointer-focus")}
       onPointerDown={() => {
-        if (state === "ready") {
+        if (state === "ready" && trackingMode === "local") {
           root.current?.setAttribute("data-pointer-focus", "true");
           root.current?.focus({ preventScroll: true });
         }
