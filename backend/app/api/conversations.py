@@ -67,11 +67,15 @@ def feed(db, row, before=None):
 def queued_feed(db, row, background, settings, position):
     result = feed(db, row)
     db.rollback()
-    if position is not None and (settings.vercel == "1" or settings.vercel_env):
+    if position is not None and hosted_chat(settings):
         from app.services.conversation_worker import process_submitted_message
 
         background.add_task(process_submitted_message, settings, position)
     return result
+
+
+def hosted_chat(settings: Settings) -> bool:
+    return bool(settings.vercel == "1" or settings.vercel_env)
 
 
 @router.post("/conversations", response_model=ConversationFeed)
@@ -95,11 +99,25 @@ def restart_chat(actor: Identity = Depends(get_current_identity), db: Session = 
 @router.get("/conversations/{conversation_id}", response_model=ConversationFeed)
 def conversation_feed(
     conversation_id: UUID,
+    background: BackgroundTasks,
     before: int | None = Query(None, gt=0),
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
-    return feed(db, conversations.get_conversation(db, actor, conversation_id), before)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    if before is not None or row.archived_at or not hosted_chat(settings):
+        return feed(db, row, before)
+    due_position = db.scalar(
+        select(ConversationMessage.position)
+        .where(
+            ConversationMessage.conversation_id == row.id,
+            ConversationMessage.pending_at <= utc_now(),
+        )
+        .order_by(ConversationMessage.pending_at, ConversationMessage.position)
+        .limit(1)
+    )
+    return queued_feed(db, row, background, settings, due_position)
 
 
 @router.post(

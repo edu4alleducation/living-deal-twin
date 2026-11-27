@@ -7,6 +7,38 @@ from app.seed import SYNTHETIC_DEAL_ID
 from tests.test_api_postgres import client, test_database  # noqa: F401
 
 
+def test_hosted_conversation_poll_restarts_due_work(client, test_database, monkeypatch):
+    from app.config import Settings, get_settings
+    from app.db.conversations import ConversationMessage
+
+    path = "/api/v1/chat/conversations"
+    thread = client.post(path, json={}).json()["id"]
+    resource = f"{path}/{thread}"
+    submitted = client.post(
+        f"{resource}/messages",
+        data={"request_id": str(uuid.uuid4()), "text": "请核对资料。"},
+    )
+    position = submitted.json()["items"][-1]["position"]
+    calls = []
+    settings = Settings(vercel_env="production")
+    monkeypatch.setitem(app.dependency_overrides, get_settings, lambda: settings)
+
+    def handle_pending(_, pending):
+        calls.append(pending)
+        with test_database.factory.begin() as db:
+            db.get(ConversationMessage, pending).pending_at = None
+
+    monkeypatch.setattr(
+        "app.services.conversation_worker.process_submitted_message",
+        handle_pending,
+    )
+    assert client.get(resource, params={"before": position}).status_code == 200
+    assert calls == []
+    assert client.get(resource).status_code == 200
+    assert client.get(resource).status_code == 200
+    assert calls == [position]
+
+
 def test_home_conversation_reset_is_private_and_preserves_deal_thread(client):
     origin = "/api/v1/chat"
     home = client.post(f"{origin}/conversations", json={}).json()

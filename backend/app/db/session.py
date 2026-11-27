@@ -16,7 +16,9 @@ def create_db_engine(database_url: str) -> Engine:
             hide_parameters=True,
             pool_pre_ping=True,
             pool_size=1,
-            max_overflow=0,
+            # Hosted chat processing can hold a connection during provider calls.
+            # Leave room for concurrent authenticated reads without retaining idle connections.
+            max_overflow=2,
             connect_args={"prepare_threshold": None},
         )
     return create_engine(
