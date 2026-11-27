@@ -45,3 +45,82 @@ def test_message_is_persisted_once_when_client_retries(client, test_database, mo
         "这单还缺什么？",
         "这单仍需补充报告。",
     ]
+
+
+def test_explicit_enquiry_confirmation_reuses_the_scoped_pdf(client, test_database, monkeypatch):
+    from app.config import Settings
+    from app.services.conversation_worker import process_one
+    from app.services.deal_assistant import AssistantReply
+    from tests.test_feishu import _text_pdf
+
+    file = _text_pdf(["Please quote a pump."])
+    receipts = []
+
+    def reply(*args, attachment, confirmed_enquiry, **kwargs):
+        receipts.append((attachment, confirmed_enquiry))
+        return AssistantReply("已记录", {"intake_confirmation": not confirmed_enquiry})
+
+    monkeypatch.setattr("app.services.deal_assistant.reply", reply)
+    thread = client.post("/api/v1/chat/conversations", json={}).json()
+    path = f"/api/v1/chat/conversations/{thread['id']}"
+    upload = client.post(
+        f"{path}/messages",
+        data={"request_id": str(uuid.uuid4())},
+        files={"file": ("enquiry.pdf", file, "application/pdf")},
+    )
+    assert upload.status_code == 202
+    position = upload.json()["items"][-1]["position"]
+    with test_database.factory() as db:
+        assert process_one(db, Settings(), None)
+        for _ in range(2):
+            response = client.post(f"{path}/attachments/{position}/confirm-enquiry")
+            assert response.status_code == 202
+        assert process_one(db, Settings(), None)
+        assert not process_one(db, Settings(), None)
+    assert receipts == [(("enquiry.pdf", file), False), (("enquiry.pdf", file), True)]
+
+
+def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test_database):
+    from sqlalchemy import func, select
+
+    from app.db.conversations import Conversation, ConversationMessage
+    from app.db.models import Workspace
+    from app.services.demo_reset import capture_baseline
+
+    origin = "/api/v1/chat/conversations"
+    previous = client.post(origin, json={}).json()["id"]
+    current = client.post(f"{origin}/new-home").json()["id"]
+    deal = client.post(origin, json={"deal_id": str(SYNTHETIC_DEAL_ID)}).json()["id"]
+    assert len({previous, current, deal}) == 3
+    request = {"request_id": str(uuid.uuid4()), "text": "这单还缺什么？"}
+    assert client.post(f"{origin}/{deal}/messages", data=request).status_code == 202
+    slot = {"start": "2026-12-02T11:00:00+08:00", "end": "2026-12-02T13:00:00+08:00"}
+    with test_database.factory.begin() as db:
+        workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
+        previous_setup = workspace.setup
+        previous_slots = workspace.test_slots
+        workspace.test_slots = [slot]
+        db.flush()
+        capture_baseline(db, DEMO_WORKSPACE_ID, [SYNTHETIC_DEAL_ID])
+        db.add(
+            ConversationMessage(
+                conversation_id=uuid.UUID(deal),
+                request_key="event:1",
+                role="assistant",
+                channel="feishu",
+                content="已收到",
+                details={},
+            )
+        )
+    try:
+        response = client.post("/api/v1/workspace/demo/reset", json={"confirmation": "重置演示"})
+        assert response.status_code == 200
+        with test_database.factory() as db:
+            assert db.scalar(select(func.count()).select_from(Conversation)) == 0
+            assert db.scalar(select(func.count()).select_from(ConversationMessage)) == 0
+            assert db.get(Workspace, DEMO_WORKSPACE_ID).test_slots == [slot]
+    finally:
+        with test_database.factory.begin() as db:
+            workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
+            workspace.setup = previous_setup
+            workspace.test_slots = previous_slots

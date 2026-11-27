@@ -112,7 +112,10 @@ def upload(
     else:
         purpose, enquiry = classify_upload(provider, parsed)
     if purpose == "evidence":
-        return AssistantReply("这是支持资料。请先选择对应商机，再在商机对话中上传。")
+        return AssistantReply(
+            "这份 PDF 看起来是支持资料。请先选择对应商机。如果这是新询盘，可以确认重新核对。",
+            {"intake_confirmation": True},
+        )
     if purpose != "enquiry" or enquiry is None:
         return AssistantReply(
             "暂时无法确定这份 PDF 的用途。你希望我核对什么？",

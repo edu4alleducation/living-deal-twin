@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useTransition } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
@@ -40,7 +40,7 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [choice, setChoice] = useState(false);
   const [workspaceSelected, setWorkspaceSelected] = useState(false);
-  const [destination, setDestination] = useState<string | null>(null);
+  const [changing, navigate] = useTransition();
   const [available, setAvailable] = useState(false);
   const active = pathname !== "/sign-in" && !pathname.startsWith("/sign-in/");
   const launchFocus = useRef<HTMLElement | null>(null);
@@ -55,7 +55,6 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
 
   function launch() {
     launchFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setDestination(null);
     setChoice(false);
     setOpen(true);
   }
@@ -66,12 +65,10 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   }
 
   function selectDeal(id: string) {
-    setDestination(id);
     setChoice(false);
-    router.push(`/twins/${id}`);
+    navigate(() => router.push(`/twins/${id}`));
   }
 
-  const changing = destination !== null && !dealId;
   const showChoice = choice || (pathname === "/" && !workspaceSelected && !changing);
   return <Chat.Provider value={launch}>
     {children}
@@ -88,7 +85,7 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
           setWorkspaceSelected(true);
           setChoice(false);
         }} />
-        : <Conversation key={dealId ?? "homepage"} dealId={dealId} onChoose={() => setChoice(true)} />}
+        : <Conversation key={dealId ?? "homepage"} dealId={dealId} onChoose={() => setChoice(true)} onOpenDeal={selectDeal} />}
     </aside>}
   </Chat.Provider>;
 }
@@ -117,7 +114,7 @@ function DealChooser({ onChoose, onWorkspace }: { onChoose: (id: string) => void
   </div>;
 }
 
-function Conversation({ dealId, onChoose }: { dealId: string | null; onChoose: () => void }) {
+function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null; onChoose: () => void; onOpenDeal: (id: string) => void }) {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState("");
@@ -277,8 +274,8 @@ function Conversation({ dealId, onChoose }: { dealId: string | null; onChoose: (
                 .catch(reason => setError(actionText(reason)));
             }}>把这份询盘建成商机</button>;
           })()}
-        {!dealId && typeof item.details?.deal_id === "string" && /^[0-9a-f-]{36}$/i.test(item.details?.deal_id) &&
-          <a href={`/twins/${item.details?.deal_id}`}>打开商机</a>}
+        {!dealId && typeof item.details?.deal_id === "string" && /^[0-9a-f-]{36}$/i.test(item.details.deal_id) &&
+          <button type="button" onClick={() => onOpenDeal(String(item.details.deal_id))}>打开商机</button>}
         {threadId && linked && item.channel === "web" && item.role === "assistant" &&
           <button type="button" onClick={() => {
             if (!window.confirm("将这条回复发送到已关联的飞书讨论？")) return;

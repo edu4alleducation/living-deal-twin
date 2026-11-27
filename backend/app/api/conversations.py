@@ -2,7 +2,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -64,6 +64,16 @@ def feed(db, row, before=None):
     )
 
 
+def queued_feed(db, row, background, settings, position):
+    result = feed(db, row)
+    db.rollback()
+    if position is not None and (settings.vercel == "1" or settings.vercel_env):
+        from app.services.conversation_worker import process_submitted_message
+
+        background.add_task(process_submitted_message, settings, position)
+    return result
+
+
 @router.post("/conversations", response_model=ConversationFeed)
 def open_chat(
     body: OpenConversation,
@@ -97,6 +107,7 @@ def conversation_feed(
 )
 def send_message(
     conversation_id: UUID,
+    background: BackgroundTasks,
     request_id: UUID = Form(),
     text: str = Form(default="", max_length=4000),
     action: Literal["message", "report_delay"] = Form(default="message"),
@@ -135,20 +146,21 @@ def send_message(
         )
     )
     if previous is None:
-        db.add(
-            ConversationMessage(
-                conversation_id=row.id,
-                request_key=key,
-                author_id=actor.user_id,
-                role="user",
-                content=text,
-                details={"filename": attachment[0]} if attachment else {"action": action},
-                payload=attachment[1] if attachment else None,
-                pending_at=utc_now(),
-            )
+        message = ConversationMessage(
+            conversation_id=row.id,
+            request_key=key,
+            author_id=actor.user_id,
+            role="user",
+            content=text,
+            details={"filename": attachment[0]} if attachment else {"action": action},
+            payload=attachment[1] if attachment else None,
+            pending_at=utc_now(),
         )
+        db.add(message)
+        db.flush()
+        previous = message.position
     db.commit()
-    return feed(db, row)
+    return queued_feed(db, row, background, settings, previous)
 
 
 class FeishuChatConnection(StrictModel):
@@ -301,8 +313,10 @@ def share_deal_message(
 def confirm_enquiry(
     conversation_id: UUID,
     position: int,
+    background: BackgroundTasks,
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     from uuid import NAMESPACE_URL, uuid5
 
@@ -329,18 +343,19 @@ def confirm_enquiry(
     if previous is None:
         if not source.payload or source.pending_at is not None:
             raise APIError(409, "attachment_not_ready", "此附件当前无法确认。")
-        db.add(
-            ConversationMessage(
-                conversation_id=row.id,
-                author_id=actor.user_id,
-                request_key=key,
-                role="user",
-                content="将这份询盘建成商机",
-                details={**source.details, "action": "confirm_enquiry"},
-                payload=source.payload,
-                pending_at=utc_now(),
-            )
+        message = ConversationMessage(
+            conversation_id=row.id,
+            author_id=actor.user_id,
+            request_key=key,
+            role="user",
+            content="将这份询盘建成商机",
+            details={**source.details, "action": "confirm_enquiry"},
+            payload=source.payload,
+            pending_at=utc_now(),
         )
+        db.add(message)
         source.payload = None
+        db.flush()
+        previous = message.position
     db.commit()
-    return feed(db, row)
+    return queued_feed(db, row, background, settings, previous)

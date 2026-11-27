@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import timedelta
 from uuid import UUID
 
@@ -16,15 +17,15 @@ from app.integrations.providers import ProviderRateLimit, UpstreamError
 from app.services import conversations, deal_assistant
 
 LEASE = timedelta(minutes=5)
+logger = logging.getLogger(__name__)
 
 
-def process_one(db, settings, provider):
+def process_one(db, settings, provider, *, position=None):
+    query = select(ConversationMessage).where(ConversationMessage.pending_at <= utc_now())
+    if position is not None:
+        query = query.where(ConversationMessage.position == position)
     job = db.scalar(
-        select(ConversationMessage)
-        .where(
-            ConversationMessage.pending_at <= utc_now(),
-        )
-        .order_by(ConversationMessage.pending_at, ConversationMessage.position)
+        query.order_by(ConversationMessage.pending_at, ConversationMessage.position)
         .limit(1)
         .with_for_update(skip_locked=True)
     )
@@ -135,6 +136,19 @@ def process_one(db, settings, provider):
         job.payload = None
     db.commit()
     return True
+
+
+def process_submitted_message(settings, position):
+    """Give a hosted message an immediate attempt; the durable queue owns retries."""
+    from app.db.session import SessionLocal
+    from app.integrations.feishu_http import open_feishu_http
+    from app.integrations.providers import ProviderClient
+
+    try:
+        with SessionLocal() as db, open_feishu_http() as client:
+            process_one(db, settings, ProviderClient(client, settings), position=position)
+    except Exception:
+        logger.exception("Website assistant could not process the queued message")
 
 
 def _schedule_reply(response):
