@@ -275,7 +275,7 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
             }}>把这份询盘建成商机</button>;
           })()}
         {!dealId && typeof item.details?.deal_id === "string" && /^[0-9a-f-]{36}$/i.test(item.details.deal_id) &&
-          <button type="button" onClick={() => onOpenDeal(String(item.details.deal_id))}>打开商机</button>}
+          <button type="button" onClick={() => onOpenDeal(String(item.details?.deal_id))}>打开商机</button>}
         {threadId && linked && item.channel === "web" && item.role === "assistant" &&
           <button type="button" onClick={() => {
             if (!window.confirm("将这条回复发送到已关联的飞书讨论？")) return;
