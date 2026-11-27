@@ -161,7 +161,10 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
     if not baseline:
         raise APIError(409, "demo_unconfigured", "此工作区尚未配置演示基线。")
 
+    from app.db.conversations import Conversation
+
     ws = workspace.id
+    db.execute(delete(Conversation).where(Conversation.workspace_id == ws))
     captured_at = datetime.fromisoformat(baseline["captured_at"])
     now = utc_now()
     pending = db.scalars(

@@ -1,0 +1,346 @@
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from pydantic import Field
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.routes import _get_deal
+from app.api.schemas import StrictModel
+from app.auth import Identity, get_current_identity
+from app.config import Settings, get_settings
+from app.db.conversations import ConversationMessage
+from app.db.models import utc_now
+from app.db.session import get_db
+from app.errors import APIError
+from app.services import conversations
+from app.services.documents import MAX_PDF_BYTES
+from app.services.mutations import require_editor
+
+router = APIRouter(prefix="/api/v1/chat", tags=["assistant"])
+
+
+class OpenConversation(StrictModel):
+    deal_id: UUID | None = None
+
+
+class ChatMessage(StrictModel):
+    position: int
+    role: Literal["user", "assistant"]
+    channel: Literal["web", "feishu"]
+    content: str
+    details: dict = Field(default_factory=dict)
+    created_at: datetime
+    pending: bool = False
+
+
+class ConversationFeed(StrictModel):
+    id: UUID
+    deal_id: UUID | None
+    items: list[ChatMessage]
+    next_cursor: int | None
+
+
+def feed(db, row, before=None):
+    rows, cursor = conversations.messages(db, row, before)
+    return ConversationFeed(
+        id=row.id,
+        deal_id=row.deal_id,
+        next_cursor=cursor,
+        items=[
+            ChatMessage(
+                position=item.position,
+                role=item.role,
+                channel=item.channel,
+                content=item.content,
+                details=item.details,
+                created_at=item.created_at,
+                pending=item.pending_at is not None,
+            )
+            for item in rows
+        ],
+    )
+
+
+@router.post("/conversations", response_model=ConversationFeed)
+def open_chat(
+    body: OpenConversation,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    row = conversations.open_conversation(db, actor, body.deal_id)
+    db.commit()
+    return feed(db, row)
+
+
+@router.post("/conversations/new-home", response_model=ConversationFeed)
+def restart_chat(actor: Identity = Depends(get_current_identity), db: Session = Depends(get_db)):
+    row = conversations.open_conversation(db, actor, restart=True)
+    db.commit()
+    return feed(db, row)
+
+
+@router.get("/conversations/{conversation_id}", response_model=ConversationFeed)
+def conversation_feed(
+    conversation_id: UUID,
+    before: int | None = Query(None, gt=0),
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    return feed(db, conversations.get_conversation(db, actor, conversation_id), before)
+
+
+@router.post(
+    "/conversations/{conversation_id}/messages", response_model=ConversationFeed, status_code=202
+)
+def send_message(
+    conversation_id: UUID,
+    request_id: UUID = Form(),
+    text: str = Form(default="", max_length=4000),
+    action: Literal["message", "report_delay"] = Form(default="message"),
+    file: UploadFile | None = File(default=None),
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    conversation = conversations.get_conversation(db, actor, conversation_id)
+    if conversation.archived_at:
+        raise APIError(409, "conversation_archived", "此对话已归档，请开启新对话。")
+    text = text.strip()
+    attachment = None
+    if file:
+        require_editor(actor)
+        data = file.file.read(MAX_PDF_BYTES + 1)
+        if len(data) > MAX_PDF_BYTES or not data.startswith(b"%PDF-"):
+            raise APIError(422, "invalid_pdf", "请上传 3 MB 以内的 PDF。")
+        filename = (file.filename or "资料.pdf").replace("\\", "/").rsplit("/", 1)[-1][:180]
+        attachment = (filename, data)
+    if action == "report_delay":
+        require_editor(actor)
+        if not conversation.deal_id or not text or attachment:
+            raise APIError(422, "delay_report_required", "请在商机对话中说明验收变更。")
+    if not text and attachment is None:
+        raise APIError(422, "empty_message", "请输入问题或添加 PDF。")
+    conversations.lock_workspace(db, actor.workspace_id)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    if row.archived_at:
+        raise APIError(409, "conversation_archived", "此对话已归档，请开启新对话。")
+    key = f"web:{actor.user_id}:{request_id}"
+    previous = db.scalar(
+        select(ConversationMessage.position).where(
+            ConversationMessage.conversation_id == row.id,
+            ConversationMessage.request_key == key,
+        )
+    )
+    if previous is None:
+        db.add(
+            ConversationMessage(
+                conversation_id=row.id,
+                request_key=key,
+                author_id=actor.user_id,
+                role="user",
+                content=text,
+                details={"filename": attachment[0]} if attachment else {"action": action},
+                payload=attachment[1] if attachment else None,
+                pending_at=utc_now(),
+            )
+        )
+    db.commit()
+    return feed(db, row)
+
+
+class FeishuChatConnection(StrictModel):
+    configured: bool
+    connected: bool
+    group: str | None = None
+
+
+class ConnectionDecision(StrictModel):
+    connected: bool
+
+
+class FeishuLinkReceipt(StrictModel):
+    job_id: UUID
+
+
+class ConnectDealRequest(StrictModel):
+    existing_message: str | None = Field(default=None, max_length=160)
+
+
+class FeishuDealState(StrictModel):
+    linked: bool
+
+
+def connection_state(db, settings, actor):
+    from app.db.models import Workspace
+    from app.services.feishu_deal_links import configured, enabled
+
+    ready = configured(settings, actor.workspace_id)
+    return FeishuChatConnection(
+        configured=ready,
+        connected=ready and enabled(db.get(Workspace, actor.workspace_id)),
+        group="已配置的团队群" if ready else None,
+    )
+
+
+@router.get("/feishu", response_model=FeishuChatConnection)
+def get_feishu_connection(
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    return connection_state(db, settings, actor)
+
+
+@router.put("/feishu", response_model=FeishuChatConnection)
+def update_feishu_connection(
+    body: ConnectionDecision,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    from app.services.feishu_deal_links import configured
+
+    if actor.role != "owner":
+        raise APIError(403, "owner_required", "只有工作区所有者可以管理飞书连接。")
+    if not configured(settings, actor.workspace_id):
+        raise APIError(409, "feishu_not_configured", "此工作区尚未配置飞书团队群。")
+    workspace = conversations.lock_workspace(db, actor.workspace_id)
+    workspace.setup = {**(workspace.setup or {}), "feishu_connection_enabled": body.connected}
+    db.commit()
+    return connection_state(db, settings, actor)
+
+
+@router.post("/feishu/deals/{deal_id}", response_model=FeishuLinkReceipt, status_code=202)
+def link_feishu_deal(
+    deal_id: UUID,
+    body: ConnectDealRequest,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    from app.services.feishu_deal_links import link
+
+    require_editor(actor)
+    workspace = conversations.lock_workspace(db, actor.workspace_id)
+    job_id = link(
+        db, settings, actor, workspace, _get_deal(db, actor, deal_id), body.existing_message
+    )
+    db.commit()
+    return FeishuLinkReceipt(job_id=job_id)
+
+
+@router.get("/feishu/deals/{deal_id}", response_model=FeishuDealState)
+def get_feishu_deal(
+    deal_id: UUID,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    from app.integrations.feishu import _delivery_thread
+
+    _get_deal(db, actor, deal_id)
+    return FeishuDealState(
+        linked=_delivery_thread(db, settings, actor.workspace_id, deal_id) is not None
+    )
+
+
+@router.post(
+    "/conversations/{conversation_id}/messages/{position}/share",
+    response_model=FeishuLinkReceipt,
+    status_code=202,
+)
+def share_deal_message(
+    conversation_id: UUID,
+    position: int,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    from app.integrations.feishu import _delivery_thread, _enqueue_outbound
+    from app.services.feishu_deal_links import SHARED_MESSAGE
+
+    require_editor(actor)
+    conversations.lock_workspace(db, actor.workspace_id)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    if row.deal_id is None:
+        raise APIError(409, "private_conversation", "工作区私聊不可转发到飞书。")
+    message = db.get(ConversationMessage, position)
+    if (
+        message is None
+        or message.conversation_id != row.id
+        or message.role != "assistant"
+        or message.channel != "web"
+    ):
+        raise APIError(404, "chat_message_not_found", "没有可发送的回复。")
+    thread = _delivery_thread(db, settings, actor.workspace_id, row.deal_id)
+    if not thread:
+        raise APIError(409, "feishu_thread_unavailable", "请先关联此商机的飞书讨论。")
+    job_id = _enqueue_outbound(
+        db,
+        thread,
+        SHARED_MESSAGE,
+        {
+            "deal_id": str(row.deal_id),
+            "reply_to": thread.parameters["sent_message_id"],
+            "position": position,
+        },
+        payload={"content": message.content},
+    )
+    db.commit()
+    return FeishuLinkReceipt(job_id=job_id)
+
+
+@router.post(
+    "/conversations/{conversation_id}/attachments/{position}/confirm-enquiry",
+    response_model=ConversationFeed,
+    status_code=202,
+)
+def confirm_enquiry(
+    conversation_id: UUID,
+    position: int,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    from uuid import NAMESPACE_URL, uuid5
+
+    require_editor(actor)
+    conversations.lock_workspace(db, actor.workspace_id)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    source = db.get(ConversationMessage, position)
+    if (
+        row.deal_id is not None
+        or row.archived_at
+        or source is None
+        or source.conversation_id != row.id
+        or source.author_id != actor.user_id
+    ):
+        raise APIError(404, "attachment_not_found", "附件已失效。")
+    request = uuid5(NAMESPACE_URL, f"{row.id}:{position}:confirmed-enquiry")
+    key = f"web:{actor.user_id}:{request}"
+    previous = db.scalar(
+        select(ConversationMessage.position).where(
+            ConversationMessage.conversation_id == row.id,
+            ConversationMessage.request_key == key,
+        )
+    )
+    if previous is None:
+        if not source.payload or source.pending_at is not None:
+            raise APIError(409, "attachment_not_ready", "此附件当前无法确认。")
+        db.add(
+            ConversationMessage(
+                conversation_id=row.id,
+                author_id=actor.user_id,
+                request_key=key,
+                role="user",
+                content="将这份询盘建成商机",
+                details={**source.details, "action": "confirm_enquiry"},
+                payload=source.payload,
+                pending_at=utc_now(),
+            )
+        )
+        source.payload = None
+    db.commit()
+    return feed(db, row)

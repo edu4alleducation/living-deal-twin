@@ -57,7 +57,10 @@ def create_app() -> FastAPI:
     app.include_router(compliance_search_router)
     app.include_router(compliance_saved_router)
     app.include_router(router)
+    from app.api.conversations import router as conversations_router
+
     app.include_router(web_session_router)
+    app.include_router(conversations_router)
     app.include_router(workflow_router)
     app.include_router(delivery_router)
     app.include_router(workspace_views_router)

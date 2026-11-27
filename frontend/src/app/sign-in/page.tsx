@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { Icon, LogoMark } from "@/components/ui";
+import { PasswordForm } from "./password-form";
 import styles from "./sign-in.module.css";
 
 export const dynamic = "force-dynamic";
@@ -32,8 +33,9 @@ export default async function SignInPage({ searchParams }: {
           <div className={styles.mark}><LogoMark /></div>
           <h1 className={styles.title}>进入商机分身</h1>
           <p className={styles.description}>
-            {localFixtures ? "本地样例工作区，未连接真实飞书认证。" : localBackend ? "使用本地数据库中的团队工作区。" : "使用飞书登录团队工作区。"}
+            {localFixtures ? "本地样例工作区，未连接真实飞书认证。" : localBackend ? "使用本地数据库中的团队工作区。" : "登录团队工作区。"}
           </p>
+          {!localFixtures && !localBackend && <PasswordForm returnTo={returnTo} />}
           <a href={`/api/v1/auth/${signInPath}/start?return_to=${encodeURIComponent(returnTo).replaceAll("%2F", "/")}`} className={styles.primary}>
             <Icon name="link" size={16} />
             {localFixtures || localBackend ? "继续本地工作区" : "使用飞书继续"}

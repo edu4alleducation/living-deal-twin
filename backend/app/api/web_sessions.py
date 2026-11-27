@@ -9,18 +9,20 @@ import re
 import secrets
 import uuid
 from datetime import datetime, timedelta
-from typing import Literal
-from urllib.parse import urlencode
+from typing import Annotated, Literal
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import RedirectResponse
+from pydantic import SecretStr, StringConstraints
 from sqlalchemy import and_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
-from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID
+from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, identity_for_subject
 from app.browser_auth import (
     COOKIE,
     read_browser_session_context,
@@ -29,7 +31,7 @@ from app.browser_auth import (
     web_origin,
 )
 from app.config import Settings, get_settings
-from app.db.models import Company, Membership, Workspace, utc_now
+from app.db.models import Company, Membership, User, UserAuthIdentity, Workspace, utc_now
 from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.feishu_http import open_feishu_http, secret_value
@@ -138,6 +140,169 @@ def logout(
     response.delete_cookie(
         COOKIE, httponly=True, secure=web_origin(settings).startswith("https:"), samesite="lax"
     )
+    return response
+
+
+class PasswordSignIn(StrictModel):
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+    password: SecretStr
+    return_to: str = "/"
+    workspace_id: uuid.UUID | None = None
+
+
+class SignInResult(StrictModel):
+    return_to: str
+
+
+def _password_subject(body: PasswordSignIn, settings: Settings) -> str:
+    project = (settings.supabase_url or "").rstrip("/")
+    url = urlsplit(project)
+    if url.scheme != "https" or not url.hostname or not settings.supabase_publishable_key:
+        raise APIError(503, "password_sign_in_unavailable", "邮箱登录暂时不可用。")
+    password = body.password.get_secret_value()
+    invalid = APIError(401, "invalid_credentials", "邮箱或密码有误，或邮箱尚未验证。")
+    if "@" not in body.email or not 1 <= len(password) <= 1024:
+        raise invalid
+    try:
+        result = httpx.post(
+            f"{project}/auth/v1/token",
+            params={"grant_type": "password"},
+            json={"email": body.email, "password": password},
+            headers={"apikey": settings.supabase_publishable_key},
+            timeout=10,
+        )
+        if result.status_code in {400, 401, 403, 422}:
+            raise invalid
+        if result.status_code == 429:
+            raise APIError(429, "sign_in_rate_limit", "登录尝试过多，请稍后再试。")
+        result.raise_for_status()
+        user = result.json()["user"]
+        if not user.get("email_confirmed_at"):
+            raise invalid
+        return str(uuid.UUID(user["id"]))
+    except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+        raise APIError(503, "password_sign_in_unavailable", "邮箱登录暂时不可用。") from error
+
+
+@router.post("/auth/password", response_model=SignInResult)
+def password_sign_in(
+    body: PasswordSignIn,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SignInResult:
+    require_web_origin(request, settings)
+    destination = _return_path(body.return_to)
+    actor = identity_for_subject(db, _password_subject(body, settings), body.workspace_id)
+    membership = db.get(Membership, (actor.workspace_id, actor.user_id))
+    if membership is None:
+        raise APIError(403, "workspace_access_required", "此账号暂无工作区权限。")
+    start_browser_session(db, request, response, membership, settings)
+    return SignInResult(return_to=destination)
+
+
+@router.post("/auth/password/link", status_code=204)
+def link_password_sign_in(
+    body: PasswordSignIn, request: Request,
+    db: Session = Depends(get_db), settings: Settings = Depends(get_settings),
+) -> Response:
+    context = read_browser_session_context(db, request, settings)
+    if context.user is None:
+        raise APIError(401, "unauthorised", "请先登录。")
+    subject = _password_subject(body, settings)
+    user = db.scalar(select(User).where(User.id == context.user.id).with_for_update())
+    assert user is not None
+    if user.auth_subject != subject:
+        legacy_account = db.scalar(select(User.id).where(User.auth_subject == subject))
+        link = db.scalar(select(UserAuthIdentity).where(UserAuthIdentity.user_id == user.id))
+        if legacy_account or (link is not None and link.subject != subject):
+            raise APIError(409, "email_already_linked", "此邮箱或用户已关联登录。")
+        if link is None:
+            db.add(UserAuthIdentity(subject=subject, user_id=user.id))
+    try:
+        db.commit()
+    except IntegrityError as error:
+        db.rollback()
+        raise APIError(409, "email_already_linked", "此邮箱已关联其他用户。") from error
+    return Response(status_code=204, headers={"Cache-Control": "no-store"})
+
+
+class RecoveryRequest(StrictModel):
+    email: Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=254)]
+
+
+class PasswordChange(StrictModel):
+    code: Annotated[str, StringConstraints(min_length=1, max_length=1024)]
+    password: SecretStr
+
+
+def _password_api(settings: Settings) -> tuple[str, str]:
+    base = (settings.supabase_url or "").rstrip("/")
+    parsed = urlsplit(base)
+    if parsed.scheme != "https" or not parsed.hostname or not settings.supabase_publishable_key:
+        raise APIError(503, "password_sign_in_unavailable", "邮箱登录暂时不可用。")
+    return f"{base}/auth/v1", settings.supabase_publishable_key
+
+
+@router.post("/auth/password/recover", status_code=204)
+def send_password_recovery(
+    body: RecoveryRequest, request: Request, settings: Settings = Depends(get_settings),
+) -> Response:
+    require_web_origin(request, settings)
+    base, key = _password_api(settings)
+    verifier = secrets.token_urlsafe(48)
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    try:
+        result = httpx.post(
+            f"{base}/recover", headers={"apikey": key},
+            params={"redirect_to": f"{web_origin(settings)}/sign-in/recover"},
+            json={"email": body.email, "code_challenge": challenge, "code_challenge_method": "s256"},
+            timeout=10,
+        )
+        if result.status_code not in {400, 404, 422}:
+            result.raise_for_status()
+    except httpx.HTTPError as error:
+        raise APIError(503, "password_recovery_unavailable", "暂时无法发送恢复邮件，请稍后重试。") from error
+    response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+    response.set_cookie(
+        "ldt_password_recovery", verifier, max_age=30 * 60, httponly=True,
+        secure=web_origin(settings).startswith("https:"), samesite="lax",
+        path="/api/v1/auth/password",
+    )
+    return response
+
+
+@router.post("/auth/password/update", status_code=204)
+def change_recovered_password(
+    body: PasswordChange, request: Request, settings: Settings = Depends(get_settings),
+) -> Response:
+    require_web_origin(request, settings)
+    verifier = request.cookies.get("ldt_password_recovery")
+    if not verifier or not re.fullmatch(r"[A-Za-z0-9_-]{43,100}", verifier):
+        raise APIError(400, "recovery_session_expired", "请在请求恢复邮件的同一浏览器重新打开链接。")
+    base, key = _password_api(settings)
+    password = body.password.get_secret_value()
+    if not 8 <= len(password) <= 1024:
+        raise APIError(422, "password_policy", "新密码须至少包含 8 个字符。")
+    try:
+        result = httpx.post(
+            f"{base}/token", headers={"apikey": key}, params={"grant_type": "pkce"},
+            json={"auth_code": body.code, "code_verifier": verifier}, timeout=10,
+        )
+        if result.status_code in {400, 401, 403}:
+            raise APIError(400, "recovery_code_invalid", "恢复链接已失效，请重新发送。")
+        result.raise_for_status()
+        token = result.json()["access_token"]
+        changed = httpx.put(f"{base}/user", headers={"apikey": key, "Authorization": f"Bearer {token}"},
+                            json={"password": password}, timeout=10)
+        if changed.status_code in {400, 422}:
+            raise APIError(422, "password_policy", "新密码未通过检查，请重新发送恢复邮件后再试。")
+        changed.raise_for_status()
+    except (httpx.HTTPError, KeyError, TypeError, ValueError) as error:
+        raise APIError(503, "password_recovery_unavailable", "暂时无法更新密码，请重试。") from error
+    response = Response(status_code=204, headers={"Cache-Control": "no-store"})
+    response.delete_cookie("ldt_password_recovery", path="/api/v1/auth/password")
     return response
 
 

@@ -12,7 +12,7 @@ from urllib.parse import urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, Depends, Header, Query, Request
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
@@ -25,11 +25,9 @@ from app.auth import Identity
 from app.config import Settings, get_settings
 from app.db.models import (
     Action,
-    Company,
     Deal,
     Finding,
     Membership,
-    Product,
     User,
     Workspace,
     utc_now,
@@ -58,6 +56,7 @@ from app.integrations.feishu_models import FeishuInbox, FeishuSelection
 from app.integrations.providers import ZHIDA_FAST, ProviderClient, ProviderRateLimit, UpstreamError
 from app.integrations.zhida import UNANSWERABLE
 from app.services.delivery import SCREENING_LABELS, case_view
+from app.services.feishu_deal_links import HANDOFF, SHARED_MESSAGE, enabled as feishu_enabled
 from app.services.mutations import require_editor
 
 router = APIRouter(prefix="/integrations/feishu", include_in_schema=False)
@@ -91,7 +90,7 @@ MAX_ATTEMPTS = 6
 WORKSPACE_REPLY_RETRY = "feishu_workspace_reply_retry"
 RETRYABLE_CHECKS = {"feishu_analysis_retry", "feishu_clearance_retry", WORKSPACE_REPLY_RETRY}
 INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
-THREAD_OPERATIONS = (*INTAKE_OPERATIONS, "open_deal", "status")
+THREAD_OPERATIONS = (*INTAKE_OPERATIONS, HANDOFF, "open_deal", "status")
 RECOVERY_RESEARCH = "delivery_research"
 CALENDAR_SYNC = "calendar_sync"
 RECOVERY_ACTIONS = {"buyer", "qa_time", "qa_video", "decline_qa_time", "decline_qa_video"}
@@ -240,7 +239,11 @@ def _thread_card(
                     FeishuInbox.chat_id == context.chat_id,
                     FeishuInbox.workspace_id == workspace_id,
                     FeishuInbox.operation.in_(operations),
-                    FeishuInbox.parameters["sent_message_id"].as_string() == message_id,
+                    or_(FeishuInbox.parameters["sent_message_id"].as_string() == message_id,
+                        (FeishuInbox.operation == HANDOFF)
+                        & (FeishuInbox.parameters["linked_root"].as_string() == message_id)),
+                    FeishuInbox.finished_at.is_not(None),
+                    FeishuInbox.last_error.is_(None),
                 )
             )
             if card:
@@ -368,6 +371,8 @@ def _identity(
         callback.workspace_id != workspace or callback.user_id != user_id
     ):
         return None
+    if not feishu_enabled(db.get(Workspace, workspace)):
+        return None
     membership = db.get(Membership, (workspace, user_id))
     user = db.get(User, user_id)
     if membership is None or user is None:
@@ -417,7 +422,7 @@ def enqueue_web_report(
         FeishuInbox.app_id == settings.feishu_app_id,
         FeishuInbox.tenant_key == settings.feishu_tenant_key,
         FeishuInbox.chat_id == settings.feishu_test_chat_id,
-        FeishuInbox.operation.in_(INTAKE_OPERATIONS),
+        FeishuInbox.operation.in_((*INTAKE_OPERATIONS, HANDOFF)),
         FeishuInbox.parameters["deal_id"].as_string() == str(deal_id),
         FeishuInbox.parameters["sent_message_id"].as_string().is_not(None),
         FeishuInbox.finished_at.is_not(None),
@@ -1049,11 +1054,12 @@ def _attach_pdf(
             identity,
             attachment=(message_id, parameters["file_key"], parameters["filename"]),
         )
-    intake = _thread_card(db, job, identity.workspace_id, INTAKE_OPERATIONS)
+    intake = _thread_card(db, job, identity.workspace_id, (*INTAKE_OPERATIONS, HANDOFF))
     if not intake and (prompt := _thread_card(db, job, identity.workspace_id, ("investigation_update",))):
         intake = _delivery_thread(db, settings, identity.workspace_id, uuid.UUID(prompt.parameters["deal_id"]))
     if intake:
-        job.parameters = {**parameters, "reply_to": intake.parameters["sent_message_id"]}
+        job.parameters = {**parameters, "reply_to": intake.parameters["sent_message_id"],
+                          "deal_id": intake.parameters["deal_id"]}
         workflow = intake.parameters.get("workflow", "p100")
         if workflow == "performance":
             from app.integrations.feishu_documents import apply_report
@@ -1181,7 +1187,6 @@ def _enquiry(
     auto_detect: bool = False,
 ) -> dict[str, Any]:
     from app.integrations import compliance_library
-    from app.integrations.due_diligence import assess, eu_fire_pump_conformity
     from app.integrations.feishu_documents import (
         CHECK,
         apply_demo_profile,
@@ -1190,10 +1195,8 @@ def _enquiry(
         extract_enquiry,
         retry_clearance_research,
         retry_risk_searches,
-        review_catalog_documents,
     )
     from app.integrations.feishu_p100 import create_twin
-    from app.integrations.import_clearance import assess_clearance
     from app.services.documents import parse_enquiry_pdf
     from app.services.onboarding import WORKFLOWS
 
@@ -1212,7 +1215,6 @@ def _enquiry(
         previous = _prior_enquiry(db, job, parent_id, digest)
     else:
         digest = previous.parameters.get("enquiry_sha256")
-    compliance_scan = None
     if previous is None and file is not None:
         parsed = parse_enquiry_pdf(file)
         use_demo = demo and "Demo: P100 buyer enquiry" in (parsed.passage or "").splitlines()
@@ -1245,112 +1247,9 @@ def _enquiry(
                     "operation": "workflow_choice", "workflow": key,
                 }}) for key in enabled if key in WORKFLOWS],
             )
-        product = ""
-        if enquiry:
-            product = next(
-                (
-                    item.model
-                    for item in [
-                        enquiry.criterion,
-                        *enquiry.additional_criteria,
-                        *enquiry.documents,
-                    ]
-                    if item and item.model
-                ),
-                "",
-            )
-        product_description = enquiry.product_description if enquiry else None
-        simulated = "SIMULATED BUYER ENQUIRY" in (parsed.passage or "").splitlines()
-        from app.services.purchase_schedule import parse_purchase_lines
+        from app.services.enquiry_intake import prepare_enquiry
 
-        measures = ([enquiry.criterion] if enquiry and enquiry.criterion else []) + (
-            enquiry.additional_criteria if enquiry else []
-        )
-        models = list(dict.fromkeys(
-            [product] + [item.model for item in measures]
-            + [item.model for item in (enquiry.documents if enquiry else []) if item.model]
-            + [item["model"] for item in parse_purchase_lines(parsed)]
-        ))
-        sku_keys = [sku.casefold() for sku in models if sku]
-        products = db.execute(
-            select(Product, Company.is_our_company)
-            .join(Company, Company.id == Product.manufacturer_company_id)
-            .where(Product.workspace_id == identity.workspace_id,
-                   Company.workspace_id == identity.workspace_id,
-                   func.lower(Product.sku).in_(sku_keys))
-        ).all() if sku_keys else []
-        demo_company = (workspace.setup or {}).get("demo_catalog_company_id") if simulated and workspace else None
-        matched = []
-        for sku in sku_keys:
-            entries = [(row, ours) for row, ours in products if row.sku.casefold() == sku]
-            preferred = [row for row, _ in entries if str(row.manufacturer_company_id) == demo_company
-                         and row.attributes_json.get("feishu_simulation") is True]
-            eligible = preferred or [row for row, ours in entries if ours] or [
-                row for row, ours in entries
-                if simulated and row.attributes_json.get("feishu_simulation") is True
-            ]
-            if len(eligible) == 1 and (not matched or
-                    eligible[0].manufacturer_company_id == matched[0].manufacturer_company_id):
-                matched.append(eligible[0])
-        catalog_product = matched[0] if matched else None
-        other_catalog_products = tuple(matched[1:])
-        catalog_reports = {}
-        for item in matched:
-            product_description = product_description or item.name
-            # Locate evidence only for models with a technical proof requested.
-            criteria = tuple(row for row in measures if row.model.casefold() == item.sku.casefold())
-            documents = enquiry.documents if enquiry else []
-            if criteria or any(not row.model or row.model.casefold() == item.sku.casefold()
-                               for row in documents):
-                catalog_reports.update(review_catalog_documents(
-                    db, identity, item.id, provider, criteria=criteria,
-                    check_documents=bool(documents),
-                ))
-        research = (
-            provider.zhihu(
-                f"{enquiry.country} {product_description or product} 进口 产品合规及测试文件", 3
-            )
-            if enquiry
-            else None
-        )
-        checks = None
-        if enquiry and getattr(settings, "feishu_due_diligence", True):
-            jurisdiction = db.scalar(
-                select(Company.jurisdiction).where(
-                    Company.workspace_id == identity.workspace_id,
-                    Company.id == catalog_product.manufacturer_company_id
-                    if catalog_product is not None
-                    else Company.is_our_company.is_(True),
-                )
-            )
-            origin = "中国" if jurisdiction == "CN" else (jurisdiction or "")
-            buyer_leis = set(
-                re.findall(
-                    r"(?:\bBuyer(?:'s)?\s+LEI|买方\s*LEI)\s*[:：]\s*([A-Z0-9]{18}[0-9]{2})\b",
-                    parsed.passage or "",
-                    re.IGNORECASE,
-                )
-            )
-            checks = assess(
-                provider,
-                enquiry.buyer,
-                origin,
-                enquiry.country,
-                product_description or "",
-                buyer_lei=next(iter(buyer_leis)).upper() if len(buyer_leis) == 1 else None,
-                simulated=simulated,
-                buyer_contact=enquiry.buyer_contact,
-            )
-            if clearance := assess_clearance(
-                provider, origin, enquiry.country, product_description or "", parsed.passage or ""
-            ):
-                checks.append(clearance)
-            if conformity := eu_fire_pump_conformity(enquiry.country, parsed.passage or ""):
-                checks.append(conformity)
-            compliance_scan = compliance_library.scan(
-                db, identity, provider, origin, enquiry.country,
-                product_description or product, parsed.passage or "",
-            )
+        research, prepared = prepare_enquiry(db, settings, identity, provider, parsed, enquiry, workspace)
         workspace = db.scalar(select(Workspace).where(Workspace.id == job.workspace_id)
                               .with_for_update().execution_options(populate_existing=True))
         if workspace and (workspace.setup or {}).get("generation") != job.parameters.get("workspace_generation"):
@@ -1397,12 +1296,7 @@ def _enquiry(
             parsed,
             enquiry,
             research,
-            checks=checks,
-            catalog_reports=catalog_reports,
-            catalog_product=catalog_product,
-            other_catalog_products=other_catalog_products,
-            simulated=simulated,
-            compliance_scan=compliance_scan,
+            **prepared,
             workflow_key=job.parameters.get("selected_workflow"),
         )
         finding_key = CHECK if enquiry.criterion else "buyer_document_1" if enquiry.documents else None
@@ -1411,7 +1305,7 @@ def _enquiry(
             "deal_id": str(twin.id),
             "workflow": "performance",
             "finding_key": finding_key,
-            "simulated": simulated,
+            "simulated": prepared["simulated"],
             "buyer_contact": enquiry.buyer_contact,
         }
         return _document_intake_card(db, settings, twin)
@@ -2033,6 +1927,18 @@ def _response_for(
         else _selected_deal(db, job)
     )
     deal = _get_deal(db, identity, deal_id)
+    if job.operation == HANDOFF:
+        from app.services.evidence_investigation import list_runs
+
+        waiting = [row.result_payload.get("question") for row in list_runs(db, deal)
+                   if row.status == "waiting"]
+        current = case_view(db, deal)
+        return _card(
+            "已关联商机", deal.title, _case_link(settings, deal.id),
+            sections=(("待补充", _card_bullets([item for item in waiting if item] or current.blockers)),),
+        )
+    if job.operation == SHARED_MESSAGE:
+        return _text(job.parameters["content"])
     if job.operation == WEB_REPORT:
         uploader = _uuid(job.parameters["uploader_id"])
         member = db.get(Membership, (job.workspace_id, uploader))
@@ -2438,7 +2344,8 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         ):
             if not _identifier(message_id):
                 raise FeishuUpstreamError()
-            job.parameters = {**job.parameters, "sent_message_id": message_id}
+            route_id = job.parameters.get("linked_root") if job.operation == HANDOFF else None
+            job.parameters = {**job.parameters, "sent_message_id": route_id or message_id}
     except (httpx.HTTPError, FeishuUpstreamError, APIError) as error:
         db.rollback()
         if job.attempts >= MAX_ATTEMPTS:
@@ -2460,6 +2367,13 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         job.parameters = {key: value for key, value in job.parameters.items() if key != "lease_claimed"}
         db.commit()
         return "retrying"
+    if identity is not None and job.operation != SHARED_MESSAGE:
+        mirror_deal = _uuid(job.parameters.get("deal_id"))
+        is_new_thread = job.operation in THREAD_OPERATIONS and bool(job.parameters.get("sent_message_id"))
+        if mirror_deal and (is_new_thread or _delivery_thread(db, settings, job.workspace_id, mirror_deal)):
+            from app.services.feishu_deal_links import mirror
+
+            mirror(db, identity, job, mirror_deal)
     _finish_job(db, job)
     return "delivered"
 
@@ -2468,11 +2382,10 @@ def drain_pending(
     db: Session, settings: Settings, *, limit: int = 5, investigate: bool = True,
 ) -> dict[str, int]:
     results = {"delivered": 0, "retrying": 0, "failed": 0}
-    if not settings.feishu_app_id or not settings.feishu_app_secret:
-        return results
     with open_feishu_http() as client:
         upstream = FeishuClient(client, settings)
-        for _ in range(limit):
+        has_feishu = settings.feishu_app_id and settings.feishu_app_secret
+        for _ in range(limit if has_feishu else 0):
             job = _claim(db)
             if job is None:
                 break

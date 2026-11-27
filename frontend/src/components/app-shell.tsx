@@ -9,6 +9,7 @@ import { ApiError, getApiSource, productApi } from "@/lib/product-api/client";
 import { getReadCacheScope, subscribeReadCacheScope } from "@/lib/product-api/read-cache";
 import type { Session } from "@/lib/product-api/types";
 import { Button, Icon } from "@/components/ui";
+import { FeishuNavbar } from "./feishu-navbar";
 import { useNavigationState } from "@/components/navigation-state";
 
 type SessionState = {
@@ -89,7 +90,7 @@ function DealResetButton({ workspaceName, demo }: { workspaceName: string; demo:
           {cleanupPending
             ? `还有 ${pendingFiles} 个附件及 ${pendingCalendar} 个飞书日历预约待清理。`
             : demo
-              ? "恢复 5 个预置商机及原始排程，清除本轮演示新增的商机、附件和日历预约。"
+              ? "恢复 5 个预置商机及原始排程，清除所有网站对话及本轮演示新增的商机、附件和日历预约。飞书里的消息仍保留。"
               : `将永久清空「${workspaceName}」的公司档案、产品、文件、商机、排程及本工作区发现的合规规则，并清理系统创建的飞书日历预约。成员、飞书连接、聊天记录及默认合规规则会保留。`}
         </p>
         {!cleanupPending ? <label className="block text-sm">
@@ -269,6 +270,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
               return <Link key={item.href} href={item.href} className="rail-link" aria-label={item.label} title={item.label} aria-current={selected ? "page" : undefined} onClick={navigate}><Icon name={item.icon} size={23} stroke={1.4} /><span className="rail-label">{item.label}</span></Link>;
             })}
           </nav>
+          {state.session && state.source === "backend" && <FeishuNavbar role={state.session.role} />}
           <div className="rail-account" ref={menuRef}>
             {state.session ? <>
               <button ref={menuButtonRef} type="button" className="rail-avatar" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen(open => !open)}>{state.session.user.display_name.slice(0,1)}</button>

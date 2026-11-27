@@ -796,6 +796,23 @@ def _as_utc(value):
 def _notify(db, settings, deal, run):
     from app.integrations.feishu import _delivery_thread, _enqueue_outbound
 
+    from app.db.conversations import Conversation, ConversationMessage
+
+    conversation = db.scalar(select(Conversation).where(
+        Conversation.workspace_id == deal.workspace_id, Conversation.deal_id == deal.id,
+    ))
+    if conversation:
+        snapshot = public_run(run)
+        key = f"investigation:{run.id}:{run.status}:{run.result_payload.get('question_rounds', 0)}"
+        existing = db.scalar(select(ConversationMessage.position).where(
+            ConversationMessage.conversation_id == conversation.id, ConversationMessage.request_key == key,
+        ))
+        message = snapshot["question"] or snapshot["outcome"]
+        if existing is None and message:
+            db.add(ConversationMessage(
+                conversation_id=conversation.id, role="assistant", content=message, request_key=key,
+                details={"investigation_id": str(run.id), "investigation_status": run.status},
+            ))
     thread = _delivery_thread(db, settings, deal.workspace_id, deal.id)
     if thread:
         _enqueue_outbound(
@@ -930,7 +947,7 @@ def _claim(db, workspace_id):
     run = db.scalar(
         select(CaseJob)
         .where(
-            CaseJob.workspace_id == workspace_id,
+            (CaseJob.workspace_id == workspace_id) if workspace_id is not None else True,
             CaseJob.kind == KIND,
             (
                 (
@@ -951,7 +968,7 @@ def _claim(db, workspace_id):
     state = run.result_payload
     run.status = "running"
     run.result_payload = {**state, "ticket": ticket, "next_at": (now + LEASE).isoformat()}
-    claim = run.id, run.deal_id, ticket, state
+    claim = run.workspace_id, run.id, run.deal_id, ticket, state
     db.commit()
     return claim
 
@@ -988,14 +1005,10 @@ def _context(db, workspace_id, deal_id, run, state):
 
 
 def process_one(db, settings, provider) -> bool:
-    workspace_id = settings.feishu_workspace_id
-    if workspace_id is None or not policy(db.get(Workspace, workspace_id)):
-        db.rollback()
-        return False
-    claim = _claim(db, workspace_id)
+    claim = _claim(db, None)
     if claim is None:
         return False
-    run_id, deal_id, ticket, state = claim
+    workspace_id, run_id, deal_id, ticket, state = claim
     run = db.get(CaseJob, run_id)
     context = _context(db, workspace_id, deal_id, run, state) if run else None
     digest = None

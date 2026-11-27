@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { ConnectionsWorkspace } from "@/components/connections-workspace";
@@ -245,5 +245,41 @@ function WorkspaceSettingsContent() {
   if (!workspace) return <ErrorState message="暂时无法读取工作区信息。" onRetry={sessionState.retry} />;
   return <div className={`${styles.workspace} ${styles.infoWorkspace}`}>
     <section className="glass-panel rounded-3xl p-5 sm:p-7"><div className={styles.subpageHeading}><div><h2>{workspace.name}</h2><p>当前登录团队的资料与权限。</p></div></div><dl className={styles.workspaceFacts}><div><dt>资料范围</dt><dd>公司、产品、商机和证据仅在当前工作区内共享。</dd></div><div><dt>主公司</dt><dd><Link href="/knowledge">{workspace.primary_company_id ? "查看公司资料" : "设置公司资料"} →</Link></dd></div><div><dt>当前成员</dt><dd>{sessionState.session?.user.display_name} · {sessionState.session?.role === "owner" ? "管理员" : sessionState.session?.role === "editor" ? "编辑者" : "查看者"}</dd></div></dl></section>
+    {sessionState.source === "backend" && <LinkPasswordForm csrf={sessionState.session?.csrf_token ?? ""} />}
   </div>;
+}
+
+function LinkPasswordForm({ csrf }: { csrf: string }) {
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  async function link(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    setBusy(true);
+    setNotice("");
+    try {
+      const response = await fetch("/api/v1/auth/password/link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf },
+        body: JSON.stringify({ email: values.get("email"), password: values.get("password") }),
+      });
+      setFailed(!response.ok);
+      setNotice(response.ok ? "已关联邮箱登录。" : (await response.json()).error?.message ?? "暂时无法关联。");
+      if (response.ok) form.reset();
+    } catch { setFailed(true); setNotice("暂时无法关联，请稍后重试。"); }
+    finally { setBusy(false); }
+  }
+
+  return <details className="glass-panel rounded-3xl p-5">
+    <summary>关联邮箱登录</summary>
+    <form className="mt-3 grid max-w-sm gap-3" onSubmit={link}>
+      <label className="grid gap-1">已验证的邮箱<input name="email" type="email" required autoComplete="username" /></label>
+      <label className="grid gap-1">邮箱账号密码<input name="password" type="password" required autoComplete="current-password" /></label>
+      <Button disabled={busy || !csrf}>关联当前账号</Button>
+      {notice && <p role={failed ? "alert" : "status"}>{notice}</p>}
+    </form>
+  </details>;
 }

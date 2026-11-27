@@ -11,8 +11,10 @@ stop_children() {
 trap stop_children EXIT
 trap 'exit 0' INT TERM
 
-python -m app.integrations.feishu_socket &
-children+=("$!")
+if [[ -n "${FEISHU_APP_ID:-}" && -n "${FEISHU_APP_SECRET:-}" ]]; then
+    python -m app.integrations.feishu_socket &
+    children+=("$!")
+fi
 python -m app.integrations.feishu_worker &
 children+=("$!")
 

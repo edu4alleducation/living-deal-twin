@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.browser_auth import COOKIE, read_browser_session_context
 from app.config import Settings, get_settings
-from app.db.models import Membership, User
+from app.db.models import Membership, User, UserAuthIdentity
 from app.db.session import get_db
 from app.errors import APIError
 
@@ -120,6 +120,10 @@ def verify_supabase_session(authorization: str, settings: Settings) -> str:
 
 def identity_for_subject(db: Session, subject: str, requested: uuid.UUID | None) -> Identity:
     user = db.scalar(select(User).where(User.auth_subject == subject))
+    if user is None:
+        linked = db.get(UserAuthIdentity, subject)
+        if linked is not None:
+            user = db.get(User, linked.user_id)
     if user is None:
         raise APIError(
             403, "workspace_access_required", "Workspace access has not been assigned", {}

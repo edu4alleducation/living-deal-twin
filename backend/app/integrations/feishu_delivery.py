@@ -620,8 +620,8 @@ def _has_recent_approval_prompt(db: Session, job: FeishuInbox, deal_id: UUID) ->
 
 def delivery_reply(
     db: Session, actor: Identity, deal: Deal, provider: ProviderClient,
-    question: str, message_id: str, job: FeishuInbox, *, allow_changes: bool = True,
-    video_decision_only: bool = False,
+    question: str, message_id: str, job: FeishuInbox | None, *, allow_changes: bool = True,
+    video_decision_only: bool = False, delay_only: bool = False,
 ) -> tuple[str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]] | None:
     record = delivery.record_for(deal)
     if not record.order or deal.commercial_stage != "won":
@@ -635,16 +635,18 @@ def delivery_reply(
         return None
     slot = before.assignment.slot if before.assignment else delivery.fixed_slot(before)
     prior_message = None
-    if allow_changes and slot:
+    if job is not None and allow_changes and slot:
         slot_key = slot.start.astimezone(UTC).isoformat()
         prior_message = _prior_delivery_message(db, job, deal.id, slot_key)
         job.parameters = {**job.parameters, "delivery_slot": slot_key}
     update = _interpret(
         provider, question, slot, before.record.disruption, prior_message=prior_message,
-        approval_prompt=allow_changes and is_bare_assent(question) and _has_recent_approval_prompt(db, job, deal.id),
+        approval_prompt=job is not None and allow_changes and is_bare_assent(question) and _has_recent_approval_prompt(db, job, deal.id),
     )
     intent = update.intent
     refusal = update.video_refusal
+    if delay_only and (intent != "delay" or refusal):
+        return None
     if video_decision_only and not (
         refusal or intent in {"buyer", "qa", "contextual_approval", "buyer_video_reopened"}
     ):
@@ -674,7 +676,7 @@ def delivery_reply(
                                text=question)
     if intent == "reschedule":
         previous_count = len(order.record.reschedules)
-        _confirm_reschedule(order, before, current, update, receipt, reference=job.received_at)
+        _confirm_reschedule(order, before, current, update, receipt, reference=job.received_at if job else utc_now())
         if len(order.record.reschedules) == previous_count:
             return describe_schedule(current, deal.id)
         record = order.record
@@ -812,9 +814,9 @@ def delivery_reply(
         enqueue_delivery_update,
         enqueue_recovery_research,
     )
-    if kind == "delivery.inspector_unavailable":
+    if kind == "delivery.inspector_unavailable" and job is not None:
         enqueue_recovery_research(db, job, deal.id, message_id)
-    enqueue_delivery_update(db, provider.settings, deal.workspace_id, deal.id, deal.revision, kind, notify=False)
+    enqueue_delivery_update(db, provider.settings, deal.workspace_id, deal.id, deal.revision, kind, notify=job is None)
     enqueue_changed_delivery_orders(db, provider.settings, deal.workspace_id, current, updated, exclude=deal.id)
     if refusal and refusal.party == "unknown":
         return _clarify_video_refusal()

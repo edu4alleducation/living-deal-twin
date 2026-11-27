@@ -52,6 +52,15 @@ class User(Base):
     )
 
 
+class UserAuthIdentity(Base):
+    __tablename__ = "user_auth_identities"
+
+    subject: Mapped[str] = mapped_column(String(36), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True,
+    )
+
+
 class Membership(Base):
     __tablename__ = "memberships"
     __table_args__ = (

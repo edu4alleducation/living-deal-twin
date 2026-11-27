@@ -129,12 +129,13 @@ def webhooks(tmp_path, monkeypatch):
     app = FastAPI()
     app.add_exception_handler(APIError, api_error_handler)
     app.include_router(feishu.router)
-    from app.api import delivery, routes, workflows, workspace_views
+    from app.api import conversations, delivery, routes, workflows, workspace_views
 
     app.include_router(routes.router)
     app.include_router(workflows.router)
     app.include_router(workspace_views.router)
     app.include_router(delivery.router)
+    app.include_router(conversations.router)
     app.dependency_overrides[get_current_identity] = lambda: Identity(
         DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", str(DEMO_USER_ID)
     )
@@ -3478,3 +3479,31 @@ def test_feishu_workspace_public_search_uses_only_a_neutral_topic(webhooks):
         "Northwind Internal inspection options")
     assert settings.workspace_research_queries == [neutral]
     assert "资料不足" in deliveries[-1]["content"]
+
+def test_web_deal_can_link_later_without_exporting_private_chat(webhooks):
+    client, settings, deliveries, _, sessions = webhooks
+    deal_id = str(SYNTHETIC_DEAL_ID)
+    settings.feishu_document_agent = True
+    assert client.put("/api/v1/chat/feishu", json={"connected": False}).status_code == 200
+    web = client.post("/api/v1/chat/conversations", json={"deal_id": deal_id}).json()
+    assert client.post(f"/api/v1/chat/feishu/deals/{deal_id}", json={}).status_code == 409
+    assert client.put("/api/v1/chat/feishu", json={"connected": True}).status_code == 200
+    assert deliveries == []
+    for _ in range(2):
+        queued = client.post(f"/api/v1/chat/feishu/deals/{deal_id}", json={})
+        assert queued.status_code == 202
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).status_code == 200
+    assert len(deliveries) == 1
+    assert client.get(f"/api/v1/chat/feishu/deals/{deal_id}").json()["linked"]
+    assert client.get(f"/api/v1/chat/conversations/{web['id']}").json()["items"][0]["channel"] == "feishu"
+    parent = "om_" + deliveries[0]["uuid"]
+    event = _message("linked-question", {"text": "/summary 请看这个商机"})
+    event["event"]["message"]["root_id"] = parent
+    event["event"]["message"]["parent_id"] = parent
+    assert client.post(f"{ROOT}/events", json=event).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).status_code == 200
+    feed = client.get(f"/api/v1/chat/conversations/{web['id']}").json()
+    assert any(item["role"] == "user" and item["channel"] == "feishu" for item in feed["items"])
+    with sessions() as db:
+        links = db.scalars(select(FeishuInbox).where(FeishuInbox.operation == "link_conversation")).all()
+        assert len(links) == 1 and links[0].parameters["deal_id"] == deal_id

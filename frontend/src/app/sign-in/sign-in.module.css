@@ -132,3 +132,31 @@
 .primary:hover {
   background: linear-gradient(180deg,#168fff,#0878ff)
 }
+
+.passwordForm {
+  display: grid;
+  width: 100%;
+  gap: .8rem;
+  margin-bottom: 1rem;
+}
+
+.passwordForm label {
+  display: grid;
+  gap: .35rem;
+  text-align: left;
+}
+
+.passwordForm input {
+  width: 100%;
+  min-height: 2.75rem;
+  padding: .5rem .75rem;
+  color: inherit;
+  background: rgba(255, 255, 255, .055);
+  border: 1px solid rgba(255, 255, 255, .2);
+  border-radius: .6rem;
+}
+
+.passwordForm p {
+  color: #ffb6ac;
+  text-align: left;
+}

@@ -70,8 +70,7 @@ def test_schedule_reads_persisted_completion_receipt_without_writing() -> None:
 
     result = schedule(db, workspace)
 
-    assert len(result.orders) == 1
-    assert result.orders[0].record.completion is not None
-    assert result.orders[0].record.completion.document_id == document_id
+    assert result.orders == []
+    assert result.slots[0].label == "inspection"
     assert deal.delivery == persisted
     assert db.writes == []

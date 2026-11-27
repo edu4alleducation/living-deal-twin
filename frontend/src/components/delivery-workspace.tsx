@@ -1035,7 +1035,7 @@ function FreightTiming({ rowKey, option }: { rowKey: string; option?: Schemas["F
   </>;
 }
 
-function PlanEditor({ order, close, refresh }: { order: Order; close: () => void; refresh: () => Promise<void> }) {
+export function PlanEditor({ order, close, refresh }: { order: Pick<Order, "deal_id" | "revision" | "record">; close: () => void; refresh: () => Promise<void> }) {
   const saved = order.record.inputs;
   const [rows, setRows] = useState(() => saved?.freight.map((option, index) => ({ key: String(index), option })) ?? [{ key: "first" }]);
   async function save(data: FormData) {

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import Image from "next/image";
 
+import { useWorkspaceChat } from "./workspace-chat";
 import styles from "./twin-dog.module.css";
 import type { TwinDogScene } from "./twin-dog-scene";
 
@@ -12,6 +13,8 @@ export function TwinDog({ trackingAreaRef, trackingMode = "local" }: {
   trackingAreaRef?: RefObject<HTMLElement | null>; trackingMode?: "local" | "page";
 }) {
   const root = useRef<HTMLSpanElement>(null);
+  const launchChat = useWorkspaceChat();
+  const tap = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const scene = useRef<TwinDogScene | null>(null);
   const [state, setState] = useState<TwinDogState>("loading");
 
@@ -80,17 +83,32 @@ export function TwinDog({ trackingAreaRef, trackingMode = "local" }: {
       data-twin-dog
       data-state={state}
       data-render-count="0"
-      role={trackingMode === "page" ? "img" : "group"}
-      aria-label="3D商机分身"
-      title={trackingMode === "page" ? undefined : "拖动或用方向键旋转，Home复位"}
+      role="button"
+      aria-label={trackingMode === "page" ? "问商机分身" : "问这笔商机"}
+      title={trackingMode === "page" ? "问商机分身" : "点击打开聊天，拖动或用方向键旋转"}
       aria-busy={state === "loading" ? "true" : undefined}
-      tabIndex={state === "ready" && trackingMode === "local" ? 0 : undefined}
+      tabIndex={0}
       onKeyDown={(event) => {
         root.current?.removeAttribute("data-pointer-focus");
-        onKeyDown(event);
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          if (!event.repeat) launchChat();
+        } else onKeyDown(event);
       }}
       onBlur={() => root.current?.removeAttribute("data-pointer-focus")}
-      onPointerDown={() => {
+      onClick={event => {
+        if (event.detail === 0 || (tap.current && !tap.current.moved)) launchChat();
+        tap.current = null;
+      }}
+      onPointerMove={event => {
+        if (tap.current && Math.hypot(event.clientX - tap.current.x, event.clientY - tap.current.y) > 6) {
+          tap.current.moved = true;
+        }
+      }}
+      onPointerCancel={() => { tap.current = null; }}
+      onPointerDown={event => {
+        if (event.button !== 0) return;
+        tap.current = { x: event.clientX, y: event.clientY, moved: false };
         if (state === "ready" && trackingMode === "local") {
           root.current?.setAttribute("data-pointer-focus", "true");
           root.current?.focus({ preventScroll: true });

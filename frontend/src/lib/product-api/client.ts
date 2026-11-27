@@ -99,6 +99,32 @@ function complianceResult(result: ComplianceSearchResult): ComplianceSearchResul
 }
 
 const uncachedProductApi = {
+    getChatFeishu: () => request<Schemas["FeishuChatConnection"]>("/chat/feishu"),
+    setChatFeishu: (connected: boolean) =>
+        request<Schemas["FeishuChatConnection"]>("/chat/feishu", json("PUT", { connected })),
+    getChatFeishuDeal: (dealId: string) =>
+        request<Schemas["FeishuDealState"]>(`/chat/feishu/deals/${id(dealId)}`),
+    linkChatFeishu: (dealId: string, existingMessage?: string) =>
+        request<Schemas["FeishuLinkReceipt"]>(`/chat/feishu/deals/${id(dealId)}`,
+            json("POST", { existing_message: existingMessage || null })),
+    shareChatMessage: (threadId: string, position: number) =>
+        request<Schemas["FeishuLinkReceipt"]>(`/chat/conversations/${id(threadId)}/messages/${position}/share`, { method: "POST" }),
+    confirmChatEnquiry: (threadId: string, position: number) =>
+        request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/attachments/${position}/confirm-enquiry`, { method: "POST" }),
+    openConversation: (dealId: string | null) =>
+        request<Schemas["ConversationFeed"]>("/chat/conversations", json("POST", { deal_id: dealId })),
+    restartHomeConversation: () =>
+        request<Schemas["ConversationFeed"]>("/chat/conversations/new-home", { method: "POST" }),
+    getConversation: (threadId: string, before?: number) =>
+        request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}` + query({ before })),
+    sendConversationMessage(threadId: string, requestId: string, text: string, file: File | null, action: "message" | "report_delay" = "message") {
+        const body = new FormData();
+        body.set("request_id", requestId);
+        body.set("text", text);
+        body.set("action", action);
+        if (file) body.set("file", file);
+        return request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/messages`, { method: "POST", body });
+    },
     getInvestigations: (dealId: string) =>
         request<Schemas["InvestigationList"]>(`/deals/${id(dealId)}/investigations`),
     startInvestigation: (dealId: string, requirementId?: string) =>

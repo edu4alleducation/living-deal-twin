@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { WorkspaceChatHost } from "@/components/workspace-chat";
 import { NavigationProvider } from "@/components/navigation-state";
 import { CompliancePageHost } from "@/components/compliance-page-host";
 import "./globals.css";
@@ -14,7 +15,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="zh-CN">
       {/* Extensions such as Grammarly add body attributes before hydration.
           Tolerate those attributes only; descendants keep hydration checks. */}
-      <body suppressHydrationWarning><NavigationProvider>{children}<CompliancePageHost /></NavigationProvider></body>
+      <body suppressHydrationWarning><NavigationProvider><WorkspaceChatHost>{children}<CompliancePageHost /></WorkspaceChatHost></NavigationProvider></body>
     </html>
   );
 }
