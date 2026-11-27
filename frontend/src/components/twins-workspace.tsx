@@ -236,14 +236,14 @@ export function TwinsWorkspace() {
   return <PageEntrance ready={!loading}><div className={styles.page} data-collection-index>
     <section className={`signal-page-heading ${styles.toolbar}`} aria-label="商机工作区">
       <div><h1>商机分身</h1><p>为每一个商机，构建专属的 Deal Twin</p></div>
+    </section>
+    <section className={`signal-panel ${styles.indexPanel}`}>
       <div className={styles.filters}>
         <label className={styles.search}><span className="sr-only">搜索机会</span><Icon name="search" size={18} /><input value={query} onChange={event => { resetPagination(); setQuery(event.target.value); }} placeholder="搜索买方、产品或机会" /></label>
         <select value={stage} onChange={event => { resetPagination(); setStage(event.target.value as Stage | ""); }} aria-label="按商业阶段筛选">{stageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
         <select value={status} onChange={event => { resetPagination(); setStatus(event.target.value as Lifecycle); }} aria-label="按状态筛选"><option value="active">未归档</option><option value="archived">已归档</option></select>
       </div>
-    </section>
-    <section className={`signal-panel ${styles.indexPanel}`}>
-      <div ref={listRef} className={styles.listScroll} role="region" aria-label="商机列表" tabIndex={0} data-twin-list-scroll>
+      <div ref={listRef} className={styles.listScroll} role="region" aria-label="商机列表" aria-busy={loading} tabIndex={0} data-twin-list-scroll>
         <div className={styles.tableHeader} aria-hidden="true"><span>商机</span><span>评估建议</span><span>商业阶段</span><span>下一步</span><span>最近更新</span><span /></div>
         <div className={styles.rows}>{loading ? <LoadingBlock lines={5} /> : error ? <ErrorState message={error} onRetry={retryLastRequest} /> : !items.length ? <EmptyState icon="grid" title="还没有匹配的机会" description="换一个搜索词或筛选条件。" /> : items.map(item => <DealCard key={item.id} deal={item} />)}</div>
       </div>
@@ -273,13 +273,17 @@ function DealCard({ deal }: { deal: DealListItem }) {
   const nextStep = getListNextStep(deal);
   const stage = deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage);
   const recommendation = deal.delivery_completed ? "已签收" : recommendationDisplay(deal.recommendation_state);
+  const trailingModel = deal.title.match(/\s·\s([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)$/);
+  const model = trailingModel?.[1] ?? deal.title.match(/^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)\s·\s/)?.[1];
+  const title = trailingModel ? deal.title.slice(0, trailingModel.index) : deal.title;
+  const context = [model, counterparty ?? (model ? deal.counterparty_name : null)].filter(Boolean).join(" · ");
   return <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, lifecycleLabel(deal.status), `评估建议：${recommendation}`, `商业阶段：${stage}`, `下一步：${nextStep}`, `最近更新：${relativeDate(deal.updated_at)}`].filter(Boolean).join(" · ")} className={`signal-card ${styles.deal}`}>
     <div className={styles.dealPrimary}>
-      <h3 title={deal.title}>{deal.title}</h3>
-      {counterparty ? <p className={styles.counterparty}>{counterparty}</p> : null}
+      <h3 title={deal.title}>{title}</h3>
+      {context ? <p className={styles.counterparty}>{context}</p> : null}
       {activeJob ? <div className={styles.primaryMeta}><span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span></div> : null}
     </div>
-    <div className={styles.dealMeta}><span className={styles.mobileLabel}>评估建议</span><span className={styles.recommendation} data-state={deal.recommendation_state}>{recommendation}</span></div>
+    <div className={styles.dealMeta}><span className={styles.mobileLabel}>评估建议</span><span className={styles.recommendation} data-state={deal.recommendation_state}>{!deal.delivery_completed && deal.recommendation_state === "investigate" ? <span className={styles.recommendationDot} aria-hidden="true" /> : null}{recommendation}</span></div>
     <div className={styles.dealMeta}><span className={styles.mobileLabel}>商业阶段</span><span className={styles.stage}>{stage}</span></div>
     <div className={styles.next}><span className={styles.mobileLabel}>下一步</span><span className={styles.nextText}>{nextStep}</span></div>
     <div className={styles.date}><span className={styles.mobileLabel}>最近更新</span>{relativeDate(deal.updated_at)}</div>

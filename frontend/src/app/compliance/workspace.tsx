@@ -1,14 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import Link from "next/link";
 import { useEffect, useId, useState, type KeyboardEvent } from "react";
 
-import { shortRecordId } from "@/lib/display-format";
 import { Icon } from "@/components/ui";
 import { invalidateApiRead } from "@/lib/product-api/client";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { ComplianceLibrary } from "./library";
+import { CountryTwinsDialog } from "./country-twins-dialog";
 import { homeMarket, markets, type Market } from "./markets";
 import styles from "./workspace.module.css";
 import { loadRelationships, type MarketRelationship } from "./relationships";
@@ -18,6 +17,7 @@ const Globe = dynamic(() => import("./globe").then((module) => module.Compliance
   loading: () => <div className={styles.fallback} data-loading="true" role="status">正在加载地球…</div>,
 });
 
+const EMPTY_COMPANIES: MarketRelationship["companies"] = [];
 const alphabetized = [...markets].sort((left, right) => left.name.localeCompare(right.name, "zh-CN"));
 
 function flag(code: string) {
@@ -26,6 +26,7 @@ function flag(code: string) {
 
 export function ComplianceWorkspace({ visible = true }: { visible?: boolean }) {
   const [market, setMarket] = useState(homeMarket);
+  const [twinsOpen, setTwinsOpen] = useState(false);
   const [country, setCountry] = useState<string>();
   const [query, setQuery] = useState("");
   const [searchOpen, setSearchOpen] = useState(false);
@@ -36,6 +37,7 @@ export function ComplianceWorkspace({ visible = true }: { visible?: boolean }) {
   const [relationshipRetry, setRelationshipRetry] = useState(0);
   const relationshipReadVersion = useApiReadVersion("getCompanyRelationships", []);
   const related = relationships.find(item => item.code === market.code);
+  const relatedTwinCount = new Set(related?.companies.flatMap(item => item.deals.map(deal => deal.id)) ?? []).size;
   const markers = relationships.flatMap(item => { const location = markets.find(market => market.code === item.code); return location ? [{ market: location, companyCount: item.companies.length, activeDeals: item.activeDeals, incomplete: item.companies.some(company => company.unavailable) }] : []; });
 
   useEffect(() => {
@@ -87,7 +89,7 @@ export function ComplianceWorkspace({ visible = true }: { visible?: boolean }) {
     }
   }
 
-  return <div className={styles.workspace}>
+  return <div className={styles.workspace} data-compliance-visible={visible}>
     <header className={styles.heading}>
       <h1>全球合规</h1>
     </header>
@@ -127,34 +129,41 @@ export function ComplianceWorkspace({ visible = true }: { visible?: boolean }) {
         </div>
         </div>
         <section className={styles.marketConnections} aria-label="公司所在市场">
-          <div className={styles.relationshipHeading}><h3>公司所在市场</h3><span><i className={styles.activeDot} />未归档商机 <i className={styles.inactiveDot} />无未归档商机</span></div>
-          <div className={styles.marketButtons}>{markers.map(item => <button type="button" key={item.market.code} aria-pressed={market.code === item.market.code} data-active={item.activeDeals > 0} onClick={() => choose(item.market)} aria-label={`${item.market.name} · ${item.companyCount} 家公司 · ${item.activeDeals ? `${item.activeDeals} 个未归档商机` : item.incomplete ? "商机关联待确认" : "无未归档商机"}`}>
-            <i />{item.market.name}<span>{item.companyCount} 家公司 · {item.activeDeals ? `${item.activeDeals} 个未归档` : item.incomplete ? "商机关联待确认" : "无未归档商机"}</span>
-          </button>)}</div>
-          {!relationshipsReady && !relationshipError ? <p role="status">正在读取公司所在市场…</p> : null}
-          <details className={styles.infoDisclosure}>
+          <div className={styles.relationshipHeading}><h3>公司所在市场</h3>          <details className={`${styles.infoDisclosure} ${styles.markerDisclosure}`}>
             <summary><Icon name="info" size={15} />查看标记说明</summary>
             <div>
+              <p><span><i className={styles.activeDot} />未归档商机 <i className={styles.inactiveDot} />无未归档商机</span></p>
               <p>标记显示公司注册国家或地区。</p>
               <p>地球可拖动旋转、滚动缩放；也可使用上方快捷入口。</p>
               {relationships.some(item => !markets.some(market => market.code === item.code)) ? <p>部分公司注册地未提供或暂未覆盖，仍可在公司页面查看。</p> : null}
             </div>
-          </details>
+          </details></div>
+          <div className={styles.marketButtons} role="region" aria-label="公司市场列表" tabIndex={0}>{markers.map(item => <button type="button" key={item.market.code} aria-pressed={market.code === item.market.code} data-active={item.activeDeals > 0} onClick={() => choose(item.market)} aria-label={`${item.market.name} · ${item.companyCount} 家公司 · ${item.activeDeals ? `${item.activeDeals} 个未归档商机` : item.incomplete ? "商机关联待确认" : "无未归档商机"}`}>
+            <i />{item.market.name}<span>{item.companyCount} 家公司 · {item.activeDeals ? `${item.activeDeals} 个未归档` : item.incomplete ? "商机关联待确认" : "无未归档商机"}</span>
+          </button>)}</div>
+          {!relationshipsReady && !relationshipError ? <p role="status">正在读取公司所在市场…</p> : null}
+
         </section>
-        <details className={styles.infoDisclosure}>
-          <summary><Icon name="briefcase" size={15} />{market.name}的公司与商机</summary>
-          <div className={styles.relationships}>
-            {relationshipError ? <p role="alert">公司关联暂时无法读取。<button type="button" onClick={retryRelationships}>重试</button></p> : !relationshipsReady ? <p role="status">正在读取公司关联…</p> : related?.companies.length ? related.companies.map(({ company, deals }) => <div key={company.id} className={styles.relationshipRow}>
-              <Link href={`/companies/${company.id}`}>{company.legal_name}<Icon name="arrow" size={14} /></Link>
-              {deals.length ? <details className={styles.relatedDeals}><summary>{deals.length} 个未归档商机</summary><ul>{deals.map(deal => <li key={deal.id}><Link href={`/twins/${deal.id}?from_company=${company.id}`}>{deal.title}<small>{shortRecordId(deal.id)}</small></Link></li>)}</ul></details> : <p>暂无未归档商机</p>}
-            </div>) : <p>此市场暂无已登记注册地的公司。</p>}
-          </div>
-        </details>
+        <button type="button" className={styles.countryTwinsButton} aria-haspopup="dialog" aria-expanded={twinsOpen} onClick={() => setTwinsOpen(true)}>
+          <Icon name="briefcase" size={17} />
+          <span>查看{market.name}商机</span>
+          <span className={styles.countryTwinCount}>{relationshipError ? "暂不可用" : relationshipsReady ? `${relatedTwinCount} 笔` : "读取中…"}</span>
+          <Icon name="chevron" size={16} />
+        </button>
       </section>
 
       <section className={styles.library} aria-label="合规资料库">
         <ComplianceLibrary visible={visible} country={country} onCountryChange={filterCountry} />
       </section>
     </div>
+    {twinsOpen && visible ? <CountryTwinsDialog
+      key={market.code}
+      countryName={market.name}
+      companies={related?.companies ?? EMPTY_COMPANIES}
+      loading={!relationshipsReady && !relationshipError}
+      error={relationshipError}
+      onRetry={retryRelationships}
+      onClose={() => setTwinsOpen(false)}
+    /> : null}
   </div>;
 }

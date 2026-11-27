@@ -12,11 +12,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.providers import get_provider_client
-from app.api.routes import _utc
-from app.api.schemas import StrictModel
+from app.api.routes import _provenance, _utc
+from app.api.schemas import EvidenceDetail, StrictModel
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
-from app.db.models import Company, Membership, Product, User, Workspace
+from app.db.models import Company, Membership, Product, SourceSnapshot, User, Workspace
 from app.db.session import get_db
 from app.db.workflows import ProductDocument
 from app.errors import APIError
@@ -24,7 +24,13 @@ from app.integrations.feishu_http import secret_value
 from app.integrations.feishu_models import FeishuInbox
 from app.integrations.providers import ProviderClient
 from app.services import onboarding
-from app.services.documents import MAX_PDF_BYTES
+from app.services.company_knowledge import (
+    company_document,
+    company_evidence,
+    company_for_document,
+    company_records,
+)
+from app.services.documents import MAX_PDF_BYTES, PrivateStorage
 from app.services.product_documents import current_documents, ingest_product_document
 
 SharedSubject = Literal["company", "product"]
@@ -115,6 +121,12 @@ class KnowledgeView(StrictModel):
 class SharedRecordPage(StrictModel):
     items: list[dict[str, object]] = Field(default_factory=list)
     next_cursor: None = None
+
+
+class CompanyEvidenceDetail(EvidenceDetail):
+    language: str | None = None
+    translation_zh: str | None = None
+    highlight_verified: bool = False
 
 
 class ProductDocumentVersion(StrictModel):
@@ -310,7 +322,7 @@ def _shared_records(
 @router.get(
     "/claims",
     response_model=SharedRecordPage,
-    description="Shared claims currently have no persisted workspace records.",
+    description="Read persisted, workspace-scoped company facts and their sources.",
 )
 def shared_claims(
     subject_type: SharedSubject,
@@ -319,13 +331,16 @@ def shared_claims(
     identity: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ) -> SharedRecordPage:
-    return _shared_records(db, identity.workspace_id, subject_type, subject_id)
+    page = _shared_records(db, identity.workspace_id, subject_type, subject_id)
+    if subject_type == "company":
+        page.items = company_records(db, identity.workspace_id, subject_id, "claims", _status)
+    return page
 
 
 @router.get(
     "/documents",
     response_model=SharedRecordPage,
-    description="List the latest private document versions for an accessible product.",
+    description="List the latest private document versions for an accessible company or product.",
 )
 def shared_documents(
     subject_type: SharedSubject,
@@ -339,7 +354,66 @@ def shared_documents(
             _product_document(row).model_dump()
             for row in current_documents(db, identity.workspace_id, subject_id)
         ]
+    else:
+        page.items = company_records(db, identity.workspace_id, subject_id, "documents")
     return page
+
+
+@router.get("/evidence/{evidence_id}", response_model=CompanyEvidenceDetail)
+def read_company_evidence(
+    evidence_id: UUID,
+    subject_type: Literal["company"],
+    subject_id: UUID,
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> CompanyEvidenceDetail:
+    evidence = company_evidence(db, identity.workspace_id, subject_id, evidence_id)
+    snapshot = db.scalar(select(SourceSnapshot).where(
+        SourceSnapshot.workspace_id == identity.workspace_id,
+        SourceSnapshot.id == evidence.source_snapshot_id,
+    ))
+    if snapshot is None:
+        raise APIError(404, "not_found", "Company evidence not found", {})
+    provenance = _provenance(snapshot)
+    return CompanyEvidenceDetail(
+        id=evidence.id, quote=evidence.quote, summary=evidence.summary,
+        page_index=evidence.page_index, box=evidence.box, locator=evidence.locator,
+        provenance=provenance, source_url=provenance.source_url,
+        document_version_id=evidence.id,
+    )
+
+
+@router.get("/document-versions/{document_id}/file")
+def company_file_access(
+    document_id: UUID,
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> dict[str, object]:
+    company_id = company_for_document(db, identity.workspace_id, document_id)
+    document = company_document(db, identity.workspace_id, company_id, document_id)
+    return {"url": f"/api/v1/companies/{company_id}/documents/{document_id}/file",
+            "expires_at": None, "file_name": document.filename, "content_type": "application/pdf"}
+
+
+@router.get("/companies/{company_id}/documents/{document_id}/file", response_class=Response)
+def read_company_file(
+    company_id: UUID,
+    document_id: UUID,
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    document = company_document(db, identity.workspace_id, company_id, document_id)
+    data = (
+        PrivateStorage(settings).get(document.storage_key)
+        if document.storage_key else document.local_bytes
+    )
+    return Response(data, media_type="application/pdf", headers={
+        "Cache-Control": "private, no-store",
+        "Content-Disposition": "inline; filename*=UTF-8''" + quote(document.filename, safe=""),
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "sandbox",
+    })
 
 
 @router.put(

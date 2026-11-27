@@ -8,8 +8,11 @@
   display: flex;
   flex-direction: column;
   min-width: 0;
-  min-height: 320px;
-  height: calc(100dvh - 120px);
+  min-height: 0;
+  max-height: 100%;
+  width: 100%;
+  font-size: var(--body-size, 1rem);
+  line-height: 1.5;
   color: var(--text);
 }
 
@@ -162,15 +165,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.filters {
-  flex: 0 1 auto;
-  min-height: 0;
-  max-height: min(28dvh, 200px);
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 14px 0 15px;
-  border-bottom: 1px solid var(--line);
-}
 
 .filterGrid {
   display: grid;
@@ -279,7 +273,7 @@
 }
 
 .results {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
@@ -559,7 +553,8 @@
 
 @media (max-width: 700px) {
   .library {
-    height: calc(100dvh - 40px);
+    height: auto;
+    max-height: none;
   }
 
   .heading {
@@ -698,4 +693,75 @@
   .filterButton {
     justify-self: start;
   }
+}
+
+/* Readable content scale; only long result sets consume remaining panel space. */
+.heading { align-items: center; gap: 1rem; padding-bottom: 1rem; }
+.heading h2 { font-size: 1.375em; line-height: 1.35; }
+.eyebrow { margin-bottom: .25rem; font-size: var(--meta-size, .875rem); }
+.toolbar { grid-template-columns: minmax(0, 1fr) auto; padding: 1rem 0; gap: .75rem; border-bottom: 0; }
+.search, .filterButton, .addReference { height: auto; min-height: 2.75rem; border-radius: .375rem; }
+.search input { font-size: inherit; line-height: 1.5; }
+.filterButton, .addReference { padding: .5rem .75rem; font-size: var(--meta-size, .875rem); }
+.filterGrid { gap: .875rem 1rem; }
+.filterSelect { gap: .375rem; font-size: var(--meta-size, .875rem); line-height: 1.5; }
+.filterSelect select { height: auto; min-height: 2.75rem; padding: .5rem .625rem; border-radius: .375rem; font-size: var(--meta-size, .875rem); line-height: 1.5; }
+.resultsHeader { padding: 1rem 0 .75rem; }
+.resultsHeader h3 { font-size: 1.125em; line-height: 1.5; }
+.total, .refreshNote { font-size: var(--meta-size, .875rem); }
+.result > details > summary { padding: .875rem .125rem; min-height: 0; }
+.result h4 { font-size: 1em; line-height: 1.5; font-weight: 500; overflow-wrap: anywhere; }
+.resultMeta { margin-bottom: .25rem; }
+.kindLabel { min-height: 0; padding: .0625rem .375rem; font-size: .75rem; line-height: 1.5; }
+.resultContext { margin-top: .25rem; font-size: var(--meta-size, .875rem); line-height: 1.5; }
+.resultBody, .description, .reference, .scopeLine, .teamReference, .sourceBody { font-size: var(--meta-size, .875rem); line-height: 1.65; }
+.paginationFooter { padding-top: .75rem; font-size: var(--meta-size, .875rem); }
+.paginationFooter :global(*) { font-size: inherit; }
+@media (max-width: 64rem) { .library { max-height: none; } .results { max-height: 65dvh; } }
+@media (max-width: 32rem) { .filterGrid { grid-template-columns: 1fr; } .headingActions { width: auto; } .heading { align-items: start; flex-wrap: wrap; } .filterButton { justify-self: auto; } }
+
+/* Secondary filters are edited together without displacing the results. */
+.activeFilters { flex: 0 0 auto; margin-top: 0; gap: .5rem; padding-bottom: .75rem; }
+.filterChip, .clearFilters { min-height: 2.25rem; font-size: var(--meta-size, .875rem); line-height: 1.5; }
+.filterChip { max-width: 100%; }
+.filterChip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filterChip svg { flex: 0 0 auto; }
+.filterDialog {
+  width: min(42rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: .75rem;
+  padding: 0;
+  background: #1b222e;
+  color: var(--text);
+  font-size: var(--body-size, 1rem);
+  line-height: 1.5;
+  box-shadow: 0 1.5rem 5rem #0008;
+}
+.filterDialog::backdrop { background: rgb(5 10 18 / .72); backdrop-filter: blur(3px); }
+:global(html):has(.filterDialog[open]) { overflow: hidden; }
+.filterDialogForm { display: flex; flex-direction: column; max-height: inherit; }
+.filterDialogHeader { display: flex; flex: 0 0 auto; align-items: start; justify-content: space-between; gap: 1rem; border-bottom: 1px solid var(--line); padding: 1.5rem; }
+.filterDialogHeader h2 { margin: 0; font-size: 1.375em; line-height: 1.4; font-weight: 500; }
+.filterDialogHeader p { margin: .375rem 0 0; color: var(--muted); font-size: var(--meta-size, .875rem); }
+.filterDialogClose { display: grid; flex: 0 0 auto; min-height: 2.25rem; min-width: 2.25rem; place-items: center; border: 0; border-radius: .375rem; padding: .375rem; background: transparent; color: var(--muted); cursor: pointer; }
+.filterDialogClose:hover { background: #ffffff0a; color: var(--text); }
+.filterDialogBody { min-height: 0; overflow-y: auto; padding: 1.5rem; }
+.filterDialog .filterGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; }
+.filterDialog .filterSelect:last-child { grid-column: 1 / -1; }
+.filterDialogFooter { display: flex; flex: 0 0 auto; justify-content: end; flex-wrap: wrap; gap: .75rem; border-top: 1px solid var(--line); padding: 1rem 1.5rem; }
+.filterDialogFooter button { min-height: 2.75rem; border-radius: .375rem; padding: .5rem 1rem; font: inherit; cursor: pointer; }
+.filterReset { margin-right: auto; border: 0; background: transparent; color: var(--muted); }
+.filterCancel { border: 1px solid var(--line); background: #ffffff05; color: var(--text); }
+.filterApply { border: 1px solid #398bff; background: #0875ef; color: #fff; }
+.filterApply:hover { background: #1685ff; }
+.filterApply:disabled { opacity: .5; cursor: default; }
+.filterDialog button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+@media (max-width: 36rem) {
+  .filterDialog .filterGrid { grid-template-columns: 1fr; }
+  .filterDialogHeader, .filterDialogBody { padding: 1.25rem; }
+  .filterDialogFooter { padding: 1rem; gap: .5rem; }
+  .filterDialogFooter button { padding-inline: .75rem; }
 }

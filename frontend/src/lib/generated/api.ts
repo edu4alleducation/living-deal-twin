@@ -270,7 +270,7 @@ export interface paths {
         };
         /**
          * Shared Claims
-         * @description Shared claims currently have no persisted workspace records.
+         * @description Read persisted, workspace-scoped company facts and their sources.
          */
         get: operations["shared_claims_api_v1_claims_get"];
         put?: never;
@@ -307,6 +307,23 @@ export interface paths {
         };
         /** Company Detail */
         get: operations["company_detail_api_v1_companies__company_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companies/{company_id}/documents/{document_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Company File */
+        get: operations["read_company_file_api_v1_companies__company_id__documents__document_id__file_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -933,6 +950,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/document-versions/{document_id}/file": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Company File Access */
+        get: operations["company_file_access_api_v1_document_versions__document_id__file_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/documents": {
         parameters: {
             query?: never;
@@ -942,9 +976,26 @@ export interface paths {
         };
         /**
          * Shared Documents
-         * @description List the latest private document versions for an accessible product.
+         * @description List the latest private document versions for an accessible company or product.
          */
         get: operations["shared_documents_api_v1_documents_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/evidence/{evidence_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Company Evidence */
+        get: operations["read_company_evidence_api_v1_evidence__evidence_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1462,12 +1513,62 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Identifiers */
+            identifiers?: components["schemas"]["CompanyIdentifier"][];
             /** Jurisdiction */
             jurisdiction: string | null;
             /** Legal Name */
             legal_name: string;
             /** Linked Deals */
             linked_deals?: components["schemas"]["LinkedDeal"][];
+        };
+        /** CompanyEvidenceDetail */
+        CompanyEvidenceDetail: {
+            /** Box */
+            box?: {
+                [key: string]: unknown;
+            } | null;
+            /** Document Version Id */
+            document_version_id?: string | null;
+            /**
+             * Highlight Verified
+             * @default false
+             */
+            highlight_verified: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Language */
+            language?: string | null;
+            /** Locator */
+            locator?: string | null;
+            /** Page Index */
+            page_index?: number | null;
+            provenance: components["schemas"]["ProvenanceResponse"];
+            /** Quote */
+            quote?: string | null;
+            /** Source Url */
+            source_url?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Translation Zh */
+            translation_zh?: string | null;
+        };
+        /** CompanyIdentifier */
+        CompanyIdentifier: {
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** Jurisdiction */
+            jurisdiction?: string | null;
+            /** Scheme */
+            scheme: string;
+            /** Value */
+            value: string;
         };
         /** CompanyList */
         CompanyList: {
@@ -1491,6 +1592,8 @@ export interface components {
         };
         /** CompanySummary */
         CompanySummary: {
+            /** Description */
+            description?: string | null;
             /**
              * Id
              * Format: uuid
@@ -4191,6 +4294,40 @@ export interface operations {
             };
         };
     };
+    read_company_file_api_v1_companies__company_id__documents__document_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     compliance_filters_api_v1_compliance_library_filters_get: {
         parameters: {
             query?: never;
@@ -6483,6 +6620,43 @@ export interface operations {
             };
         };
     };
+    company_file_access_api_v1_document_versions__document_id__file_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     shared_documents_api_v1_documents_get: {
         parameters: {
             query: {
@@ -6506,6 +6680,44 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SharedRecordPage"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_company_evidence_api_v1_evidence__evidence_id__get: {
+        parameters: {
+            query: {
+                subject_type: "company";
+                subject_id: string;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                evidence_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompanyEvidenceDetail"];
                 };
             };
             /** @description Validation Error */

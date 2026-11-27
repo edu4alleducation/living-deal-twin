@@ -1467,3 +1467,55 @@
     padding-right: calc(var(--home-cutout-radius) - var(--home-gap) / 2);
   }
 }
+
+/* One readable scale, with the existing four-panel scene sharing its host. */
+@media (min-width: 861px) {
+  :global(.signal-main):has(.page) { height: auto; min-height: 100dvh; align-items: stretch; }
+  .page { --home-body-size: clamp(1rem, .94rem + .15vw, 1.125rem); --home-meta-size: .875em; height: auto; min-height: 0; flex: 1 1 auto; }
+  .grid { flex: 1 0 auto; grid-template-rows: repeat(2, minmax(min-content, 1fr)); }
+  .panel { min-height: min-content; }
+  .attentionList, .deliveryList, .changesList { flex: 1 0 auto; min-height: min-content; overflow: visible; }
+  .greeting { font-size: clamp(1.625rem, 1.35rem + .5vw, 2rem); line-height: 1.3; font-weight: 500; }
+  .wordmark { font-size: 1.875rem; }
+  .wordmark img { width: 2.25rem; height: 2.25rem; }
+  .panel { padding: clamp(1.25rem, 1.5vw, 1.75rem); }
+  .panelHeader h2 { font-size: 1.375em; line-height: 1.35; font-weight: 500; }
+  .panelHeadingLabel > svg, .panelHeadingLink > svg { width: 1.25em; height: 1.25em; }
+  .attentionPanel { --stage-track-width: clamp(10rem, 13vw, 14rem); }
+  .workflowLegend { width: var(--stage-track-width); margin: .375rem calc(2.125rem + var(--home-cutout-radius) * .6) 0 auto; font-size: var(--home-meta-size); line-height: 1.5; }
+  .attentionList { margin-top: .375rem; }
+  .attentionRow { grid-template-columns: minmax(0, 1fr) 1.125rem; grid-template-rows: auto auto .625rem; gap: .375rem .625rem; padding: .375rem 0; min-height: min-content; }
+  .attentionIdentity { grid-column: 1; grid-row: 1; flex-wrap: wrap; align-items: baseline; gap: .25rem .5rem; }
+  .attentionIdentity strong { font-size: 1em; line-height: 1.5; font-weight: 500; }
+  .attentionModel { font-size: var(--home-meta-size); line-height: 1.5; }
+  .attentionStatus { font-size: .8125em; line-height: 1.5; padding: 0 .25rem; }
+  .attentionAction { grid-column: 1; grid-row: 2; font-size: var(--home-meta-size); line-height: 1.5; white-space: normal; }
+  .workflow { grid-column: 1; grid-row: 3; width: var(--stage-track-width); justify-self: end; margin: 0 calc(.375rem + var(--home-cutout-radius) * .6) 0 0; }
+  .stepDot { width: .5rem; height: .5rem; }
+  .rowArrow { grid-column: 2; grid-row: 1; }
+  .attentionRow:last-child { padding-right: 0; }
+  .attentionRow:last-child .rowArrow { transform: translateX(calc(2.625rem - var(--home-cutout-radius))); }
+  .attentionRow:last-child .attentionIdentity, .attentionRow:last-child .attentionAction { padding-right: 3.25rem; }
+  .panelScope { font-size: var(--home-meta-size); line-height: 1.5; margin-top: .5rem; }
+  .weekStrip { height: auto; min-height: 3.5rem; margin-top: .5rem; }
+  .weekDay, .weekDay strong { font-size: var(--home-meta-size); line-height: 1.5; }
+  .weekDay strong { font-weight: 500; }
+  .deliveryRow { grid-template-columns: 4.5em minmax(0, 1fr) auto; gap: .75rem; padding-block: .75rem; }
+  .deliveryDate, .deliveryMeta, .deliveryStatus { font-size: var(--home-meta-size); line-height: 1.5; }
+  .deliveryTitleLine strong { font-size: 1em; line-height: 1.5; font-weight: 500; }
+  .changeRow { grid-template-columns: 6.25em .4375rem minmax(0, 1fr) auto; gap: .625rem; padding-block: .75rem; }
+  .changeTime, .changeActor, .changeCopy span { font-size: var(--home-meta-size); line-height: 1.5; }
+  .changeCopy strong { font-size: 1em; line-height: 1.5; font-weight: 500; }
+  .complianceCard { grid-template-columns: minmax(8rem, 32%) minmax(0, 1fr); gap: 1rem; }
+  .complianceArt { width: 100%; height: auto; aspect-ratio: 1; }
+  .complianceSummary { font-size: 1em; line-height: 1.5; }
+  .marketList { gap: .5rem; }
+  .marketRow { grid-template-columns: 3.5em minmax(0, 1fr) 3.25em; gap: .5rem; font-size: var(--home-meta-size); line-height: 1.5; }
+  .marketValue { font-size: inherit; }
+}
+@media (min-width: 861px) and (max-width: 1100px) {
+  .changeRow { grid-template-columns: 5.5em .375rem minmax(0, 1fr); gap: .375rem; }
+  .changeActor { display: none; }
+  .complianceCard { grid-template-columns: minmax(7rem, 30%) minmax(0, 1fr); gap: .625rem; }
+  .marketRow { grid-template-columns: 3em minmax(0, 1fr) 3em; gap: .375rem; }
+}

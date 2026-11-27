@@ -1,6 +1,6 @@
 .dialog {
   width: min(860px, calc(100vw - 2rem));
-  height: min(820px, calc(100dvh - 2rem));
+  height: auto;
   max-height: calc(100dvh - 2rem);
   margin: auto;
   overflow: hidden;
@@ -19,8 +19,10 @@
 
 .frame {
   display: grid;
-  grid-template-rows: auto auto auto auto minmax(0, 1fr) auto auto;
-  height: 100%;
+  grid-template-rows: auto auto auto auto minmax(0, auto) auto auto;
+  height: auto;
+  max-height: calc(100dvh - 2rem);
+  align-content: start;
   min-height: 0;
 }
 
@@ -436,7 +438,7 @@
 @media (max-width: 700px) {
   .dialog {
     width: calc(100vw - 1rem);
-    height: calc(100dvh - 1rem);
+    height: auto;
     max-height: calc(100dvh - 1rem);
     border-radius: 8px;
   }
@@ -605,7 +607,7 @@
 }
 
 .searchBody .results {
-  flex: 1 1 auto;
+  flex: 0 1 auto;
   overflow: visible;
 }
 

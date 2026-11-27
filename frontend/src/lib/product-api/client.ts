@@ -3,7 +3,7 @@ import type { components } from "@/lib/generated/api";
 import type { ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters, ComplianceReferenceSearchParams, ComplianceReferenceSaveResult } from "./compliance-types";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
-import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
+import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, CompanyClaim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
 type Schemas = components["schemas"];
 
 export class ApiError extends Error {
@@ -96,6 +96,12 @@ function complianceResult(result: ComplianceSearchResult): ComplianceSearchResul
         throw new ApiError(502, "invalid_response", "合规资料服务返回的数据格式不正确，请重试。");
     }
     return result;
+}
+
+function readClaims(subject: Subject & { type: "company" }, status?: ReviewState): Promise<Page<CompanyClaim>>;
+function readClaims(subject: Subject, status?: ReviewState): Promise<Page<Claim>>;
+function readClaims(subject: Subject, status?: ReviewState): Promise<Page<CompanyClaim>> {
+    return request<Page<CompanyClaim>>('/claims' + query({ subject_type: subject.type, subject_id: subject.id, status }));
 }
 
 const uncachedProductApi = {
@@ -267,7 +273,7 @@ const uncachedProductApi = {
         return source === "backend" ? backendCompanyDetail(result as Schemas["CompanyDetail"]) : result as CompanyDetail;
     },
     getKnowledge: () => request<Knowledge>('/knowledge'),
-    getClaims: (subject: Subject, status?: ReviewState) => request<Page<Claim>>('/claims' + query({ subject_type: subject.type, subject_id: subject.id, status })),
+    getClaims: readClaims,
     async getDocuments(subject: Subject): Promise<Page<DocumentSummary>> {
         const path = '/documents' + query({ subject_type: subject.type, subject_id: subject.id });
         const result = await request<Page<Schemas["ProductDocumentVersion"]> | Page<DocumentSummary>>(path);

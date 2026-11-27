@@ -44,7 +44,7 @@ export function backendCompany(company: Schemas["CompanySummary"] & { descriptio
 }
 
 export function backendCompanyDetail(company: Schemas["CompanyDetail"]): CompanyDetail {
-  return { ...backendCompany(company), identifiers: [], linked_deals: company.linked_deals ?? [] };
+  return { ...backendCompany(company), identifiers: (company.identifiers ?? []).map(item => ({ ...item, jurisdiction: item.jurisdiction ?? null })), linked_deals: company.linked_deals ?? [] };
 }
 
 export function backendDeal(deal: Schemas["DealDetail"]): DealDetail {

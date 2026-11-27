@@ -45,6 +45,7 @@ from app.db.workflows import CaseJob, EvidenceDocument
 from app.errors import APIError
 from app.integrations.providers import ProviderClient
 from app.services import mutations
+from app.services.company_knowledge import company_records
 from app.services.deal_reset import calendar_cleanup_status, cleanup_deal_files, reset_deals
 from app.services.demo_reset import BASELINE, reset_demo
 from app.services.documents import MAX_PDF_BYTES, PrivateStorage
@@ -188,6 +189,7 @@ class CompanySummary(StrictModel):
     id: uuid.UUID
     legal_name: str
     jurisdiction: str | None
+    description: str | None = None
 
 
 class LinkedDeal(StrictModel):
@@ -195,10 +197,18 @@ class LinkedDeal(StrictModel):
     title: str
 
 
+class CompanyIdentifier(StrictModel):
+    scheme: str
+    jurisdiction: str | None = None
+    value: str
+    evidence_id: uuid.UUID
+
+
 class CompanyDetail(CompanySummary):
     description: str | None
     deal_ids: list[uuid.UUID]
     linked_deals: list[LinkedDeal] = Field(default_factory=list)
+    identifiers: list[CompanyIdentifier] = Field(default_factory=list)
 
 
 class CompanyList(StrictModel):
@@ -381,7 +391,10 @@ def companies(
     return CompanyList(
         total=total,
         items=[
-            CompanySummary(id=r.id, legal_name=r.legal_name, jurisdiction=r.jurisdiction)
+            CompanySummary(
+                id=r.id, legal_name=r.legal_name,
+                jurisdiction=r.jurisdiction, description=r.description,
+            )
             for r in rows
         ],
         next_cursor=next_cursor,
@@ -429,6 +442,7 @@ def company_detail(
         linked_deals=[
             LinkedDeal(id=row.id, title=row.title) for row in linked_rows if row.id is not None
         ],
+        identifiers=company_records(db, identity.workspace_id, company_id, "identifiers"),
     )
 
 

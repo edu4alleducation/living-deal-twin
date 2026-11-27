@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { useSession } from "@/components/app-shell";
 import { CollectionPagination } from "@/components/collection-pagination";
@@ -303,25 +303,34 @@ export function ComplianceLibrary({
         <Icon name="search" size={17} />
         <input type="search" value={query} maxLength={200} aria-label="搜索合规资料" placeholder="搜索标题、来源、公司或产品" onChange={(event) => setQuery(event.target.value.slice(0, 200))} />
       </label>
-      <button type="button" className={styles.filterButton} aria-expanded={filterOpen} aria-controls="compliance-library-filters" onClick={() => setFilterOpen((open) => !open)}>
+      <button type="button" className={styles.filterButton} aria-haspopup="dialog" aria-expanded={filterOpen} onClick={() => setFilterOpen(true)}>
         <Icon name="sliders" size={16} />筛选{activeFilters.length ? <span className={styles.filterCount}>{activeFilters.length}</span> : null}
       </button>
     </div>
 
-    {filterOpen ? <div id="compliance-library-filters" className={styles.filters} aria-label="合规资料筛选">
-      {filtersLoading && !filterData ? <p className={styles.loading} role="status">正在读取筛选项…</p> : filtersError && !filterData ? <div className={styles.error} role="alert"><span>{filtersError}</span><button type="button" onClick={retryFilters}>重试</button></div> : <div className={styles.filterGrid}>
-        <FilterSelect label="公司" ariaLabel="按公司筛选" value={filters.company_id ?? ""} options={availableFilters.companies} onChange={(value) => changeFilter("company_id", value)} />
-        <FilterSelect label="产品" ariaLabel="按产品筛选" value={filters.product_id ?? ""} options={availableFilters.products} onChange={(value) => changeFilter("product_id", value)} />
-        <FilterSelect label="国家/地区" ariaLabel="按国家或地区筛选" value={country ?? ""} options={countryOptions} onChange={changeCountry} />
-        <FilterSelect label="Twin" ariaLabel="按 Twin 筛选" value={filters.twin_id ?? ""} options={availableFilters.twins} onChange={(value) => changeFilter("twin_id", value)} />
-        <FilterSelect label="资料类型" ariaLabel="按资料类型筛选" value={filters.document_type ?? ""} options={Object.entries(documentTypeLabels).map(([id, label]) => ({ id, label }))} onChange={(value) => changeFilter("document_type", value as ComplianceDocumentType | undefined)} />
-      </div>}
-      {filterData && filtersError ? <p className={styles.refreshNote} role="status">筛选项暂时无法更新，仍显示上次读取的选项。</p> : null}
-      {activeFilters.length ? <div className={styles.activeFilters} aria-label="当前筛选条件">
-        {activeFilters.map((filter) => <button type="button" key={filter.key} className={styles.filterChip} onClick={() => clearFilter(filter.key)} aria-label={`移除${filter.label}筛选：${filter.display}`}><span>{filter.label}：{filter.display}</span><Icon name="close" size={13} /></button>)}
-        <button type="button" className={styles.clearFilters} onClick={clearFilters}>清除筛选</button>
-      </div> : null}
+    {activeFilters.length ? <div className={styles.activeFilters} aria-label="当前筛选条件">
+      {activeFilters.map((filter) => <button type="button" key={filter.key} className={styles.filterChip} onClick={() => clearFilter(filter.key)} aria-label={`移除${filter.label}筛选：${filter.display}`}><span>{filter.label}：{filter.display}</span><Icon name="close" size={13} /></button>)}
+      <button type="button" className={styles.clearFilters} onClick={clearFilters}>清除筛选</button>
     </div> : null}
+    {filterOpen && visible ? <ComplianceFilterDialog
+      filters={filters}
+      country={country}
+      availableFilters={availableFilters}
+      loading={filtersLoading && !filterData}
+      error={filtersError}
+      hasOptions={filterData !== null}
+      onRetry={retryFilters}
+      onClose={() => setFilterOpen(false)}
+      onApply={(nextFilters, nextCountry) => {
+        const changed = country !== nextCountry || (["company_id", "product_id", "twin_id", "document_type"] as const).some((key) => filters[key] !== nextFilters[key]);
+        if (changed) {
+          resetPagination();
+          setFilters(nextFilters);
+          if (country !== nextCountry) onCountryChange(nextCountry);
+        }
+        setFilterOpen(false);
+      }}
+    /> : null}
 
     <div className={styles.resultsHeader}>
       <h3>团队资料</h3>
@@ -336,6 +345,72 @@ export function ComplianceLibrary({
     {pickerOpen && visible ? <ComplianceReferencePicker country={country} onClose={() => setPickerOpen(false)} onAdded={setLastAdded} /> : null}
     {linkItem ? <TwinLinkDialog item={linkItem} onClose={() => setLinkItem(null)} /> : null}
   </section>;
+}
+
+
+function ComplianceFilterDialog({
+  filters, country, availableFilters, loading, error, hasOptions, onRetry, onClose, onApply,
+}: {
+  filters: LocalFilters;
+  country?: string;
+  availableFilters: ComplianceFilters;
+  loading: boolean;
+  error: string | null;
+  hasOptions: boolean;
+  onRetry: () => void;
+  onClose: () => void;
+  onApply: (filters: LocalFilters, country: string | undefined) => void;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const descriptionId = useId();
+  const [draft, setDraft] = useState(() => ({ ...filters, country }));
+  const countries = withSelectedOption(availableFilters.countries, draft.country);
+
+  useEffect(() => {
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    dialog.showModal();
+    return () => {
+      dialog.close();
+      if (trigger?.isConnected) trigger.focus();
+    };
+  }, []);
+
+  function changeDraft(key: LocalFilterKey | "country", value: string | undefined) {
+    setDraft((current) => ({ ...current, [key]: value }));
+  }
+
+  return <dialog ref={dialogRef} className={styles.filterDialog} aria-labelledby={titleId} aria-describedby={descriptionId}
+    onCancel={(event) => { event.preventDefault(); onClose(); }}
+    onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <form className={styles.filterDialogForm} onSubmit={(event) => {
+      event.preventDefault();
+      const { country: nextCountry, ...nextFilters } = draft;
+      onApply(nextFilters, nextCountry);
+    }}>
+      <header className={styles.filterDialogHeader}>
+        <div><h2 id={titleId}>筛选合规资料</h2><p id={descriptionId}>选择条件后应用；取消将保留当前结果。</p></div>
+        <button type="button" className={styles.filterDialogClose} aria-label="取消筛选" onClick={onClose}><Icon name="close" size={20} /></button>
+      </header>
+      <div className={styles.filterDialogBody}>
+        {loading ? <p className={styles.loading} role="status">正在读取筛选项…</p> : error && !hasOptions ? <div className={styles.error} role="alert"><span>{error}</span><button type="button" onClick={onRetry}>重试</button></div> : <div className={styles.filterGrid}>
+          <FilterSelect label="公司" ariaLabel="按公司筛选" value={draft.company_id ?? ""} options={availableFilters.companies} onChange={(value) => changeDraft("company_id", value)} />
+          <FilterSelect label="产品" ariaLabel="按产品筛选" value={draft.product_id ?? ""} options={availableFilters.products} onChange={(value) => changeDraft("product_id", value)} />
+          <FilterSelect label="国家/地区" ariaLabel="按国家或地区筛选" value={draft.country ?? ""} options={countries} onChange={(value) => changeDraft("country", value)} />
+          <FilterSelect label="Twin" ariaLabel="按 Twin 筛选" value={draft.twin_id ?? ""} options={availableFilters.twins} onChange={(value) => changeDraft("twin_id", value)} />
+          <FilterSelect label="资料类型" ariaLabel="按资料类型筛选" value={draft.document_type ?? ""} options={Object.entries(documentTypeLabels).map(([id, label]) => ({ id, label }))} onChange={(value) => changeDraft("document_type", value as ComplianceDocumentType | undefined)} />
+        </div>}
+        {hasOptions && error ? <p className={styles.refreshNote} role="status">筛选项暂时无法更新，仍显示上次读取的选项。</p> : null}
+      </div>
+      <footer className={styles.filterDialogFooter}>
+        <button type="button" className={styles.filterReset} onClick={() => setDraft({ country: undefined })}>重置</button>
+        <button type="button" className={styles.filterCancel} onClick={onClose}>取消</button>
+        <button type="submit" className={styles.filterApply} disabled={loading || (!hasOptions && !!error)}>应用筛选</button>
+      </footer>
+    </form>
+  </dialog>;
 }
 
 function FilterSelect({

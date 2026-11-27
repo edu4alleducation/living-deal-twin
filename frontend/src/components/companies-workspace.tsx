@@ -9,7 +9,7 @@ import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { CompanySummary, CountedPage } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
-import { regionLabel } from "@/lib/display-format";
+import { regionLabel, shortRecordId } from "@/lib/display-format";
 
 import { CollectionPagination } from "@/components/collection-pagination";
 import styles from "./companies-workspace.module.css";
@@ -185,6 +185,14 @@ function CompaniesContent() {
   const pageCount = total === null ? 1 : Math.max(1, Math.ceil(total / PAGE_SIZE));
   const canPrevious = pageIndex > 0;
   const canNext = pageIndex < pageCount - 1 && Boolean(nextCursor);
+  const companyNameCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const company of items) {
+      const key = company.legal_name.trim().toLocaleLowerCase();
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    return counts;
+  }, [items]);
 
   return (
     <PageEntrance ready={!loading}><div className={styles.page} data-company-index data-collection-index>
@@ -216,9 +224,14 @@ function CompaniesContent() {
           data-company-list-scroll
           role="region"
           aria-label="公司列表"
+          aria-busy={loading}
           tabIndex={0}
         >
-          <div className={styles.tableHeader} aria-hidden="true"><span className={styles.headName}>业务伙伴</span><span>简介</span><span className={styles.countryBadge}>国家/地区</span><span /></div>
+          <div className={styles.tableHeader} aria-hidden="true">
+            <span className={styles.headName}>公司</span>
+            <span className={styles.countryBadge}>国家/地区</span>
+            <span />
+          </div>
           {loading ? (
             <div className={styles.loadingState}>
               <LoadingBlock lines={5} />
@@ -233,7 +246,10 @@ function CompaniesContent() {
             />
           ) : (
             <div className={styles.grid}>
-              {items.map((company) => <CompanyCard key={company.id} company={company} />)}
+              {items.map((company) => {
+                const duplicate = (companyNameCounts.get(company.legal_name.trim().toLocaleLowerCase()) ?? 0) > 1;
+                return <CompanyCard key={company.id} company={company} duplicate={duplicate} />;
+              })}
             </div>
           )}
         </div>
@@ -258,14 +274,17 @@ function CompaniesContent() {
   );
 }
 
-function CompanyCard({ company }: { company: CompanySummary }) {
-  const description = company.description?.split(/。|\n/)[0]?.trim() || null;
+function CompanyCard({ company, duplicate }: { company: CompanySummary; duplicate: boolean }) {
+  const description = company.description?.trim() || null;
   const rawRegion = company.jurisdiction?.trim();
-  const country = rawRegion ? regionLabel(rawRegion) : null;
-  return <Link href={`/companies/${company.id}`} className={`signal-card ${styles.card}`}>
-    <span className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={30} stroke={1.35} /></span>
-    <div className={styles.companyHeading}><h2 title={company.legal_name}>{company.legal_name}</h2></div>
-    <span className={styles.description} title={description ?? undefined}>{description}</span>
+  const country = rawRegion ? regionLabel(rawRegion) : "—";
+  return <Link href={`/companies/${company.id}`} className={`signal-card ${styles.card} ${duplicate ? styles.cardDuplicate : ""}`}>
+    <span className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={20} stroke={1.35} /></span>
+    <div className={styles.companyHeading}>
+      <h2 title={company.legal_name}>{company.legal_name}</h2>
+      {description ? <span className={styles.description} title={description}>{description}</span> : null}
+      {duplicate ? <span className={styles.recordId} title={`记录 ID：${company.id}`}>{shortRecordId(company.id)}</span> : null}
+    </div>
     <span className={styles.countryBadge}>{country}</span>
     <span className={styles.cardArrow} aria-hidden="true"><Icon name="chevron" size={18} /></span>
   </Link>;

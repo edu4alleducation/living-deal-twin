@@ -7,7 +7,7 @@ import { CollectionPagination } from "@/components/collection-pagination";
 import { WorkspaceShell } from "@/components/app-shell";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type {
-  Claim,
+  CompanyClaim as Claim,
   CompanyDetail,
   CountedPage,
   DealListItem,
@@ -49,6 +49,7 @@ function apiMessage(error: unknown, fallback: string) {
 function claimLabel(claim: Claim) {
   return ({
     legal_identifier: "公司标识",
+    company_fact: claim.kind === "company_fact" ? claim.value.label : "公司事实",
     product_spec: "产品规格",
     test_result: "测试结果",
     certification: "认证记录",
@@ -60,6 +61,8 @@ function claimSummary(claim: Claim) {
   switch (claim.kind) {
     case "legal_identifier":
       return `${claim.value.scheme} · ${claim.value.identifier}${claim.value.jurisdiction ? ` · ${claim.value.jurisdiction}` : ""}`;
+    case "company_fact":
+      return claim.value.value;
     case "product_spec":
       return `${claim.value.attribute}：${claim.value.value}${claim.value.unit ? ` ${claim.value.unit}` : ""}`;
     case "test_result":
@@ -539,7 +542,7 @@ function CompanyProfileLayout({
             <div className={styles.heroIdentity}>
               <div className={styles.heroText}>
                 <h1 id="company-profile-heading">{company.legal_name}</h1>
-                {companyDescription ? <p>{companyDescription}</p> : <p className={styles.missingField}>公司简介未提供</p>}
+                {companyDescription ? <p>{companyDescription}</p> : null}
                 <span className={styles.recordId} title={`记录 ID：${company.id}`}>记录 ID {shortRecordId(company.id)}</span>
               </div>
             </div>
@@ -573,7 +576,7 @@ function CompanyProfileLayout({
               </div>
             ) : null}
           </div>
-        </div> : <p className={styles.compactEmpty}>暂无更多公司资料</p>}
+        </div> : description ? null : <p className={styles.compactEmpty}><span>公司资料：</span>公司简介未提供，暂无更多公司资料</p>}
       </section>
 
       <section className={styles.relatedPanel} aria-labelledby="related-twins-heading">
@@ -617,14 +620,14 @@ function CompanyProfileLayout({
               ))}
             </div>
           ) : (
-            <EmptyState
-              icon="grid"
-              title={dealFilter === "active" ? "没有未归档的 Twin" : "没有已归档的 Twin"}
-              description="这个公司资料下暂时没有匹配的商机分身。"
-            />
+            <div className={styles.emptyDeals}>
+              <span className={styles.emptyDealsIcon} aria-hidden="true"><Icon name="grid" size={18} /></span>
+              <h3>{dealFilter === "active" ? "暂无未归档商机" : "暂无已归档商机"}</h3>
+              <p>这个公司资料下暂时没有匹配的商机分身。</p>
+            </div>
           )}
         </div>
-        {dealsTotal !== null || (dealsLoading && !dealsError) ? <CollectionPagination
+        {(dealsPageCount > 1 || (dealsLoading && dealsTotal === null && !dealsError)) ? <CollectionPagination
           pageIndex={dealsPageIndex}
           pageCount={dealsPageCount}
           total={dealsTotal}
@@ -638,6 +641,7 @@ function CompanyProfileLayout({
           onNext={() => navigateDeals(1)}
           label="相关商机分页"
         /> : null}
+        {!dealsLoading && dealsTotal !== null && dealsPageCount === 1 ? <p className={styles.dealCount}>{dealsTotal} 条商机</p> : null}
       </section>
 
       {recordsLoading ? (

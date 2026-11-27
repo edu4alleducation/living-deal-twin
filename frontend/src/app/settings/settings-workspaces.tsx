@@ -20,6 +20,10 @@ const links = [
   { href: "/settings/workspace", title: "工作区", description: "查看当前团队和公司资料状态。", icon: "building" },
 ] as const;
 
+function connectionStatusLabel(status: Connection["status"]) {
+  return ({ needs_setup: "待配置", active: "已连接", unavailable: "暂不可用", disabled: "已停用" } as Record<Connection["status"], string>)[status];
+}
+
 function subpageShell(title: string, description: string, children: ReactNode) {
   return <WorkspaceShell active="/settings" title={title} description={description} backHref="/settings" backLabel="返回设置">{children}</WorkspaceShell>;
 }
@@ -31,20 +35,30 @@ export function SettingsLandingWorkspace() {
     productApi.getConnections().then((result) => setConnection(result.items[0] ?? null)).catch(() => undefined);
   }, []);
 
-  return <WorkspaceShell active="/settings" title="工作区设置" description="按用途管理团队访问、业务职责、连接与工作区规则。">
+  return <WorkspaceShell active="/settings">
     <div className={`${styles.workspace} ${styles.landing}`}>
-      <nav className={styles.settingsNavigation} aria-label="工作区设置分区">
-        {links.map((item) => <Link className={styles.settingsCard} href={item.href} key={item.href}>
-          <span className={styles.settingsCardIcon}><Icon name={item.icon} size={19} /></span>
-          <span className={styles.settingsCardCopy}><strong>{item.title}</strong><span>{item.description}</span>{["/settings/team", "/settings/responsibilities", "/settings/rules"].includes(item.href) ? <AdminAccessHint /> : null}</span>
-          <Icon name="chevron" size={17} />
-        </Link>)}
-      </nav>
-      {connection ? <section className={styles.quickStatus} aria-label="连接概览">
-        <div className={styles.quickStatusHeading}><div><h2>飞书业务连接</h2><p>{connection.tenant_name ?? "Feishu"} · {connection.resources.length} 项共享资源</p></div><Link href="/settings/connections">查看连接</Link></div>
-        <div className={styles.quickResources}><span><Icon name="link" size={15} />连接状态：{connection.status === "active" ? "已连接" : connection.status === "needs_setup" ? "待配置" : connection.status === "unavailable" ? "暂不可用" : "已停用"}</span><span><Icon name="layers" size={15} />聊天与文档授权</span></div>
-      </section> : null}
-      <p className={styles.landingFootnote}>飞书登录与聊天、文档授权分别管理。</p>
+      <header className={styles.ownedPageHeader}>
+        <h1>工作区设置</h1>
+        <p>按用途管理团队访问、业务职责、连接与工作区规则。</p>
+      </header>
+      <div className={styles.landingLayout}>
+        <nav className={styles.settingsNavigation} aria-label="工作区设置分区">
+          {links.map((item) => <Link className={styles.settingsCard} href={item.href} key={item.href}>
+            <span className={styles.settingsCardIcon}><Icon name={item.icon} size={18} /></span>
+            <span className={styles.settingsCardCopy}><strong className={styles.settingsCardTitle}>{item.title}</strong><span className={styles.settingsCardDescription}>{item.description}</span></span>
+            <span className={styles.settingsCardMeta}>{["/settings/team", "/settings/responsibilities", "/settings/rules"].includes(item.href) ? <AdminAccessHint /> : null}</span>
+            <Icon name="chevron" size={17} />
+          </Link>)}
+        </nav>
+        {connection ? <section className={styles.quickStatus} aria-label="连接概览">
+          <div className={styles.quickStatusHeading}><div><h2>飞书业务连接</h2><p>{connection.tenant_name ?? "Feishu"} · {connection.resources.length} 项共享资源</p></div><Link href="/settings/connections">查看连接</Link></div>
+          <div className={styles.quickResources}>
+            <span className={styles.connectionState} data-status={connection.status}><span className={styles.statusDot} aria-hidden="true" />连接状态：{connectionStatusLabel(connection.status)}</span>
+            <span><Icon name="layers" size={15} />聊天与文档授权</span>
+          </div>
+          <p className={styles.landingFootnote}>飞书登录与聊天、文档授权分别管理。</p>
+        </section> : null}
+      </div>
     </div>
   </WorkspaceShell>;
 }

@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, ty
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { WorkspaceOnboarding } from "@/components/workspace-onboarding";
 import { PageEntrance } from "@/components/page-entrance";
-import { ApiError, getApiSource, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
+import { ApiError, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { Button, EmptyState, ErrorState, fieldClass, formatDate, Icon, LoadingBlock, StatusPill } from "@/components/ui";
@@ -153,7 +153,15 @@ export function KnowledgeWorkspace() {
 }
 
 export function ProductKnowledgeWorkspace({ productId }: { productId: string }) {
-  return <WorkspaceShell active="/knowledge" title="产品知识库" description="查看产品规格、资料与经过来源核验的事实。" backHref="/knowledge" backLabel="返回公司总览"><KnowledgeContent productId={productId} /></WorkspaceShell>;
+  return <WorkspaceShell active="/knowledge"><ProductContextHeader /><KnowledgeContent productId={productId} /></WorkspaceShell>;
+}
+
+function ProductContextHeader() {
+  return <div className={styles.productContextHeader}>
+    <Link href="/knowledge" className={styles.productContextBack}><span aria-hidden="true"><Icon name="chevron" size={17} /></span>返回公司总览</Link>
+    <span className={styles.productContextDivider} aria-hidden="true">|</span>
+    <span className={styles.productContextLabel}>产品知识库</span>
+  </div>;
 }
 
 function CompanyOverview() {
@@ -201,7 +209,6 @@ function CompanyOverview() {
   useEffect(() => {
     if (!manufacturerId) return;
     let cancelled = false;
-    if (getApiSource() === "backend") return () => { cancelled = true; };
     productApi.getCompany(manufacturerId).then((result) => {
       if (!cancelled) {
         setCompany(result);
@@ -221,7 +228,7 @@ function CompanyOverview() {
   if (!knowledge.manufacturer) return <EmptyState icon="building" title="公司知识尚未完成设置" description="工作区还没有可用的制造商。完成初始化后，这里会显示公司资料和产品列表。" />;
 
   const manufacturer = knowledge.manufacturer;
-  const companyDetails = getApiSource() === "backend" || company?.id !== manufacturer.id ? null : company;
+  const companyDetails = company?.id !== manufacturer.id ? null : company;
   const registrationPlace = regionLabel(companyDetails?.jurisdiction ?? manufacturer.jurisdiction);
   const manufacturerDescription = companyDetails?.description ?? manufacturer.description;
 
@@ -232,43 +239,43 @@ function CompanyOverview() {
         {error ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={retryKnowledge}><Icon name="refresh" size={13} />刷新</Button></div> : null}
       </div> : null}
 
-      <section className={styles.hero} aria-labelledby="company-hero-title">
-        <div className={styles.heroInfo}>
-          <div className={styles.facilityIcon} aria-hidden="true"><Icon name="factory" size={70} /></div>
-          <div className={styles.heroCopy}>
-            <p className={styles.eyebrow}>公司档案</p>
-            <h2 id="company-hero-title" className={styles.heroName}>{manufacturer.legal_name}</h2>
-            <div className={styles.heroDescription}><DescriptionText value={manufacturerDescription} fallback="公司介绍尚未补充。" /><span className={styles.heroMetaInline}> · 注册地 {registrationPlace}</span></div>
-            {manufacturer.profile_details && Object.keys(manufacturer.profile_details).length ? <details className={styles.profileDetails}>
-              <summary>展开公司档案</summary>
-              {Object.entries(manufacturer.profile_details).map(([key, detail]) => <div key={key} className={styles.profileDetail}>
-                <p>{{ registration: "注册编号", address: "地址", market: "市场", language: "业务语言" }[key] ?? key} · {detail.value}</p>
-                {detail.sources.map((item, index) => <p key={index}>{item.filename} · 第 {item.page} 页 · {item.quote}</p>)}
-              </div>)}
-            </details> : null}
+      <section className={styles.companyCatalogue} aria-label="公司档案与产品目录">
+        <aside className={styles.companyProfilePanel} aria-labelledby="company-profile-title">
+          <div className={styles.sectionLead}><h2 id="company-profile-title" className={styles.sectionHeading}>公司档案</h2></div>
+          <div className={styles.companyIdentity}>
+            <div className={styles.companyIdentityIcon} aria-hidden="true"><Icon name="factory" size={18} /></div>
+            <h3 className={styles.companyName}>{manufacturer.legal_name}</h3>
           </div>
-        </div>
-      </section>
-
-      <section className={styles.companyOverview} aria-labelledby="company-overview-title">
-        <div className={styles.companyProfilePanel}>
-          <div className={styles.sectionLead}><div><h2 id="company-overview-title" className={styles.sectionHeading}>公司概况</h2></div></div>
-          <div className={styles.profileGrid}>
-            {registrationPlace !== "未提供" ? <div className={styles.profileFact}><span className={styles.profileLabel}>注册地</span><strong>{registrationPlace}</strong></div> : null}
-            <div className={styles.profileFact}><span className={styles.profileLabel}>产品数量</span><strong>{knowledge.products.length}</strong></div>
-            <div className={styles.profileFact}><span className={styles.profileLabel}>资料数量</span><strong>{knowledge.document_count}</strong></div>
-          </div>
+          <div className={styles.companyDescription}><DescriptionText value={manufacturerDescription} fallback="公司介绍尚未补充。" /></div>
+          <dl className={styles.profileFacts}>
+            {registrationPlace !== "未提供" ? <div><dt>注册地</dt><dd>{registrationPlace}</dd></div> : null}
+            <div><dt>产品数量</dt><dd>{knowledge.products.length}</dd></div>
+            <div><dt>资料数量</dt><dd>{knowledge.document_count}</dd></div>
+          </dl>
           {companyDetails?.identifiers.length ? <div className={styles.identifierList}><span className={styles.profileLabel}>已记录标识</span>{companyDetails.identifiers.map((identifier) => <span key={`${identifier.scheme}:${identifier.value}`} className={styles.identifier}>{identifier.scheme} · {identifier.value}</span>)}</div> : null}
-        </div>
+          {manufacturer.profile_details && Object.keys(manufacturer.profile_details).length ? <details className={styles.profileDetails}>
+            <summary>展开公司档案</summary>
+            {Object.entries(manufacturer.profile_details).map(([key, detail]) => <div key={key} className={styles.profileDetail}>
+              <p>{{ registration: "注册编号", address: "地址", market: "市场", language: "业务语言" }[key] ?? key} · {detail.value}</p>
+              {detail.sources.map((item, index) => <p key={index}>{item.filename} · 第 {item.page} 页 · {item.quote}</p>)}
+            </div>)}
+          </details> : null}
+        </aside>
 
-        <div className={styles.productsSection}>
-          <div className={styles.sectionLead}><div><h2 className={styles.sectionHeading}>产品列表</h2></div><span className={styles.productCount}>{knowledge.products.length} 个产品</span></div>
+        <section className={styles.productsSection} aria-labelledby="products-title">
+          <div className={styles.sectionLead}><h2 id="products-title" className={styles.sectionHeading}>产品列表</h2><span className={styles.productCount}>{knowledge.products.length} 个产品</span></div>
           {knowledge.products.length ? <div className={styles.productGrid}>
+            <div className={styles.productListHeader} role="row"><span>型号</span><span>产品名称</span><span>资料摘要</span><span aria-hidden="true" /></div>
             {knowledge.products.map((product) => <Link key={product.id} href={`/knowledge/products/${encodeURIComponent(product.id)}`} className={styles.productLink} aria-label={`打开 ${product.sku} ${product.name} 产品详情`}>
-              <article className={styles.productCard}><div className={styles.productCardIcon} aria-hidden="true"><Icon name="cube" size={22} /></div><div className={styles.productCardBody}>{productModelLabel(product) ? <p className={styles.productCardSku}>{productModelLabel(product)}</p> : null}<h3>{product.name}</h3><p className={styles.productCardMeta}>{product.attributes.length ? product.attributes.map((attribute) => `${attributeLabel(attribute.name)} ${attributeValue(attribute.value, attribute.unit)}`).join(" · ") : "规格尚未补充"}</p></div><Icon name="arrow" size={18} /></article>
+              <article className={styles.productCard}>
+                <div className={styles.productModelCell}><div className={styles.productCardIcon} aria-hidden="true"><Icon name="cube" size={22} /></div><span className={styles.productCardSku}>{product.sku}</span></div>
+                <div className={styles.productNameCell}><h3>{product.name.startsWith(product.sku + " ") ? product.name.slice(product.sku.length).trim() : product.name}</h3></div>
+                <p className={styles.productCardMeta} title={product.attributes.map((attribute) => `${attributeLabel(attribute.name)}：${attributeValue(attribute.value, attribute.unit)}`).join(" · ")}>{product.attributes.length ? product.attributes.map((attribute) => attributeValue(attribute.value, attribute.unit)).join(" · ") : "规格尚未补充"}</p>
+                <Icon name="arrow" size={18} />
+              </article>
             </Link>)}
           </div> : <EmptyState icon="cube" title="还没有产品" description="完成公司初始化后，产品列表会出现在这里。" />}
-        </div>
+        </section>
       </section>
     </div>
   </PageEntrance>;
@@ -355,8 +362,8 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   const claimsReadVersion = useApiReadVersion("getClaims", [selectedSubjectForEffect ?? { type: "product" as const, id: "" }]);
   useEffect(() => {
     if (!selectedProductIdForEffect || !selectedSubjectForEffect) return;
-    const needsDocuments = activeTab === "documents";
-    const needsClaims = activeTab === "specifications" || activeTab === "pending";
+    const needsDocuments = activeTab === "documents" || activeTab === "overview";
+    const needsClaims = activeTab === "overview" || activeTab === "specifications" || activeTab === "pending";
     if (!needsDocuments && !needsClaims) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
@@ -617,9 +624,8 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       </div> : null}
 
       <section className={styles.productHero} aria-labelledby="product-hero-title">
-        <div className={styles.productHeroIcon} aria-hidden="true"><Icon name="cube" size={34} /></div>
-        <div className={styles.productHeroCopy}><h2 id="product-hero-title" className={styles.productHeroName} title={selectedProduct.name}>{selectedProduct.name}</h2><p className={styles.productHeroDescription}>{productModelLabel(selectedProduct) ? <>型号：{productModelLabel(selectedProduct)} · </> : null}制造商：{manufacturer.legal_name} · 知识版本 {selectedProduct.knowledge_revision}</p></div>
-        <div className={styles.productHeroMeta}><span>资料</span><strong>{documentCount ?? "—"}</strong><span>待复核</span><strong>{proposedClaimCount ?? "—"}</strong></div>
+        <div className={styles.productHeroIcon} aria-hidden="true"><Icon name="cube" size={24} /></div>
+        <div className={styles.productHeroCopy}><h1 id="product-hero-title" className={styles.productHeroName} title={selectedProduct.name}>{productModelLabel(selectedProduct) ? <><span className={styles.productHeroModel}>{productModelLabel(selectedProduct)}</span> {selectedProduct.name}</> : selectedProduct.name}</h1><p className={styles.productHeroDescription}>制造商：{manufacturer.legal_name} · 知识版本 {selectedProduct.knowledge_revision}</p></div>
       </section>
 
       <nav className={styles.productTabs} role="tablist" aria-label="产品详情页签">
@@ -634,6 +640,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       {selectedEvidenceId ? <EvidenceInspector evidence={selectedEvidence} loading={evidenceLoadingId === selectedEvidenceId} error={evidenceError} onClose={() => { setSelectedEvidenceId(null); setEvidenceError(null); }} /> : null}
 
       <div className={styles.productTabPanel} role="tabpanel" id="product-tab-panel" aria-labelledby={`product-tab-${activeTab}`}>
+        {activeTab === "overview" && detailsError ? <ErrorState message={detailsError} onRetry={retryDetails} /> : null}
         {activeTab === "overview" ? <ProductOverviewPanel product={selectedProduct} documentCount={documentCount} acceptedFactCount={acceptedFactCount} proposedClaimCount={proposedClaimCount} onSpecifications={() => setActiveTab("specifications")} onDocuments={() => setActiveTab("documents")} /> : null}
         {activeTab === "specifications" ? <AcceptedFactsPanel product={selectedProduct} claims={selectedClaims.filter((claim) => claim.status === "accepted")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onCorrectionStart={(claim) => { setReviewClaimId(null); startCorrection(claim); }} onCorrectionDraft={setCorrectionDraft} onSubmitCorrection={(claim) => { void submitCorrection(claim); }} onCloseCorrection={() => setCorrectionClaimId(null)} onRetry={retryDetails} /> : null}
         {activeTab === "documents" ? <DocumentsPanel documents={selectedDocuments} detailsLoading={detailsLoading} detailsError={detailsError} canUpload={canUpload} busyAction={busyAction} fileInputRef={fileInputRef} onFileSelected={onFileSelected} onOpen={openDocument} onRetry={retryDetails} /> : null}
@@ -652,7 +659,29 @@ function InvalidProduct({ productId }: { productId: string }) {
 }
 
 function ProductOverviewPanel({ product, documentCount, acceptedFactCount, proposedClaimCount, onSpecifications, onDocuments }: { product: ProductSummary; documentCount: number | null; acceptedFactCount: number | null; proposedClaimCount: number | null; onSpecifications: () => void; onDocuments: () => void }) {
-  return <section className={styles.summaryPanel} aria-labelledby="product-overview-title"><div className={styles.sectionLead}><div><h2 id="product-overview-title" className={styles.panelTitle}>产品概览</h2><p className={styles.panelDescription}>从产品目录、来源资料和已接受事实快速了解当前可复用信息。</p></div>{proposedClaimCount === null ? null : <StatusPill tone={proposedClaimCount ? "warn" : "good"} dot>{proposedClaimCount ? `${proposedClaimCount} 条待复核` : "当前无待复核"}</StatusPill>}</div><div className={styles.summaryCards}><div className={styles.summaryCard}><span>结构化规格</span><strong>{product.attributes.length}</strong></div><div className={styles.summaryCard}><span>已接受事实</span><strong>{acceptedFactCount ?? "—"}</strong></div><div className={styles.summaryCard}><span>来源资料</span><strong>{documentCount ?? "—"}</strong></div></div><div className={styles.overviewAttributes}>{product.attributes.length ? product.attributes.map((attribute) => <div key={`${attribute.name}:${attribute.value}`} className={styles.attribute}><span className={styles.attributeLabel}>{attributeLabel(attribute.name)}</span><span className={styles.attributeValue}>{attributeValue(attribute.value, attribute.unit)}</span></div>) : <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p>}</div><div className={styles.overviewActions}><Button tone="quiet" className="signal-button" onClick={onSpecifications}><Icon name="layers" size={14} />查看规格与事实</Button><Button tone="quiet" className="signal-button" onClick={onDocuments}><Icon name="file" size={14} />查看产品资料</Button></div></section>;
+  return <section className={styles.summaryPanel} aria-labelledby="product-overview-title"><div className={styles.knowledgeOverviewGrid}>
+    <div className={styles.specificationSummary}>
+      <div className={styles.sectionLead}><h2 id="product-overview-title" className={styles.panelTitle}>产品规格</h2></div>
+      <div className={styles.overviewAttributes}>
+        {product.attributes.length ? product.attributes.map((attribute) => <div key={`${attribute.name}:${attribute.value}`} className={styles.attribute}><span className={styles.attributeLabel}>{attributeLabel(attribute.name)}</span><span className={styles.attributeValue}>{attributeValue(attribute.value, attribute.unit)}</span></div>) : <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p>}
+      </div>
+      <div className={styles.overviewActions}><Button tone="quiet" className="signal-button" onClick={onSpecifications}><Icon name="layers" size={14} />查看规格与事实</Button></div>
+    </div>
+    <aside className={styles.knowledgeSourceSummary} aria-labelledby="knowledge-source-title">
+      <div className={styles.sectionLead}><h2 id="knowledge-source-title" className={styles.panelTitle}>知识与来源</h2>{proposedClaimCount === null ? null : <StatusPill tone={proposedClaimCount ? "warn" : "good"} dot>{proposedClaimCount ? `${proposedClaimCount} 条待复核` : "当前无待复核"}</StatusPill>}</div>
+      <dl className={styles.knowledgeCounts}>
+        <div><dt>结构化规格</dt><dd>{product.attributes.length}</dd></div>
+        <div><dt>已接受事实</dt><dd>{acceptedFactCount ?? "—"}</dd></div>
+        <div><dt>来源资料</dt><dd>{documentCount ?? "—"}</dd></div>
+        <div><dt>待复核</dt><dd>{proposedClaimCount ?? "—"}</dd></div>
+      </dl>
+      {acceptedFactCount === 0 ? <div className={styles.knowledgeEmptyState}>
+        <Icon name="file" size={24} />
+        <div><h3>还没有已接受事实</h3><p>资料解析并完成复核后，事实会带着来源出现在这里。</p></div>
+      </div> : null}
+      <Button tone="quiet" className="signal-button" onClick={onDocuments}><Icon name="file" size={14} />查看产品资料</Button>
+    </aside>
+  </div></section>;
 }
 
 function AcceptedFactsPanel({ product, claims, detailsLoading, detailsError, canReview, busyAction, correctionClaimId, correctionDraft, evidenceById, evidenceLoadingId, onEvidence, onCorrectionStart, onCorrectionDraft, onSubmitCorrection, onCloseCorrection, onRetry }: { product: ProductSummary; claims: Claim[]; detailsLoading: boolean; detailsError: string | null; canReview: boolean; busyAction: string | null; correctionClaimId: string | null; correctionDraft: CorrectionDraft; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onCorrectionStart: (claim: Claim) => void; onCorrectionDraft: (draft: CorrectionDraft) => void; onSubmitCorrection: (claim: Claim) => void; onCloseCorrection: () => void; onRetry: () => void }) {

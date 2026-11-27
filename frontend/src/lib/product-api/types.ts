@@ -149,6 +149,10 @@ export type Claim = ClaimValue & {
     created_at: DateTime;
     reviewed_at: DateTime | null;
 };
+export type CompanyClaim = Claim | (Omit<Claim, "kind" | "value"> & {
+    kind: "company_fact";
+    value: { label: string; value: string };
+});
 export type DocumentSummary = {
     id: UUID;
     title: string;
