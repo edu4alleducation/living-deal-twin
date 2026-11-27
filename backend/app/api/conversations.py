@@ -229,11 +229,12 @@ def update_feishu_connection(
 def link_feishu_deal(
     deal_id: UUID,
     body: ConnectDealRequest,
+    background: BackgroundTasks,
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    from app.services.feishu_deal_links import link
+    from app.services.feishu_deal_links import deliver_submitted_message, link
 
     require_editor(actor)
     workspace = conversations.lock_workspace(db, actor.workspace_id)
@@ -241,6 +242,8 @@ def link_feishu_deal(
         db, settings, actor, workspace, _get_deal(db, actor, deal_id), body.existing_message
     )
     db.commit()
+    if settings.vercel == "1" or settings.vercel_env:
+        background.add_task(deliver_submitted_message, settings, job_id)
     return FeishuLinkReceipt(job_id=job_id)
 
 
@@ -267,12 +270,13 @@ def get_feishu_deal(
 def share_deal_message(
     conversation_id: UUID,
     position: int,
+    background: BackgroundTasks,
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
     from app.integrations.feishu import _delivery_thread, _enqueue_outbound
-    from app.services.feishu_deal_links import SHARED_MESSAGE
+    from app.services.feishu_deal_links import SHARED_MESSAGE, deliver_submitted_message
 
     require_editor(actor)
     conversations.lock_workspace(db, actor.workspace_id)
@@ -302,6 +306,8 @@ def share_deal_message(
         payload={"content": message.content},
     )
     db.commit()
+    if settings.vercel == "1" or settings.vercel_env:
+        background.add_task(deliver_submitted_message, settings, job_id)
     return FeishuLinkReceipt(job_id=job_id)
 
 

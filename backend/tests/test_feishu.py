@@ -59,6 +59,8 @@ def webhooks(tmp_path, monkeypatch):
     from app.services import mutations
 
     settings = SimpleNamespace(
+        vercel=None,
+        vercel_env=None,
         feishu_app_id=APP,
         feishu_app_secret="mock-app-secret",
         feishu_test_chat_id=CHAT,

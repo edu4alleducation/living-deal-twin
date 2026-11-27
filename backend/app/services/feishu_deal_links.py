@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -18,6 +19,21 @@ from app.services.conversations import open_conversation
 
 HANDOFF = "link_conversation"
 SHARED_MESSAGE = "share_conversation_message"
+logger = logging.getLogger(__name__)
+
+
+def deliver_submitted_message(settings: Settings, event_key: UUID) -> None:
+    from app.db.session import SessionLocal
+    from app.integrations.feishu import _claim, _run_job
+    from app.integrations.feishu_http import FeishuClient, open_feishu_http
+
+    try:
+        with SessionLocal() as db, open_feishu_http() as client:
+            row = _claim(db, outbound_event=event_key)
+            if row is not None:
+                _run_job(db, settings, FeishuClient(client, settings), row)
+    except Exception:
+        logger.exception("Could not deliver the queued Feishu chat message")
 
 
 def configured(settings: Settings, workspace_id: UUID) -> bool:
@@ -56,6 +72,19 @@ def link(
     previous = _delivery_thread(db, settings, actor.workspace_id, deal.id)
     if previous:
         return previous.event_key
+    last_handoff = db.scalar(
+        select(FeishuInbox)
+        .where(
+            FeishuInbox.workspace_id == workspace.id,
+            FeishuInbox.chat_id == settings.feishu_test_chat_id,
+            FeishuInbox.operation == HANDOFF,
+            FeishuInbox.parameters["deal_id"].as_string() == str(deal.id),
+        )
+        .order_by(FeishuInbox.id.desc())
+        .limit(1)
+    )
+    if last_handoff and last_handoff.finished_at is None:
+        return last_handoff.event_key
     open_id = next(
         (key for key, user_id in settings.feishu_user_bindings.items() if user_id == actor.user_id),
         None,
@@ -89,6 +118,7 @@ def link(
             .where(
                 FeishuInbox.workspace_id == workspace.id,
                 FeishuInbox.chat_id == settings.feishu_test_chat_id,
+                (FeishuInbox.finished_at.is_(None)) | (FeishuInbox.last_error.is_(None)),
                 (FeishuInbox.parameters["sent_message_id"].as_string() == reply_to)
                 | (FeishuInbox.parameters["linked_root"].as_string() == reply_to),
             )
@@ -97,6 +127,8 @@ def link(
         if prior is not None:
             raise APIError(409, "feishu_thread_in_use", "此讨论已使用，请选择其他讨论。")
     context = {"deal_id": str(deal.id), "workflow": "performance"}
+    if last_handoff:
+        context["previous_handoff"] = str(last_handoff.event_key)
     if reply_to:
         context.update({"reply_to": reply_to, "linked_root": reply_to})
     return _enqueue_outbound(db, anchor, HANDOFF, context)

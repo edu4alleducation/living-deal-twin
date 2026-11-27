@@ -2177,7 +2177,7 @@ def _response_for(
     return _status_card(db, settings, deal)
 
 
-def _claim(db: Session) -> FeishuInbox | None:
+def _claim(db: Session, *, outbound_event: uuid.UUID | None = None) -> FeishuInbox | None:
     now = utc_now()
     earlier = aliased(FeishuInbox)
     prior_actor_job = (
@@ -2194,13 +2194,21 @@ def _claim(db: Session) -> FeishuInbox | None:
         )
         .exists()
     )
-    job = db.scalar(
-        select(FeishuInbox)
-        .where(
-            FeishuInbox.finished_at.is_(None),
-            FeishuInbox.available_at <= now,
-            ~prior_actor_job,
+    eligible = select(FeishuInbox).where(
+        FeishuInbox.finished_at.is_(None),
+        FeishuInbox.available_at <= now,
+    )
+    if outbound_event is None:
+        eligible = eligible.where(~prior_actor_job)
+    else:
+        from app.services.feishu_deal_links import HANDOFF, SHARED_MESSAGE
+
+        eligible = eligible.where(
+            FeishuInbox.event_key == outbound_event,
+            FeishuInbox.operation.in_((HANDOFF, SHARED_MESSAGE)),
         )
+    job = db.scalar(
+        eligible
         .order_by(case((FeishuInbox.operation.in_((RECOVERY_RESEARCH, CALENDAR_SYNC)), 1), else_=0), FeishuInbox.id)
         .limit(1)
         .with_for_update(skip_locked=True)
