@@ -1,0 +1,40 @@
+name: Deploy Zhiqiu to Vercel
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-zhiqiu-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.VERCEL_ZHIQIU_AUTO_DEPLOY_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Install the Vercel CLI
+        run: npm install --global vercel@68.0.0
+      - name: Deploy tracked files to Edu4All production
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_ZHIQIU_PROJECT_TOKEN }}
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::error::Zhiqiu's project-scoped Vercel credential is missing."
+            exit 1
+          fi
+          staging_dir=$(mktemp -d)
+          git archive "$GITHUB_SHA" | tar -x -C "$staging_dir"
+          vercel deploy "$staging_dir" --prod --yes --archive=tgz \
+            --scope edu4all-educations-projects --project prj_seioXa0TipUE61NFTRRz8movoTcL \
+            --meta "gitCommitSha=$GITHUB_SHA" --token "$VERCEL_TOKEN"
+      - name: Check production sign-in page
+        run: curl --fail --silent --show-error --retry 3 --max-time 15 https://zhiqiu.app/sign-in --output /dev/null

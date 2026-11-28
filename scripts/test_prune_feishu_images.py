@@ -17,6 +17,22 @@ def image(number, *, age=None, tag=None):
 
 
 class RegistryRetentionTests(unittest.TestCase):
+    def test_handles_vercel_deployment_tags_and_manifest_digests(self):
+        records = [
+            {
+                "id": f"image_{n}",
+                "manifestDigest": f"sha256:{n:064x}",
+                "createdAt": (NOW - timedelta(days=n)).isoformat(),
+                "tags": [f"dpl_{n:027d}"],
+            }
+            for n in range(1, 24)
+        ]
+        candidates = select_images(
+            records, live_digest=records[-1]["manifestDigest"],
+            rollback_tags={records[-2]["tags"][0]}, now=NOW,
+        )
+        self.assertEqual([record["id"] for record in candidates], ["image_21"])
+
     def test_protects_live_rollback_recent_and_named_images(self):
         records = [image(n) for n in range(1, 33)]
         records.append(image(33, tag="keep-for-release"))

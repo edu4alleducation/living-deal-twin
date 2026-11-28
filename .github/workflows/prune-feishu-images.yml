@@ -23,13 +23,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      VERCEL_TOKEN: ${{ secrets.VERCEL_FEISHU_REGISTRY_TOKEN }}
+      VERCEL_TOKEN: ${{ secrets.VERCEL_ZHIQIU_PROJECT_TOKEN }}
     steps:
       - uses: actions/checkout@v5
       - name: Check Vercel authorization
         run: |
           if [ -z "$VERCEL_TOKEN" ]; then
-            echo "::error::Configure VERCEL_FEISHU_REGISTRY_TOKEN for Edu4All before running cleanup."
+            echo "::error::Configure VERCEL_ZHIQIU_PROJECT_TOKEN for Edu4All before running cleanup."
             exit 1
           fi
       - name: Install the Vercel CLI

@@ -13,7 +13,7 @@ KEEP_IMAGES = 20
 KEEP_ROLLBACKS = 10
 MIN_AGE = timedelta(days=7)
 MAX_DELETIONS = 10
-BUILD_TAG = re.compile(r"[0-9a-f]{12}")
+BUILD_TAG = re.compile(r"(?:[0-9a-f]{12}|dpl_[A-Za-z0-9]{27})")
 
 
 def created_at(record):
@@ -23,15 +23,19 @@ def created_at(record):
     return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
 
+def image_digest(image):
+    return image.get("manifestDigest") or image.get("digest")
+
+
 def select_images(images, *, live_digest, rollback_tags, now):
-    if not live_digest or not any(image["digest"] == live_digest for image in images):
+    if not live_digest or not any(image_digest(image) == live_digest for image in images):
         raise ValueError("The live Feishu image was not found in the target registry.")
 
     recent_first = sorted(images, key=created_at, reverse=True)
     candidates = []
     for image in reversed(recent_first[KEEP_IMAGES:]):
         tags = {tag if isinstance(tag, str) else tag["name"] for tag in image["tags"]}
-        if image["digest"] == live_digest or tags & rollback_tags:
+        if image_digest(image) == live_digest or tags & rollback_tags:
             continue
         if not tags or not all(BUILD_TAG.fullmatch(tag) for tag in tags):
             continue
@@ -75,7 +79,7 @@ def main():
     deployments = [entry for entry in response["deployments"] if entry["state"] == "READY"]
     if not any(entry["uid"] == initial[0] for entry in deployments):
         raise ValueError("The active daemon deployment is absent from ready production deployments.")
-    rollback_tags = {
+    rollback_tags = {entry["uid"] for entry in deployments[:KEEP_ROLLBACKS]} | {
         sha[:12]
         for entry in deployments[:KEEP_ROLLBACKS]
         if (sha := entry.get("meta", {}).get("githubCommitSha") or entry.get("meta", {}).get("gitCommitSha"))
