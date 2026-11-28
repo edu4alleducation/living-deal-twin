@@ -449,6 +449,23 @@ def test_home_deal_list_includes_compact_context_for_its_page(read_api) -> None:
     assert client.get("/api/v1/deals?limit=1").json()["items"][0].get("home_context") is None
 
 
+def test_home_delivery_batch_preserves_case_state_and_workspace_scope(read_api) -> None:
+    client, _engine, first_deal_id, _deal_ids = read_api
+    hidden = uuid.uuid4()
+    url = f"/api/v1/delivery/home-attention?deal_ids={first_deal_id}&deal_ids={hidden}"
+    result = client.get(url)
+    assert result.status_code == 200, result.text
+    case = client.get(f"/api/v1/deals/{first_deal_id}/delivery").json()
+    assert result.json() == [{
+        "deal_id": str(first_deal_id),
+        "phase": case["phase"],
+        "has_quote": bool(case["record"]["quote"]),
+        "has_order": bool(case["record"]["order"]),
+        "ready": not case["screening_hold"] and not case["blockers"],
+    }]
+    assert client.get(f"/api/v1/delivery/home-attention?{'&'.join([f'deal_ids={first_deal_id}'] * 4)}").status_code == 422
+
+
 def test_counterparty_name_keeps_party_id_order_across_roles(read_api) -> None:
     client, engine, first_deal_id, _deal_ids = read_api
     partner_company_id = uuid.UUID("85000000-0000-4000-8000-000000000001")

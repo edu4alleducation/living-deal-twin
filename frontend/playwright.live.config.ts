@@ -14,7 +14,11 @@ export default defineConfig({
   workers: 1,
   timeout: 90_000,
   expect: { timeout: 15_000 },
-  use: { baseURL: webUrl, ...devices["Desktop Chrome"], actionTimeout: 15_000 },
+  use: {
+    baseURL: webUrl, ...devices["Desktop Chrome"], actionTimeout: 15_000,
+    contextOptions: { reducedMotion: "reduce" },
+    launchOptions: { args: ["--enable-unsafe-swiftshader"] },
+  },
   webServer: {
     command: `node ./node_modules/next/dist/bin/next dev --webpack --hostname 127.0.0.1 --port ${new URL(webUrl).port}`,
     cwd: project,

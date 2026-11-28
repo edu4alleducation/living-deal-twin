@@ -3425,6 +3425,48 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HomeAttentionState": {
+        "additionalProperties": false,
+        "properties": {
+          "deal_id": {
+            "format": "uuid",
+            "title": "Deal Id",
+            "type": "string"
+          },
+          "has_order": {
+            "title": "Has Order",
+            "type": "boolean"
+          },
+          "has_quote": {
+            "title": "Has Quote",
+            "type": "boolean"
+          },
+          "phase": {
+            "enum": [
+              "review",
+              "awaiting_buyer",
+              "ongoing",
+              "completed",
+              "rejected"
+            ],
+            "title": "Phase",
+            "type": "string"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "deal_id",
+          "phase",
+          "has_quote",
+          "has_order",
+          "ready"
+        ],
+        "title": "HomeAttentionState",
+        "type": "object"
+      },
       "InvestigationList": {
         "additionalProperties": false,
         "properties": {
@@ -13514,6 +13556,106 @@
           }
         },
         "summary": "Update Calendar",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/delivery/home-attention": {
+      "get": {
+        "operationId": "home_attention_api_v1_delivery_home_attention_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "deal_ids",
+            "required": true,
+            "schema": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "maxItems": 3,
+              "minItems": 1,
+              "title": "Deal Ids",
+              "type": "array"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/HomeAttentionState"
+                  },
+                  "title": "Response Home Attention Api V1 Delivery Home Attention Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Home Attention",
         "tags": [
           "delivery"
         ]

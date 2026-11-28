@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useSession } from "@/components/app-shell";
-import { getApiSource, invalidateApiRead, productApi } from "@/lib/product-api/client";
+import { ApiError, getApiSource, invalidateApiRead, productApi } from "@/lib/product-api/client";
 import type { Activity, DealDetail, DealListItem } from "@/lib/product-api/types";
 import { activeHomeDeals, buildHomeAttention, buildHomeCalendar, buildHomeChange, buildHomeMarkets,
   homeZone, homeGreeting, selectHomeAttention, type HomeChange, type HomeCommercial, type HomeOverview, type HomeSchedule } from "./home-overview-data";
@@ -123,6 +123,21 @@ export function useHomeOverview() {
         });
       })();
       const commercialTask = (async () => {
+        if (!attention.length) return;
+        if (initialChanges !== undefined) {
+          try {
+            const summaries = await run(() => productApi.getHomeAttention(attention.map(deal => deal.id)));
+            if (current) setState(previous => ({ ...previous, commercial: new Map(summaries.map(item => [item.deal_id, item])) }));
+            return;
+          } catch (error) {
+            if (!current) return;
+            // Older backends still support the individual delivery reads.
+            if (!(error instanceof ApiError) || error.status !== 404) {
+              setState(previous => ({ ...previous, errors: { ...previous.errors, attention: "商机流程暂时无法读取" } }));
+              return;
+            }
+          }
+        }
         const results = await readSome(attention, deal => productApi.getDelivery(deal.id), run);
         if (!current) return;
         const commercial = new Map(results.flatMap((result, index) => result.status === "fulfilled" ? [[attention[index].id, result.value] as const] : []));

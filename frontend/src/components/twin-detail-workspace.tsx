@@ -403,6 +403,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
         for (let attempt = 0; attempt < 24; attempt += 1) {
           const receipt = await productApi.getFeishuUploadReceipt(deal.id, jobId);
           if (receipt.status !== "queued") {
+            invalidateApiRead("getDeal", deal.id);
             const updated = await loadDeal();
             if (updated && receipt.finding_status === "unresolved") selectSection("evidence");
             if (receipt.status === "checked") setToast(receipt.message || "核验已完成。");

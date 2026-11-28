@@ -916,6 +916,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/delivery/home-attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Home Attention */
+        get: operations["home_attention_api_v1_delivery_home_attention_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/delivery/schedule": {
         parameters: {
             query?: never;
@@ -2419,6 +2436,25 @@ export interface components {
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
+        };
+        /** HomeAttentionState */
+        HomeAttentionState: {
+            /**
+             * Deal Id
+             * Format: uuid
+             */
+            deal_id: string;
+            /** Has Order */
+            has_order: boolean;
+            /** Has Quote */
+            has_quote: boolean;
+            /**
+             * Phase
+             * @enum {string}
+             */
+            phase: "review" | "awaiting_buyer" | "ongoing" | "completed" | "rejected";
+            /** Ready */
+            ready: boolean;
         };
         /** InvestigationList */
         InvestigationList: {
@@ -6536,6 +6572,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SharedSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    home_attention_api_v1_delivery_home_attention_get: {
+        parameters: {
+            query: {
+                deal_ids: string[];
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeAttentionState"][];
                 };
             };
             /** @description Validation Error */

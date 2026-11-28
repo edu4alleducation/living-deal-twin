@@ -6,7 +6,7 @@ import type { Activity, DealDetail, DealListItem } from "@/lib/product-api/types
 
 type Schemas = components["schemas"];
 export type HomeSchedule = Schemas["SharedSchedule"];
-export type HomeCommercial = Schemas["DeliveryCase"];
+export type HomeCommercial = Schemas["DeliveryCase"] | Schemas["HomeAttentionState"];
 type Order = Schemas["ScheduledOrder"];
 export type HomeStep = "complete" | "current" | "pending" | "unknown";
 export type HomeAttention = { id: string; title: string; company: string; model: string; action: string; label: string; steps: HomeStep[] };
@@ -71,10 +71,9 @@ function buyer(deal: Pick<DealListItem, "title" | "counterparty_name">, detail?:
 
 export function homeSteps(commercial?: HomeCommercial, order?: Order): HomeStep[] {
   if (!commercial) return ["complete", "unknown", "unknown", "unknown"];
-  const record = commercial.record;
-  const ordered = Boolean(record.order);
-  const quoted = Boolean(record.quote);
-  const ready = !commercial.screening_hold && commercial.blockers.length === 0;
+  const ordered = "record" in commercial ? Boolean(commercial.record.order) : commercial.has_order;
+  const quoted = "record" in commercial ? Boolean(commercial.record.quote) : commercial.has_quote;
+  const ready = "record" in commercial ? !commercial.screening_hold && commercial.blockers.length === 0 : commercial.ready;
   const verification: HomeStep = ready && (quoted || commercial.phase === "review") ? "complete" : "current";
   const quote: HomeStep = ordered ? "complete" : verification === "complete" ? "current" : "pending";
   const completed = order && "completion" in order.record && Boolean(order.record.completion);
@@ -92,7 +91,7 @@ export function buildHomeAttention(deal: DealListItem, detail: DealDetail | unde
   const label = replan ? "待重排" : order?.assignment?.mode === "remote_pending" ? "待确认"
     : deal.active_jobs.some(job => job.status === "needs_review") ? "待复核"
     : commercial?.phase === "awaiting_buyer" ? "待买方确认"
-    : commercial?.record.order ? "待处理" : "待核验";
+    : commercial && ("record" in commercial ? commercial.record.order : commercial.has_order) ? "待处理" : "待核验";
   return { id: deal.id, title: deal.title, company: deal.home_context?.buyer_name || buyer(deal, detail),
     model: deal.home_context?.model ?? homeModel(detail), label,
     action: explanation || getListNextStep(deal), steps: homeSteps(commercial, order) };

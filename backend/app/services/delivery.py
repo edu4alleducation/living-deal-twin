@@ -615,7 +615,7 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
     db.flush()
 
 
-def case_view(db: Session, deal: Deal) -> DeliveryCase:
+def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> DeliveryCase:
     from app.services.trade_review import review_items
 
     record = record_for(deal)
@@ -643,17 +643,6 @@ def case_view(db: Session, deal: Deal) -> DeliveryCase:
         Evidence.deal_id == deal.id,
         Evidence.summary == "询盘中列出的买方联系人",
     ).limit(1)) is not None
-    owners = workflow_owners(db, deal)
-    superseded = {
-        requirement.supersedes_id
-        for requirement in requirements
-        if requirement.supersedes_id is not None
-    }
-    proposals = [
-        requirement
-        for requirement in requirements
-        if requirement.review_status == "proposed" and requirement.id not in superseded
-    ]
     blockers, checks = quote_checks(
         db,
         deal,
@@ -672,6 +661,22 @@ def case_view(db: Session, deal: Deal) -> DeliveryCase:
     phase = "ongoing" if record.order else "awaiting_buyer" if approved else "review"
     if deal.lifecycle_state != "active":
         blockers = ["当前商机无法确认订单。"]
+    if not include_details:
+        return DeliveryCase(
+            revision=deal.revision, phase=phase, blockers=[] if record.order else blockers,
+            screening_hold=bool(screening) and not record.order, record=record,
+        )
+    owners = workflow_owners(db, deal)
+    superseded = {
+        requirement.supersedes_id
+        for requirement in requirements
+        if requirement.supersedes_id is not None
+    }
+    proposals = [
+        requirement
+        for requirement in requirements
+        if requirement.review_status == "proposed" and requirement.id not in superseded
+    ]
     waivable = None
     if phase == "review" and (deal.workflow or {}).get("require_adverse_news"):
         waivable = db.scalar(select(Finding.id).where(

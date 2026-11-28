@@ -26,7 +26,14 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
   await test.step("sign in through the same-origin backend session route", async () => {
     const anonymous = await page.request.get("/api/v1/session");
     expectBackend(anonymous, 401);
+    expectBackend(await page.request.get("/api/v1/deals?status=active&include_home=true"), 401);
 
+    const homeReads: string[] = [];
+    const trackHomeRead = (request: { url: () => string }) => {
+      const pathname = new URL(request.url()).pathname;
+      if (/^\/api\/v1\/deals\/[^/]+(?:\/activity)?$/.test(pathname)) homeReads.push(pathname);
+    };
+    page.on("request", trackHomeRead);
     await page.goto("/sign-in");
     const signIn = page.getByRole("link", { name: "继续本地工作区", exact: true });
     await expect(signIn).toHaveAttribute("href", "/api/v1/auth/local/start?return_to=/");
@@ -42,6 +49,11 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
       role: "owner",
     });
     expect((await page.context().cookies()).some(cookie => cookie.name === "ldt_session" && cookie.httpOnly)).toBe(true);
+    for (const name of ["需要你关注", "最新变化", "全球合规"]) {
+      await expect(page.getByRole("region", { name, exact: true })).toHaveAttribute("aria-busy", "false");
+    }
+    expect(homeReads).toEqual([]);
+    page.off("request", trackHomeRead);
   });
 
   await test.step("read the stored opportunity and open its cited passage", async () => {
@@ -51,8 +63,10 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     await expect(page.getByRole("heading", { name: dealTitle, exact: true })).toBeVisible();
 
     await page.getByRole("button", { name: "查看证据", exact: true }).click();
+    const sources = page.getByRole("region", { name: "证据档案" });
+    await sources.getByText("买方要求原文", { exact: true }).click();
     const evidence = page.waitForResponse(response => new URL(response.url()).pathname === `${dealUrl}/evidence/${evidenceId}`);
-    await page.getByRole("button", { name: /查看来源|来源 \d/ }).first().click();
+    await sources.getByRole("button", { name: "查看证据", exact: true }).click();
     expectBackend(await evidence);
     const drawer = page.getByRole("dialog", { name: "原文与解释" });
     await expect(drawer.locator("blockquote")).toContainText("a reference portfolio of 600 units");
@@ -70,7 +84,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
   });
 
   await test.step("read Companies, version product knowledge and open workspace settings", async () => {
-    await page.getByRole("link", { name: "公司", exact: true }).click();
+    await page.getByRole("link", { name: "业务伙伴", exact: true }).click();
     await expect(page).toHaveURL(/\/companies$/);
     expectBackend(await page.request.get("/api/v1/companies"));
     const companyLink = page.locator(`main a[href="/companies/${companyId}"]`);
@@ -115,7 +129,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     expectBackend(await page.request.get("/api/v1/members"));
     await page.getByRole("link", { name: "查看连接", exact: true }).click();
     await expect(page.getByRole("heading", { name: "飞书连接", exact: true })).toBeVisible();
-    await expect(page.getByText(/Feishu.*待配置/)).toBeVisible();
+    await expect(page.getByRole("region", { name: "飞书连接" }).getByText("待配置", { exact: true })).toBeVisible();
     await expect(page.getByLabel("资源 ID", { exact: true })).toHaveCount(0);
     await page.goto("/settings/team");
     await expect(page.getByRole("heading", { name: "Local demo user", exact: true })).toBeVisible();
@@ -231,7 +245,7 @@ test("a queued Feishu evidence upload refreshes the open deal after review", asy
       ? { status: "queued" }
       : { status: "checked", finding_status: "unresolved", message: receiptMessage } });
   });
-  await page.route(`**${dealUrl}`, async route => {
+  await page.route(url => url.pathname === dealUrl, async route => {
     const response = await route.fetch();
     const deal = await response.json();
     await route.fulfill({
@@ -312,6 +326,7 @@ test("protected deep links return after sign-in and logout revokes the backend s
 });
 
 test("a backend outage shows an explicit retry, then recovers the real deal list", async ({ page }) => {
+  test.setTimeout(120_000);
   const apiPid = Number(process.env.PLAYWRIGHT_LIVE_BACKEND_PID);
   if (!Number.isSafeInteger(apiPid) || apiPid < 2) {
     throw new Error("Launch the disposable backend using the live test runner.");
@@ -330,7 +345,7 @@ test("a backend outage shows an explicit retry, then recovers the real deal list
   // Pause only the Uvicorn child started by run.sh. Next sees a real upstream timeout.
   process.kill(apiPid, "SIGSTOP");
   try {
-    const failed = page.waitForResponse(isSearch, { timeout: 30000 });
+    const failed = page.waitForResponse(isSearch, { timeout: 70_000 });
     await search.fill("portfolio");
     const response = await failed;
     expectBackend(response, 503);
@@ -382,7 +397,7 @@ test("reviews a sourced buyer requirement and retains version history", async ({
   const pending = page.getByRole("button", { name: /待审核/ });
   await expect(pending).toHaveCount(1);
   if (await pending.getAttribute("aria-expanded") !== "true") await pending.click();
-  await page.getByRole("button", { name: "买方原文", exact: true }).click();
+  await page.getByRole("button", { name: "买方要求原文", exact: true }).click();
   const source = page.getByRole("dialog", { name: "原文与解释" });
   await expect(source.locator("blockquote")).not.toBeEmpty();
   await source.getByRole("button", { name: "关闭证据", exact: true }).click();

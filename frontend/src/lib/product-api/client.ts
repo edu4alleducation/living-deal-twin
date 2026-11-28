@@ -225,6 +225,10 @@ const uncachedProductApi = {
         return source === "backend" ? backendDeal(result as Schemas["DealDetail"]) : result as DealDetail;
     },
     getDelivery: (dealId: string) => request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`),
+    getHomeAttention(dealIds: string[]) {
+        const params = new URLSearchParams(dealIds.map(dealId => ["deal_ids", dealId]));
+        return request<Schemas["HomeAttentionState"][]>(`/delivery/home-attention?${params}`);
+    },
     decideDelivery: (dealId: string, body: Schemas["QuoteDecision"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/decision`, json("POST", body)),
     acceptDeliveryRisk: (dealId: string, body: Schemas["RiskDecision"]) =>

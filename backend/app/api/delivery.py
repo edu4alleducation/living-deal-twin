@@ -1,17 +1,19 @@
 """Delivery planning reads and editor-only changes."""
 
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from pydantic import AwareDatetime, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
+from app.api.schemas import StrictModel
 from app.api.workflows import RevisionRequest
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
-from app.db.models import Workspace, utc_now
+from app.db.models import Deal, Workspace, utc_now
 from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_delivery_update
@@ -20,6 +22,38 @@ from app.services.documents import MAX_PDF_BYTES
 from app.services.mutations import lock_deal, require_revision
 
 router = APIRouter(prefix="/api/v1", tags=["delivery"])
+
+
+class HomeAttentionState(StrictModel):
+    deal_id: UUID
+    phase: Literal["review", "awaiting_buyer", "ongoing", "completed", "rejected"]
+    has_quote: bool
+    has_order: bool
+    ready: bool
+
+
+@router.get("/delivery/home-attention", response_model=list[HomeAttentionState])
+def home_attention(
+    deal_ids: Annotated[list[UUID], Query(min_length=1, max_length=3)],
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> list[HomeAttentionState]:
+    cases = db.scalars(select(Deal).where(
+        Deal.workspace_id == identity.workspace_id,
+        Deal.id.in_(deal_ids),
+        Deal.lifecycle_state == "active",
+    ))
+    results = []
+    for deal in cases:
+        view = delivery.case_view(db, deal, include_details=False)
+        results.append(HomeAttentionState(
+            deal_id=deal.id,
+            phase=view.phase,
+            has_quote=bool(view.record.quote),
+            has_order=bool(view.record.order),
+            ready=not view.screening_hold and not view.blockers,
+        ))
+    return results
 
 
 class QuoteDecision(RevisionRequest):
