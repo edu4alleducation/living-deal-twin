@@ -164,7 +164,7 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
   useEffect(() => {
     if (!threadId || busy) return;
     let current = true;
-    const timer = window.setInterval(() => {
+    const refresh = () => {
       if (document.visibilityState !== "visible") return;
       void productApi.getConversation(threadId).then(result => {
         if (current) setFeed(value => {
@@ -175,8 +175,16 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
           return { ...result, items: [...older, ...result.items], next_cursor: older.length ? value.next_cursor : result.next_cursor };
         });
       }).catch(() => undefined);
-    }, 5_000);
-    return () => { current = false; window.clearInterval(timer); };
+    };
+    const timer = window.setInterval(refresh, 5_000);
+    window.addEventListener("focus", refresh);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      current = false;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refresh);
+      document.removeEventListener("visibilitychange", refresh);
+    };
   }, [threadId, busy]);
 
   useEffect(() => {

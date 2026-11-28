@@ -40,6 +40,28 @@ test("the chooser keeps chat open with the selected deal context", async ({ page
   await expect(panel.getByRole("textbox", { name: "搜索商机" })).toBeVisible();
 });
 
+test("returning to a linked deal refreshes Feishu messages immediately", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const conversationId = "00000000-0000-4000-8000-000000000321";
+  const feed = { id: conversationId, deal_id: dealId, items: [], next_cursor: null };
+  await page.clock.install();
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/chat/feishu/deals/${dealId}`, route => route.fulfill({ json: { linked: true } }));
+  await page.route(`**/api/v1/chat/conversations/${conversationId}`, route => route.fulfill({
+    json: { ...feed, items: [
+      { position: 1, channel: "feishu", role: "user", content: "Do we have a signed report?", details: {} },
+      { position: 2, channel: "feishu", role: "assistant", content: "The signed report is still missing.", details: {} },
+    ] },
+  }));
+  await page.goto(`/twins/${dealId}`);
+  await page.getByRole("button", { name: "问这笔商机" }).click();
+  const panel = page.getByRole("dialog", { name: "商机分身聊天" });
+  await expect(panel.getByText("正在加载…")).toHaveCount(0);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(panel.getByText("来自飞书")).toHaveCount(2, { timeout: 1_500 });
+  await expect(panel.getByText("The signed report is still missing.")).toBeVisible();
+});
+
 test("a homepage chat proposal requires confirmation before opening the new deal", async ({ page }) => {
   const conversationId = "00000000-0000-4000-8000-000000000321";
   const dealId = "10000000-0000-4000-8000-000000000001";

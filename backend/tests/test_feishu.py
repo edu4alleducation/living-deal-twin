@@ -362,9 +362,11 @@ def webhooks(tmp_path, monkeypatch):
         assert request.url.path == "/open-apis/im/v1/messages" or request.url.path.endswith(
             "/reply"
         )
+        payload = json.loads(request.content)
         if request.url.path.endswith("/reply"):
-            assert json.loads(request.content)["reply_in_thread"] is True
-        deliveries.append(json.loads(request.content))
+            assert payload["reply_in_thread"] is True
+            payload["reply_to"] = request.url.path.split("/")[-2]
+        deliveries.append(payload)
         if settings.mock_delivery_failures:
             settings.mock_delivery_failures -= 1
             return httpx.Response(503)
@@ -3551,6 +3553,8 @@ def test_feishu_workspace_public_search_uses_only_a_neutral_topic(webhooks):
     assert "资料不足" in deliveries[-1]["content"]
 
 def test_web_deal_can_link_later_without_exporting_private_chat(webhooks):
+    from app.db.conversations import ConversationMessage
+
     client, settings, deliveries, _, sessions = webhooks
     deal_id = str(SYNTHETIC_DEAL_ID)
     settings.feishu_document_agent = True
@@ -3573,7 +3577,27 @@ def test_web_deal_can_link_later_without_exporting_private_chat(webhooks):
     assert client.post(f"{ROOT}/events", json=event).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).status_code == 200
     feed = client.get(f"/api/v1/chat/conversations/{web['id']}").json()
-    assert any(item["role"] == "user" and item["channel"] == "feishu" for item in feed["items"])
-    with sessions() as db:
+    assert [(item["role"], item["channel"]) for item in feed["items"][-2:]] == [
+        ("user", "feishu"), ("assistant", "feishu"),
+    ]
+    assert feed["items"][-2]["content"] == "请看这个商机"
+    with sessions.begin() as db:
         links = db.scalars(select(FeishuInbox).where(FeishuInbox.operation == "link_conversation")).all()
         assert len(links) == 1 and links[0].parameters["deal_id"] == deal_id
+        answer = ConversationMessage(
+            conversation_id=uuid.UUID(web["id"]), request_key="website-answer",
+            role="assistant", channel="web", content="Please send the signed report.",
+        )
+        db.add(answer)
+        db.flush()
+        share_url = f"/api/v1/chat/conversations/{web['id']}/messages/{answer.position}/share"
+
+    first = client.post(share_url)
+    repeated = client.post(share_url)
+    assert first.status_code == repeated.status_code == 202
+    assert first.json()["job_id"] == repeated.json()["job_id"]
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert deliveries[-1]["reply_in_thread"] is True
+    assert deliveries[-1]["reply_to"] == parent
+    assert json.loads(deliveries[-1]["content"])["text"] == "Please send the signed report."
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
