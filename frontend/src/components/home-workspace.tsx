@@ -326,7 +326,7 @@ export function HomeWorkspace() {
       <header className={styles.masthead}>
         <h1 className={styles.greeting}><span className={styles.srOnly}>工作概览 · </span>{overview?.greeting ?? "你好"}</h1>
         <Link href="/" className={styles.wordmark} aria-label="知球首页">
-          <Image src="/artwork/navbar-dog-front.png" width={38} height={38} alt="" unoptimized />
+          <Image src="/artwork/navbar-dog-front-144.webp" width={38} height={38} alt="" unoptimized />
           <span>知球</span>
         </Link>
       </header>

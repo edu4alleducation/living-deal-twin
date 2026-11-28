@@ -261,7 +261,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
 
           <button type="button" className="rail-menu" aria-label={pinned ? "收起导航" : navigationExpanded ? "固定导航" : "展开导航"} aria-expanded={navigationExpanded} aria-pressed={pinned} onClick={toggleNavigation}><Icon name="menu" size={23} /></button>
           <Link href="/" className="rail-brand" aria-label="知球" title="知球" aria-current={activeHref === "/" ? "page" : undefined} onClick={navigate}>
-            <Image src="/artwork/navbar-dog-front.png" width={48} height={48} alt="" unoptimized />
+            <Image src="/artwork/navbar-dog-front-144.webp" width={48} height={48} alt="" unoptimized />
             <span className="rail-label rail-brand-name">知球</span>
           </Link>
           <nav className="rail-navigation" aria-label="主导航">
