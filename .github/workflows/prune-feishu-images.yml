@@ -1,0 +1,47 @@
+name: Prune Feishu worker images
+
+on:
+  schedule:
+    - cron: '27 18 * * *'
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Delete eligible images after validating the current deployment
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prune-production-feishu-images
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.VERCEL_FEISHU_REGISTRY_PRUNE_ENABLED == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_FEISHU_REGISTRY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Check Vercel authorization
+        run: |
+          if [ -z "$VERCEL_TOKEN" ]; then
+            echo "::error::Configure VERCEL_FEISHU_REGISTRY_TOKEN for Edu4All before running cleanup."
+            exit 1
+          fi
+      - name: Install the Vercel CLI
+        run: npm install --global vercel@68.0.0
+      - name: Verify retention rules
+        run: python3 -m unittest discover -s scripts -p test_prune_feishu_images.py
+      - name: Prune old Feishu images
+        env:
+          APPLY: ${{ (github.event_name == 'schedule' && vars.VERCEL_FEISHU_REGISTRY_PRUNE_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.apply) }}
+        run: |
+          args=(--team edu4all-educations-projects --project living-deal-twin-p1ap)
+          if [ "$APPLY" = true ]; then
+            args+=(--apply)
+          fi
+          python3 scripts/prune_feishu_images.py "${args[@]}"
