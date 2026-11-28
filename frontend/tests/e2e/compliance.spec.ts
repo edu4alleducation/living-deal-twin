@@ -61,24 +61,37 @@ test("globe market choices filter collected documents without browsing the corpu
 });
 
 test("drag, zoom and country selection work on the rendered globe", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/compliance");
   const canvas = page.getByRole("img", { name: "交互式 3D 地球" });
-  await expect(page.getByRole("button", { name: "放大" })).toBeVisible();
+  const zoomIn = page.getByRole("button", { name: "放大" });
+  await expect(zoomIn).toBeVisible();
+  const marker = page.getByRole("button", { name: /^德国公司标记/ });
+  const markerPosition = () => marker.boundingBox().then(bounds => bounds?.x ?? -1);
+  await expect(marker).toBeVisible();
+  const initial = await markerPosition();
   const box = (await canvas.boundingBox())!;
   const radius = Math.min(box.width, box.height) / 2.2;
-  await canvas.click({ position: { x: box.width / 2 - .098 * radius, y: box.height / 2 - .047 * radius } });
+  // Use an exposed point in France beside the nearby company markers.
+  await canvas.click({ position: { x: box.width / 2 - .14 * radius, y: box.height / 2 - .10 * radius } });
   await expect(page.getByText("法国 · 筛选中", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "放大" }).click();
+  await expect.poll(markerPosition).toBeGreaterThan(initial);
+  const selected = await markerPosition();
+  await zoomIn.click();
+  await expect.poll(markerPosition).toBeGreaterThan(selected);
+  const zoomed = await markerPosition();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2 + 110, box.y + box.height / 2 + 10, { steps: 6 });
   await page.mouse.up();
+  await expect.poll(markerPosition).not.toBe(zoomed);
   await page.getByRole("button", { name: "重置视角" }).click();
+  await expect.poll(markerPosition).toBe(selected);
   await expect(page.getByText("法国 · 筛选中", { exact: true })).toBeVisible();
 });
 
 for (const first of ["texture", "geography"] as const) {
-  test(`the globe stays hidden until both assets are ready (${first} first)`, async ({ page }) => {
+  test(`the globe stays hidden until both assets are ready (${first} first)`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.emulateMedia({ reducedMotion: "no-preference" });
     let releaseTexture!: () => void;
@@ -100,20 +113,47 @@ for (const first of ["texture", "geography"] as const) {
     await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await expect(surface).toHaveAttribute("data-ready", "false");
     await expect(surface).toHaveCSS("opacity", "0");
-    if (first === "geography") await page.screenshot({ path: "test-results/globe-loading.png" });
+    if (first === "geography") await page.screenshot({ path: testInfo.outputPath("globe-loading.png") });
     if (first === "texture") releaseGeography(); else releaseTexture();
     await expect(surface).toHaveAttribute("data-ready", "true");
     await expect(surface).toHaveCSS("transition-property", "opacity");
-    await expect(surface).toHaveCSS("transition-duration", "0.36s");
+    await expect(surface).toHaveCSS("transition-duration", "0.18s");
     await expect(surface).toHaveCSS("opacity", "1");
     await expect(surface.locator("canvas")).toHaveCount(1);
     const after = await surface.boundingBox();
     expect(after).toEqual(before);
-    if (first === "geography") await page.screenshot({ path: "test-results/globe-ready.png" });
+    if (first === "geography") await page.screenshot({ path: testInfo.outputPath("globe-ready.png") });
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(surface).toHaveCSS("transition-duration", "0s");
   });
 }
+
+test("the globe reveals after the tab is hidden between painting and reveal", async ({ page }) => {
+  await page.addInitScript(() => {
+    const drawElements = WebGL2RenderingContext.prototype.drawElements;
+    let interrupted = false;
+    WebGL2RenderingContext.prototype.drawElements = function (...args) {
+      drawElements.apply(this, args);
+      if (interrupted || !(this.canvas instanceof HTMLCanvasElement) ||
+          this.canvas.getAttribute("aria-label") !== "交互式 3D 地球") return;
+      interrupted = true;
+      queueMicrotask(() => {
+        Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    };
+  });
+  await page.goto("/compliance");
+  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+  const surface = page.locator("[data-ready]");
+  await expect(surface).toHaveAttribute("data-ready", "false");
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await expect(surface).toHaveAttribute("data-ready", "true");
+  await expect(surface).toHaveCSS("opacity", "1");
+});
 
 test("a globe asset failure keeps market search available", async ({ page }) => {
   await page.route("**/compliance/blue-marble.jpg", route => route.fulfill({ status: 503, body: "" }));

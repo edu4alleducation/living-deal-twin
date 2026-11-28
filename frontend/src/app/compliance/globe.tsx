@@ -218,11 +218,13 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
       camera.zoom = zoom;
       camera.updateProjectionMatrix();
       renderer.render(scene, camera);
-      if (!revealed) {
-        revealed = true;
+      if (!revealed && !revealFrame) {
         // Reveal only after the complete, correctly sized first frame has been painted.
         revealFrame = window.requestAnimationFrame(() => {
-          if (!abort.signal.aborted && !failed) setState("ready");
+          revealFrame = 0;
+          if (abort.signal.aborted || failed || !canRender()) return;
+          revealed = true;
+          setState("ready");
         });
       }
 

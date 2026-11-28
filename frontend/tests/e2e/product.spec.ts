@@ -1,20 +1,29 @@
 import { expect, test, type Page } from '@playwright/test';
-import backendTwin from '../../../contracts/fixtures/twin-detail.json';
 import type { DealDetail, Knowledge } from '../../src/lib/product-api/types';
 const dealId='10000000-0000-4000-8000-000000000001';
+const dealDetailRoute = (url: URL) => url.pathname === `/api/v1/deals/${dealId}`;
+
+async function openTwinEvidence(page: Page) {
+  const archive = page.getByRole('region', { name: '证据档案', exact: true });
+  const source = archive.locator('details').filter({ hasText: '买方要求原文' });
+  await source.locator('summary').click();
+  await source.getByRole('button', { name: '查看证据', exact: true }).first().click();
+}
+
 async function snapshot(page:Page):Promise<DealDetail> {
   const response=await page.request.get(`/api/v1/deals/${dealId}`);
   expect(response.ok()).toBeTruthy();
   return response.json();
 }
 test('evidence review updates only the dependent finding and survives navigation',async({page})=>{
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('/twins');
   await page.locator(`a[href="/twins/${dealId}"]`).click();
   await expect(page.getByRole('heading',{name:'P100 工业泵 · 德国供货合作',exact:true})).toBeVisible();
   const before=await snapshot(page);
   await page.getByRole('button',{name:'查看证据',exact:true}).click();
-  await page.getByRole('button',{name:/查看来源|来源 \d/}).first().click();
+  await openTwinEvidence(page);
   await expect(page.getByRole('heading',{name:'原文与解释'})).toBeVisible();
   await expect(page.locator('blockquote')).toContainText('P100');
   await expect(page.getByText('中文解释',{exact:true})).toBeVisible();
@@ -235,7 +244,7 @@ test('pending buyer clearance offers a localized copyable email', async ({ page,
     is_current: true,
     explanation: '待买方确认进口申报主体及 EORI。',
   };
-  await page.route(`**/api/v1/deals/${dealId}`, route => route.fulfill({
+  await page.route(dealDetailRoute, route => route.fulfill({
     json: {
       ...deal,
       opportunity: { ...deal.opportunity, market: 'Germany' },
@@ -270,10 +279,11 @@ test('pending buyer clearance offers a localized copyable email', async ({ page,
 });
 
 test('background market research is accessible in evidence and stays out of compliance', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/twins');
   const deal = await snapshot(page);
   const source = deal.findings.find((finding) => finding.evidence_ids?.length)!;
-  await page.route(`**/api/v1/deals/${dealId}`, route => route.fulfill({
+  await page.route(dealDetailRoute, route => route.fulfill({
     json: {
       ...deal,
       findings: [{
@@ -288,9 +298,9 @@ test('background market research is accessible in evidence and stays out of comp
 
   await page.goto(`/twins/${dealId}?finding=market_research_context`);
   const evidence = page.getByRole('region', { name: '证据档案', exact: true });
-  const research = evidence.getByRole('button', { name: /市场调研来源/ }).first();
-  await expect(research).toBeVisible();
-  await research.click();
+  const research = evidence.locator('details').filter({ hasText: '市场调研记录' });
+  await research.locator('summary').click();
+  await research.getByRole('button', { name: '查看证据', exact: true }).first().click();
   await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
   await page.keyboard.press('Escape');
 
@@ -305,7 +315,7 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
   const deal = await snapshot(page);
   const template = deal.findings.find((finding) => finding.evidence_ids?.length)!;
   const evidenceId = template.evidence_ids![0];
-  await page.route(`**/api/v1/deals/${dealId}`, route => route.fulfill({
+  await page.route(dealDetailRoute, route => route.fulfill({
     json: {
       ...deal,
       findings: ['hualan_elbe_demo_profile', 'counterparty_identity', 'adverse_news', 'people_adverse_news', 'counterparty_screening', 'counterparty_person_screening'].map((key) => ({
@@ -320,17 +330,25 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
   }));
   await page.goto(`/twins/${dealId}?finding=adverse_news`);
   const risk = page.getByRole('region', { name: '风险', exact: true });
-  await expect(risk.getByRole('button', { name: /演练买方档案.*资料已核对/ })).toBeVisible();
+  const buyerFile = risk.getByRole('article').filter({ has: page.getByRole('button', { name: /买方档案.*资料已核对/ }) });
+  await buyerFile.getByRole('button', { name: /买方档案.*资料已核对/ }).click();
+  await buyerFile.locator('summary').filter({ hasText: '查看核验记录' }).click();
+  await expect(buyerFile.getByText(/示例数据/).first()).toBeVisible();
   const news = risk.getByRole('button', { name: /知乎负面新闻 · 买方企业/ });
   await expect(risk.getByRole('button', { name: /知乎负面新闻 · 买方联系人/ })).toBeVisible();
   await expect(risk.getByRole('button', { name: /OpenSanctions 筛查 · 买方企业/ })).toBeVisible();
   await expect(risk.getByRole('button', { name: /OpenSanctions 筛查 · 买方联系人/ })).toBeVisible();
   await expect(news.locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
-  await expect(risk.getByRole('button', { name: '查看知乎检索记录', exact: true })).toBeVisible();
   await expect(risk.getByText('知乎发现 · 报价前必核')).toHaveCount(0);
+  const newsCard = risk.getByRole('article').filter({ has: page.getByRole('button', { name: /知乎负面新闻 · 买方企业/ }) });
+  const receipt = newsCard.getByRole('button', { name: '知乎检索记录', exact: true });
+  await expect(receipt).toBeVisible();
+  await receipt.click();
+  await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
 });
 
 test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/twins/${dealId}`);
   await page.getByRole('button', { name: '查看风险', exact: true }).click();
@@ -359,7 +377,7 @@ test('risk findings remain readable inside the Twin inspector', async ({ page })
   await page.goto(`/twins/${dealId}?finding=p100_rated_flow`);
   const requirements = page.getByRole('region', { name: '产品适配', exact: true });
   const flow = requirements.getByRole('listitem').filter({ hasText: '流量达到 100 m³/h' });
-  await flow.getByRole('button', { name: '来源 1', exact: true }).click();
+  await flow.getByRole('button', { name: '产品规格摘录', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
 });
 
@@ -403,7 +421,7 @@ test('workspace pages share the root gradient and icon rail while retaining read
     ['/companies', 'Nordic Flow Partners', 'companies'],
     [profilePath, 'DEMO-DE-001', 'company-profile'],
     ['/knowledge', '产品列表', 'our-company'],
-    ['/knowledge/products/00000000-0000-4000-8000-000000000012', '产品概览', 'product-detail'],
+    ['/knowledge/products/00000000-0000-4000-8000-000000000012', '产品规格', 'product-detail'],
     ['/settings', '工作区设置', 'settings'],
     ['/settings/team', '平台访问角色', 'team'],
     ['/settings/responsibilities', '核心流程负责人', 'responsibilities'],
@@ -497,13 +515,13 @@ test('motion keeps navigation responsive and respects reduced-motion preferences
     return [style.transform, style.filter];
   })).toEqual(['none', 'none']);
   await page.getByRole('button', { name: '查看证据', exact: true }).click();
-  await page.getByRole('button', { name: /查看来源|来源 \d/ }).first().click();
+  await openTwinEvidence(page);
   await expect(page.getByRole('dialog', { name: '原文与解释', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '关闭证据', exact: true }).click();
   await expect(page.getByRole('dialog', { name: '原文与解释', exact: true })).toBeHidden();
 });
 
-test('collection pages reveal their cards together after the initial requests settle', async ({ page }) => {
+test('product details remain usable while related documents load', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   let releaseDocuments!: () => void;
   let documentsRequested!: () => void;
@@ -516,11 +534,14 @@ test('collection pages reveal their cards together after the initial requests se
   });
   await page.goto('/knowledge/products/00000000-0000-4000-8000-000000000012');
   await requested;
-  await expect(page.getByRole('tablist', { name: '产品详情页签' })).toBeHidden();
-  releaseDocuments();
   await expect(page.getByRole('heading', { name: /P100 .*工业离心泵/ })).toBeVisible();
   await expect(page.getByRole('tablist', { name: '产品详情页签' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '产品规格', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '知识与来源', exact: true })).toBeVisible();
   await page.getByRole('tab', { name: '资料', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '产品资料', exact: true })).toBeVisible();
+  await expect(page.getByText('资料服务暂时不可用。', { exact: true })).toBeHidden();
+  releaseDocuments();
   await expect(page.getByText('资料服务暂时不可用。', { exact: true })).toBeVisible();
   const treatment = await page.locator('.motion-page-cohort').evaluate(element => ({
     animation: getComputedStyle(element).animationName,
@@ -529,9 +550,11 @@ test('collection pages reveal their cards together after the initial requests se
   expect(treatment.animation).toBe('motion-page-cohort-entry');
   expect(treatment.regions.every(name => name === 'none')).toBeTruthy();
   await page.locator('a[href="/companies"]:visible').first().click();
+  await expect(page.getByRole('heading', { name: 'Müller Industrial GmbH', exact: true })).toBeVisible();
   const search = page.getByPlaceholder('搜索公司名称');
   await search.fill('Nordic');
   await expect(page.getByRole('heading', { name: 'Nordic Flow Partners', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Müller Industrial GmbH', exact: true })).toBeHidden();
   await expect(search).toBeFocused();
   await page.locator('a[href="/twins"]:visible').first().click();
   await expect(page.locator(`.motion-page-cohort a[href="/twins/${dealId}"]`)).toBeVisible();
@@ -541,7 +564,12 @@ test('an open Twin refreshes when another channel posts a new revision', async (
   let revised = false;
   const explanation = '飞书已收到新报告，实测结果支持该要求。';
   await page.clock.install();
-  await page.route(`**/api/v1/deals/${dealId}`, async route => {
+  await page.route(`**/api/v1/deals/${dealId}/revision`, async route => {
+    const response = await route.fetch();
+    const current = await response.json() as { revision: number };
+    await route.fulfill({ response, json: { revision: current.revision + Number(revised) } });
+  });
+  await page.route(dealDetailRoute, async route => {
     const response = await route.fetch();
     if (!revised) return route.fulfill({ response });
     const deal: DealDetail = await response.json();
@@ -555,8 +583,9 @@ test('an open Twin refreshes when another channel posts a new revision', async (
   });
   await page.goto(`/twins/${dealId}?finding=p100_model_test_report`);
   await expect(page.getByRole('heading', { name: '产品适配', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '编辑', exact: true })).toBeEnabled();
   revised = true;
-  await page.clock.fastForward(10_000);
+  await page.clock.fastForward(30_000);
   await expect(page.getByText(explanation, { exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: '产品适配', exact: true })).toBeVisible();
 });
@@ -605,6 +634,8 @@ test('owner workspace reset requires confirmation and retries cleanup only', asy
 });
 
 test('buyer confirmation opens blank delivery inputs before showing the shared schedule', async ({ page }) => {
+  const deal = await snapshot(page);
+  await page.clock.install({ time: new Date('2026-11-21T18:30:00+08:00') });
   const oldSlot = { label: '已有订单时段', start: '2026-11-24T09:00:00+08:00', end: '2026-11-24T10:00:00+08:00' };
   const newSlot = { label: '本单验收时段', start: '2026-11-25T13:00:00+08:00', end: '2026-11-25T15:00:00+08:00' };
   const alternativeSlot = { label: '备选验收时段', start: '2026-11-26T13:00:00+08:00', end: '2026-11-26T14:00:00+08:00' };
@@ -642,12 +673,8 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
     latest_update: restored ? restorationReceipt : null,
   });
   const delivery = () => ({ revision: 3, phase: confirmed ? 'ongoing' : 'awaiting_buyer', blockers: [], record: record() });
-  await page.route('**/api/v1/session', async route => {
-    const response = await route.fetch();
-    await route.fulfill({ response, headers: { ...response.headers(), 'x-data-source': 'backend' } });
-  });
-  await page.route(`**/api/v1/deals/${dealId}`, route => route.fulfill({
-    json: { ...backendTwin, commercial_stage: confirmed ? 'won' : 'preparing_quote' },
+  await page.route(dealDetailRoute, route => route.fulfill({
+    json: { ...deal, commercial_stage: confirmed ? 'won' : 'preparing_quote' },
   }));
   await page.route(`**/api/v1/deals/${dealId}/delivery/decision`, async route => {
     expect(route.request().postDataJSON().decision).toBe('confirm_buyer');
@@ -688,6 +715,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   }));
 
   await page.goto(`/twins/${dealId}`);
+  await page.getByRole('button', { name: '报价与交付', exact: true }).click();
   await page.getByRole('button', { name: '确认买方已接受' }).click();
   await expect(page.getByText('待填写交付条件')).toBeVisible();
   const calendar = page.getByRole('region', { name: '共享验收排程' });
@@ -712,6 +740,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(page.locator('output')).toHaveText('11/28 05:30');
   await page.getByLabel('计划发运').fill('2026-11-25T17:00');
   await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByRole('button', { name: '查看共享验收排程', exact: true }).click();
   await expect(calendar).toBeVisible();
   await expect(calendar.getByRole('heading', { level: 3 })).toHaveCount(5);
   await expect(calendar.getByRole('heading', { name: /11\/23.*周一/ })).toBeVisible();
@@ -722,12 +751,15 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
 
   disrupted = true;
   await page.reload();
+  await page.getByRole('button', { name: '报价与交付', exact: true }).click();
+  await page.getByRole('button', { name: '比较验收方案', exact: true }).click();
   await expect(calendar.getByRole('heading', { name: '现场验收无法进行，待确认新方案' })).toBeVisible();
   await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /当前安排/ })).toHaveCount(0);
   await expect(calendar.getByText('知乎调研中 · 结果会自动显示')).toBeVisible();
   await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' })).toHaveCount(0);
   researchReady = true;
+  await page.clock.fastForward(30_000);
   await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' })).toHaveAttribute('href', 'https://zhuanlan.zhihu.com/p/1');
   await expect(calendar.getByText('知乎调研中 · 结果会自动显示')).toHaveCount(0);
   await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' }).locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
@@ -750,6 +782,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
   await expect(page.getByText('原时段暂留 · 11/25 13:00', { exact: true })).toBeVisible();
   videoDeclined = true;
+  await page.clock.fastForward(30_000);
   await expect(calendar.getByRole('heading', { name: '买方已拒绝视频验收' })).toBeVisible();
   await expect(calendar.getByRole('button', { name: '视频验收', exact: true })).toHaveCount(0);
   await expect(calendar.getByRole('button', { name: /改期现场验收 推荐/ })).toHaveAttribute('aria-pressed', 'true');
@@ -763,29 +796,36 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   disrupted = false;
   restored = true;
   await page.reload();
+  await page.getByRole('button', { name: '报价与交付', exact: true }).click();
+  await page.getByRole('button', { name: '查看共享验收排程', exact: true }).click();
   await expect(calendar.getByRole('link', { name: '13:00 · 现场验收已恢复' })).toBeVisible();
   await expect(calendar.getByRole('group', { name: '排程方案' })).toHaveCount(0);
-  await expect(page.getByText(/11\/21 16:52 · 现场验收已恢复/)).toBeVisible();
+  const history = page.getByRole('region', { name: '交付时间线' }).locator('details').filter({ hasText: '历史变更' });
+  await history.locator('summary').click();
+  await expect(history.getByText('现场验收已恢复', { exact: true })).toBeVisible();
+  await expect(history.locator('time', { hasText: '11/21 16:52' })).toHaveAttribute('datetime', restorationReceipt.at);
 
-  await page.clock.setFixedTime(new Date('2026-11-21T18:30:00+08:00'));
   await page.goto('/schedule');
   const fourWeeks = page.getByRole('group', { name: '四周验收日历' });
   await expect(fourWeeks.getByRole('button')).toHaveCount(28);
   await expect(fourWeeks.getByText('周日', { exact: true })).toBeVisible();
   await fourWeeks.getByRole('button', { name: /11\/25周三，1 项验收/ }).click();
   const dayDetails = page.getByRole('dialog', { name: /11\/25周三/ });
-  await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toHaveAttribute('href', `/twins/${dealId}`);
+  await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toHaveAttribute('href', `/twins/${dealId}?view=delivery`);
   await expect(dayDetails.getByText(/13:00\s*–\s*14:00/)).toBeVisible();
   await expect(dayDetails.getByText('预计到货 11/28 05:00')).toBeVisible();
   await expect(dayDetails.getByRole('button', { name: '编辑交付条件' })).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dayDetails).toHaveCount(0);
   infeasible = true;
+  await page.clock.fastForward(30_000);
   await fourWeeks.getByRole('button', { name: /11\/25周三，1 个暂留时段/ }).click();
   await expect(dayDetails.getByText('原时段暂留 · 待改期')).toBeVisible();
   await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toBeVisible();
   await page.keyboard.press('Escape');
   await page.goto(`/twins/${dealId}`);
+  await page.getByRole('button', { name: '报价与交付', exact: true }).click();
+  await page.getByRole('button', { name: '查看共享验收排程', exact: true }).click();
   await expect(calendar.getByRole('link', { name: '13:00 · 原时段暂留' })).toBeVisible();
   await page.goto('/schedule');
   await page.getByRole('button', { name: '后四周' }).click();

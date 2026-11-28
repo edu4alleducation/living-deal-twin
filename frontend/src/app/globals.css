@@ -620,3 +620,7 @@ a.signal-card:hover {
 @media (min-width: 861px) {
   .signal-app[data-page="/"] > .signal-main { padding-top: 24px; padding-bottom: 24px; }
 }
+
+@media (min-width: 861px) and (max-height: 700px) {
+  .signal-app[data-page="/"] > .signal-main { padding-block: 1rem; }
+}

@@ -1,4 +1,4 @@
-.launcher, .panel {
+.floatingLauncher, .panel {
   position: fixed;
   z-index: 75;
   right: 1.25rem;
@@ -11,6 +11,20 @@
   border: 1px solid #84beff;
   background: #204877;
   color: white;
+}
+.railLauncher { display: none; }
+@media (max-width: 720px) {
+  .floatingLauncher { display: none; }
+  .railLauncher:not([hidden]) {
+    display: grid;
+    place-items: center;
+    flex: 0 0 auto;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin-top: auto;
+    align-self: flex-start;
+  }
+  .railLauncher:not([hidden]) + :global(.rail-account) { margin-top: 0; }
 }
 .panel {
   display: flex;

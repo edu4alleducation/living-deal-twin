@@ -10,6 +10,10 @@ test("settings persists responsibilities and descriptions, and keeps member cont
   await page.locator('a[href="/settings/rules"]').click();
   await expect(page).toHaveURL(/\/settings\/rules$/);
   await expect(page.locator("h1")).toHaveText("规则");
+  const escalationHours = page.getByLabel("核验升级时限（小时）");
+  await expect(escalationHours).toHaveValue("24");
+  await escalationHours.fill("48");
+  await page.getByRole("checkbox", { name: /报价前要求核对负面新闻/ }).check();
   const session = await (await page.request.get("/api/v1/session")).json() as { csrf_token: string };
   const currentSettings = await (await page.request.get("/api/v1/workspace/onboarding")).json() as { settings: Record<string, unknown> };
   const ownerLabels = { ...(currentSettings.settings.owner_labels as Record<string, string>), bd: "客户拓展" };
@@ -19,8 +23,6 @@ test("settings persists responsibilities and descriptions, and keeps member cont
     data: changedLabels,
   });
   expect(changed.ok()).toBeTruthy();
-  await page.getByLabel("核验升级时限（小时）").fill("48");
-  await page.getByRole("checkbox", { name: /报价前要求核对负面新闻/ }).check();
   await page.getByRole("button", { name: "保存规则设置", exact: true }).click();
   await expect(page.getByRole("status")).toContainText("已保存");
 
@@ -38,6 +40,7 @@ test("settings persists responsibilities and descriptions, and keeps member cont
   await expect(page.getByRole("status")).toContainText("已保存");
 
   await page.reload();
+  await expect(page.getByLabel("业务发展职责名称")).toHaveValue("客户拓展");
   await expect(page.getByLabel("额外职责名称-1")).toHaveValue("物流协作");
   await expect(page.getByLabel("额外职责说明-1")).toHaveValue("维护运输与到货信息。");
 
@@ -69,7 +72,11 @@ test("non-owner sessions cannot edit responsibilities", async ({ page }) => {
   expect(demoted.ok()).toBeTruthy();
 
   await page.goto("/settings/responsibilities");
-  await expect(page.getByText("职责设置仅管理员可编辑", { exact: true })).toBeVisible();
+  await expect(page.getByText(/当前账号没有查看职责与分工的权限/)).toBeVisible();
+  await expect(page.getByLabel("业务发展职责名称")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "保存职责设置", exact: true })).toHaveCount(0);
   await page.goto("/settings/rules");
-  await expect(page.getByText("规则设置仅管理员可编辑", { exact: true })).toBeVisible();
+  await expect(page.getByText(/当前账号没有查看核验规则的权限/)).toBeVisible();
+  await expect(page.getByLabel("核验升级时限（小时）")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "保存规则设置", exact: true })).toHaveCount(0);
 });

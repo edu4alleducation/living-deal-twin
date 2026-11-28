@@ -50,7 +50,7 @@ export function WorkflowSettings({
     setBusy(true);
     setStatus("");
     try {
-      const latest = await productApi.getOnboarding();
+      const latest = await productApi.getFreshOnboarding();
       const latestSettings = latest.settings;
       const merged = focus === "rules"
         ? {

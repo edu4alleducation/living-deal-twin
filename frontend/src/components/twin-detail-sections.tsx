@@ -772,7 +772,8 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
                 label="查看核验记录" icon="file" onClick={onEvidence} /> : null}
               {evidenceIds.filter((id) => id !== finding.provider_response_evidence_id).map((id) =>
               <SourceButton key={id} id={id}
-                label={evidenceReferenceLabel(deal, id)}
+                label={id === finding.zhihu_search_evidence_id ? "知乎检索记录" :
+                  id === finding.zhihu_discovery_evidence_id ? "知乎来源" : evidenceReferenceLabel(deal, id)}
                 onClick={onEvidence} />
             )}</div>
           </div>

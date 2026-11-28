@@ -43,7 +43,7 @@ async function mockCollections(page: Page) {
 }
 
 for (const width of [1366, 390]) {
-  test(`collection titles and searches stay visible while lists scroll at ${width}px`, async ({ page }) => {
+  test(`collection titles and searches stay visible while lists scroll at ${width}px`, async ({ page }, testInfo) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height: 844 });
     await page.emulateMedia({ reducedMotion: "reduce" });
@@ -56,13 +56,21 @@ for (const width of [1366, 390]) {
       await page.goto(collection.path, { waitUntil: "domcontentloaded" });
       const heading = page.getByRole("heading", { name: collection.title, exact: true });
       await expect(heading).toBeVisible();
+      if (width === 390 && collection.name === "twins") {
+        const launcher = page.getByRole("complementary", { name: "工作区导航" }).getByRole("button", { name: "问商机分身" });
+        await launcher.click();
+        const chat = page.getByRole("dialog", { name: "商机分身聊天" });
+        await chat.getByRole("button", { name: "关闭聊天" }).click();
+        await expect(launcher).toBeFocused();
+      }
       const search = page.getByRole(collection.name === "compliance" ? "searchbox" : "textbox", { name: collection.search, exact: true });
-      if (collection.name === "compliance") {
-        await page.locator('[aria-labelledby="compliance-library-title"]').scrollIntoViewIfNeeded();
-      } else {
+      if (collection.name !== "compliance") {
         await expect(page.getByRole("heading", { name: "我的商机分身", exact: true })).toHaveCount(0);
       }
       await expect(page.getByText("显示 1–10 条，共 17 条", { exact: true })).toBeVisible();
+      if (collection.name === "compliance") {
+        await page.locator('section[aria-label="合规资料库"]').scrollIntoViewIfNeeded();
+      }
       const footerName = collection.name === "twins" ? "商机列表分页" : collection.name === "companies" ? "公司列表分页" : "合规资料分页";
       const footer = page.getByRole("navigation", { name: footerName, exact: true });
       await expect(footer).toBeInViewport({ ratio: 1 });
@@ -78,19 +86,29 @@ for (const width of [1366, 390]) {
       await expect(heading).toBeInViewport();
       await expect(search).toBeInViewport();
       await expect(footer).toBeInViewport({ ratio: 1 });
-      await page.screenshot({ path: `/tmp/collection-scroll-${collection.name}-${width}.png` });
+      await page.screenshot({ path: testInfo.outputPath(`collection-scroll-${collection.name}-${width}.png`) });
       await scroll.focus();
       await page.keyboard.press("End");
       await expect.poll(() => scroll.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(2);
-      await page.mouse.wheel(0, 800);
       expect(await page.evaluate(() => scrollY)).toBe(before.y);
-      await page.getByRole("button", { name: "下一页", exact: true }).click();
+      await footer.getByRole("button", { name: "下一页", exact: true }).click();
       await expect(page.getByText("第 2 页，共 2 页", { exact: true })).toBeVisible();
       await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(2);
       await search.fill("筛选");
       await expect(page.getByText("显示 1–3 条，共 3 条", { exact: true })).toBeVisible();
       await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(2);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+
+      await search.clear();
+      await expect(page.getByText("显示 1–10 条，共 17 条", { exact: true })).toBeVisible();
+      await scroll.hover();
+      await scroll.focus();
+      await page.keyboard.press("End");
+      await expect.poll(() => scroll.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(2);
+      const documentTop = await page.evaluate(() => scrollY);
+      await page.mouse.wheel(0, 800);
+      await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      expect(await page.evaluate(() => scrollY)).toBe(documentTop);
     }
   });
 }

@@ -4,7 +4,7 @@ const productId = "00000000-0000-4000-8000-000000000012";
 
 test("company overview links to a product detail with organized facts, documents, and review tabs", async ({ page }) => {
   await page.goto("/knowledge");
-  await expect(page.getByRole("heading", { name: "公司概况", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "公司档案", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "产品列表", exact: true })).toBeVisible();
 
   const productLink = page.getByRole("link", { name: /打开 P100 .*产品详情/ });
@@ -57,5 +57,5 @@ test("product detail supports direct URLs and reports unknown product IDs", asyn
   await expect(page.getByText(/不存在，或者已经不属于当前工作区/)).toBeVisible();
   await page.getByLabel("找不到这个产品").getByRole("link", { name: "返回公司总览", exact: true }).click();
   await expect(page).toHaveURL(/\/knowledge$/);
-  await expect(page.getByRole("heading", { name: "公司概况", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "公司档案", exact: true })).toBeVisible();
 });

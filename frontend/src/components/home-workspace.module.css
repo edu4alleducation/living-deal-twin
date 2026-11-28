@@ -1519,3 +1519,12 @@
   .complianceCard { grid-template-columns: minmax(7rem, 30%) minmax(0, 1fr); gap: .625rem; }
   .marketRow { grid-template-columns: 3em minmax(0, 1fr) 3em; gap: .375rem; }
 }
+
+@media (min-width: 861px) and (max-height: 700px) {
+  .page { gap: .75rem; }
+  .panel { padding: .875rem; }
+  .attentionRow { row-gap: .25rem; }
+  .deliveryRow, .changeRow { padding-block: .5rem; }
+  .deliveryRow:only-child { padding-inline-start: calc(var(--home-cutout-radius) - var(--home-gap) / 2); }
+  .weekStrip { min-height: 3rem; }
+}

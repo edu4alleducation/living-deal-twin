@@ -169,6 +169,8 @@ const uncachedProductApi = {
             confirmation: '清空工作区数据', files_only: filesOnly,
         })),
     getOnboarding: () => request<Schemas["OnboardingView"]>('/workspace/onboarding'),
+    // A settings save merges against a new response, including when a display read is in flight.
+    getFreshOnboarding: () => performRequest<Schemas["OnboardingView"]>('/workspace/onboarding'),
     uploadOnboardingDocument(file: File) {
         const form = new FormData();
         form.append("file", file);
@@ -178,8 +180,11 @@ const uncachedProductApi = {
         request<void>(`/workspace/onboarding/documents/${id(documentId)}`, { method: "DELETE" }),
     publishOnboarding: (profile: Schemas["PublishOnboarding"]) =>
         request<Schemas["OnboardingView"]>('/workspace/onboarding', json('POST', profile)),
-    saveWorkflowSettings: (settings: Schemas["WorkflowSettings"]) =>
-        request<Schemas["OnboardingView"]>('/workspace/onboarding/settings', json('PUT', settings)),
+    async saveWorkflowSettings(settings: Schemas["WorkflowSettings"]): Promise<Schemas["OnboardingView"]> {
+        const view = await request<Schemas["OnboardingView"]>('/workspace/onboarding/settings', json('PUT', settings));
+        setApiRead("getOnboarding", [], view);
+        return view;
+    },
     getSession(): Promise<Session> {
         if (!sessionPromise) {
             const epoch = authEpoch;

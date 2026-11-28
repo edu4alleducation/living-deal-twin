@@ -23,7 +23,7 @@ test("delivery sign-in return preserves its selected tab", async ({ page }) => {
   expect(new URL(href!, "http://localhost").searchParams.get("return_to")).toBe(target);
 });
 
-test("the complete Twin overview fits a laptop viewport with a long partner name", async ({ page }) => {
+test("the complete Twin overview fits a laptop viewport with a long partner name", async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const twinId = "10000000-0000-4000-8000-000000000002";
   const partnerName = "Elbe Industrial Safety Test Buyers";
@@ -51,11 +51,18 @@ test("the complete Twin overview fits a laptop viewport with a long partner name
     expect(banner.height).toBeLessThanOrEqual(60);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await page.evaluate(() => scrollY)).toBe(0);
-    await page.screenshot({ path: `/tmp/twin-laptop-fit-${viewport.width}.png` });
+    await page.screenshot({ path: testInfo.outputPath(`twin-laptop-fit-${viewport.width}.png`) });
   }
-  for (const path of ["/twins", "/companies", "/knowledge", "/schedule", "/settings"]) {
+  for (const [path, heading, padding] of [
+    ["/twins", "商机分身", "24px"],
+    ["/companies", "业务伙伴", "24px"],
+    ["/knowledge", "产品列表", "20px"],
+    ["/schedule", "交付排程", "24px"],
+    ["/settings", "工作区设置", "24px"],
+  ]) {
     await page.goto(path, { waitUntil: "domcontentloaded" });
-    await expect(page.locator("main")).toBeVisible();
-    expect(await page.locator("main").evaluate(element => getComputedStyle(element).paddingTop)).toBe("24px");
+    const main = page.getByRole("main");
+    await expect(main.getByRole("heading", { name: heading, exact: true })).toBeVisible();
+    await expect(main).toHaveCSS("padding-top", padding);
   }
 });

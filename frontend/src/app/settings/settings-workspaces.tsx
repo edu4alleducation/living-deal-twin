@@ -117,7 +117,7 @@ function TeamSettingsContent() {
         .filter(([, description]) => description),
     );
     try {
-      const latest = await productApi.getOnboarding();
+      const latest = await productApi.getFreshOnboarding();
       const view = await productApi.saveWorkflowSettings({
         ...latest.settings,
         member_descriptions: normalizedDescriptions,

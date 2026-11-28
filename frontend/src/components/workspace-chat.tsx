@@ -21,8 +21,15 @@ type SpeechInput = {
   abort(): void;
 };
 type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkitSpeechRecognition?: new () => SpeechInput };
-const Chat = createContext<() => void>(() => undefined);
-export function useWorkspaceChat() { return useContext(Chat); }
+const Chat = createContext({ launch: () => {}, canLaunch: false, open: false });
+export function useWorkspaceChat() { return useContext(Chat).launch; }
+
+export function WorkspaceChatLauncher({ inRail = false }: { inRail?: boolean }) {
+  const { launch, canLaunch, open } = useContext(Chat);
+  if (!canLaunch) return null;
+  return <button type="button" className={`${styles.launcher} ${inRail ? styles.railLauncher : styles.floatingLauncher}`}
+    onClick={launch} hidden={open} aria-label="问商机分身">问</button>;
+}
 
 function actionText(error: unknown) {
   return error instanceof ApiError ? error.message : "暂时无法完成，请重试。";
@@ -61,7 +68,8 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
 
   function close() {
     setOpen(false);
-    launchFocus.current?.focus();
+    const trigger = launchFocus.current;
+    window.requestAnimationFrame(() => trigger?.focus());
   }
 
   function selectDeal(id: string) {
@@ -70,10 +78,10 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   }
 
   const showChoice = choice || (pathname === "/" && !workspaceSelected && !changing);
-  return <Chat.Provider value={launch}>
+  const canLaunch = available && active && !dealId && pathname !== "/";
+  return <Chat.Provider value={{ launch, canLaunch, open }}>
     {children}
-    {available && active && !dealId && pathname !== "/" && !open &&
-      <button className={styles.launcher} onClick={launch} aria-label="问商机分身">问</button>}
+    <WorkspaceChatLauncher />
     {open && active && <aside role="dialog" aria-label="商机分身聊天" className={styles.panel}
       onKeyDown={event => { if (event.key === "Escape") close(); }}>
       <header className={styles.header}>

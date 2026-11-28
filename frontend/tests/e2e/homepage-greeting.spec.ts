@@ -30,6 +30,8 @@ test('the masthead has the greeting on the left and 知球 branding on the right
   expect(left.x + left.width).toBeLessThan(right.x);
   const home = page.locator('aside a[href="/"]');
   await expect(home).toHaveCount(1);
-  await expect(home.locator('img')).toHaveAttribute('src', '/artwork/navbar-dog-front.png');
+  const mascot = home.locator('img');
+  await expect(mascot).toHaveAttribute('src', '/artwork/navbar-dog-front-144.webp');
+  await expect(mascot).toHaveJSProperty('naturalWidth', 144);
   await expect(home).toHaveAttribute('aria-current', 'page');
 });
