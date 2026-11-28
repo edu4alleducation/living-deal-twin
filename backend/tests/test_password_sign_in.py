@@ -1,5 +1,6 @@
 from uuid import uuid4
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
@@ -10,9 +11,11 @@ from app.config import Settings, get_settings
 from app.db.models import Membership, User, Workspace
 from app.db.session import get_db
 from app.db.workflows import BrowserSession
+from app.errors import APIError, api_error_handler
 
 
-def test_password_sign_in_uses_existing_workspace_membership(monkeypatch):
+@pytest.mark.parametrize("origin", ["https://workspace.example", "https://custom.example"])
+def test_password_sign_in_uses_existing_workspace_membership(monkeypatch, origin):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -30,6 +33,7 @@ def test_password_sign_in_uses_existing_workspace_membership(monkeypatch):
         db.commit()
     app = FastAPI()
     app.include_router(router)
+    app.add_exception_handler(APIError, api_error_handler)
 
     def session():
         with Session(engine) as db:
@@ -38,6 +42,7 @@ def test_password_sign_in_uses_existing_workspace_membership(monkeypatch):
     app.dependency_overrides[get_db] = session
     app.dependency_overrides[get_settings] = lambda: Settings(
         web_base_url="https://workspace.example",
+        web_additional_origins=("https://custom.example",),
         supabase_url="https://project.supabase.co",
         supabase_publishable_key="publishable",
     )
@@ -53,10 +58,19 @@ def test_password_sign_in_uses_existing_workspace_membership(monkeypatch):
         )
 
     monkeypatch.setattr(httpx, "post", sign_in)
-    client = TestClient(app, base_url="https://workspace.example")
+    client = TestClient(app, base_url=origin)
     payload = {"email": "buyer@example.org", "password": "member-pass", "return_to": "/twins"}
+    for headers in (
+        {"Origin": "https://untrusted.example", "Sec-Fetch-Site": "same-origin"},
+        {"Origin": "https://custom.example", "Sec-Fetch-Site": "cross-site"},
+    ):
+        rejected = client.post("/api/v1/auth/password", json=payload, headers=headers)
+        assert rejected.status_code == 403
+        assert rejected.json()["error"]["code"] == "origin_rejected"
     response = client.post(
-        "/api/v1/auth/password", json=payload, headers={"Origin": "https://workspace.example"}
+        "/api/v1/auth/password",
+        json=payload,
+        headers={"Origin": origin, "Sec-Fetch-Site": "same-origin"},
     )
     assert response.status_code == 200
     assert response.json() == {"return_to": "/twins"}

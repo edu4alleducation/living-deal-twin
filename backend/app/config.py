@@ -1,6 +1,7 @@
 import uuid
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -47,6 +48,7 @@ class Settings(BaseSettings):
     feishu_document_agent: bool = False
     feishu_due_diligence: bool = True
     web_base_url: str = "http://127.0.0.1:3000"
+    web_additional_origins: tuple[str, ...] = ()
     job_secret: SecretStr | None = None
     cron_secret: SecretStr | None = None
     app_name: str = "living-deal-twin-api"
@@ -62,6 +64,21 @@ class Settings(BaseSettings):
     log_level: str = "INFO"
     vercel: str | None = Field(default=None, validation_alias="VERCEL")
     vercel_env: str | None = Field(default=None, validation_alias="VERCEL_ENV")
+
+    @field_validator("web_additional_origins")
+    @classmethod
+    def require_https_origins(cls, origins: tuple[str, ...]) -> tuple[str, ...]:
+        for origin in origins:
+            site = urlsplit(origin)
+            if (
+                site.scheme != "https"
+                or not site.hostname
+                or site.username is not None
+                or site.password is not None
+                or origin != f"https://{site.netloc}"
+            ):
+                raise ValueError("Additional workspace origins must be exact HTTPS origins")
+        return origins
 
     @field_validator("database_url", "database_migration_url", "test_database_url")
     @classmethod

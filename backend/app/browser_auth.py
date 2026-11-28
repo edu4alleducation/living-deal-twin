@@ -45,8 +45,16 @@ def require_web_origin(request: Request, settings: Settings, *, navigation: bool
     if navigation and origin is None:
         if request.headers.get("sec-fetch-site") in {None, "none", "same-origin"}:
             return
-    if origin != web_origin(settings):
-        raise APIError(403, "origin_rejected", "Open this action from the workspace")
+    primary = web_origin(settings)
+    if origin == primary:
+        return
+    if (
+        primary.startswith("https:")
+        and origin in settings.web_additional_origins
+        and request.headers.get("sec-fetch-site") in {None, "same-origin"}
+    ):
+        return
+    raise APIError(403, "origin_rejected", "Open this action from the workspace")
 
 
 def _digest(token: str) -> str:
