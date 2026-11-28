@@ -267,7 +267,7 @@ function ComplianceSection({ overview, loading, marketsLoading, error, retry }: 
       {loading && !overview ? <LoadingRows count={3} /> : (
         <Link href="/compliance" className={styles.complianceCard} aria-label="查看全球合规">
           <div className={styles.complianceArt}>
-            <Image src="/artwork/home-compliance-globe.png" alt="" fill sizes="150px" />
+            <Image src="/artwork/home-compliance-globe-480.webp" alt="" fill sizes="150px" />
           </div>
           <div className={styles.complianceDistribution}>
             <div className={styles.complianceSummary}>{marketsLoading ? "正在读取市场分布" : error ? "未归档商机分布暂不可用" : `未归档商机分布 · ${total} 笔`}</div>

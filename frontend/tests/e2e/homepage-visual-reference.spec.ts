@@ -112,7 +112,9 @@ test('a populated short desktop keeps all panels in view and longer rows reachab
   expect(Math.abs(mascot!.y + mascot!.height / 2 - (upper!.y + upper!.height + lower!.y) / 2)).toBeLessThan(1);
   expect(mascot!.y + mascot!.height / 2).toBeLessThan(370);
   expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(646);
-  await compliance.locator('img').evaluate((image: HTMLImageElement) => image.decode());
+  const globeImage = compliance.locator('img');
+  await expect(globeImage).toHaveAttribute('src', '/artwork/home-compliance-globe-480.webp');
+  await expect(globeImage).toHaveJSProperty('naturalWidth', 480);
   await page.screenshot({ path: testInfo.outputPath('homepage-populated-1280.png') });
 
   const lastAttention = attention.getByRole('link', { name: /鹿特丹码头循环水泵更新/ });
