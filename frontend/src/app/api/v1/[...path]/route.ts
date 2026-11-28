@@ -23,12 +23,16 @@ async function handle(request: Request, context: Context) {
     try {
         const base = (process.env.API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
         const target = new URL(base + "/api/v1/" + path.map(encodeURIComponent).join("/"));
-        target.search = new URL(request.url).search;
+        const publicUrl = new URL(request.url);
+        target.search = publicUrl.search;
         const headers = new Headers();
         for (const key of ["accept", "content-type", "cookie", "authorization", "origin", "sec-fetch-site", "x-csrf-token", "idempotency-key"]) {
             const value = request.headers.get(key);
             if (value)
                 headers.set(key, value);
+        }
+        if (path[0] === "auth" && path[1] === "feishu") {
+            headers.set("X-Workspace-Web-Origin", publicUrl.origin);
         }
         const response = await fetch(target, { method: request.method, headers, body: ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer(), redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(["GET", "HEAD"].includes(request.method) ? 60000 : 20000) });
         const output = new Headers(response.headers);

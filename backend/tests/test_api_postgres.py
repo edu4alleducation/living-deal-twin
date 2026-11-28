@@ -467,8 +467,9 @@ def test_browser_session_reads_database_and_rejects_missing_csrf(
         assert browser.get("/api/v1/deals").status_code == 401
 
 
+@pytest.mark.parametrize("public_origin", ["https://testserver", "https://workspace.example.test"])
 def test_feishu_web_callback_binds_only_an_authorised_account(
-    test_database: DatabaseHarness, monkeypatch: pytest.MonkeyPatch
+    test_database: DatabaseHarness, monkeypatch: pytest.MonkeyPatch, public_origin: str
 ) -> None:
     from urllib.parse import parse_qs, urlsplit
 
@@ -487,7 +488,8 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
     app.dependency_overrides[get_db] = override_db
     app.dependency_overrides[get_settings] = lambda: Settings(
         app_env="test",
-        web_base_url="http://testserver",
+        web_base_url="https://testserver",
+        web_additional_origins=("https://workspace.example.test",),
         feishu_app_id="cli_test",
         feishu_app_secret="test-only-secret",
         feishu_workspace_id=DEMO_WORKSPACE_ID,
@@ -500,7 +502,7 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
 
             payload = json.loads(request.content)
             assert payload["code_verifier"]
-            assert payload["redirect_uri"] == "http://testserver/api/v1/auth/feishu/callback"
+            assert payload["redirect_uri"] == f"{public_origin}/api/v1/auth/feishu/callback"
             return httpx.Response(200, json={"code": 0, "access_token": payload["code"]})
         assert request.url.path.endswith("/user_info")
         open_id = request.headers["Authorization"].split(" ", 1)[1]
@@ -513,7 +515,7 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
             base_url="https://open.feishu.cn", transport=httpx.MockTransport(upstream)
         ),
     )
-    with TestClient(app, follow_redirects=False) as browser:
+    with TestClient(app, base_url=public_origin, follow_redirects=False) as browser:
         assert browser.get("/api/v1/auth/local/start").status_code == 404
         assert (
             browser.get(
@@ -522,20 +524,46 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
             == 400
         )
         upload_path = f"/twins/{SYNTHETIC_DEAL_ID}?view=upload"
-        start = browser.get("/api/v1/auth/feishu/start", params={"return_to": upload_path})
+        assert browser.get(
+            "/api/v1/auth/feishu/start",
+            headers={"X-Workspace-Web-Origin": "https://unregistered.example.test"},
+        ).status_code == 403
+        headers = {"X-Workspace-Web-Origin": public_origin}
+        start = browser.get(
+            "/api/v1/auth/feishu/start", params={"return_to": upload_path}, headers=headers
+        )
         assert start.status_code == 303
         query = parse_qs(urlsplit(start.headers["Location"]).query)
         assert query["code_challenge_method"] == ["S256"]
         path = "/api/v1/auth/feishu/callback"
-        assert browser.get(path, params={"state": "wrong", "code": "ou_allowed"}).status_code == 401
+        assert query["redirect_uri"] == [public_origin + path]
+        other_origin = (
+            "https://workspace.example.test" if public_origin == "https://testserver"
+            else "https://testserver"
+        )
+        assert browser.get(
+            path, params={"state": query["state"][0], "code": "ou_allowed"},
+            headers={"X-Workspace-Web-Origin": other_origin},
+        ).status_code == 401
         assert (
-            browser.get(path, params={"state": query["state"][0], "code": "ou_unknown"}).status_code
+            browser.get(path, params={"state": "wrong", "code": "ou_allowed"}, headers=headers)
+            .status_code
+            == 401
+        )
+        assert (
+            browser.get(
+                path, params={"state": query["state"][0], "code": "ou_unknown"}, headers=headers
+            ).status_code
             == 403
         )
-        finished = browser.get(path, params={"state": query["state"][0], "code": "ou_allowed"})
+        finished = browser.get(
+            path, params={"state": query["state"][0], "code": "ou_allowed"}, headers=headers
+        )
         assert finished.status_code == 303
         assert finished.headers["Location"] == upload_path
-        assert browser.get("/api/v1/session").json()["user"]["id"] == str(DEMO_USER_ID)
+        session = browser.get("/api/v1/session").json()
+        assert session["user"]["id"] == str(DEMO_USER_ID)
+        assert session["workspace"]["id"] == str(DEMO_WORKSPACE_ID)
 
 
 def test_action_resolution_does_not_change_findings(

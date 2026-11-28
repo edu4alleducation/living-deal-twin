@@ -336,6 +336,18 @@ def _oauth_key(settings: Settings) -> bytes:
     return hmac.digest(secret.encode(), b"living-deal-twin-web-oauth", "sha256")
 
 
+def _feishu_web_origin(request: Request, settings: Settings) -> str:
+    primary = web_origin(settings)
+    # The web proxy sets this from its own request URL. Only configured origins
+    # can receive an authorization code, even on direct requests to the API.
+    origin = request.headers.get("x-workspace-web-origin", primary)
+    if origin != primary and (
+        not primary.startswith("https:") or origin not in settings.web_additional_origins
+    ):
+        raise APIError(403, "origin_rejected", "Open this action from the workspace")
+    return origin
+
+
 @router.get("/auth/feishu/start", response_class=RedirectResponse, status_code=303)
 def feishu_start(
     request: Request,
@@ -343,7 +355,7 @@ def feishu_start(
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
     require_web_origin(request, settings, navigation=True)
-    origin = web_origin(settings)
+    origin = _feishu_web_origin(request, settings)
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
     key = _oauth_key(settings)
@@ -351,6 +363,7 @@ def feishu_start(
         {
             "state": state,
             "verifier": verifier,
+            "origin": origin,
             "return_to": _return_path(return_to),
             "exp": utc_now() + STATE_TTL,
         },
@@ -387,7 +400,7 @@ def feishu_start(
     return response
 
 
-def _feishu_open_id(code: str, verifier: str, settings: Settings) -> str:
+def _feishu_open_id(code: str, verifier: str, origin: str, settings: Settings) -> str:
     try:
         with open_feishu_http() as client:
             token_response = client.post(
@@ -397,7 +410,7 @@ def _feishu_open_id(code: str, verifier: str, settings: Settings) -> str:
                     "client_id": settings.feishu_app_id,
                     "client_secret": secret_value(settings.feishu_app_secret),
                     "code": code,
-                    "redirect_uri": web_origin(settings) + CALLBACK,
+                    "redirect_uri": origin + CALLBACK,
                     "code_verifier": verifier,
                 },
             )
@@ -431,6 +444,7 @@ def feishu_callback(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
+    origin = _feishu_web_origin(request, settings)
     try:
         oauth = jwt.decode(
             request.cookies.get(STATE_COOKIE, ""),
@@ -438,11 +452,17 @@ def feishu_callback(
             algorithms=["HS256"],
             options={"require": ["state", "verifier", "exp", "return_to"]},
         )
-        if not code or not hmac.compare_digest(state.encode(), oauth["state"].encode()):
+        if (
+            not code
+            or not hmac.compare_digest(state.encode(), oauth["state"].encode())
+            or oauth.get("origin", web_origin(settings)) != origin
+        ):
             raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError, AttributeError) as exc:
         raise APIError(401, "invalid_oauth_state", "Start Feishu sign-in again") from exc
-    user_id = settings.feishu_user_bindings.get(_feishu_open_id(code, oauth["verifier"], settings))
+    user_id = settings.feishu_user_bindings.get(
+        _feishu_open_id(code, oauth["verifier"], origin, settings)
+    )
     membership = db.get(Membership, (settings.feishu_workspace_id, user_id)) if user_id else None
     if membership is None:
         raise APIError(
@@ -453,7 +473,7 @@ def feishu_callback(
         STATE_COOKIE,
         path=CALLBACK,
         httponly=True,
-        secure=web_origin(settings).startswith("https:"),
+        secure=origin.startswith("https:"),
         samesite="lax",
     )
     start_browser_session(db, request, response, membership, settings)

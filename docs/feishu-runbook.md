@@ -36,6 +36,7 @@ Permit Feishu to reach these HTTPS URLs directly. Each endpoint handles Feishu's
 | `FEISHU_CALENDAR_ID` | Optional private shared Feishu calendar owned by the app |
 | `FEISHU_USER_BINDINGS` | JSON object mapping the app's Feishu user `open_id` values to internal user UUIDs |
 | `WEB_BASE_URL` | Frontend HTTPS origin used for signed-in case links |
+| `WEB_ADDITIONAL_ORIGINS` | Additional frontend HTTPS origins. Register `/api/v1/auth/feishu/callback` on each origin where Feishu sign-in is offered. |
 | `JOB_SECRET` | Secret for a scheduler or operator invoking the protected inbox drain |
 | `ZHIHU_ACCESS_SECRET` | Enables optional Zhida questions about a selected case |
 
