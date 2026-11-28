@@ -1861,6 +1861,28 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** DealHomeActivity */
+        DealHomeActivity: {
+            activity: components["schemas"]["ActivityResponse"];
+            /**
+             * Deal Id
+             * Format: uuid
+             */
+            deal_id: string;
+        };
+        /** DealHomeContext */
+        DealHomeContext: {
+            /** Action Explanation */
+            action_explanation: string | null;
+            /** Buyer Name */
+            buyer_name: string | null;
+            /** Company Ids */
+            company_ids: string[];
+            /** Market */
+            market: string | null;
+            /** Model */
+            model: string;
+        };
         /** DealListItem */
         DealListItem: {
             /** @default evaluating */
@@ -1872,6 +1894,7 @@ export interface components {
              * @default false
              */
             delivery_completed: boolean;
+            home_context?: components["schemas"]["DealHomeContext"] | null;
             /**
              * Id
              * Format: uuid
@@ -3322,6 +3345,8 @@ export interface components {
         };
         /** TwinListResponse */
         TwinListResponse: {
+            /** Home Activity */
+            home_activity?: components["schemas"]["DealHomeActivity"][] | null;
             /** Items */
             items: components["schemas"]["DealListItem"][];
             /** Next Cursor */
@@ -4657,6 +4682,7 @@ export interface operations {
                 company_id?: string | null;
                 q?: string | null;
                 limit?: number;
+                include_home?: boolean;
             };
             header?: {
                 "X-Demo-User"?: string | null;

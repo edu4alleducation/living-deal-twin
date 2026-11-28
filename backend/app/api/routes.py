@@ -18,6 +18,8 @@ from app.api.schemas import (
     DealCompany,
     DealDetail,
     DealDocument,
+    DealHomeActivity,
+    DealHomeContext,
     DealListItem,
     DealProduct,
     DealStatus,
@@ -53,6 +55,7 @@ from app.db.session import get_db
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations.providers import API_RESPONSE_LOCATOR
+from app.services.purchase_schedule import purchase_schedule_payload
 
 router = APIRouter(prefix="/api/v1", tags=["deals"])
 
@@ -298,7 +301,6 @@ def _detail(
     related: tuple[Opportunity | None, SourceSnapshot | None, Product | None] | None = None,
 ) -> DealDetail:
     from app.services.delivery import review_owner_role, workflow_owners
-    from app.services.purchase_schedule import purchase_schedule_payload
 
     if related is None:
         opportunity_row = (
@@ -619,6 +621,7 @@ def list_deals(
     company_id: uuid.UUID | None = Query(default=None),
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=25, ge=1, le=100),
+    include_home: bool = Query(default=False),
 ) -> TwinListResponse:
     term = q.strip() if q and q.strip() else None
     filters = {
@@ -775,6 +778,10 @@ def list_deals(
         if action is not None
     }
     counterparty_names = {deal.id: name for deal, _action, name, _total in page_rows}
+    home = (
+        _home_contexts(db, identity.workspace_id, deals, next_actions)
+        if include_home and deals else {}
+    )
     next_cursor = None
     if has_next:
         last = deals[-1]
@@ -796,13 +803,93 @@ def list_deals(
                 delivery_completed=bool((deal.delivery or {}).get("completion")),
                 recommendation_state=_recommendation(deal).state,
                 next_action=next_actions.get(deal.id) if deal.lifecycle_state == "active" else None,
+                home_context=home.get(deal.id),
                 counterparty_name=counterparty_names.get(deal.id),
                 updated_at=_utc(deal.updated_at),
             )
             for deal in deals
         ],
         next_cursor=next_cursor,
+        home_activity=_home_activity(db, identity.workspace_id, deals[:6]) if include_home else None,
     )
+
+
+def _home_activity(
+    db: Session, workspace_id: uuid.UUID, recent_deals: list[Deal],
+) -> list[DealHomeActivity]:
+    if not recent_deals:
+        return []
+    order = {deal.id: index for index, deal in enumerate(recent_deals)}
+    events = db.scalars(
+        select(DealEvent)
+        .where(DealEvent.workspace_id == workspace_id, DealEvent.deal_id.in_(order))
+        .order_by(
+            DealEvent.occurred_at.desc(), case(order, value=DealEvent.deal_id),
+            DealEvent.sequence.desc(), DealEvent.id,
+        )
+        .limit(3)
+    )
+    return [
+        DealHomeActivity(deal_id=event.deal_id, activity=_activity_response(event))
+        for event in events
+    ]
+
+
+def _home_contexts(
+    db: Session,
+    workspace_id: uuid.UUID,
+    deals: list[Deal],
+    actions: dict[uuid.UUID, ActionResponse],
+) -> dict[uuid.UUID, DealHomeContext]:
+    ids = [deal.id for deal in deals]
+    finding_ids = {action.finding_id for action in actions.values() if action.finding_id}
+    explanations = dict(db.execute(
+        select(Finding.id, Finding.explanation).where(
+            Finding.workspace_id == workspace_id, Finding.deal_id.in_(ids),
+            Finding.id.in_(finding_ids), Finding.is_current.is_(True),
+        )
+    ).all()) if finding_ids else {}
+    parties: dict[uuid.UUID, list[tuple[str, uuid.UUID, str]]] = {}
+    for deal_id, role, company_id, name in db.execute(
+        select(DealParty.deal_id, DealParty.role, Company.id, Company.legal_name)
+        .join(Company, and_(
+            Company.id == DealParty.company_id, Company.workspace_id == DealParty.workspace_id,
+        ))
+        .where(
+            DealParty.workspace_id == workspace_id,
+            DealParty.deal_id.in_(ids),
+            DealParty.role != "manufacturer",
+        )
+        .order_by(DealParty.id)
+    ):
+        parties.setdefault(deal_id, []).append((role, company_id, name))
+
+    contexts = {}
+    for deal_id, market, sku, purchase in db.execute(
+        select(Deal.id, Opportunity.market, Product.sku, purchase_schedule_payload(Deal))
+        .outerjoin(Opportunity, and_(
+            Opportunity.id == Deal.opportunity_id, Opportunity.workspace_id == Deal.workspace_id,
+        ))
+        .outerjoin(Product, and_(
+            Product.id == Deal.product_id, Product.workspace_id == Deal.workspace_id,
+        ))
+        .where(Deal.workspace_id == workspace_id, Deal.id.in_(ids))
+    ):
+        models = dict.fromkeys(
+            model.strip()
+            for item in (purchase or {}).get("items", [])
+            if isinstance(item, dict) and isinstance(model := item.get("model"), str) and model.strip()
+        )
+        contacts = parties.get(deal_id, [])
+        action = actions.get(deal_id)
+        contexts[deal_id] = DealHomeContext(
+            buyer_name=next((name for role, _, name in contacts if role == "buyer"), None),
+            model=" / ".join(models) or sku or "",
+            market=market,
+            company_ids=list(dict.fromkeys(company_id for _, company_id, _ in contacts)),
+            action_explanation=explanations.get(action.finding_id) if action else None,
+        )
+    return contexts
 
 
 @router.get(

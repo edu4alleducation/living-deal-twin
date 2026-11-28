@@ -187,6 +187,14 @@ class DealDocument(StrictModel):
     units: int | None
 
 
+class DealHomeContext(StrictModel):
+    buyer_name: str | None
+    model: str
+    market: str | None
+    company_ids: list[uuid.UUID]
+    action_explanation: str | None
+
+
 class DealListItem(StrictModel):
     id: uuid.UUID
     title: str
@@ -197,13 +205,20 @@ class DealListItem(StrictModel):
     delivery_completed: bool = False
     recommendation_state: RecommendationState = RecommendationState.investigate
     next_action: ActionResponse | None = None
+    home_context: DealHomeContext | None = None
     updated_at: datetime
+
+
+class DealHomeActivity(StrictModel):
+    deal_id: uuid.UUID
+    activity: ActivityResponse
 
 
 class TwinListResponse(StrictModel):
     items: list[DealListItem]
     total: int = Field(ge=0)
     next_cursor: str | None = None
+    home_activity: list[DealHomeActivity] | None = None
 
 
 class PurchaseScheduleItem(StrictModel):

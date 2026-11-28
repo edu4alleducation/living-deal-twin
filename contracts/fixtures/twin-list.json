@@ -1,9 +1,11 @@
 {
+  "home_activity": null,
   "items": [
     {
       "commercial_stage": "evaluating",
       "counterparty_name": "Synthetic Procurement Counterparty (illustrative)",
       "delivery_completed": false,
+      "home_context": null,
       "id": "10000000-0000-4000-8000-000000000001",
       "next_action": null,
       "recommendation_state": "investigate",

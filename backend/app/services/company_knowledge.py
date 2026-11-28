@@ -33,6 +33,10 @@ def company_profile(db: Session, workspace_id: UUID, company_id: UUID) -> dict:
             Workspace.id == workspace_id,
         )
     )
+    return company_profile_from_registry(profiles, company_id)
+
+
+def company_profile_from_registry(profiles: object, company_id: UUID) -> dict:
     profile = profiles.get(str(company_id)) if isinstance(profiles, dict) else None
     return deepcopy(profile) if isinstance(profile, dict) else {}
 
@@ -43,8 +47,11 @@ def company_records(
     company_id: UUID,
     collection: str,
     status: str | None = None,
+    *,
+    profile: dict | None = None,
 ) -> list[dict]:
-    profile = company_profile(db, workspace_id, company_id)
+    if profile is None:
+        profile = company_profile(db, workspace_id, company_id)
     items = profile.get(collection, [])
     if not isinstance(items, list):
         return []

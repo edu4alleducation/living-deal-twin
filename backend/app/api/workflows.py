@@ -45,7 +45,11 @@ from app.db.workflows import CaseJob, EvidenceDocument
 from app.errors import APIError
 from app.integrations.providers import ProviderClient
 from app.services import mutations
-from app.services.company_knowledge import company_records
+from app.services.company_knowledge import (
+    COMPANY_KNOWLEDGE_KEY,
+    company_profile_from_registry,
+    company_records,
+)
 from app.services.deal_reset import calendar_cleanup_status, cleanup_deal_files, reset_deals
 from app.services.demo_reset import BASELINE, reset_demo
 from app.services.documents import MAX_PDF_BYTES, PrivateStorage
@@ -407,14 +411,14 @@ def company_detail(
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
 ) -> CompanyDetail:
-    company = db.scalar(
-        select(Company).where(
-            Company.id == company_id,
-            Company.workspace_id == identity.workspace_id,
-        )
-    )
-    if company is None:
+    company_row = db.execute(
+        select(Company, Workspace.setup[COMPANY_KNOWLEDGE_KEY])
+        .join(Workspace, Workspace.id == Company.workspace_id)
+        .where(Company.id == company_id, Company.workspace_id == identity.workspace_id)
+    ).one_or_none()
+    if company_row is None:
         raise APIError(404, "not_found", "Company not found", {})
+    company, profiles = company_row
     party_deals = (
         select(DealParty.deal_id)
         .where(
@@ -442,7 +446,10 @@ def company_detail(
         linked_deals=[
             LinkedDeal(id=row.id, title=row.title) for row in linked_rows if row.id is not None
         ],
-        identifiers=company_records(db, identity.workspace_id, company_id, "identifiers"),
+        identifiers=company_records(
+            db, identity.workspace_id, company_id, "identifiers",
+            profile=company_profile_from_registry(profiles, company_id),
+        ),
     )
 
 

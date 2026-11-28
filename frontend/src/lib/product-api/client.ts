@@ -204,10 +204,21 @@ const uncachedProductApi = {
         company_id?: string;
         cursor?: string;
         limit?: number;
-    } = {}): Promise<CountedPage<DealListItem>> => {
+        include_home?: "true";
+    } = {}): Promise<CountedPage<DealListItem> & { homeActivity?: { dealId: string; activity: Activity }[] }> => {
         const path = '/deals' + query(filters);
-        return request<Schemas["TwinListResponse"] | CountedPage<DealListItem>>(path).then(result =>
-            source === "backend" ? { items: (result as Schemas["TwinListResponse"]).items.map(backendDealListItem), next_cursor: result.next_cursor ?? null, total: result.total } : result as CountedPage<DealListItem>);
+        return request<Schemas["TwinListResponse"] | CountedPage<DealListItem>>(path).then(result => {
+            if (source !== "backend") return result as CountedPage<DealListItem>;
+            const page = result as Schemas["TwinListResponse"];
+            return {
+                items: page.items.map(backendDealListItem),
+                next_cursor: page.next_cursor ?? null,
+                total: page.total,
+                homeActivity: page.home_activity?.map(
+                    event => ({ dealId: event.deal_id, activity: backendActivity(event.activity) }),
+                ),
+            };
+        });
     },
     async getDeal(dealId: string): Promise<DealDetail> {
         const result = await request<Schemas["DealDetail"] | DealDetail>('/deals/' + id(dealId) + '?include_activity=false');

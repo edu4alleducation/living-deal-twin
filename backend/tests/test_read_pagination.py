@@ -415,6 +415,40 @@ def test_deal_list_reads_page_names_actions_and_total_in_one_query(read_api) -> 
     assert response.json()["items"][0]["next_action"]["title"] == "Review buyer terms"
 
 
+def test_home_deal_list_includes_compact_context_for_its_page(read_api) -> None:
+    client, engine, first_deal_id, _deal_ids = read_api
+    with Session(engine) as db:
+        opportunity = db.get(Deal, first_deal_id).opportunity_id
+        db.get(Opportunity, opportunity).market = "Germany"
+        db.add(DealEvent(
+            id=uuid.uuid4(), workspace_id=WORKSPACE_A, deal_id=first_deal_id,
+            revision=2, sequence=99, kind="enquiry.purchase_schedule",
+            actor_id=USER_ID, payload_json={"items": [{"model": "P100"}, {"model": "P100"}]},
+            occurred_at=datetime(2026, 1, 2, tzinfo=UTC),
+        ))
+        db.commit()
+
+    with _queries(engine) as statements:
+        response = client.get("/api/v1/deals?status=active&limit=3&include_home=true")
+    assert response.status_code == 200, response.text
+    items = response.json()["items"]
+    assert len(items) == 3
+    assert len(statements) <= 4
+    assert items[0]["home_context"] == {
+        "buyer_name": "Buyer Equal",
+        "model": "P100",
+        "market": "Germany",
+        "company_ids": [str(COMPANY_START)],
+        "action_explanation": None,
+    }
+    recent = response.json()["home_activity"]
+    assert len(recent) == 3
+    assert recent[0]["deal_id"] == str(first_deal_id)
+    assert recent[0]["activity"]["kind"] == "enquiry.purchase_schedule"
+    assert {event["deal_id"] for event in recent} <= {item["id"] for item in items}
+    assert client.get("/api/v1/deals?limit=1").json()["items"][0].get("home_context") is None
+
+
 def test_counterparty_name_keeps_party_id_order_across_roles(read_api) -> None:
     client, engine, first_deal_id, _deal_ids = read_api
     partner_company_id = uuid.UUID("85000000-0000-4000-8000-000000000001")

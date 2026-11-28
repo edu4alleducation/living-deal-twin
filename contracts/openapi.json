@@ -1775,6 +1775,84 @@
         "title": "DealEdit",
         "type": "object"
       },
+      "DealHomeActivity": {
+        "additionalProperties": false,
+        "properties": {
+          "activity": {
+            "$ref": "#/components/schemas/ActivityResponse"
+          },
+          "deal_id": {
+            "format": "uuid",
+            "title": "Deal Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deal_id",
+          "activity"
+        ],
+        "title": "DealHomeActivity",
+        "type": "object"
+      },
+      "DealHomeContext": {
+        "additionalProperties": false,
+        "properties": {
+          "action_explanation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action Explanation"
+          },
+          "buyer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Name"
+          },
+          "company_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Company Ids",
+            "type": "array"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "buyer_name",
+          "model",
+          "market",
+          "company_ids",
+          "action_explanation"
+        ],
+        "title": "DealHomeContext",
+        "type": "object"
+      },
       "DealListItem": {
         "additionalProperties": false,
         "properties": {
@@ -1797,6 +1875,16 @@
             "default": false,
             "title": "Delivery Completed",
             "type": "boolean"
+          },
+          "home_context": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DealHomeContext"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "format": "uuid",
@@ -6132,6 +6220,20 @@
       "TwinListResponse": {
         "additionalProperties": false,
         "properties": {
+          "home_activity": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DealHomeActivity"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Activity"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/DealListItem"
@@ -9380,6 +9482,16 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_home",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Home",
+              "type": "boolean"
             }
           },
           {

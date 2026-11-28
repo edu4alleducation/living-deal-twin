@@ -88,16 +88,17 @@ export function buildHomeAttention(deal: DealListItem, detail: DealDetail | unde
   const disruption = order?.record.disruption;
   const replan = needsReplan(order);
   const explanation = replan ? shown(disruption?.buyer_video_declined?.text) || shown(disruption?.reported.text)
-    : shown(finding?.explanation);
+    : shown(deal.home_context?.action_explanation ?? finding?.explanation);
   const label = replan ? "待重排" : order?.assignment?.mode === "remote_pending" ? "待确认"
     : deal.active_jobs.some(job => job.status === "needs_review") ? "待复核"
     : commercial?.phase === "awaiting_buyer" ? "待买方确认"
     : commercial?.record.order ? "待处理" : "待核验";
-  return { id: deal.id, title: deal.title, company: buyer(deal, detail), model: homeModel(detail), label,
+  return { id: deal.id, title: deal.title, company: deal.home_context?.buyer_name || buyer(deal, detail),
+    model: deal.home_context?.model ?? homeModel(detail), label,
     action: explanation || getListNextStep(deal), steps: homeSteps(commercial, order) };
 }
 
-export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, details: Map<string, DealDetail>) {
+export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, details: Map<string, DealDetail>, deals: DealListItem[] = []) {
   const start = new Date(`${homeDayKey(now)}T00:00:00+08:00`);
   const days: HomeDay[] = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(start.getTime() + index * 86_400_000);
@@ -106,17 +107,19 @@ export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, deta
       today: index === 0, hasDelivery: false };
   });
   const deliveries: HomeDelivery[] = [];
+  const contexts = new Map(deals.map(deal => [deal.id, deal.home_context]));
   for (const order of schedule?.orders ?? []) {
     if (order.record.rejected || ("completion" in order.record && order.record.completion)) continue;
     const detail = details.get(order.deal_id);
-    const company = buyer({ title: order.title, counterparty_name: null }, detail);
+    const context = contexts.get(order.deal_id);
+    const company = context?.buyer_name || buyer({ title: order.title, counterparty_name: null }, detail);
     const slot = order.assignment?.slot ?? order.infeasible_slot;
     const replan = needsReplan(order);
     const add = (kind: HomeDelivery["kind"], at: string, title: string, status: string, end?: string) => {
       if (!validDate(at)) return;
       const key = homeDayKey(at);
       if (key < days[0].key || key > days[6].key) return;
-      deliveries.push({ id: `${order.deal_id}:${kind}`, kind, title, model: homeModel(detail), dateKey: key,
+      deliveries.push({ id: `${order.deal_id}:${kind}`, kind, title, model: context?.model ?? homeModel(detail), dateKey: key,
         dateLabel: dateFormat.format(new Date(at)), timeLabel: `${timeFormat.format(new Date(at))}${end && validDate(end) ? `—${timeFormat.format(new Date(end))}` : ""}`,
         sortAt: at, status });
     };
@@ -137,7 +140,7 @@ export function buildHomeMarkets(deals: DealListItem[], details: Map<string, Dea
   const active = activeHomeDeals(deals);
   const counts = new Map<string, { code: string; label: string; count: number }>();
   for (const deal of active) {
-    const value = details.get(deal.id)?.opportunity?.market?.trim() ?? "";
+    const value = (deal.home_context?.market ?? details.get(deal.id)?.opportunity?.market)?.trim() ?? "";
     const known = markets.find(market => [market.code, market.name, market.english, ...market.aliases].some(alias => alias.toLocaleLowerCase() === value.toLocaleLowerCase()));
     const region = known ? { code: known.code, label: known.name } : recognizedRegion(value);
     const code = region?.code ?? "unknown";
