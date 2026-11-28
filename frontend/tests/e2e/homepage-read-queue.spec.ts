@@ -15,7 +15,7 @@ test('homepage detail, workflow, and activity reads share a two-request limit', 
     } finally { active--; }
   });
   await page.goto('/');
-  for (const name of ['需要你关注', '最新变化', '全球合规']) {
+  for (const name of ['待处理', '最新变化', '市场分布']) {
     await expect(page.getByRole('region', { name, exact: true })).toHaveAttribute('aria-busy', 'false');
   }
   expect(reads).toBeGreaterThanOrEqual(6);
@@ -31,7 +31,7 @@ test('a transient workflow read failure is retried before displaying a warning',
     } else await route.continue();
   });
   await page.goto('/');
-  const attention = page.getByRole('region', { name: '需要你关注', exact: true });
+  const attention = page.getByRole('region', { name: '待处理', exact: true });
   await expect(attention).toHaveAttribute('aria-busy', 'false');
   expect(failed).toBeTruthy();
   await expect(attention.getByRole('alert')).toHaveCount(0);

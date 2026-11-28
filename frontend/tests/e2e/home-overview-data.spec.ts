@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test';
 import backendTwin from '../../../contracts/fixtures/twin-detail.json';
 import twinList from '../../../contracts/fixtures/twin-list.json';
 import { backendDeal, backendDealListItem } from '../../src/lib/product-api/backend';
-import { buildHomeAttention, buildHomeCalendar, buildHomeChange, buildHomeMarkets, homeSteps, selectHomeAttention } from '../../src/lib/home-overview-data';
-import type { HomeCommercial, HomeSchedule } from '../../src/lib/home-overview-data';
+import { buildHomeAttention, buildHomeCalendar, buildHomeChange, buildHomeMarkets, selectHomeAttention } from '../../src/lib/home-overview-data';
+import type { HomeSchedule } from '../../src/lib/home-overview-data';
 import type { Activity, DealDetail } from '../../src/lib/product-api/types';
 import type { components } from '../../src/lib/generated/api';
 
@@ -32,8 +32,8 @@ test('calendar uses seven Shanghai dates and distinguishes acceptance from plann
   expect(calendar.days[0]).toMatchObject({ key: '2026-11-27', weekday: '周五', today: true });
   expect(calendar.days[6].key).toBe('2026-12-03');
   expect(calendar.deliveries).toMatchObject([
-    { kind: 'acceptance', dateKey: '2026-12-02', timeLabel: '13:00—15:00', status: '已排程' },
-    { kind: 'freight', dateKey: '2026-12-02', timeLabel: '17:00', title: '优先空运', status: '计划发运' },
+    { kind: 'acceptance', dealId: deal.id, dateKey: '2026-12-02', timeLabel: '13:00—15:00', status: '已排程' },
+    { kind: 'freight', dealId: deal.id, dateKey: '2026-12-02', timeLabel: '17:00', title: '优先空运', status: '计划发运' },
   ]);
 });
 
@@ -41,13 +41,6 @@ test('a provenance tag is not treated as a geographic market', () => {
   const tagged = { ...detail, opportunity: { ...detail.opportunity!, market: 'synthetic' } };
   expect(buildHomeMarkets([deal], new Map([[deal.id, tagged]])).marketDistribution)
     .toEqual([{ code: 'unknown', label: '未知市场', count: 1, percent: 100 }]);
-});
-
-test('an agreed order reaches acceptance without pretending acceptance has completed', () => {
-  const commercial: HomeCommercial = { revision: 1, phase: 'ongoing', record: { quote: receipt, order: receipt }, blockers: [], screening_hold: false };
-  expect(homeSteps(commercial, schedule.orders[0])).toEqual(['complete', 'complete', 'complete', 'current']);
-  expect(homeSteps({ ...commercial, phase: 'review', record: {}, blockers: ['缺少测试证据'] })).toEqual(['complete', 'current', 'pending', 'pending']);
-  expect(homeSteps()).toEqual(['complete', 'unknown', 'unknown', 'unknown']);
 });
 
 test('a delivery requiring replanning enters attention even without an open next action', () => {
@@ -66,4 +59,5 @@ test('procurement updates display the recorded count and line items with actual 
   expect(change.subtitle).toContain('2 项采购明细');
   expect(change.details[0].value).toBe('HL-F160 · 120 台 · 工业泵');
   expect(change.timeLabel).toContain('10:46:15');
+  expect(change.compactTimeLabel).toBe('11/27 10:46');
 });

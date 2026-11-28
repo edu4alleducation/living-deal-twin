@@ -21,7 +21,7 @@ test('the same 3D dog looks across the page without changing position or renderi
   const settled = await frames();
   await page.waitForTimeout(250);
   expect(await frames()).toBe(settled);
-  await page.getByRole('region', { name: '需要你关注', exact: true }).locator('a[href^="/twins/"]').first().click();
+  await page.getByRole('region', { name: '待处理', exact: true }).locator('a[href^="/twins/"]').first().click();
   await expect(page).toHaveURL(/\/twins\//);
 });
 
@@ -34,6 +34,6 @@ test('reduced motion keeps the centre dog resting and the four panels usable', a
   await page.mouse.move(1200, 500);
   await page.mouse.move(100, 100);
   expect(await dog.getAttribute('data-yaw')).toBe(before);
-  await expect(page.getByRole('region', { name: '需要你关注', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: '全球合规', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '待处理', exact: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: '市场分布', exact: true })).toBeVisible();
 });

@@ -8,27 +8,18 @@ type Schemas = components["schemas"];
 export type HomeSchedule = Schemas["SharedSchedule"];
 export type HomeCommercial = Schemas["DeliveryCase"] | Schemas["HomeAttentionState"];
 type Order = Schemas["ScheduledOrder"];
-export type HomeStep = "complete" | "current" | "pending" | "unknown";
-export type HomeAttention = { id: string; title: string; company: string; model: string; action: string; label: string; steps: HomeStep[] };
+export type HomeAttention = { id: string; title: string; company: string; model: string; action: string; label: string };
 export type HomeDay = { key: string; weekday: string; day: string; dateLabel: string; today: boolean; hasDelivery: boolean };
-export type HomeDelivery = { id: string; title: string; model: string; dateLabel: string; dateKey: string; status: string;
+export type HomeDelivery = { id: string; dealId: string; dealTitle: string; buyer: string; title: string; model: string; dateKey: string; status: string;
   kind: "acceptance" | "freight"; timeLabel: string; sortAt: string };
 export type HomeChange = { id: string; title: string; summary: string; subtitle: string; dealTitle: string; occurredAt: string;
-  timeLabel: string; actor: string; actorLabel: string; details: Array<{ label: string; value: string }> };
+  timeLabel: string; compactTimeLabel: string; actor: string; actorLabel: string; details: Array<{ label: string; value: string }> };
 export type HomeMarket = { code: string; label: string; count: number; percent: number };
-export type HomeOverview = { greeting: string; dateLabel: string; weekLabel: string; activeCount: number;
-  attentionCount: number; deliveryCount: number; attention: HomeAttention[]; days: HomeDay[]; deliveries: HomeDelivery[];
-  changes: HomeChange[]; marketCount: number; companyCount: number; marketDistribution: HomeMarket[]; unknownMarketCount: number };
+export type HomeOverview = { activeCount: number; attention: HomeAttention[]; days: HomeDay[]; deliveries: HomeDelivery[];
+  changes: HomeChange[]; marketCount: number; marketDistribution: HomeMarket[]; unknownMarketCount: number };
 
 export const homeZone = "Asia/Shanghai";
-export function homeGreeting(now: Date, name: string) {
-  const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: homeZone, hour: "2-digit", hourCycle: "h23" }).format(now));
-  const greeting = hour >= 5 && hour < 12 ? "早上好" : hour >= 12 && hour < 18 ? "下午好" : "晚上好";
-  return name.trim() ? `${greeting}，${name.trim()}` : greeting;
-}
-
 const keyFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: homeZone, year: "numeric", month: "2-digit", day: "2-digit" });
-const dateFormat = new Intl.DateTimeFormat("zh-CN", { timeZone: homeZone, month: "long", day: "numeric" });
 const compactDate = new Intl.DateTimeFormat("en-GB", { timeZone: homeZone, month: "2-digit", day: "2-digit" });
 const timeFormat = new Intl.DateTimeFormat("en-GB", { timeZone: homeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 const activityTime = new Intl.DateTimeFormat("zh-CN", { timeZone: homeZone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
@@ -69,32 +60,23 @@ function buyer(deal: Pick<DealListItem, "title" | "counterparty_name">, detail?:
   return detail?.parties.find(party => party.role === "buyer")?.company_name || deal.counterparty_name || deal.title;
 }
 
-export function homeSteps(commercial?: HomeCommercial, order?: Order): HomeStep[] {
-  if (!commercial) return ["complete", "unknown", "unknown", "unknown"];
-  const ordered = "record" in commercial ? Boolean(commercial.record.order) : commercial.has_order;
-  const quoted = "record" in commercial ? Boolean(commercial.record.quote) : commercial.has_quote;
-  const ready = "record" in commercial ? !commercial.screening_hold && commercial.blockers.length === 0 : commercial.ready;
-  const verification: HomeStep = ready && (quoted || commercial.phase === "review") ? "complete" : "current";
-  const quote: HomeStep = ordered ? "complete" : verification === "complete" ? "current" : "pending";
-  const completed = order && "completion" in order.record && Boolean(order.record.completion);
-  return ["complete", verification, quote, completed ? "complete" : ordered ? "current" : "pending"];
-}
-
 export function buildHomeAttention(deal: DealListItem, detail: DealDetail | undefined,
   commercial: HomeCommercial | undefined, order: Order | undefined): HomeAttention {
   const sourceAction = detail?.actions.find(action => action.id === deal.next_action?.id);
   const finding = detail?.findings.find(item => item.id === sourceAction?.finding_id && item.is_current);
   const disruption = order?.record.disruption;
   const replan = needsReplan(order);
-  const explanation = replan ? shown(disruption?.buyer_video_declined?.text) || shown(disruption?.reported.text)
-    : shown(deal.home_context?.action_explanation ?? finding?.explanation);
+  const explanation = shown(deal.home_context?.action_explanation ?? finding?.explanation);
+  const action = replan
+    ? disruption?.buyer_video_declined ? "确认新的现场验收时段" : "选择新的验收安排"
+    : explanation || getListNextStep(deal);
   const label = replan ? "待重排" : order?.assignment?.mode === "remote_pending" ? "待确认"
     : deal.active_jobs.some(job => job.status === "needs_review") ? "待复核"
     : commercial?.phase === "awaiting_buyer" ? "待买方确认"
     : commercial && ("record" in commercial ? commercial.record.order : commercial.has_order) ? "待处理" : "待核验";
   return { id: deal.id, title: deal.title, company: deal.home_context?.buyer_name || buyer(deal, detail),
     model: deal.home_context?.model ?? homeModel(detail), label,
-    action: explanation || getListNextStep(deal), steps: homeSteps(commercial, order) };
+    action };
 }
 
 export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, details: Map<string, DealDetail>, deals: DealListItem[] = []) {
@@ -118,21 +100,21 @@ export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, deta
       if (!validDate(at)) return;
       const key = homeDayKey(at);
       if (key < days[0].key || key > days[6].key) return;
-      deliveries.push({ id: `${order.deal_id}:${kind}`, kind, title, model: context?.model ?? homeModel(detail), dateKey: key,
-        dateLabel: dateFormat.format(new Date(at)), timeLabel: `${timeFormat.format(new Date(at))}${end && validDate(end) ? `—${timeFormat.format(new Date(end))}` : ""}`,
+      deliveries.push({ id: `${order.deal_id}:${kind}`, dealId: order.deal_id, dealTitle: order.title, buyer: company,
+        kind, title, model: context?.model ?? homeModel(detail), dateKey: key, timeLabel: `${timeFormat.format(new Date(at))}${end && validDate(end) ? `—${timeFormat.format(new Date(end))}` : ""}`,
         sortAt: at, status });
     };
     if (slot) {
       const video = order.assignment?.mode === "remote" || order.assignment?.mode === "remote_pending";
-      add("acceptance", slot.start, `${company} · ${video ? "视频验收" : "现场验收"}`,
+      add("acceptance", slot.start, video ? "视频验收" : "现场验收",
         replan ? "待重排" : order.assignment?.mode === "remote_pending" ? "待确认" : "已排程", slot.end);
     }
     const freight = order.assignment?.freight;
-    if (freight) add("freight", freight.departure, freight.label || `${company} · 发运计划`, replan ? "待重排" : "计划发运");
+    if (freight) add("freight", freight.departure, freight.label || "发运计划", replan ? "待重排" : "计划发运");
   }
   deliveries.sort((a, b) => Date.parse(a.sortAt) - Date.parse(b.sortAt));
   for (const day of days) day.hasDelivery = deliveries.some(event => event.dateKey === day.key);
-  return { days, deliveries, weekLabel: `${dateFormat.format(start)} — ${dateFormat.format(new Date(start.getTime() + 6 * 86_400_000))}` };
+  return { days, deliveries };
 }
 
 export function buildHomeMarkets(deals: DealListItem[], details: Map<string, DealDetail>) {
@@ -198,5 +180,7 @@ export function buildHomeChange(event: Activity, deal: DealListItem): HomeChange
   }
   return { id: `${deal.id}:${event.id}`, title: purchase ? "记录采购明细" : summary.length > 24 ? activityDisplayTitle({ ...event, summary: "" }) : activityDisplayTitle(event), summary,
     subtitle: purchase && items.length ? `${deal.title} · ${items.length} 项采购明细` : deal.title || company,
-    dealTitle: deal.title, occurredAt: event.occurred_at, timeLabel: activityTime.format(new Date(event.occurred_at)), actor, actorLabel, details };
+    dealTitle: deal.title, occurredAt: event.occurred_at, timeLabel: activityTime.format(new Date(event.occurred_at)),
+    compactTimeLabel: `${homeDayKey(event.occurred_at).slice(5).replace("-", "/")} ${timeFormat.format(new Date(event.occurred_at))}`,
+    actor, actorLabel, details };
 }

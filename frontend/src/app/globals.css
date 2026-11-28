@@ -602,25 +602,13 @@ a.signal-card:hover {
   }
 }
 
-/* Homepage composition follows the compact workspace reference. */
-.signal-app[data-page="/"] {
-  background: linear-gradient(105deg, #181d27, #1d2330);
-}
-.signal-app[data-page="/"] > .signal-main {
-  padding: 33px 25px 27px 20px;
-}
+/* Homepage workspace. */
+.signal-app[data-page="/"] { background: linear-gradient(125deg, #101725, #172335 62%, #111a28); }
+.signal-app[data-page="/"] > .signal-main { padding: 24px clamp(16px, 2.3vw, 42px); }
+
 @media (max-width: 700px) {
-  .signal-app[data-page="/"] > .signal-main { padding: 18px 12px 24px; }
+  .signal-app[data-page="/"] > .signal-main { padding: 16px 12px 24px; }
 }
-
-@media (min-width: 861px) {
-  .signal-app[data-page="/"] > .signal-main { display: flex; align-items: center; justify-content: center; padding-bottom: 33px; }
-}
-
-@media (min-width: 861px) {
-  .signal-app[data-page="/"] > .signal-main { padding-top: 24px; padding-bottom: 24px; }
-}
-
-@media (min-width: 861px) and (max-height: 700px) {
+@media (min-width: 861px) and (max-height: 740px) {
   .signal-app[data-page="/"] > .signal-main { padding-block: 1rem; }
 }

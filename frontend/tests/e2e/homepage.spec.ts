@@ -12,7 +12,7 @@ test('ordinary sign-in lands on the overview and keeps explicit deep links', asy
   await page.goto('/sign-in');
   await page.getByRole('link', { name: '继续本地工作区' }).click();
   await expect(page).toHaveURL('/');
-  await expect(page.getByRole('heading', { name: '需要你关注', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '待处理', exact: true })).toBeVisible();
   await page.goto('/sign-in?return_to=%2Fschedule');
   const start = page.locator('a[href^="/api/v1/auth/feishu/start"]');
   expect(new URL((await start.getAttribute('href'))!, 'http://localhost').searchParams.get('return_to')).toBe('/schedule');
@@ -20,7 +20,7 @@ test('ordinary sign-in lands on the overview and keeps explicit deep links', asy
 
 test('overview attention, calendar and globe reach their own destinations', async ({ page }) => {
   await page.goto('/');
-  const attention = page.getByRole('region', { name: '需要你关注', exact: true });
+  const attention = page.getByRole('region', { name: '待处理', exact: true });
   const twin = attention.locator('a[href^="/twins/"]').first();
   await expect(twin).toBeVisible();
   const destination = await twin.getAttribute('href');
@@ -59,7 +59,7 @@ test('recent changes remain loading until their activity reads finish', async ({
   await page.goto('/');
   const changes = page.getByRole('region', { name: '最新变化', exact: true });
   try {
-    await expect(page.getByRole('region', { name: '需要你关注', exact: true }).locator('a[href^="/twins/"]').first()).toBeVisible();
+    await expect(page.getByRole('region', { name: '待处理', exact: true }).locator('a[href^="/twins/"]').first()).toBeVisible();
     await expect(changes).toHaveAttribute('aria-busy', 'true');
     await expect(changes.getByText('暂无变化', { exact: true })).toHaveCount(0);
   } finally {
@@ -71,7 +71,7 @@ test('recent changes remain loading until their activity reads finish', async ({
 test('overview remains usable on a narrow screen', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: '需要你关注', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '待处理', exact: true })).toBeVisible();
   await expect(page.getByRole('link', { name: '查看全球合规' })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
 });
@@ -83,9 +83,11 @@ test('calendar shows acceptance and planned freight on the selected Shanghai dat
     const schedule = await response.json();
     const order = schedule.orders.find((item: { assignment?: unknown }) => item.assignment);
     expect(order).toBeTruthy();
+    order.assignment.mode = 'onsite';
     order.assignment.slot.start = '2026-12-02T05:00:00Z';
     order.assignment.slot.end = '2026-12-02T07:00:00Z';
     order.assignment.freight.departure = '2026-12-02T09:00:00Z';
+    order.assignment.freight.label = '优先空运';
     order.record.completion = null;
     order.record.rejected = null;
     order.infeasible_slot = null;
@@ -94,13 +96,15 @@ test('calendar shows acceptance and planned freight on the selected Shanghai dat
   });
   await page.goto('/');
   const calendar = page.getByRole('region', { name: '交付排程', exact: true });
-  await expect(calendar.getByText('周五', { exact: true })).toBeVisible();
+  await expect(calendar.getByRole('button', { name: /周五 11\/27/ })).toBeVisible();
   await expect(calendar.locator('[aria-current="date"]')).toContainText('27');
   await calendar.getByRole('button', { name: /周三 12\/02/ }).click();
   await expect(calendar).toContainText('13:00—15:00');
   await expect(calendar).toContainText('17:00');
   await expect(calendar).toContainText('验收');
   await expect(calendar).toContainText('计划发运');
+  await expect(calendar.getByRole('link', { name: /现场验收/ })).toHaveCount(1);
+  await expect(calendar.getByRole('link', { name: /优先空运/ })).toHaveCount(1);
 });
 
 test('a failed schedule read stays visible while the Twin queue remains usable', async ({ page }) => {
@@ -108,7 +112,7 @@ test('a failed schedule read stays visible while the Twin queue remains usable',
     json: { error: { code: 'provider_unavailable', message: 'Schedule unavailable' } } }));
   await page.goto('/');
   await expect(page.getByText('排程暂时无法读取', { exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: '需要你关注', exact: true }).locator('a[href^="/twins/"]').first()).toBeVisible();
+  await expect(page.getByRole('region', { name: '待处理', exact: true }).locator('a[href^="/twins/"]').first()).toBeVisible();
 });
 
 test('attention includes a priority Twin returned on a later API page', async ({ page }) => {
@@ -124,7 +128,7 @@ test('attention includes a priority Twin returned on a later API page', async ({
       next_cursor: secondPage ? null : 'home-next', total: source.items.length + 1 } });
   });
   await page.goto('/');
-  const attention = page.getByRole('region', { name: '需要你关注', exact: true });
+  const attention = page.getByRole('region', { name: '待处理', exact: true });
   await expect(attention.getByText('分页后的优先商机', { exact: true })).toBeVisible();
   await expect(attention.locator('a[href="/twins/10000000-0000-4000-8000-000000000099"]')).toBeVisible();
 });
@@ -133,7 +137,7 @@ test('unavailable workflow details show a warning while the Twin links remain us
   await page.route('**/api/v1/deals/*/delivery', route => route.fulfill({ status: 503,
     json: { error: { code: 'provider_unavailable', message: 'Delivery unavailable' } } }));
   await page.goto('/');
-  const attention = page.getByRole('region', { name: '需要你关注', exact: true });
+  const attention = page.getByRole('region', { name: '待处理', exact: true });
   await expect(attention.getByText('部分商机流程暂时无法读取', { exact: true })).toBeVisible();
   await expect(attention.locator('a[href^="/twins/"]').first()).toBeVisible();
 });

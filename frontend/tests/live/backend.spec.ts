@@ -49,7 +49,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
       role: "owner",
     });
     expect((await page.context().cookies()).some(cookie => cookie.name === "ldt_session" && cookie.httpOnly)).toBe(true);
-    for (const name of ["需要你关注", "最新变化", "全球合规"]) {
+    for (const name of ["待处理", "最新变化", "市场分布"]) {
       await expect(page.getByRole("region", { name, exact: true })).toHaveAttribute("aria-busy", "false");
     }
     expect(homeReads).toEqual([]);

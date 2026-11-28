@@ -8,7 +8,7 @@ for (const viewport of [{ width: 1280, height: 646 }, { width: 1468, height: 829
   test(`the four-panel composition fits ${viewport.width} × ${viewport.height}`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);
     await page.goto('/');
-    const panels = ['需要你关注', '交付排程', '最新变化', '全球合规'].map(name => page.getByRole('region', { name, exact: true }));
+    const panels = ['待处理', '交付排程', '最新变化', '市场分布'].map(name => page.getByRole('region', { name, exact: true }));
     for (const panel of panels) await expect(panel).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
     await expect(page.locator('[data-home-dog] [data-twin-dog]')).toHaveAttribute('data-state', 'ready', { timeout: 20_000 });
     const boxes = await Promise.all(panels.map(panel => panel.boundingBox()));
@@ -21,6 +21,7 @@ for (const viewport of [{ width: 1280, height: 646 }, { width: 1468, height: 829
     const [attention, schedule, changes] = boxes.map(box => box!);
     const dog = (await page.locator('[data-home-dog]').boundingBox())!;
     const model = (await page.locator('[data-home-dog] [data-twin-dog]').boundingBox())!;
+    expect(model.width).toBeLessThan(dog.width);
     expect(model.x + model.width / 2).toBeCloseTo(dog.x + dog.width / 2, 0);
     expect(model.y + model.height / 2).toBeCloseTo(dog.y + dog.height / 2, 0);
     expect(Math.abs(dog.x + dog.width / 2 - (attention.x + attention.width + schedule.x) / 2)).toBeLessThan(8);
@@ -34,11 +35,11 @@ for (const viewport of [{ width: 1280, height: 646 }, { width: 1468, height: 829
 test('mobile keeps the native dog and every panel readable without horizontal scrolling', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
-  await expect(page.getByRole('region', { name: '全球合规', exact: true })).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
+  await expect(page.getByRole('region', { name: '市场分布', exact: true })).toHaveAttribute('aria-busy', 'false', { timeout: 20_000 });
   const dog = page.locator('[data-home-dog] [data-twin-dog]');
   await dog.scrollIntoViewIfNeeded();
   await expect(dog).toHaveAttribute('data-state', 'ready', { timeout: 20_000 });
-  const globe = page.getByRole('link', { name: '查看全球合规' });
+  const globe = page.getByRole('link', { name: '打开全球合规地图' });
   await globe.scrollIntoViewIfNeeded();
   await globe.locator('img').evaluate((image: HTMLImageElement) => image.decode());
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy();
@@ -93,7 +94,7 @@ test('a populated short desktop keeps all panels in view and longer rows reachab
   });
 
   await page.goto('/');
-  const [attention, schedule, changes, compliance] = ['需要你关注', '交付排程', '最新变化', '全球合规']
+  const [attention, schedule, changes, compliance] = ['待处理', '交付排程', '最新变化', '市场分布']
     .map(name => page.getByRole('region', { name, exact: true }));
   for (const panel of [attention, schedule, changes, compliance]) {
     await expect(panel).toHaveAttribute('aria-busy', 'false');

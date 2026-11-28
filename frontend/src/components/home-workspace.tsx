@@ -17,22 +17,6 @@ import {
 
 import styles from "./home-workspace.module.css";
 
-type WorkflowState = "complete" | "current" | "pending" | "unknown";
-
-const workflowLabels = ["询盘", "核验", "报价", "验收"] as const;
-const workflowStateLabels: Record<WorkflowState, string> = {
-  complete: "已完成",
-  current: "进行中",
-  pending: "待开始",
-  unknown: "未知",
-};
-const workflowStateClasses: Record<WorkflowState, string> = {
-  complete: styles.stepComplete,
-  current: styles.stepCurrent,
-  pending: styles.stepPending,
-  unknown: styles.stepUnknown,
-};
-
 function present(value: string | null | undefined) {
   return value?.trim() ?? "";
 }
@@ -60,51 +44,22 @@ function EmptyMessage({ children }: { children: string }) {
   return <p className={styles.emptyMessage}>{children}</p>;
 }
 
-function WorkflowSteps({ steps }: { steps: HomeAttention["steps"] }) {
-  return (
-    <div className={styles.workflow} aria-label="询盘、核验、报价、验收流程">
-      {workflowLabels.map((label, index) => {
-        const state = (steps[index] ?? "unknown") as WorkflowState;
-        return (
-          <span key={label} className={`${styles.workflowStep} ${workflowStateClasses[state]}`}>
-            <span className={styles.stepDot} aria-hidden="true" />
-            <span className={styles.workflowLabel}>{label}</span>
-            <span className={styles.srOnly}>{workflowStateLabels[state]}</span>
-          </span>
-        );
-      })}
-    </div>
-  );
-}
-
 function AttentionRow({ item }: { item: HomeAttention }) {
   const company = present(item.company);
   const model = present(item.model);
-  const models = model.split(" / ").filter(Boolean);
-  const modelLabel = models.length > 1 ? `${models[0]} +${models.length - 1}` : model;
   const title = present(item.title);
-  const action = present(item.action);
+  const action = present(item.action).replace(/^请在飞书补充[：:]\s*/, "补充");
   const status = present(item.label);
-  let identity = title || company;
-  for (const sku of model.split(" / ").filter(Boolean)) {
-    if (identity.endsWith(` · ${sku}`)) identity = identity.slice(0, -sku.length - 3).trim();
-    if (identity.startsWith(`${sku} · `)) identity = identity.slice(sku.length + 3).trim();
-  }
-  const issue = action || company;
+  const identity = title || company;
+  const heading = [identity, identity === company ? model : ""].filter(Boolean).join(" · ");
   const statusClass = /重排|挂起/.test(status) ? styles.attentionStatusWarn : styles.attentionStatusBlue;
-  const fullIdentity = [identity, company !== identity ? company : "", model, status].filter(Boolean).join(" · ");
   return (
-    <Link href={`/twins/${item.id}`} className={styles.attentionRow} aria-label={[fullIdentity, issue].filter(Boolean).join("，")}>
-      <span className={styles.attentionCopy}>
-        <span className={styles.attentionIdentity} title={fullIdentity || undefined}>
-          {identity ? <strong title={fullIdentity}>{identity}</strong> : null}
-          {model ? <span className={styles.attentionModel} title={model}>{modelLabel}</span> : null}
-          {status ? <span className={`${styles.attentionStatus} ${statusClass}`}>{status}</span> : null}
-        </span>
-        {issue ? <span className={styles.attentionAction} title={issue}>{issue}</span> : null}
+    <Link href={`/twins/${item.id}`} className={styles.attentionRow}>
+      <span className={styles.attentionIdentity}>
+        <strong>{heading}</strong>
+        {status && <span className={`${styles.status} ${statusClass}`}>{status}</span>}
       </span>
-      <WorkflowSteps steps={item.steps} />
-      <span className={styles.rowArrow}><Icon name="arrow" size={14} /></span>
+      {action && <span className={styles.attentionAction}>{action}</span>}
     </Link>
   );
 }
@@ -116,13 +71,10 @@ function AttentionSection({ overview, loading, error, retry }: { overview: HomeO
       <div className={styles.panelHeader}>
         <Link href="/twins" className={styles.panelHeadingLink}>
           <Icon name="target" size={17} />
-          <h2 id="home-attention-heading">需要你关注</h2>
+          <h2 id="home-attention-heading">待处理</h2>
         </Link>
       </div>
-      <div className={styles.workflowLegend} aria-hidden="true">
-        {workflowLabels.map(label => <span key={label}>{label}</span>)}
-      </div>
-      {error ? <SectionError section="需要你关注" message={error} onRetry={retry} /> : null}
+      {error ? <SectionError section="待处理" message={error} onRetry={retry} /> : null}
       {loading ? <LoadingRows /> : items.length === 0 ? (error ? null : <EmptyMessage>暂无待处理事项</EmptyMessage>) : (
         <div className={styles.attentionList}>
           {items.map((item) => <AttentionRow key={item.id} item={item} />)}
@@ -146,32 +98,35 @@ function WeekDay({ day, selected, onSelect }: { day: HomeDay; selected: boolean;
       aria-label={label}
       onClick={onSelect}
     >
-      <span>{day.weekday}</span>
       <strong>{dateLabel}</strong>
       {day.hasDelivery ? <span className={styles.deliveryDot} role="img" aria-label="有排程" /> : null}
     </button>
   );
 }
 
-function DeliveryRow({ item }: { item: HomeDelivery }) {
-  const kindLabel = item.kind === "freight" ? "计划发运" : "验收";
-  const date = item.dateKey.slice(5).replace("-", "/");
-  const time = present(item.timeLabel) || date;
-  const model = present(item.model);
-  const status = present(item.status);
-  const linkLabel = [date, time, item.title, model, kindLabel, status].filter(Boolean).join("，");
+function DeliveryGroup({ items, showDealTitle }: { items: HomeDelivery[]; showDealTitle: boolean }) {
+  const first = items[0];
+  const sharedStatus = items.length > 1 && items.every(item => item.status === first.status) ? first.status : "";
+  const statusClass = (status: string) => status === "待重排" ? styles.attentionStatusWarn : styles.attentionStatusBlue;
   return (
-    <Link href="/schedule" className={styles.deliveryRow} aria-label={linkLabel}>
-      <time dateTime={item.sortAt || item.dateKey} className={styles.deliveryDate}>
-        {date ? <span>{date}</span> : null}
-        {time ? <span>{time}</span> : null}
-      </time>
-      <span className={styles.deliveryCopy}>
-        <span className={styles.deliveryTitleLine}><strong>{item.title}</strong></span>
-        {model ? <span className={styles.deliveryMeta}>{model}</span> : null}
-      </span>
-      {status ? <span className={styles.deliveryStatus} title={status}>{status}</span> : <span aria-hidden="true" />}
-    </Link>
+    <div className={styles.deliveryGroup}>
+      <div className={styles.deliveryHeading}>
+        <div>
+          <strong>{first.buyer}</strong>
+          {showDealTitle && <span>{first.dealTitle}</span>}
+          {first.model && <span>{first.model}</span>}
+        </div>
+        {sharedStatus && <span className={`${styles.status} ${statusClass(sharedStatus)}`}>{sharedStatus}</span>}
+      </div>
+      {items.map(item => (
+        <Link key={item.id} href="/schedule" className={styles.deliveryRow}
+          aria-label={[item.timeLabel, item.title, item.status, item.kind === "freight" ? "计划发运" : "验收"].join("，")}>
+          <time dateTime={item.sortAt}>{item.timeLabel}</time>
+          <strong>{item.title}</strong>
+          {!sharedStatus && <span className={`${styles.status} ${statusClass(item.status)}`}>{item.status}</span>}
+        </Link>
+      ))}
+    </div>
   );
 }
 
@@ -182,15 +137,22 @@ function ScheduleSection({ overview, loading, error, retry }: { overview: HomeOv
   const scheduledDay = days.find(day => deliveries.some(item => item.dateKey === day.key));
   const selectedDay = days.find(day => day.key === requestedDay) ?? scheduledDay ?? days.find(day => day.today) ?? days[0];
   const selectedDayKey = selectedDay?.key ?? null;
-  const selectedDeliveries = deliveries.filter(item => item.dateKey === selectedDayKey)
-    .sort((left, right) => Date.parse(left.sortAt) - Date.parse(right.sortAt));
+  const groups = new Map<string, HomeDelivery[]>();
+  for (const item of deliveries) {
+    if (item.dateKey !== selectedDayKey) continue;
+    const group = groups.get(item.dealId);
+    if (group) group.push(item);
+    else groups.set(item.dealId, [item]);
+  }
+  const buyerCounts = new Map<string, number>();
+  for (const [first] of groups.values()) buyerCounts.set(first.buyer, (buyerCounts.get(first.buyer) ?? 0) + 1);
 
   return (
     <section className={`${styles.panel} ${styles.schedulePanel}`} aria-labelledby="home-schedule-heading" aria-busy={loading}>
       <div className={styles.panelHeader}>
         <Link href="/schedule" className={styles.panelHeadingLink} aria-label="查看本周排程"><Icon name="calendar" size={17} /><h2 id="home-schedule-heading">交付排程</h2></Link>
+        <span className={styles.timeZone}>北京时间</span>
       </div>
-      <p className={styles.panelScope}><span>{overview?.weekLabel ?? (loading ? "正在读取本周" : "本周日期暂不可用")}</span><span>北京时间</span></p>
       {error ? <SectionError section="交付排程" message={error} onRetry={retry} /> : null}
       {loading && !overview ? <LoadingRows count={4} /> : days.length ? (
         <>
@@ -198,7 +160,9 @@ function ScheduleSection({ overview, loading, error, retry }: { overview: HomeOv
             {days.map(day => <WeekDay key={day.key} day={day} selected={day.key === selectedDayKey} onSelect={() => setSelectedDayKey(day.key)} />)}
           </div>
           <div className={styles.deliveryList}>
-            {selectedDeliveries.length ? selectedDeliveries.map(item => <DeliveryRow key={item.id} item={item} />) : (
+            {groups.size ? Array.from(groups, ([id, items]) => (
+              <DeliveryGroup key={id} items={items} showDealTitle={(buyerCounts.get(items[0].buyer) ?? 0) > 1} />
+            )) : (
               <EmptyMessage>{selectedDay ? `${selectedDay.dateLabel || selectedDay.day} 暂无排程` : "本周暂无排程"}</EmptyMessage>
             )}
           </div>
@@ -209,18 +173,11 @@ function ScheduleSection({ overview, loading, error, retry }: { overview: HomeOv
 }
 
 function ChangeRow({ item, onOpen }: { item: HomeChange; onOpen: (item: HomeChange, trigger: HTMLButtonElement) => void }) {
-  const subtitle = present(item.subtitle);
-  const actor = present(item.actorLabel) || present(item.actor);
-  const time = present(item.timeLabel) || present(item.occurredAt);
   return (
     <button type="button" className={styles.changeRow} onClick={(event) => onOpen(item, event.currentTarget)} aria-haspopup="dialog">
-      <time dateTime={item.occurredAt} className={styles.changeTime}>{time}</time>
-      <span className={styles.changeMarker} aria-hidden="true" />
-      <span className={styles.changeCopy}>
-        <strong>{item.title}</strong>
-        {subtitle ? <span>{subtitle}</span> : null}
-      </span>
-      {actor ? <span className={styles.changeActor} title={actor}>{actor}</span> : null}
+      <time dateTime={item.occurredAt}>{item.compactTimeLabel}</time>
+      <strong>{item.subtitle}</strong>
+      <span>{item.title}</span>
     </button>
   );
 }
@@ -241,43 +198,39 @@ function ChangesSection({ overview, loading, error, retry, onOpen }: { overview:
   );
 }
 
-function MarketBar({ code, label, count, percent }: { code: string; label: string; count: number; percent: number }) {
-  const marketLabel = code.toLowerCase() === "unknown" ? "未知市场" : present(label) || code;
-  const safePercent = Number.isFinite(percent) ? Math.min(100, Math.max(0, percent)) : 0;
-  const percentage = Number.isFinite(percent) ? `${percent}%` : "—";
+function MarketBar({ label, count, percent }: { label: string; count: number; percent: number }) {
   return (
-    <li className={styles.marketRow} title={`${marketLabel}：${count} 笔，${percentage}`}>
-      <span className={styles.marketLabel}>{marketLabel}</span>
-      <span className={styles.marketBar} aria-hidden="true"><span style={{ width: `${safePercent}%` }} /></span>
-      <span className={styles.marketValue}>{percentage}</span>
-      <span className={styles.srOnly}>{count} 笔</span>
+    <li className={styles.marketRow}>
+      <span>{label}</span>
+      <span className={styles.marketBar} aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
+      <span className={styles.marketValue}>{count} 笔</span>
     </li>
   );
 }
 
 function ComplianceSection({ overview, loading, marketsLoading, error, retry }: { overview: HomeOverview | null; loading: boolean; marketsLoading: boolean; error?: string; retry: () => void }) {
   const distribution = overview?.marketDistribution ?? [];
-  const total = error ? 0 : distribution.reduce((sum, market) => sum + (Number.isFinite(market.count) ? Math.max(0, market.count) : 0), 0);
   return (
     <section className={`${styles.panel} ${styles.compliancePanel}`} aria-labelledby="home-compliance-heading" aria-busy={loading || marketsLoading}>
       <div className={styles.panelHeader}>
-        <div className={styles.panelHeadingLabel}><Icon name="globe" size={17} /><h2 id="home-compliance-heading">全球合规</h2></div>
+        <div className={styles.panelHeadingLabel}><Icon name="globe" size={17} /><h2 id="home-compliance-heading">市场分布</h2></div>
+        <Link href="/compliance" className={styles.panelAction}><span>查看全球合规</span><span aria-hidden="true">↗</span></Link>
       </div>
-      {error ? <SectionError section="全球合规" message={error} onRetry={retry} /> : null}
-      {loading && !overview ? <LoadingRows count={3} /> : (
-        <Link href="/compliance" className={styles.complianceCard} aria-label="查看全球合规">
-          <div className={styles.complianceArt}>
-            <Image src="/artwork/home-compliance-globe-480.webp" alt="" fill sizes="150px" />
+      {error && <SectionError section="市场分布" message={error} onRetry={retry} />}
+      {marketsLoading ? <LoadingRows /> : !error && (
+        <div className={styles.complianceCard}>
+          <div className={styles.complianceVisual}>
+            <Link href="/compliance" className={styles.complianceArt} aria-label="打开全球合规地图">
+              <Image src="/artwork/home-compliance-globe-480.webp" alt="" fill sizes="160px" />
+            </Link>
+            <span>{overview?.activeCount ?? 0} 笔未归档</span>
           </div>
-          <div className={styles.complianceDistribution}>
-            <div className={styles.complianceSummary}>{marketsLoading ? "正在读取市场分布" : error ? "未归档商机分布暂不可用" : `未归档商机分布 · ${total} 笔`}</div>
-            {marketsLoading ? <LoadingRows count={3} /> : error ? <EmptyMessage>市场分布暂不可用</EmptyMessage> : distribution.length ? (
-              <ul className={styles.marketList}>
-                {distribution.map((market, index) => <MarketBar key={`${market.code}-${index}`} {...market} />)}
-              </ul>
-            ) : <EmptyMessage>暂无市场分布</EmptyMessage>}
-          </div>
-        </Link>
+          {distribution.length ? (
+            <ul className={styles.marketList}>
+              {distribution.map(market => <MarketBar key={market.code} {...market} />)}
+            </ul>
+          ) : <EmptyMessage>暂无市场分布</EmptyMessage>}
+        </div>
       )}
     </section>
   );
@@ -324,10 +277,9 @@ export function HomeWorkspace() {
   return (
     <div ref={pageRef} className={styles.page}>
       <header className={styles.masthead}>
-        <h1 className={styles.greeting}><span className={styles.srOnly}>工作概览 · </span>{overview?.greeting ?? "你好"}</h1>
         <Link href="/" className={styles.wordmark} aria-label="知球首页">
           <Image src="/artwork/navbar-dog-front-144.webp" width={38} height={38} alt="" unoptimized />
-          <span>知球</span>
+          <h1>知球</h1>
         </Link>
       </header>
       <div className={styles.grid}>

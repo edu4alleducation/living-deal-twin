@@ -5,8 +5,8 @@ import { useSession } from "@/components/app-shell";
 import { ApiError, getApiSource, invalidateApiRead, productApi } from "@/lib/product-api/client";
 import type { Activity, DealDetail, DealListItem } from "@/lib/product-api/types";
 import { activeHomeDeals, buildHomeAttention, buildHomeCalendar, buildHomeChange, buildHomeMarkets,
-  homeZone, homeGreeting, selectHomeAttention, type HomeChange, type HomeCommercial, type HomeOverview, type HomeSchedule } from "./home-overview-data";
-export type { HomeAttention, HomeChange, HomeDay, HomeDelivery, HomeOverview, HomeStep } from "./home-overview-data";
+  selectHomeAttention, type HomeChange, type HomeCommercial, type HomeOverview, type HomeSchedule } from "./home-overview-data";
+export type { HomeAttention, HomeChange, HomeDay, HomeDelivery, HomeOverview } from "./home-overview-data";
 
 type Errors = Partial<Record<"deals" | "attention" | "schedule" | "changes" | "markets", string>>;
 type State = {
@@ -55,7 +55,6 @@ export function useHomeOverview() {
   const { session } = useSession();
   const workspace = session?.workspace.id;
   const user = session?.user.id;
-  const name = session?.user.display_name ?? "";
   const scope = workspace && user ? `${workspace}:${user}` : null;
   const [state, setState] = useState<State>(initial);
   const [attempt, setAttempt] = useState(0);
@@ -181,13 +180,12 @@ export function useHomeOverview() {
     const markets = buildHomeMarkets(state.deals, state.details);
     const attention = selectHomeAttention(state.deals, state.schedule);
     const orders = new Map(state.schedule?.orders.map(order => [order.deal_id, order]) ?? []);
-    return { ...calendar, ...markets, greeting: homeGreeting(state.now, name),
-      dateLabel: new Intl.DateTimeFormat("zh-CN", { timeZone: homeZone, month: "long", day: "numeric", weekday: "long" }).format(state.now),
-      activeCount: state.deals.length, attentionCount: attention.length, deliveryCount: calendar.deliveries.filter(event => event.kind === "acceptance").length,
+    return {
+      ...calendar, ...markets, activeCount: state.deals.length,
       attention: attention.slice(0, 3).map(deal => buildHomeAttention(deal, state.details.get(deal.id), state.commercial.get(deal.id), orders.get(deal.id))),
-      changes: state.changes, companyCount: new Set(state.deals.flatMap(deal => deal.home_context?.company_ids
-        ?? state.details.get(deal.id)?.parties.filter(party => party.role !== "manufacturer").map(party => party.company_id) ?? [])).size };
-  }, [state, scope, name]);
+      changes: state.changes,
+    };
+  }, [state, scope]);
 
   function retry() {
     invalidateApiRead("listDeals", homeDealFilters());
