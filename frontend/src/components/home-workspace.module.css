@@ -249,6 +249,8 @@
   .dogDock { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); }
   .attentionList, .changesList { padding-inline-end: var(--clearance); }
   .deliveryList, .complianceCard, .compliancePanel .panelHeader { padding-inline-start: var(--clearance); }
+  .changeRow { grid-template-columns: 11.4ch minmax(0, 1fr) fit-content(10em); }
+  .changeRow strong, .changeRow > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .dogHalo::after { display: none; }
 }
 
@@ -268,6 +270,7 @@
 }
 @media (max-width: 480px) {
   .panelHeader h2 { font-size: 1.22em; }
+  .attentionIdentity { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .changeRow { grid-template-columns: 11.4ch minmax(0, 1fr); gap: .16em .55em; }
   .changeRow > span { grid-column: 2; }
   .deliveryRow { grid-template-columns: 11.3ch minmax(0, 1fr) auto; gap: .45em; }

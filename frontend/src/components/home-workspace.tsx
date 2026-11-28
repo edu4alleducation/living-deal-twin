@@ -176,8 +176,8 @@ function ChangeRow({ item, onOpen }: { item: HomeChange; onOpen: (item: HomeChan
   return (
     <button type="button" className={styles.changeRow} onClick={(event) => onOpen(item, event.currentTarget)} aria-haspopup="dialog">
       <time dateTime={item.occurredAt}>{item.compactTimeLabel}</time>
-      <strong>{item.subtitle}</strong>
-      <span>{item.title}</span>
+      <strong title={item.subtitle}>{item.subtitle}</strong>
+      <span title={item.title}>{item.title}</span>
     </button>
   );
 }
