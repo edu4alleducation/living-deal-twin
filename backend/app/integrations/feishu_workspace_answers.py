@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time
 from itertools import islice, zip_longest
@@ -142,8 +142,9 @@ Use deals for specific or multiple opportunities, blockers, statuses, owners and
 If a single deal question asks only for the existing inspection time or quote readiness,
 set current_fact to inspection or quote. Use none for alternatives, comparisons, explanations
 or speculative requests. Set refers_to_thread for a request about the current discussion.
-For a concise single-deal recap set current_fact=summary, including a recap that also asks
-what is missing. For a question only about missing or blocking evidence use missing.
+For a concise single-deal recap or a request for its recorded next actions set
+current_fact=summary, including a recap that also asks what is missing. For a question
+only about missing or blocking evidence use missing.
 For the quotation deadline use deadline; for the inspection and
 delivery dates together or the expected arrival alone use timeline. For a question asking
 which deal to handle first or which is most urgent, set portfolio=true and priority=true.
@@ -509,6 +510,7 @@ def _deal_sources(
         if not plan.portfolio and plan.current_fact != "none":
             direct = _recorded_fact(
                 db, plan.current_fact, deal, opportunity, delivery, order, question,
+                actions=actions,
             )
         sources.append(
             Source(
@@ -723,6 +725,8 @@ def _recorded_fact(
     delivery: DeliveryCase,
     order: ScheduledOrder | None,
     question: str,
+    *,
+    actions: Sequence[str] = (),
 ) -> str:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
     if kind in {"missing", "quote"}:
@@ -807,6 +811,11 @@ def _recorded_fact(
             lines.append(label + " / ".join(entries))
         readiness = "missing" if MISSING_REQUIREMENT.search(question) else "quote"
         lines.append(_recorded_fact(db, readiness, deal, opportunity, delivery, order, question))
+        shown = {*delivery.blockers, *delivery.exceptions}
+        if delivery.phase not in {"rejected", "completed"}:
+            next_steps = [action for action in dict.fromkeys(actions) if action not in shown]
+            if next_steps:
+                lines.append(("待办 · " if chinese else "Open actions · ") + " / ".join(next_steps))
         if delivery.phase == "ongoing":
             lines.append("订单履约中。" if chinese else "Order is in fulfillment.")
             lines.append(

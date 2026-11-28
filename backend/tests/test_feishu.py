@@ -25,6 +25,7 @@ from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity, get_current_iden
 from app.config import get_settings
 from app.db.base import Base
 from app.db.models import (
+    Action,
     Company,
     Deal,
     DealEvent,
@@ -642,11 +643,29 @@ def test_ask_uses_explicit_case_selection_and_cited_evidence(webhooks):
     client.post(f"{ROOT}/events", json=_message("open"))
     client.post(f"{ROOT}/events", json=_message("ask", question))
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
-    (analysis_request,) = settings.analysis_requests
+    (analysis_request,) = [item for item in settings.analysis_requests
+                           if item.get("purpose") != "workspace_query"]
     assert analysis_request["question"] == "有哪些已核实的数量材料？"
     assert 0 < len(analysis_request["sources"]) <= 6
     assert "材料支持有限的数量比较" in deliveries[-1]["content"]
     assert f"https://demo.example.test/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
+
+
+def test_summary_uses_current_deal_actions_when_asked_for_next_steps(webhooks):
+    client, settings, deliveries, _, sessions = webhooks
+    settings.zhihu_access_secret = SecretStr("mock-provider-secret")
+    question = "Which work should I pick up next on this deal?"
+    settings.workspace_plans[question] = {
+        "sources": ["deals"], "terms": [], "portfolio": False,
+        "date_order": "updated", "current_fact": "summary", "refers_to_thread": True,
+    }
+    with sessions.begin() as db:
+        db.get(Action, SYNTHETIC_ACTION_CLARIFY_ID).title = "Verify the lot markings with the warehouse"
+    client.post(f"{ROOT}/events", json=_message("open"))
+    client.post(f"{ROOT}/events", json=_message("summary-actions", {"text": f"/summary {question}"}))
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
+    assert "Verify the lot markings with the warehouse" in deliveries[-1]["content"]
+    assert f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
 
 
 def test_official_socket_dispatcher_reuses_authorized_inbox(webhooks):

@@ -2125,6 +2125,16 @@ def _response_for(
                 return _workspace_answer_card(
                     db, settings, upstream, identity, question, job=job, thread=deal,
                 )
+        else:
+            provider = ProviderClient(upstream.client, settings)
+            plan = plan_workspace_question(provider, question, has_thread=True)
+            if (
+                plan and plan.sources == ["deals"] and plan.current_fact != "none"
+                and not plan.portfolio and not plan.public_topic
+            ):
+                return _workspace_answer_card(
+                    db, settings, upstream, identity, question, job=job, thread=deal, plan=plan,
+                )
         sections, finding_key = answer_from_public_evidence(
             db,
             upstream.client,

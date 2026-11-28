@@ -64,7 +64,7 @@ test('mobile pages recover from an API error and show empty search and team sett
   await expect(page.locator('main')).toContainText('P100');
   await page.getByRole('button', { name: '用户菜单', exact: true }).click();
   await page.getByRole('menuitem', { name: '工作区设置', exact: true }).click();
-  await page.locator('a[href="/settings/connections"]').click();
+  await page.getByRole('link', { name: '查看连接', exact: true }).click();
   await expect(page.locator('main')).toContainText('海外业务协作群');
   await expect(page.locator('.product-theme')).toHaveCount(1);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
