@@ -1,9 +1,9 @@
 from datetime import datetime
 from typing import Literal
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile
-from pydantic import Field
+from pydantic import Field, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -342,8 +342,6 @@ def confirm_enquiry(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    from uuid import NAMESPACE_URL, uuid5
-
     require_editor(actor)
     conversations.lock_workspace(db, actor.workspace_id)
     row = conversations.get_conversation(db, actor, conversation_id)
@@ -383,3 +381,62 @@ def confirm_enquiry(
         previous = message.position
     db.commit()
     return queued_feed(db, row, background, settings, previous)
+
+
+@router.post(
+    "/conversations/{conversation_id}/lead-proposals/{position}/confirm",
+    response_model=ConversationFeed,
+)
+def confirm_manual_lead(
+    conversation_id: UUID,
+    position: int,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> ConversationFeed:
+    from app.api.workflows import CreateDeal, ManualLead, open_deal
+
+    require_editor(actor)
+    conversations.lock_workspace(db, actor.workspace_id)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    proposal = db.get(ConversationMessage, position)
+    if (
+        row.deal_id is not None
+        or row.archived_at is not None
+        or proposal is None
+        or proposal.conversation_id != row.id
+        or proposal.role != "assistant"
+        or proposal.channel != "web"
+        or proposal.pending_at is not None
+    ):
+        raise APIError(404, "lead_proposal_not_found", "商机草稿已失效。")
+    key = f"web:lead-proposal:{position}"
+    previous = db.scalar(
+        select(ConversationMessage.position).where(
+            ConversationMessage.conversation_id == row.id,
+            ConversationMessage.request_key == key,
+        )
+    )
+    if previous is None:
+        draft = proposal.details.get("manual_lead")
+        if not isinstance(draft, dict):
+            raise APIError(404, "lead_proposal_not_found", "商机草稿已失效。")
+        try:
+            lead = ManualLead.model_validate({
+                **draft,
+                "submission_id": uuid5(NAMESPACE_URL, f"{row.id}:{position}:manual-lead"),
+            })
+        except ValidationError as error:
+            raise APIError(422, "invalid_lead_proposal", "商机草稿资料不完整。") from error
+        created = open_deal(db, actor, CreateDeal(lead=lead))
+        proposal.details = {
+            name: value for name, value in proposal.details.items() if name != "manual_lead"
+        }
+        db.add(ConversationMessage(
+            conversation_id=row.id,
+            request_key=key,
+            role="assistant",
+            content=f"已创建商机：{created.title}。请补充原始询盘，并核对买方要求。",
+            details={"deal_id": str(created.id), "revision": created.revision},
+        ))
+    db.commit()
+    return feed(db, row)

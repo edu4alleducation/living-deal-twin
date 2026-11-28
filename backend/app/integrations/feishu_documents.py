@@ -197,7 +197,9 @@ INSTRUCTIONS = (
     "A buyer's requested minimum is sufficient for intake. It is not a completed test. "
     "Put further explicitly stated measured minimums in additional_criteria. "
     "A document has kind manual or certificate, verbatim model or null, "
-    "verbatim explicit language or null, and a verbatim quote. Extract each requested manual "
+    "verbatim explicit language or null, and a verbatim quote. Set model and language to null "
+    "unless each appears explicitly within that document requirement quote. Do not carry a model "
+    "from a separate product or performance statement. Extract each requested manual "
     "or certificate separately. The quote must include the specific document title, such as "
     "inspection certificate or installation manual. Factory acceptance evidence, witnessed "
     "test readings, and test results sheets are performance evidence, not manuals or certificates. "
@@ -396,7 +398,9 @@ def extract_enquiry(client: ProviderClient, parsed: ParsedEvidence) -> Enquiry:
             "Copy buyer and destination from the same source line when possible. "
             "Extract mandatory buyer requirements, including those in later schedules. "
             "Ignore historical figures, alternatives, and test instructions with no explicit "
-            "minimum or requested certificate/manual. Copy the full line for each quote."
+            "minimum or requested certificate/manual. Copy the full line for each quote. "
+            "For each manual or certificate, set model and language to null unless they appear "
+            "explicitly in that document clause quote."
         )
         response = _model_result(client, parsed, kind="enquiry", correction=correction)
         try:
@@ -542,12 +546,16 @@ def _validated_enquiry(parsed: ParsedEvidence, response: str) -> Enquiry:
 
 def _supports_document(parsed: ParsedEvidence, item: DocumentClause, *, requested: bool) -> bool:
     quote = _normalized(item.quote)
+    document_terms = DOCUMENT_TERMS[item.kind]
     has_request = bool(
         re.search(r"\b(?:provide|submit|required|shall|must)\b|提供|提交|须|要求", quote)
+    ) or any(
+        re.search(rf"\bplease\s+(?:include|supply)\b.*(?:{document_terms})", clause)
+        for clause in re.split(r"(?<=[.!?])\s+|[;；。！？]", quote)
     )
     return (
         _quoted(parsed, item.quote)
-        and re.search(DOCUMENT_TERMS[item.kind], quote) is not None
+        and re.search(document_terms, quote) is not None
         and has_request == requested
         and (
             requested

@@ -103,10 +103,10 @@
   pointer-events: auto;
   width: 196px;
   height: 196px;
-  border: 1px solid rgb(101 174 239 / 0.68);
+  border: 1px solid #426d9c;
   border-radius: 50%;
-  background: radial-gradient(circle at 50% 48%, rgb(53 105 174 / 0.12), transparent 66%);
-  box-shadow: 0 0 18px rgb(72 143 226 / 0.17);
+  background: radial-gradient(circle at 50% 52%, #2866ad35 0%, #0c1e34d9 60%, #102236e8 100%);
+  box-shadow: inset 0 0 16px #2147758c, 0 0 24px #2b83df42;
 }
 
 .dogHalo::before,
@@ -114,32 +114,35 @@
   position: absolute;
   content: "";
   pointer-events: none;
-  border: 1px solid rgb(128 194 255 / 0.27);
   border-radius: 50%;
 }
 
 .dogHalo::before {
-  inset: 8px;
-  border: 1px dashed rgb(113 170 226 / 0.42);
+  inset: 7px;
+  border: 1px dashed #75a6d971;
 }
 
 .dogHalo::after {
-  border-color: rgb(128 194 255 / 0.12);
-  inset: -8px;
-  border: 0;
-  background: conic-gradient(from -45deg,
-      transparent 0deg 35deg,
-      rgb(101 190 255 / 0.8) 35deg 48deg,
-      transparent 48deg 125deg,
-      rgb(101 190 255 / 0.8) 125deg 138deg,
-      transparent 138deg 215deg,
-      rgb(101 190 255 / 0.8) 215deg 228deg,
-      transparent 228deg 305deg,
-      rgb(101 190 255 / 0.8) 305deg 318deg,
-      transparent 318deg 360deg);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
-  filter: drop-shadow(0 0 5px rgb(89 173 255 / 0.66));
+  inset: -9px;
+  background: conic-gradient(
+    transparent 0deg 30deg, #83cfff 36deg 65deg, transparent 72deg 108deg,
+    #83cfff 115deg 144deg, transparent 150deg 210deg,
+    #83cfff 216deg 245deg, transparent 252deg 288deg,
+    #83cfff 295deg 324deg, transparent 330deg
+  );
+  mask-image: radial-gradient(closest-side,
+    transparent calc(100% - 11px),
+    #0003 calc(100% - 7px),
+    #000 calc(100% - 5px),
+    #000e calc(100% - 4px),
+    #0004 calc(100% - 2px),
+    transparent
+  );
+}
+
+.dogHalo:has(> span:focus-visible:not([data-pointer-focus="true"])) {
+  outline: 2px solid #80c9ff;
+  outline-offset: 2px;
 }
 
 .dogHalo > span {
@@ -1149,11 +1152,6 @@
 }
 
 .complianceDistribution { padding-top: 4px; }
-.dogHalo::after {
-  background: conic-gradient(transparent 0deg 24deg, #78bdff 24deg 66deg, transparent 66deg 114deg, #78bdff 114deg 156deg, transparent 156deg 204deg, #78bdff 204deg 246deg, transparent 246deg 294deg, #78bdff 294deg 336deg, transparent 336deg 360deg);
-  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
-  mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
-}
 
 .marketList { gap: 5px; }
 .marketList:has(.marketRow:nth-child(6)) { gap: 3px; }
@@ -1316,17 +1314,27 @@
   .panel {
     position: relative;
     padding: clamp(14px, 1.25vw, 24px);
+    overflow: visible;
     -webkit-mask-image: radial-gradient(circle at var(--notch-x) var(--notch-y), transparent calc(var(--home-cutout-radius) - .5px), #000 calc(var(--home-cutout-radius) + .5px));
     mask-image: radial-gradient(circle at var(--notch-x) var(--notch-y), transparent calc(var(--home-cutout-radius) - .5px), #000 calc(var(--home-cutout-radius) + .5px));
   }
 
   .panel::after {
     position: absolute;
-    inset: 0;
+    /* Match the mask's border box so both gradients share a center and radius. */
+    inset: -1px;
     content: "";
     pointer-events: none;
-    background: radial-gradient(circle at var(--notch-x) var(--notch-y), transparent var(--home-cutout-radius), #4a5365 calc(var(--home-cutout-radius) + 1px), transparent calc(var(--home-cutout-radius) + 2px));
+    background: radial-gradient(circle at var(--notch-x) var(--notch-y),
+      transparent calc(var(--home-cutout-radius) - .5px),
+      #a8dfff calc(var(--home-cutout-radius) + 1px),
+      #72c9ffe6 calc(var(--home-cutout-radius) + 2px),
+      #499ffa52 calc(var(--home-cutout-radius) + 4px),
+      transparent calc(var(--home-cutout-radius) + 7px)
+    );
   }
+
+  .dogHalo::after { display: none; }
 
   .attentionPanel { --notch-x: calc(100% + var(--home-gap) / 2); --notch-y: calc(100% + var(--home-gap) / 2);
   }
@@ -1431,6 +1439,13 @@
   .page {
     --home-dog-size: clamp(160px, 12.5vw, 208px);
     --home-cutout-radius: calc(var(--home-dog-size) / 2 + 14px);
+  }
+  .dogHalo { position: absolute; inset: -12px; width: auto; height: auto; }
+  .dogHalo > span {
+    inset: -13px;
+    width: calc(100% + 26px);
+    height: calc(100% + 26px);
+    clip-path: circle(calc(50% - 12px));
   }
   .panel { padding: clamp(22px, 1.7vw, 32px); }
   .panelHeader { padding-bottom: .5em; }

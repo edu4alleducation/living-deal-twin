@@ -22,7 +22,7 @@ const MODEL_URL = "/artwork/twin-dog/blue-earth-dog.glb";
 const MODEL_PATH = "/artwork/twin-dog/";
 const CAMERA_TARGET = new THREE.Vector3(0, 0.35, 0.55);
 const REST_PITCH = 0.30;
-const REFERENCE_DIRECTION = new THREE.Vector3(0, Math.sin(REST_PITCH), Math.cos(REST_PITCH)).multiplyScalar(10);
+const HOME_REST_PITCH = -0.05;
 const FALLBACK_FIT_RADIUS = 1.515;
 const MAX_HALO_OFFSET = 0.075;
 
@@ -167,7 +167,10 @@ function featureCenterForReferencedVertices(geometry: THREE.BufferGeometry) {
 }
 
 export function createTwinDogScene({ host, trackingArea = host, trackingMode = "local", onReady, onUnavailable }: TwinDogSceneOptions): TwinDogScene {
-  const pointerArea = trackingMode === "page" ? document.documentElement : trackingArea;
+  const onHomepage = trackingMode === "page";
+  const pointerArea = onHomepage ? document.documentElement : trackingArea;
+  const restPitch = onHomepage ? HOME_REST_PITCH : REST_PITCH;
+  const restDirection = new THREE.Vector3(0, Math.sin(restPitch), Math.cos(restPitch)).multiplyScalar(10);
   let renderer: THREE.WebGLRenderer | null = null;
   let scene: THREE.Scene | null = null;
   let camera: THREE.OrthographicCamera | null = null;
@@ -181,7 +184,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
   let pointerInside = false;
   let applyingTracking = false;
   let targetYaw = 0;
-  let targetPitch = REST_PITCH;
+  let targetPitch = restPitch;
   let trackingTime = 0;
   const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
   let documentVisible = document.visibilityState !== "hidden";
@@ -235,7 +238,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
 
   function onPointerMove(event: PointerEvent) {
     if ((event.pointerType !== "mouse" && event.pointerType !== "pen") || event.buttons || dragging) return;
-    if (trackingMode === "page" && (reducedMotion.matches || !window.matchMedia("(hover: hover) and (pointer: fine)").matches)) return;
+    if (onHomepage && (reducedMotion.matches || !window.matchMedia("(hover: hover) and (pointer: fine)").matches)) return;
     const bounds = host.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     pointerInside = true;
@@ -243,21 +246,21 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
     // Angular mapping keeps the motion responsive without hitting a shallow tilt cap.
     const x = event.clientX - (bounds.left + bounds.width / 2);
     const y = event.clientY - (bounds.top + bounds.height / 2);
-    if (trackingMode === "page") {
+    if (onHomepage) {
       const horizontal = THREE.MathUtils.clamp(x / Math.max(window.innerWidth / 2, 1), -1, 1);
       const vertical = THREE.MathUtils.clamp(y / Math.max(window.innerHeight / 2, 1), -1, 1);
-      follow(-horizontal * .75, REST_PITCH + vertical * .35);
+      follow(-horizontal * .75, restPitch + vertical * .35);
       return;
     }
     const tilt = Math.atan2(y, bounds.height * .65);
     // Looking down needs less camera travel to keep the protruding nose in view.
-    follow(-Math.atan2(x, bounds.width * .7), REST_PITCH + tilt * (y > 0 ? .60 : 1));
+    follow(-Math.atan2(x, bounds.width * .7), restPitch + tilt * (y > 0 ? .60 : 1));
   }
 
   function onPointerLeave(event: PointerEvent) {
     if (event.pointerType !== "mouse" && event.pointerType !== "pen") return;
     pointerInside = false;
-    if (!dragging) follow(0, REST_PITCH);
+    if (!dragging) follow(0, restPitch);
   }
 
   function onPointerDown(event: PointerEvent) {
@@ -271,7 +274,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
 
   function onDragEnd() {
     dragging = false;
-    if (dragUsesHover && !pointerInside) follow(0, REST_PITCH);
+    if (dragUsesHover && !pointerInside) follow(0, restPitch);
   }
 
   function updateTracking() {
@@ -452,7 +455,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
     fitRadius = (radius + MAX_HALO_OFFSET) * 1.15;
     if (!camera || !controls) return;
     controls.target.copy(fitCenter);
-    camera.position.copy(fitCenter).add(REFERENCE_DIRECTION);
+    camera.position.copy(fitCenter).add(restDirection);
     camera.updateProjectionMatrix();
     controls.update();
     controls.saveState();
@@ -480,6 +483,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
 
     const coast = role.startsWith("coast");
     const back = role.endsWith("back");
+    const coastOpacity = back ? (onHomepage ? 0.09 : 0.15) : (onHomepage ? 1.2 : 1);
     const map = (old as TexturedMaterial).map ?? null;
     if (coast && !coastGlowMap && map?.image) {
       const canvas = document.createElement("canvas");
@@ -499,13 +503,13 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
     const material = new THREE.ShaderMaterial({
       name: role,
       uniforms: {
-        uLayerFade: { value: coast ? (back ? 0.15 : 1) : (back ? 0.12 : 1) },
+        uLayerFade: { value: coast ? coastOpacity : (back ? 0.12 : 1) },
         uFeatureFade: { value: 1 },
         uEye: { value: role === "eye" ? 1 : 0 },
         uNose: { value: role.startsWith("nose") ? 1 : 0 },
         uMap: { value: map },
         uGlowMap: { value: coast ? coastGlowMap : null },
-        uGlowStrength: { value: role.startsWith("bubble") || coast ? 0.75 : 0 },
+        uGlowStrength: { value: coast && onHomepage ? 1 : (role.startsWith("bubble") || coast ? 0.75 : 0) },
       },
       vertexShader,
       fragmentShader: coast ? coastFragmentShader : bubbleFragmentShader,
@@ -637,7 +641,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
 
   scene = new THREE.Scene();
   camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
-  camera.position.copy(CAMERA_TARGET).add(REFERENCE_DIRECTION);
+  camera.position.copy(CAMERA_TARGET).add(restDirection);
   controls = new OrbitControls(camera, renderer.domElement);
   renderer.domElement.style.touchAction = "pan-y pinch-zoom";
   controls.target.copy(CAMERA_TARGET);

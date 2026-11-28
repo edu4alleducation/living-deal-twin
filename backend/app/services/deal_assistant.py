@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from uuid import UUID
 
@@ -10,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
+from app.api.workflows import ManualLead
 from app.auth import Identity
 from app.config import Settings
 from app.db.models import Deal, Workspace
@@ -72,13 +74,74 @@ def reply(
                 text,
             )
         )
-    answer = feishu_workspace_answers.answer_workspace(db, actor, provider, text, thread=deal)
+    plan = None
+    if deal is None:
+        plan = feishu_workspace_answers.plan_workspace_question(
+            provider, text, False, defer_rate_limit=True, allow_manual_lead=True,
+        )
+        if isinstance(plan, feishu_workspace_answers.HomeWorkspaceQuery) and plan.manual_lead:
+            return _propose_manual_lead(actor, text, request_id, plan.manual_lead)
+        if plan is None:
+            return AssistantReply(
+                "工作区问答暂时不可用，请稍后重试。有买方询盘时可以直接上传 PDF。"
+            )
+    answer = feishu_workspace_answers.answer_workspace(
+        db, actor, provider, text, thread=deal, plan=plan,
+    )
     return AssistantReply(
         answer.text,
         {
             "steps": list(answer.steps),
             "sources": [{"label": source.label, "url": source.path} for source in answer.sources],
         },
+    )
+
+
+ROLE_CUES = {
+    "buyer": (r"买方|采购方|客户|\b(?:buyer|purchaser|customer)\b", "买方"),
+    "distributor": (r"经销|分销|代理商|\b(?:distributor|reseller|dealer)\b", "经销伙伴"),
+    "partner": (r"合作方|合作伙伴|合作商|\bpartner\b", "合作伙伴"),
+}
+
+
+def _propose_manual_lead(
+    actor: Identity,
+    text: str,
+    request_id: UUID,
+    proposal: feishu_workspace_answers.ManualLeadIntent,
+) -> AssistantReply:
+    if actor.role not in {"owner", "editor"}:
+        return AssistantReply("需要工作区编辑权限才能创建商机。")
+
+    def sourced(value: str | None) -> str:
+        candidate = (value or "").strip()
+        return candidate if candidate.casefold() in text.casefold() else ""
+
+    title = sourced(proposal.title)
+    market = sourced(proposal.market)
+    company = sourced(proposal.counterparty_name)
+    role = proposal.counterparty_role
+    role_cue, role_label = ROLE_CUES[role] if role else ("", "")
+    has_role = role and re.search(role_cue, sourced(proposal.role_text), re.IGNORECASE)
+    if not (title and market and company and has_role):
+        missing = [label for value, label in (
+            (title, "商机名称或产品需求"), (market, "目标市场"),
+            (company, "交易方名称"), (has_role, "交易方角色（买方、经销伙伴或合作伙伴）"),
+        ) if not value]
+        return AssistantReply(
+            f"请补充{'、'.join(missing)}，并把商机信息一起发给我。"
+            "如果手头有买方询盘，也可以上传 PDF。"
+        )
+    lead = ManualLead(
+        submission_id=request_id,
+        title=title,
+        market=market,
+        counterparty_name=company,
+        counterparty_role=role,
+    )
+    return AssistantReply(
+        f"请核对商机草稿。\n商机：{title}\n目标市场：{market}\n{role_label}：{company}",
+        {"manual_lead": lead.model_dump(mode="json", exclude={"submission_id"})},
     )
 
 

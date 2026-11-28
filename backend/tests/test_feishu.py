@@ -1844,6 +1844,55 @@ def test_enquiry_ignores_inferred_certificate_but_checks_explicit_certificate():
     assert [item.quote for item in enquiry.documents] == [certificate]
 
 
+@pytest.mark.parametrize(
+    ("manual_clause", "model", "requested"),
+    [
+        ("Please supply an English installation and operating manual.", None, True),
+        ("Please include the English P100 operating manual in the bid.", "P100", True),
+        ("Please supply an English installation and operating manual.", "P100", False),
+        ("English installation and operating manual for water supply pumps.", None, False),
+        ("Please supply the price. The English operating manual is attached.", None, False),
+    ],
+)
+def test_enquiry_recognizes_an_explicit_manual_request_in_the_pdf(manual_clause, model, requested):
+    from app.errors import APIError
+    from app.integrations.feishu_documents import _validated_enquiry
+    from app.services.documents import parse_enquiry_pdf
+
+    buyer = "Buyer: Valewick Utility Systems Ltd."
+    destination = "Destination: United Kingdom."
+    request = "Please quote two P100 circulation pumps, with separate prices for each pump."
+    performance = "Each P100 must deliver at least 105 m3/h water flow at 30 m total head."
+    parsed = parse_enquiry_pdf(_text_pdf([buyer, destination, request, performance, manual_clause]))
+    extraction = json.dumps({"document_type": "enquiry", "enquiry": {
+        "buyer": "Valewick Utility Systems Ltd.",
+        "country": "United Kingdom",
+        "market_quote": f"{buyer}\n{destination}",
+        "request_quote": request,
+        "criterion": {
+            "model": "P100", "metric": "water flow", "unit": "m3/h", "value": 105,
+            "conditions": ["30 m total head"], "quote": performance,
+        },
+        "documents": [{
+            "kind": "manual", "model": model, "language": "English", "quote": manual_clause,
+        }],
+    }})
+
+    if not requested:
+        with pytest.raises(APIError) as error:
+            _validated_enquiry(parsed, extraction)
+        assert error.value.details["diagnostic"] == "document_clause_not_supported"
+        return
+
+    enquiry = _validated_enquiry(parsed, extraction)
+    assert enquiry.country == "United Kingdom"
+    assert enquiry.request_quote == request
+    assert enquiry.criterion is not None and enquiry.criterion.value == 105
+    assert [(item.kind, item.model, item.language, item.quote) for item in enquiry.documents] == [
+        ("manual", model, "English", manual_clause),
+    ]
+
+
 @pytest.mark.parametrize("provider_outage", [False, True])
 def test_report_recovers_only_a_unique_explicit_measurement(monkeypatch, provider_outage):
     from app.errors import APIError

@@ -156,3 +156,116 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
             workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
             workspace.setup = previous_setup
             workspace.test_slots = previous_slots
+
+
+def test_home_chat_drafts_and_confirms_a_grounded_manual_lead(client, test_database):
+    from sqlalchemy import select
+
+    from app.auth import DEMO_USER_ID
+    from app.db.models import Deal, Evidence, Opportunity, SourceSnapshot
+
+    title = f"廊桥传感器供货 {uuid.uuid4().hex[:8]}"
+    text = f"帮我记录一笔商机，名称是{title}，市场是瑞典，买方是 Nordholm AB。"
+    path, proposal = _submit_home_question(
+        client,
+        test_database,
+        text,
+        {
+            "title": title,
+            "market": "瑞典",
+            "counterparty_name": "Nordholm AB",
+            "counterparty_role": "buyer",
+            "role_text": "买方",
+        },
+    )
+    assert "Nordholm AB" in proposal["content"]
+    assert proposal["details"]["manual_lead"]["counterparty_name"] == "Nordholm AB"
+    with test_database.factory() as db:
+        assert db.scalar(select(Deal).where(Deal.title == title)) is None
+
+    confirmation = f"{path}/lead-proposals/{proposal['position']}/confirm"
+    viewer = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "viewer", "local-demo-user")
+    app.dependency_overrides[get_current_identity] = lambda: viewer
+    assert client.post(confirmation).status_code == 403
+    other_user = Identity(uuid.uuid4(), DEMO_WORKSPACE_ID, "editor", "other-editor")
+    app.dependency_overrides[get_current_identity] = lambda: other_user
+    assert client.post(confirmation).status_code == 404
+    owner = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "local-demo-user")
+    app.dependency_overrides[get_current_identity] = lambda: owner
+    wrong_position = proposal["position"] - 1
+    assert client.post(f"{path}/lead-proposals/{wrong_position}/confirm").status_code == 404
+    response = client.post(confirmation)
+    assert response.status_code == 200
+    retry = client.post(confirmation)
+    assert retry.status_code == 200
+    receipts = [item for item in retry.json()["items"] if item["details"].get("deal_id")]
+    assert len(receipts) == 1
+    receipt = receipts[0]
+    assert "已创建商机" in receipt["content"]
+    assert "manual_lead" not in retry.json()["items"][-2]["details"]
+    with test_database.factory() as db:
+        created, lead, source = db.execute(
+            select(Deal, Opportunity, SourceSnapshot)
+            .join(Opportunity, Opportunity.id == Deal.opportunity_id)
+            .join(SourceSnapshot, SourceSnapshot.id == Opportunity.source_snapshot_id)
+            .where(Deal.title == title)
+        ).one()
+        assert str(created.id) == receipt["details"]["deal_id"]
+        assert (lead.market, lead.buyer_label, lead.counterparty_role) == (
+            "瑞典", "Nordholm AB", "buyer",
+        )
+        assert (source.source_system, source.provenance) == ("manual", "provided")
+        assert db.scalar(select(Evidence).where(Evidence.deal_id == created.id))
+
+
+def test_home_chat_asks_for_missing_and_ungrounded_lead_details(client, test_database):
+    path, response = _submit_home_question(
+        client,
+        test_database,
+        "新建 海上风机零件采购 商机，买方是 Vastwind。",
+        {
+            "title": "海上风机零件采购",
+            "market": "丹麦",
+            "counterparty_name": "Vastwind",
+            "counterparty_role": "buyer",
+            "role_text": "买方",
+        },
+    )
+    assert "目标市场" in response["content"]
+    assert "丹麦" not in response["content"]
+    assert "manual_lead" not in response["details"]
+    assert client.post(f"{path}/lead-proposals/{response['position']}/confirm").status_code == 404
+
+
+def _submit_home_question(client, test_database, question, proposed_lead):
+    import json
+
+    from app.config import Settings
+    from app.services.conversation_worker import process_one
+
+    class Router:
+        def analysis_ready(self):
+            return True
+
+        def analysis_completion(self, model, instructions, content, *, schema):
+            assert json.loads(content)["question"] == question
+            return json.dumps({
+                "sources": [],
+                "terms": [],
+                "portfolio": False,
+                "date_order": "updated",
+                "manual_lead": proposed_lead,
+            })
+
+    origin = "/api/v1/chat/conversations"
+    thread = client.post(f"{origin}/new-home").json()["id"]
+    path = f"{origin}/{thread}"
+    result = client.post(
+        f"{path}/messages",
+        data={"request_id": str(uuid.uuid4()), "text": question},
+    )
+    assert result.status_code == 202
+    with test_database.factory() as db:
+        position = result.json()["items"][-1]["position"]
+        assert process_one(db, Settings(), Router(), position=position)
+    return path, client.get(path).json()["items"][-1]

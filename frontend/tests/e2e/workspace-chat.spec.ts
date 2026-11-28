@@ -39,3 +39,50 @@ test("the chooser keeps chat open with the selected deal context", async ({ page
   await page.goBack();
   await expect(panel.getByRole("textbox", { name: "搜索商机" })).toBeVisible();
 });
+
+test("a homepage chat proposal requires confirmation before opening the new deal", async ({ page }) => {
+  const conversationId = "00000000-0000-4000-8000-000000000321";
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const base = `/api/v1/chat/conversations/${conversationId}`;
+  const question = "登记一笔商机：廊桥传感器供货，瑞典市场，买方 Nordholm AB。";
+  const proposal = {
+    position: 2, role: "assistant", channel: "web",
+    content: "请核对商机草稿。廊桥传感器供货 · 瑞典 · Nordholm AB",
+    details: { manual_lead: { title: "廊桥传感器供货" } },
+  };
+  const feed = { id: conversationId, deal_id: null, items: [], next_cursor: null };
+  let confirmations = 0;
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  await page.route(`**${base}/messages`, route => {
+    expect(route.request().postData()).toContain(question);
+    return route.fulfill({ status: 202, json: { ...feed, items: [proposal] } });
+  });
+  await page.route(`**${base}/lead-proposals/2/confirm`, route => {
+    expect(route.request().method()).toBe("POST");
+    confirmations += 1;
+    return route.fulfill({ json: {
+      ...feed,
+      items: [
+        { ...proposal, details: {} },
+        { ...proposal, position: 3, content: "已创建商机：廊桥传感器供货。", details: { deal_id: dealId } },
+      ],
+    } });
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "问商机分身" }).click();
+  await page.getByRole("button", { name: "聊整个工作区" }).click();
+  const panel = page.getByRole("dialog", { name: "商机分身聊天" });
+  await panel.getByRole("textbox", { name: "输入消息" }).fill(question);
+  await panel.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(panel.getByText(proposal.content)).toBeVisible();
+  await expect(panel.getByRole("button", { name: "打开商机" })).toHaveCount(0);
+  expect(confirmations).toBe(0);
+  const confirm = panel.getByRole("button", { name: "确认创建商机" });
+  await confirm.click();
+  await expect(panel.getByText("已创建商机：廊桥传感器供货。", { exact: true })).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  expect(confirmations).toBe(1);
+  await panel.getByRole("button", { name: "打开商机" }).click();
+  await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
+});

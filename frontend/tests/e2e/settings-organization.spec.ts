@@ -60,7 +60,6 @@ test("settings persists responsibilities and descriptions, and keeps member cont
 });
 
 test("non-owner sessions cannot edit responsibilities", async ({ page }) => {
-  await page.goto("/settings/team");
   const session = await (await page.request.get("/api/v1/session")).json() as { csrf_token: string; user: { id: string } };
   const members = await (await page.request.get("/api/v1/members")).json() as { items: Array<{ id: string; user_id: string; revision: number }> };
   const current = members.items.find((member) => member.user_id === session.user.id);

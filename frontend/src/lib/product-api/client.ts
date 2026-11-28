@@ -115,6 +115,8 @@ const uncachedProductApi = {
             json("POST", { existing_message: existingMessage || null })),
     shareChatMessage: (threadId: string, position: number) =>
         request<Schemas["FeishuLinkReceipt"]>(`/chat/conversations/${id(threadId)}/messages/${position}/share`, { method: "POST" }),
+    confirmChatLead: (threadId: string, position: number) =>
+        request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/lead-proposals/${position}/confirm`, { method: "POST" }),
     confirmChatEnquiry: (threadId: string, position: number) =>
         request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/attachments/${position}/confirm-enquiry`, { method: "POST" }),
     openConversation: (dealId: string | null) =>

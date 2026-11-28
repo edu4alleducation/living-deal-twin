@@ -205,6 +205,20 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
     }
   }
 
+  async function confirmLead(position: number) {
+    if (!threadId || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await productApi.confirmChatLead(threadId, position);
+      setFeed(current => current?.id === result.id ? result : current);
+    } catch (reason) {
+      setError(actionText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function earlier() {
     if (!feed?.next_cursor) return;
     try {
@@ -282,6 +296,8 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
                 .catch(reason => setError(actionText(reason)));
             }}>把这份询盘建成商机</button>;
           })()}
+        {!dealId && threadId && item.role === "assistant" && Boolean(item.details?.manual_lead) &&
+          <button type="button" disabled={busy} onClick={() => void confirmLead(item.position)}>确认创建商机</button>}
         {!dealId && typeof item.details?.deal_id === "string" && /^[0-9a-f-]{36}$/i.test(item.details.deal_id) &&
           <button type="button" onClick={() => onOpenDeal(String(item.details?.deal_id))}>打开商机</button>}
         {threadId && linked && item.channel === "web" && item.role === "assistant" &&
