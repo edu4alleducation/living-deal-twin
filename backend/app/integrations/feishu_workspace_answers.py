@@ -357,6 +357,32 @@ def _score(matches):
     return sum(case((match, 1), else_=0) for match in matches)
 
 
+def _requirement_labels(db: Session, deal: Deal, *, chinese: bool = False) -> list[str]:
+    successor = aliased(Requirement)
+    requirements = db.scalars(
+        select(Requirement).where(
+            Requirement.workspace_id == deal.workspace_id,
+            Requirement.deal_id == deal.id,
+            Requirement.type.in_(("evidence", "technical", "commercial")),
+            Requirement.applicability != "not_applicable",
+            Requirement.review_status.not_in(("rejected", "retired", "superseded")),
+            ~select(successor.id).where(successor.supersedes_id == Requirement.id).exists(),
+        ).order_by(Requirement.id).limit(4)
+    )
+    labels = []
+    for requirement in requirements:
+        label = requirement.label
+        conditions = requirement.rule_inputs_json.get("conditions")
+        if isinstance(conditions, list):
+            condition_text = ", ".join(item for item in conditions if isinstance(item, str))
+            if condition_text:
+                label += f" ({condition_text})"
+        if requirement.review_status == "proposed":
+            label += " [待审核]" if chinese else " [pending review]"
+        labels.append(label)
+    return labels
+
+
 def _deal_sources(
     db: Session,
     identity: Identity,
@@ -477,6 +503,10 @@ def _deal_sources(
                 if deadline.tzinfo is None:
                     deadline = deadline.replace(tzinfo=UTC)
                 facts.append(f"Quote deadline: {deadline.astimezone(BEIJING).isoformat()}")
+        if not plan.portfolio and plan.current_fact == "none":
+            requirements = _requirement_labels(db, deal)
+            if requirements:
+                facts.append("Buyer requirements: " + " / ".join(requirements))
         order = orders.get(deal.id)
         assignment = order.assignment if order else None
         if order is not None and not assignment:
@@ -817,28 +847,11 @@ def _recorded_fact(
             return "该商机已拒绝。" if chinese else "This deal was rejected."
         return "当前没有待补的报价核验项。" if chinese else "No quote verification items are open."
     if kind == "summary":
-        successor = aliased(Requirement)
-        requirements = db.scalars(
-            select(Requirement).where(
-                Requirement.workspace_id == deal.workspace_id,
-                Requirement.deal_id == deal.id,
-                Requirement.type.in_(("evidence", "technical", "commercial")),
-                Requirement.applicability != "not_applicable",
-                ~select(successor.id).where(successor.supersedes_id == Requirement.id).exists(),
-            ).order_by(Requirement.id).limit(4)
-        ).all()
         lines = [deal.title]
         if opportunity and opportunity.market:
             lines.append(("目的地 · " if chinese else "Destination · ") + opportunity.market)
-        if requirements:
+        if entries := _requirement_labels(db, deal, chinese=chinese):
             label = "买方要求 · " if chinese else "Buyer requirements · "
-            entries = []
-            for requirement in requirements:
-                conditions = requirement.rule_inputs_json.get("conditions")
-                conditions = conditions if isinstance(conditions, list) else []
-                labels = [item for item in conditions if isinstance(item, str)]
-                suffix = f" ({', '.join(labels)})" if labels else ""
-                entries.append(requirement.label + suffix)
             lines.append(label + " / ".join(entries))
         readiness = "missing" if MISSING_REQUIREMENT.search(question) else "quote"
         lines.append(_recorded_fact(db, readiness, deal, opportunity, delivery, order, question))

@@ -1449,7 +1449,6 @@
     height: calc(100% + 26px);
     clip-path: circle(calc(50% - 12px));
   }
-  .panel { padding: clamp(22px, 1.7vw, 32px); }
   .panelHeader { padding-bottom: .5em; }
   .workflowLegend { margin-top: 4px; }
   .attentionList { margin-top: 2px; }
@@ -1526,7 +1525,7 @@
 }
 
 @media (min-width: 861px) and (max-height: 700px) {
-  .page { --home-gap: clamp(3rem, 5vw, 4.5rem); height: max(38rem, calc(100dvh - 2rem)); gap: .75rem; }
+  .page { --home-gap: clamp(2rem, 3vw, 3rem); height: max(35rem, calc(100dvh - 2rem)); gap: .75rem; }
   .grid { flex: 1 1 0; grid-template-rows: repeat(2, minmax(0, 1fr)); }
   .panel { --panel-padding: .875rem; min-height: 0; }
   .attentionList, .deliveryList, .changesList, .complianceCard {
@@ -1552,13 +1551,15 @@
   .rowArrow { grid-column: 3; }
   .deliveryRow {
     grid-template-columns: 6.3em minmax(0, 1fr) auto;
+    min-height: 0;
     padding-block: .25rem;
   }
   .deliveryDate, .deliveryTitleLine strong, .deliveryMeta, .deliveryStatus { line-height: 1.25; }
   .deliveryDate span { white-space: nowrap; }
   .changeRow { padding-block: .5rem; }
   .panelScope { margin-top: .25rem; }
-  .weekStrip { min-height: 2.75rem; margin-top: .25rem; }
+  .weekStrip { min-height: 2.25rem; margin-top: .25rem; }
+  .weekDay { padding-block: 2px; }
   .weekDay, .weekDay strong { line-height: 1.2; }
   .marketList { gap: .25rem; }
 }

@@ -3206,6 +3206,12 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     with sessions.begin() as db:
         original = db.get(Deal, SYNTHETIC_DEAL_ID)
         original.title = "North Pier equipment"
+        db.add(Requirement(
+            id=uuid.uuid4(), workspace_id=DEMO_WORKSPACE_ID, deal_id=original.id,
+            type="technical", label="Water flow ≥ 212 gpm", applicability="applicable",
+            rule_type="performance", rule_inputs_json={"conditions": ["97 psi net pressure"]},
+            review_status="proposed",
+        ))
         db.get(Opportunity, original.opportunity_id).deadline_at = datetime(2026, 12, 22, 8, tzinfo=UTC)
         other = Opportunity(
             id=uuid.uuid4(), workspace_id=DEMO_WORKSPACE_ID, source_system="test",
@@ -3281,6 +3287,11 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     assert f"/twins/{second}" in deliveries[-1]["content"] or (
         f"/twins/{SYNTHETIC_DEAL_ID}" in deliveries[-1]["content"]
     )
+    request = ask("workspace_pressure", "At what pressure must North Pier reach the target flow?", {
+        **plan, "terms": ["North Pier"], "portfolio": False,
+    })
+    (source,) = request["sources"]
+    assert "Water flow ≥ 212 gpm (97 psi net pressure) [pending review]" in source["excerpt"]
     ask("workspace_urgency", "Which deal is most urgent and why?", {
         **plan, "priority": True,
     }, in_thread=True)
