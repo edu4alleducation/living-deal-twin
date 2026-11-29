@@ -19,6 +19,9 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+demo-documents = [
+    "reportlab>=4.4,<5",
+]
 feishu-worker = [
     "lark-oapi>=1.7.3,<2",
     "pypdfium2>=5.15.2",

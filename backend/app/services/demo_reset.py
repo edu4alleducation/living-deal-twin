@@ -43,6 +43,8 @@ WORKSPACE_RECORD_KEYS = (
     COMPLIANCE_DOCUMENT_LINKS_KEY,
     "compliance_uploads",
     "reviewed_records",
+    "company_knowledge",
+    "profile",
 )
 FILE_ROWS = (WorkspaceFolder.__table__, WorkspaceFile.__table__)
 # Foreign keys point from later rows to earlier rows. Requirements can reference

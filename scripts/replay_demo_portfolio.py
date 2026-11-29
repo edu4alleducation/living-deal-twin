@@ -54,28 +54,37 @@ def configure(env_file):
     for key in os.environ.copy():
         if key.startswith(("FEISHU_", "SUPABASE_", "VERCEL", "ZHIHU_KNOWLEDGE_")):
             del os.environ[key]
-    if not all(
-        os.environ.get(key) for key in ("OPENSANCTIONS_API_KEY", "ZHIHU_ACCESS_SECRET")
-    ):
-        raise SystemExit(
-            "Set the Zhihu and OpenSanctions credentials or supply --provider-env."
-        )
-    os.environ.update(
-        APP_ENV="local", LOCAL_FIXTURE_ACCESS="true", FEISHU_DUE_DILIGENCE="true"
-    )
+    if not all(os.environ.get(key) for key in ("OPENSANCTIONS_API_KEY", "ZHIHU_ACCESS_SECRET")):
+        raise SystemExit("Set the Zhihu and OpenSanctions credentials or supply --provider-env.")
+    os.environ.update(APP_ENV="local", LOCAL_FIXTURE_ACCESS="true", FEISHU_DUE_DILIGENCE="true")
     os.chdir(Path("/tmp"))
 
 
 def initialize_catalog(catalog, documents):
+    from demo_seed_knowledge import (
+        load_catalog_files,
+        publish_catalog_knowledge,
+        select_manufacturer,
+    )
+    from seed_demo_catalog import PRODUCTS
+    from sqlalchemy import update
+
     from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity
     from app.db.models import Company, Deal, Product, User, Workspace
     from app.db.session import SessionLocal
-    from app.db.workflows import ProductDocument
     from app.seed import SYNTHETIC_DEAL_ID, seed_database
-    from app.services.product_documents import ingest_product_document
-    from seed_demo_catalog import PRODUCTS
 
     with SessionLocal.begin() as db:
+        # The bootstrap always establishes its own primary manufacturer. Release
+        # the prior replay selection first so a resumed run remains idempotent.
+        db.execute(
+            update(Company)
+            .where(
+                Company.workspace_id == DEMO_WORKSPACE_ID,
+                Company.is_our_company.is_(True),
+            )
+            .values(is_our_company=False)
+        )
         seed_database(db)
         workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
         actor = Identity(
@@ -99,6 +108,7 @@ def initialize_catalog(catalog, documents):
             )
             db.add(company)
             db.flush()
+        select_manufacturer(db, workspace, company)
         workspace.setup = {
             **(workspace.setup or {}),
             "demo_catalog_company_id": str(company.id),
@@ -129,19 +139,10 @@ def initialize_catalog(catalog, documents):
             paths = sorted(catalog.glob(f"{model}-*-rev-*.pdf"))
             if not paths:
                 raise RuntimeError(f"Company catalog is missing the {model} PDFs.")
-            if model == "HL-C90":
+            if model == "HL-C90" and not any("english-manual" in path.name for path in paths):
                 paths.append(documents / "HL-C90-english-operating-manual.pdf")
-            for path in paths:
-                key = path.stem.removeprefix(f"{model}-").rsplit("-rev-", 1)[0]
-                data = path.read_bytes()
-                exists = db.scalar(select(ProductDocument.id).where(
-                    ProductDocument.workspace_id == workspace.id,
-                    ProductDocument.product_id == product.id,
-                    ProductDocument.document_key == key,
-                    ProductDocument.digest == sha256(data).hexdigest(),
-                ).limit(1))
-                if not exists:
-                    ingest_product_document(db, actor, product.id, key, path.name, data)
+            load_catalog_files(db, actor, product, paths)
+        publish_catalog_knowledge(db, workspace, company, actor)
 
 
 class Replay:
@@ -168,25 +169,32 @@ class Replay:
         }
 
     def folder(self, name, parent=None):
-        listing = self.request(
-            "GET", FILES, params={"folder_id": parent} if parent else {}
-        )
+        listing = self.request("GET", FILES, params={"folder_id": parent} if parent else {})
         found = [row for row in listing["folders"] if row["name"] == name]
         if found:
             return found[0]["id"]
-        return self.request(
-            "POST", f"{FILES}/folders", json={"name": name, "parent_id": parent}
-        )["id"]
+        return self.request("POST", f"{FILES}/folders", json={"name": name, "parent_id": parent})[
+            "id"
+        ]
 
     def store(self, folder, filename, deal_id=None):
         listing = self.request("GET", FILES, params={"folder_id": folder})
-        file = next(
-            (item for item in listing["files"] if item["filename"] == filename), None
-        )
+        file = next((item for item in listing["files"] if item["filename"] == filename), None)
         if file is None:
             file = self.request(
                 "POST", FILES, data={"folder_id": folder}, files=self.file(filename)
             )
+        else:
+            downloaded = self.client.get(f"{FILES}/{file['id']}/download")
+            expected = (self.documents / filename).read_bytes()
+            if (
+                not downloaded.is_success
+                or sha256(downloaded.content).digest() != sha256(expected).digest()
+            ):
+                raise RuntimeError(
+                    f"{filename} differs from the saved rehearsal. Replay the revised pack "
+                    "in a fresh isolated portfolio database; do not reuse stale decisions."
+                )
         link = {"kind": "deal", "id": deal_id}
         if deal_id and link not in file["links"]:
             file = self.request("PUT", f"{FILES}/{file['id']}/links", json=link)
@@ -219,9 +227,7 @@ class Replay:
                 )
                 time.sleep(delay)
         if state.get("status") != "ready":
-            raise RuntimeError(
-                f"{project.reference} is waiting for intake clarification: {state}"
-            )
+            raise RuntimeError(f"{project.reference} is waiting for intake clarification: {state}")
         products = {row["name"] for row in state["products"]}
         if not {item[0] for item in project.items} <= products:
             raise RuntimeError(
@@ -257,12 +263,8 @@ class Replay:
             with SessionLocal() as db:
                 process_one(db, get_settings(), self.provider, position=position)
             feed = self.request("GET", f"{CHAT}/{chat}")
-            if not any(
-                row["pending"] and row["position"] == position for row in feed["items"]
-            ):
-                return next(
-                    row for row in reversed(feed["items"]) if row["role"] == "assistant"
-                )
+            if not any(row["pending"] and row["position"] == position for row in feed["items"]):
+                return next(row for row in reversed(feed["items"]) if row["role"] == "assistant")
             time.sleep(self.retry_seconds)
         raise RuntimeError(f"Conversation {chat} message {position} still pending.")
 
@@ -273,35 +275,23 @@ class Replay:
         file = self.store(folder, filename, deal_id)
         route = f"{PREFIX}/deals/{deal_id}/documents"
         entries = self.request("GET", route)["items"]
-        if document := next(
-            (item for item in entries if item["filename"] == filename), None
-        ):
+        if document := next((item for item in entries if item["filename"] == filename), None):
             return document
         answer = self.message(chat, filename=filename)
         entries = self.request("GET", route)["items"]
-        if document := next(
-            (item for item in entries if item["filename"] == filename), None
-        ):
+        if document := next((item for item in entries if item["filename"] == filename), None):
             return document
-        raise RuntimeError(
-            f"{file['filename']} did not attach to the case. {answer['content']}"
-        )
+        raise RuntimeError(f"{file['filename']} did not attach to the case. {answer['content']}")
 
     def trade(self, folder, project, deal, check, *, reject=False):
         filename = f"{project.reference}-{check}.pdf"
         self.store(folder, filename, deal)
         route = f"{PREFIX}/deals/{deal}/delivery"
         delivery = self.request("GET", route)
-        current = next(
-            item for item in delivery["trade_reviews"] if item["key"] == check
-        )
+        current = next(item for item in delivery["trade_reviews"] if item["key"] == check)
         evidence = self.request("GET", f"{PREFIX}/deals/{deal}/documents")["items"]
-        reviewed = next(
-            (item for item in evidence if item["filename"] == filename), None
-        )
-        if reviewed and reviewed["review_state"] == (
-            "rejected" if reject else "accepted"
-        ):
+        reviewed = next((item for item in evidence if item["filename"] == filename), None)
+        if reviewed and reviewed["review_state"] == ("rejected" if reject else "accepted"):
             return
         if not current["document_id"]:
             delivery = self.request(
@@ -310,9 +300,7 @@ class Replay:
                 data={"base_revision": delivery["revision"]},
                 files=self.file(filename),
             )
-            current = next(
-                item for item in delivery["trade_reviews"] if item["key"] == check
-            )
+            current = next(item for item in delivery["trade_reviews"] if item["key"] == check)
         if current["document_id"]:
             code = "853710" if project.reference == "TC-26-087" else "841370"
             self.request(
@@ -364,9 +352,7 @@ class Replay:
         if not delivery["record"]["quote"]:
             self.decision(deal_id, "approve_quote")
         if not delivery["record"]["order"]:
-            self.decision(
-                deal_id, "confirm_buyer", "模拟采购单 TC-26-087，分两批三台交付。"
-            )
+            self.decision(deal_id, "confirm_buyer", "模拟采购单 TC-26-087，分两批三台交付。")
         name = "TC-26-087-goods-receipt.pdf"
         self.store(folder, name, deal_id)
         doc = next(
@@ -445,19 +431,15 @@ class Replay:
                 )
             if ref == "TC-26-087":
                 if any(
-                    row["check_key"].startswith("buyer_document")
-                    and row["status"] != "met"
+                    row["check_key"].startswith("buyer_document") and row["status"] != "met"
                     for row in self.read_deal(deal)["findings"]
                 ):
-                    self.evidence(
-                        folder, chat, deal, "HL-C90-english-operating-manual.pdf"
-                    )
+                    self.evidence(folder, chat, deal, "HL-C90-english-operating-manual.pdf")
                 self.complete_singapore(folder, deal)
             if ref in {"RA-26-204", "LP-26-063"}:
                 detail = self.read_deal(deal)
                 if any(
-                    row["check_key"] == "market_product_compliance"
-                    for row in detail["findings"]
+                    row["check_key"] == "market_product_compliance" for row in detail["findings"]
                 ):
                     self.evidence(folder, chat, deal, f"{ref}-declaration.pdf")
             if ref == "RA-26-204":
@@ -466,44 +448,57 @@ class Replay:
                 packing = [
                     row
                     for row in detail["findings"]
-                    if row["is_current"]
-                    and row["kind"] == "supplier_compliance_evidence"
+                    if row["is_current"] and row["kind"] == "supplier_compliance_evidence"
                 ]
                 if len(packing) != 1:
                     raise RuntimeError(f"{ref} has no shipment-scoped packing rule.")
                 self.evidence(folder, chat, deal, f"{ref}-crate-inspection.pdf")
+        # The evidence checks above deliberately use only the reviewed inputs.
+        # Supplementary order/transport records remain available for inspection
+        # without silently approving any open requirement.
+        for path in sorted(self.documents.glob(f"{ref}-*.pdf")):
+            self.store(folder, path.name, deal)
         result = self.snapshot(ref, deal, chat)
         if result["phase"] != EXPECTED[ref]:
-            raise RuntimeError(
-                f"{ref} expected {EXPECTED[ref]} but persisted {result['phase']}"
-            )
+            raise RuntimeError(f"{ref} expected {EXPECTED[ref]} but persisted {result['phase']}")
         print(f"{ref} {result['phase']} · {len(result['checks'])} checks", flush=True)
         return result
 
     def snapshot(self, ref, deal, chat=None):
+        from app.db.session import SessionLocal
+        from app.db.workflows import EvidenceDocument
+
         detail = self.read_deal(deal)
         route = f"{PREFIX}/deals/{deal}"
         docs = self.request("GET", f"{route}/documents")["items"]
         delivery = self.request("GET", f"{route}/delivery")
         feed = self.request("GET", f"{CHAT}/{chat or self.chat(deal)}")
-        by_key = {
-            row["check_key"]: row for row in detail["findings"] if row["is_current"]
-        }
+        by_key = {row["check_key"]: row for row in detail["findings"] if row["is_current"]}
         for key in ("counterparty_screening", "counterparty_person_screening"):
             screening = by_key.get(key)
             if not screening or "筛查服务未返回结果" in screening["explanation"]:
                 raise RuntimeError(f"{ref} has no OpenSanctions response for {key}.")
-        if not any(
-            row["source_system"] == "opensanctions" for row in detail["provenance"]
-        ):
+        if not any(row["source_system"] == "opensanctions" for row in detail["provenance"]):
             raise RuntimeError(f"{ref} has no persisted OpenSanctions provenance.")
+        with SessionLocal() as db:
+            saved_digests = {
+                str(row.id): row.digest
+                for row in db.scalars(
+                    select(EvidenceDocument).where(EvidenceDocument.deal_id == UUID(deal))
+                )
+            }
         for item in docs:
             response = self.client.get(f"{route}/documents/{item['id']}/file")
             original = self.documents / item["filename"]
-            if original.is_file() and (
+            expected = (
+                sha256(original.read_bytes()).hexdigest()
+                if original.is_file()
+                else saved_digests.get(item["id"])
+            )
+            if (
                 not response.is_success
-                or sha256(response.content).digest()
-                != sha256(original.read_bytes()).digest()
+                or expected is None
+                or sha256(response.content).hexdigest() != expected
             ):
                 raise RuntimeError(f"{ref} could not reload {item['filename']}.")
         return {
@@ -556,23 +551,30 @@ def main():
         open_feishu_http() as http,
         TestClient(create_app(), headers={"X-Demo-User": "demo"}) as client,
     ):
-        replay = Replay(
-            client, ProviderClient(http, get_settings()), documents, args.retry_seconds
-        )
+        replay = Replay(client, ProviderClient(http, get_settings()), documents, args.retry_seconds)
         for project in PROJECTS:
             if args.case and project.reference not in args.case:
                 continue
             results.append(replay.run(project))
-            report.write_text(
-                json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            report.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
         if len(results) == len(PROJECTS):
             with SessionLocal.begin() as db:
                 workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
-                if BASELINE not in (workspace.setup or {}):
-                    capture_baseline(
-                        db, workspace.id, [UUID(row["deal_id"]) for row in results]
-                    )
+                from seed_profile_demo import seed_workspace_profiles
+
+                seed_workspace_profiles(db, workspace, include_assessments=False)
+                workspace.setup = {
+                    key: value
+                    for key, value in workspace.setup.items()
+                    if key not in {BASELINE, "demo_reset_revisions"}
+                }
+                capture_baseline(db, workspace.id, [UUID(row["deal_id"]) for row in results])
+            # Company source files are part of the final packet and reset baseline,
+            # so compare the completed packet rather than its pre-profile snapshot.
+            results = [
+                replay.snapshot(row["reference"], row["deal_id"], row["chat_id"]) for row in results
+            ]
+            report.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
             before = {row["reference"]: row for row in results}
             first = results[0]["deal_id"]
             revision = replay.read_deal(first)["revision"]
@@ -591,10 +593,7 @@ def main():
             if client.get(f"{FILES}/{saved_file['id']}/download").status_code != 404:
                 raise RuntimeError("Reset retained a rehearsal-only upload.")
             for ref, original in before.items():
-                if (
-                    replay.snapshot(ref, original["deal_id"], original["chat_id"])
-                    != original
-                ):
+                if replay.snapshot(ref, original["deal_id"], original["chat_id"]) != original:
                     raise RuntimeError(f"Reset changed the saved {ref} baseline.")
             print(
                 "All five seeded Twins restored with the same evidence, conversations and workflow results."
