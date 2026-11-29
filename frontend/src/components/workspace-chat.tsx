@@ -1,12 +1,12 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealListItem } from "@/lib/product-api/types";
 import type { components } from "@/lib/generated/api";
+import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { Icon, stageLabel } from "./ui";
 import { DealChatActions } from "./deal-chat-actions";
@@ -95,9 +95,9 @@ export function DealChooser({ onChoose }: { onChoose: (id: string) => void }) {
   </div>;
 }
 
-function MessageAuthor({ assistant }: { assistant: boolean }) {
+function MessageAuthor({ assistant, slot }: { assistant: boolean; slot?: number | null }) {
   return <div className={styles.messageAuthor}>
-    {assistant && <Image src="/artwork/navbar-dog-front-144.webp" width={26} height={26} alt="" unoptimized />}
+    {assistant && <ChatMascot slot={slot} size={26} />}
     {assistant ? "知球" : "你"}
   </div>;
 }
@@ -298,7 +298,7 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
   return <div className={home ? styles.homeConversation : styles.conversation} data-empty={empty}>
     {(!empty || dealId) && <div className={styles.scope}>
       <span className={styles.scopeName}><Icon name={dealId ? "briefcase" : "quote"} size={16} />
-        {dealId ? <><small>商机对话</small>{title || "当前商机"}</> : "工作区对话"}</span>
+        {dealId ? <><small>商机对话</small>{title || "当前商机"}</> : feed?.title || "新对话"}</span>
       {dealId && home && <a href={`/twins/${dealId}`}>查看商机</a>}
       {!dealId && onChoose && <button type="button" onClick={onChoose}>选择商机</button>}
       {!dealId && <button type="button" onClick={restart} disabled={busy || recording}>开启新对话</button>}
@@ -308,7 +308,7 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
     <div className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}>
       {feed?.next_cursor && <button type="button" onClick={() => void earlier()}>查看较早消息</button>}
       {feed?.items.map(item => <article key={item.position} className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
-        <MessageAuthor assistant={item.role === "assistant"} />
+        <MessageAuthor assistant={item.role === "assistant"} slot={feed.mascot_slot} />
         <div className={item.role === "user" ? styles.mine : styles.reply}>
           {item.channel === "feishu" && <small>来自飞书</small>}
           {typeof item.details?.filename === "string" && <strong>{item.details?.filename}</strong>}
@@ -343,7 +343,7 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
       </article>)}
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
-        <MessageAuthor assistant />
+        <MessageAuthor assistant slot={feed?.mascot_slot} />
         <div className={`${styles.reply} ${styles.typing}`} aria-hidden="true"><i /><i /><i /></div>
       </div>}
       <div ref={bottom} />

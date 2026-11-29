@@ -64,8 +64,7 @@ test('calendar shows acceptance and planned freight on the selected Shanghai dat
   await expect(calendar).toContainText('17:00');
   await expect(calendar).toContainText('验收');
   await expect(calendar).toContainText('计划发运');
-  await expect(calendar.getByRole('button', { name: /现场验收.*已排程/ })).toHaveCount(1);
-  await expect(calendar.getByRole('button', { name: /优先空运.*计划发运/ })).toHaveCount(1);
+  await expect(calendar.getByRole('button', { name: /现场验收.*已排程.*优先空运.*计划发运/ })).toHaveCount(1);
 });
 
 test('a failed schedule read stays visible while the Twin queue remains usable', async ({ page }) => {

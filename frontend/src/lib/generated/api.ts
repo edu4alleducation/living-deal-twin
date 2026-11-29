@@ -169,7 +169,8 @@ export interface paths {
         get: operations["conversation_feed_api_v1_chat_conversations__conversation_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Conversation */
+        delete: operations["delete_conversation_api_v1_chat_conversations__conversation_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2349,8 +2350,12 @@ export interface components {
             id: string;
             /** Items */
             items: components["schemas"]["ChatMessage"][];
+            /** Mascot Slot */
+            mascot_slot?: number | null;
             /** Next Cursor */
             next_cursor: number | null;
+            /** Title */
+            title?: string | null;
         };
         /** CreateDeal */
         CreateDeal: {
@@ -4011,6 +4016,11 @@ export interface components {
         SavedConversation: {
             /** Active */
             active: boolean;
+            /**
+             * Closed
+             * @default false
+             */
+            closed: boolean;
             /** Deal Id */
             deal_id?: string | null;
             /**
@@ -4018,6 +4028,8 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Mascot Slot */
+            mascot_slot?: number | null;
             /** Title */
             title: string;
         };
@@ -4776,6 +4788,39 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ConversationFeed"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_conversation_api_v1_chat_conversations__conversation_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

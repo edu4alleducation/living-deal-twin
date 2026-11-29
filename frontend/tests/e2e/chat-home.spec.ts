@@ -19,10 +19,11 @@ test("homepage chat, actionable drawer and all saved chats share the same worksp
   await expect(page.getByRole("button", { name: "安排验收", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "待办" }).click();
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
-  await expect(drawer.getByRole("heading", { name: "需要你关注" })).toBeVisible();
-  await drawer.getByRole("button", { name: "查看全部对话" }).click();
-  await expect(drawer.getByRole("region", { name: "工作区对话" }).getByRole("button", { name: "询盘整理" })).toBeVisible();
-  await drawer.getByRole("region", { name: "商机对话" }).getByRole("button", { name: "鹿特丹项目" }).click();
+  await expect(drawer.getByRole("heading", { name: /需要你处理/ })).toBeVisible();
+  await drawer.getByRole("tab", { name: "其他对话" }).click();
+  await expect(drawer.getByRole("tabpanel", { name: "其他对话" }).getByRole("button", { name: "询盘整理", exact: true })).toBeVisible();
+  await drawer.getByRole("tab", { name: "商机对话" }).click();
+  await drawer.getByRole("tabpanel", { name: "商机对话" }).getByRole("button", { name: "鹿特丹项目" }).click();
   await expect(drawer).not.toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}`));
   await expect(page.getByRole("link", { name: "查看商机" })).toHaveAttribute("href", `/twins/${dealId}`);
@@ -83,8 +84,8 @@ test("the homepage stays blank until a new message or an explicitly selected cha
 
   await page.getByRole("button", { name: "待办", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
-  await drawer.getByRole("button", { name: "查看全部对话" }).click();
-  await drawer.getByRole("button", { name: "上次的采购讨论" }).click();
+  await drawer.getByRole("tab", { name: "其他对话" }).click();
+  await drawer.getByRole("button", { name: "上次的采购讨论", exact: true }).click();
   await expect(page).toHaveURL(`/?chat=${personalId}`);
   await expect(page.getByText("上次的采购讨论", { exact: true })).toBeVisible();
 
@@ -121,4 +122,61 @@ test("replying uses an assistant label and dots, and the brand resets an open ch
   await expect(page).toHaveURL("/");
   await expect(page.getByRole("heading", { name: "今天想推进什么？" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
+});
+
+test("only other chats reveal a delete control and deal mascot colors stay stable", async ({ page }) => {
+  const portfolio = Array.from({ length: 45 }, (_, slot) => ({
+    title: `颜色商机 ${slot}`,
+    id: `00000000-0000-4000-8000-${String(400 + slot).padStart(12, "0")}`,
+    deal_id: `00000000-0000-4000-8000-${String(400 + slot).padStart(12, "0")}`,
+    active: true, mascot_slot: slot, closed: false,
+  }));
+  let deleted = false;
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: [
+    ...portfolio,
+    ...(!deleted ? [{ id: personalId, title: "荷兰清关资料清单", active: true, deal_id: null }] : []),
+  ] }));
+  await page.route(`**/api/v1/chat/conversations/${personalId}`, route => {
+    expect(route.request().method()).toBe("DELETE");
+    deleted = true;
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/");
+  const toggle = page.getByRole("button", { name: "待办", exact: true });
+  await toggle.click();
+  const drawer = page.getByRole("dialog", { name: "待办与对话" });
+  const deals = drawer.getByRole("tabpanel", { name: "商机对话" });
+  const paths = deals.getByRole("button", { name: /^颜色商机/ }).locator("svg path:first-child");
+  await expect(paths).toHaveCount(45);
+  const fills = await paths.evaluateAll(nodes => nodes.map(node => node.getAttribute("fill")));
+  expect(new Set(fills).size).toBe(45);
+  expect(fills[0]).toContain(" 66%");
+  expect(fills[10]).toContain(" 82%");
+  expect(fills[20]).toContain(" 50%");
+  expect(fills[30]).toContain(" 58%");
+  await expect(deals.getByRole("button", { name: /^删除/ })).toHaveCount(0);
+  await expect(deals.getByRole("button", { name: "颜色商机 0", exact: true }).locator("svg")).toHaveCount(1);
+
+  await drawer.getByRole("tab", { name: "其他对话" }).click();
+  const other = drawer.getByRole("tabpanel", { name: "其他对话" });
+  const row = other.getByRole("button", { name: "荷兰清关资料清单", exact: true });
+  await expect(row.locator("svg path").first()).toHaveAttribute("fill", "#adb4be");
+  const remove = other.getByRole("button", { name: /删除对话/ });
+  await expect(remove).toHaveCSS("opacity", "0");
+  await row.hover();
+  await expect(remove).toHaveCSS("opacity", "1");
+  await remove.click();
+  await other.getByRole("button", { name: "取消" }).click();
+  expect(deleted).toBe(false);
+  await remove.click();
+  await other.getByRole("button", { name: "删除", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  expect(deleted).toBe(true);
+
+  portfolio[0].closed = true;
+  portfolio.reverse();
+  await drawer.getByRole("button", { name: "关闭待办" }).click();
+  await toggle.click();
+  await drawer.getByText(/已结束/).click();
+  await expect(deals.getByRole("button", { name: "颜色商机 0", exact: true }).locator("svg path").first()).toHaveAttribute("fill", fills[0]!);
 });

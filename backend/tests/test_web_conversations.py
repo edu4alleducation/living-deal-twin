@@ -350,6 +350,8 @@ def _submit_home_question(client, test_database, question, proposed_lead, *, pat
             return True
 
         def analysis_completion(self, model, instructions, content, *, schema):
+            if "first_message" in json.loads(content):
+                return json.dumps({"title": "商机询盘整理"})
             assert json.loads(content)["question"] == question
             return json.dumps({
                 "sources": [],
@@ -387,8 +389,9 @@ def test_home_history_lists_and_reopens_private_conversations(client):
     history = client.get(base)
     assert history.status_code == 200
     personal = [chat for chat in history.json() if chat["deal_id"] is None]
-    assert [chat["id"] for chat in personal][:2] == [active, original]
-    assert personal[1]["title"] == "Review the first buyer enquiry"
+    assert active not in {chat["id"] for chat in personal}
+    assert personal[0]["id"] == original
+    assert personal[0]["title"] == "Review the first buyer enquiry"
     assert any(chat["id"] == deal_chat and chat["deal_id"] == str(deal_id) for chat in history.json())
     response = client.post(f"{base}/{original}/reopen")
     assert response.status_code == 200
@@ -401,3 +404,53 @@ def test_home_history_lists_and_reopens_private_conversations(client):
     assert all(chat["deal_id"] for chat in visible)
     assert any(chat["id"] == deal_chat for chat in visible)
     assert client.post(f"{base}/{original}/reopen").status_code == 404
+
+
+def test_other_chat_is_named_from_first_turn_and_only_its_owner_can_delete(
+    client, test_database, monkeypatch
+):
+    import json
+    from types import SimpleNamespace
+
+    from app.config import Settings
+    from app.services.conversation_worker import process_one
+    from app.services.deal_assistant import AssistantReply
+
+    monkeypatch.setattr(
+        "app.services.deal_assistant.reply", lambda *args, **kwargs: AssistantReply("已整理。")
+    )
+    prompts = []
+
+    def completion(model, instructions, prompt, *, schema):
+        prompts.append(json.loads(prompt))
+        return '{"title":"荷兰清关资料清单"}'
+
+    provider = SimpleNamespace(analysis_ready=lambda: True, analysis_completion=completion)
+    origin = "/api/v1/chat/conversations"
+    other = client.post(f"{origin}/new-home").json()["id"]
+    twin = client.post(origin, json={"deal_id": str(SYNTHETIC_DEAL_ID)}).json()
+    for text in ("帮我整理出口工业泵到荷兰的清关资料", "再考虑木质包装"):
+        submitted = client.post(f"{origin}/{other}/messages", data={
+            "request_id": str(uuid.uuid4()), "text": text,
+        })
+        with test_database.factory() as db:
+            position = submitted.json()["items"][-1]["position"]
+            assert process_one(db, Settings(), provider, position=position)
+
+    saved = {item["id"]: item for item in client.get(origin).json()}
+    assert saved[other]["title"] == "荷兰清关资料清单"
+    assert prompts == [{"first_message": "帮我整理出口工业泵到荷兰的清关资料"}]
+    assert saved[twin["id"]]["mascot_slot"] == twin["mascot_slot"] == 0
+    assert client.delete(f"{origin}/{twin['id']}").status_code == 409
+    owner = app.dependency_overrides[get_current_identity]
+    viewer = Identity(uuid.uuid4(), DEMO_WORKSPACE_ID, "viewer", "separate-session")
+    app.dependency_overrides[get_current_identity] = lambda: viewer
+    try:
+        assert client.delete(f"{origin}/{other}").status_code == 404
+    finally:
+        app.dependency_overrides[get_current_identity] = owner
+    assert client.delete(f"{origin}/{other}").status_code == 204
+    assert client.get(f"{origin}/{other}").status_code == 404
+    assert client.post(f"{origin}/{other}/reopen").status_code == 404
+    assert other not in {item["id"] for item in client.get(origin).json()}
+    assert client.get(f"{origin}/{twin['id']}").json()["mascot_slot"] == twin["mascot_slot"]

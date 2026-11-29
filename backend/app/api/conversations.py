@@ -4,7 +4,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile
 from pydantic import Field, ValidationError
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, delete, select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
@@ -41,6 +41,8 @@ class ConversationFeed(StrictModel):
     deal_id: UUID | None
     items: list[ChatMessage]
     next_cursor: int | None
+    title: str | None = None
+    mascot_slot: int | None = None
 
 
 class SavedConversation(StrictModel):
@@ -48,14 +50,20 @@ class SavedConversation(StrictModel):
     title: str
     active: bool
     deal_id: UUID | None = None
+    mascot_slot: int | None = None
+    closed: bool = False
 
 
 def feed(db, row, actor, before=None):
+    slots = conversations.mascot_slots(db, row.workspace_id, [row.deal_id] if row.deal_id else [])
+    first = conversations.first_user_message(db, row.id) if row.owner_id else None
     rows, cursor = conversations.messages(db, row, before)
     return ConversationFeed(
         id=row.id,
         deal_id=row.deal_id,
         next_cursor=cursor,
+        title=conversations.chat_title(first),
+        mascot_slot=slots.get(str(row.deal_id)),
         items=[
             ChatMessage(
                 position=item.position,
@@ -64,7 +72,7 @@ def feed(db, row, actor, before=None):
                 content=item.content,
                 details={
                     key: value for key, value in item.details.items()
-                    if key not in {"action_proposal", "action_question"}
+                    if key not in {"action_proposal", "action_question", "chat_title"}
                     and (key != "workspace_action" or item.author_id == actor.user_id)
                 },
                 created_at=item.created_at,
@@ -172,36 +180,81 @@ def restart_chat(actor: Identity = Depends(get_current_identity), db: Session = 
 
 @router.get("/conversations", response_model=list[SavedConversation])
 def saved_conversations(
-    actor: Identity = Depends(get_current_identity), db: Session = Depends(get_db),
+    background: BackgroundTasks,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
-    first_message = (
-        select(ConversationMessage.content)
+    first_position = (
+        select(ConversationMessage.position)
         .where(
             ConversationMessage.conversation_id == Conversation.id,
             ConversationMessage.role == "user",
-            ConversationMessage.content != "",
         )
         .order_by(ConversationMessage.position)
         .limit(1)
+        .correlate(Conversation)
         .scalar_subquery()
     )
-    rows = db.execute(
-        select(Conversation, first_message, Deal.title)
-        .outerjoin(
-            Deal,
-            and_(Deal.workspace_id == Conversation.workspace_id, Deal.id == Conversation.deal_id),
-        )
+    personal = db.execute(
+        select(Conversation, ConversationMessage)
+        .join(ConversationMessage, ConversationMessage.position == first_position)
         .where(
             Conversation.workspace_id == actor.workspace_id,
-            or_(Conversation.owner_id == actor.user_id, Deal.id.is_not(None)),
+            Conversation.owner_id == actor.user_id,
         )
-        .order_by(Conversation.archived_at.is_not(None), Conversation.created_at.desc())
-    )
+        .order_by(Conversation.created_at.desc(), Conversation.id)
+    ).all()
+    deals = db.execute(
+        select(Deal, Conversation.id)
+        .outerjoin(Conversation, and_(
+            Conversation.workspace_id == Deal.workspace_id, Conversation.deal_id == Deal.id,
+        ))
+        .where(Deal.workspace_id == actor.workspace_id)
+        .order_by(Deal.updated_at.desc(), Deal.id)
+    ).all()
+    slots = conversations.mascot_slots(db, actor.workspace_id, [deal.id for deal, _ in deals])
+    if hosted_chat(settings):
+        untitled = next((first for _, first in personal
+                         if first.pending_at is None and not first.details.get("chat_title")), None)
+        if untitled is not None:
+            from app.services.conversation_worker import name_existing_chat
+
+            background.add_task(name_existing_chat, settings, untitled.position)
     return [
-        SavedConversation(id=row.id, title=(deal_title or title or "新对话")[:80],
-                          active=row.archived_at is None, deal_id=row.deal_id)
-        for row, title, deal_title in rows
+        SavedConversation(
+            id=row.id, title=conversations.chat_title(first) or "新对话",
+            active=row.archived_at is None,
+        )
+        for row, first in personal
+    ] + [
+        SavedConversation(
+            id=conversation_id or deal.id,
+            title=deal.title,
+            active=deal.lifecycle_state == "active",
+            deal_id=deal.id,
+            mascot_slot=slots.get(str(deal.id)),
+            closed=(deal.lifecycle_state != "active" or deal.commercial_stage == "lost"
+                    or bool((deal.delivery or {}).get("completion"))),
+        )
+        for deal, conversation_id in deals
     ]
+
+
+@router.delete("/conversations/{conversation_id}", status_code=204)
+def delete_conversation(
+    conversation_id: UUID,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    conversations.lock_workspace(db, actor.workspace_id)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    if row.deal_id:
+        raise APIError(409, "deal_chat_cannot_be_deleted", "商机对话不可删除。")
+    if db.get_bind().dialect.name == "sqlite":
+        db.execute(delete(ConversationMessage).where(ConversationMessage.conversation_id == row.id))
+    db.delete(row)
+    db.commit()
 
 
 @router.post("/conversations/{conversation_id}/reopen", response_model=ConversationFeed)

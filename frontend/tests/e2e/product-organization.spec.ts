@@ -117,20 +117,21 @@ test("product detail supports direct URLs and reports unknown product IDs", asyn
   await expect(page.getByRole("heading", { name: "公司档案", exact: true })).toBeVisible();
 });
 
-test("the company profile omits background fields without clearing them when saving", async ({ page }) => {
-  await page.route("**/api/v1/session", async route => {
-    const response = await route.fetch();
-    await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
-  });
-  await page.route("**/api/v1/knowledge", async route => {
-    const response = await route.fetch();
-    const data = await response.json();
-    Object.assign(data.manufacturer, {
-      description: "生产工业泵与消防供水设备",
+test("the company profile edits its description while keeping hidden fields intact", async ({ page }) => {
+  const session = await (await page.request.get("/api/v1/session")).json();
+  const knowledge = await (await page.request.get("/api/v1/knowledge")).json();
+  let savedDescription = "生产工业泵与消防供水设备";
+  await page.route("**/api/v1/session", route => route.fulfill({
+    json: { ...session, role: "owner" }, headers: { "x-data-source": "backend" },
+  }));
+  await page.route("**/api/v1/knowledge", route => route.fulfill({
+    json: { ...knowledge, manufacturer: {
+      ...knowledge.manufacturer,
+      description: savedDescription,
       profile_details: { market: { value: "荷兰" }, language: { value: "中文、英语" } },
-    });
-    await route.fulfill({ response, json: data });
-  });
+    } },
+    headers: { "x-data-source": "backend" },
+  }));
   await page.route("**/api/v1/workspace/records/company/*", route => route.fulfill({ json: {
     id: route.request().url().split("/").at(-1), revision: 1, name: "华润消防设备",
     jurisdiction: "CN", description: "生产工业泵与消防供水设备",
@@ -138,17 +139,24 @@ test("the company profile omits background fields without clearing them when sav
   } }));
   await page.route("**/api/v1/workspace/records/company", route => {
     const body = route.request().postDataJSON();
-    expect(body).not.toHaveProperty("description");
+    expect(body.description).toBe("生产工业泵、消防供水设备与控制柜");
     expect(body.fields).toEqual({ website: "https://example.test" });
     expect(body.clear_fields).toEqual([]);
+    savedDescription = body.description;
     return route.fulfill({ json: { ...body, revision: 2 } });
   });
   await page.goto("/knowledge");
   const profile = page.getByRole("complementary", { name: "公司档案" });
-  await expect(profile.getByText(/公司简介|主要市场|业务语言/)).toHaveCount(0);
+  await expect(profile.getByText(/主要市场|业务语言/)).toHaveCount(0);
+  const description = profile.getByText("生产工业泵与消防供水设备", { exact: true });
+  await expect(description).toHaveCSS("font-weight", "400");
+  await expect(profile.getByText("公司简介", { exact: true })).toHaveCSS("font-weight", "400");
+  await expect(profile.getByRole("heading", { name: "公司档案" })).toHaveCSS("font-weight", "650");
   await profile.getByRole("button", { name: "编辑", exact: true }).click();
-  await expect(profile.getByText(/公司简介|主要市场|业务语言/)).toHaveCount(0);
+  await expect(profile.getByText(/主要市场|业务语言/)).toHaveCount(0);
+  await profile.getByRole("textbox", { name: "公司简介" }).fill("生产工业泵、消防供水设备与控制柜");
   await profile.getByRole("textbox", { name: "官网" }).fill("https://example.test");
   await profile.getByRole("button", { name: "保存", exact: true }).click();
   await expect(profile.getByRole("button", { name: "编辑", exact: true })).toBeVisible();
+  await expect(profile.getByText("生产工业泵、消防供水设备与控制柜")).toBeVisible();
 });

@@ -21,6 +21,8 @@ def propose(client, test_database, thread, text, intent):
             return True
 
         def analysis_completion(self, model, instructions, content, *, schema):
+            if "first_message" in json.loads(content):
+                return json.dumps({"title": "工作区资料更新"})
             assert "workspace_action" in schema["properties"]
             assert json.loads(content)["question"] == text
             return json.dumps(

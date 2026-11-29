@@ -753,6 +753,12 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             if (!companySummary(state, path[2])) fail(404, 'not_found', '找不到该公司。');
             return finish({ folders: [], files: [] });
         }
+        if (key === 'chat/conversations' && method === 'GET')
+            return finish([state.deal, state.deliveryDeal].map((deal, mascot_slot) => ({
+                id: deal.id, title: deal.title, deal_id: deal.id, mascot_slot,
+                active: deal.status === 'active',
+                closed: deal.status !== 'active' || deal.commercial_stage === 'lost' || deal.delivery_completed,
+            })));
         if (key === 'compliance/official-pdfs' && method === 'GET')
             return finish({ items: officialPdfs });
         if (key === 'compliance/relationships' && method === 'GET')

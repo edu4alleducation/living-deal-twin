@@ -1833,6 +1833,17 @@
             "title": "Items",
             "type": "array"
           },
+          "mascot_slot": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mascot Slot"
+          },
           "next_cursor": {
             "anyOf": [
               {
@@ -1843,6 +1854,17 @@
               }
             ],
             "title": "Next Cursor"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
           }
         },
         "required": [
@@ -6887,6 +6909,11 @@
             "title": "Active",
             "type": "boolean"
           },
+          "closed": {
+            "default": false,
+            "title": "Closed",
+            "type": "boolean"
+          },
           "deal_id": {
             "anyOf": [
               {
@@ -6903,6 +6930,17 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "mascot_slot": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mascot Slot"
           },
           "title": {
             "title": "Title",
@@ -8481,6 +8519,88 @@
       }
     },
     "/api/v1/chat/conversations/{conversation_id}": {
+      "delete": {
+        "operationId": "delete_conversation_api_v1_chat_conversations__conversation_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Conversation",
+        "tags": [
+          "assistant"
+        ]
+      },
       "get": {
         "operationId": "conversation_feed_api_v1_chat_conversations__conversation_id__get",
         "parameters": [

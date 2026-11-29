@@ -15,6 +15,7 @@ from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import Deal, Membership, User, utc_now
 from app.errors import APIError
 from app.integrations.providers import ProviderRateLimit, UpstreamError
+from app.integrations.zhida import name_chat
 from app.services import conversations, deal_assistant
 
 LEASE = timedelta(minutes=5)
@@ -145,6 +146,10 @@ def process_one(db, settings, provider, *, position=None):
                 db.commit()
                 return True
             result = deal_assistant.AssistantReply(failure.message)
+    if row is not None and row.owner_id is not None:
+        first = conversations.first_user_message(db, row.id)
+        if first is not None and not first.details.get("chat_title"):
+            _set_chat_title(db, provider, first.position)
     if result:
         details = {
             **result.details,
@@ -172,6 +177,32 @@ def process_one(db, settings, provider, *, position=None):
         job.payload = None
     db.commit()
     return True
+
+
+def _set_chat_title(db, provider, position):
+    first = db.scalar(
+        select(ConversationMessage)
+        .where(ConversationMessage.position == position)
+        .execution_options(populate_existing=True)
+        .with_for_update(skip_locked=True)
+    )
+    if first is None or first.details.get("chat_title"):
+        return
+    title = name_chat(provider, conversations.first_message_text(first))
+    first.details = {**first.details, "chat_title": title}
+
+
+def name_existing_chat(settings, position):
+    """Upgrade a saved personal chat when its owner next views the list."""
+    from app.db.session import SessionLocal
+    from app.integrations.feishu_http import open_feishu_http
+    from app.integrations.providers import ProviderClient
+
+    try:
+        with SessionLocal.begin() as db, open_feishu_http() as client:
+            _set_chat_title(db, ProviderClient(client, settings), position)
+    except Exception:
+        logger.exception("Website assistant could not name a saved chat")
 
 
 def process_submitted_message(settings, position):

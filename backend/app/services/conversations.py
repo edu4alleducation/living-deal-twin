@@ -6,8 +6,9 @@ from sqlalchemy.orm import Session
 from app.api.routes import _get_deal
 from app.auth import Identity
 from app.db.conversations import Conversation, ConversationMessage
-from app.db.models import Workspace, utc_now
+from app.db.models import Deal, Workspace, utc_now
 from app.errors import APIError
+from app.integrations.zhida import fallback_chat_title
 
 
 def lock_workspace(db: Session, workspace_id: UUID) -> Workspace:
@@ -73,3 +74,56 @@ def messages(db: Session, row: Conversation, before: int | None, limit: int = 40
     rows = list(db.scalars(query.order_by(ConversationMessage.position.desc()).limit(limit + 1)))
     cursor = rows[limit - 1].position if len(rows) > limit else None
     return list(reversed(rows[:limit])), cursor
+
+
+def mascot_slots(db: Session, workspace_id: UUID, deal_ids: list[UUID]) -> dict[str, int]:
+    """Reserve stable colors in creation order, including for deals that have no chat yet."""
+    if not deal_ids:
+        return {}
+    workspace = db.get(Workspace, workspace_id)
+    registry = ((workspace.setup if workspace else None) or {}).get("deal_mascots", {})
+    slots = registry.get("slots", {})
+    if all(str(deal_id) in slots for deal_id in deal_ids):
+        return slots
+
+    workspace = lock_workspace(db, workspace_id)
+    setup = workspace.setup or {}
+    registry = setup.get("deal_mascots", {})
+    previous = registry.get("slots", {})
+    next_slot = registry.get("next_slot", 0)
+    slots = {}
+    for deal_id in db.scalars(
+        select(Deal.id).where(Deal.workspace_id == workspace_id).order_by(Deal.created_at, Deal.id)
+    ):
+        key = str(deal_id)
+        if key in previous:
+            slots[key] = previous[key]
+        else:
+            slots[key] = next_slot
+            next_slot += 1
+    if slots != previous:
+        workspace.setup = {**setup, "deal_mascots": {"slots": slots, "next_slot": next_slot}}
+        db.commit()
+    return slots
+
+
+def first_user_message(db: Session, conversation_id: UUID) -> ConversationMessage | None:
+    return db.scalar(
+        select(ConversationMessage)
+        .where(
+            ConversationMessage.conversation_id == conversation_id,
+            ConversationMessage.role == "user",
+        )
+        .order_by(ConversationMessage.position)
+        .limit(1)
+    )
+
+
+def chat_title(message: ConversationMessage | None) -> str | None:
+    if message is None:
+        return None
+    return message.details.get("chat_title") or fallback_chat_title(first_message_text(message))
+
+
+def first_message_text(message: ConversationMessage) -> str:
+    return message.content.strip() or message.details.get("filename") or "新对话"

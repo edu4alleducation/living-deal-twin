@@ -1,12 +1,13 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useHomeTasks } from "@/lib/home-overview";
+import type { HomeAttention, HomeDelivery } from "@/lib/home-overview-data";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { SavedChat } from "@/lib/product-api/workspace-files";
+import { ChatMascot } from "./chat-mascot";
 import { useNavigationState } from "./navigation-state";
 import { useSession } from "./app-shell";
 import { TemporaryComplianceChat } from "./temporary-compliance-chat";
@@ -16,32 +17,26 @@ import { Icon } from "./ui";
 import styles from "./chat-home.module.css";
 
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
-const colors = ["coral", "blue", "orange"] as const;
+const chatTabs = [["deals", "商机对话"], ["other", "其他对话"]] as const;
+type ChatTab = (typeof chatTabs)[number][0];
+type DealRow = { id: string; title: string; slot?: number | null; closed?: boolean;
+  attention?: HomeAttention; schedule?: HomeDelivery[] };
 
-function Head({ color }: { color: typeof colors[number] | "green" }) {
-  return <Image className={styles.head} src={`/artwork/chat-head-${color}.png`} alt="" width={38} height={38} />;
-}
-
-function SavedChatGroup({ chats, scope, selected, onOpen }: {
-  chats: SavedChat[];
-  scope: "workspace" | "deal";
-  selected?: string | null;
-  onOpen: (chat: SavedChat) => void;
+function DealChatRows({ rows, selected, onOpen }: {
+  rows: DealRow[]; selected: string | null; onOpen: (id: string) => void;
 }) {
-  if (!chats.length) return null;
-  const deal = scope === "deal";
-  const label = deal ? "商机对话" : "工作区对话";
-  return <section className={styles.chatGroup} aria-label={label}>
-    <h4>{label}</h4>
-    <ul>{chats.map(chat => <li key={chat.id}>
-      <button type="button" className={styles.row} aria-current={(deal ? chat.deal_id : chat.id) === selected || undefined}
-        onClick={() => onOpen(chat)}>
-        <span className={styles.chatIcon} data-deal={deal}><Icon name={deal ? "briefcase" : "quote"} size={19} /></span>
-        <strong>{chat.title}</strong>
-        <Icon name="chevron" size={15} />
-      </button>
-    </li>)}</ul>
-  </section>;
+  return <ul>{rows.map(row => <li key={row.id}>
+    <button type="button" className={styles.row} aria-current={row.id === selected || undefined}
+      onClick={() => onOpen(row.id)}>
+      <span className={styles.chatIcon}><ChatMascot slot={row.slot} /></span>
+      <span>
+        <strong>{row.title}</strong>
+        {row.attention && <small>{row.attention.action}</small>}
+        {row.schedule?.map(event => <small key={event.id}>{event.dateKey} · {event.timeLabel} · {event.title} · {event.status}</small>)}
+      </span>
+      {row.attention && <span className={styles.tag}>{row.attention.label}</span>}
+    </button>
+  </li>)}</ul>;
 }
 
 export function ChatHome() {
@@ -67,7 +62,13 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   const taskToggle = useRef<HTMLButtonElement>(null);
   const composer = useRef<HTMLDivElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [allChats, setAllChats] = useState(false);
+  const [tab, setTab] = useState<ChatTab>("deals");
+  const [expanded, setExpanded] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<SavedChat | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
+  const deleteTrigger = useRef<HTMLButtonElement | null>(null);
+  const deletePrompt = useRef<HTMLDivElement>(null);
   const [chats, setChats] = useState<SavedChat[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [listAttempt, setListAttempt] = useState(0);
@@ -75,15 +76,39 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   const [intake, setIntake] = useState<{ file?: File }>();
 
   useEffect(() => {
-    if (!drawerOpen || !allChats) return;
+    if (!drawerOpen) return;
     let current = true;
     void productApi.listSavedChats()
-      .then(result => { if (current) setChats(result); })
+      .then(result => { if (current) { setChats(result); setLoadError(""); } })
       .catch(error => {
         if (current) setLoadError(error instanceof ApiError ? error.message : "暂时无法读取对话。");
       });
     return () => { current = false; };
-  }, [drawerOpen, allChats, listAttempt]);
+  }, [drawerOpen, listAttempt]);
+
+  const dealRows = new Map<string, DealRow>();
+  for (const chat of chats ?? []) {
+    if (chat.deal_id) dealRows.set(chat.deal_id, {
+      id: chat.deal_id, title: chat.title, slot: chat.mascot_slot, closed: chat.closed,
+    });
+  }
+  for (const item of attention) {
+    const row = dealRows.get(item.id) ?? { id: item.id, title: item.title };
+    row.attention = item;
+    dealRows.set(item.id, row);
+  }
+  for (const event of scheduled) {
+    const row = dealRows.get(event.dealId) ?? { id: event.dealId, title: event.dealTitle };
+    (row.schedule ??= []).push(event);
+    dealRows.set(row.id, row);
+  }
+  const actionable = attention.flatMap(item => {
+    const row = dealRows.get(item.id);
+    return row && !row.closed ? [row] : [];
+  });
+  const waiting = [...dealRows.values()].filter(row => !row.closed && !row.attention);
+  const closed = [...dealRows.values()].filter(row => row.closed);
+  const otherChats = chats?.filter(chat => !chat.deal_id);
 
   function openDrawer() {
     if (window.matchMedia("(min-width: 1040px)").matches) drawer.current?.show();
@@ -95,6 +120,38 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   function resetList() {
     setLoadError("");
     setChats(null);
+  }
+
+  useEffect(() => {
+    if (deleteTarget) deletePrompt.current?.querySelector("button")?.focus();
+  }, [deleteTarget]);
+
+  function cancelDelete() {
+    setDeleteTarget(null);
+    setDeleteError("");
+    requestAnimationFrame(() => deleteTrigger.current?.focus());
+  }
+
+  async function removeChat() {
+    if (!deleteTarget || deleting) return;
+    const id = deleteTarget.id;
+    setDeleting(true);
+    setDeleteError("");
+    try {
+      await productApi.deleteSavedChat(id);
+      setChats(current => current?.filter(chat => chat.id !== id) ?? null);
+      setDeleteTarget(null);
+      if (savedId === id) {
+        drawer.current?.close();
+        router.replace("/", { scroll: false });
+      } else {
+        drawer.current?.querySelector<HTMLElement>("#home-chat-other-tab")?.focus();
+      }
+    } catch (error) {
+      setDeleteError(error instanceof ApiError ? error.message : "暂时无法删除对话。");
+    } finally {
+      setDeleting(false);
+    }
   }
 
   function openPicker() {
@@ -122,15 +179,17 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
     router.push(`/?chat=${encodeURIComponent(chat.id)}`, { scroll: false });
   }
 
-  return <div className={styles.page} data-drawer-open={drawerOpen} data-expanded={allChats}
+  return <div className={styles.page} data-drawer-open={drawerOpen} data-expanded={expanded}
     onKeyDown={event => {
       if (event.key === "Escape" && drawerOpen) {
         event.preventDefault();
-        drawer.current?.close();
+        if (deleteTarget) {
+          if (!deleting) cancelDelete();
+        } else drawer.current?.close();
       }
     }}>
     <header className={styles.toolbar}>
-      <div>{dealId && <Link href="/" scroll={false}>返回工作区对话</Link>}</div>
+      <div>{dealId && <Link href="/" scroll={false}>返回首页</Link>}</div>
       <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="待办"
         aria-expanded={drawerOpen} aria-controls="home-task-drawer">
         <Icon name="activity" size={17} />待办
@@ -169,58 +228,84 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
         {choosing && <DealChooser onChoose={openDeal} />}
       </div>
     </dialog>
-    <dialog ref={drawer} id="home-task-drawer" aria-labelledby="home-task-title" className={styles.drawer} data-expanded={allChats}
+    <dialog ref={drawer} id="home-task-drawer" aria-labelledby="home-task-title" className={styles.drawer} data-expanded={expanded}
       onClose={() => {
         setDrawerOpen(false);
-        setAllChats(false);
+        setTab("deals");
+        setExpanded(false);
+        setDeleteTarget(null);
+        setDeleteError("");
         resetList();
         requestAnimationFrame(() => taskToggle.current?.focus());
       }}
-      onClick={event => { if (event.target === event.currentTarget) drawer.current?.close(); }}>
+      onClick={event => { if (!deleting && event.target === event.currentTarget) drawer.current?.close(); }}>
       <div className={styles.drawerFrame}>
         <header>
           <h2 id="home-task-title">待办与对话</h2>
-          <button type="button" onClick={() => drawer.current?.close()} aria-label="关闭待办"><Icon name="close" /></button>
+          <div className={styles.drawerActions}>
+            <button type="button" className={styles.resizeDrawer} aria-label={expanded ? "缩小对话栏" : "展开对话栏"}
+              aria-pressed={expanded} onClick={() => setExpanded(value => !value)}><Icon name="width" /></button>
+            <button type="button" disabled={deleting} onClick={() => drawer.current?.close()} aria-label="关闭待办"><Icon name="close" /></button>
+          </div>
         </header>
-        <button type="button" className={styles.viewToggle} aria-expanded={allChats}
-          onClick={() => { setAllChats(value => !value); resetList(); }}>
-          {allChats ? "返回待办" : "查看全部对话"}<Icon name="chevron" size={14} />
-        </button>
-        {allChats ? <section id="all-home-chats" className={styles.drawerSection}>
-          <h3>全部对话</h3>
-          {loadError ? <p role="alert">{loadError} <button type="button" onClick={() => {
-            resetList(); setListAttempt(value => value + 1);
-          }}>重试</button></p> : !chats ? <p role="status">正在加载对话…</p>
-            : chats.length ? <>
-              <SavedChatGroup chats={chats.filter(chat => !chat.deal_id)} scope="workspace" selected={savedId} onOpen={openSaved} />
-              <SavedChatGroup chats={chats.filter(chat => chat.deal_id)} scope="deal" selected={dealId} onOpen={openSaved} />
-            </> : <p>暂无已保存的对话。</p>}
-        </section> : <>
+        <div role="tablist" className={styles.drawerTabs} aria-label="对话类型">
+          {chatTabs.map(([value, label]) => <button key={value} type="button" role="tab" id={`home-chat-${value}-tab`}
+            disabled={deleting} aria-selected={tab === value} aria-controls={`home-chat-${value}-panel`} tabIndex={tab === value ? 0 : -1}
+            onClick={() => { setTab(value); setDeleteTarget(null); setDeleteError(""); }}
+            onKeyDown={event => {
+              if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+              event.preventDefault();
+              const next = event.key === "Home" ? "deals" : event.key === "End" ? "other"
+                : tab === "deals" ? "other" : "deals";
+              drawer.current?.querySelector<HTMLButtonElement>(`#home-chat-${next}-tab`)?.click();
+              drawer.current?.querySelector<HTMLElement>(`#home-chat-${next}-tab`)?.focus();
+            }}>{label}</button>)}
+        </div>
+        {loadError && <p className={styles.listState} role="alert">{loadError} <button type="button" onClick={() => {
+          setLoadError(""); setListAttempt(value => value + 1);
+        }}>重试</button></p>}
+        <div className={styles.drawerPanel} id="home-chat-deals-panel" role="tabpanel" aria-labelledby="home-chat-deals-tab" hidden={tab !== "deals"}>
           <section className={styles.drawerSection}>
-            <h3>需要你关注</h3>
+            <h3>需要你处理 {actionable.length > 0 && <span>{actionable.length}</span>}</h3>
             {(errors.deals || errors.attention) && <p role="alert">{errors.deals ?? errors.attention} <button type="button" onClick={retry}>重试</button></p>}
             {!tasks && <p role="status">正在读取待办…</p>}
-            {tasks && !attention.length && !errors.deals && !errors.attention && <p>目前没有待办。</p>}
-            <ul>{attention.map((item, index) => <li key={item.id}>
-              <button type="button" className={styles.row} onClick={() => openDeal(item.id)}>
-                <Head color={colors[index % colors.length]} />
-                <span><strong>{item.title}</strong><small>{item.action}</small></span>
-                <span className={styles.tag}>{item.label}</span>
-              </button>
-            </li>)}</ul>
+            {tasks && !actionable.length && !errors.deals && !errors.attention && <p>目前没有待办。</p>}
+            <DealChatRows rows={actionable} selected={dealId} onOpen={openDeal} />
           </section>
-          {(scheduled.length > 0 || errors.schedule) && <section className={styles.drawerSection}>
-            <h3>已安排</h3>
-            {errors.schedule && <p role="alert">{errors.schedule} <button type="button" onClick={retry}>重试</button></p>}
-            <ul>{scheduled.map(event => <li key={event.id}>
-              <button type="button" className={styles.row} onClick={() => openDeal(event.dealId)}>
-                <Head color="green" />
-                <span><strong>{event.dealTitle}</strong><small>{event.dateKey} · {event.timeLabel} · {event.title}</small></span>
-                <span className={styles.tag}>{event.status}</span>
-              </button>
-            </li>)}</ul>
+          {errors.schedule && <p className={styles.listState} role="alert">{errors.schedule} <button type="button" onClick={retry}>重试</button></p>}
+          {waiting.length > 0 && <section className={styles.drawerSection}>
+            <h3>等待后续</h3>
+            <DealChatRows rows={waiting} selected={dealId} onOpen={openDeal} />
           </section>}
-        </>}
+          {closed.length > 0 && <details className={styles.drawerSection}>
+            <summary>已结束 <span>{closed.length}</span></summary>
+            <DealChatRows rows={closed} selected={dealId} onOpen={openDeal} />
+          </details>}
+        </div>
+        <div className={styles.drawerSection} id="home-chat-other-panel" role="tabpanel" aria-labelledby="home-chat-other-tab" hidden={tab !== "other"}>
+          {!otherChats && !loadError && <p role="status">正在加载对话…</p>}
+          {otherChats?.length === 0 && <p>暂无其他对话。</p>}
+          {otherChats && <ul>{otherChats.map(chat => <li className={styles.otherRow} key={chat.id}>
+            <button type="button" className={styles.row} disabled={deleting} aria-current={chat.id === savedId || undefined}
+              onClick={() => openSaved(chat)}>
+              <span className={styles.chatIcon}><ChatMascot /></span><strong>{chat.title}</strong>
+            </button>
+            <button type="button" className={styles.deleteChat} aria-label={`删除对话「${chat.title}」`}
+              disabled={deleting} onClick={event => {
+                deleteTrigger.current = event.currentTarget;
+                setDeleteError("");
+                setDeleteTarget(chat);
+              }}><Icon name="trash" size={17} /></button>
+          </li>)}</ul>}
+          {deleteTarget && <div ref={deletePrompt} className={styles.deletePrompt} role="group" aria-label="确认删除对话">
+            <p>删除「{deleteTarget.title}」？</p>
+            {deleteError && <p role="alert">{deleteError}</p>}
+            <div>
+              <button type="button" disabled={deleting} onClick={cancelDelete}>取消</button>
+              <button type="button" disabled={deleting} onClick={() => void removeChat()}>{deleting ? "正在删除…" : "删除"}</button>
+            </div>
+          </div>}
+        </div>
       </div>
     </dialog>
   </div>;

@@ -15,7 +15,7 @@ import styles from "./own-company.module.css";
 const industries = ["消防设备", "电气设备", "工业机械", "纺织品"];
 const profileFields = ["industry", "website", "phone", "email", "address", "registration"] as const;
 type ProfileField = (typeof profileFields)[number];
-type Draft = Record<ProfileField | "name" | "jurisdiction", string>;
+type Draft = Record<ProfileField | "name" | "jurisdiction" | "description", string>;
 
 const countryCodes = Array.from({ length: 26 * 26 }, (_, index) => String.fromCharCode(
   65 + Math.floor(index / 26), 65 + index % 26,
@@ -34,6 +34,7 @@ function profileValues(manufacturer: CompanySummary, record?: WorkspaceRecord): 
   return {
     ...fields,
     name: record?.name ?? manufacturer.legal_name,
+    description: record ? record.description ?? "" : manufacturer.description ?? "",
     jurisdiction: record ? record.jurisdiction ?? "" : manufacturer.jurisdiction ?? "",
   };
 }
@@ -89,6 +90,7 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
         revision: record.revision,
         name: draft.name.trim(),
         jurisdiction: draft.jurisdiction || null,
+        ...(draft.description.trim() !== initial.description.trim() ? { description: draft.description.trim() || null } : {}),
         fields,
         clear_fields: clearFields,
         file_ids: [],
@@ -113,7 +115,7 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
       : <span>{values[field] || "—"}</span>;
   }
 
-  return <aside aria-labelledby="company-profile-title">
+  return <aside className={styles.profileCard} aria-labelledby="company-profile-title">
     <div className={styles.sectionHead}>
       <h2 id="company-profile-title">公司档案</h2>
       {canEdit && !edit ? <Button type="button" tone="quiet" className={styles.quietButton} disabled={busy} onClick={() => void startEdit()}>
@@ -147,6 +149,11 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
             </label>)}
           </div> : <span>{selectedIndustries.join("、") || "—"}</span>}
         </fieldset>
+        {edit || values.description ? <div className={styles.field}>
+          <label htmlFor={edit ? "company-description" : undefined}>公司简介</label>
+          {edit ? <textarea id="company-description" rows={3} maxLength={500} value={values.description}
+            onChange={event => change("description", event.target.value)} /> : <span>{values.description}</span>}
+        </div> : null}
         {edit || values.website ? <div className={styles.field}>
           <label htmlFor={edit ? "company-website" : undefined}>官网</label>
           {textField("website", "官网")}

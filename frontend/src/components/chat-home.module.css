@@ -129,17 +129,14 @@
 }
 .pickerFrame button:hover { background: #263a53; }
 
-.chatGroup { display: grid; gap: .45rem; margin-top: .35rem; }
-.chatGroup h4 { color: #afc0d5; font-size: .85rem; font-weight: 600; }
 .chatIcon {
   display: grid;
   place-items: center;
-  min-height: 2.1rem;
+  width: 2.25rem;
+  height: 2.25rem;
   border-radius: .5rem;
-  background: #243448;
-  color: #b8ccdf;
+  background: #203044;
 }
-.chatIcon[data-deal="true"] { background: #1d3c5c; color: #a6d4ff; }
 .row[aria-current="true"] { border-color: #6496cb; background: #1e3149; }
 
 .drawer {
@@ -172,7 +169,7 @@
   display: grid;
   align-content: start;
   min-height: 100%;
-  gap: 1.2rem;
+  gap: .9rem;
   padding: 1.25rem;
 }
 
@@ -180,14 +177,13 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: .75rem;
-  border-bottom: 1px solid #34465e;
+  padding-bottom: .2rem;
 }
 
 .drawerFrame h2 { font-size: 1.25rem; font-weight: 650; }
 .drawerFrame h3 { font-size: .95rem; font-weight: 600; }
 
-.drawerFrame header button, .viewToggle {
+.drawerFrame header button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -199,7 +195,37 @@
   background: #19283a;
 }
 
-.viewToggle { justify-self: start; padding-inline: .75rem; font-size: .88rem; }
+.drawerActions { display: flex; gap: .4rem; }
+.drawerTabs { display: flex; gap: 1.2rem; border-bottom: 1px solid #34465e; }
+.drawerTabs button { padding: .4rem .1rem .6rem; border-bottom: 2px solid transparent; color: #afc0d5; font-size: .9rem; }
+.drawerTabs button[aria-selected="true"] { border-color: #60afff; color: #edf4ff; font-weight: 600; }
+.drawerPanel { display: grid; gap: 1rem; }
+.drawerFrame [hidden] { display: none; }
+.drawerSection h3 span, .drawerSection summary span { margin-inline-start: .35rem; color: #afc0d5; font-size: .8rem; }
+.drawerSection summary { font-size: .9rem; cursor: pointer; }
+.drawerSection details[open], .drawerSection[open] summary { margin-bottom: .5rem; }
+.listState { color: #afc0d5; font-size: .88rem; }
+.otherRow { position: relative; }
+.otherRow .row { padding-inline-end: 3.4rem; }
+.deleteChat {
+  position: absolute;
+  inset: 50% .5rem auto auto;
+  translate: 0 -50%;
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border-radius: .4rem;
+  color: #ffb1b5;
+}
+@media (hover: hover) and (pointer: fine) {
+  .deleteChat { opacity: 0; pointer-events: none; }
+  .otherRow:hover .deleteChat, .otherRow:focus-within .deleteChat { opacity: 1; pointer-events: auto; }
+}
+.deleteChat:hover, .deleteChat:focus-visible, .deletePrompt button:last-child { background: #522833; color: #ffd7d9; }
+.deletePrompt { display: grid; gap: .65rem; border: 1px solid #44536a; border-radius: .55rem; padding: .85rem; }
+.deletePrompt div { display: flex; justify-content: flex-end; gap: .55rem; }
+.deletePrompt button { border-radius: .4rem; padding: .4rem .7rem; background: #26364b; }
 
 .drawerSection { display: grid; gap: .65rem; }
 .drawerSection p { color: #afc0d5; font-size: .88rem; }
@@ -219,19 +245,19 @@
   text-align: left;
 }
 
-.row:hover, .row:focus-visible, .taskToggle:hover, .toolbar a:hover, .viewToggle:hover {
+.row:hover, .row:focus-visible, .taskToggle:hover, .toolbar a:hover {
   background: #22364d;
 }
 
 .row strong, .row small { display: block; overflow-wrap: anywhere; }
 .row strong { font-size: .91rem; font-weight: 600; }
 .row small { margin-top: .2rem; color: #aabdd5; font-size: .82rem; line-height: 1.45; }
-.head { border-radius: .5rem; object-fit: contain; }
 .tag { color: #b9d8ff; white-space: nowrap; font-size: .78rem; }
 
 @media (max-width: 640px) {
   .page { min-height: calc(100dvh - 2rem); }
   .drawerFrame { padding: 1rem; }
+  .drawerActions .resizeDrawer { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
