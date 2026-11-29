@@ -117,7 +117,7 @@ test("drag, zoom and country selection work on the rendered globe", async ({ pag
   const box = (await canvas.boundingBox())!;
   const radius = Math.min(box.width, box.height) / 2.48;
   // Use an exposed point in France beside the nearby company markers.
-  await canvas.click({ position: { x: box.width / 2 - .13 * radius, y: box.height / 2 } });
+  await canvas.click({ position: { x: box.width / 2 - .116 * radius, y: box.height / 2 - .044 * radius } });
   await expect(page.getByRole("combobox", { name: "搜索国家或地区" })).toHaveValue("法国");
   await expect.poll(markerPosition).toBeGreaterThan(initial);
   const selected = await markerPosition();
@@ -240,4 +240,24 @@ test("official lists hold back FAQ and lookup portals while keeping publisher PD
   expect(nl.items.filter(item => item.reference.kind === "pdf")).toHaveLength(5);
   expect(nl.items.some(item => item.reference.title.endsWith("准入查询"))).toBe(false);
   expect(mo.items.some(item => /\/faq(?:[/?]|$)/i.test(item.reference.source[1]))).toBe(false);
+});
+
+test("the globe and library use a 35–65 desktop panel split and stack on mobile", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/compliance");
+  const globe = page.getByRole("region", { name: "全球市场地球" });
+  const library = page.getByRole("region", { name: "合规资料库" });
+  const left = (await globe.boundingBox())!;
+  const right = (await library.boundingBox())!;
+  expect(left.width / (left.width + right.width)).toBeCloseTo(.35, 2);
+  expect(Math.abs(left.y - right.y)).toBeLessThan(1);
+  await expect(globe).toHaveCSS("border-top-width", "1px");
+  await expect(library).toHaveCSS("border-top-width", "1px");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const upper = (await globe.boundingBox())!;
+  const lower = (await library.boundingBox())!;
+  expect(lower.y).toBeGreaterThan(upper.y + upper.height);
+  await expect.poll(async () => Math.abs((await globe.boundingBox())!.width - (await library.boundingBox())!.width)).toBeLessThan(1);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });

@@ -22,7 +22,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       ['rules', '/settings/rules', '核验升级时限'],
       ['workspace', '/settings/workspace', '资料范围'],
       ['schedule', '/schedule', '共享验收台'],
-      ['compliance', '/compliance', '公司所在市场'],
+      ['compliance', '/compliance', '官方资料'],
     ]) {
       await page.goto(path);
       await expect(page.locator('main')).toContainText(ready, { timeout: 15_000 });
