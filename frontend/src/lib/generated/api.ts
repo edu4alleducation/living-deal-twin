@@ -260,6 +260,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/conversations/{conversation_id}/workspace-actions/{position}/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Workspace Action */
+        post: operations["confirm_workspace_action_api_v1_chat_conversations__conversation_id__workspace_actions__position__confirm_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/feishu": {
         parameters: {
             query?: never;
@@ -1178,6 +1195,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/files/folders/{folder_id}/path": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Folder Path */
+        get: operations["folder_path_api_v1_files_folders__folder_id__path_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/{file_id}": {
         parameters: {
             query?: never;
@@ -1185,7 +1219,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Read File */
+        get: operations["read_file_api_v1_files__file_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1554,6 +1589,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/records/compliance/pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish Compliance Upload */
+        post: operations["publish_compliance_upload_api_v1_workspace_records_compliance_pdf_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/records/compliance/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Compliance Upload */
+        post: operations["preview_compliance_upload_api_v1_workspace_records_compliance_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/records/product": {
         parameters: {
             query?: never;
@@ -1821,6 +1890,25 @@ export interface components {
             base_revision: number;
             /** File */
             file: string;
+        };
+        /** Body_preview_compliance_upload_api_v1_workspace_records_compliance_preview_post */
+        Body_preview_compliance_upload_api_v1_workspace_records_compliance_preview_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_publish_compliance_upload_api_v1_workspace_records_compliance_pdf_post */
+        Body_publish_compliance_upload_api_v1_workspace_records_compliance_pdf_post: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** File */
+            file: string;
+            /** Jurisdiction */
+            jurisdiction?: string | null;
+            /** Title */
+            title: string;
         };
         /** Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put */
         Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put: {
@@ -2181,6 +2269,12 @@ export interface components {
             title: string;
             /** Twin Ids */
             twin_ids?: string[];
+        };
+        /** CompliancePreview */
+        CompliancePreview: {
+            excerpt: components["schemas"]["PageExcerpt"] | null;
+            /** Markets */
+            markets: components["schemas"]["MarketExcerpt"][];
         };
         /** ComplianceReferenceLinksRequest */
         ComplianceReferenceLinksRequest: {
@@ -3211,6 +3305,15 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** MarketExcerpt */
+        MarketExcerpt: {
+            /** Page */
+            page: number;
+            /** Quote */
+            quote: string;
+            /** Value */
+            value: string;
+        };
         /** OfficialCompliancePdf */
         OfficialCompliancePdf: {
             /** Id */
@@ -3908,6 +4011,8 @@ export interface components {
         SavedConversation: {
             /** Active */
             active: boolean;
+            /** Deal Id */
+            deal_id?: string | null;
             /**
              * Id
              * Format: uuid
@@ -4840,6 +4945,42 @@ export interface operations {
             };
             path: {
                 conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationFeed"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_workspace_action_api_v1_chat_conversations__conversation_id__workspace_actions__position__confirm_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+                position: number;
             };
             cookie?: never;
         };
@@ -8042,6 +8183,76 @@ export interface operations {
             };
         };
     };
+    folder_path_api_v1_files_folders__folder_id__path_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderView"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_file_api_v1_files__file_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     move_file_api_v1_files__file_id__patch: {
         parameters: {
             query?: never;
@@ -8971,6 +9182,80 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComplianceLibraryItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_compliance_upload_api_v1_workspace_records_compliance_pdf_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_publish_compliance_upload_api_v1_workspace_records_compliance_pdf_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceLibraryItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_compliance_upload_api_v1_workspace_records_compliance_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_preview_compliance_upload_api_v1_workspace_records_compliance_preview_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompliancePreview"];
                 };
             };
             /** @description Validation Error */

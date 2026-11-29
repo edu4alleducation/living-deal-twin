@@ -1,7 +1,7 @@
 import type { CompanyFileCategory, FileTarget, SavedChat, WorkspaceFile, WorkspaceFileList, WorkspaceFolder } from "./workspace-files";
 import { defaultReadPolicy, readCache, readKey } from "./read-cache";
 import type { components } from "@/lib/generated/api";
-import type { ComplianceEdits, RecordEdits, RecordReview, ReviewKind, WorkspaceRecord, WorkspaceRecordKind } from "./workspace-records";
+import type { ComplianceEdits, CompliancePdfPreview, RecordEdits, RecordReview, ReviewKind, WorkspaceRecord, WorkspaceRecordKind } from "./workspace-records";
 import type { ComplianceLibraryItem, ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters, ComplianceReferenceSearchParams, ComplianceReferenceSaveResult } from "./compliance-types";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
@@ -117,6 +117,10 @@ const uncachedProductApi = {
         request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(chatId)}/reopen`, { method: "POST" }),
     listWorkspaceFiles: (folderId?: string) =>
         request<WorkspaceFileList>("/files" + query({ folder_id: folderId })),
+    getWorkspaceFile: (fileId: string) =>
+        request<WorkspaceFile>(`/files/${id(fileId)}`),
+    getWorkspaceFolderPath: (folderId: string) =>
+        request<WorkspaceFolder[]>(`/files/folders/${id(folderId)}/path`),
     listCompanyWorkspaceFiles: (companyId: string, category?: CompanyFileCategory) =>
         request<WorkspaceFileList>(companyFilesPath(companyId, category)),
     ensureCompanyWorkspaceFolder: (companyId: string, category?: CompanyFileCategory) =>
@@ -154,6 +158,8 @@ const uncachedProductApi = {
         request<Schemas["FeishuLinkReceipt"]>(`/chat/conversations/${id(threadId)}/messages/${position}/share`, { method: "POST" }),
     confirmChatLead: (threadId: string, position: number) =>
         request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/lead-proposals/${position}/confirm`, { method: "POST" }),
+    confirmChatAction: (threadId: string, position: number) =>
+        request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/workspace-actions/${position}/confirm`, { method: "POST" }),
     confirmChatEnquiry: (threadId: string, position: number) =>
         request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/attachments/${position}/confirm-enquiry`, { method: "POST" }),
     openConversation: (dealId: string | null) =>
@@ -543,6 +549,19 @@ export const workspaceRecordApi = {
         request<WorkspaceRecord>(`/workspace/records/${kind}`, json("POST", body)),
     compliance: (body: ComplianceEdits) =>
         request<ComplianceLibraryItem>("/workspace/records/compliance", json("POST", body)),
+    previewCompliancePdf(file: File) {
+        const body = new FormData();
+        body.set("file", file);
+        return request<CompliancePdfPreview>("/workspace/records/compliance/preview", { method: "POST", body });
+    },
+    saveCompliancePdf(file: File, details: { title: string; jurisdiction: string | null; description: string }) {
+        const body = new FormData();
+        body.set("file", file);
+        body.set("title", details.title);
+        if (details.jurisdiction) body.set("jurisdiction", details.jurisdiction);
+        if (details.description) body.set("description", details.description);
+        return request<ComplianceLibraryItem>("/workspace/records/compliance/pdf", { method: "POST", body });
+    },
     createPartnerDeal: (companyId: string, lead: {
         submission_id: string;
         title: string;

@@ -297,6 +297,8 @@ def _record_job(
     digest: str,
     status: str,
     document_id: uuid.UUID | None = None,
+    *,
+    commit: bool = True,
 ) -> UpdatedTwin:
     job = CaseJob(
         id=uuid.uuid4(),
@@ -315,7 +317,8 @@ def _record_job(
     result = _outcome(db, deal, job)
     if request_key:
         job.result_payload = result.model_dump(mode="json")
-    db.commit()
+    if commit:
+        db.commit()
     return result
 
 
@@ -334,6 +337,7 @@ def edit_deal(
     *,
     idempotency_key: str | None,
     settings: Settings | None = None,
+    commit: bool = True,
 ) -> UpdatedTwin:
     from app.integrations.feishu import enqueue_changed_delivery_orders
     from app.services.delivery import lock_workspace, schedule
@@ -370,7 +374,9 @@ def edit_deal(
             enqueue_changed_delivery_orders(
                 db, settings or get_settings(), workspace.id, before, schedule(db, workspace),
             )
-    return _record_job(db, deal, identity, "edit", idempotency_key, digest, "succeeded")
+    return _record_job(
+        db, deal, identity, "edit", idempotency_key, digest, "succeeded", commit=commit,
+    )
 
 
 def resolve_action(

@@ -67,6 +67,15 @@ export function regionFlag(value: string | null | undefined) {
   return code ? String.fromCodePoint(...Array.from(code, letter => 0x1F1E6 + letter.charCodeAt(0) - 65)) : undefined;
 }
 
+export function regionOptions() {
+  return Array.from({ length: 26 * 26 }, (_, index) => String.fromCharCode(
+    65 + Math.floor(index / 26), 65 + index % 26,
+  )).filter(code => regionCode(code) === code).map(code => ({
+    value: code, label: regionLabel(code), flag: regionFlag(code),
+    terms: [english.of(code) ?? code],
+  })).sort((left, right) => left.label.localeCompare(right.label, "zh-CN"));
+}
+
 export function shortRecordId(value: string | null | undefined) {
   const normalized = value?.trim();
   if (!normalized) return "—";

@@ -1,6 +1,9 @@
+import { Suspense } from "react";
 import { WorkspaceShell } from "@/components/app-shell";
-import { HomeWorkspace } from "@/components/home-workspace";
+import { ChatHome } from "@/components/chat-home";
 
 export default function HomePage() {
-  return <WorkspaceShell active="/"><HomeWorkspace /></WorkspaceShell>;
+  return <WorkspaceShell active="/">
+    <Suspense fallback={<p role="status">正在加载知球…</p>}><ChatHome /></Suspense>
+  </WorkspaceShell>;
 }

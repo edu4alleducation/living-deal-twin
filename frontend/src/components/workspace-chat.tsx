@@ -1,12 +1,12 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState, useTransition } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
-import type { SavedChat } from "@/lib/product-api/workspace-files";
 import type { DealListItem } from "@/lib/product-api/types";
 import type { components } from "@/lib/generated/api";
+import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { DealChatActions } from "./deal-chat-actions";
 import styles from "./workspace-chat.module.css";
 
@@ -22,17 +22,8 @@ type SpeechInput = {
   abort(): void;
 };
 type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkitSpeechRecognition?: new () => SpeechInput };
-const Chat = createContext({ launch: () => {}, canLaunch: false, open: false });
+const Chat = createContext({ launch: () => {} });
 export function useWorkspaceChat() { return useContext(Chat).launch; }
-
-export function WorkspaceChatLauncher() {
-  const { launch, canLaunch, open } = useContext(Chat);
-  if (!canLaunch) return null;
-  return <button type="button" className={`rail-link ${styles.railLauncher}`} onClick={launch}
-    hidden={open} aria-label="问商机分身" title="问商机分身">
-    <span className={styles.railIcon} aria-hidden="true">问</span><span className="rail-label">问商机分身</span>
-  </button>;
-}
 
 function actionText(error: unknown) {
   return error instanceof ApiError ? error.message : "暂时无法完成，请重试。";
@@ -48,23 +39,14 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   const router = useRouter();
   const dealId = /^\/twins\/([0-9a-f-]{36})$/i.exec(pathname)?.[1] ?? null;
   const [open, setOpen] = useState(false);
-  const [choice, setChoice] = useState(false);
-  const [changing, navigate] = useTransition();
-  const [available, setAvailable] = useState(false);
-  const active = pathname !== "/sign-in" && !pathname.startsWith("/sign-in/");
   const launchFocus = useRef<HTMLElement | null>(null);
 
-  useEffect(() => {
-    if (!active) return;
-    let current = true;
-    void productApi.getSession().then(() => { if (current) setAvailable(true); })
-      .catch(() => { if (current) setAvailable(false); });
-    return () => { current = false; };
-  }, [active, pathname]);
-
   function launch() {
+    if (!dealId) {
+      router.push("/");
+      return;
+    }
     launchFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setChoice(false);
     setOpen(true);
   }
 
@@ -74,31 +56,20 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
     window.requestAnimationFrame(() => trigger?.focus());
   }
 
-  function selectDeal(id: string) {
-    setChoice(false);
-    navigate(() => router.push(`/twins/${id}`));
-  }
-
-  const showChoice = choice;
-  const canLaunch = available && active && !dealId && pathname !== "/";
-  return <Chat.Provider value={{ launch, canLaunch, open }}>
+  return <Chat.Provider value={{ launch }}>
     {children}
-    {open && active && <aside role="dialog" aria-label="商机分身聊天" className={styles.panel}
+    {open && dealId && <aside role="dialog" aria-label="商机分身聊天" className={styles.panel}
       onKeyDown={event => { if (event.key === "Escape") close(); }}>
       <header className={styles.header}>
-        <strong>{dealId ? "问这笔商机" : "问商机分身"}</strong>
+        <strong>问这笔商机</strong>
         <button type="button" aria-label="关闭聊天" onClick={close}>×</button>
       </header>
-      {changing ? <p className={styles.notice} role="status">正在打开商机…</p>
-        : showChoice ? <DealChooser onChoose={selectDeal} onWorkspace={() => {
-          setChoice(false);
-        }} />
-        : <Conversation key={dealId ?? "homepage"} dealId={dealId} onChoose={() => setChoice(true)} onOpenDeal={selectDeal} />}
+      <Conversation key={dealId} dealId={dealId} onOpenDeal={id => router.push(`/twins/${id}`)} />
     </aside>}
   </Chat.Provider>;
 }
 
-function DealChooser({ onChoose, onWorkspace }: { onChoose: (id: string) => void; onWorkspace: () => void }) {
+export function DealChooser({ onChoose, onWorkspace }: { onChoose: (id: string) => void; onWorkspace: () => void }) {
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<DealListItem[]>([]);
   const [error, setError] = useState("");
@@ -113,7 +84,7 @@ function DealChooser({ onChoose, onWorkspace }: { onChoose: (id: string) => void
   }, [query]);
   return <div className={styles.chooser}>
     <h2>你想聊哪笔商机？</h2>
-    <button type="button" onClick={onWorkspace}>聊整个工作区</button>
+    <button type="button" onClick={onWorkspace}>返回对话</button>
     <input aria-label="搜索商机" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索买方或商机" autoFocus />
     {error && <p role="alert">{error}</p>}
     <ul>{matches.map(deal => <li key={deal.id}><button type="button" onClick={() => onChoose(deal.id)}>
@@ -122,7 +93,16 @@ function DealChooser({ onChoose, onWorkspace }: { onChoose: (id: string) => void
   </div>;
 }
 
-function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null; onChoose: () => void; onOpenDeal: (id: string) => void }) {
+export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onCompliance, onRestart, onMutation, welcome }: {
+  dealId: string | null;
+  savedId?: string;
+  onChoose?: () => void;
+  onOpenDeal: (id: string) => void;
+  onCompliance?: (file?: File) => void;
+  onRestart?: () => void;
+  onMutation?: () => void;
+  welcome?: ReactNode;
+}) {
   const [feed, setFeed] = useState<Feed | null>(null);
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState("");
@@ -132,7 +112,8 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
   const [recording, setRecording] = useState(false);
   const [reportDelay, setReportDelay] = useState(false);
   const [linked, setLinked] = useState(false);
-  const [savedChats, setSavedChats] = useState<SavedChat[] | null>(null);
+  const messageInput = useRef<HTMLTextAreaElement>(null);
+  const [openingAttempt, setOpeningAttempt] = useState(0);
   const speech = useRef<SpeechInput | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
@@ -143,7 +124,7 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
 
   useEffect(() => {
     let current = true;
-    void productApi.openConversation(dealId).then(result => { if (current) setFeed(result); })
+    void (savedId ? productApi.reopenChat(savedId) : productApi.openConversation(dealId)).then(result => { if (current) { setFeed(result); setError(""); } })
       .catch(reason => { if (current) setError(actionText(reason)); });
     if (dealId) void productApi.getChatFeishuDeal(dealId).then(result => {
       if (current) setLinked(result.linked);
@@ -160,7 +141,7 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
         speech.current.abort();
       }
     };
-  }, [dealId]);
+  }, [dealId, savedId, openingAttempt]);
 
   useEffect(() => {
     if (!threadId || busy) return;
@@ -196,6 +177,15 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
 
   async function send() {
     if (!threadId || busy || recording || !sendable) return;
+    const generalComplianceUpload = /(?:上传|添加|录入|存入).{0,12}合规|合规.{0,12}(?:上传|添加|入库)|\b(?:upload|add|save)\b.{0,50}\bcompliance\b/i.test(draft)
+      && !/(?:商机|关联|绑定|\b(?:deal|link|associate)\b)/i.test(draft);
+    if (!dealId && onCompliance && generalComplianceUpload) {
+      onCompliance(file ?? undefined);
+      setDraft("");
+      setFile(null);
+      request.current = null;
+      return;
+    }
     setBusy(true);
     setError("");
     const id = request.current ?? crypto.randomUUID();
@@ -214,13 +204,15 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
     }
   }
 
-  async function confirmLead(position: number) {
+  async function confirm(position: number, action: "lead" | "workspace") {
     if (!threadId || busy) return;
     setBusy(true);
     setError("");
     try {
-      const result = await productApi.confirmChatLead(threadId, position);
+      const result = await (action === "lead" ? productApi.confirmChatLead(threadId, position)
+        : productApi.confirmChatAction(threadId, position));
       setFeed(current => current?.id === result.id ? result : current);
+      onMutation?.();
     } catch (reason) {
       setError(actionText(reason));
     } finally {
@@ -239,29 +231,14 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
   }
 
   async function restart() {
+    if (busy) return;
+    setBusy(true);
     try {
       setFeed(await productApi.restartHomeConversation());
+      onRestart?.();
       setDraft("");
       setReportDelay(false);
       setFile(null);
-      request.current = null;
-      setError("");
-    } catch (reason) { setError(actionText(reason)); }
-  }
-
-  async function showHistory() {
-    if (savedChats) { setSavedChats(null); return; }
-    try { setSavedChats(await productApi.listSavedChats()); }
-    catch (reason) { setError(actionText(reason)); }
-  }
-
-  async function reopen(id: string) {
-    setBusy(true);
-    try {
-      setFeed(await productApi.reopenChat(id));
-      setDraft("");
-      setFile(null);
-      setSavedChats(null);
       request.current = null;
       setError("");
     } catch (reason) { setError(actionText(reason)); }
@@ -298,23 +275,18 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
     } catch { setError("暂时无法使用麦克风，可以继续打字。"); }
   }
 
-  return <>
-    <div className={styles.scope}>
-      <span>{dealId ? title || "当前商机" : "整个工作区"}</span>
-      {!dealId && <><button type="button" onClick={onChoose}>选择商机</button>
-        <button type="button" onClick={() => void showHistory()} aria-expanded={savedChats !== null}>历史对话</button>
-        <button type="button" onClick={() => void restart()} disabled={busy}>开启新对话</button></>}
-    </div>
-    {savedChats && <ul className={styles.chooser} aria-label="历史对话">
-      {savedChats.map(chat => <li key={chat.id}><button type="button" disabled={busy || chat.active}
-        onClick={() => void reopen(chat.id)}>{chat.title}</button></li>)}
-    </ul>}
-    {!dealId && !feed?.items.length && <div className={styles.scope}>
-      <button type="button" onClick={() => upload.current?.click()}>评估询盘</button>
-      <button type="button" onClick={onChoose}>继续核查</button>
+  const home = Boolean(welcome);
+  const empty = !dealId && !feed?.items.length;
+  return <div className={home ? styles.homeConversation : styles.conversation} data-empty={empty}>
+    {(!empty || dealId) && <div className={styles.scope}>
+      <span>{dealId ? title || "当前商机" : "工作区对话"}</span>
+      {dealId && home && <a href={`/twins/${dealId}`}>查看商机</a>}
+      {!dealId && onChoose && <button type="button" onClick={onChoose}>选择商机</button>}
+      {!dealId && <button type="button" onClick={() => void restart()} disabled={busy}>开启新对话</button>}
     </div>}
-    {dealId && <DealChatActions dealId={dealId} />}
-    <div className={styles.history} aria-label="聊天记录">
+    {home && empty && welcome}
+    {dealId && <DealChatActions dealId={dealId} onMutation={onMutation} />}
+    <div className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}>
       {feed?.next_cursor && <button type="button" onClick={() => void earlier()}>查看较早消息</button>}
       {feed?.items.map(item => <article key={item.position} className={item.role === "user" ? styles.mine : styles.reply}>
         {item.channel === "feishu" && <small>来自飞书</small>}
@@ -334,9 +306,11 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
             }}>按询盘重新评估</button>;
           })()}
         {typeof item.details?.assessment_file_id === "string" &&
-          <a href={`/files?selected=${encodeURIComponent(item.details.assessment_file_id)}`}>查看询盘评估</a>}
+          <ChatEnquiryReview fileId={item.details.assessment_file_id} onSaved={onMutation} />}
         {!dealId && threadId && item.role === "assistant" && Boolean(item.details?.manual_lead) &&
-          <button type="button" disabled={busy} onClick={() => void confirmLead(item.position)}>确认创建商机</button>}
+          <button type="button" disabled={busy} onClick={() => void confirm(item.position, "lead")}>确认创建商机</button>}
+        {threadId && item.role === "assistant" && item.details?.workspace_action === true &&
+          <button type="button" disabled={busy} onClick={() => void confirm(item.position, "workspace")}>确认变更</button>}
         {!dealId && typeof item.details?.deal_id === "string" && /^[0-9a-f-]{36}$/i.test(item.details.deal_id) &&
           <button type="button" onClick={() => onOpenDeal(String(item.details?.deal_id))}>打开商机</button>}
         {threadId && linked && item.channel === "web" && item.role === "assistant" &&
@@ -349,7 +323,8 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
       {(busy || feed?.items.some(item => item.pending)) && <p role="status">正在处理…</p>}
       <div ref={bottom} />
     </div>
-    {error && <p className={styles.error} role="alert">{error}</p>}
+    {error && <div className={styles.error} role="alert">{error}{!feed &&
+      <button type="button" onClick={() => setOpeningAttempt(value => value + 1)}>重试</button>}</div>}
     {dealId && <div className={styles.scope}><button type="button" aria-pressed={reportDelay}
       disabled={!!file || busy} onClick={() => { request.current = null; setReportDelay(value => !value); }}>
       {reportDelay ? "取消记录验收变更" : "记录验收变更"}
@@ -370,8 +345,8 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
         setFile(selected);
         setError("");
       }} />
-      <button type="button" onClick={() => upload.current?.click()} disabled={busy || reportDelay} aria-label="添加 PDF">＋</button>
-      <textarea aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
+      <button type="button" onClick={() => upload.current?.click()} disabled={busy || reportDelay} aria-label="添加 PDF">{home ? "＋ 附件" : "＋"}</button>
+      <textarea ref={messageInput} placeholder={dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
         onChange={event => { request.current = null; setDraft(event.target.value); }}
         onKeyDown={event => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -387,5 +362,14 @@ function Conversation({ dealId, onChoose, onOpenDeal }: { dealId: string | null;
         </button>
         : <button type="submit" aria-label="发送" disabled={busy || !threadId}>↑</button>}
     </form>
-  </>;
+    {home && !dealId && <div className={styles.shortcuts}>
+      <button type="button" disabled={busy} onClick={() => {
+        request.current = null;
+        setDraft("新建商机：");
+        messageInput.current?.focus();
+      }}>新建商机</button>
+      <button type="button" disabled={busy} onClick={onChoose}>更新商机</button>
+      <button type="button" disabled={busy} onClick={() => onCompliance?.()}>上传合规资料</button>
+    </div>}
+  </div>;
 }

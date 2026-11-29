@@ -124,6 +124,11 @@ def process_one(db, settings, provider, *, position=None):
                         confirmed_enquiry=job.details.get("action") == "confirm_enquiry",
                         history=[{"role": turn.role, "content": turn.content[:1000]} for turn in reversed(history_rows)],
                         references=references,
+                        allow_workspace_action=job.channel == "web",
+                        pending_workspace_action=(
+                            history_rows[0].details.get("action_question")
+                            if history_rows and history_rows[0].author_id == actor.user_id else None
+                        ),
                     )
         except (ProviderRateLimit, UpstreamError) as failure:
             count = max(1, attempt)
@@ -149,13 +154,21 @@ def process_one(db, settings, provider, *, position=None):
             ConversationMessage(
                 conversation_id=job.conversation_id,
                 request_key=f"{job.request_key}:answer",
+                author_id=(
+                    job.author_id
+                    if details.get("workspace_action") or details.get("action_question") else None
+                ),
                 role="assistant",
                 content=result.text,
                 details=details,
             )
         )
     job.pending_at = None
-    if not (result and result.details.get("intake_confirmation") and job.attempts < 4):
+    keep_pending_pdf = result and (
+        result.details.get("workspace_action")
+        or (result.details.get("intake_confirmation") and job.attempts < 4)
+    )
+    if not keep_pending_pdf:
         job.payload = None
     db.commit()
     return True

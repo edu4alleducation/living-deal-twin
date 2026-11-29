@@ -18,6 +18,11 @@ export type RecordReview = {
   excerpt: { page: number; quote: string } | null;
 };
 
+export type CompliancePdfPreview = {
+  markets: { value: string; page: number; quote: string }[];
+  excerpt: { page: number; quote: string } | null;
+};
+
 export type WorkspaceRecord = {
   id: string;
   name: string;

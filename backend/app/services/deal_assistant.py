@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass, field, replace
 from uuid import UUID, uuid4
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -38,7 +38,7 @@ from app.integrations.feishu_documents import (
     extract_enquiry,
 )
 from app.integrations.providers import ZHIDA_FAST, ProviderClient
-from app.services import evidence_investigation
+from app.services import evidence_investigation, workspace_chat_actions
 from app.services.documents import parse_enquiry_pdf
 from app.services.enquiry_drafts import assess_file
 from app.services.mutations import require_editor
@@ -64,9 +64,19 @@ def reply(
     confirmed_enquiry: bool = False,
     history: list[dict[str, str]] | None = None,
     references: list[Deal] | None = None,
+    allow_workspace_action: bool = False,
+    pending_workspace_action: dict[str, str] | None = None,
 ) -> AssistantReply:
     if attachment:
         require_editor(actor)
+        if allow_workspace_action and deal is None and not confirmed_enquiry:
+            draft = workspace_chat_actions.prepare_pdf(db, actor, text, *attachment)
+            if draft:
+                summary, proposal = draft
+                return AssistantReply(summary, {
+                    "workspace_action": True,
+                    "action_proposal": proposal.model_dump(mode="json"),
+                })
         return upload(
             db,
             settings,
@@ -78,6 +88,13 @@ def reply(
             workspace,
             confirmed_enquiry=confirmed_enquiry,
         )
+    if allow_workspace_action:
+        found = workspace_chat_actions.find_files(db, actor, text)
+        if found is not None:
+            return AssistantReply(
+                f"找到 {len(found)} 份工作区文件。" if found else "没有找到匹配的工作区文件。",
+                {"sources": found},
+            )
     from app.integrations.feishu import GREETING
 
     if GREETING.fullmatch(text):
@@ -105,15 +122,51 @@ def reply(
             if run.status == "waiting" and run.result_payload.get("question")
         }
     plan = None
-    if deal is None or history or waiting:
+    if deal is None or history or waiting or allow_workspace_action:
         plan = feishu_workspace_answers.plan_workspace_question(
             provider, text, deal is not None, defer_rate_limit=True,
             allow_manual_lead=deal is None, history=history,
+            allow_workspace_action=allow_workspace_action,
+            pending_workspace_action=pending_workspace_action,
             waiting_investigations=[
                 {"id": str(run_id), "question": run.result_payload["question"]}
                 for run_id, run in waiting.items()
             ],
         )
+        if (
+            isinstance(plan, feishu_workspace_answers.WebsiteWorkspaceQuery)
+            and plan.workspace_action
+        ):
+            intent = plan.workspace_action
+            earlier = (
+                pending_workspace_action["request"]
+                if pending_workspace_action and pending_workspace_action["kind"] == intent.kind
+                else ""
+            )
+            source = f"{earlier}\n{text}".strip()
+            try:
+                summary, proposal = workspace_chat_actions.prepare(
+                    db, actor, workspace, deal, source, intent,
+                )
+            except ValidationError:
+                return AssistantReply("变更资料的格式不正确，请核对后重新发送。")
+            except APIError as error:
+                if error.code in {
+                    "action_needs_details", "action_target_required", "action_target_not_found",
+                    "action_target_ambiguous",
+                }:
+                    return AssistantReply(error.message, {
+                        "action_question": {
+                            "kind": intent.kind,
+                            "request": source[-4000:],
+                            "question": error.message,
+                        },
+                    })
+                raise
+            return AssistantReply(summary, {
+                "workspace_action": True,
+                "action_proposal": proposal.model_dump(mode="json"),
+            })
         if deal is not None and plan and plan.investigation_reply in waiting:
             target = waiting[plan.investigation_reply]
             if evidence_investigation.wake(
@@ -121,7 +174,9 @@ def reply(
                 question_round=target.result_payload["question_rounds"],
             ):
                 return AssistantReply("已记录补充说明，继续核查证据。", {
-                    "sources": [{"label": "查看核查进展", "url": f"/twins/{deal.id}?view=requirements"}],
+                    "sources": [
+                        {"label": "查看核查进展", "url": f"/twins/{deal.id}?view=requirements"}
+                    ],
                 })
             return AssistantReply("这条核查问题已更新，请查看最新核查事项。")
         if isinstance(plan, feishu_workspace_answers.HomeWorkspaceQuery) and plan.manual_lead:

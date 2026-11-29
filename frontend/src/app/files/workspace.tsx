@@ -18,10 +18,12 @@ import styles from "./workspace.module.css";
 const labels: Record<string, string> = { met: "已通过", not_met: "未通过", unresolved: "待核验", stale: "需重新核验", not_applicable: "不适用" };
 const inputStyle = "rounded border border-slate-600 bg-slate-950 px-3 py-2 text-slate-100";
 
-export function FilesWorkspace({ companyId, companyCategory, embedded = false }: {
+export function FilesWorkspace({ companyId, companyCategory, embedded = false, initialFolder, initialFile }: {
   companyId?: string;
   companyCategory?: CompanyFileCategory;
   embedded?: boolean;
+  initialFolder?: string;
+  initialFile?: string;
 }) {
   const { session, source } = useSession();
   const [inlineCategory, setInlineCategory] = useState<CompanyFileCategory>();
@@ -41,13 +43,27 @@ export function FilesWorkspace({ companyId, companyCategory, embedded = false }:
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [reload, setReload] = useState(0);
+  const [openingFolder, setOpeningFolder] = useState(Boolean(initialFolder));
   const input = useRef<HTMLInputElement>(null);
   const folder = path.at(-1);
   const category = embedded ? inlineCategory : companyCategory;
   const editable = (!companyId || source === "backend") && (session?.role === "editor" || session?.role === "owner");
 
   useEffect(() => {
-    if (!session) return;
+    if (!session || !initialFolder) return;
+    let current = true;
+    productApi.getWorkspaceFolderPath(initialFolder).then(result => {
+      if (current) setPath(result);
+    }).catch(reason => {
+      if (current) setError(reason instanceof ApiError ? reason.message : "暂时无法读取文件夹。");
+    }).finally(() => {
+      if (current) setOpeningFolder(false);
+    });
+    return () => { current = false; };
+  }, [session, initialFolder]);
+
+  useEffect(() => {
+    if (!session || openingFolder) return;
     let current = true;
     const request = companyId && !folder
       ? productApi.listCompanyWorkspaceFiles(companyId, category)
@@ -55,16 +71,15 @@ export function FilesWorkspace({ companyId, companyCategory, embedded = false }:
     request.then(result => {
       if (!current) return;
       setListing(result);
-      const requested = embedded ? null : new URLSearchParams(window.location.search).get("selected");
-      if (requested && !folder?.id) {
-        const file = result.files.find(item => item.id === requested);
+      if (initialFile && (folder?.id ?? undefined) === initialFolder) {
+        const file = result.files.find(item => item.id === initialFile);
         if (file) selectFile(file);
       }
     }).catch(reason => {
       if (current) setError(reason instanceof ApiError ? reason.message : "暂时无法读取文件。");
     });
     return () => { current = false; };
-  }, [session, folder, companyId, category, embedded, reload]);
+  }, [session, folder, companyId, category, initialFile, initialFolder, openingFolder, reload]);
 
   async function writableFolder() {
     if (folder) return folder.id;

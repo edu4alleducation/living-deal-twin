@@ -11,7 +11,6 @@ import type { Session } from "@/lib/product-api/types";
 import { Button, Icon } from "@/components/ui";
 import { FeishuNavbar } from "./feishu-navbar";
 import { useNavigationState } from "@/components/navigation-state";
-import { WorkspaceChatLauncher } from "./workspace-chat";
 
 type SessionState = {
   session: Session | null;
@@ -162,7 +161,11 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
         const search = new URLSearchParams(window.location.search);
         const finding = search.get("finding");
         let returnTo = pathname;
-        if (/^\/twins\/[a-z0-9-]+$/i.test(pathname)) {
+        if (pathname === "/") {
+          const key = search.has("deal") ? "deal" : "chat";
+          const thread = search.get(key);
+          if (thread && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(thread)) returnTo += `?${key}=${thread}`;
+        } else if (/^\/twins\/[a-z0-9-]+$/i.test(pathname)) {
           const view = search.get("view");
           if (["upload", "trade", "evidence", "delivery", "requirements"].includes(view ?? "")) returnTo += `?view=${view}`;
           else if (finding && /^[a-z0-9_-]{1,120}$/i.test(finding)) returnTo += `?finding=${finding}`;
@@ -272,7 +275,6 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
             })}
           </nav>
           {state.session && state.source === "backend" && <FeishuNavbar role={state.session.role} />}
-          <WorkspaceChatLauncher />
           <div className="rail-account" ref={menuRef}>
             {state.session ? <>
               <button ref={menuButtonRef} type="button" className="rail-avatar" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen(open => !open)}>{state.session.user.display_name.slice(0,1)}</button>

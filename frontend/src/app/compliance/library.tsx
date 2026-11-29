@@ -32,9 +32,10 @@ function documentFile(source: ComplianceSource) {
     : undefined;
 }
 
-export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
+export function ComplianceLibrary({ visible, country, clearMarket, marketSelector, globe }: {
   visible: boolean;
   country?: string;
+  clearMarket: () => void;
   marketSelector: ReactNode;
   globe: ReactNode;
 }) {
@@ -68,6 +69,21 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
   const key = `${apiReadKey(method, [readArgs])}:${version}`;
   const current = result?.key === key && query.trim() === search ? result : undefined;
   const data = current?.value;
+
+  useEffect(() => {
+    if (!visible || window.location.hash !== "#workspace") return;
+    const title = new URLSearchParams(window.location.search).get("q")?.slice(0, 200) ?? "";
+    const frame = window.requestAnimationFrame(() => {
+      clearMarket();
+      setScope("workspace");
+      setWorkspaceIndustry("");
+      setQuery(title);
+      setSearch(title.trim());
+      setPageState({ key: "", index: 1 });
+      setLastAdded(undefined);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [clearMarket, visible]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(query.trim()), 220);

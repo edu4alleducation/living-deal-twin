@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 
-test('the compact masthead shows 知球 branding and the sidebar retains Home navigation', async ({ page }) => {
+test('the compact sidebar retains the 知球 brand and Home navigation', async ({ page }) => {
   await page.goto('/');
-  const brand = page.getByRole('main').getByRole('heading', { level: 1, name: '知球' });
+  const brand = page.getByRole('main').getByRole('heading', { level: 1, name: '今天想推进什么？' });
   await expect(brand).toBeVisible();
   const home = page.locator('aside a[href="/"]');
   await expect(home).toHaveCount(1);

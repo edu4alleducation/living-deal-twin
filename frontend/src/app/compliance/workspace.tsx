@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { productApi } from "@/lib/product-api/client";
 import { ComplianceLibrary } from "./library";
@@ -19,6 +19,7 @@ const allDealsQuery = { status: "active", limit: 1 } as const;
 
 export function ComplianceWorkspace({ visible = true }: { visible?: boolean }) {
   const [market, setMarket] = useState<Market>();
+  const clearMarket = useCallback(() => setMarket(undefined), []);
   const [relationships, setRelationships] = useState<MarketRelationship[]>();
   const [relationshipError, setRelationshipError] = useState(false);
   const [allDealCount, setAllDealCount] = useState<number | null>();
@@ -57,7 +58,7 @@ export function ComplianceWorkspace({ visible = true }: { visible?: boolean }) {
   }, [dealsReadVersion, visible]);
 
   return <div className={styles.workspace} data-compliance-visible={visible}>
-    <ComplianceLibrary visible={visible} country={market?.code}
+    <ComplianceLibrary visible={visible} country={market?.code} clearMarket={clearMarket}
       marketSelector={<CountrySelector value={market?.code} onChange={code => setMarket(markets.find(item => item.code === code))} />}
       globe={<section className={styles.map} aria-label="全球市场地球">
         <div className={styles.mapVisual}>

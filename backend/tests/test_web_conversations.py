@@ -382,10 +382,14 @@ def test_home_history_lists_and_reopens_private_conversations(client):
         "text": "Review the first buyer enquiry",
     })
     active = client.post(f"{base}/new-home").json()["id"]
+    deal_id = SYNTHETIC_DEAL_ID
+    deal_chat = client.post(base, json={"deal_id": str(deal_id)}).json()["id"]
     history = client.get(base)
     assert history.status_code == 200
-    assert [chat["id"] for chat in history.json()][:2] == [active, original]
-    assert history.json()[1]["title"] == "Review the first buyer enquiry"
+    personal = [chat for chat in history.json() if chat["deal_id"] is None]
+    assert [chat["id"] for chat in personal][:2] == [active, original]
+    assert personal[1]["title"] == "Review the first buyer enquiry"
+    assert any(chat["id"] == deal_chat and chat["deal_id"] == str(deal_id) for chat in history.json())
     response = client.post(f"{base}/{original}/reopen")
     assert response.status_code == 200
     assert response.json()["id"] == original
@@ -393,5 +397,7 @@ def test_home_history_lists_and_reopens_private_conversations(client):
 
     viewer = Identity(uuid.uuid4(), DEMO_WORKSPACE_ID, "viewer", "separate-session")
     app.dependency_overrides[get_current_identity] = lambda: viewer
-    assert client.get(base).json() == []
+    visible = client.get(base).json()
+    assert all(chat["deal_id"] for chat in visible)
+    assert any(chat["id"] == deal_chat for chat in visible)
     assert client.post(f"{base}/{original}/reopen").status_code == 404

@@ -12,7 +12,7 @@ const time = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
 });
 
-export function DealChatActions({ dealId }: { dealId: string }) {
+export function DealChatActions({ dealId, onMutation }: { dealId: string; onMutation?: () => void }) {
   const [opened, setOpened] = useState(false);
   const [details, setDetails] = useState<DealDetail | null>(null);
   const [delivery, setDelivery] = useState<Schemas["DeliveryCase"] | null>(null);
@@ -57,6 +57,7 @@ export function DealChatActions({ dealId }: { dealId: string }) {
       setError("");
       invalidateApiRead("getDeal", dealId);
       invalidateApiRead("getSchedule");
+      onMutation?.();
       await read();
     } catch (error) {
       setError(error instanceof ApiError ? error.message : "暂时无法保存，请重试。");
@@ -96,6 +97,12 @@ export function DealChatActions({ dealId }: { dealId: string }) {
               base_revision: details.revision, decision: "accept", reason: reason.trim(),
             }),
           })}>接受要求</button>
+          <button type="button" disabled={!reason.trim() || busy} onClick={() => setConfirmation({
+            label: `拒绝「${requirement.label}」？`,
+            action: () => productApi.reviewRequirement(dealId, requirement.id, {
+              base_revision: details.revision, decision: "reject", reason: reason.trim(),
+            }),
+          })}>拒绝要求</button>
         </div>)}
       {writable && delivery.phase === "review" && !delivery.blockers.length &&
         <button type="button" onClick={() => setConfirmation({
@@ -110,7 +117,9 @@ export function DealChatActions({ dealId }: { dealId: string }) {
       {writable && delivery.phase === "ongoing" &&
         <button type="button" onClick={() => setEditing(true)}>填写交付条件</button>}
       {editing && <PlanEditor order={{ deal_id: dealId, revision: delivery.revision, record: delivery.record }}
-        close={() => setEditing(false)} refresh={read} />}
+        close={() => setEditing(false)} refresh={async () => { onMutation?.(); await read(); }} />}
+      {delivery.record.completion && <a
+        href={`/api/v1/deals/${dealId}/documents/${delivery.record.completion.document_id}/file`}>下载签收单</a>}
       {slot && <p>当前验收 · {time.format(new Date(slot.start))}（北京时间）</p>}
       {remote?.leads?.map(lead => <a href={lead.url} key={lead.url} target="_blank" rel="noreferrer">
         知乎 · {lead.title}

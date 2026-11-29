@@ -14,6 +14,8 @@ COMPANY_TWIN = (
     [
         PRODUCT,
         COMPANY_TWIN,
+        "/?deal=10000000-0000-4000-8000-000000000001",
+        "/?chat=10000000-0000-4000-8000-000000000001",
         "/settings/team",
         "/settings/responsibilities",
         "/settings/rules",
@@ -36,6 +38,7 @@ def test_new_workspace_routes_can_resume_after_sign_in(path):
         "/settings/unknown",
         PRODUCT + "?return_to=https://example.com",
         "/twins/demo?from_company=https://example.com",
+        "/?chat=https://example.com",
     ],
 )
 def test_sign_in_return_paths_remain_limited_to_known_workspace_routes(path):

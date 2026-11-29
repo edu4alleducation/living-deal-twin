@@ -600,7 +600,7 @@ a.signal-card:hover {
 }
 
 /* Homepage workspace. */
-.signal-app[data-page="/"] { background: linear-gradient(125deg, #101725, #172335 62%, #111a28); }
+.signal-app[data-page="/"] { background: #10151e; }
 .signal-app[data-page="/"] > .signal-main { padding: 24px clamp(16px, 2.3vw, 42px); }
 
 @media (max-width: 700px) {

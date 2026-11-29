@@ -8,6 +8,7 @@ export const dynamic = "force-dynamic";
 
 function safeReturnTo(value: unknown): string {
   if (typeof value !== "string" || value === "/") return "/";
+  if (/^\/\?(?:deal|chat)=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)) return value;
   return /^\/(?:twins(?:\/[a-z0-9-]+(?:\?(?:finding=[a-z0-9_-]{1,120}|view=(?:upload|trade|evidence|delivery|requirements)|from_company=[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}))?)?|companies(?:\/[a-z0-9-]+)?|knowledge(?:\/products\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?|schedule|compliance|settings(?:\/(?:connections|team|responsibilities|rules|workspace))?)$/i.test(value)
     ? value
     : "/";

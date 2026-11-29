@@ -1,7 +1,7 @@
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.api.compliance_search import ComplianceLibraryItem, _item
@@ -14,6 +14,8 @@ from app.integrations.providers import ProviderClient
 from app.services import workspace_compliance
 from app.services import workspace_record_files as record_files
 from app.services import workspace_records as records
+from app.services.documents import MAX_PDF_BYTES, parse_enquiry_pdf
+from app.services.mutations import require_editor
 
 router = APIRouter(prefix="/workspace/records")
 
@@ -100,3 +102,33 @@ def confirm_compliance_pdf(
     db: Session = Depends(get_db),
 ) -> ComplianceLibraryItem:
     return _item(workspace_compliance.confirm(db, identity, body))
+
+
+@router.post("/compliance/preview", response_model=record_files.CompliancePreview)
+def preview_compliance_upload(
+    file: UploadFile = File(),
+    identity: Identity = Depends(get_current_identity),
+    provider: ProviderClient = Depends(get_provider_client),
+) -> record_files.CompliancePreview:
+    require_editor(identity)
+    parsed = parse_enquiry_pdf(file.file.read(MAX_PDF_BYTES + 1))
+    return record_files.preview_compliance(parsed, provider)
+
+
+@router.post("/compliance/pdf", response_model=ComplianceLibraryItem)
+def publish_compliance_upload(
+    title: Annotated[records.Name, Form()],
+    file: UploadFile = File(),
+    jurisdiction: Annotated[records.Region | None, Form()] = None,
+    description: str = Form(default="", max_length=1200),
+    identity: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> ComplianceLibraryItem:
+    require_editor(identity)
+    filename = (file.filename or "资料.pdf").replace("\\", "/").rsplit("/", 1)[-1][:180]
+    fields = workspace_compliance.CompliancePdfFields(
+        title=title, jurisdiction=jurisdiction, description=description,
+    )
+    return _item(workspace_compliance.confirm_upload(
+        db, identity, fields, filename, file.file.read(MAX_PDF_BYTES + 1),
+    ))

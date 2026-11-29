@@ -12,6 +12,49 @@ __all__ = ["webhooks"]
 PATH = "/api/v1/workspace/records"
 
 
+def test_temporary_compliance_preview_and_publish(webhooks):
+    from app.api.providers import get_provider_client
+    from app.db.workspace_files import WorkspaceFile
+    from tests.test_feishu import _text_pdf
+
+    class NoProvider:
+        def analysis_ready(self):
+            return False
+
+    client, _, _, _, sessions = webhooks
+    client.app.dependency_overrides[get_provider_client] = NoProvider
+    pdf = _text_pdf(["Import checklist", "Applicable market: Singapore"])
+    upload = {"file": ("import-checklist.pdf", pdf, "application/pdf")}
+    preview = client.post(f"{PATH}/compliance/preview", files=upload)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["markets"] == [
+        {"value": "Singapore", "quote": "Applicable market: Singapore", "page": 1},
+    ]
+    ambiguous = client.post(f"{PATH}/compliance/preview", files={
+        "file": ("guide.pdf", _text_pdf(["Compliance guide"]), "application/pdf"),
+    })
+    assert ambiguous.json()["markets"] == []
+    with sessions() as db:
+        assert db.scalar(select(WorkspaceFile).where(
+            WorkspaceFile.filename == "import-checklist.pdf",
+        )) is None
+
+    metadata = {"title": "Singapore import checklist", "jurisdiction": "SG"}
+    saved = client.post(f"{PATH}/compliance/pdf", files=upload, data=metadata)
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["countries"] == ["SG"]
+    assert saved.json()["twins"] == []
+    retry = client.post(f"{PATH}/compliance/pdf", files=upload, data=metadata)
+    assert retry.json()["id"] == saved.json()["id"]
+    with sessions() as db:
+        rows = db.scalars(select(WorkspaceFile).where(
+            WorkspaceFile.filename == "import-checklist.pdf",
+        )).all()
+        assert len(rows) == 1
+        assert rows[0].private_to is None
+        assert rows[0].links == []
+
+
 def test_partner_can_be_created_independently_and_reuses_reviewed_match(webhooks):
     client, _, _, _, sessions = webhooks
     data = {"name": "Pacific Assembly", "jurisdiction": "US", "description": "Distributor"}

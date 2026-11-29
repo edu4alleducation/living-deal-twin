@@ -96,6 +96,24 @@ def file_view(row: WorkspaceFile) -> FileView:
     )
 
 
+@router.get("/folders/{folder_id}/path", response_model=list[FolderView])
+def folder_path(
+    folder_id: UUID,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+) -> list[FolderView]:
+    path = []
+    visited = set()
+    while folder_id is not None:
+        if folder_id in visited:
+            raise APIError(409, "invalid_folder_path", "文件夹路径不可用。")
+        visited.add(folder_id)
+        row = get_folder(db, actor, folder_id)
+        path.append(FolderView(id=row.id, name=row.name, parent_id=row.parent_id))
+        folder_id = row.parent_id
+    return list(reversed(path))
+
+
 @router.get("", response_model=FileList)
 def list_files(
     folder_id: UUID | None = None,
@@ -252,15 +270,19 @@ def create_folder(
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ):
+    result = create_workspace_folder(body, actor, db)
+    db.commit()
+    return result
+
+
+def create_workspace_folder(body: FolderCreate, actor: Identity, db: Session) -> FolderView:
     require_editor(actor)
     lock_workspace(db, actor.workspace_id)
     get_folder(db, actor, body.parent_id)
     row = WorkspaceFolder(workspace_id=actor.workspace_id, **body.model_dump())
     db.add(row)
     db.flush()
-    result = FolderView(id=row.id, **body.model_dump())
-    db.commit()
-    return result
+    return FolderView(id=row.id, **body.model_dump())
 
 
 @router.post("", response_model=FileView, status_code=201)
@@ -273,8 +295,18 @@ def upload_file(
 ):
     require_editor(actor)
     data = file.file.read(MAX_PDF_BYTES + 1)
-    parse_enquiry_pdf(data)
     filename = (file.filename or "资料.pdf").replace("\\", "/").rsplit("/", 1)[-1][:180]
+    result = save_workspace_pdf(db, actor, data, filename, folder_id, private_draft=private_draft)
+    db.commit()
+    return result
+
+
+def save_workspace_pdf(
+    db: Session, actor: Identity, data: bytes, filename: str, folder_id: UUID | None,
+    *, private_draft: bool = False,
+) -> FileView:
+    require_editor(actor)
+    parse_enquiry_pdf(data)
     lock_workspace(db, actor.workspace_id)
     get_folder(db, actor, folder_id)
     row = WorkspaceFile(
@@ -284,9 +316,7 @@ def upload_file(
     )
     db.add(row)
     db.flush()
-    result = file_view(row)
-    db.commit()
-    return result
+    return file_view(row)
 
 
 @router.patch("/{file_id}", response_model=FileView)
@@ -294,14 +324,18 @@ def move_file(
     file_id: UUID, body: FileMove, actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ):
+    result = move_workspace_file(file_id, body, actor, db)
+    db.commit()
+    return result
+
+
+def move_workspace_file(file_id: UUID, body: FileMove, actor: Identity, db: Session) -> FileView:
     require_editor(actor)
     lock_workspace(db, actor.workspace_id)
     row = get_workspace_file(db, actor, file_id)
     get_folder(db, actor, body.folder_id)
     row.folder_id = body.folder_id
-    result = file_view(row)
-    db.commit()
-    return result
+    return file_view(row)
 
 
 @router.put("/{file_id}/links", response_model=FileView)
@@ -309,6 +343,14 @@ def link_file(
     file_id: UUID, body: WorkspaceFileLink, actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ):
+    result = link_workspace_file(file_id, body, actor, db)
+    db.commit()
+    return result
+
+
+def link_workspace_file(
+    file_id: UUID, body: WorkspaceFileLink, actor: Identity, db: Session,
+) -> FileView:
     require_editor(actor)
     lock_workspace(db, actor.workspace_id)
     row = get_workspace_file(db, actor, file_id)
@@ -321,9 +363,15 @@ def link_file(
     entry = body.model_dump(mode="json")
     if entry not in row.links:
         row.links = [*row.links, entry]
-    result = file_view(row)
-    db.commit()
-    return result
+    return file_view(row)
+
+
+@router.get("/{file_id}", response_model=FileView)
+def read_file(
+    file_id: UUID, actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    return file_view(get_workspace_file(db, actor, file_id))
 
 
 @router.get("/{file_id}/download", response_class=Response)

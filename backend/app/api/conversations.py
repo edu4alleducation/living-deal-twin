@@ -4,7 +4,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile
 from pydantic import Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
@@ -12,7 +12,7 @@ from app.api.schemas import StrictModel
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
 from app.db.conversations import Conversation, ConversationMessage
-from app.db.models import utc_now
+from app.db.models import Deal, utc_now
 from app.db.session import get_db
 from app.errors import APIError
 from app.services import conversations
@@ -47,9 +47,10 @@ class SavedConversation(StrictModel):
     id: UUID
     title: str
     active: bool
+    deal_id: UUID | None = None
 
 
-def feed(db, row, before=None):
+def feed(db, row, actor, before=None):
     rows, cursor = conversations.messages(db, row, before)
     return ConversationFeed(
         id=row.id,
@@ -61,7 +62,11 @@ def feed(db, row, before=None):
                 role=item.role,
                 channel=item.channel,
                 content=item.content,
-                details=item.details,
+                details={
+                    key: value for key, value in item.details.items()
+                    if key not in {"action_proposal", "action_question"}
+                    and (key != "workspace_action" or item.author_id == actor.user_id)
+                },
                 created_at=item.created_at,
                 pending=item.pending_at is not None,
             )
@@ -70,8 +75,8 @@ def feed(db, row, before=None):
     )
 
 
-def queued_feed(db, row, background, settings, position):
-    result = feed(db, row)
+def queued_feed(db, row, actor, background, settings, position):
+    result = feed(db, row, actor)
     db.rollback()
     if position is not None and hosted_chat(settings):
         from app.services.conversation_worker import process_submitted_message
@@ -92,14 +97,77 @@ def open_chat(
 ):
     row = conversations.open_conversation(db, actor, body.deal_id)
     db.commit()
-    return feed(db, row)
+    return feed(db, row, actor)
+
+
+@router.post(
+    "/conversations/{conversation_id}/workspace-actions/{position}/confirm",
+    response_model=ConversationFeed,
+)
+def confirm_workspace_action(
+    conversation_id: UUID,
+    position: int,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ConversationFeed:
+    from app.services import workspace_chat_actions
+
+    require_editor(actor)
+    conversations.lock_workspace(db, actor.workspace_id)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    message = db.get(ConversationMessage, position)
+    if (
+        row.archived_at is not None or message is None or message.conversation_id != row.id
+        or message.author_id != actor.user_id or message.role != "assistant"
+        or message.channel != "web" or message.pending_at is not None
+    ):
+        raise APIError(404, "action_proposal_unavailable", "变更草稿不可用。")
+    key = f"web:workspace-action:{position}"
+    if db.scalar(select(ConversationMessage.position).where(
+        ConversationMessage.conversation_id == row.id, ConversationMessage.request_key == key,
+    )) is not None:
+        return feed(db, row, actor)
+    try:
+        proposal = workspace_chat_actions.WorkspaceActionProposal.model_validate(
+            message.details.get("action_proposal")
+        )
+    except ValidationError as error:
+        raise APIError(404, "action_proposal_unavailable", "变更草稿不可用。") from error
+    source = None
+    if proposal.kind == "save_workspace_pdf":
+        attachment_position = message.details.get("attachment_position")
+        source = db.get(ConversationMessage, attachment_position) if attachment_position else None
+        if (
+            not source or source.conversation_id != row.id or source.author_id != actor.user_id
+            or f"{source.request_key}:answer" != message.request_key
+        ):
+            raise APIError(409, "action_pdf_unavailable", "PDF 已失效，请重新添加。")
+    path = workspace_chat_actions.apply(
+        db, actor, settings, proposal, key, payload=source.payload if source else None,
+    )
+    if source:
+        source.payload = None
+    message.details = {
+        name: value for name, value in message.details.items()
+        if name not in {"workspace_action", "action_proposal"}
+    }
+    details: dict = {"sources": [{"label": "查看更新后的记录", "url": path}]}
+    if proposal.kind == "edit_deal":
+        details["deal_id"] = str(proposal.target_id)
+    db.add(ConversationMessage(
+        conversation_id=row.id, request_key=key, role="assistant",
+        content=f"已保存：{proposal.subject}。", details=details,
+    ))
+    db.commit()
+    return feed(db, row, actor)
 
 
 @router.post("/conversations/new-home", response_model=ConversationFeed)
 def restart_chat(actor: Identity = Depends(get_current_identity), db: Session = Depends(get_db)):
     row = conversations.open_conversation(db, actor, restart=True)
     db.commit()
-    return feed(db, row)
+    return feed(db, row, actor)
 
 
 @router.get("/conversations", response_model=list[SavedConversation])
@@ -118,13 +186,21 @@ def saved_conversations(
         .scalar_subquery()
     )
     rows = db.execute(
-        select(Conversation, first_message)
-        .where(Conversation.workspace_id == actor.workspace_id, Conversation.owner_id == actor.user_id)
+        select(Conversation, first_message, Deal.title)
+        .outerjoin(
+            Deal,
+            and_(Deal.workspace_id == Conversation.workspace_id, Deal.id == Conversation.deal_id),
+        )
+        .where(
+            Conversation.workspace_id == actor.workspace_id,
+            or_(Conversation.owner_id == actor.user_id, Deal.id.is_not(None)),
+        )
         .order_by(Conversation.archived_at.is_not(None), Conversation.created_at.desc())
     )
     return [
-        SavedConversation(id=row.id, title=(title or "新对话")[:80], active=row.archived_at is None)
-        for row, title in rows
+        SavedConversation(id=row.id, title=(deal_title or title or "新对话")[:80],
+                          active=row.archived_at is None, deal_id=row.deal_id)
+        for row, title, deal_title in rows
     ]
 
 
@@ -149,7 +225,7 @@ def reopen_conversation(
             db.flush()
         row.archived_at = None
     db.commit()
-    return feed(db, row)
+    return feed(db, row, actor)
 
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationFeed)
@@ -163,7 +239,7 @@ def conversation_feed(
 ):
     row = conversations.get_conversation(db, actor, conversation_id)
     if before is not None or row.archived_at or not hosted_chat(settings):
-        return feed(db, row, before)
+        return feed(db, row, actor, before)
     due_position = db.scalar(
         select(ConversationMessage.position)
         .where(
@@ -173,7 +249,7 @@ def conversation_feed(
         .order_by(ConversationMessage.pending_at, ConversationMessage.position)
         .limit(1)
     )
-    return queued_feed(db, row, background, settings, due_position)
+    return queued_feed(db, row, actor, background, settings, due_position)
 
 
 @router.post(
@@ -234,7 +310,7 @@ def send_message(
         db.flush()
         previous = message.position
     db.commit()
-    return queued_feed(db, row, background, settings, previous)
+    return queued_feed(db, row, actor, background, settings, previous)
 
 
 class FeishuChatConnection(StrictModel):
@@ -436,7 +512,7 @@ def confirm_enquiry(
         db.flush()
         previous = message.position
     db.commit()
-    return queued_feed(db, row, background, settings, previous)
+    return queued_feed(db, row, actor, background, settings, previous)
 
 
 @router.post(
@@ -513,4 +589,4 @@ def confirm_manual_lead(
             details={"deal_id": str(created.id), "revision": created.revision},
         ))
     db.commit()
-    return feed(db, row)
+    return feed(db, row, actor)

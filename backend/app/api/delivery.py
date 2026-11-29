@@ -133,12 +133,19 @@ def delivery_decision(
     identity: Identity = Depends(get_current_identity),
     settings: Settings = Depends(get_settings),
 ) -> delivery.DeliveryCase:
+    result = apply_delivery_decision(deal_id, body, db, identity, settings)
+    db.commit()
+    return result
+
+
+def apply_delivery_decision(
+    deal_id: UUID, body: QuoteDecision, db: Session, identity: Identity, settings: Settings,
+) -> delivery.DeliveryCase:
     result, kind = delivery.decide_quote(
         db, identity, deal_id, body.base_revision, body.decision, body.reason,
     )
     if kind:
         enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
-    db.commit()
     return result
 
 
@@ -196,6 +203,14 @@ def update_recovery(
     identity: Identity = Depends(get_current_identity),
     settings: Settings = Depends(get_settings),
 ) -> delivery.SharedSchedule:
+    result = apply_recovery_decision(deal_id, body, db, identity, settings)
+    db.commit()
+    return result
+
+
+def apply_recovery_decision(
+    deal_id: UUID, body: RecoveryDecision, db: Session, identity: Identity, settings: Settings,
+) -> delivery.SharedSchedule:
     workspace = delivery.lock_workspace(db, identity)
     deal = lock_deal(db, identity, deal_id)
     require_revision(deal, body.base_revision)
@@ -245,7 +260,6 @@ def update_recovery(
         enqueue_delivery_update(db, settings, workspace.id, deal.id, deal.revision, kind)
         enqueue_changed_delivery_orders(db, settings, workspace.id, schedule, updated, exclude=deal.id)
         schedule = updated
-    db.commit()
     return schedule
 
 

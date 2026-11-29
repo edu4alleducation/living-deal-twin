@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from hashlib import sha256
 from typing import Annotated
 from uuid import UUID
 
@@ -11,7 +12,8 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
 from app.auth import Identity
-from app.db.models import Company, Deal, Product, utc_now
+from app.db.models import Company, Deal, Product, Workspace, utc_now
+from app.db.workspace_files import WorkspaceFile
 from app.errors import APIError
 from app.services.compliance_documents import (
     COMPLIANCE_UPLOADS,
@@ -22,12 +24,12 @@ from app.services.compliance_documents import (
 )
 from app.services.compliance_selections import set_document_links
 from app.services.delivery import lock_workspace
+from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.workspace_record_files import excerpt, link_file_to_record, workspace_pdf
 from app.services.workspace_records import Name, Region
 
 
-class CompliancePdfInput(StrictModel):
-    file_id: UUID
+class CompliancePdfFields(StrictModel):
     title: Name
     jurisdiction: Region | None = None
     description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=1200)] = ""
@@ -36,9 +38,43 @@ class CompliancePdfInput(StrictModel):
     product_ids: list[UUID] = Field(default_factory=list, max_length=20)
 
 
+class CompliancePdfInput(CompliancePdfFields):
+    file_id: UUID
+
+
 def confirm(db: Session, actor: Identity, body: CompliancePdfInput) -> ComplianceDocument:
     workspace = lock_workspace(db, actor)
     file, parsed = workspace_pdf(db, actor, body.file_id)
+    return _publish(db, actor, body, workspace, file, parsed)
+
+
+def confirm_upload(
+    db: Session, actor: Identity, body: CompliancePdfFields, filename: str, data: bytes
+) -> ComplianceDocument:
+    parsed = parse_enquiry_pdf(data)
+    workspace = lock_workspace(db, actor)
+    digest = sha256(data).hexdigest()
+    existing = (workspace.setup or {}).get(COMPLIANCE_UPLOADS, {}).get(
+        canonical_document_id(digest=digest), {}
+    )
+    file_id = existing.get("workspace_file_id")
+    file = db.scalar(select(WorkspaceFile).where(
+        WorkspaceFile.id == UUID(file_id), WorkspaceFile.workspace_id == workspace.id,
+    )) if file_id else None
+    if file is None:
+        file = WorkspaceFile(
+            workspace_id=workspace.id, uploaded_by=actor.user_id, filename=filename,
+            digest=digest, data=data, links=[],
+        )
+        db.add(file)
+        db.flush()
+    return _publish(db, actor, body, workspace, file, parsed)
+
+
+def _publish(
+    db: Session, actor: Identity, body: CompliancePdfFields, workspace: Workspace,
+    file: WorkspaceFile, parsed: ParsedEvidence,
+) -> ComplianceDocument:
     file.private_to = None
     associations = (
         (Deal, "deal", body.twin_ids),

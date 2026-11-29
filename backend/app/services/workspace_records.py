@@ -200,6 +200,8 @@ def confirm(
     db: Session,
     actor: Identity,
     body: CompanyReviewInput | ProductReviewInput,
+    *,
+    commit: bool = True,
 ) -> RecordSummary:
     from app.services.workspace_record_files import apply_files
 
@@ -353,5 +355,6 @@ def confirm(
         from app.services.evidence_investigation import catalog_changed
 
         catalog_changed(db, actor, row.id)
-    db.commit()
+    if commit:
+        db.commit()
     return describe(workspace, row)

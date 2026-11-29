@@ -65,7 +65,9 @@ class WebSession(StrictModel):
 
 
 def _return_path(path: str) -> str:
-    if path == "/":
+    if path == "/" or re.fullmatch(
+        r"/\?(?:deal|chat)=[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}", path,
+    ):
         return path
     if not re.fullmatch(
         r"/(?:twins(?:/[a-zA-Z0-9-]+(?:\?(?:finding=[a-zA-Z0-9_-]{1,120}"
