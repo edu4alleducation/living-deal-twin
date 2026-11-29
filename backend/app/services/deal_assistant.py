@@ -36,6 +36,7 @@ from app.integrations.feishu_documents import (
     apply_report,
     classify_upload,
     extract_enquiry,
+    propose_revision,
 )
 from app.integrations.providers import ZHIDA_FAST, ProviderClient
 from app.services import evidence_investigation, workspace_chat_actions
@@ -87,6 +88,7 @@ def reply(
             attachment,
             workspace,
             confirmed_enquiry=confirmed_enquiry,
+            attachment_note=text,
         )
     if allow_workspace_action:
         found = workspace_chat_actions.find_files(db, actor, text)
@@ -425,6 +427,7 @@ def upload(
     workspace: Workspace,
     *,
     confirmed_enquiry: bool,
+    attachment_note: str = "",
 ) -> AssistantReply:
     filename, data = attachment
     parsed = parse_enquiry_pdf(data)
@@ -434,6 +437,29 @@ def upload(
     if deal:
         if deal.lifecycle_state != "active":
             raise APIError(409, "deal_closed", "此商机当前无法提交文件。")
+        if re.fullmatch(r"(?:买方)?修订询盘[。！.!]?", attachment_note.strip()):
+            purpose, enquiry = "enquiry", extract_enquiry(provider, parsed)
+        elif re.fullmatch(r"(?:实测|测试)报告[。！.!]?", attachment_note.strip()):
+            purpose, enquiry = "evidence", None
+        else:
+            purpose, enquiry = classify_upload(provider, parsed, existing_deal=True)
+        if purpose == "enquiry" and enquiry is not None:
+            updated, previous, proposal = propose_revision(
+                db, actor, deal.id, data, filename, parsed, enquiry,
+            )
+            details = attachment_result(db, updated, digest)
+            details["sources"].append({
+                "label": "核对并审核修订", "url": f"/twins/{deal.id}?view=requirements",
+            })
+            return AssistantReply(
+                f"买方要求修订待审核。\n原要求：{previous.label}\n拟修订：{proposal.label}\n"
+                f"PDF 原文：{enquiry.criterion.quote}\n通过审核后生效。",
+                details,
+            )
+        if purpose != "evidence":
+            return AssistantReply(
+                "无法确认这份 PDF 的用途。请重新附上文件，并注明「修订询盘」或「实测报告」。"
+            )
         updated, finding = apply_report(db, actor, deal.id, data, filename, provider)
         evidence_investigation.evidence_changed(db, actor, updated, finding)
         return AssistantReply(

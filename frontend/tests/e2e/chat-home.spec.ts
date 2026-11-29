@@ -26,7 +26,7 @@ test("homepage chat, actionable drawer and all saved chats share the same worksp
   await drawer.getByRole("tabpanel", { name: "商机对话" }).getByRole("button", { name: "鹿特丹项目" }).click();
   await expect(drawer).not.toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}`));
-  await expect(page.getByRole("link", { name: "查看商机" })).toHaveAttribute("href", `/twins/${dealId}`);
+  await expect(page.getByRole("button", { name: "查看商机" })).toBeVisible();
   await expect(page.getByText("商机操作", { exact: true })).toHaveCount(0);
 });
 
@@ -136,11 +136,16 @@ test("only other chats reveal a delete control and deal mascot colors stay stabl
     active: true, mascot_slot: slot, closed: false,
   }));
   let deleted = false;
+  let title = "荷兰清关资料清单";
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: [
     ...portfolio,
-    ...(!deleted ? [{ id: personalId, title: "荷兰清关资料清单", active: true, deal_id: null }] : []),
+    ...(!deleted ? [{ id: personalId, title, active: true, deal_id: null }] : []),
   ] }));
   await page.route(`**/api/v1/chat/conversations/${personalId}`, route => {
+    if (route.request().method() === "PATCH") {
+      title = route.request().postDataJSON().title;
+      return route.fulfill({ json: { id: personalId, title, active: true, deal_id: null } });
+    }
     expect(route.request().method()).toBe("DELETE");
     deleted = true;
     return route.fulfill({ status: 204 });
@@ -158,12 +163,20 @@ test("only other chats reveal a delete control and deal mascot colors stay stabl
   expect(fills[10]).toContain(" 82%");
   expect(fills[20]).toContain(" 50%");
   expect(fills[30]).toContain(" 58%");
-  await expect(deals.getByRole("button", { name: /^删除/ })).toHaveCount(0);
+  await expect(deals.getByRole("button", { name: /^(删除|编辑对话名称)/ })).toHaveCount(0);
   await expect(deals.getByRole("button", { name: "颜色商机 0", exact: true }).locator("svg")).toHaveCount(1);
 
   await drawer.getByRole("tab", { name: "其他对话" }).click();
   const other = drawer.getByRole("tabpanel", { name: "其他对话" });
-  const row = other.getByRole("button", { name: "荷兰清关资料清单", exact: true });
+  await other.getByRole("button", { name: "荷兰清关资料清单", exact: true }).hover();
+  await other.getByRole("button", { name: /^编辑对话名称/ }).click();
+  const rename = page.getByRole("dialog", { name: "编辑对话名称" });
+  await rename.getByRole("textbox", { name: "对话名称" }).fill("荷兰泵清关准备");
+  await rename.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(rename).not.toBeVisible();
+  await page.mouse.move(20, 20);
+  await page.getByRole("tab", { name: "其他对话" }).focus();
+  const row = other.getByRole("button", { name: "荷兰泵清关准备", exact: true });
   await expect(row.locator("svg path").first()).toHaveAttribute("fill", "#adb4be");
   const remove = other.getByRole("button", { name: /删除对话/ });
   await expect(remove).toHaveCSS("opacity", "0");

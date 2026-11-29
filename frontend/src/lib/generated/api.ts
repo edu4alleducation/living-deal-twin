@@ -173,7 +173,8 @@ export interface paths {
         delete: operations["delete_conversation_api_v1_chat_conversations__conversation_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /** Rename Conversation */
+        patch: operations["rename_conversation_api_v1_chat_conversations__conversation_id__patch"];
         trace?: never;
     };
     "/api/v1/chat/conversations/{conversation_id}/attachments/{position}/confirm-enquiry": {
@@ -3839,6 +3840,11 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** RenameConversation */
+        RenameConversation: {
+            /** Title */
+            title: string;
+        };
         /**
          * RequirementApplicability
          * @enum {string}
@@ -4826,6 +4832,45 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_conversation_api_v1_chat_conversations__conversation_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameConversation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedConversation"];
+                };
             };
             /** @description Validation Error */
             422: {

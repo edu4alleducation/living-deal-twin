@@ -187,7 +187,7 @@
 }
 
 .homeConversation[data-empty="true"] { padding-bottom: clamp(1.6rem, 12vh, 7rem); }
-.homeConversation .scope { padding-inline: 0; }
+.homeConversation .scope { padding: .3rem 0; }
 .homeConversation .scope a { color: #a9d2ff; }
 .newChat {
   display: inline-flex;
@@ -201,7 +201,7 @@
 }
 .newChat:hover:enabled { background: #22364d; }
 .newChat:disabled { opacity: .5; }
-.homeConversation .history { padding-inline: 0; overscroll-behavior: contain; }
+.homeConversation .history { padding-inline: 0 .9rem; scrollbar-gutter: stable; overscroll-behavior: contain; }
 .history[data-home-empty="true"] { flex: 0 0 auto; padding: 0; }
 .shortcuts {
   display: flex;
@@ -242,7 +242,11 @@
 .homeConversation .composer textarea {
   grid-column: 1 / -1;
   order: 1;
-  min-height: 2.5rem;
+  width: 100%;
+  field-sizing: content;
+  min-height: 1.7rem;
+  max-height: min(32dvh, 15rem);
+  resize: none;
   border: 0;
   padding: .2rem .25rem;
   background: transparent;
@@ -253,3 +257,15 @@
 .homeConversation .composer > button:last-child { grid-column: 3; }
 .homeConversation .composer > button[type="submit"] { color: #13273e; background: #a4d3ff; }
 .homeConversation .attachment { grid-column: 1 / -1; }
+
+.homeConversation .scope .viewDeal, .homeConversation .scope .renameTitle {
+  padding: .2rem;
+  color: #a9d2ff;
+  background: transparent;
+}
+.homeConversation .scope .viewDeal:hover { color: #eaf4ff; }
+.homeConversation .scope .renameTitle { display: inline-grid; place-items: center; min-width: 1.8rem; min-height: 1.8rem; }
+@media (hover: hover) and (pointer: fine) {
+  .renameTitle { opacity: 0; }
+  .scopeName:is(:hover, :focus-within) .renameTitle { opacity: 1; }
+}

@@ -78,13 +78,16 @@ function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: n
   </div>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRestart, onMutation, welcome, newChatControl }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal }: {
   dealId: string | null;
   savedId?: string;
   onOpenDeal: (id: string) => void;
   onCompliance?: (file?: File) => void;
   onRestart?: () => void;
   newChatControl?: HTMLElement | null;
+  renamed?: { id: string; title: string } | null;
+  onRename?: (chat: { id: string; title: string }) => void;
+  onViewDeal?: () => void;
   onMutation?: () => void;
   welcome?: ReactNode;
 }) {
@@ -270,6 +273,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   }
 
   const home = Boolean(welcome);
+  const chatTitle = renamed && renamed.id === threadId ? renamed.title : feed?.title || "新对话";
   const empty = !dealId && !replying && (fresh || feed !== null) && !feed?.items.length;
   return <div className={home ? styles.homeConversation : styles.conversation} data-empty={empty}>
     {!empty && newChatControl && createPortal(
@@ -280,8 +284,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     )}
     {(!empty || dealId) && <div className={styles.scope}>
       <span className={styles.scopeName}><Icon name={dealId ? "briefcase" : "quote"} size={16} />
-        {dealId ? <><small>商机对话</small>{title || "当前商机"}</> : feed?.title || "新对话"}</span>
-      {dealId && home && <a href={`/twins/${dealId}`}>查看商机</a>}
+        {dealId ? <><small>商机对话</small>{title || "当前商机"}</> : chatTitle}
+        {!dealId && threadId && feed?.items.length && onRename ? <button type="button" className={styles.renameTitle}
+          aria-label="编辑对话名称" onClick={() => onRename({ id: threadId, title: chatTitle })}><Icon name="edit" size={15} /></button> : null}
+      </span>
+      {dealId && onViewDeal && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={onViewDeal}>查看商机</button>}
     </div>}
     {home && empty && welcome}
     {dealId && !home && <DealChatActions dealId={dealId} onMutation={onMutation} />}

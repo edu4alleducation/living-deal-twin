@@ -1,6 +1,6 @@
 .page {
   --drawer-space: 0px;
-  --drawer-width: min(41vw, 31rem);
+  --drawer-width: min(48vw, 38rem);
   display: flex;
   flex-direction: column;
   min-height: min(48rem, calc(100dvh - 3.5rem));
@@ -109,7 +109,7 @@
 .drawer {
   position: fixed;
   inset: 0 0 0 auto;
-  width: min(100%, 31rem);
+  width: min(100%, 38rem);
   max-width: 100%;
   height: 100dvh;
   max-height: 100dvh;
@@ -175,9 +175,9 @@
   background: #131e2e;
   color: #afc0d5;
 }
-.dealSearch input { min-width: 0; flex: 1; padding: .5rem 0; background: transparent; color: #edf4ff; font-size: .9rem; }
+.dealSearch input { min-width: 0; flex: 1; padding: .5rem 0; appearance: none; border: 0; box-shadow: none; background: transparent; color: #edf4ff; font-size: .9rem; }
 .dealSearch:focus-within { border-color: #60afff; }
-.dealSearch input:focus-visible { outline: none; }
+.dealSearch input:focus { outline: none; border: 0; box-shadow: none; }
 .drawerPanel { display: grid; gap: 1rem; }
 .drawerFrame [hidden] { display: none; }
 .drawerSection h3 span, .drawerSection summary span { margin-inline-start: .35rem; color: #afc0d5; font-size: .8rem; }
@@ -185,8 +185,8 @@
 .drawerSection details[open], .drawerSection[open] summary { margin-bottom: .5rem; }
 .listState { color: #afc0d5; font-size: .88rem; }
 .otherRow { position: relative; }
-.otherRow .row { padding-inline-end: 3.4rem; }
-.deleteChat {
+.otherRow .row { padding-inline-end: 5.6rem; }
+.renameChat, .deleteChat {
   position: absolute;
   inset: 50% .5rem auto auto;
   translate: 0 -50%;
@@ -195,11 +195,13 @@
   width: 2.75rem;
   height: 2.75rem;
   border-radius: .4rem;
-  color: #ffb1b5;
 }
+.renameChat { inset-inline-end: 3rem; color: #b9d8ff; }
+.renameChat:hover, .renameChat:focus-visible { color: #77bbff; }
+.deleteChat { color: #ffb1b5; }
 @media (hover: hover) and (pointer: fine) {
-  .deleteChat { opacity: 0; pointer-events: none; }
-  .otherRow:hover .deleteChat, .otherRow:focus-within .deleteChat { opacity: 1; pointer-events: auto; }
+  .renameChat, .deleteChat { opacity: 0; pointer-events: none; }
+  .otherRow:is(:hover, :focus-within) :is(.renameChat, .deleteChat) { opacity: 1; pointer-events: auto; }
 }
 .deleteChat:hover, .deleteChat:focus-visible {
   color: #ff6175;
@@ -227,7 +229,7 @@
   text-align: left;
 }
 
-.row:hover, .row:focus-visible, .otherRow:hover .row, .otherRow:has(.deleteChat:focus-visible) .row {
+.row:hover, .row:focus-visible, .otherRow:hover .row, .otherRow:has(:is(.renameChat, .deleteChat):focus-visible) .row {
   border-color: #62adff;
   box-shadow: 0 0 12px #389bff47, inset 0 0 8px #389bff24;
 }
@@ -237,9 +239,8 @@
 .row strong { font-size: .91rem; font-weight: 600; }
 .row small { margin-top: .2rem; color: #aabdd5; font-size: .82rem; line-height: 1.45; }
 .tag { white-space: nowrap; font-size: .78rem; }
-.drawerSection h3[data-tone] span { color: inherit; }
-.drawerSection h3[data-tone="attention"], .tag[data-tone="attention"] { color: #f7ce78; }
-.drawerSection h3[data-tone="execution"], .tag[data-tone="execution"] { color: #8bdfa9; }
+.tag[data-tone="attention"] { color: #f7ce78; }
+.tag[data-tone="execution"] { color: #8bdfa9; }
 
 @media (max-width: 640px) {
   .page { min-height: calc(100dvh - 2rem); }
@@ -256,3 +257,34 @@
   .page[data-drawer-open="true"] .taskToggle { visibility: hidden; }
   .drawer { width: var(--drawer-width); }
 }
+
+.titleDialog, .dealOverview {
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  border: 1px solid #3b516b;
+  border-radius: .85rem;
+  color: #edf4ff;
+  background: #151e2b;
+  box-shadow: 0 1.5rem 4rem #050911b0;
+}
+.titleDialog::backdrop, .dealOverview::backdrop { background: #050911b8; }
+.titleDialog { width: min(29rem, calc(100% - 2rem)); }
+.dealOverview { width: min(54rem, calc(100% - 2rem)); }
+.dealOverviewFrame { display: grid; gap: 1rem; padding: 1rem; }
+.dialogHeader { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
+.titleDialog .dialogHeader, .titleForm { padding: 1rem; }
+.titleDialog .dialogHeader { padding-bottom: 0; }
+.dialogHeader h2 { font-size: 1.05rem; font-weight: 650; }
+.dialogHeader button, .dialogActions button, .overviewLink {
+  padding: .4rem .65rem;
+  border: 1px solid #3b516b;
+  border-radius: .45rem;
+  background: #1e2e43;
+}
+.titleForm { display: grid; gap: .8rem; }
+.dialogActions { display: flex; gap: .55rem; justify-content: flex-end; }
+.overviewFacts { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; font-size: .875rem; }
+.overviewFacts dt { color: #afc0d5; }
+.overviewFacts dd { margin-top: .15rem; }
+.overviewLink { justify-self: start; }

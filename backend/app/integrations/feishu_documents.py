@@ -436,13 +436,21 @@ def answer_upload(client: ProviderClient, file: bytes, question: str) -> str:
         raise _as_text_error("暂时无法回答这份文件的问题，请稍后再试。") from exc
 
 
-def classify_upload(client: ProviderClient, parsed: ParsedEvidence) -> tuple[str, Enquiry | None]:
+def classify_upload(
+    client: ProviderClient, parsed: ParsedEvidence, *, existing_deal: bool = False,
+) -> tuple[str, Enquiry | None]:
+    context = (
+        " For an existing deal, a buyer instruction explicitly changing an earlier requirement "
+        "also counts as an enquiry. Quote the instruction that makes the change. A plain "
+        "threshold or a report quoting the new threshold is insufficient."
+        if existing_deal else ""
+    )
     for correction in (
         "",
         " The first result lacked a verifiable quote or valid JSON. Recheck the primary purpose "
         "and copy the supporting source line verbatim, or return other if uncertain.",
     ):
-        response = _model_result(client, parsed, kind="purpose", correction=correction)
+        response = _model_result(client, parsed, kind="purpose", correction=context + correction)
         try:
             result = UploadPurpose.model_validate_json(response)
         except ValidationError:
@@ -2253,6 +2261,16 @@ def revise(
     parsed = parse_enquiry_pdf(data)
     _require_complete_pdf(parsed)
     enquiry = extract_enquiry(client, parsed)
+    twin, _, _ = propose_revision(db, actor, deal_id, data, filename, parsed, enquiry)
+    return twin
+
+
+def propose_revision(
+    db: Session, actor: Identity, deal_id: UUID, data: bytes, filename: str,
+    parsed: ParsedEvidence, enquiry: Enquiry,
+) -> tuple[Deal, Requirement, Requirement]:
+    require_editor(actor)
+    _require_complete_pdf(parsed)
     twin = lock_deal(db, actor, deal_id)
     candidates = [
         (finding, req)
@@ -2322,7 +2340,7 @@ def revise(
         "summary": f"待审核修订：{revised_requirement.label}",
     })
     db.flush()
-    return twin
+    return twin, requirement, revised_requirement
 
 
 def _require_complete_pdf(parsed: ParsedEvidence) -> None:

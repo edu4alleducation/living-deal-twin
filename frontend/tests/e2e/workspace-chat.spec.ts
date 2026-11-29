@@ -10,6 +10,10 @@ test("the homepage composer toggles the voice and send actions", async ({ page }
   await expect(attachment).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await draft.fill("哪单最急？");
   await expect(page.getByRole("button", { name: "发送", exact: true })).toBeVisible();
+  const initialHeight = (await draft.boundingBox())!.height;
+  await draft.fill(Array.from({ length: 5 }, (_, index) => `第 ${index + 1} 行`).join("\n"));
+  await expect.poll(async () => (await draft.boundingBox())!.height).toBeGreaterThan(initialHeight + 30);
+  await expect.poll(() => draft.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
   await draft.clear();
   await expect(page.getByRole("button", { name: "麦克风" })).toBeVisible();
 });
@@ -40,7 +44,12 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(drawer).not.toBeVisible();
   await scopedRequest;
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
-  await expect(page.getByRole("link", { name: "查看商机" })).toBeVisible();
+  await page.getByRole("button", { name: "查看商机", exact: true }).click();
+  const preview = page.getByRole("dialog", { name: /P100 工业泵/ });
+  await expect(preview.getByRole("region", { name: "商机分支流程图" })).toBeVisible();
+  await expect(preview.getByRole("link", { name: "打开完整商机" })).toHaveAttribute("href", `/twins/${dealId}`);
+  await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
+  await preview.getByRole("button", { name: "关闭商机概览" }).click();
   await expect(page.getByRole("link", { name: "返回首页" })).toHaveCount(0);
   await page.locator('header[aria-label="首页对话工具栏"]').getByRole("button", { name: "开启新对话", exact: true }).click();
   await expect(page).toHaveURL("/");

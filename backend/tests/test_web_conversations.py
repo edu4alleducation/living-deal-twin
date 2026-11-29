@@ -441,14 +441,18 @@ def test_other_chat_is_named_from_first_turn_and_only_its_owner_can_delete(
     assert saved[other]["title"] == "荷兰清关资料清单"
     assert prompts == [{"first_message": "帮我整理出口工业泵到荷兰的清关资料"}]
     assert saved[twin["id"]]["mascot_slot"] == twin["mascot_slot"] == 0
+    assert client.patch(f"{origin}/{twin['id']}", json={"title": "不可改"}).status_code == 409
     assert client.delete(f"{origin}/{twin['id']}").status_code == 409
     owner = app.dependency_overrides[get_current_identity]
     viewer = Identity(uuid.uuid4(), DEMO_WORKSPACE_ID, "viewer", "separate-session")
     app.dependency_overrides[get_current_identity] = lambda: viewer
     try:
+        assert client.patch(f"{origin}/{other}", json={"title": "跨用户改名"}).status_code == 404
         assert client.delete(f"{origin}/{other}").status_code == 404
     finally:
         app.dependency_overrides[get_current_identity] = owner
+    assert client.patch(f"{origin}/{other}", json={"title": "  荷兰清关准备  "}).json()["title"] == "荷兰清关准备"
+    assert client.get(f"{origin}/{other}").json()["title"] == "荷兰清关准备"
     assert client.delete(f"{origin}/{other}").status_code == 204
     assert client.get(f"{origin}/{other}").status_code == 404
     assert client.post(f"{origin}/{other}/reopen").status_code == 404

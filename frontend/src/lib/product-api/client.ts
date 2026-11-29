@@ -113,6 +113,7 @@ function readClaims(subject: Subject, status?: ReviewState): Promise<Page<Compan
 
 const uncachedProductApi = {
     listSavedChats: () => request<SavedChat[]>("/chat/conversations"),
+    renameSavedChat: (chatId: string, title: string) => request<SavedChat>(`/chat/conversations/${id(chatId)}`, json("PATCH", { title })),
     deleteSavedChat: (chatId: string) => request<void>(`/chat/conversations/${id(chatId)}`, { method: "DELETE" }),
     reopenChat: (chatId: string) =>
         request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(chatId)}/reopen`, { method: "POST" }),

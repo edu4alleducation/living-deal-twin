@@ -75,11 +75,12 @@ test('confirmed acceptance enters green execution until receipt confirms complet
   await expect(calendar).toContainText('验收');
   await expect(calendar).toContainText('计划发运');
   const execution = calendar.getByRole('heading', { name: /^待执行/ });
-  await expect(execution).toHaveCSS('color', 'rgb(139, 223, 169)');
+  await expect(execution).toHaveCSS('color', 'rgb(237, 244, 255)');
   await expect(execution.locator('..').getByRole('button', { name: /现场验收.*已排程.*优先空运.*计划发运/ })).toHaveCount(1);
-  await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveCSS('color', 'rgb(247, 206, 120)');
+  await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveCSS('color', 'rgb(237, 244, 255)');
   await expect(calendar.getByRole('button', { name: /展开对话栏|缩小对话栏/ })).toHaveCount(0);
-  await calendar.getByText(/^已处理/).click();
+  await expect(calendar.getByText(/^已处理/)).toHaveCount(0);
+  await calendar.getByText(/^已结束/).click();
   await expect(calendar.getByRole('button', { name: '已签收的测试商机' })).toBeVisible();
 });
 

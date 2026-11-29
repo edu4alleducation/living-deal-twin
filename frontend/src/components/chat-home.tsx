@@ -7,6 +7,7 @@ import type { HomeAttention, HomeDelivery } from "@/lib/home-overview-data";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { SavedChat } from "@/lib/product-api/workspace-files";
 import { ChatMascot } from "./chat-mascot";
+import { ChatTitleDialog, DealOverviewDialog } from "./chat-details-dialog";
 import { useNavigationState } from "./navigation-state";
 import { useSession } from "./app-shell";
 import { TemporaryComplianceChat } from "./temporary-compliance-chat";
@@ -18,7 +19,7 @@ import styles from "./chat-home.module.css";
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const chatTabs = [["deals", "商机对话"], ["other", "其他对话"]] as const;
 type ChatTab = (typeof chatTabs)[number][0];
-type DealRow = { id: string; title: string; slot?: number | null; closed?: boolean; completed?: boolean;
+type DealRow = { id: string; title: string; slot?: number | null; closed?: boolean;
   attention?: HomeAttention; schedule?: HomeDelivery[] };
 
 function DealChatRows({ rows, selected, onOpen, tone }: {
@@ -72,6 +73,9 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   const [loadError, setLoadError] = useState("");
   const [listAttempt, setListAttempt] = useState(0);
   const [dealQuery, setDealQuery] = useState("");
+  const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
+  const [renamed, setRenamed] = useState<{ id: string; title: string } | null>(null);
+  const [overviewOpen, setOverviewOpen] = useState(false);
   const [intake, setIntake] = useState<{ file?: File }>();
 
   useEffect(() => {
@@ -88,7 +92,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   const dealRows = new Map<string, DealRow>();
   for (const chat of chats ?? []) {
     if (chat.deal_id) dealRows.set(chat.deal_id, {
-      id: chat.deal_id, title: chat.title, slot: chat.mascot_slot, closed: chat.closed || chat.completed, completed: chat.completed,
+      id: chat.deal_id, title: chat.title, slot: chat.mascot_slot, closed: chat.closed || chat.completed,
     });
   }
   for (const item of attention) {
@@ -114,8 +118,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   const visibleDeals = [...dealRows.values()].filter(matches);
   const executing = visibleDeals.filter(row => !row.closed && inExecution(row));
   const waiting = visibleDeals.filter(row => !row.closed && !row.attention && !inExecution(row));
-  const completed = visibleDeals.filter(row => row.completed);
-  const closed = visibleDeals.filter(row => row.closed && !row.completed);
+  const closed = visibleDeals.filter(row => row.closed);
   const noMatches = search && chats && tasks && !visibleDeals.length;
   const otherChats = chats?.filter(chat => !chat.deal_id);
 
@@ -177,7 +180,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
 
   return <div className={styles.page} data-drawer-open={drawerOpen}
     onKeyDown={event => {
-      if (event.key === "Escape" && drawerOpen) {
+      if (event.key === "Escape" && drawerOpen && !renameTarget && !overviewOpen) {
         event.preventDefault();
         if (deleteTarget) {
           if (!deleting) cancelDelete();
@@ -200,6 +203,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
       <div className={styles.chat} ref={composer} hidden={Boolean(intake)} aria-label="知球对话">
         <Conversation key={dealId ?? savedId ?? "home"} dealId={dealId} savedId={savedId}
           newChatControl={intake ? null : newChatControl}
+          renamed={renamed} onRename={setRenameTarget} onViewDeal={() => setOverviewOpen(true)}
           onRestart={dealId || savedId ? () => router.replace("/", { scroll: false }) : undefined}
           onMutation={retry}
           onOpenDeal={id => router.push(`/twins/${id}`)}
@@ -253,7 +257,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
               value={dealQuery} onChange={event => setDealQuery(event.target.value)} />
           </div>
           {(!search || matchingActions.length > 0 || !tasks || errors.deals || errors.attention) && <section className={styles.drawerSection}>
-            <h3 data-tone="attention">需处理 {matchingActions.length > 0 && <span>{matchingActions.length}</span>}</h3>
+            <h3>需处理 {matchingActions.length > 0 && <span>{matchingActions.length}</span>}</h3>
             {(errors.deals || errors.attention) && <p role="alert">{errors.deals ?? errors.attention} <button type="button" onClick={retry}>重试</button></p>}
             {!tasks && <p role="status">正在读取待办…</p>}
             {tasks && !search && !actionable.length && !errors.deals && !errors.attention && <p>目前没有待办。</p>}
@@ -261,7 +265,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
           </section>}
           {errors.schedule && <p className={styles.listState} role="alert">{errors.schedule} <button type="button" onClick={retry}>重试</button></p>}
           {executing.length > 0 && <section className={styles.drawerSection}>
-            <h3 data-tone="execution">待执行 <span>{executing.length}</span></h3>
+            <h3>待执行 <span>{executing.length}</span></h3>
             <DealChatRows rows={executing} selected={dealId} onOpen={openDeal} tone="execution" />
           </section>}
           {waiting.length > 0 && <section className={styles.drawerSection}>
@@ -269,10 +273,6 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
             <DealChatRows rows={waiting} selected={dealId} onOpen={openDeal} />
           </section>}
           {noMatches && <p className={styles.listState} role="status">没有匹配的商机对话。</p>}
-          {completed.length > 0 && <details className={styles.drawerSection} open={search ? true : undefined}>
-            <summary>已处理 <span>{completed.length}</span></summary>
-            <DealChatRows rows={completed} selected={dealId} onOpen={openDeal} />
-          </details>}
           {closed.length > 0 && <details className={styles.drawerSection} open={search ? true : undefined}>
             <summary>已结束 <span>{closed.length}</span></summary>
             <DealChatRows rows={closed} selected={dealId} onOpen={openDeal} />
@@ -286,6 +286,8 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
               onClick={() => openSaved(chat)}>
               <span className={styles.chatIcon}><ChatMascot /></span><strong>{chat.title}</strong>
             </button>
+            <button type="button" className={styles.renameChat} aria-label={`编辑对话名称「${chat.title}」`}
+              disabled={deleting} onClick={() => setRenameTarget(chat)}><Icon name="edit" size={16} /></button>
             <button type="button" className={styles.deleteChat} aria-label={`删除对话「${chat.title}」`}
               disabled={deleting} onClick={event => {
                 deleteTrigger.current = event.currentTarget;
@@ -304,5 +306,11 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
         </div>
       </div>
     </dialog>
+    {renameTarget && <ChatTitleDialog target={renameTarget} onClose={() => setRenameTarget(null)}
+      onSave={chat => {
+        setRenamed(chat);
+        setChats(current => current?.map(item => item.id === chat.id ? { ...item, title: chat.title } : item) ?? null);
+      }} />}
+    {overviewOpen && dealId && <DealOverviewDialog id={dealId} onClose={() => setOverviewOpen(false)} />}
   </div>;
 }

@@ -217,3 +217,58 @@ def test_eu_fire_pump_check_uses_placement_date_and_known_configuration(
         assert law in result.text
         assert result.source is not None
         assert result.source.items[0].source_url.startswith("https://eur-lex.europa.eu/")
+
+
+def test_assessment_chooses_followups_for_unresolved_gaps_only():
+    now = datetime.now(UTC)
+
+    calls = []
+
+    class Provider:
+        def analysis_ready(self):
+            return True
+
+        def analysis_completion(self, model, instructions, content, *, schema):
+            if "checks" not in schema["properties"]:
+                return "{}"
+            plan_input = json.loads(content)
+            assert "counterparty_identity" in plan_input["unresolved"]
+            assert "counterparty_screening" not in plan_input["unresolved"]
+            return json.dumps({"checks": [
+                {"gap": "counterparty_identity", "action": "search_registry", "query": "Fictional Buyer"},
+                {"gap": "market_import", "action": "search_import_notices", "query": "centrifugal pumps"},
+                {"gap": "market_export", "action": "ask_trade_details"},
+            ]})
+
+        def gleif(self, query, limit):
+            calls.append(("gleif", query))
+            items = [ProviderItem("candidate", "Fictional Buyer Ltd.", "a" * 64,
+                                  "https://www.gleif.org/", metadata={"jurisdiction": "NL"})] if limit > 6 else []
+            return ProviderResult("gleif", "ok", "", now, items)
+
+        def eping(self, query, limit):
+            calls.append(("eping", query))
+            items = [
+                ProviderItem("nl-notice", "Dutch pump notice", "b" * 64,
+                             "https://epingalert.org/nl", metadata={"notifying_member_code": "NL"}),
+                ProviderItem("other-notice", "Other pump notice", "c" * 64,
+                             "https://epingalert.org/other", metadata={"notifying_member_code": "SG"}),
+            ] if query == "centrifugal pumps" else []
+            return ProviderResult("eping", "ok", "", now, items)
+
+        def opensanctions(self, name, limit, jurisdiction=None, *, lei=None):
+            return ProviderResult("opensanctions", "no_results", "", now, [])
+
+        def zhihu(self, query, limit, **kwargs):
+            return ProviderResult("zhihu", "no_results", "", now, [])
+
+    checks = {check.key: check for check in assess(
+        Provider(), "Fictional Buyer Ltd.", "CN", "NL", "industrial transfer pump",
+    )}
+    assert ("gleif", "Fictional Buyer") in calls
+    assert ("eping", "centrifugal pumps") in calls
+    assert checks["counterparty_identity"].status == "unresolved"
+    assert checks["market_import"].status == "unresolved"
+    assert {item.external_id for source in checks["market_import"].additional_sources
+            for item in source.items if item.external_id.endswith("notice")} == {"nl-notice"}
+    assert "HS" in checks["market_export"].text

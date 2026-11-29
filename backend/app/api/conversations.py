@@ -1,9 +1,9 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile
-from pydantic import Field, ValidationError
+from pydantic import Field, StringConstraints, ValidationError
 from sqlalchemy import and_, delete, select
 from sqlalchemy.orm import Session
 
@@ -43,6 +43,10 @@ class ConversationFeed(StrictModel):
     next_cursor: int | None
     title: str | None = None
     mascot_slot: int | None = None
+
+
+class RenameConversation(StrictModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 
 
 class SavedConversation(StrictModel):
@@ -241,6 +245,25 @@ def saved_conversations(
         )
         for deal, conversation_id in deals
     ]
+
+
+@router.patch("/conversations/{conversation_id}", response_model=SavedConversation)
+def rename_conversation(
+    conversation_id: UUID, body: RenameConversation,
+    actor: Identity = Depends(get_current_identity), db: Session = Depends(get_db),
+):
+    conversations.lock_workspace(db, actor.workspace_id)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    if row.deal_id:
+        raise APIError(409, "deal_chat_title_managed", "商机对话名称与商机名称同步。")
+    first = conversations.first_user_message(db, row.id)
+    if first is None:
+        raise APIError(409, "conversation_empty", "请先发送一条消息。")
+    db.refresh(first, with_for_update=True)
+    title = " ".join(body.title.split())
+    first.details = {**first.details, "chat_title": title}
+    db.commit()
+    return SavedConversation(id=row.id, title=title, active=row.archived_at is None)
 
 
 @router.delete("/conversations/{conversation_id}", status_code=204)
