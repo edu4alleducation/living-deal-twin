@@ -864,3 +864,33 @@ def test_deal_country_uses_distinct_external_counterparties_and_scoped_cursors(r
     assert client.get("/api/v1/deals", params={
         **params, "country": "CN", "cursor": page["next_cursor"],
     }).status_code == 400
+
+
+def test_deal_phase_filters_include_all_ended_outcomes_before_pagination(read_api):
+    client, engine, _, deals = read_api
+    won, delivered, lost, archived, evaluating = deals[:5]
+    with Session(engine) as db:
+        db.get(Deal, won).commercial_stage = "won"
+        db.get(Deal, delivered).commercial_stage = "won"
+        db.get(Deal, delivered).delivery = {"completion": {"at": "2026-11-29T12:00:00Z"}}
+        db.get(Deal, lost).commercial_stage = "lost"
+        db.get(Deal, archived).lifecycle_state = "archived"
+        db.commit()
+
+    def list_phase(phase):
+        response = client.get("/api/v1/deals", params={"phase": phase, "limit": 100})
+        assert response.status_code == 200
+        return {item["id"] for item in response.json()["items"]}
+
+    ended = list_phase("ended")
+    fulfillment = list_phase("fulfillment")
+    pre_sale = list_phase("pre_sale")
+    assert {str(delivered), str(lost), str(archived)} <= ended
+    assert str(won) in fulfillment
+    assert str(evaluating) in pre_sale
+    assert not (ended & fulfillment or ended & pre_sale or fulfillment & pre_sale)
+    page = client.get("/api/v1/deals", params={"phase": "ended", "limit": 1}).json()
+    assert page["total"] == len(list_phase("ended"))
+    assert client.get("/api/v1/deals", params={
+        "phase": "fulfillment", "cursor": page["next_cursor"],
+    }).status_code == 400

@@ -32,6 +32,9 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
 }
+[data-stage-tone="warn"] { --stage-color: #f7ce78; }
+[data-stage-tone="good"] { --stage-color: #8bdfa9; }
+[data-stage-tone="muted"] { --stage-color: #b2bac7; }
 * {
   box-sizing: border-box;
 }

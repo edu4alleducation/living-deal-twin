@@ -47,10 +47,10 @@ export function ChatHome() {
   const saved = params.get("chat") ?? "";
   const dealId = uuid.test(deal) ? deal : null;
   const savedId = !dealId && uuid.test(saved) ? saved : undefined;
-  return <ChatWorkspace key={dealId ?? savedId ?? `home-${homeVersion}`} dealId={dealId} savedId={savedId} />;
+  return <ChatWorkspace key={dealId ?? savedId ?? `home-${homeVersion}`} dealId={dealId} savedId={savedId} inspectionReport={Boolean(dealId && params.get("inspection_report") === "1")} />;
 }
 
-function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: string }) {
+function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string | null; savedId?: string; inspectionReport: boolean }) {
   const router = useRouter();
   const { session } = useSession();
   const [refreshVersion, setRefreshVersion] = useState(0);
@@ -207,6 +207,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
         <Conversation key={dealId ?? savedId ?? "home"} dealId={dealId} savedId={savedId}
           newChatControl={intake ? null : newChatControl}
           renamed={renamed} onRename={setRenameTarget} onViewDeal={() => setOverviewOpen(true)}
+          onEndInspectionReport={inspectionReport ? () => router.replace(`/?deal=${dealId}`, { scroll: false }) : undefined}
           onRestart={dealId || savedId ? () => router.replace("/", { scroll: false }) : undefined}
           onMutation={retry}
           onOpenDeal={id => router.push(`/twins/${id}`)}

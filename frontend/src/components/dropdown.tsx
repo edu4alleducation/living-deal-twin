@@ -7,6 +7,7 @@ import styles from "./dropdown.module.css";
 type DropdownOption = {
   value: string;
   label: string;
+  tone?: "warn" | "good" | "muted";
   terms?: string[];
   flag?: string;
   lang?: string;
@@ -199,12 +200,12 @@ export function Dropdown({ id, label, value, options, onChange, className, searc
         event.currentTarget.focus();
         if (expanded) close();
         else openMenu();
-      }}><span className={styles.value} lang={selected?.lang}>{selectedLabel}</span></button>}
+      }}><span className={styles.value} data-stage-tone={selected?.tone} lang={selected?.lang}>{selectedLabel}</span></button>}
     <span className={styles.chevron} aria-hidden="true"><Icon name="chevron" size={14} /></span>
     {expanded ? <span ref={menu} id={listId} role="listbox" aria-label={label} popover="manual" className={styles.options}>
       {visibleOptions.length ? visibleOptions.map((option, index) => <span key={option.value} id={`${listId}-${index}`}
         role="option" aria-selected={option.value === selected?.value} aria-disabled={option.disabled} data-active={index === activeIndex}
-        lang={option.lang} onMouseDown={event => event.preventDefault()} onClick={event => {
+        lang={option.lang} data-stage-tone={option.tone} onMouseDown={event => event.preventDefault()} onClick={event => {
           event.preventDefault();
           choose(option);
         }}>

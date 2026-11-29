@@ -62,7 +62,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery, embedded = false }: TwinDetailProps & { embedded?: boolean }) {
+export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery, embedded = false, onInspectionReport }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -579,7 +579,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       {ongoing ? <>
         {scheduleError && !schedule ? <ErrorState message={scheduleError} onRetry={retrySchedule} />
           : schedule && !currentOrder ? <EmptyState icon="calendar" title="暂无交付安排" description="这里将显示此商机的验收与运输安排。" />
-          : <DeliveryTimeline order={currentOrder} error={scheduleError} readOnly={deal.status === "archived"}
+          : <DeliveryTimeline order={currentOrder} error={scheduleError} readOnly={deal.status === "archived"} onInspectionReport={onInspectionReport}
             refresh={async () => setSchedule(await productApi.getSchedule())}
             onShowCalendar={() => { setCalendarOpen(true); window.requestAnimationFrame(() => reveal(calendarRef.current)); }} />}
         {calendarOpen && schedule && currentOrder?.record.inputs ? <div ref={calendarRef} className={styles.calendarDisclosure}>

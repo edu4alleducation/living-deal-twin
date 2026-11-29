@@ -79,6 +79,7 @@
   overflow-wrap: anywhere;
 }
 
+.value[data-stage-tone], .options [data-stage-tone] { color: var(--stage-color); }
 .options [aria-selected="true"] { background: #1688ff25; }
 .options [role="option"]:not([aria-disabled="true"]):hover,
 .options [data-active="true"] { background: #1688ff40; }

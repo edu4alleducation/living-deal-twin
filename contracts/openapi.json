@@ -11407,6 +11407,27 @@
           },
           {
             "in": "query",
+            "name": "phase",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "pre_sale",
+                    "fulfillment",
+                    "ended"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Phase"
+            }
+          },
+          {
+            "in": "query",
             "name": "company_id",
             "required": false,
             "schema": {

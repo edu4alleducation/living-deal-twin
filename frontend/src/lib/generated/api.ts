@@ -5805,6 +5805,7 @@ export interface operations {
                 cursor?: string | null;
                 status?: components["schemas"]["DealStatus"] | null;
                 commercial_stage?: components["schemas"]["CommercialStage"] | null;
+                phase?: ("pre_sale" | "fulfillment" | "ended") | null;
                 company_id?: string | null;
                 country?: string | null;
                 q?: string | null;

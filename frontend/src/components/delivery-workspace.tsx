@@ -512,11 +512,12 @@ function ZhihuRecoverySources({ leads }: { leads?: Schemas["RecoveryLead"][] }) 
   </details>;
 }
 
-export function DeliveryTimeline({ order, error, refresh, onShowCalendar, readOnly = false }: {
+export function DeliveryTimeline({ order, error, refresh, onShowCalendar, onInspectionReport, readOnly = false }: {
   order?: Order;
   error: string;
   refresh: () => Promise<void>;
   onShowCalendar?: () => void;
+  onInspectionReport?: () => void;
   readOnly?: boolean;
 }) {
   const { session } = useSession();
@@ -529,6 +530,7 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar, readOn
   const currentLabel = currentHeld ? "原时段暂留" : assignment?.mode === "remote" ? "视频验收" : assignment ? "工厂验收" : "待安排";
   const currentStatus = awaitingReplacement ? "待重新确认" : order.infeasible_slot ? "待改期" : assignment ? "已确认" : "待安排";
   const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
+  const canReportInspection = canWrite && assignment?.mode === "onsite" && !record.disruption && !record.completion;
   const editPlan = canWrite && (editing ?? !record.inputs);
   const nextAction = !record.inputs ? canWrite ? "填写验收、到货期限与运输时间" : "等待负责人填写交付条件" :
     awaitingReplacement ? "确认新的验收方案" : order.infeasible_slot ? "在共享验收排程中选择符合条件的时段" :
@@ -653,6 +655,8 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar, readOn
         {record.inputs ? <Button type="button" tone="quiet" className={styles.calendarButton} disabled={!onShowCalendar}
           onClick={() => onShowCalendar?.()}>{awaitingReplacement ? "比较验收方案" : "查看共享验收排程"}</Button> : null}
       </div>
+      {canReportInspection ? <Link className="mt-3 inline-block text-sm text-sky-300 underline underline-offset-4"
+        href={`/?deal=${order.deal_id}&inspection_report=1`} onClick={onInspectionReport}>报告验收员无法到场</Link> : null}
       {record.inputs && !assignment ? <p className="mt-3 text-sm text-slate-300">
         {order.infeasible_slot ? <>原时段 {shortDate(order.infeasible_slot.start)} 暂留。请在下方确认一个符合新条件的时段。</>
           : <>暂无匹配时段。可在下方共享验收排程中补充或调整验收时段。</>}

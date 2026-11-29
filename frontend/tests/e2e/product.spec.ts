@@ -734,6 +734,8 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await page.getByRole('button', { name: '报价与交付', exact: true }).click();
   await page.getByRole('button', { name: '确认买方已接受' }).click();
   await expect(page.getByText('待填写交付条件')).toBeVisible();
+  const reportInspection = page.getByRole('link', { name: '报告验收员无法到场' });
+  await expect(reportInspection).toHaveCount(0);
   const calendar = page.getByRole('region', { name: '共享验收排程' });
   await expect(calendar).toHaveCount(0);
   await expect(page.getByLabel('可开始验收')).toHaveValue('');
@@ -762,6 +764,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByRole('heading', { name: /11\/23.*周一/ })).toBeVisible();
   await expect(calendar.getByRole('heading', { name: /11\/27.*周五/ })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /13:00 · 当前安排/ })).toBeVisible();
+  await expect(reportInspection).toHaveAttribute('href', `/?deal=${dealId}&inspection_report=1`);
   await expect(calendar.getByRole('link', { name: /已有排程的其他订单/ })).toBeVisible();
   await expect(page.getByText('待填写交付条件')).toHaveCount(0);
 
@@ -770,6 +773,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await page.getByRole('button', { name: '报价与交付', exact: true }).click();
   await page.getByRole('button', { name: '比较验收方案', exact: true }).click();
   await expect(calendar.getByRole('heading', { name: '现场验收无法进行，待确认新方案' })).toBeVisible();
+  await expect(reportInspection).toHaveCount(0);
   await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
   await expect(calendar.getByRole('link', { name: /当前安排/ })).toHaveCount(0);
   await expect(calendar.getByText('知乎调研中 · 结果会自动显示')).toBeVisible();

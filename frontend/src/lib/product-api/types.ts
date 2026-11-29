@@ -1,4 +1,4 @@
-import type { components } from "../generated/api";
+import type { components, paths } from "../generated/api";
 // Proposed wire extensions until backend adoption regenerates the canonical OpenAPI types.
 type CurrentRequirementResponse = components["schemas"]["RequirementResponse"];
 type CurrentFindingResponse = components["schemas"]["FindingResponse"];
@@ -19,6 +19,7 @@ export type CountedPage<T> = Page<T> & { total: number };
 export type Role = "owner" | "editor" | "viewer";
 export type Stage = "evaluating" | "preparing_quote" | "negotiating" | "won" | "lost";
 export type Lifecycle = "active" | "archived";
+export type DealPhase = NonNullable<NonNullable<paths["/api/v1/deals"]["get"]["parameters"]["query"]>["phase"]>;
 export type FindingState = "met" | "not_met" | "unresolved" | "stale" | "not_applicable";
 export type ReviewState = "proposed" | "accepted" | "rejected" | "superseded";
 export type JobState = "queued" | "running" | "needs_review" | "succeeded" | "failed";

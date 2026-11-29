@@ -78,7 +78,7 @@ function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: n
   </div>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport }: {
   dealId: string | null;
   savedId?: string;
   onOpenDeal: (id: string) => void;
@@ -88,6 +88,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   renamed?: { id: string; title: string } | null;
   onRename?: (chat: { id: string; title: string }) => void;
   onViewDeal?: () => void;
+  onEndInspectionReport?: () => void;
   onMutation?: () => void;
   welcome?: ReactNode;
 }) {
@@ -98,7 +99,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [recording, setRecording] = useState(false);
-  const [reportDelay, setReportDelay] = useState(false);
+  const reportDelay = Boolean(dealId && onEndInspectionReport);
   const [linked, setLinked] = useState(false);
   const messageInput = useRef<HTMLTextAreaElement>(null);
   const [openingAttempt, setOpeningAttempt] = useState(0);
@@ -172,6 +173,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
 
   async function send() {
     if ((!threadId && !fresh) || busy || recording || !sendable) return;
+    if (reportDelay && file) {
+      setError("请移除附件，再用文字说明验收员无法到场的情况。");
+      return;
+    }
     const generalComplianceUpload = /(?:上传|添加|录入|存入).{0,12}合规|合规.{0,12}(?:上传|添加|入库)|\b(?:upload|add|save)\b.{0,50}\bcompliance\b/i.test(draft)
       && !/(?:商机|关联|绑定|\b(?:deal|link|associate)\b)/i.test(draft);
     if (!dealId && onCompliance && generalComplianceUpload) {
@@ -195,7 +200,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       const result = await productApi.sendConversationMessage(target, id, draft, file, reportDelay ? "report_delay" : "message");
       setFeed(result);
       setDraft("");
-      setReportDelay(false);
+      onEndInspectionReport?.();
       setFile(null);
       request.current = null;
     } catch (reason) {
@@ -235,7 +240,6 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     if (busy) return;
     setFeed(null);
     setDraft("");
-    setReportDelay(false);
     setFile(null);
     request.current = null;
     setError("");
@@ -341,10 +345,15 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     </div>
     {error && <div className={styles.error} role="alert">{error}{!fresh && !feed &&
       <button type="button" onClick={() => setOpeningAttempt(value => value + 1)}>重试</button>}</div>}
-    {dealId && <div className={styles.scope}><button type="button" aria-pressed={reportDelay}
-      disabled={!!file || busy} onClick={() => { request.current = null; setReportDelay(value => !value); }}>
-      {reportDelay ? "取消记录验收变更" : "记录验收变更"}
-    </button></div>}
+    {reportDelay && <div className={styles.scope}>
+      <span>报告验收员无法到场</span>
+      <button type="button" disabled={busy} onClick={() => {
+        request.current = null;
+        setError("");
+        onEndInspectionReport?.();
+        messageInput.current?.focus();
+      }}>取消报告</button>
+    </div>}
     <form className={styles.composer} onSubmit={event => { event.preventDefault(); void send(); }}>
       {file && <div className={styles.attachment}>{file.name}
         <button type="button" disabled={busy} onClick={() => { request.current = null; setFile(null); }} aria-label="移除附件">×</button>
@@ -363,7 +372,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       }} />
       <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
         disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
-      <textarea ref={messageInput} placeholder={dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
+      <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
         onChange={event => { request.current = null; setDraft(event.target.value); }}
         onKeyDown={event => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {

@@ -44,6 +44,7 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(drawer).not.toBeVisible();
   await scopedRequest;
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
+  await expect(page.getByRole("button", { name: "记录验收变更" })).toHaveCount(0);
   const composer = page.locator('textarea[aria-label="输入消息"]');
   const chatBounds = await composer.boundingBox();
   await page.getByRole("button", { name: "查看商机", exact: true }).click();

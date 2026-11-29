@@ -1,4 +1,4 @@
-import { sortOpenActions } from "@/lib/deal-presentation";
+import { dealPhase, sortOpenActions } from "@/lib/deal-presentation";
 import 'server-only';
 import type { Session, DealDetail, Knowledge, Claim, Connection, Member, Job, VersionedSubject, DocumentSummary, Activity, ClaimValue, CompanyDetail, CompanySummary, Evidence } from './types';
 import type { components } from '../generated/api';
@@ -859,7 +859,14 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             const q = url.searchParams.get('q')?.toLowerCase();
             if (q)
                 items = items.filter(d => (d.title + d.parties.map(p => p.company_name).join('')).toLowerCase().includes(q));
-            items = items.filter(d => d.status === (url.searchParams.get('status') ?? 'active'));
+            const status = url.searchParams.get('status');
+            if (status) items = items.filter(d => d.status === status);
+            const phase = url.searchParams.get('phase');
+            if (phase) {
+                if (!['pre_sale', 'fulfillment', 'ended'].includes(phase))
+                    fail(422, 'validation_error', '无效的商业阶段。');
+                items = items.filter(deal => dealPhase(deal) === phase);
+            }
             const stage = url.searchParams.get('commercial_stage');
             if (stage)
                 items = items.filter(d => d.commercial_stage === stage);

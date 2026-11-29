@@ -1,7 +1,12 @@
 import type { components } from "@/lib/generated/api";
-import type { Action, Activity, DealDetail, DealListItem, Finding } from "@/lib/product-api/types";
+import type { Action, Activity, DealDetail, DealListItem, DealPhase, Finding } from "@/lib/product-api/types";
 
 type Schemas = components["schemas"];
+
+export function dealPhase(deal: Pick<DealListItem, "status" | "commercial_stage" | "delivery_completed">): DealPhase {
+  if (deal.status === "archived" || deal.commercial_stage === "lost" || deal.delivery_completed) return "ended";
+  return deal.commercial_stage === "won" ? "fulfillment" : "pre_sale";
+}
 export type ActionContext = "requirements" | "risks" | "compliance" | "evidence" | "commercial";
 export type DealNextStep = { stage: string; text: string; context: ActionContext | null; actionId?: string };
 

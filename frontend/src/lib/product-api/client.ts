@@ -5,7 +5,7 @@ import type { ComplianceEdits, CompliancePdfPreview, RecordEdits, RecordReview, 
 import type { ComplianceLibraryItem, ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters, ComplianceReferenceSearchParams, ComplianceReferenceSaveResult } from "./compliance-types";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
-import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanyList, CompanySummary, Knowledge, Claim, CompanyClaim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
+import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanyList, CompanySummary, Knowledge, Claim, CompanyClaim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle, DealPhase } from './types';
 type Schemas = components["schemas"];
 
 export class ApiError extends Error {
@@ -256,6 +256,7 @@ const uncachedProductApi = {
         q?: string;
         status?: Lifecycle;
         commercial_stage?: Stage;
+        phase?: DealPhase;
         company_id?: string;
         country?: string;
         cursor?: string;

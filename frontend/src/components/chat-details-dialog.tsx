@@ -64,7 +64,7 @@ export function DealOverviewDialog({ id, onClose }: { id: string; onClose: () =>
     <div className={styles.dealOverviewFrame}>
       <button type="button" className={styles.closeOverview} aria-label="关闭商机概览" autoFocus
         onClick={() => dialog.current?.close()}><Icon name="close" size={19} /></button>
-      <DealDetail key={id} dealId={id} embedded />
+      <DealDetail key={id} dealId={id} embedded onInspectionReport={() => dialog.current?.close()} />
     </div>
   </dialog>;
 }

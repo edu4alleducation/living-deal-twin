@@ -645,6 +645,7 @@ def list_deals(
     cursor: str | None = Query(default=None),
     status: DealStatus | None = Query(default=None),
     commercial_stage: CommercialStage | None = Query(default=None),
+    phase: Literal["pre_sale", "fulfillment", "ended"] | None = Query(default=None),
     company_id: uuid.UUID | None = Query(default=None),
     country: str | None = Query(default=None, pattern=r"^[A-Za-z]{2}$"),
     q: str | None = Query(default=None, max_length=200),
@@ -670,6 +671,18 @@ def list_deals(
         statement = statement.where(Deal.lifecycle_state == status.value)
     if commercial_stage:
         statement = statement.where(Deal.commercial_stage == commercial_stage.value)
+    if phase:
+        filters["phase"] = phase
+        ended = or_(
+            Deal.lifecycle_state == "archived",
+            Deal.commercial_stage == "lost",
+            Deal.delivery["completion"].as_string().is_not(None),
+        )
+        if phase == "ended":
+            statement = statement.where(ended)
+        else:
+            stage_match = Deal.commercial_stage == "won"
+            statement = statement.where(~ended, stage_match if phase == "fulfillment" else ~stage_match)
     if company_id:
         statement = statement.where(
             select(DealParty.id)

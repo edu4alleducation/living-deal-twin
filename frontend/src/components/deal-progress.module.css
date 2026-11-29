@@ -21,9 +21,9 @@
   width: 100%;
   max-width: 1000px;
   padding: 23px clamp(8px, 2vw, 24px) 4px;
-  border: 1px solid #45678b46;
+  border: 1px solid var(--line);
   border-radius: 12px;
-  background: radial-gradient(ellipse at 50% 0%, #152639 0%, #121923 60%);
+  background: #121b29a6;
 }
 .connections {
   position: absolute;

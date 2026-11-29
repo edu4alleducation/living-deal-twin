@@ -28,7 +28,7 @@
 }
 .filters {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(9rem, .92fr));
+  grid-template-columns: minmax(0, 2fr) repeat(2, minmax(9rem, .92fr));
   align-items: center;
   gap: 1rem;
   flex: 0 0 auto;
@@ -164,6 +164,11 @@
 .date {
   overflow-wrap: anywhere;
 }
+.stage[data-stage-tone] {
+  color: var(--stage-color);
+  border-color: color-mix(in srgb, var(--stage-color) 30%, transparent);
+  background: color-mix(in srgb, var(--stage-color) 8%, transparent);
+}
 .stage {
   display: inline-flex;
   min-height: 2rem;
@@ -197,7 +202,7 @@
 }
 @media (max-width: 1120px) {
   .filters {
-    grid-template-columns: minmax(0, 1.7fr) repeat(3, minmax(8rem, 1fr));
+    grid-template-columns: minmax(0, 1.7fr) repeat(2, minmax(8rem, 1fr));
   }
 }
 @media (max-width: 780px) {
