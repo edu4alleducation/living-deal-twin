@@ -8,6 +8,7 @@ export type ProgressTone = "recorded" | "issue" | "success" | "lost";
 export type ProgressNode = {
   id: string;
   title: string;
+  shortTitle?: string;
   tone: ProgressTone;
   activity?: Activity;
   decision?: string;
@@ -70,7 +71,7 @@ function checkBranches(deal: DealDetail, groups: Finding[], terminal: boolean): 
     const context = findingContext(finding);
     const action = deal.actions.find(item => item.finding_id === finding.id && item.state === "open");
     return {
-      id: finding.id, title: `${title} · ${statusLabels[finding.status]}`, tone: issue ? "issue" : "recorded",
+      id: finding.id, title: `${title} · ${statusLabels[finding.status]}`, shortTitle: title, tone: issue ? "issue" : "recorded",
       recorded: true, at: finding.evaluated_at, decision: displayActionText(finding.explanation) ?? undefined,
       context, evidenceIds: finding.evidence_ids,
       branches: issue && !terminal ? [option(

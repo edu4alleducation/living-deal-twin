@@ -52,7 +52,27 @@ test("deal progress is the third tab and opens node evidence on demand", async (
   const log = page.getByRole("list", { name: "时间日志", exact: true });
   await expect(log.locator("time").first()).toHaveAttribute("datetime", origin);
   await expect(log.locator("time").last()).toHaveAttribute("datetime", "2026-11-20T08:00:00Z");
+  const checkConnections = () => path.locator("..").evaluate(graph => {
+    const dots = new Map(Array.from(graph.querySelectorAll<HTMLElement>("[data-progress-id]"), node => [
+      node.dataset.progressId, node.querySelector("[data-progress-dot]")!.getBoundingClientRect(),
+    ]));
+    const edges = Array.from(graph.querySelectorAll<SVGPathElement>("path[data-branch='true']"));
+    return edges.length > 0 && edges.every(edge => {
+      const from = dots.get(edge.dataset.from);
+      const to = dots.get(edge.dataset.to);
+      const coords = edge.getAttribute("d")?.match(/[+-]?[0-9.]+/g)?.map(Number);
+      const layer = edge.ownerSVGElement!.getBoundingClientRect();
+      if (!from || !to || !coords || coords.length !== 8) return false;
+      const [x1, y1, , , , , x2, y2] = coords;
+      return Math.abs(layer.x + x1 - from.x - from.width / 2) < 1 &&
+        Math.abs(layer.y + y1 - from.y - from.height / 2) < 1 &&
+        Math.abs(layer.x + x2 - to.x - to.width / 2) < 1 &&
+        Math.abs(layer.y + y2 - to.y - to.height / 2) < 1;
+    });
+  });
+  await expect.poll(checkConnections).toBe(true);
   await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(checkConnections).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

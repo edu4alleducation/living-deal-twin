@@ -15,96 +15,89 @@
 .dashed { border-top-style: dashed; }
 .issue { width: 8px; height: 8px; border-radius: 50%; background: var(--branch-yellow); box-shadow: 0 0 8px #ffe34f80; }
 
-.route { width: 100%; max-width: 940px; margin-inline: auto; padding: 8px 0 14px; }
-.path, .branches, .subbranches, .logList { margin: 0; padding: 0; list-style: none; }
-.step { position: relative; min-width: 0; padding-bottom: 18px; text-align: center; }
-.step:not(:last-child)::after {
-  content: "";
+.route {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 1000px;
+  padding: 23px clamp(8px, 2vw, 24px) 4px;
+  border: 1px solid #45678b46;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at 50% 0%, #152639 0%, #121923 60%);
+}
+.connections {
   position: absolute;
-  top: 11px;
-  bottom: -11px;
-  left: 50%;
-  border-left: 2px solid var(--path-blue);
-  transform: translateX(-50%);
-  box-shadow: 0 0 8px #4ea8ff60;
+  inset: 0;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
   pointer-events: none;
 }
+.connections path { fill: none; stroke-linecap: round; }
+.trunkLine { stroke: #89c9ff; stroke-width: 2; filter: drop-shadow(0 0 4px #339af9); }
+.forkLine { stroke: #8bb8e0; stroke-width: 1.45; stroke-dasharray: 2 4; filter: drop-shadow(0 0 2px #71b5ffab); }
 
-.node {
-  position: relative;
-  z-index: 1;
+.path, .branches, .subbranches, .logList { margin: 0; padding: 0; list-style: none; }
+.step { position: relative; min-width: 0; padding-bottom: 28px; text-align: center; }
+.node, .option button {
   display: grid;
   justify-items: center;
   gap: 5px;
-  max-width: 96%;
-  min-height: 42px;
+  max-width: 100%;
   margin-inline: auto;
-  padding: 4px 7px;
+  padding: 0 3px;
   color: #e8f2ff;
 }
-.marker, .option button i {
+.node { min-height: 36px; font-size: 14px; font-weight: 650; }
+.marker {
   display: block;
-  inline-size: 14px;
-  block-size: 14px;
-  border: 2px solid #82c0f8;
+  inline-size: 11px;
+  block-size: 11px;
+  border: 1px solid #c3e8ff;
   border-radius: 50%;
-  background: #19436c;
-  box-shadow: 0 0 12px #4ea8ff9c;
+  background: #92ceff;
+  box-shadow: 0 0 6px 1px #5ebfffbb, 0 0 18px 4px #278bfa61;
 }
-.nodeLabel { padding: 4px 9px; border: 1px solid transparent; border-radius: 6px; background: #17202c; line-height: 1.35; overflow-wrap: anywhere; }
-.node:is(:hover, [aria-expanded="true"]) .nodeLabel { border-color: #67a6d975; background: #203d57; }
-.node[aria-expanded="true"] .marker { background: var(--path-blue); }
-.node[data-tone="issue"] .marker, .option button[data-tone="issue"] i { border-color: var(--branch-yellow); background: var(--branch-yellow); box-shadow: 0 0 12px 2px #ffe34faa; }
-.node[data-tone="success"] .marker { border-color: var(--terminal-green); background: var(--terminal-green); box-shadow: 0 0 12px 2px #4ce6a481; }
-.node[data-tone="lost"] .marker { border-color: var(--terminal-red); background: var(--terminal-red); box-shadow: 0 0 12px 2px #ff777f81; }
-
-.branches {
-  position: relative;
+.nodeLabel { border-radius: 3px; line-height: 1.35; overflow-wrap: anywhere; }
+:is(.node, .option button):is(:hover, [aria-expanded="true"]) .nodeLabel {
+  color: white;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.node[data-tone="issue"] .marker, .option button[data-tone="issue"] .marker {
+  border-color: #fff3bd;
+  background: var(--branch-yellow);
+  box-shadow: 0 0 7px 2px #ffd861a8, 0 0 19px 4px #f5bd3d76;
+}
+.node[data-tone="success"] .marker {
+  border-color: #bcffe3;
+  background: var(--terminal-green);
+  box-shadow: 0 0 8px 2px #4ce6a4aa, 0 0 19px 4px #4ce6a470;
+}
+.node[data-tone="lost"] .marker {
+  border-color: #ffd1d4;
+  background: var(--terminal-red);
+  box-shadow: 0 0 8px 2px #ff777faa, 0 0 19px 4px #ff777f70;
+}
+.fork {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  column-gap: min(19%, 144px);
-  row-gap: 5px;
-  max-width: 760px;
-  margin-inline: auto;
-  padding-top: 16px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: clamp(24px, 10%, 112px);
+  margin-top: 15px;
 }
-.branches:has(> :only-child) > li { grid-column: 2; }
-.option { position: relative; z-index: 1; min-width: 0; color: #c6d9ed; font-size: 13px; }
-.branches > .option::before {
-  content: "";
-  position: absolute;
-  top: -6px;
-  right: -20%;
-  width: 75%;
-  height: 20px;
-  border-top: 1px dashed #7ab7edb0;
-  border-left: 1px dashed #7ab7edb0;
-  border-top-left-radius: 90%;
-  pointer-events: none;
+.branches {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+  align-items: start;
+  gap: 20px 7px;
 }
-.branches > .option:nth-child(even)::before,
-.branches > .option:only-child::before {
-  right: auto;
-  left: -20%;
-  transform: scaleX(-1);
-}
-.option button {
-  position: relative;
-  background: #171f2b;
-  border-radius: 4px;
-  padding-inline: 5px;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 30px;
-  max-width: 100%;
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-.option button:is(:hover, [aria-expanded="true"]) { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
-.option button i { flex: none; inline-size: 7px; block-size: 7px; border-width: 1px; }
-.option button[data-path="possible"] i { background: #192534; }
-.subbranches { margin: 2px auto 4px; width: fit-content; max-width: 95%; border-inline-start: 1px dashed #7ab7ed9c; padding-inline-start: 11px; }
+.option { min-width: 0; text-align: center; }
+.option button { min-height: 34px; color: #c9daed; font-size: 12px; }
+.option button .marker { inline-size: 8px; block-size: 8px; box-shadow: 0 0 8px #75c4ffc9; }
+.option button[data-path="possible"] .marker { border-color: #a7c7e5; background: #648cac; }
+.subbranches { display: grid; justify-items: center; gap: 11px; margin-top: 11px; }
+.subbranches button { min-height: 29px; }
 
 .detail, .log { min-width: 0; border: 1px solid #597d9b50; border-radius: 9px; background: #121e2c; }
 .detail { position: relative; z-index: 1; width: min(100%, 440px); margin: 2px auto 12px; padding: 13px 16px; }
@@ -127,6 +120,7 @@
 .progress :is(button, summary):focus-visible { outline: 2px solid #9dceff; outline-offset: 2px; }
 @media (max-width: 500px) {
   .node { font-size: 13px; }
-  .branches { column-gap: 22px; }
-  .option { font-size: 12px; }
+  .fork { margin-top: 14px; }
+  .branches { gap: 15px 5px; }
+  .option button { font-size: 11px; }
 }

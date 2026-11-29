@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { Button, ErrorState, Icon, LoadingBlock, formatDate } from "@/components/ui";
 import { activityDisplayTitle, displayBusinessText, type DealNextStep } from "@/lib/deal-presentation";
@@ -12,6 +12,63 @@ import styles from "./deal-progress.module.css";
 
 type Schemas = components["schemas"];
 type Milestone = ProgressNode;
+type Edge = { from: string; to: string; branch: boolean };
+
+function branchEdges(node: ProgressNode): Edge[] {
+  return (node.branches ?? []).flatMap(child => [
+    { from: node.id, to: child.id, branch: true },
+    ...branchEdges(child),
+  ]);
+}
+
+function ProgressConnections({ path }: { path: ProgressNode[] }) {
+  const svg = useRef<SVGSVGElement>(null);
+  const edges = path.flatMap((node, index) => [
+    ...(index > 0 ? [{ from: path[index - 1].id, to: node.id, branch: false }] : []),
+    ...branchEdges(node),
+  ]);
+
+  useLayoutEffect(() => {
+    const layer = svg.current;
+    const root = layer?.parentElement;
+    if (!layer || !root) return;
+    const buttons = new Map(Array.from(root.querySelectorAll<HTMLElement>("[data-progress-id]"))
+      .map(button => [button.dataset.progressId, button]));
+    const lines = root.querySelectorAll<SVGPathElement>("[data-progress-edge]");
+    const measure = () => {
+      const bounds = layer.getBoundingClientRect();
+      const positions = new Map(Array.from(buttons, ([id, button]) => {
+        const marker = button.querySelector("[data-progress-dot]")!.getBoundingClientRect();
+        return [id, { x: marker.x + marker.width / 2 - bounds.x, y: marker.y + marker.height / 2 - bounds.y,
+          bottom: button.getBoundingClientRect().bottom - bounds.y }];
+      }));
+      lines.forEach((line, index) => {
+        const edge = edges[index];
+        const start = positions.get(edge.from);
+        const end = positions.get(edge.to);
+        if (!start || !end) return;
+        if (!edge.branch) {
+          line.setAttribute("d", `M ${start.x} ${start.bottom} L ${end.x} ${end.y}`);
+          return;
+        }
+        const dx = end.x - start.x;
+        const dy = end.y - start.y;
+        line.setAttribute("d", `M ${start.x} ${start.y} C ${start.x + dx * .52} ${start.y + dy * .16}, ${end.x} ${start.y + dy * .52}, ${end.x} ${end.y}`);
+      });
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(root);
+    buttons.forEach(button => observer.observe(button));
+    return () => observer.disconnect();
+  });
+
+  return <svg ref={svg} className={styles.connections} aria-hidden="true">
+    {edges.map(({ from, to, branch }) => <path key={JSON.stringify([from, to])}
+      className={branch ? styles.forkLine : styles.trunkLine} data-progress-edge
+      data-from={from} data-to={to} data-branch={branch} />)}
+  </svg>;
+}
 
 const milestones: Record<string, [string, ProgressTone]> = {
   "deal.opened": ["创建商机", "recorded"],
@@ -117,18 +174,19 @@ export function DealProgress({
     </ul>
     {error ? <ErrorState message={error} onRetry={onRetry} /> : null}
     {loading && items.length === 0 ? <LoadingBlock lines={4} /> : <div className={styles.route}>
+      <ProgressConnections path={path} />
       {path.length > 0 ? <ol className={styles.path} aria-label="进展路径" role="list">
         {path.map(node => {
           const expanded = node.id === selectedId;
           const selectedInRow = selected && flatten(node).includes(selected);
           return <li key={node.id} className={styles.step}>
-            <button type="button" data-path="actual" data-tone={node.tone}
+            <button type="button" data-path="actual" data-tone={node.tone} data-progress-id={node.id}
               aria-expanded={expanded} aria-controls={expanded ? detailId : undefined}
               className={styles.node} onClick={event => select(node.id, event.currentTarget)}>
-              <span className={styles.marker} aria-hidden="true" />
+              <span className={styles.marker} data-progress-dot aria-hidden="true" />
               <span className={styles.nodeLabel}>{node.title}</span>
             </button>
-            {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} onSelect={select} /> : null}
+            {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} detailId={detailId} onSelect={select} /> : null}
             {selectedInRow ? <NodeDetails
               node={selected} deal={deal} id={detailId} onEvidence={onEvidence} onOpenContext={onOpenContext}
               onClose={() => { setSelectedId(null); selectedButton.current?.focus(); }}
@@ -181,19 +239,32 @@ function NodeDetails({ node, deal, id, onEvidence, onOpenContext, onClose }: {
   </section>;
 }
 
-function Branches({ options, selectedId, onSelect, nested = false }: {
+function Branches({ options, selectedId, detailId, onSelect, nested = false }: {
   options: ProgressNode[];
   selectedId: string | null;
+  detailId: string;
   onSelect: (id: string, button: HTMLButtonElement) => void;
   nested?: boolean;
 }) {
-  return <ul className={nested ? styles.subbranches : styles.branches} aria-label="可选路径与核验结果" role="list">
-    {options.map(node => <li key={node.id} className={styles.option}>
-      <button type="button" data-path={node.recorded ? "observed" : "possible"} data-tone={node.tone}
-        aria-expanded={node.id === selectedId} onClick={event => onSelect(node.id, event.currentTarget)}>
-        <i aria-hidden="true" />{node.title}
-      </button>
-      {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} onSelect={onSelect} nested /> : null}
-    </li>)}
+  const renderNode = (node: ProgressNode) => <li key={node.id} className={styles.option}>
+    <button type="button" data-path={node.recorded ? "observed" : "possible"} data-tone={node.tone}
+      data-progress-id={node.id} aria-label={node.title}
+      aria-expanded={node.id === selectedId} aria-controls={node.id === selectedId ? detailId : undefined}
+      onClick={event => onSelect(node.id, event.currentTarget)}>
+      <i className={styles.marker} data-progress-dot aria-hidden="true" />
+      <span className={styles.nodeLabel}>{node.shortTitle ?? node.title}</span>
+    </button>
+    {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} detailId={detailId}
+      onSelect={onSelect} nested /> : null}
+  </li>;
+
+  if (nested) return <ul className={styles.subbranches} aria-label="下级分支" role="list">
+    {options.map(renderNode)}
   </ul>;
+
+  const middle = Math.floor(options.length / 2);
+  return <div className={styles.fork}>
+    <ul className={styles.branches} aria-label="左侧分支" role="list">{options.slice(0, middle).map(renderNode)}</ul>
+    <ul className={styles.branches} aria-label="右侧分支" role="list">{options.slice(middle).map(renderNode)}</ul>
+  </div>;
 }
