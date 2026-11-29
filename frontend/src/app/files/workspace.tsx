@@ -4,9 +4,14 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { useSession } from "@/components/app-shell";
+import { Icon } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealDetail } from "@/lib/product-api/types";
 import type { FileTarget, WorkspaceFile, WorkspaceFileList, WorkspaceFolder } from "@/lib/product-api/workspace-files";
+
+import { industries } from "../compliance/catalog";
+import { FolderGrid, marketName, OfficialFolderContents, type OfficialPath } from "./official-folders";
+import styles from "./workspace.module.css";
 
 const labels: Record<string, string> = { met: "已通过", not_met: "未通过", unresolved: "待核验", stale: "需重新核验", not_applicable: "不适用" };
 const inputStyle = "rounded border border-slate-600 bg-slate-950 px-3 py-2 text-slate-100";
@@ -14,6 +19,7 @@ const inputStyle = "rounded border border-slate-600 bg-slate-950 px-3 py-2 text-
 export function FilesWorkspace() {
   const { session } = useSession();
   const [path, setPath] = useState<WorkspaceFolder[]>([]);
+  const [officialPath, setOfficialPath] = useState<OfficialPath | null>(null);
   const [listing, setListing] = useState<WorkspaceFileList | null>(null);
   const [folderName, setFolderName] = useState("");
   const [selected, setSelected] = useState<WorkspaceFile | null>(null);
@@ -64,9 +70,21 @@ export function FilesWorkspace() {
     finally { setBusy(false); }
   }
 
-  async function navigate(next: WorkspaceFolder[]) {
-    setPath(next);
-    setListing(null);
+  function navigate(next: WorkspaceFolder[]) {
+    setOfficialPath(null);
+    if (next.at(-1)?.id !== folder?.id) {
+      setPath(next);
+      setListing(null);
+    }
+    setError("");
+    setSelected(null);
+    setTargets([]);
+    setTargetDeal(null);
+  }
+
+  function openOfficial(next: OfficialPath) {
+    setOfficialPath(next);
+    setError("");
     setSelected(null);
   }
 
@@ -89,13 +107,24 @@ export function FilesWorkspace() {
     });
   }
 
-  return <div className="grid gap-5 text-slate-100">
-    <nav aria-label="文件夹路径" className="flex flex-wrap items-center gap-3">
-      <button type="button" onClick={() => void navigate([])}>全部文件</button>
-      {path.map((entry, index) => <button key={entry.id} type="button"
-        onClick={() => void navigate(path.slice(0, index + 1))}>{entry.name}</button>)}
+  const [industry, market] = officialPath ?? [];
+  const crumbs = officialPath ? [
+    { key: "compliance", label: "合规资料", open: () => openOfficial([]) },
+    ...(industry ? [{ key: industry, label: industries[industry].label, open: () => openOfficial([industry]) }] : []),
+    ...(market ? [{ key: market, label: marketName(market), open: () => openOfficial(officialPath) }] : []),
+  ] : path.map((entry, index) => ({ key: entry.id, label: entry.name, open: () => navigate(path.slice(0, index + 1)) }));
+  return <div className={styles.workspace}>
+    <nav aria-label="文件夹路径">
+      <ol className={styles.breadcrumbs}>
+        <li><button type="button" aria-current={!crumbs.length ? "location" : undefined} onClick={() => navigate([])}>全部文件</button></li>
+        {crumbs.map((crumb, index) => <li key={crumb.key}>
+          <Icon name="chevron" size={13} />
+          <button type="button" aria-current={index === crumbs.length - 1 ? "location" : undefined} onClick={crumb.open}>{crumb.label}</button>
+        </li>)}
+      </ol>
     </nav>
-    {editable && <div className="flex flex-wrap items-center gap-3">
+    {officialPath !== null ? <OfficialFolderContents path={officialPath} onNavigate={openOfficial} /> : <>
+    {editable && <div className={styles.toolbar}>
       <button type="button" className={inputStyle} disabled={busy} onClick={() => input.current?.click()}>上传 PDF</button>
       <input ref={input} type="file" accept=".pdf,application/pdf" hidden onChange={event => {
         const file = event.target.files?.[0];
@@ -113,22 +142,31 @@ export function FilesWorkspace() {
           setReload(value => value + 1);
         });
       }}>
-        <input className={inputStyle} aria-label="文件夹名称" value={folderName} maxLength={120}
+        <input className={inputStyle} aria-label="文件夹名称" placeholder="文件夹名称" value={folderName} maxLength={120}
           onChange={event => setFolderName(event.target.value)} />
         <button className={inputStyle} disabled={busy || !folderName.trim()}>新建文件夹</button>
       </form>
     </div>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     {busy && <p role="status">正在处理…</p>}
-    <ul className="divide-y divide-slate-700">
-      {listing?.folders.map(entry => <li key={entry.id} className="py-2">
-        <button type="button" onClick={() => void navigate([...path, entry])}>{entry.name} /</button>
-      </li>)}
-      {listing?.files.map(file => <li key={file.id} className="py-2">
-        <button type="button" onClick={() => selectFile(file)}>{file.filename}</button>
-      </li>)}
-    </ul>
-    {listing && !listing.files.length && !listing.folders.length && <p>此文件夹暂无文件。</p>}
+    {(!folder || !!listing?.folders.length) && <section className={styles.collection} aria-labelledby="workspace-folders">
+      <h2 id="workspace-folders">文件夹</h2>
+      <FolderGrid entries={[
+        ...(!folder ? [{ id: "official-compliance", name: "合规资料", open: () => openOfficial([]) }] : []),
+        ...(listing?.folders ?? []).map(entry => ({ ...entry, open: () => navigate([...path, entry]) })),
+      ]} />
+    </section>}
+    {!!listing?.files.length && <section className={styles.collection} aria-labelledby="workspace-pdfs">
+      <h2 id="workspace-pdfs">PDF 文件</h2>
+      <ul className={styles.fileList}>
+        {listing.files.map(file => <li key={file.id}>
+          <button type="button" className={styles.fileButton} aria-expanded={selected?.id === file.id} onClick={() => selectFile(file)}>
+            <Icon name="file" size={19} /><span>{file.filename}</span>
+          </button>
+        </li>)}
+      </ul>
+    </section>}
+    {folder && listing && !listing.files.length && !listing.folders.length && <p>此文件夹暂无文件。</p>}
     {selected && <section className="signal-inset grid gap-3 p-4" aria-label="文件详情">
       <h2 className="text-lg font-semibold">{selected.filename}</h2>
       <a className="text-sky-300" href={`/api/v1/files/${selected.id}/download`}>下载原始 PDF</a>
@@ -200,6 +238,7 @@ export function FilesWorkspace() {
         {editable && <button className={inputStyle} disabled={busy || !title.trim()}>确认创建商机</button>}
       </form>}
     </section>}
+    </>}
   </div>;
 }
 

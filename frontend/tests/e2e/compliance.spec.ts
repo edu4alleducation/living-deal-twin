@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-import { industries, type Entry } from "../../src/app/compliance/catalog";
+import { industries, type Entry, type OfficialCompliancePdf } from "../../src/app/compliance/catalog";
 import { markets } from "../../src/app/compliance/markets";
 
 test.use({ launchOptions: { args: ["--enable-unsafe-swiftshader"] } });
@@ -84,6 +84,25 @@ test("Norway exposes authoritative country sources and sector-specific guidance"
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByRole("region", { name: "挪威官方合规参考" }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("norway-official-mobile.png") });
+});
+
+test("each seeded deal market opens its own source-published PDF", async ({ page }) => {
+  const response = await page.request.get("/api/v1/compliance/official-pdfs");
+  const { items } = await response.json() as { items: OfficialCompliancePdf[] };
+  await page.goto("/compliance");
+  const search = page.getByRole("combobox", { name: "搜索国家或地区" });
+  for (const code of ["CN", "DE", "FR", "NL", "NO", "SG"]) {
+    const market = markets.find(item => item.code === code)!;
+    const pdf = items.find(item => item.market === code && item.industries.includes("machinery"))!;
+    expect(pdf).toBeDefined();
+    await search.fill(market.name);
+    await page.getByRole("option").filter({ hasText: market.name }).first().click();
+    const panel = page.getByRole("region", { name: `${market.name}官方合规参考`, exact: true });
+    const link = panel.getByRole("link", { name: `查看 PDF · ${pdf.title}`, exact: true });
+    await expect(link).toHaveAttribute("href", pdf.pdfUrl);
+    await expect(link).toHaveAttribute("target", "_blank");
+    await expect(panel.getByRole("link", { name: "发布页面" })).toHaveAttribute("href", pdf.sourceUrl);
+  }
 });
 
 test("drag, zoom and country selection work on the rendered globe", async ({ page }) => {

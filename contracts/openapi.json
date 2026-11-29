@@ -4570,6 +4570,81 @@
         "title": "ManualLead",
         "type": "object"
       },
+      "OfficialCompliancePdf": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "industries": {
+            "items": {
+              "enum": [
+                "machinery",
+                "electrical",
+                "textiles"
+              ],
+              "type": "string"
+            },
+            "title": "Industries",
+            "type": "array"
+          },
+          "market": {
+            "title": "Market",
+            "type": "string"
+          },
+          "pdfUrl": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Pdfurl",
+            "type": "string"
+          },
+          "publisher": {
+            "title": "Publisher",
+            "type": "string"
+          },
+          "sourceUrl": {
+            "format": "uri",
+            "maxLength": 2083,
+            "minLength": 1,
+            "title": "Sourceurl",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "market",
+          "industries",
+          "title",
+          "publisher",
+          "sourceUrl",
+          "pdfUrl"
+        ],
+        "title": "OfficialCompliancePdf",
+        "type": "object"
+      },
+      "OfficialCompliancePdfsResponse": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OfficialCompliancePdf"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "OfficialCompliancePdfsResponse",
+        "type": "object"
+      },
       "OnboardingView": {
         "additionalProperties": false,
         "properties": {
@@ -10322,6 +10397,87 @@
         "summary": "Search Compliance",
         "tags": [
           "compliance library"
+        ]
+      }
+    },
+    "/api/v1/compliance/official-pdfs": {
+      "get": {
+        "operationId": "compliance_official_pdfs_api_v1_compliance_official_pdfs_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialCompliancePdfsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Compliance Official Pdfs",
+        "tags": [
+          "deals"
         ]
       }
     },

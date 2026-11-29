@@ -190,6 +190,7 @@ const uncachedProductApi = {
         const result = await request<{ items: Array<{ company: CompanySummary; deals: Array<Pick<DealListItem, "id" | "title">> }> }>("/compliance/relationships");
         return { items: result.items.map(item => ({ ...item, company: source === "backend" ? backendCompany(item.company) : item.company })) };
     },
+    getOfficialCompliancePdfs: () => request<Schemas["OfficialCompliancePdfsResponse"]>("/compliance/official-pdfs"),
     getComplianceCatalog: (market: string, industry: Industry) =>
         request<MarketCatalog>(`/compliance/${id(market)}/${id(industry)}`),
     resetDemo: (filesOnly: boolean) =>
@@ -469,7 +470,7 @@ const uncachedProductApi = {
 // These are ordinary JSON reads only. Identity, revision probes, job polling and
 // expiring download URLs deliberately bypass completed-response caching.
 const cachedReadNames = [
-    "listDeals", "getDeal", "getCompanyRelationships", "getComplianceCatalog",
+    "listDeals", "getDeal", "getCompanyRelationships", "getComplianceCatalog", "getOfficialCompliancePdfs",
     "getDelivery", "getSchedule", "getActivity", "listCompanies", "getSharedEvidence",
     "getCompany", "getKnowledge", "getClaims", "getDocuments", "getEvidence", "getConnections",
     "getMembers", "getOnboarding", "searchCompliance", "getComplianceFilters", "searchComplianceReferences",
@@ -479,7 +480,7 @@ type ReadArgs<K extends CachedReadName> = Parameters<typeof uncachedProductApi[K
 type ReadResult<K extends CachedReadName> = Awaited<ReturnType<typeof uncachedProductApi[K]>>;
 export function apiReadKey(name: CachedReadName, args: readonly unknown[]) { return readKey(name, args); }
 function readPolicy(name: CachedReadName) {
-    return name === "getComplianceCatalog" ? { freshFor: 5 * 60_000, retainFor: 30 * 60_000 }
+    return name === "getComplianceCatalog" || name === "getOfficialCompliancePdfs" ? { freshFor: 5 * 60_000, retainFor: 30 * 60_000 }
         : name === "getSchedule" || name === "getDelivery" ? { ...defaultReadPolicy, freshFor: 15_000 }
         : defaultReadPolicy;
 }

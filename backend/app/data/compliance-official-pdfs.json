@@ -1,0 +1,80 @@
+[
+  {
+    "id": "cn-export-license-catalog",
+    "market": "CN",
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "出口许可证管理货物目录（2026年）",
+    "publisher": "商务部、海关总署",
+    "sourceUrl": "https://www.mofcom.gov.cn/zcfb/blgg/art/2025/art_b3ffac68f28a47b79a1e9f06a83d0d81.html",
+    "pdfUrl": "https://www.mofcom.gov.cn/cms_files/filemanager/271034535/attach/202511/545c4670c290424fa3656c4ed328f597.pdf"
+  },
+  {
+    "id": "de-customs-declarations",
+    "market": "DE",
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "货物申报与 EORI 填报手册",
+    "publisher": "德国海关 · Zoll",
+    "sourceUrl": "https://www.zoll.de/DE/Fachthemen/Zoelle/ATLAS/ATLAS-Publikationen/Merkblaetter/merkblaetter_node.html",
+    "pdfUrl": "https://www.zoll.de/SharedDocs/Downloads/DE/FormulareMerkblaetter/Zollrecht/mb_zu_zollanmeldungen.pdf?__blob=publicationFile&v=16"
+  },
+  {
+    "id": "fr-customs-eori",
+    "market": "FR",
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "非欧盟企业 EORI 在线申请指南",
+    "publisher": "法国海关 · DGDDI",
+    "sourceUrl": "https://www.douane.gouv.fr/fiche/economic-operator-registration-and-identification-eori-number",
+    "pdfUrl": "https://www.douane.gouv.fr/sites/default/files/2023-04/06/step_by_step_soprano_eori_non_EU_operators.pdf"
+  },
+  {
+    "id": "nl-customs-eori",
+    "market": "NL",
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "EORI 数据公开授权表",
+    "publisher": "荷兰海关 · Douane",
+    "sourceUrl": "https://www.douane.nl/kennisbank/documenten/verklaring-toestemming-publicatie-eori-gegevens/",
+    "pdfUrl": "https://www.douane.nl/wp-content/uploads/2025/10/toestemmingformulier_eori_do1852z8fol.pdf"
+  },
+  {
+    "id": "no-customs-digitoll",
+    "market": "NO",
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "Digitoll 数字通关指南",
+    "publisher": "挪威海关 · Tolletaten",
+    "sourceUrl": "https://www.toll.no/en/corporate/digitoll/resources-and-tips",
+    "pdfUrl": "https://www.toll.no/files/761744e714c9a149aa4dde0f7635ad46876954bd.pdf"
+  },
+  {
+    "id": "sg-customs-permit",
+    "market": "SG",
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "自行申请海关许可指南",
+    "publisher": "新加坡海关 · Singapore Customs",
+    "sourceUrl": "https://www.customs.gov.sg/doing-business/getting-started/complete-setup-checklist/",
+    "pdfUrl": "https://isomer-user-content.by.gov.sg/174/8e119fd4-b169-4982-8612-a4c098aba9c0/Infographics%204%20-%20DA2%20-%20V4.pdf"
+  }
+]

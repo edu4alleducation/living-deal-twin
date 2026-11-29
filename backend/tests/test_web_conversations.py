@@ -119,8 +119,14 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
     from sqlalchemy import func, select
 
     from app.db.conversations import Conversation, ConversationMessage
-    from app.db.models import Deal, Workspace
+    from app.db.models import ComplianceLibrary, Deal, Workspace
     from app.services.demo_reset import capture_baseline
+
+    official_path = "/api/v1/compliance/official-pdfs"
+    baseline = client.get(official_path)
+    assert baseline.status_code == 200
+    assert {row["market"] for row in baseline.json()["items"]} >= {"CN", "DE", "FR", "NL", "NO", "SG"}
+    discovery_id = f"learned:{uuid.uuid4()}"
 
     origin = "/api/v1/chat/conversations"
     previous = client.post(origin, json={}).json()["id"]
@@ -140,6 +146,10 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
             Deal.workspace_id == DEMO_WORKSPACE_ID, Deal.lifecycle_state == "active",
         )))
         capture_baseline(db, DEMO_WORKSPACE_ID, ids)
+        db.add(ComplianceLibrary(
+            id=discovery_id, workspace_id=DEMO_WORKSPACE_ID, kind="learned",
+            payload={"key": "rehearsal"},
+        ))
         db.add(
             ConversationMessage(
                 conversation_id=uuid.UUID(deal),
@@ -153,6 +163,7 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
     try:
         response = client.post("/api/v1/workspace/demo/reset", json={"confirmation": "重置演示"})
         assert response.status_code == 200
+        assert client.get(official_path).json() == baseline.json()
         with test_database.factory() as db:
             assert db.scalar(select(func.count()).select_from(Conversation)) == 1
             assert db.scalar(select(func.count()).select_from(ConversationMessage).where(
@@ -162,6 +173,7 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
                 ConversationMessage.request_key == "event:1",
             )) == 0
             assert db.get(Workspace, DEMO_WORKSPACE_ID).test_slots == [slot]
+            assert db.get(ComplianceLibrary, discovery_id) is None
     finally:
         with test_database.factory.begin() as db:
             workspace = db.get(Workspace, DEMO_WORKSPACE_ID)

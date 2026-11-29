@@ -11,10 +11,10 @@ test("stores a PDF in a nested folder and keeps it available after moving it", a
   const create = page.getByRole("button", { name: "新建文件夹", exact: true });
   await folderName.fill("进口资料");
   await create.click();
-  await page.getByRole("button", { name: "进口资料 /", exact: true }).click();
+  await page.getByRole("button", { name: "进口资料", exact: true }).click();
   await folderName.fill("供应商来件");
   await create.click();
-  await page.getByRole("button", { name: "供应商来件 /", exact: true }).click();
+  await page.getByRole("button", { name: "供应商来件", exact: true }).click();
 
   await page.locator('input[type="file"]').setInputFiles(
     path.resolve(process.cwd(), "../backend/tests/fixtures/p100-performance-report.pdf"),

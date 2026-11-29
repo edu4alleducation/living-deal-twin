@@ -1,0 +1,257 @@
+.workspace {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  color: #e4edf9;
+}
+
+.breadcrumbs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.breadcrumbs li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.breadcrumbs svg {
+  flex: none;
+  color: #7f96b4;
+}
+
+.breadcrumbs button {
+  min-height: 34px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  color: #a5c9e9;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.breadcrumbs button[aria-current] {
+  color: #f1f6ff;
+  font-weight: 600;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 17px;
+  border-bottom: 1px solid #829dbe3d;
+}
+
+.toolbar input {
+  max-width: 100%;
+}
+
+.collection {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.collection h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 650;
+}
+
+.folderGrid,
+.fileList {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.folderGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(104px, 100%), 144px));
+  gap: 12px;
+}
+
+.folderGrid > li, .fileList > li {
+  min-width: 0;
+}
+
+.folderButton {
+  display: grid;
+  grid-template-rows: 78px auto;
+  align-items: start;
+  justify-items: center;
+  gap: 5px;
+  padding: 14px 8px 11px;
+  width: 100%;
+  height: 100%;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: #ecf5ff;
+  text-align: center;
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.folderButton:hover {
+  border-color: #75bdfc4d;
+  background: #83c8ff12;
+}
+
+.folderIcon {
+  position: relative;
+  display: block;
+  width: 94px;
+  max-width: 100%;
+  height: 68px;
+  isolation: isolate;
+  filter: drop-shadow(0 2px 3px #060b15a6);
+}
+
+.folderIcon::before,
+.folderIcon::after,
+.folderIcon i {
+  content: "";
+  position: absolute;
+  display: block;
+}
+
+.folderIcon::before {
+  inset: 1px 0 1px;
+  border-radius: 9px;
+  background: linear-gradient(#8ed4f6 0%, #62aed7 30%, #327fa9 100%);
+  clip-path: polygon(0 0, 31% 0, 41% 12%, 100% 12%, 100% 100%, 0 100%);
+}
+
+.folderIcon i {
+  inset: 13px 5px 12px;
+  border-radius: 4px;
+  background: linear-gradient(#f5fcff, #c4e6fc);
+}
+
+.folderIcon::after {
+  inset: 17px 0 0;
+  border: 1px solid #abddf8b3;
+  border-bottom-color: #468db5;
+  border-radius: 8px;
+  background: linear-gradient(#90d5f7, #63add5 97%);
+  box-shadow: inset 0 1px #beeafd80;
+}
+
+.officialHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.officialHeader > span,
+.officialFileTitle div > span {
+  color: #a9bcd2;
+  font-size: 13px;
+}
+
+.fileList {
+  display: grid;
+  border: 1px solid #829dbe3d;
+  border-radius: 9px;
+  background: #101b2938;
+}
+
+.fileList > li + li {
+  border-top: 1px solid #829dbe32;
+}
+
+.fileButton,
+.officialFile {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  padding: 11px 13px;
+  overflow-wrap: anywhere;
+}
+
+.fileButton {
+  min-height: 45px;
+  text-align: left;
+  border-radius: 7px;
+}
+
+.fileButton:hover,
+.fileButton[aria-expanded="true"] {
+  background: #83c8ff12;
+}
+
+.fileButton svg,
+.officialFileTitle svg {
+  flex: none;
+  color: #91ccf7;
+}
+
+.officialFile {
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+
+.officialFileTitle,
+.officialFileLinks,
+.notice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.officialFileTitle {
+  flex: 1 1 230px;
+  min-width: 0;
+}
+
+.officialFileTitle > div {
+  display: grid;
+  gap: 3px;
+}
+
+.officialFileLinks {
+  flex-wrap: wrap;
+}
+
+.officialFileLinks a,
+.notice button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 34px;
+  color: #95d1ff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.workspace :is(button, a):focus-visible {
+  outline: 2px solid #a2d6ff;
+  outline-offset: 3px;
+}
+
+@media (max-width: 500px) {
+  .folderGrid {
+    grid-template-columns: repeat(auto-fill, minmax(94px, 1fr));
+    gap: 6px;
+  }
+
+  .folderIcon {
+    width: 72px;
+    height: 53px;
+  }
+
+  .folderButton {
+    grid-template-rows: 58px auto;
+  }
+}

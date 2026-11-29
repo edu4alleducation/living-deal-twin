@@ -25,7 +25,7 @@ import type {
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { displayBusinessText } from "@/lib/deal-presentation";
 import { shortRecordId } from "@/lib/display-format";
-import { industries, type Entry, type Industry } from "./catalog";
+import { industries, type Entry, type Industry, type OfficialCompliancePdf } from "./catalog";
 import { markets } from "./markets";
 import { TwinLinkDialog } from "./twin-selector";
 import { ComplianceReferencePicker } from "./reference-picker";
@@ -354,6 +354,20 @@ function OfficialMarketReferences({ country, visible }: { country: string; visib
   const name = countryLabel(country);
   const [industry, setIndustry] = useState<Industry>("machinery");
   const [retry, setRetry] = useState(0);
+  const [pdfResult, setPdfResult] = useState<{ version: number; items: OfficialCompliancePdf[] | null }>();
+  const pdfVersion = useApiReadVersion("getOfficialCompliancePdfs", []);
+  const pdfs = pdfResult?.version === pdfVersion ? pdfResult.items : undefined;
+  const marketPdfs = pdfs?.filter(pdf => pdf.market === country && pdf.industries.includes(industry));
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    productApi.getOfficialCompliancePdfs().then(({ items }) => {
+      if (active) setPdfResult({ version: pdfVersion, items });
+    }).catch(() => {
+      if (active) setPdfResult({ version: pdfVersion, items: null });
+    });
+    return () => { active = false; };
+  }, [pdfVersion, visible]);
   const [result, setResult] = useState<{ key: string; entries: Entry[] | null } | null>(null);
   const version = useApiReadVersion("getComplianceCatalog", [country, industry]);
   const requestKey = `${industry}:${retry}:${version}`;
@@ -365,7 +379,7 @@ function OfficialMarketReferences({ country, visible }: { country: string; visib
     productApi.getComplianceCatalog(country, industry).then((catalog) => {
       if (active) setResult({
         key: requestKey,
-        entries: catalog.entries.filter((entry) => !entry.discoveredBy),
+        entries: catalog.entries,
       });
     }).catch(() => {
       if (active) setResult({ key: requestKey, entries: null });
@@ -380,12 +394,32 @@ function OfficialMarketReferences({ country, visible }: { country: string; visib
         {Object.entries(industries).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
       </select>
     </header>
+    <div className={styles.officialDocuments}>
+      <h4>官方 PDF</h4>
+      {pdfs === undefined ? <p role="status">正在读取官方文件…</p>
+        : pdfs === null ? <p role="alert">暂时无法读取官方文件。<button type="button" onClick={() => {
+          invalidateApiRead("getOfficialCompliancePdfs");
+        }}>重试</button></p>
+          : marketPdfs?.length ? <ul className={styles.officialEntries}>
+            {marketPdfs.map(pdf => {
+              const pdfUrl = safeSourceUrl(pdf.pdfUrl);
+              const sourceUrl = safeSourceUrl(pdf.sourceUrl);
+              return <li key={pdf.id}>
+                <div><strong>{pdf.title}</strong><small>{pdf.publisher}</small></div>
+                {pdfUrl ? <a href={pdfUrl} target="_blank" rel="noreferrer" aria-label={`查看 PDF · ${pdf.title}`}>
+                  <Icon name="file" size={15} />查看 PDF<Icon name="external" size={13} />
+                </a> : null}
+                {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noreferrer">发布页面<Icon name="external" size={13} /></a> : null}
+              </li>;
+            })}
+          </ul> : <p>此市场和行业暂无已收录的官方 PDF。</p>}
+    </div>
     {entries === undefined ? <p role="status">正在读取官方参考…</p> : entries === null ? <p role="alert">暂时无法读取官方参考。<button type="button" onClick={() => {
       invalidateApiRead("getComplianceCatalog", country, industry);
       setRetry((value) => value + 1);
     }}>重试</button></p> : entries.length === 0 ? <p>目前没有此市场和行业的官方参考条目。</p> : (
       <ul className={styles.officialEntries}>
-        {entries.map((entry) => {
+        {entries.filter(entry => !entry.discoveredBy).map((entry) => {
           const sourceUrl = safeSourceUrl(entry.source[1]);
           const alternateUrl = safeSourceUrl(entry.alternate?.[1]);
           return <li key={entry.title}>
@@ -403,6 +437,20 @@ function OfficialMarketReferences({ country, visible }: { country: string; visib
         })}
       </ul>
     )}
+    {entries?.some(entry => entry.discoveredBy) ? <div className={styles.officialDocuments}>
+      <h4>工作区补充参考</h4>
+      <ul className={styles.officialEntries}>
+        {entries.filter(entry => entry.discoveredBy).map(entry => {
+          const discoveryUrl = safeSourceUrl(entry.discoveredBy?.[1]);
+          return <li key={entry.title}>
+            <details><summary>{entry.title}<Icon name="chevron" size={13} /></summary><ReferenceContent entry={entry} /></details>
+            {discoveryUrl ? <a href={discoveryUrl} target="_blank" rel="noreferrer">
+              {entry.discoveredBy?.[0]}<Icon name="external" size={13} />
+            </a> : null}
+          </li>;
+        })}
+      </ul>
+    </div> : null}
   </section>;
 }
 

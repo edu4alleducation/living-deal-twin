@@ -73,14 +73,14 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const [reloadToken, setReloadToken] = useState(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" : "overview");
-  const deliveryCase = useDeliveryCase(dealId, deal?.revision, activeTab === "commercial");
+  const deliveryCase = useDeliveryCase(dealId, deal?.revision, activeTab === "commercial" || activeTab === "activity");
   const ongoing = !deal?.delivery_completed && (deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won");
   const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(() => peekApiRead("getActivity", dealId) ?? null);
   const [historyLoading, setHistoryLoading] = useState(() => !peekApiRead("getActivity", dealId));
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const historyRequest = useRef(0);
-  const { schedule, setSchedule, error: scheduleError, retry: retrySchedule } = useSchedule(activeTab === "commercial" && ongoing);
+  const { schedule, setSchedule, error: scheduleError, retry: retrySchedule } = useSchedule((activeTab === "commercial" || activeTab === "activity") && ongoing);
   const currentOrder = schedule?.orders.find(order => order.deal_id === dealId);
   const panel = selectedPanel ?? "requirements";
   const currentTab = activeTab;
@@ -597,6 +597,8 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       error={historyError}
       hasMore={Boolean(history?.next_cursor)}
       nextStep={nextStep}
+      delivery={deliveryCase.data}
+      order={currentOrder}
       onRetry={() => { invalidateApiRead("getActivity", dealId); setHistoryAttempt(value => value + 1); }}
       onLoadMore={() => void loadMoreHistory()}
       onEvidence={openEvidence}

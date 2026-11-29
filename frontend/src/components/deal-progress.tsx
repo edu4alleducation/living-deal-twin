@@ -3,16 +3,17 @@
 import { useId, useRef, useState } from "react";
 
 import { Button, ErrorState, Icon, LoadingBlock, formatDate } from "@/components/ui";
-import { activityDisplayTitle, displayActionText, displayBusinessText, type DealNextStep } from "@/lib/deal-presentation";
+import { activityDisplayTitle, displayBusinessText, type DealNextStep } from "@/lib/deal-presentation";
+import { buildProgressTree, type ProgressNode, type ProgressTone } from "@/lib/deal-progress-tree";
+import type { components } from "@/lib/generated/api";
 import type { Activity, DealDetail } from "@/lib/product-api/types";
 
 import styles from "./deal-progress.module.css";
 
-type Tone = "recorded" | "issue" | "success" | "lost";
-type Milestone = { id: string; title: string; tone: Tone; activity?: Activity; decision?: string; evidenceIds?: string[] };
-type Option = { title: string; context?: DealNextStep["context"] };
+type Schemas = components["schemas"];
+type Milestone = ProgressNode;
 
-const milestones: Record<string, [string, Tone]> = {
+const milestones: Record<string, [string, ProgressTone]> = {
   "deal.opened": ["创建商机", "recorded"],
   "deal.enquiry_assessed": ["记录询盘评估", "recorded"],
   "fixture.case_created": ["创建商机", "recorded"],
@@ -50,7 +51,7 @@ function fromActivity(activity: Activity, deal: DealDetail): Milestone {
   const [title, tone] = milestones[activity.kind] ?? [activityDisplayTitle(activity), "recorded"];
   const status = activity.payload?.finding_status ?? activity.payload?.status ??
     deal.findings.find(row => row.id === activity.payload?.finding_id)?.status;
-  return { id: activity.id, title, tone: ["unresolved", "not_met", "stale"].includes(String(status)) ? "issue" : tone, activity };
+  return { id: activity.id, title, recorded: true, tone: ["unresolved", "not_met", "stale"].includes(String(status)) ? "issue" : tone, activity };
 }
 
 function evidenceIds(node: Milestone, deal: DealDetail) {
@@ -78,31 +79,8 @@ function decisionText(node: Milestone) {
   return node.title;
 }
 
-function currentMilestone(deal: DealDetail, path: Milestone[]): Milestone | undefined {
-  const latest = path.at(-1);
-  if (deal.delivery_completed) return latest?.tone === "success" ? undefined : { id: "current", title: "已交付", tone: "success" };
-  if (deal.commercial_stage === "lost") return latest?.tone === "lost" ? undefined : { id: "current", title: "商机已结束", tone: "lost" };
-  if (deal.status === "archived") return { id: "current", title: "已归档", tone: "recorded" };
-  const action = deal.actions.find(item => item.state === "open" && (item.resolution_mode === "evidence" || item.allowed_commands.includes("supply_evidence")));
-  const finding = deal.findings.find(item => item.is_current && item.id === action?.finding_id && ["not_met", "unresolved", "stale"].includes(item.status))
-    ?? deal.findings.find(item => item.is_current && ["not_met", "stale"].includes(item.status));
-  const blocker = displayActionText(finding?.explanation ?? action?.title);
-  if (!blocker || latest?.tone === "issue") return undefined;
-  return { id: "current", title: "待核验", tone: "issue", decision: blocker, evidenceIds: finding?.evidence_ids };
-}
-
-function nextOptions(deal: DealDetail, latest: Milestone | undefined, nextStep: DealNextStep): Option[] {
-  if (deal.status === "archived" || deal.commercial_stage === "lost" || deal.delivery_completed) return [];
-  const next = { title: nextStep.text, context: nextStep.context };
-  if (deal.commercial_stage === "won") return [next];
-  if (latest?.tone === "issue") {
-    return [next, { title: "停止推进" }];
-  }
-  return [next];
-}
-
 export function DealProgress({
-  deal, items, loading, error, hasMore, nextStep, onRetry, onLoadMore, onEvidence, onOpenContext, children,
+  deal, items, loading, error, hasMore, nextStep, delivery, order, onRetry, onLoadMore, onEvidence, onOpenContext, children,
 }: {
   deal: DealDetail;
   items: Activity[];
@@ -110,6 +88,8 @@ export function DealProgress({
   error: string | null;
   hasMore: boolean;
   nextStep: DealNextStep;
+  delivery: Schemas["DeliveryCase"] | null;
+  order?: Schemas["ScheduledOrder"];
   onRetry: () => void;
   onLoadMore: () => void;
   onEvidence: (id: string) => void;
@@ -120,43 +100,41 @@ export function DealProgress({
   const selectedButton = useRef<HTMLButtonElement>(null);
   const detailId = useId();
   const log = [...items].sort(chronological);
-  const milestonesInLog = log.filter(activity => Object.hasOwn(milestones, activity.kind));
-  const path = (milestonesInLog.length > 0 ? milestonesInLog : log.slice(-1))
-    .map(activity => fromActivity(activity, deal));
-  const current = currentMilestone(deal, path);
-  if (current) path.push(current);
-  const latest = path.at(-1);
-  const options = nextOptions(deal, latest, nextStep);
+  const path = buildProgressTree(deal, log.filter(activity => Object.hasOwn(milestones, activity.kind))
+    .map(activity => fromActivity(activity, deal)), delivery, order, nextStep);
+  const flatten = (node: ProgressNode): ProgressNode[] => [node, ...(node.branches ?? []).flatMap(flatten)];
+  const selected = path.flatMap(flatten).find(node => node.id === selectedId);
+  const select = (id: string, button: HTMLButtonElement) => {
+    selectedButton.current = button;
+    setSelectedId(current => current === id ? null : id);
+  };
 
   return <section aria-label="商机进展" className={styles.progress}>
     <ul className={styles.legend} aria-label="路径图例">
       <li><i className={styles.solid} />已走路径</li>
-      <li><i className={styles.dashed} />可选路径</li>
+      <li><i className={styles.dashed} />核验与备选分支</li>
       <li><i className={styles.issue} />问题节点</li>
     </ul>
     {error ? <ErrorState message={error} onRetry={onRetry} /> : null}
     {loading && items.length === 0 ? <LoadingBlock lines={4} /> : <div className={styles.route}>
-      {path.length > 0 || options.length > 0 ? <ol className={styles.path} aria-label="进展路径" role="list">
-        {path.map((node, index) => {
+      {path.length > 0 ? <ol className={styles.path} aria-label="进展路径" role="list">
+        {path.map(node => {
           const expanded = node.id === selectedId;
+          const selectedInRow = selected && flatten(node).includes(selected);
           return <li key={node.id} className={styles.step}>
             <button type="button" data-path="actual" data-tone={node.tone}
               aria-expanded={expanded} aria-controls={expanded ? detailId : undefined}
-              className={styles.node} onClick={(event) => {
-                selectedButton.current = event.currentTarget;
-                setSelectedId(expanded ? null : node.id);
-              }}>
+              className={styles.node} onClick={event => select(node.id, event.currentTarget)}>
               <span className={styles.marker} aria-hidden="true" />
               <span className={styles.nodeLabel}>{node.title}</span>
             </button>
-            {expanded ? <NodeDetails
-              node={node} deal={deal} id={detailId} onEvidence={onEvidence}
+            {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} onSelect={select} /> : null}
+            {selectedInRow ? <NodeDetails
+              node={selected} deal={deal} id={detailId} onEvidence={onEvidence} onOpenContext={onOpenContext}
               onClose={() => { setSelectedId(null); selectedButton.current?.focus(); }}
             /> : null}
-            {index === path.length - 1 && options.length > 0 ? <Branches options={options} onOpenContext={onOpenContext} /> : null}
           </li>;
         })}
-        {path.length === 0 && options.length > 0 ? <li><Branches options={options} onOpenContext={onOpenContext} detached /></li> : null}
       </ol> : <p className={styles.empty}>暂时没有进展记录。</p>}
     </div>}
     <details className={styles.log}>
@@ -176,11 +154,12 @@ export function DealProgress({
   </section>;
 }
 
-function NodeDetails({ node, deal, id, onEvidence, onClose }: {
+function NodeDetails({ node, deal, id, onEvidence, onOpenContext, onClose }: {
   node: Milestone;
   deal: DealDetail;
   id: string;
   onEvidence: (id: string) => void;
+  onOpenContext: (context: NonNullable<DealNextStep["context"]>) => void;
   onClose: () => void;
 }) {
   const refs = evidenceIds(node, deal);
@@ -192,23 +171,29 @@ function NodeDetails({ node, deal, id, onEvidence, onClose }: {
     <dl>
       <div><dt>时间</dt><dd>{node.activity
         ? <time dateTime={node.activity.occurred_at}>{formatDate(node.activity.occurred_at, true)}</time>
-        : "当前状态"}</dd></div>
+        : node.at ? <time dateTime={node.at}>{formatDate(node.at, true)}</time> : "当前状态"}</dd></div>
       <div><dt>决策与说明</dt><dd>{decisionText(node) ?? node.title}</dd></div>
       <div><dt>关联证据</dt><dd>{refs.length > 0 ? refs.map((evidenceId, index) =>
         <button key={evidenceId} type="button" className={styles.evidence} onClick={() => onEvidence(evidenceId)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)
         : "暂无关联证据"}</dd></div>
     </dl>
+    {node.context ? <Button tone="quiet" onClick={() => { if (node.context) onOpenContext(node.context); }}>打开相关页面</Button> : null}
   </section>;
 }
 
-function Branches({ options, onOpenContext, detached = false }: {
-  options: Option[];
-  onOpenContext: (context: NonNullable<DealNextStep["context"]>) => void;
-  detached?: boolean;
+function Branches({ options, selectedId, onSelect, nested = false }: {
+  options: ProgressNode[];
+  selectedId: string | null;
+  onSelect: (id: string, button: HTMLButtonElement) => void;
+  nested?: boolean;
 }) {
-  return <ul className={styles.branches} aria-label="可选路径" role="list" data-detached={detached || undefined}>
-    {options.map(({ title, context }) => <li key={title} data-path="possible" className={styles.option}>
-      {context ? <button type="button" onClick={() => onOpenContext(context)}>{title}<Icon name="arrow" size={14} /></button> : <span>{title}</span>}
+  return <ul className={nested ? styles.subbranches : styles.branches} aria-label="可选路径与核验结果" role="list">
+    {options.map(node => <li key={node.id} className={styles.option}>
+      <button type="button" data-path={node.recorded ? "observed" : "possible"} data-tone={node.tone}
+        aria-expanded={node.id === selectedId} onClick={event => onSelect(node.id, event.currentTarget)}>
+        <i aria-hidden="true" />{node.title}
+      </button>
+      {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} onSelect={onSelect} nested /> : null}
     </li>)}
   </ul>;
 }

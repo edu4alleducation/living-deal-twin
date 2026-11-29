@@ -585,6 +585,13 @@ def review_proof(db: Session, twin: Deal, document: EvidenceDocument, accept: bo
     return True
 
 
+def official_pdfs(db: Session) -> dict:
+    record = db.get(ComplianceLibrary, "baseline:official-pdfs:v1")
+    if record is None:
+        raise APIError(503, "official_pdfs_unavailable", "官方 PDF 目录尚未初始化。")
+    return record.payload
+
+
 def catalog(db: Session, workspace_id: UUID, market: str, industry: str) -> dict:
     baseline = db.get(ComplianceLibrary, "baseline:v1")
     if baseline is None:

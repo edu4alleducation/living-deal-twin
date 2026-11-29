@@ -1,3 +1,5 @@
+import type { components } from "@/lib/generated/api";
+
 export const industries = {
   machinery: { label: "工业机械与泵" },
   electrical: { label: "电气设备" },
@@ -18,3 +20,5 @@ export type Entry = {
   kind?: "guide" | "customs";
 };
 export type MarketCatalog = { reviewedOn: string; entries: Entry[] };
+
+export type OfficialCompliancePdf = components["schemas"]["OfficialCompliancePdf"];

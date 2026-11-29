@@ -857,3 +857,16 @@
     padding: .4rem .25rem;
   }
 }
+
+.officialDocuments {
+  margin-block: 12px;
+  padding: 12px;
+  border: 1px solid var(--line, #4a576a);
+  border-radius: 8px;
+}
+
+.officialDocuments h4 { margin: 0 0 7px; font-size: 14px; }
+.officialDocuments p { margin: 0; color: var(--muted); font-size: 13px; }
+.officialDocuments p button { margin-inline-start: 8px; text-decoration: underline; }
+.officialDocuments li > div { min-width: 0; }
+.officialDocuments li small { display: block; margin-top: 3px; color: var(--muted); }

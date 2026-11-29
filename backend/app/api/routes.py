@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
-from pydantic import Field
+from pydantic import Field, HttpUrl
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.orm import Session
 
@@ -98,6 +99,30 @@ class CompanyRelationship(StrictModel):
 
 class CompanyRelationshipsResponse(StrictModel):
     items: list[CompanyRelationship]
+
+
+class OfficialCompliancePdf(StrictModel):
+    id: str
+    market: str
+    industries: list[Literal["machinery", "electrical", "textiles"]]
+    title: str
+    publisher: str
+    sourceUrl: HttpUrl
+    pdfUrl: HttpUrl
+
+
+class OfficialCompliancePdfsResponse(StrictModel):
+    items: list[OfficialCompliancePdf]
+
+
+@router.get("/compliance/official-pdfs", response_model=OfficialCompliancePdfsResponse)
+def compliance_official_pdfs(
+    db: Session = Depends(get_db),
+    _identity: Identity = Depends(get_current_identity),
+) -> dict:
+    from app.integrations.compliance_library import official_pdfs
+
+    return official_pdfs(db)
 
 
 @router.get("/compliance/{market}/{industry}")
