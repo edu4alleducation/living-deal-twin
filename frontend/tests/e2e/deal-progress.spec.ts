@@ -130,9 +130,19 @@ test("a requirement row submits its own PDF for evaluation in the web workspace"
   await expect(row).toContainText("已有证据支持");
 });
 
-test("recorded outcomes use distinct terminal states and remove future paths", async ({ page }) => {
+test("closed deals retain earlier decision branches and remove future actions", async ({ page }) => {
   const dealResponse = await page.request.get(`/api/v1/deals/${dealId}`);
-  const deal = await dealResponse.json();
+  const deal = await dealResponse.json() as import("../../src/lib/product-api/types").DealDetail;
+  const exampleFinding = deal.findings[0];
+  deal.findings.push({
+    ...exampleFinding,
+    id: "00000000-0000-4000-8000-000000000090",
+    check_key: "market_import",
+    kind: "market_compliance",
+    status: "unresolved",
+    is_current: true,
+    requirement_id: null,
+  });
   for (const outcome of [
     { stage: "won", complete: true, event: "delivery.completed", label: "已交付", tone: "success" },
     { stage: "lost", complete: false, event: "delivery.deal_rejected", label: "商机已结束", tone: "lost" },
@@ -148,6 +158,14 @@ test("recorded outcomes use distinct terminal states and remove future paths", a
     const path = page.getByRole("list", { name: "进展路径", exact: true });
     await expect(path.getByRole("button", { name: outcome.label, exact: true })).toHaveAttribute("data-tone", outcome.tone);
     await expect(path.locator('[data-path="possible"]')).toHaveCount(0);
+    const branch = path.getByRole("button", { name: "补齐合规文件", exact: true });
+    await expect(branch).toHaveAttribute("data-path", "historical");
+    await expect(path.locator("..").locator('path[data-from="checks:compliance"][data-to="checks:compliance:evidence"]'))
+      .toHaveAttribute("d", /^M .* C /);
+    await branch.click();
+    const details = page.getByRole("region", { name: "节点详情" });
+    await expect(details).toContainText("备选行动，仅供回顾");
+    await expect(details.getByRole("button", { name: "打开相关页面" })).toHaveCount(0);
     await page.unrouteAll({ behavior: "wait" });
   }
 });

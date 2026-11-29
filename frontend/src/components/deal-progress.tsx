@@ -227,9 +227,10 @@ function NodeDetails({ node, deal, id, onEvidence, onOpenContext, onClose }: {
       <button type="button" aria-label="关闭节点详情" onClick={onClose}><Icon name="close" size={16} /></button>
     </div>
     <dl>
-      <div><dt>时间</dt><dd>{node.activity
+      {node.historical ? <div><dt>类型</dt><dd>备选行动，仅供回顾</dd></div>
+      : <div><dt>时间</dt><dd>{node.activity
         ? <time dateTime={node.activity.occurred_at}>{formatDate(node.activity.occurred_at, true)}</time>
-        : node.at ? <time dateTime={node.at}>{formatDate(node.at, true)}</time> : "当前状态"}</dd></div>
+        : node.at ? <time dateTime={node.at}>{formatDate(node.at, true)}</time> : "当前状态"}</dd></div>}
       <div><dt>决策与说明</dt><dd>{decisionText(node) ?? node.title}</dd></div>
       {!node.checks?.length ? <div><dt>关联证据</dt><dd>{refs.length > 0 ? refs.map((evidenceId, index) =>
         <button key={evidenceId} type="button" className={styles.evidence} onClick={() => onEvidence(evidenceId)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)
@@ -255,7 +256,7 @@ function Branches({ options, selectedId, detailId, onSelect, nested = false }: {
   nested?: boolean;
 }) {
   const renderNode = (node: ProgressNode) => <li key={node.id} className={styles.option}>
-    <button type="button" data-path={node.recorded ? "observed" : "possible"} data-tone={node.tone}
+    <button type="button" data-path={node.recorded ? "observed" : node.historical ? "historical" : "possible"} data-tone={node.tone}
       data-progress-id={node.id} aria-label={node.title}
       aria-expanded={node.id === selectedId} aria-controls={node.id === selectedId ? detailId : undefined}
       onClick={event => onSelect(node.id, event.currentTarget)}>

@@ -15,6 +15,7 @@ export type ProgressNode = {
   at?: string;
   context?: Context;
   recorded?: boolean;
+  historical?: boolean;
   branches?: ProgressNode[];
   checks?: ProgressCheck[];
 };
@@ -53,6 +54,10 @@ const checkTitles: Record<string, string> = {
 
 const option = (id: string, title: string, context?: Context, decision?: string, branches?: ProgressNode[]): ProgressNode =>
   ({ id, title, context, decision, branches, tone: "recorded" });
+
+function historicalOptions(nodes: ProgressNode[]): ProgressNode[] {
+  return nodes.map(node => ({ ...node, context: undefined, historical: true }));
+}
 
 function receiptNode(
   id: string, title: string, receipt: { at: string; text?: string | null; document_id?: string },
@@ -95,6 +100,7 @@ export function buildProgressTree(
   const record = order?.record ?? delivery?.record;
   const terminal = deal.delivery_completed || deal.commercial_stage === "lost"
     || deal.status === "archived" || delivery?.phase === "rejected" || delivery?.phase === "completed";
+  const reviewPast = terminal || Boolean(record?.order);
   const path: ProgressNode[] = [];
   if (deal.opportunity || deal.purchase_schedule?.length) {
     path.push({
@@ -106,15 +112,16 @@ export function buildProgressTree(
   const proposed = deal.requirements.filter(item => item.review_status === "proposed" &&
     !deal.requirements.some(newer => newer.supersedes_id === item.id));
   if (proposed.length) {
+    const reviewOptions = [
+      option("requirements-accept", "核对原文后接受", "requirements"),
+      option("requirements-correct", "修改提取内容", "requirements"),
+      option("requirements-reject", "拒绝不适用的要求", "requirements"),
+    ];
     path.push({
       id: "requirements-review", title: "买方要求待复核", tone: "issue",
       decision: proposed.map(item => item.label).join(" · "),
       evidenceIds: proposed.flatMap(item => item.clause_evidence_id ? [item.clause_evidence_id] : []),
-      branches: terminal ? undefined : [
-        option("requirements-accept", "核对原文后接受", "requirements"),
-        option("requirements-correct", "修改提取内容", "requirements"),
-        option("requirements-reject", "拒绝不适用的要求", "requirements"),
-      ],
+      branches: reviewPast ? historicalOptions(reviewOptions) : reviewOptions,
     });
   }
   const checks = deal.findings.filter(item => item.is_current);
@@ -123,14 +130,15 @@ export function buildProgressTree(
     if (!findings.length) continue;
     const issues = findings.filter(item => item.status !== "met" && item.status !== "not_applicable");
     const [evidenceAction, reviewAction, context] = verificationActions[key];
+    const options = issues.length ? [
+      option(`checks:${key}:evidence`, evidenceAction, context),
+      option(`checks:${key}:review`, reviewAction, context),
+    ] : [];
     path.push({
       id: `checks:${key}`, title: categoryLabels[key], tone: issues.length ? "issue" : "recorded",
       decision: `当前核验 · ${findings.length} 项检查 · ${issues.length} 项待核验或未通过`,
       checks: findings.map(item => checkDetail(deal, item)),
-      branches: !terminal && !record?.order && issues.length ? [
-        option(`checks:${key}:evidence`, evidenceAction, context),
-        option(`checks:${key}:review`, reviewAction, context),
-      ] : undefined,
+      branches: reviewPast ? historicalOptions(options) : options,
     });
   }
 
@@ -157,12 +165,21 @@ export function buildProgressTree(
     path.push({
       id: "quote-decision", title: "决定是否批准报价", tone: "recorded",
       decision: "当时已批准报价，进入买方确认。",
-      branches: terminal ? undefined : [
-        option("quote-defer", "暂缓报价，补齐资料", undefined, "当时可选。补齐资料后可重新提交审批。"),
-      ],
+      branches: historicalOptions([
+        option("quote-defer", "暂缓报价，补齐资料", undefined, "补齐资料后可重新提交审批。"),
+      ]),
     }, receiptNode("quote", "报价已批准", record.quote));
   }
-  if (record?.order) path.push(receiptNode("order", "买方确认已记录", record.order));
+  if (record?.order) {
+    path.push({
+      id: "buyer-decision", title: "买方是否接受报价", tone: "recorded",
+      decision: "已记录买方接受报价。",
+      branches: historicalOptions([
+        option("buyer-follow-up", "等待买方回复"),
+        option("buyer-revise", "按买方反馈修订报价"),
+      ]),
+    }, receiptNode("order", "买方确认已记录", record.order));
+  }
   if (order?.assignment || record?.inputs) {
     const slot = order?.assignment?.slot ?? record?.disruption?.slot;
     path.push({

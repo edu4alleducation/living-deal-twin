@@ -95,7 +95,7 @@
 .option { min-width: 0; text-align: center; }
 .option button { min-height: 34px; color: #c9daed; font-size: 12px; }
 .option button .marker { inline-size: 8px; block-size: 8px; box-shadow: 0 0 8px #75c4ffc9; }
-.option button[data-path="possible"] .marker { border-color: #a7c7e5; background: #648cac; }
+.option button:is([data-path="possible"], [data-path="historical"]) .marker { border-color: #a7c7e5; background: #648cac; }
 .subbranches { display: grid; justify-items: center; gap: 11px; margin-top: 11px; }
 .subbranches button { min-height: 29px; }
 
