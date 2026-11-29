@@ -11,7 +11,7 @@ from app.api.routes import _get_deal
 from app.api.schemas import StrictModel
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
-from app.db.conversations import ConversationMessage
+from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import utc_now
 from app.db.session import get_db
 from app.errors import APIError
@@ -41,6 +41,12 @@ class ConversationFeed(StrictModel):
     deal_id: UUID | None
     items: list[ChatMessage]
     next_cursor: int | None
+
+
+class SavedConversation(StrictModel):
+    id: UUID
+    title: str
+    active: bool
 
 
 def feed(db, row, before=None):
@@ -92,6 +98,56 @@ def open_chat(
 @router.post("/conversations/new-home", response_model=ConversationFeed)
 def restart_chat(actor: Identity = Depends(get_current_identity), db: Session = Depends(get_db)):
     row = conversations.open_conversation(db, actor, restart=True)
+    db.commit()
+    return feed(db, row)
+
+
+@router.get("/conversations", response_model=list[SavedConversation])
+def saved_conversations(
+    actor: Identity = Depends(get_current_identity), db: Session = Depends(get_db),
+):
+    first_message = (
+        select(ConversationMessage.content)
+        .where(
+            ConversationMessage.conversation_id == Conversation.id,
+            ConversationMessage.role == "user",
+            ConversationMessage.content != "",
+        )
+        .order_by(ConversationMessage.position)
+        .limit(1)
+        .scalar_subquery()
+    )
+    rows = db.execute(
+        select(Conversation, first_message)
+        .where(Conversation.workspace_id == actor.workspace_id, Conversation.owner_id == actor.user_id)
+        .order_by(Conversation.archived_at.is_not(None), Conversation.created_at.desc())
+    )
+    return [
+        SavedConversation(id=row.id, title=(title or "新对话")[:80], active=row.archived_at is None)
+        for row, title in rows
+    ]
+
+
+@router.post("/conversations/{conversation_id}/reopen", response_model=ConversationFeed)
+def reopen_conversation(
+    conversation_id: UUID,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    conversations.lock_workspace(db, actor.workspace_id)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    if row.owner_id != actor.user_id:
+        raise APIError(404, "conversation_not_found", "对话不可用。")
+    if row.archived_at is not None:
+        current = db.scalar(select(Conversation).where(
+            Conversation.workspace_id == actor.workspace_id,
+            Conversation.owner_id == actor.user_id,
+            Conversation.archived_at.is_(None),
+        ))
+        if current:
+            current.archived_at = utc_now()
+            db.flush()
+        row.archived_at = None
     db.commit()
     return feed(db, row)
 
@@ -393,7 +449,8 @@ def confirm_manual_lead(
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ) -> ConversationFeed:
-    from app.api.workflows import CreateDeal, ManualLead, open_deal
+    from app.api.workflows import ManualLead
+    from app.services.deal_assistant import create_assessed_manual_lead, manual_lead_assessment
 
     require_editor(actor)
     conversations.lock_workspace(db, actor.workspace_id)
@@ -420,14 +477,31 @@ def confirm_manual_lead(
         draft = proposal.details.get("manual_lead")
         if not isinstance(draft, dict):
             raise APIError(404, "lead_proposal_not_found", "商机草稿已失效。")
+        if not proposal.details.get("manual_lead_assessment"):
+            raise APIError(409, "enquiry_assessment_required", "请重新提交询盘，完成评估后再确认。")
         try:
+            assessment = manual_lead_assessment.validate_python(
+                proposal.details["manual_lead_assessment"]
+            )
             lead = ManualLead.model_validate({
                 **draft,
                 "submission_id": uuid5(NAMESPACE_URL, f"{row.id}:{position}:manual-lead"),
             })
         except ValidationError as error:
             raise APIError(422, "invalid_lead_proposal", "商机草稿资料不完整。") from error
-        created = open_deal(db, actor, CreateDeal(lead=lead))
+        related = db.scalars(select(ConversationMessage).where(
+            ConversationMessage.conversation_id == row.id,
+            ConversationMessage.role == "assistant",
+            ConversationMessage.position != position,
+            ConversationMessage.details["manual_lead_assessment"]["original_text"].as_string()
+            == assessment.original_text,
+        ))
+        for candidate in related:
+            if not candidate.details.get("manual_lead"):
+                raise APIError(409, "lead_already_confirmed", "这份询盘已创建商机。")
+            if candidate.position > position:
+                raise APIError(409, "lead_proposal_superseded", "请确认最新的商机评估草稿。")
+        created = create_assessed_manual_lead(db, actor, lead, assessment)
         proposal.details = {
             name: value for name, value in proposal.details.items() if name != "manual_lead"
         }
@@ -435,7 +509,7 @@ def confirm_manual_lead(
             conversation_id=row.id,
             request_key=key,
             role="assistant",
-            content=f"已创建商机：{created.title}。请补充原始询盘，并核对买方要求。",
+            content=f"已创建商机：{created.title}。交易方、贸易及产品适配评估已记录。",
             details={"deal_id": str(created.id), "revision": created.revision},
         ))
     db.commit()

@@ -11,11 +11,13 @@ import { useApiReadVersion } from "@/lib/use-api-read-version";
 import type { Action, Claim, DealDetail, Evidence, Job, Requirement, RequirementReview, Stage, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
+import { DealProgress } from "@/components/deal-progress";
 import { EvidenceInvestigations } from "@/components/evidence-investigations";
 import { CounterpartyPanel } from "@/components/twin-context-panels";
 import { TwinOverview, type TwinPanel } from "@/components/twin-overview";
 import { ContextualActions, getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
 import { displayBusinessText, getDetailNextStep } from "@/lib/deal-presentation";
+import { useWorkspaceChat } from "@/components/workspace-chat";
 import styles from "./twin-detail-workspace.module.css";
 
 function apiMessage(error: unknown, fallback: string) {
@@ -44,20 +46,13 @@ function stageOptions(): Array<{ value: Stage; label: string }> {
   ];
 }
 
-const nextStepDestinationLabels: Record<NonNullable<ReturnType<typeof getDetailNextStep>["context"]>, string> = {
-  requirements: "查看产品适配",
-  risks: "查看风险核验",
-  compliance: "查看合规资料",
-  evidence: "打开证据档案",
-  commercial: "进入报价与交付",
-};
-
 type TwinDetailProps = {
   dealId: string;
   returnCompanyId?: string;
   initialFinding?: string;
   initialEvidence?: boolean;
   initialRequirements?: boolean;
+  initialOverview?: boolean;
   feishuUpload?: boolean;
   initialWorkflow?: boolean;
   initialDelivery?: boolean;
@@ -67,8 +62,9 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery }: TwinDetailProps) {
+function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialOverview, feishuUpload, initialWorkflow, initialDelivery }: TwinDetailProps) {
   const sessionState = useSession();
+  const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
   const dealCacheVersion = useApiReadVersion("getDeal", [dealId]);
   const historyCacheVersion = useApiReadVersion("getActivity", [dealId]);
@@ -77,11 +73,12 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" : "overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" :
+    initialOverview || initialEvidence || initialRequirements || initialFinding ? "overview" : "activity");
   const deliveryCase = useDeliveryCase(dealId, deal?.revision, activeTab === "commercial");
   const ongoing = !deal?.delivery_completed && (deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won");
   const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(() => peekApiRead("getActivity", dealId) ?? null);
-  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyLoading, setHistoryLoading] = useState(() => !peekApiRead("getActivity", dealId));
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const historyRequest = useRef(0);
@@ -106,7 +103,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [reviewDocumentId, setReviewDocumentId] = useState<string | null>(null);
-  const uploadIntent = useRef<{ actionId?: string; feishu?: boolean } | null>(null);
+  const uploadIntent = useRef<{ actionId?: string; requirementId?: string; feishu?: boolean } | null>(null);
   const evidenceRequest = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -182,11 +179,14 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       setHistoryLoading(!peekApiRead("getActivity", dealId));
       setHistoryError(null);
       productApi.getActivity(dealId).then(page => {
-        if (!cancelled && historyRequest.current === sequence) setHistory(current =>
-          current && current.items.length > page.items.length && page.items.every((item, index) => current.items[index]?.id === item.id)
-            ? current : page);
+        if (!cancelled && historyRequest.current === sequence) setHistory(current => {
+          if (!current || !page.next_cursor) return page;
+          const boundary = current.items.findIndex(item => item.id === page.items.at(-1)?.id);
+          if (boundary < 0 || boundary === current.items.length - 1) return page;
+          return { items: [...page.items, ...current.items.slice(boundary + 1)], next_cursor: current.next_cursor };
+        });
       }).catch(reason => {
-        if (!cancelled && historyRequest.current === sequence) setHistoryError(apiMessage(reason, "活动记录暂时无法读取。"));
+        if (!cancelled && historyRequest.current === sequence) setHistoryError(apiMessage(reason, "时间日志暂时无法读取。"));
       }).finally(() => {
         if (!cancelled && historyRequest.current === sequence) setHistoryLoading(false);
       });
@@ -203,7 +203,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       const page = await productApi.getActivity(dealId, history.next_cursor);
       if (historyRequest.current === sequence) setHistory(current => ({ items: [...(current?.items ?? []), ...page.items.filter(item => !current?.items.some(existing => existing.id === item.id))], next_cursor: page.next_cursor }));
     } catch (reason) {
-      if (historyRequest.current === sequence) setHistoryError(apiMessage(reason, "更多活动记录暂时无法读取。"));
+      if (historyRequest.current === sequence) setHistoryError(apiMessage(reason, "更早的时间日志暂时无法读取。"));
     } finally {
       if (historyRequest.current === sequence) setHistoryLoading(false);
     }
@@ -371,9 +371,9 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
     }
   }
 
-  function beginUpload(actionId?: string, feishu = false) {
+  function beginUpload(actionId?: string, feishu = false, requirementId?: string) {
     if (!deal || busyAction || saving || !sessionState.session?.capabilities.includes("evidence_upload") || !deal.allowed_commands.includes("upload_evidence")) return;
-    uploadIntent.current = { actionId, feishu };
+    uploadIntent.current = { actionId, feishu, requirementId };
     fileInputRef.current?.click();
   }
 
@@ -392,11 +392,20 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       return;
     }
 
-    setBusyAction(intent.actionId ?? "evidence-upload");
+    setBusyAction(intent.requirementId ?? intent.actionId ?? "evidence-upload");
     setError(null);
     setJob(null);
     setJobMessage("正在上传 PDF…");
     try {
+      if (intent.requirementId) {
+        setJobMessage("正在上传并核验 PDF…");
+        const updated = await productApi.evaluateRequirementDocument(deal.id, intent.requirementId, deal.revision, file);
+        setDeal(updated);
+        const finding = updated.findings.find(item => item.is_current && item.requirement_id === intent.requirementId);
+        setToast(displayBusinessText(finding?.explanation) ?? "文件核验已完成。");
+        setJobMessage(null);
+        return;
+      }
       if (intent.feishu) {
         const { job_id: jobId } = await productApi.submitFeishuEvidence(deal.id, file);
         setJobMessage("文件已提交，正在核验…");
@@ -501,16 +510,13 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const companyBack = returnCompanyId && deal.parties.some(party => party.company_id === returnCompanyId) ? `/companies/${returnCompanyId}` : null;
   const nextStep = getDetailNextStep(deal, deliveryCase.data, currentOrder);
   const actionProps = { deal, busyAction, capabilities: sessionState.session?.capabilities ?? [], nativeEvidence, onUpload: beginUpload, onResolve: resolveAction };
-  function openNextStep() {
-    if (nextStep.context === "commercial") setActiveTab("commercial");
-    else if (nextStep.context) selectSection(nextStep.context);
-  }
 
 
   return <div className={styles.page}>
     <div className={styles.toolbar}>
       <Link href={companyBack ?? "/twins"} className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>{companyBack ? "返回公司资料" : "全部商机"}</Link>
       <div className={styles.tools}>
+        {currentTab !== "overview" && <button type="button" className={styles.tool} onClick={openChat}>问这笔商机</button>}
         <button type="button" className={styles.tool} disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} title="检查来源更新与证据有效期；不会重新运行全部风险调查" aria-label="刷新" onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />刷新</button>
         <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("edit") || !sessionState.session?.capabilities.includes("deal_write")} onClick={() => { setDraftTitle(deal.title); setDraftStage(deal.commercial_stage); setEditing(true); }}><Icon name="edit" size={14} />编辑</button>
       </div>
@@ -520,16 +526,10 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
     </header>
     <nav className={styles.detailNav} aria-label="商机详情">
+      <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => setActiveTab("activity")}>商机进展</button>
       <button type="button" aria-current={currentTab === "overview" ? "page" : undefined} onClick={() => setActiveTab("overview")}>概览</button>
       <button type="button" aria-current={currentTab === "commercial" ? "page" : undefined} onClick={() => setActiveTab("commercial")}>报价与交付</button>
-      <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => setActiveTab("activity")}>活动记录</button>
     </nav>
-    {currentTab === "overview" ? <div className={styles.progressSummary} aria-label="当前进展">
-      <div className={styles.progressItem}><span>当前阶段</span><strong>{nextStep.stage}</strong></div>
-      <div className={`${styles.progressItem} ${styles.nextStep}`}><span>下一步</span><strong>{nextStep.text}</strong>
-        {nextStep.context ? <button type="button" className={styles.progressAction} onClick={openNextStep}>{nextStepDestinationLabels[nextStep.context]} <Icon name="arrow" size={14} /></button> : null}
-      </div>
-    </div> : null}
     {feishuUpload ? <div className={styles.notice}>
       <span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span>
       <Button disabled={!nativeEvidence || busyAction !== null || saving ||
@@ -564,6 +564,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
           onEvidence={openEvidence}
           onDocument={openDocument}
           onUpload={beginUpload}
+          onEvaluateRequirement={id => beginUpload(undefined, false, id)}
           onResolve={resolveAction}
           onReviewRequirement={reviewRequirement}
           onShowReviews={() => { selectSection("evidence"); void loadClaims(); }}
@@ -591,18 +592,21 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
           onEvidence={(id) => { void openEvidence(id); }} state={deliveryCase} onTransition={() => { void loadDeal(); }} />}
       <ContextualActions {...actionProps} context="commercial" />
     </section> : null}
-    {currentTab === "activity" ? <section className={styles.tabContent} aria-label="活动记录">
+    {currentTab === "activity" ? <DealProgress
+      deal={deal}
+      items={history?.items ?? []}
+      loading={historyLoading && !historyError}
+      error={historyError}
+      hasMore={Boolean(history?.next_cursor)}
+      nextStep={nextStep}
+      onRetry={() => { invalidateApiRead("getActivity", dealId); setHistoryAttempt(value => value + 1); }}
+      onLoadMore={() => void loadMoreHistory()}
+      onEvidence={openEvidence}
+      onOpenContext={context => { if (context === "commercial") setActiveTab("commercial"); else selectSection(context); }}
+    >
       {sessionState.session?.capabilities.includes("evidence_investigation") && <EvidenceInvestigations
         deal={deal} editable={sessionState.session.role !== "viewer"} onChanged={loadDeal} />}
-      {!history && !historyError ? <LoadingBlock lines={5} /> : <TwinSection section="activity" deal={{ ...deal, activity: history?.items ?? [], activity_next_cursor: history?.next_cursor ?? null }} busyAction={busyAction}
-        capabilities={sessionState.session?.capabilities ?? []} nativeEvidence={nativeEvidence}
-        onEvidence={openEvidence} onDocument={openDocument} onUpload={beginUpload} onResolve={resolveAction}
-        reviewDocumentId={reviewDocumentId} onSelectDocumentReview={setReviewDocumentId}
-        onReviewDocument={reviewDocument} onReviewRequirement={reviewRequirement}
-        onShowReviews={() => { selectSection("evidence"); void loadClaims(); }} />}
-      {historyError ? <ErrorState message={historyError} onRetry={() => { invalidateApiRead("getActivity", dealId); setHistoryAttempt(value => value + 1); }} /> : null}
-      {history?.next_cursor ? <Button tone="quiet" disabled={historyLoading} onClick={() => void loadMoreHistory()}>{historyLoading ? "正在读取…" : "加载更多活动记录"}</Button> : null}
-    </section> : null}
+    </DealProgress> : null}
 
     {jobMessage ? <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{displayBusinessText(jobMessage) ?? "商机正在更新"}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{!nativeEvidence && job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("evidence"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
 

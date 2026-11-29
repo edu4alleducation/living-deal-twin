@@ -3,7 +3,7 @@ import { expect, test } from "@playwright/test";
 test.use({ contextOptions: { reducedMotion: "reduce" }, launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
 test.setTimeout(120_000);
 
-const twin = "/twins/10000000-0000-4000-8000-000000000002";
+const twin = "/twins/10000000-0000-4000-8000-000000000002?view=overview";
 
 test("live dog rotates on input, stays idle, and leaves with the overview", async ({ page }) => {
   await page.addInitScript(() => {

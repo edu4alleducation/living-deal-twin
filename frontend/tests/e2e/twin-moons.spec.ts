@@ -3,8 +3,8 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 test.use({ contextOptions: { reducedMotion: "reduce" }, launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
 test.setTimeout(120_000);
 
-const seedTwin = "/twins/10000000-0000-4000-8000-000000000001";
-const deliveryTwin = "/twins/10000000-0000-4000-8000-000000000002";
+const seedTwin = "/twins/10000000-0000-4000-8000-000000000001?view=overview";
+const deliveryTwin = "/twins/10000000-0000-4000-8000-000000000002?view=overview";
 const groupName = "商机分身关联图";
 
 type Box = {

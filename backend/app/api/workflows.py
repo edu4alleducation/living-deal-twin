@@ -245,6 +245,7 @@ class CreateDeal(StrictModel):
     opportunity_id: uuid.UUID | None = None
     lead: ManualLead | None = None
     manufacturer_company_id: uuid.UUID | None = None
+    counterparty_company_id: uuid.UUID | None = None
     product_id: uuid.UUID | None = None
     workflow_key: WorkflowKey | None = None
 
@@ -519,6 +520,14 @@ def open_deal(
         raise APIError(
             422, "invalid_product", "The product does not belong to the manufacturer", {}
         )
+    counterparty = None
+    if body.counterparty_company_id is not None:
+        counterparty = db.scalar(select(Company).where(
+            Company.workspace_id == workspace_id, Company.id == body.counterparty_company_id,
+            Company.id != company.id, Company.is_our_company.is_(False),
+        ))
+        if counterparty is None:
+            raise APIError(404, "not_found", "The partner is not available in this workspace.", {})
     existing = db.scalar(
         select(Deal).where(
             Deal.workspace_id == workspace_id,
@@ -528,6 +537,15 @@ def open_deal(
         )
     )
     if existing:
+        if counterparty and not db.scalar(select(DealParty.id).where(
+            DealParty.workspace_id == workspace_id,
+            DealParty.deal_id == existing.id,
+            DealParty.company_id == counterparty.id,
+            DealParty.role != "manufacturer",
+        )):
+            raise APIError(
+                409, "existing_deal_partner", "This deal has a different partner.", {},
+            )
         return existing
     source = (
         db.get(SourceSnapshot, opportunity.source_snapshot_id)
@@ -576,18 +594,19 @@ def open_deal(
             role="manufacturer",
         )
     )
-    if opportunity.buyer_label:
-        buyer = Company(
-            id=uuid.uuid4(), workspace_id=workspace_id, legal_name=opportunity.buyer_label
+    if counterparty is None and opportunity.buyer_label:
+        counterparty = Company(
+            id=uuid.uuid4(), workspace_id=workspace_id, legal_name=opportunity.buyer_label,
         )
-        db.add(buyer)
+        db.add(counterparty)
         db.flush()
+    if counterparty is not None:
         db.add(
             DealParty(
                 id=uuid.uuid4(),
                 workspace_id=workspace_id,
                 deal_id=deal.id,
-                company_id=buyer.id,
+                company_id=counterparty.id,
                 role=opportunity.counterparty_role or "buyer",
                 authority_status="unverified",
             )
@@ -713,6 +732,43 @@ def upload_document(
         file.filename or "evidence.pdf",
         idempotency_key=key,
     )
+
+
+@router.post(
+    "/deals/{deal_id}/requirements/{requirement_id}/evaluate-document",
+    response_model=DealDetail,
+)
+def evaluate_requirement_document(
+    deal_id: uuid.UUID,
+    requirement_id: uuid.UUID,
+    file: UploadFile = File(),
+    base_revision: int = Form(ge=1),
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    providers: ProviderClient = Depends(get_provider_client),
+) -> DealDetail:
+    from app.integrations.feishu_documents import apply_report
+    from app.services.evidence_investigation import evidence_changed
+
+    data = file.file.read(MAX_PDF_BYTES + 1)
+    if len(data) > MAX_PDF_BYTES:
+        raise APIError(413, "pdf_too_large", "请选择 3 MB 以内的 PDF 文件。")
+    if not data.startswith(b"%PDF-"):
+        raise APIError(422, "invalid_pdf", "请选择有效的 PDF 文件。")
+    mutations.require_editor(identity)
+    deal = _get_deal(db, identity, deal_id)
+    if deal.lifecycle_state != "active" or deal.commercial_stage == "lost":
+        raise APIError(409, "deal_closed", "此商机当前无法提交文件。")
+    mutations.require_revision(deal, base_revision)
+    filename = (file.filename or "evidence.pdf").replace("\\", "/").rsplit("/", 1)[-1]
+    updated, finding = apply_report(
+        db, identity, deal_id, data, filename, providers,
+        requirement_id=requirement_id, expected_revision=base_revision,
+    )
+    evidence_changed(db, identity, updated, finding)
+    result = _detail(db, updated, include_activity=False)
+    db.commit()
+    return result
 
 
 @router.post("/deals/{deal_id}/feishu-evidence", status_code=202, response_model=FeishuUploadQueued)

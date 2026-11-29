@@ -30,6 +30,7 @@ import { markets } from "./markets";
 import { TwinLinkDialog } from "./twin-selector";
 import { ComplianceReferencePicker } from "./reference-picker";
 
+import { CompliancePdfIntakeButton } from "./pdf-intake";
 import styles from "./library.module.css";
 
 const PAGE_SIZE = 10;
@@ -54,7 +55,8 @@ function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
 }
 function safeSourceUrl(url: string | null | undefined) {
-  return typeof url === "string" && /^https:\/\//i.test(url) ? url : null;
+  return typeof url === "string" && (/^https:\/\//i.test(url)
+    || /^\/api\/v1\/files\/[a-f0-9-]{36}\/download\?inline=true$/i.test(url)) ? url : null;
 }
 
 function optionLabel(options: readonly ComplianceOption[], value: string | undefined) {
@@ -92,7 +94,7 @@ export function ComplianceLibrary({
   country?: string;
   onCountryChange: (country: string | undefined) => void;
 }) {
-  const { session } = useSession();
+  const { session, source } = useSession();
   const canEdit = session?.role === "owner" || session?.role === "editor";
   const [pickerOpen, setPickerOpen] = useState(false);
   const [linkItem, setLinkItem] = useState<ComplianceLibraryItem | null>(null);
@@ -286,6 +288,7 @@ export function ComplianceLibrary({
         <h2 id="compliance-library-title">合规资料库</h2>
       </div>
       <div className={styles.headingActions}>
+        {visible && source === "backend" && canEdit ? <CompliancePdfIntakeButton country={country} onAdded={setLastAdded} /> : null}
         <button type="button" className={styles.addReference} onClick={() => setPickerOpen(true)} disabled={!canEdit} title={canEdit ? undefined : "需要工作区编辑权限"}>
           <Icon name="plus" size={16} />添加合规资料
         </button>
@@ -476,11 +479,14 @@ function ComplianceResult({ item, canEdit, onManage }: { item: ComplianceLibrary
 }
 
 function SourceDetails({ source }: { source: ComplianceSource }) {
-  const sourceUrl = safeSourceUrl(source.url);
+  const safeUrl = safeSourceUrl(source.url);
   const twinHref = source.twin_id ? `/twins/${encodeURIComponent(source.twin_id)}?view=evidence` : null;
   const sourceLabel = typeof source.label === "string" ? source.label : "来源";
   const quote = typeof source.quote === "string" ? source.quote.trim() : "";
   const pageIndex = typeof source.page_index === "number" && Number.isFinite(source.page_index) ? source.page_index : null;
+  const sourceUrl = safeUrl?.startsWith("/api/v1/files/") && pageIndex !== null
+    ? safeUrl + `#page=${pageIndex + 1}`
+    : safeUrl;
   return <details className={styles.source}>
     <summary><Icon name="quote" size={14} /><span>{sourceLabel}</span></summary>
     <div className={styles.sourceBody}>

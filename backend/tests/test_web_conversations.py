@@ -12,7 +12,7 @@ def test_hosted_conversation_poll_restarts_due_work(client, test_database, monke
     from app.db.conversations import ConversationMessage
 
     path = "/api/v1/chat/conversations"
-    thread = client.post(path, json={}).json()["id"]
+    thread = client.post("/api/v1/chat/conversations/new-home").json()["id"]
     resource = f"{path}/{thread}"
     submitted = client.post(
         f"{resource}/messages",
@@ -57,6 +57,7 @@ def test_message_is_persisted_once_when_client_retries(client, test_database, mo
     from app.integrations.feishu_workspace_answers import WorkspaceAnswer
     from app.config import Settings
     from app.services.conversation_worker import process_one
+    from types import SimpleNamespace
 
     monkeypatch.setattr(
         "app.integrations.feishu_workspace_answers.answer_workspace",
@@ -69,9 +70,11 @@ def test_message_is_persisted_once_when_client_retries(client, test_database, mo
     for _ in range(2):
         response = client.post(path, data=request)
         assert response.status_code == 202
+    position = response.json()["items"][-1]["position"]
+    provider = SimpleNamespace(analysis_ready=lambda: False)
     with test_database.factory() as db:
-        assert process_one(db, Settings(), None)
-        assert not process_one(db, Settings(), None)
+        assert process_one(db, Settings(), provider, position=position)
+        assert not process_one(db, Settings(), provider, position=position)
     feed = client.get(f"{origin}/conversations/{thread['id']}").json()
     assert [item["content"] for item in feed["items"][-2:]] == [
         "这单还缺什么？",
@@ -116,7 +119,7 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
     from sqlalchemy import func, select
 
     from app.db.conversations import Conversation, ConversationMessage
-    from app.db.models import Workspace
+    from app.db.models import Deal, Workspace
     from app.services.demo_reset import capture_baseline
 
     origin = "/api/v1/chat/conversations"
@@ -133,7 +136,10 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
         previous_slots = workspace.test_slots
         workspace.test_slots = [slot]
         db.flush()
-        capture_baseline(db, DEMO_WORKSPACE_ID, [SYNTHETIC_DEAL_ID])
+        ids = list(db.scalars(select(Deal.id).where(
+            Deal.workspace_id == DEMO_WORKSPACE_ID, Deal.lifecycle_state == "active",
+        )))
+        capture_baseline(db, DEMO_WORKSPACE_ID, ids)
         db.add(
             ConversationMessage(
                 conversation_id=uuid.UUID(deal),
@@ -148,8 +154,13 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
         response = client.post("/api/v1/workspace/demo/reset", json={"confirmation": "重置演示"})
         assert response.status_code == 200
         with test_database.factory() as db:
-            assert db.scalar(select(func.count()).select_from(Conversation)) == 0
-            assert db.scalar(select(func.count()).select_from(ConversationMessage)) == 0
+            assert db.scalar(select(func.count()).select_from(Conversation)) == 1
+            assert db.scalar(select(func.count()).select_from(ConversationMessage).where(
+                ConversationMessage.pending_at.is_not(None),
+            )) == 0
+            assert db.scalar(select(func.count()).select_from(ConversationMessage).where(
+                ConversationMessage.request_key == "event:1",
+            )) == 0
             assert db.get(Workspace, DEMO_WORKSPACE_ID).test_slots == [slot]
     finally:
         with test_database.factory.begin() as db:
@@ -158,13 +169,36 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
             workspace.test_slots = previous_slots
 
 
-def test_home_chat_drafts_and_confirms_a_grounded_manual_lead(client, test_database):
+def test_home_chat_drafts_and_confirms_a_grounded_manual_lead(client, test_database, monkeypatch):
     from sqlalchemy import select
 
     from app.auth import DEMO_USER_ID
-    from app.db.models import Deal, Evidence, Opportunity, SourceSnapshot
+    from app.db.models import (
+        Company, Deal, Evidence, Finding, FindingEvidence, Opportunity, Product, SourceSnapshot,
+        utc_now,
+    )
+    from app.integrations.due_diligence import Check
+    from app.integrations.providers import ProviderItem, ProviderResult
 
-    title = f"廊桥传感器供货 {uuid.uuid4().hex[:8]}"
+    sku = f"ZT-{uuid.uuid4().hex[:8]}"
+    with test_database.factory.begin() as db:
+        manufacturer = db.scalar(select(Company).where(
+            Company.workspace_id == DEMO_WORKSPACE_ID, Company.is_our_company.is_(True),
+        ))
+        product_id = uuid.uuid4()
+        db.add(Product(
+            id=product_id, workspace_id=DEMO_WORKSPACE_ID, manufacturer_company_id=manufacturer.id,
+            sku=sku, name="廊桥传感器",
+        ))
+    provider_item = ProviderItem(
+        "nordholm", "Nordholm AB", "d" * 64, "https://www.gleif.org/example",
+    )
+    def assess(provider, company, origin, market, product):
+        assert (company, market, product) == ("Nordholm AB", "瑞典", "廊桥传感器")
+        return [Check("counterparty_identity", "identity", "met", "登记主体名称已核对。",
+                      ProviderResult("gleif", "ok", "", utc_now(), [provider_item]))]
+    monkeypatch.setattr("app.integrations.due_diligence.assess", assess)
+    title = f"{sku} 廊桥传感器供货"
     text = f"帮我记录一笔商机，名称是{title}，市场是瑞典，买方是 Nordholm AB。"
     path, proposal = _submit_home_question(
         client,
@@ -179,6 +213,11 @@ def test_home_chat_drafts_and_confirms_a_grounded_manual_lead(client, test_datab
         },
     )
     assert "Nordholm AB" in proposal["content"]
+    assert "登记主体名称已核对" in proposal["content"]
+    assert "验收" in proposal["content"]
+    assessment = proposal["details"]["manual_lead_assessment"]
+    assert assessment["catalog"]["id"] == str(product_id)
+    assert assessment["checks"][0]["source"]["items"][0]["source_url"] == provider_item.source_url
     assert proposal["details"]["manual_lead"]["counterparty_name"] == "Nordholm AB"
     with test_database.factory() as db:
         assert db.scalar(select(Deal).where(Deal.title == title)) is None
@@ -215,7 +254,20 @@ def test_home_chat_drafts_and_confirms_a_grounded_manual_lead(client, test_datab
             "瑞典", "Nordholm AB", "buyer",
         )
         assert (source.source_system, source.provenance) == ("manual", "provided")
-        assert db.scalar(select(Evidence).where(Evidence.deal_id == created.id))
+        assert created.product_id == product_id
+        persisted = {
+            item.check_key: item
+            for item in db.scalars(select(Finding).where(Finding.deal_id == created.id))
+        }
+        assert persisted["counterparty_identity"].status == "met"
+        assert persisted["typed_product_fit"].status == "unresolved"
+        source_systems = set(db.scalars(
+            select(SourceSnapshot.source_system)
+            .join(Evidence, Evidence.source_snapshot_id == SourceSnapshot.id)
+            .join(FindingEvidence, FindingEvidence.evidence_id == Evidence.id)
+            .where(FindingEvidence.deal_id == created.id)
+        ))
+        assert {"gleif", "product_catalog", "manual"} <= source_systems
 
 
 def test_home_chat_asks_for_missing_and_ungrounded_lead_details(client, test_database):
@@ -237,7 +289,42 @@ def test_home_chat_asks_for_missing_and_ungrounded_lead_details(client, test_dat
     assert client.post(f"{path}/lead-proposals/{response['position']}/confirm").status_code == 404
 
 
-def _submit_home_question(client, test_database, question, proposed_lead):
+def test_home_chat_corrects_market_and_replaces_the_previous_draft(
+    client, test_database, monkeypatch,
+):
+    from app.integrations.due_diligence import Check
+
+    title = f"现场监测服务 {uuid.uuid4().hex[:8]}"
+    original = f"帮我新建{title}，市场是瑞典，买方是 Nordholm AB。"
+    initial = {
+        "title": title, "market": "瑞典", "counterparty_name": "Nordholm AB",
+        "counterparty_role": "buyer", "role_text": "买方",
+    }
+    assessed_markets = []
+
+    def assess(provider, company, origin, market, product):
+        assessed_markets.append(market)
+        return [Check("market_import", "market_import", "unresolved", f"{market}进口资料待核对。")]
+
+    monkeypatch.setattr("app.integrations.due_diligence.assess", assess)
+    path, stale = _submit_home_question(client, test_database, original, initial)
+    _, updated = _submit_home_question(
+        client, test_database, "市场更正为德国。",
+        {**initial, "market": "德国"}, path=path,
+    )
+    assert updated["details"]["manual_lead"]["market"] == "德国"
+    assert "德国进口资料待核对" in updated["content"]
+    assert assessed_markets == ["瑞典", "德国"]
+    assert client.post(f"{path}/lead-proposals/{stale['position']}/confirm").status_code == 409
+    confirmed = client.post(f"{path}/lead-proposals/{updated['position']}/confirm")
+    assert confirmed.status_code == 200
+    deal_id = confirmed.json()["items"][-1]["details"]["deal_id"]
+    fetched = client.get(f"/api/v1/deals/{deal_id}").json()
+    assert fetched["opportunity"]["market"] == "德国"
+    assert any(check["explanation"] == "德国进口资料待核对。" for check in fetched["findings"])
+
+
+def _submit_home_question(client, test_database, question, proposed_lead, *, path=None):
     import json
 
     from app.config import Settings
@@ -257,9 +344,10 @@ def _submit_home_question(client, test_database, question, proposed_lead):
                 "manual_lead": proposed_lead,
             })
 
-    origin = "/api/v1/chat/conversations"
-    thread = client.post(f"{origin}/new-home").json()["id"]
-    path = f"{origin}/{thread}"
+    if path is None:
+        origin = "/api/v1/chat/conversations"
+        thread = client.post(f"{origin}/new-home").json()["id"]
+        path = f"{origin}/{thread}"
     result = client.post(
         f"{path}/messages",
         data={"request_id": str(uuid.uuid4()), "text": question},
@@ -269,3 +357,26 @@ def _submit_home_question(client, test_database, question, proposed_lead):
         position = result.json()["items"][-1]["position"]
         assert process_one(db, Settings(), Router(), position=position)
     return path, client.get(path).json()["items"][-1]
+
+
+def test_home_history_lists_and_reopens_private_conversations(client):
+    base = "/api/v1/chat/conversations"
+    original = client.post(f"{base}/new-home").json()["id"]
+    client.post(f"{base}/{original}/messages", data={
+        "request_id": str(uuid.uuid4()),
+        "text": "Review the first buyer enquiry",
+    })
+    active = client.post(f"{base}/new-home").json()["id"]
+    history = client.get(base)
+    assert history.status_code == 200
+    assert [chat["id"] for chat in history.json()][:2] == [active, original]
+    assert history.json()[1]["title"] == "Review the first buyer enquiry"
+    response = client.post(f"{base}/{original}/reopen")
+    assert response.status_code == 200
+    assert response.json()["id"] == original
+    assert client.post(base, json={}).json()["id"] == original
+
+    viewer = Identity(uuid.uuid4(), DEMO_WORKSPACE_ID, "viewer", "separate-session")
+    app.dependency_overrides[get_current_identity] = lambda: viewer
+    assert client.get(base).json() == []
+    assert client.post(f"{base}/{original}/reopen").status_code == 404

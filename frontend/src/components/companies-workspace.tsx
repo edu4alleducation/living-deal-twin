@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { PageEntrance } from "@/components/page-entrance";
-import { WorkspaceShell } from "@/components/app-shell";
+import { RecordIntakeButton } from "@/components/workspace-record-intake";
+import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { CompanySummary, CountedPage } from "@/lib/product-api/types";
@@ -40,6 +42,9 @@ export function CompaniesWorkspace() {
 }
 
 function CompaniesContent() {
+  const router = useRouter();
+  const { session, source } = useSession();
+  const canEdit = source === "backend" && (session?.role === "owner" || session?.role === "editor");
   const initialRead = peekApiRead("listCompanies", { q: undefined, cursor: undefined, limit: PAGE_SIZE });
   const [query, setQuery] = useState("");
   const [items, setItems] = useState<CompanySummary[]>(() => initialRead?.items ?? []);
@@ -202,6 +207,8 @@ function CompaniesContent() {
           <p>管理客户、供应商与合作伙伴，查看关联商机。</p>
         </div>
         <div className={styles.searchRow}>
+          {canEdit ? <RecordIntakeButton kind="company" label="添加业务伙伴"
+            onSaved={(record) => router.push(`/companies/${encodeURIComponent(record.id)}`)} /> : null}
           <label className={styles.searchControl}>
             <span className="sr-only">搜索公司</span>
             <span className={styles.searchIcon} aria-hidden="true">
@@ -242,7 +249,7 @@ function CompaniesContent() {
             <EmptyState
               icon="building"
               title="没有匹配的公司"
-              description="试试其他名称，或先在业务服务中保存公司资料。"
+              description={canEdit ? "试试其他名称，或点击「添加业务伙伴」。" : "试试其他名称。"}
             />
           ) : (
             <div className={styles.grid}>

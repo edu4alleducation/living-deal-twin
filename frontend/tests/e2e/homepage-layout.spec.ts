@@ -14,6 +14,11 @@ test('the same 3D dog looks across the page without changing position or renderi
   await expect.poll(yaw).toBeGreaterThan(0.2);
   await page.mouse.move(1200, 600);
   await expect.poll(yaw).toBeLessThan(-0.2);
+  const pitch = () => dog.getAttribute('data-pitch').then(Number);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(pitch).toBeCloseTo(-0.05, 1);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height);
+  await expect.poll(pitch).toBeGreaterThan(0.25);
   const moved = (await dog.boundingBox())!;
   expect(moved.x).toBeCloseTo(box.x, 1);
   expect(moved.y).toBeCloseTo(box.y, 1);

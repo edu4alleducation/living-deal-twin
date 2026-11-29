@@ -6,7 +6,6 @@ test("the homepage mascot opens chat and toggles the composer action", async ({ 
   } }));
   await page.goto("/");
   await page.getByRole("button", { name: "问商机分身" }).click();
-  await page.getByRole("button", { name: "聊整个工作区" }).click();
   const draft = page.getByRole("textbox", { name: "输入消息" });
   await expect(page.getByRole("button", { name: "麦克风" })).toBeVisible();
   await draft.fill("哪单最急？");
@@ -26,6 +25,7 @@ test("the chooser keeps chat open with the selected deal context", async ({ page
   await page.goto("/");
   await page.getByRole("button", { name: "问商机分身" }).click();
   const panel = page.getByRole("dialog", { name: "商机分身聊天" });
+  await panel.getByRole("button", { name: "选择商机" }).click();
   await panel.getByRole("textbox", { name: "搜索商机" }).fill("P100");
   const scopedRequest = page.waitForRequest(request =>
     request.url().endsWith("/api/v1/chat/conversations") &&
@@ -37,7 +37,7 @@ test("the chooser keeps chat open with the selected deal context", async ({ page
   await expect(panel.getByText("问这笔商机", { exact: true })).toBeVisible();
   await expect(panel.getByRole("button", { name: "开启新对话" })).toHaveCount(0);
   await page.goBack();
-  await expect(panel.getByRole("textbox", { name: "搜索商机" })).toBeVisible();
+  await expect(panel.getByRole("textbox", { name: "输入消息" })).toBeVisible();
 });
 
 test("returning to a linked deal refreshes Feishu messages immediately", async ({ page }) => {
@@ -93,7 +93,6 @@ test("a homepage chat proposal requires confirmation before opening the new deal
 
   await page.goto("/");
   await page.getByRole("button", { name: "问商机分身" }).click();
-  await page.getByRole("button", { name: "聊整个工作区" }).click();
   const panel = page.getByRole("dialog", { name: "商机分身聊天" });
   await panel.getByRole("textbox", { name: "输入消息" }).fill(question);
   await panel.getByRole("button", { name: "发送", exact: true }).click();

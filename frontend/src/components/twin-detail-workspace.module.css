@@ -148,86 +148,13 @@
 
 .workflow[hidden] { display: none; }
 .workflow { max-width: 1000px; }
-.tabContent { max-width: 960px; min-height: 350px; }
 .deliveryContent { min-width: 0; }
 .calendarDisclosure { margin-top: 28px; border-block: 1px solid var(--line); }
 .calendarDisclosure > summary { padding: 17px 0; cursor: pointer; color: #dce4ef; font-size: 16px; }
 .scheduleLink { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; color: #47b6ff; font-size: 15px; }
 
-
-.progressSummary {
-  display: grid;
-  grid-template-columns: minmax(150px, auto) minmax(0, 1fr);
-  align-items: center;
-  gap: 12px 24px;
-  margin: 12px 0 18px;
-  padding: 10px 12px 10px 14px;
-  border-block: 1px solid rgb(72 139 201 / .32);
-  border-left: 3px solid #078aff;
-  background: linear-gradient(90deg, rgb(7 138 255 / .1), transparent 72%);
-}
-.progressSummary > div {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-.progressSummary span {
-  color: #b6c1d1;
-  flex-shrink: 0;
-  font-size: 13px;
-  line-height: 1.35;
-}
-.progressSummary strong {
-  min-width: 0;
-  color: #f1f5fb;
-  font-size: 14px;
-  font-weight: 650;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-.progressSummary .nextStep {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px 12px;
-}
-.progressSummary .nextStep span {
-  grid-column: auto;
-}
-.progressAction {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0;
-  color: #47b6ff;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 1.35;
-  white-space: nowrap;
-}
-.progressAction:hover {
-  color: #8bceff;
-}
 .calendarHeading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 18px 0; }
 .calendarHeading h2 { font-size: 18px; font-weight: 500; }
 @media(max-width: 650px) {
-  .progressSummary {
-    grid-template-columns: 1fr;
-    gap: 8px;
-    margin-block: 12px 18px;
-  }
-  .progressSummary .nextStep {
-    grid-template-columns: 46px minmax(0, 1fr);
-    gap: 6px 10px;
-  }
-  .progressSummary .nextStep span { grid-column: 1; grid-row: 1; }
-  .progressSummary .nextStep strong { grid-column: 2; grid-row: 1; }
-  .progressSummary .nextStep .progressAction { grid-column: 2; grid-row: 2; justify-self: start; }
   .detailNav { gap: 20px; }
-}
-@media(max-width: 420px) {
-  .progressAction {
-    justify-self: start;
-  }
 }

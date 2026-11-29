@@ -1,0 +1,227 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+
+import { useSession } from "@/components/app-shell";
+import { ApiError, productApi } from "@/lib/product-api/client";
+import type { DealDetail } from "@/lib/product-api/types";
+import type { FileTarget, WorkspaceFile, WorkspaceFileList, WorkspaceFolder } from "@/lib/product-api/workspace-files";
+
+const labels: Record<string, string> = { met: "已通过", not_met: "未通过", unresolved: "待核验", stale: "需重新核验", not_applicable: "不适用" };
+const inputStyle = "rounded border border-slate-600 bg-slate-950 px-3 py-2 text-slate-100";
+
+export function FilesWorkspace() {
+  const { session } = useSession();
+  const [path, setPath] = useState<WorkspaceFolder[]>([]);
+  const [listing, setListing] = useState<WorkspaceFileList | null>(null);
+  const [folderName, setFolderName] = useState("");
+  const [selected, setSelected] = useState<WorkspaceFile | null>(null);
+  const [title, setTitle] = useState("");
+  const [moveTo, setMoveTo] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [targets, setTargets] = useState<{ id: string; title: string }[]>([]);
+  const [linkedDeal, setLinkedDeal] = useState("");
+  const [targetKind, setTargetKind] = useState<FileTarget["kind"]>("deal");
+  const [targetDeal, setTargetDeal] = useState<DealDetail | null>(null);
+  const [targetRequirement, setTargetRequirement] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [reload, setReload] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const folder = path.at(-1);
+  const editable = session?.role === "editor" || session?.role === "owner";
+
+  useEffect(() => {
+    if (!session) return;
+    let current = true;
+    productApi.listWorkspaceFiles(folder?.id).then(result => {
+      if (!current) return;
+      setListing(result);
+      const requested = new URLSearchParams(window.location.search).get("selected");
+      if (requested && !folder?.id) {
+        const file = result.files.find(item => item.id === requested);
+        if (file) selectFile(file);
+      }
+    }).catch(reason => {
+      if (current) setError(reason instanceof ApiError ? reason.message : "暂时无法读取文件。");
+    });
+    return () => { current = false; };
+  }, [session, folder?.id, reload]);
+
+  function selectFile(file: WorkspaceFile) {
+    setSelected(file);
+    setTitle(file.assessment?.title ?? "");
+    setMoveTo(file.folder_id);
+    setMoving(false);
+  }
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setError("");
+    try { await action(); }
+    catch (reason) { setError(reason instanceof ApiError ? reason.message : "暂时无法完成，请重试。"); }
+    finally { setBusy(false); }
+  }
+
+  async function navigate(next: WorkspaceFolder[]) {
+    setPath(next);
+    setListing(null);
+    setSelected(null);
+  }
+
+  function loadTargets(kind: FileTarget["kind"]) {
+    setTargetKind(kind);
+    setLinkedDeal("");
+    setTargetDeal(null);
+    setTargetRequirement("");
+    return run(async () => {
+      if (kind === "product") {
+        const result = await productApi.getKnowledge();
+        setTargets(result.products.map(product => ({ id: product.id, title: product.name })));
+      } else if (kind === "company") {
+        const result = await productApi.listCompanies({ limit: 100 });
+        setTargets(result.items.map(company => ({ id: company.id, title: company.legal_name })));
+      } else {
+        const result = await productApi.listDeals({ status: "active", limit: 100 });
+        setTargets(result.items);
+      }
+    });
+  }
+
+  return <div className="grid gap-5 text-slate-100">
+    <nav aria-label="文件夹路径" className="flex flex-wrap items-center gap-3">
+      <button type="button" onClick={() => void navigate([])}>全部文件</button>
+      {path.map((entry, index) => <button key={entry.id} type="button"
+        onClick={() => void navigate(path.slice(0, index + 1))}>{entry.name}</button>)}
+    </nav>
+    {editable && <div className="flex flex-wrap items-center gap-3">
+      <button type="button" className={inputStyle} disabled={busy} onClick={() => input.current?.click()}>上传 PDF</button>
+      <input ref={input} type="file" accept=".pdf,application/pdf" hidden onChange={event => {
+        const file = event.target.files?.[0];
+        event.target.value = "";
+        if (file) void run(async () => {
+          selectFile(await productApi.uploadWorkspaceFile(file, folder?.id ?? null));
+          setReload(value => value + 1);
+        });
+      }} />
+      <form className="flex flex-wrap gap-2" onSubmit={event => {
+        event.preventDefault();
+        void run(async () => {
+          await productApi.createWorkspaceFolder(folderName, folder?.id ?? null);
+          setFolderName("");
+          setReload(value => value + 1);
+        });
+      }}>
+        <input className={inputStyle} aria-label="文件夹名称" value={folderName} maxLength={120}
+          onChange={event => setFolderName(event.target.value)} />
+        <button className={inputStyle} disabled={busy || !folderName.trim()}>新建文件夹</button>
+      </form>
+    </div>}
+    {error && <p role="alert" className="text-amber-200">{error}</p>}
+    {busy && <p role="status">正在处理…</p>}
+    <ul className="divide-y divide-slate-700">
+      {listing?.folders.map(entry => <li key={entry.id} className="py-2">
+        <button type="button" onClick={() => void navigate([...path, entry])}>{entry.name} /</button>
+      </li>)}
+      {listing?.files.map(file => <li key={file.id} className="py-2">
+        <button type="button" onClick={() => selectFile(file)}>{file.filename}</button>
+      </li>)}
+    </ul>
+    {listing && !listing.files.length && !listing.folders.length && <p>此文件夹暂无文件。</p>}
+    {selected && <section className="signal-inset grid gap-3 p-4" aria-label="文件详情">
+      <h2 className="text-lg font-semibold">{selected.filename}</h2>
+      <a className="text-sky-300" href={`/api/v1/files/${selected.id}/download`}>下载原始 PDF</a>
+      {selected.links.map(link => <Link className="text-sky-300" key={`${link.kind}:${link.id}`}
+        href={`/${link.kind === "deal" ? "twins" : link.kind === "company" ? "companies" : "knowledge/products"}/${link.id}`}>
+        {link.kind === "deal" ? "打开关联商机" : link.kind === "company" ? "打开关联公司" : "打开关联产品"}
+      </Link>)}
+      {editable && <div className="flex flex-wrap items-center gap-3">
+        <button type="button" className={inputStyle} disabled={busy} onClick={() => void run(async () => {
+          selectFile(await productApi.assessWorkspaceEnquiry(selected.id));
+          setReload(value => value + 1);
+        })}>{selected.assessment?.status === "ready" ? "重新评估" : "评估询盘"}</button>
+        <button type="button" className={inputStyle} onClick={() => setMoving(value => !value)}>移动文件</button>
+        <button type="button" className={inputStyle} disabled={busy} onClick={() => void loadTargets("deal")}>选择关联商机</button>
+        <button type="button" className={inputStyle} disabled={busy} onClick={() => void loadTargets("company")}>关联公司</button>
+        <button type="button" className={inputStyle} disabled={busy} onClick={() => void loadTargets("product")}>关联产品</button>
+      </div>}
+      {moving && <FolderMove folderId={moveTo} setFolderId={setMoveTo} busy={busy} save={() => void run(async () => {
+        selectFile(await productApi.moveWorkspaceFile(selected.id, moveTo));
+        setReload(value => value + 1);
+      })} />}
+      {targets.length > 0 && <form className="flex flex-wrap gap-2" onSubmit={event => {
+        event.preventDefault();
+        if (linkedDeal) void run(async () => selectFile(
+          await productApi.linkWorkspaceFile(selected.id, { kind: targetKind, id: linkedDeal }),
+        ));
+      }}>
+        <select className={inputStyle} aria-label="关联记录" value={linkedDeal} onChange={event => {
+          const value = event.target.value;
+          setLinkedDeal(value);
+          setTargetDeal(null);
+          setTargetRequirement("");
+          if (targetKind === "deal" && value) void run(async () => setTargetDeal(await productApi.getDeal(value)));
+        }}>
+          <option value="">请选择记录</option>
+          {targets.map(deal => <option key={deal.id} value={deal.id}>{deal.title}</option>)}
+        </select>
+        <button className={inputStyle} disabled={!linkedDeal || busy}>关联</button>
+      </form>}
+      {targetDeal && targetDeal.requirements.length > 0 && <div className="flex flex-wrap gap-2">
+        <select className={inputStyle} aria-label="核验要求" value={targetRequirement} onChange={event => setTargetRequirement(event.target.value)}>
+          <option value="">选择要核验的要求</option>
+          {targetDeal.requirements.map(requirement => <option key={requirement.id} value={requirement.id}>{requirement.label}</option>)}
+        </select>
+        <button className={inputStyle} type="button" disabled={busy || !targetRequirement} onClick={() => void run(async () => {
+          selectFile(await productApi.applyWorkspaceFile(selected.id, targetDeal.id, targetRequirement, targetDeal.revision));
+          setTargetDeal(await productApi.getDeal(targetDeal.id));
+          setReload(value => value + 1);
+        })}>核验这份资料</button>
+      </div>}
+      {selected.assessment?.status === "needs_input" && <p>这份文件需要确认用途。可先关联到已有商机。</p>}
+      {selected.assessment?.status === "ready" && <form className="grid gap-3" onSubmit={event => {
+        event.preventDefault();
+        void run(async () => {
+          selectFile(await productApi.approveWorkspaceEnquiry(selected.id, title));
+          setReload(value => value + 1);
+        });
+      }}>
+        <label>商机名称 <input className={inputStyle} value={title} onChange={event => setTitle(event.target.value)} readOnly={!editable} required /></label>
+        <p>{selected.assessment.buyer} · {selected.assessment.market}</p>
+        {selected.assessment.products?.map(product => <p key={product.id}>{product.name}</p>)}
+        {selected.assessment.requirements?.map((requirement, index) => <p key={index}>{requirement}</p>)}
+        <ul className="grid gap-2">{selected.assessment.findings?.map((finding, index) => <li key={index}>
+          <strong>{labels[finding.status] ?? finding.status}</strong> · {finding.explanation}
+        </li>)}</ul>
+        {Array.from(new Set(selected.assessment.sources)).filter(url => /^https?:\/\//i.test(url)).map(url =>
+          <a key={url} className="text-sky-300" href={url} target="_blank" rel="noreferrer">{url}</a>,
+        )}
+        {editable && <button className={inputStyle} disabled={busy || !title.trim()}>确认创建商机</button>}
+      </form>}
+    </section>}
+  </div>;
+}
+
+function FolderMove({ folderId, setFolderId, save, busy }: {
+  folderId: string | null;
+  setFolderId: (id: string | null) => void;
+  save: () => void;
+  busy: boolean;
+}) {
+  const [children, setChildren] = useState<WorkspaceFolder[]>([]);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let current = true;
+    productApi.listWorkspaceFiles(folderId ?? undefined).then(result => {
+      if (current) setChildren(result.folders);
+    }).catch(() => { if (current) setError("暂时无法读取文件夹。"); });
+    return () => { current = false; };
+  }, [folderId]);
+  return <div className="flex flex-wrap items-center gap-3">
+    <button type="button" className={inputStyle} onClick={() => setFolderId(null)}>全部文件</button>
+    {children.map(child => <button key={child.id} type="button" className={inputStyle} onClick={() => setFolderId(child.id)}>{child.name} /</button>)}
+    <button type="button" className={inputStyle} disabled={busy} onClick={save}>移到此处</button>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}

@@ -48,7 +48,7 @@ function AttentionRow({ item }: { item: HomeAttention }) {
   const company = present(item.company);
   const model = present(item.model);
   const title = present(item.title);
-  const action = present(item.action).replace(/^请在飞书补充[：:]\s*/, "补充");
+  const action = present(item.action);
   const status = present(item.label);
   const identity = title || company;
   const heading = [identity, identity === company ? model : ""].filter(Boolean).join(" · ");

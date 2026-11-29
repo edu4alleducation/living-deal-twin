@@ -17,6 +17,7 @@ from app.api.providers import router as providers_router
 from app.api.routes import router
 from app.api.schemas import CONTRACT_ONLY_SCHEMAS, ErrorEnvelope
 from app.api.web_sessions import router as web_session_router
+from app.api.workspace_files import router as files_router
 from app.api.workflows import router as workflow_router
 from app.api.workspace_views import router as workspace_views_router
 from app.db.session import engine
@@ -61,6 +62,7 @@ def create_app() -> FastAPI:
 
     app.include_router(web_session_router)
     app.include_router(conversations_router)
+    app.include_router(files_router)
     app.include_router(workflow_router)
     app.include_router(delivery_router)
     app.include_router(workspace_views_router)

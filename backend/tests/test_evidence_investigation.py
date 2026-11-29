@@ -158,6 +158,46 @@ def test_pause_feishu_reply_catalog_resume_and_atomic_change(webhooks):
     assert "证据核查已更新" in deliveries[-1]["content"]
 
 
+def test_deal_chat_routes_an_answer_to_its_waiting_investigation(webhooks, monkeypatch):
+    from uuid import UUID
+
+    from app.integrations.feishu_workspace_answers import WorkspaceAnswer, WorkspaceQuery
+    from app.services.deal_assistant import reply
+
+    client, settings, _, _, sessions = webhooks
+    requirement_id = setup_measurement(sessions)
+    run_id = UUID(client.post(PATH, json={"requirement_id": str(requirement_id)}).json()["id"])
+    for _ in range(4):
+        assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).status_code == 200
+    assert client.get(PATH).json()["items"][0]["status"] == "waiting"
+
+    def route(*args, waiting_investigations, **kwargs):
+        assert [item["id"] for item in waiting_investigations] == [str(run_id)]
+        return WorkspaceQuery(
+            sources=[], terms=[], portfolio=False, date_order="updated",
+            investigation_reply=run_id if args[1].startswith("Use") else None,
+        )
+
+    monkeypatch.setattr("app.integrations.feishu_workspace_answers.plan_workspace_question", route)
+    monkeypatch.setattr("app.integrations.feishu_workspace_answers.answer_workspace",
+                        lambda *args, **kwargs: WorkspaceAnswer("还在核查。"))
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        workspace = db.get(Workspace, deal.workspace_id)
+        request = {"deal": deal, "attachment": None, "workspace": workspace}
+        inquiry = reply(db, settings, ACTOR_IDENTITY, None, text="What is missing?",
+                        request_id=uuid4(), **request)
+        assert inquiry.text == "还在核查。"
+        assert db.get(CaseJob, run_id).status == "waiting"
+        answer = "Use the report filed by QA yesterday."
+        receipt = reply(db, settings, ACTOR_IDENTITY, None, text=answer,
+                        request_id=uuid4(), **request)
+        assert "继续核查" in receipt.text
+        run = db.get(CaseJob, run_id)
+        assert run.status == "queued"
+        assert run.result_payload["reply"] == answer
+
+
 def test_provider_backoff_is_durable_and_reset_rejects_stale_work(webhooks):
     client, settings, _, _, sessions = webhooks
     requirement_id = setup_measurement(sessions, mode="zhida")

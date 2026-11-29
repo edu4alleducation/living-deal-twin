@@ -278,6 +278,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
               <button ref={menuButtonRef} type="button" className="rail-avatar" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen(open => !open)}>{state.session.user.display_name.slice(0,1)}</button>
               <div id="workspace-user-menu" role="menu" aria-label="用户菜单" data-open={menuOpen} aria-hidden={!menuOpen} inert={!menuOpen} className="motion-menu workspace-account-menu">
                 <div className="account-identity"><p>{state.session.user.display_name}</p><p>{state.session.workspace.name}</p></div>
+                <Link href="/files" role="menuitem"><Icon name="file" size={17} />文件</Link>
                 <Link href="/settings" role="menuitem"><Icon name="sliders" size={17} />工作区设置</Link>
                 <button type="button" role="menuitem" onClick={() => void logout()}><Icon name="logout" size={17} />退出登录</button>
                 {state.session.role === "owner" && state.source === "backend" ? <DealResetButton key={state.session.workspace.id} workspaceName={state.session.workspace.name} demo={state.session.capabilities.includes("demo_reset")} /> : null}

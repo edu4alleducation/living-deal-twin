@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.api.providers import _research_evidence
@@ -25,6 +25,7 @@ from app.db.models import (
     FindingEvidence,
     Opportunity,
     Product,
+    SourceSnapshot,
     Workspace,
     utc_now,
 )
@@ -56,6 +57,9 @@ PACKING_UNIT = re.compile(
 SOLID_WOOD = re.compile(
     r"(?im)^([^\n]{0,100}(?:solid[ -]wood|raw[ -]wood|Massivholz|实木)[ -]*"
     r"(?:crate|pallet|dunnage|kiste|palette|木箱|箱|托盘|垫木)[^\n]{0,100})$"
+)
+EXPLICIT_SOLID_WOOD = re.compile(
+    r"(?im)^[ \t]*(?:treated |untreated )?solid[ -]wood (?:crate|pallet|dunnage)\b"
 )
 PACKING_TOPIC = re.compile(
     r"ISPM[ -]*15|\bIPPC\b|wood[ -]packaging|(?:crate|pallet|warehouse|packing) inspection"
@@ -134,12 +138,21 @@ def scan(
     if not eligible:
         return None
     candidates = []
+    units = packing_units(passage)
     for rule in eligible:
-        facts = re.search(rule["fact_pattern"], passage, re.MULTILINE) or SOLID_WOOD.search(passage)
-        units = packing_units(passage)
+        wood_packaging = rule["key"] == "eu.wood-packaging.ispm15"
+        explicit = re.search(rule["fact_pattern"], passage, re.MULTILINE) or (
+            EXPLICIT_SOLID_WOOD.search(passage) if wood_packaging else None
+        )
+        facts = explicit or (SOLID_WOOD.search(passage) if wood_packaging else None)
         if facts:
             candidates.append(
-                (rule, facts[0].strip(), next(iter(units)) if len(units) == 1 else None)
+                (
+                    rule,
+                    facts[0].strip(),
+                    next(iter(units)) if len(units) == 1 else None,
+                    bool(explicit),
+                )
             )
     if not candidates:
         # Intake still performs its existing general market search for these enquiries.
@@ -157,17 +170,17 @@ def scan(
     trade_terms = sorted(
         set(re.findall(r"\b[A-Z]{3}\b", " ".join(TERM_LINE.findall(passage)))) & TERMS.keys()
     )
-    material = " ".join(quote.partition(":")[2].strip() for _, quote, _ in candidates)[:100]
+    material = " ".join(quote for _, quote, _, _ in candidates)[:100]
     queries = (
         f"{origin} 出口{destination} {product[:60]} 商用设备 运输包装 进口资料 合规",
         f"{origin}出口{destination} 工业设备 包装 合规 出口商 {' '.join(trade_terms)} {material}",
         f"{origin}工业机械设备出口{destination} 企业采购 运输包装 进口商 出口方 合规",
     )
-    pending = {rule["key"] for rule, _, _ in candidates if rule["key"] not in known}
+    pending = {rule["key"] for rule, _, _, _ in candidates if rule["key"] not in known}
     matches: dict[str, tuple[ProviderResult, ProviderItem]] = {}
     for query in queries:
         result = provider.zhihu(query, 5)
-        for rule, _, _ in candidates:
+        for rule, _, _, _ in candidates:
             if rule["key"] not in pending:
                 continue
             for item in result.items:
@@ -182,12 +195,13 @@ def scan(
         if not pending:
             break
     gaps = []
-    for rule, quote, unit in candidates:
+    for rule, quote, unit, explicit in candidates:
         if rule["key"] in matches:
             result, lead = matches[rule["key"]]
             gaps.append(Gap(rule, quote, unit, result, lead))
-        elif rule["key"] in known:
+        elif rule["key"] in known or explicit:
             gaps.append(Gap(rule, quote, unit, None, None))
+            pending.discard(rule["key"])
     # Even a successful result with no sufficiently grounded lead leaves the fact unverified.
     return Scan(gaps, not pending)
 
@@ -226,6 +240,7 @@ def attach_scan(db: Session, deal: Deal, scan_result: Scan, enquiry: Evidence) -
             rule["source"][1],
             quote=rule["official_excerpt"],
             summary=rule["detail"],
+            metadata={"curated_reference": True},
         )
         reference = ProviderResult("eu_trade", "ok", "", utc_now(), [official])
         official_evidence = _research_evidence(db, deal, official, reference)[0]
@@ -431,31 +446,41 @@ def try_proof(
     checks = _packing_checks(db, twin)
     rules = db.scalars(
         select(ComplianceLibrary).where(
-            ComplianceLibrary.kind == "learned",
-            ComplianceLibrary.workspace_id == actor.workspace_id,
+            or_(
+                (ComplianceLibrary.kind == "learned")
+                & (ComplianceLibrary.workspace_id == actor.workspace_id),
+                (ComplianceLibrary.kind == "authority") & ComplianceLibrary.workspace_id.is_(None),
+            ),
         )
     )
-    scoped = [
-        (row.payload, checks[_check_key(row.payload)])
+    scoped = {
+        key: (row.payload, checks[key])
         for row in rules
-        if _check_key(row.payload) in checks
-    ]
+        if (key := _check_key(row.payload)) in checks
+    }
     if len(scoped) != 1:
         return None
-    rule, old = scoped[0]
+    ((rule, old),) = scoped.values()
     if old.status == "met":
         if not passage:
             return None
         raise APIError(409, "feishu_report_resolved", "此包装资料已核对。")
     expected = _expected_unit(db, old, rule)
-    simulated = "hualan_elbe_demo_profile" in _current_findings(db, twin)
+    opportunity = db.get(Opportunity, twin.opportunity_id)
+    source = db.get(SourceSnapshot, opportunity.source_snapshot_id) if opportunity else None
+    simulated = bool(
+        (source and source.provenance == "synthetic")
+        or "hualan_elbe_demo_profile" in _current_findings(db, twin)
+    )
+    if demo and not simulated:
+        raise APIError(422, "simulation_packing_scope", "演练装箱记录仅可用于演练询盘。")
     quote = ""
     accepted = False
     mismatch = bool(expected and len(units) == 1 and expected not in units)
     if not expected or units != {expected}:
         reason = "包装单元编号与本商机不一致或无法唯一确认。"
     elif demo and simulated:
-        mark = re.search(rule["evidence_pattern"], passage)
+        mark = re.search(rule["evidence_pattern"], passage) or OBSERVED_MARK.search(passage)
         accepted = mark is not None
         quote = mark[0].strip() if mark else ""
         reason = rule["missing_message"]

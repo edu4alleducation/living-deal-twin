@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { CollectionPagination } from "@/components/collection-pagination";
-import { WorkspaceShell } from "@/components/app-shell";
+import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type {
   CompanyClaim as Claim,
@@ -26,6 +26,8 @@ import {
 } from "@/components/ui";
 import { regionLabel, shortRecordId } from "@/lib/display-format";
 
+import { RecordIntakeButton, RecordSources } from "@/components/workspace-record-intake";
+import { PartnerDealIntake } from "@/components/partner-deal-intake";
 import styles from "./company-profile-workspace.module.css";
 
 const DEAL_PAGE_SIZE = 10;
@@ -527,6 +529,8 @@ function CompanyProfileLayout({
   const description = company.description?.trim() ?? "";
   const contextStart = description.indexOf("当前正在");
   const companyDescription = contextStart > 0 ? description.slice(0, contextStart).trim() : description;
+  const { session, source } = useSession();
+  const canEdit = source === "backend" && (session?.role === "owner" || session?.role === "editor");
   const companyContext = contextStart > 0 ? description.slice(contextStart).trim() : null;
   const hasHeroFacts = Boolean(companyContext || company.jurisdiction || company.identifiers.length);
 
@@ -547,6 +551,10 @@ function CompanyProfileLayout({
               </div>
             </div>
           </div>
+          {canEdit ? <div className={styles.recordActions}>
+            <RecordIntakeButton kind="company" recordId={company.id} label="复核并更新公司资料" onSaved={reload} />
+            {session?.workspace.primary_company_id !== company.id ? <PartnerDealIntake company={company} /> : null}
+          </div> : null}
         </div>
 
         {hasHeroFacts ? <div className={styles.heroFacts}>
@@ -579,6 +587,7 @@ function CompanyProfileLayout({
         </div> : description ? null : <p className={styles.compactEmpty}><span>公司资料：</span>公司简介未提供，暂无更多公司资料</p>}
       </section>
 
+      {source === "backend" ? <RecordSources kind="company" recordId={company.id} /> : null}
       <section className={styles.relatedPanel} aria-labelledby="related-twins-heading">
         <div className={styles.sectionHeading}>
           <div className={styles.sectionTitleGroup}>

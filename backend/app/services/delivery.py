@@ -610,7 +610,10 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
     db.add(DealEvent(
         id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, revision=deal.revision,
         sequence=1, kind=kind, actor_id=receipt.actor, occurred_at=receipt.at,
-        payload_json={"message_id": receipt.message_id, "summary": receipt.text or ""},
+        payload_json={
+            "message_id": receipt.message_id, "summary": receipt.text or "",
+            **({"evidence_id": str(receipt.document_id)} if isinstance(receipt, CompletionReceipt) else {}),
+        },
     ))
     db.flush()
 
@@ -784,6 +787,28 @@ def decide_quote(
         kind = "delivery.buyer_confirmed"
     save(db, deal, record, receipt, kind)
     return case_view(db, deal), kind
+
+
+def complete_order(
+    db: Session, actor: Identity, deal: Deal, revision: int, document_id: UUID, reason: str,
+) -> DeliveryCase:
+    require_revision(deal, revision)
+    record = record_for(deal)
+    if record.completion:
+        raise APIError(409, "delivery_completed", "订单已交付。")
+    if not record.order or deal.commercial_stage != "won":
+        raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
+    document = db.scalar(select(EvidenceDocument).where(
+        EvidenceDocument.id == document_id, EvidenceDocument.workspace_id == deal.workspace_id,
+        EvidenceDocument.deal_id == deal.id, EvidenceDocument.review_state == "accepted",
+    ))
+    if document is None or not reason.strip():
+        raise APIError(422, "delivery_receipt_required", "请关联已审核的签收单并填写确认依据。")
+    receipt = CompletionReceipt(actor=actor.user_id, at=utc_now(), document_id=document.id, text=reason.strip())
+    record.completion = receipt
+    record.latest_update = receipt
+    save(db, deal, record, receipt, "delivery.completed")
+    return case_view(db, deal)
 
 
 def candidate(order: ScheduledOrder, slot: TestSlot, *, fastest: bool = False) -> Assignment | None:

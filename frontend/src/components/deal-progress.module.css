@@ -1,0 +1,59 @@
+.progress {
+  --path-blue: #4ea8ff;
+  --branch-yellow: #ffe34f;
+  --terminal-green: #4ce6a4;
+  --terminal-red: #ff777f;
+  display: grid;
+  gap: 20px;
+  max-width: 1080px;
+}
+
+.header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 18px; }
+.header h2 { margin: 0; color: #eef3fa; font-size: 19px; font-weight: 600; }
+.legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 0; color: #b9c8db; font-size: 12px; list-style: none; }
+.legend li { display: flex; align-items: center; gap: 7px; }
+.solid, .dashed { width: 18px; border-top: 2px solid var(--path-blue); }
+.dashed { border-top-style: dashed; }
+.issue { width: 8px; height: 8px; border-radius: 50%; background: var(--branch-yellow); box-shadow: 0 0 8px #ffe34f80; }
+.layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+.route, .detail, .log { min-width: 0; border: 1px solid #597d9b50; border-radius: 12px; background: #121e2c9e; }
+.route, .detail { padding: 18px; }
+.detail { position: sticky; top: 16px; }
+.path, .branches, .logList { margin: 0; padding: 0; list-style: none; }
+.step { position: relative; min-width: 0; }
+.step:not(:last-child) { padding-bottom: 10px; }
+.step:not(:last-child)::after { content: ""; position: absolute; inset: 27px auto -18px 17px; border-left: 2px solid var(--path-blue); pointer-events: none; }
+.node { position: relative; z-index: 1; display: flex; width: 100%; min-width: 0; min-height: 46px; align-items: center; gap: 13px; padding: 8px 9px; border: 1px solid transparent; border-radius: 7px; color: #e8f2ff; text-align: left; overflow-wrap: anywhere; }
+.node:hover, .node[aria-pressed="true"] { border-color: #67a6d975; background: #18406946; }
+.marker { display: block; flex: none; width: 14px; height: 14px; border: 2px solid var(--path-blue); border-radius: 50%; background: #16273b; }
+.node[aria-pressed="true"] .marker { background: var(--path-blue); }
+.node[data-tone="issue"] { color: var(--branch-yellow); }
+.node[data-tone="issue"] .marker { border-color: var(--branch-yellow); background: var(--branch-yellow); box-shadow: 0 0 11px #ffe34fbd, 0 0 3px white; }
+.node[data-tone="success"] { color: var(--terminal-green); }
+.node[data-tone="success"] .marker { border-color: var(--terminal-green); background: var(--terminal-green); }
+.node[data-tone="lost"] { color: var(--terminal-red); }
+.node[data-tone="lost"] .marker { border-color: var(--terminal-red); background: var(--terminal-red); }
+.branches { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr)); gap: 9px; margin-left: 17px; padding: 13px 0 2px 16px; border-left: 2px dashed var(--path-blue); }
+.option { min-width: 0; min-height: 40px; border: 1px dashed var(--path-blue); border-radius: 7px; color: #c6e4ff; font-size: 13px; }
+.option button, .option span { display: flex; gap: 8px; align-items: center; justify-content: space-between; width: 100%; min-height: 38px; padding: 6px 9px; text-align: left; overflow-wrap: anywhere; }
+.option button:hover { background: #18406964; }
+.option svg { flex: none; }
+.label, .detail dt, .older, .empty { margin: 0; color: #a8bdd5; font-size: 12px; }
+.older { margin: 0 0 6px 8px; }
+.detail h3 { margin: 3px 0 12px; font-size: 16px; color: #edf5ff; font-weight: 650; }
+.detail dl { display: grid; margin: 0; gap: 12px; }
+.detail dl > div { display: grid; grid-template-columns: minmax(74px, auto) minmax(0, 1fr); gap: 6px; }
+.detail dd { margin: 0; color: #e1e9f3; font-size: 13px; overflow-wrap: anywhere; }
+.evidence { display: inline-flex; align-items: center; gap: 5px; margin-right: 7px; color: #8acaff; text-decoration: underline; text-underline-offset: 3px; }
+.log { padding: 0 16px 12px; }
+.log > summary { cursor: pointer; padding-top: 12px; color: #dceaff; font-size: 14px; font-weight: 650; }
+.log > :is(button, p, ol) { margin-top: 12px; }
+.logList li { display: grid; gap: 4px; border-top: 1px solid #597d9b50; padding: 9px 0; overflow-wrap: anywhere; }
+.logList li div { display: flex; flex-wrap: wrap; gap: 6px 14px; color: #a8bdd5; font-size: 12px; }
+.logList li p { margin: 0; color: #e1e9f3; font-size: 14px; }
+.progress :is(button, summary):focus-visible { outline: 2px solid #9dceff; outline-offset: 2px; }
+@media (max-width: 720px) {
+  .layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .route, .detail { padding: 12px; }
+  .detail { position: static; }
+}

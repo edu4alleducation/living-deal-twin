@@ -328,6 +328,11 @@ def _parse_callback(payload: dict[str, Any], event_type: str) -> Callback | None
             reference = _identifier(json_object(event.get("context")).get("open_message_id"))
             if chosen and reference:
                 command = ("workflow_choice", {"workflow": chosen, "reply_to": reference})
+        if event.get("host") == "im_message" and operation == "enquiry_approval":
+            file_id = _uuid(value.get("file_id"))
+            reference = _identifier(json_object(event.get("context")).get("open_message_id"))
+            if file_id and reference:
+                command = ("enquiry_approval", {"file_id": str(file_id), "draft_message": reference})
         if event.get("host") == "im_message" and deal_id:
             if operation == "open_deal":
                 command = ("open_deal", {"deal_id": str(deal_id)})
@@ -1242,13 +1247,52 @@ def _enquiry(
                 "file_key": file_key, "filename": filename,
             }
             return _card(
-                "请选择业务流程", "已读取买方询盘。选一个流程后创建商机。",
+                "请选择业务流程", "已读取买方询盘。选一个流程后查看评估。",
                 buttons=[_button(WORKFLOWS[key]["label"], {"type": "callback", "value": {
                     "operation": "workflow_choice", "workflow": key,
                 }}) for key in enabled if key in WORKFLOWS],
             )
         from app.services.enquiry_intake import prepare_enquiry
 
+        if enquiry is not None and workspace is not None:
+            from app.db.workspace_files import WorkspaceFile
+            from app.services.enquiry_drafts import assess_file
+
+            workspace = db.scalar(select(Workspace).where(Workspace.id == job.workspace_id)
+                                  .with_for_update().execution_options(populate_existing=True))
+            if (workspace.setup or {}).get("generation") != job.parameters.get("workspace_generation"):
+                raise APIError(409, "feishu_workspace_cleared", "工作区已清空，请重新开始。")
+            draft_file = db.scalar(select(WorkspaceFile).where(
+                WorkspaceFile.workspace_id == workspace.id,
+                WorkspaceFile.private_to == identity.user_id,
+                WorkspaceFile.digest == digest,
+                WorkspaceFile.assessment["status"].as_string() == "ready",
+                WorkspaceFile.assessment["inputs"]["workflow_key"].as_string().is_not_distinct_from(workflow_key),
+            ).limit(1))
+            if draft_file is None:
+                draft_file = WorkspaceFile(
+                    workspace_id=workspace.id, uploaded_by=identity.user_id,
+                    private_to=identity.user_id, filename=filename or "询盘.pdf",
+                    digest=digest, data=file, links=[],
+                )
+                db.add(draft_file)
+                db.flush()
+                assess_file(db, settings, identity, provider, draft_file, workspace,
+                            enquiry=enquiry, workflow_key=workflow_key)
+            draft = draft_file.assessment
+            job.parameters = {
+                **job.parameters, "assessment_file_id": str(draft_file.id), "document_context": True,
+            }
+            return _card(
+                "询盘待审核", draft["title"],
+                sections=(("核验结果", _card_bullets([item["explanation"] for item in draft["findings"][:8]])),),
+                buttons=[
+                    _button("查看完整评估", {"type": "open_url", "default_url": f"{settings.web_base_url}/files?selected={draft_file.id}"}),
+                    _button("确认创建商机", {"type": "callback", "value": {
+                        "operation": "enquiry_approval", "file_id": str(draft_file.id),
+                    }}),
+                ],
+            )
         research, prepared = prepare_enquiry(db, settings, identity, provider, parsed, enquiry, workspace)
         workspace = db.scalar(select(Workspace).where(Workspace.id == job.workspace_id)
                               .with_for_update().execution_options(populate_existing=True))
@@ -1815,6 +1859,41 @@ def _response_for(
     )
     if _reset_thread(db, job, identity.workspace_id):
         return _text(f"此讨论关联的商机已清空。请从工作区开始新商机：{settings.web_base_url}/twins")
+    if job.operation == "enquiry_approval":
+        from app.db.workspace_files import WorkspaceFile
+        from app.integrations.feishu_documents import CHECK
+        from app.services.enquiry_drafts import approve_file
+
+        if identity.role not in {"owner", "editor"}:
+            raise APIError(403, "feishu_enquiry_forbidden", "你没有创建商机的权限。")
+        file_id = job.parameters["file_id"]
+        draft_job = db.scalar(select(FeishuInbox).where(
+            FeishuInbox.workspace_id == identity.workspace_id,
+            FeishuInbox.chat_id == job.chat_id,
+            FeishuInbox.app_id == job.app_id,
+            FeishuInbox.tenant_key == job.tenant_key,
+            FeishuInbox.parameters["assessment_file_id"].as_string() == file_id,
+            FeishuInbox.parameters["sent_message_id"].as_string() == job.parameters["draft_message"],
+            FeishuInbox.finished_at.is_not(None),
+        ).limit(1))
+        file = db.get(WorkspaceFile, uuid.UUID(file_id)) if draft_job else None
+        if not file or file.workspace_id != identity.workspace_id or file.uploaded_by != identity.user_id:
+            raise APIError(404, "feishu_enquiry_unavailable", "询盘评估不可用。")
+        db.scalar(select(Workspace.id).where(Workspace.id == identity.workspace_id).with_for_update())
+        db.refresh(file)
+        draft_inputs = (file.assessment or {}).get("inputs") or {}
+        enquiry = draft_inputs.get("enquiry") or {}
+        twin = approve_file(db, identity, file)
+        job.operation = "create_enquiry"
+        job.parameters = {
+            **job.parameters, "deal_id": str(twin.id), "workflow": "performance",
+            "parent_id": draft_job.parameters["parent_id"], "enquiry_sha256": file.digest,
+            "simulated": draft_inputs.get("simulated", False),
+            "buyer_contact": enquiry.get("buyer_contact"),
+            "finding_key": CHECK if enquiry.get("criterion") else
+                           "buyer_document_1" if enquiry.get("documents") else None,
+        }
+        return _document_intake_card(db, settings, twin)
     if job.operation == "workflow_choice":
         if identity.role not in {"owner", "editor"}:
             raise APIError(403, "feishu_enquiry_forbidden", "你没有创建商机的权限。")

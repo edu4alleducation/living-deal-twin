@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 test.use({ launchOptions: { args: ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"] } });
 test.setTimeout(120_000);
 
-const twin = "/twins/10000000-0000-4000-8000-000000000002";
+const twin = "/twins/10000000-0000-4000-8000-000000000002?view=overview";
 
 type AlphaStats = {
   width: number;

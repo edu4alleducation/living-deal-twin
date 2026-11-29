@@ -112,7 +112,7 @@ def _allowed(db: Session, settings: dict, deal: Deal) -> bool:
                 Evidence.workspace_id == deal.workspace_id,
                 Evidence.deal_id == deal.id,
                 SourceSnapshot.workspace_id == deal.workspace_id,
-                SourceSnapshot.source_system == "feishu_pdf",
+                SourceSnapshot.source_system.in_(("feishu_pdf", "uploaded_pdf")),
                 SourceSnapshot.content_sha256.in_(enquiry_digests),
             )
             .limit(1)

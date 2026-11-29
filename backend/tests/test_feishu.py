@@ -123,6 +123,8 @@ def webhooks(tmp_path, monkeypatch):
             connection.execute(text(f"CREATE SCHEMA {schema}"))
     else:
         engine = create_engine(f"sqlite:///{tmp_path / 'feishu.db'}")
+    from app.api import conversations, delivery, routes, workflows, workspace_files, workspace_views
+
     Base.metadata.create_all(engine)
     sessions = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
     with sessions() as db:
@@ -132,13 +134,12 @@ def webhooks(tmp_path, monkeypatch):
     app = FastAPI()
     app.add_exception_handler(APIError, api_error_handler)
     app.include_router(feishu.router)
-    from app.api import conversations, delivery, routes, workflows, workspace_views
-
     app.include_router(routes.router)
     app.include_router(workflows.router)
     app.include_router(workspace_views.router)
     app.include_router(delivery.router)
     app.include_router(conversations.router)
+    app.include_router(workspace_files.router)
     app.dependency_overrides[get_current_identity] = lambda: Identity(
         DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", str(DEMO_USER_ID)
     )
@@ -1057,7 +1058,11 @@ def test_document_workflow(
         )
 
     enquiry("om_ax_enquiry", minimum)
-    card = send(_message("ax_create", {"text": "/create-twin"}), "om_ax_enquiry")
+    send(_message("ax_create", {"text": "/create-twin"}), "om_ax_enquiry")
+    assert "询盘待审核" in deliveries[-1]["content"]
+    approve_intake_card(client, deliveries, deliveries[-1])
+    card = "om_" + deliveries[-1]["uuid"]
+    original_case_card = card
     expected_market = {"Canada": "加拿大", "Australia": "澳大利亚"}[country]
     assert (
         json.loads(deliveries[-1]["content"])["header"]["title"]["content"]
@@ -1268,8 +1273,7 @@ def test_document_workflow(
                 assert queued.parameters["reply_to"] == initial_card
                 assert "upload_data" not in queued.parameters
 
-        assert f"/twins/{twin_id}" in deliveries[0]["content"]
-        initial_card = "om_" + deliveries[0]["uuid"]
+        initial_card = original_case_card
         wrong = settings.files["/open-apis/im/v1/messages/om_mismatch/resources/file_source"]
         web_upload("wrong.pdf", wrong)
         assert "报告未匹配" in deliveries[-1]["content"]
@@ -1550,6 +1554,7 @@ def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
         "body": {"content": json.dumps(enquiry)},
     }
     deliver(_message("dt93_create", {"text": "/start"}), enquiry_id)
+    approve_intake_card(client, deliveries, deliveries[-1])
     card_id = "om_" + deliveries[-1]["uuid"]
     intake = json.loads(deliveries[-1]["content"])
     deal_url = intake["body"]["elements"][-1]["behaviors"][0]["default_url"]
@@ -1676,6 +1681,7 @@ def test_manual_and_certificate_are_independent_requirements(webhooks):
     create["event"]["message"]["parent_id"] = enquiry_id
     client.post(f"{ROOT}/events", json=create)
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    approve_intake_card(client, deliveries, deliveries[-1])
     card = json.loads(deliveries[-1]["content"])
     assert "Prepared Supplier Simulation" in deliveries[-1]["content"]
     link = card["body"]["elements"][-1]["behaviors"][0]["default_url"]
@@ -2044,7 +2050,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
             event["event"]["message"]["parent_id"] = parent
         return send(event)
 
-    intake = reply("enquiry_eu", data, None)
+    intake = approve_intake_card(client, deliveries, reply("enquiry_eu", data, None))
     if not matching_dossier:
         assert "EUR-Lex 官方合规 ⚠️" in intake["content"]
     anchor = "om_" + intake["uuid"]
@@ -2829,6 +2835,29 @@ def test_start_replied_to_text_prompts_for_a_pdf_without_creating_a_twin(webhook
     assert downloads == []
 
 
+def approve_intake_card(client, deliveries, card):
+    if "询盘待审核" not in card["content"]:
+        return card
+    content = json.loads(card["content"])
+    action = next(
+        behavior["value"]
+        for element in content["body"]["elements"]
+        for behavior in element.get("behaviors", [])
+        if behavior.get("type") == "callback"
+    )
+    event = {
+        "schema": "2.0",
+        "header": {"event_id": "approved-" + card["uuid"], "event_type": "card.action.trigger",
+                   "app_id": APP, "tenant_key": TENANT, "token": TOKEN},
+        "event": {"host": "im_message", "operator": {"open_id": ACTOR, "tenant_key": TENANT},
+                  "context": {"open_chat_id": CHAT, "open_message_id": "om_" + card["uuid"]},
+                  "action": {"value": action}},
+    }
+    assert client.post(f"{ROOT}/cards", json=event).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    return deliveries[-1]
+
+
 def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
     from app.services.documents import parse_enquiry_pdf
 
@@ -2912,6 +2941,10 @@ def test_standalone_pdf_conversation_and_flagged_contact_rejection(webhooks):
             },
         },
     })
+    assert "询盘待审核" in card["content"]
+    with sessions() as db:
+        assert db.scalar(select(Deal).where(Deal.id != SYNTHETIC_DEAL_ID)) is None
+    card = approve_intake_card(client, deliveries, card)
     assert "暂停报价" in card["content"] and "Lin Example" in card["content"]
     assert "反制裁名单、政治公众人物 PEP" in card["content"]
     assert "知乎负面新闻 · 买方企业 ✅" in card["content"]
@@ -3096,7 +3129,7 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
             "criterion": {"model": "HL-F160", "metric": "water flow", "value": 250,
                           "unit": "gpm", "conditions": ["100 psi net pressure"], "quote": criterion},
         }}
-        card = upload(label, file)
+        card = approve_intake_card(client, deliveries, upload(label, file))
         assert "商机已创建" in card["content"]
         with sessions() as db:
             row = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry")

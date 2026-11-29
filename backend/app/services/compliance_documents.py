@@ -25,6 +25,7 @@ from app.db.models import (
     Product,
     Requirement,
     SourceSnapshot,
+    Workspace,
 )
 from app.db.workflows import EvidenceDocument
 from app.integrations.due_diligence import market_key
@@ -67,6 +68,8 @@ _MARKET_ALIASES = {
     "SGP": "SG",
     "USA": "US",
 }
+COMPLIANCE_UPLOADS = "compliance_uploads"
+
 _REFERENCE_PRIORITIES = {"baseline": 0, "authority": 1, "learned": 2, "evidence": 3}
 
 
@@ -99,6 +102,8 @@ class ComplianceDocument:
     base_in_workspace: bool = False
     base_twin_ids: set[uuid.UUID] = field(default_factory=set)
     link_override: list[uuid.UUID] | None = None
+    direct_companies: set[str] = field(default_factory=set)
+    direct_products: set[str] = field(default_factory=set)
     origins: set[str] = field(default_factory=set)
     search_matched: bool = False
     in_workspace: bool = False
@@ -378,6 +383,45 @@ def _learned_records(rows: list[ComplianceLibrary]) -> list[ComplianceDocument]:
     return result
 
 
+def _uploaded_records(db: Session, workspace_id: uuid.UUID) -> list[ComplianceDocument]:
+    uploads = db.scalar(
+        select(Workspace.setup[COMPLIANCE_UPLOADS]).where(
+            Workspace.id == workspace_id,
+        )
+    )
+    if not isinstance(uploads, dict):
+        return []
+    result = []
+    for canonical_id, payload in uploads.items():
+        file_id = payload["workspace_file_id"]
+        country = country_key(payload.get("jurisdiction"))
+        result.append(
+            ComplianceDocument(
+                id=canonical_id,
+                title=payload["title"],
+                description=payload["detail"],
+                document_type="uploaded_pdf",
+                countries={country} if country else set(),
+                aliases={canonical_id},
+                base_in_workspace=True,
+                origins={"upload"},
+                direct_companies=set(payload.get("company_ids", [])),
+                direct_products=set(payload.get("product_ids", [])),
+                sources=[
+                    DocumentSource(
+                        id=file_id,
+                        label=payload["filename"],
+                        url=f"/api/v1/files/{file_id}/download?inline=true",
+                        document_id=file_id,
+                        quote=payload.get("quote"),
+                        page_index=payload.get("page_index"),
+                    )
+                ],
+            )
+        )
+    return result
+
+
 @dataclass(frozen=True)
 class _EvidenceRow:
     evidence_id: uuid.UUID
@@ -404,7 +448,8 @@ def _company_matches(workspace_id: uuid.UUID, deal_id: Any, needle: str) -> Any:
     manufacturer = exists(
         select(Company.id).where(
             Company.workspace_id == workspace_id,
-            Company.id == select(Deal.manufacturer_company_id)
+            Company.id
+            == select(Deal.manufacturer_company_id)
             .where(Deal.workspace_id == workspace_id, Deal.id == deal_id)
             .scalar_subquery(),
             Company.legal_name.ilike(needle),
@@ -595,13 +640,15 @@ def _deal_metadata(
         .where(Deal.workspace_id == workspace_id, Deal.id.in_(ids))
     ).all()
     company_links = union_all(
-        select(Deal.id.label("deal_id"), Company.id.label("company_id"), Company.legal_name).join(
+        select(Deal.id.label("deal_id"), Company.id.label("company_id"), Company.legal_name)
+        .join(
             Company,
             and_(
                 Company.id == Deal.manufacturer_company_id,
                 Company.workspace_id == Deal.workspace_id,
             ),
-        ).where(Deal.workspace_id == workspace_id, Deal.id.in_(ids)),
+        )
+        .where(Deal.workspace_id == workspace_id, Deal.id.in_(ids)),
         select(DealParty.deal_id, Company.id, Company.legal_name)
         .join(
             Company,
@@ -613,8 +660,9 @@ def _deal_metadata(
         .where(DealParty.workspace_id == workspace_id, DealParty.deal_id.in_(ids)),
     ).subquery()
     company_rows = db.execute(
-        select(company_links.c.deal_id, company_links.c.company_id, company_links.c.legal_name)
-        .order_by(company_links.c.deal_id, company_links.c.legal_name, company_links.c.company_id)
+        select(
+            company_links.c.deal_id, company_links.c.company_id, company_links.c.legal_name
+        ).order_by(company_links.c.deal_id, company_links.c.legal_name, company_links.c.company_id)
     ).all()
     companies: dict[uuid.UUID, list[tuple[str, str]]] = {}
     for deal_id, company_id, label in company_rows:
@@ -651,8 +699,10 @@ def _add_evidence_records(
             snapshot_id=row.source_snapshot_id,
             content_sha256=row.content_sha256,
         )
-        document_type = "uploaded_pdf" if row.document_id else (
-            "external_reference" if row.source_url else "source_excerpt"
+        document_type = (
+            "uploaded_pdf"
+            if row.document_id
+            else ("external_reference" if row.source_url else "source_excerpt")
         )
         title = row.filename or row.summary or row.source_system or str(row.evidence_id)
         record = records.get(document_id)
@@ -716,6 +766,8 @@ def _merge_records(records: dict[str, ComplianceDocument], incoming: ComplianceD
     existing.twins.update(incoming.twins)
     existing.products.update(incoming.products)
     existing.companies.update(incoming.companies)
+    existing.direct_companies.update(incoming.direct_companies)
+    existing.direct_products.update(incoming.direct_products)
     existing.search_matched = existing.search_matched or incoming.search_matched
 
 
@@ -770,7 +822,45 @@ def _apply_links(
         for twin_id in record.link_override
     ]
     metadata = _deal_metadata(db, workspace_id, linked_ids)
+    company_ids = {
+        uuid.UUID(value) for record in records.values() for value in record.direct_companies
+    }
+    product_ids = {
+        uuid.UUID(value) for record in records.values() for value in record.direct_products
+    }
+    company_names = (
+        dict(
+            (str(identifier), name)
+            for identifier, name in db.execute(
+                select(Company.id, Company.legal_name).where(
+                    Company.workspace_id == workspace_id,
+                    Company.id.in_(company_ids),
+                )
+            )
+        )
+        if company_ids
+        else {}
+    )
+    product_names = (
+        dict(
+            (str(identifier), name)
+            for identifier, name in db.execute(
+                select(Product.id, Product.name).where(
+                    Product.workspace_id == workspace_id,
+                    Product.id.in_(product_ids),
+                )
+            )
+        )
+        if product_ids
+        else {}
+    )
     for record in records.values():
+        record.companies.update(
+            {key: company_names[key] for key in record.direct_companies if key in company_names}
+        )
+        record.products.update(
+            {key: product_names[key] for key in record.direct_products if key in product_names}
+        )
         if record.link_override is None:
             continue
         for twin_id in record.link_override:
@@ -799,7 +889,7 @@ def collect_documents(
     global_rows, learned_rows = _load_reference_rows(db, workspace_id)
     for item in _catalogue_records(global_rows):
         _merge_records(records, item)
-    for item in _learned_records(learned_rows):
+    for item in [*_learned_records(learned_rows), *_uploaded_records(db, workspace_id)]:
         _merge_records(records, item)
 
     evidence_rows = _evidence_rows(db, workspace_id, q=q)
@@ -823,8 +913,9 @@ def hydrate_quotes(
     if not evidence_ids:
         return
     rows = db.execute(
-        select(Evidence.id, Evidence.quote)
-        .where(Evidence.workspace_id == workspace_id, Evidence.id.in_(evidence_ids))
+        select(Evidence.id, Evidence.quote).where(
+            Evidence.workspace_id == workspace_id, Evidence.id.in_(evidence_ids)
+        )
     ).all()
     quotes = {evidence_id: quote for evidence_id, quote in rows}
     for record in records:

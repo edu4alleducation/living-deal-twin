@@ -1,6 +1,8 @@
+import type { FileTarget, SavedChat, WorkspaceFile, WorkspaceFileList, WorkspaceFolder } from "./workspace-files";
 import { defaultReadPolicy, readCache, readKey } from "./read-cache";
 import type { components } from "@/lib/generated/api";
-import type { ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters, ComplianceReferenceSearchParams, ComplianceReferenceSaveResult } from "./compliance-types";
+import type { ComplianceEdits, RecordEdits, RecordReview, ReviewKind, WorkspaceRecord, WorkspaceRecordKind } from "./workspace-records";
+import type { ComplianceLibraryItem, ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters, ComplianceReferenceSearchParams, ComplianceReferenceSaveResult } from "./compliance-types";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
 import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, CompanyClaim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
@@ -44,9 +46,11 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
     }
     let response: Response;
     const requestEpoch = authEpoch;
-    const responseTimeoutMs = ['GET', 'HEAD'].includes(init.method ?? 'GET') ? readResponseTimeoutMs : mutationResponseTimeoutMs;
+    const method = init.method ?? "GET";
+    const evaluatesWorkspacePdf = method === "POST" && (path === "/files" || path.startsWith("/workspace/records/"));
+    const responseTimeoutMs = ["GET", "HEAD"].includes(method) || evaluatesWorkspacePdf ? readResponseTimeoutMs : mutationResponseTimeoutMs;
     try {
-        response = await fetch('/api/v1' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(responseTimeoutMs) });
+        response = await fetch('/api/v1' + path, { ...init, headers, credentials: 'same-origin', cache: 'no-store', signal: init.signal ?? AbortSignal.timeout(responseTimeoutMs) });
     }
     catch {
         throw new ApiError(0, 'network_unavailable', '暂时无法连接业务服务，请重试。');
@@ -105,6 +109,32 @@ function readClaims(subject: Subject, status?: ReviewState): Promise<Page<Compan
 }
 
 const uncachedProductApi = {
+    listSavedChats: () => request<SavedChat[]>("/chat/conversations"),
+    reopenChat: (chatId: string) =>
+        request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(chatId)}/reopen`, { method: "POST" }),
+    listWorkspaceFiles: (folderId?: string) =>
+        request<WorkspaceFileList>("/files" + query({ folder_id: folderId })),
+    createWorkspaceFolder: (name: string, parentId: string | null) =>
+        request<WorkspaceFolder>("/files/folders", json("POST", { name, parent_id: parentId })),
+    uploadWorkspaceFile(file: File, folderId: string | null) {
+        const body = new FormData();
+        body.set("file", file);
+        if (folderId) body.set("folder_id", folderId);
+        return request<WorkspaceFile>("/files", { method: "POST", body });
+    },
+    moveWorkspaceFile: (fileId: string, folderId: string | null) =>
+        request<WorkspaceFile>(`/files/${id(fileId)}`, json("PATCH", { folder_id: folderId })),
+    linkWorkspaceFile: (fileId: string, target: FileTarget) =>
+        request<WorkspaceFile>(`/files/${id(fileId)}/links`, json("PUT", target)),
+    applyWorkspaceFile: (fileId: string, dealId: string, requirementId: string, revision: number) =>
+        request<WorkspaceFile>(`/files/${id(fileId)}/apply-evidence`, json("POST", {
+            deal_id: dealId, requirement_id: requirementId, base_revision: revision,
+        })),
+    assessWorkspaceEnquiry: (fileId: string) =>
+        request<WorkspaceFile>(`/files/${id(fileId)}/assess-enquiry`, { method: "POST" }),
+    approveWorkspaceEnquiry: (fileId: string, title: string) =>
+        request<WorkspaceFile>(`/files/${id(fileId)}/approve-enquiry`, json("POST", { title })),
+
     getChatFeishu: () => request<Schemas["FeishuChatConnection"]>("/chat/feishu"),
     setChatFeishu: (connected: boolean) =>
         request<Schemas["FeishuChatConnection"]>("/chat/feishu", json("PUT", { connected })),
@@ -364,6 +394,13 @@ const uncachedProductApi = {
     },
     getFeishuUploadReceipt: (dealId: string, jobId: string) =>
         request<Schemas["FeishuUploadReceipt"]>(`/deals/${id(dealId)}/feishu-evidence/${id(jobId)}`),
+    async evaluateRequirementDocument(dealId: string, requirementId: string, baseRevision: number, file: File): Promise<DealDetail> {
+        const body = new FormData();
+        body.append("file", file);
+        body.append("base_revision", String(baseRevision));
+        const path = `/deals/${id(dealId)}/requirements/${id(requirementId)}/evaluate-document`;
+        return backendDeal(await request<Schemas["DealDetail"]>(path, { method: "POST", body, signal: AbortSignal.timeout(readResponseTimeoutMs) }));
+    },
     async uploadDocument(input: {
         subject: VersionedSubject;
         file: File;
@@ -464,3 +501,39 @@ for (const name of cachedReadNames) {
     readRegistry[name] = (...args) => typeof window === "undefined" ? load(...args)
         : readCache.read(apiReadKey(name, args), () => load(...args), readPolicy(name));
 }
+
+export const workspaceRecordApi = {
+    record: (kind: WorkspaceRecordKind, recordId: string) =>
+        request<WorkspaceRecord>(`/workspace/records/${kind}/${id(recordId)}`),
+    matches: (kind: WorkspaceRecordKind, key: string, manufacturerId?: string) =>
+        request<{ items: WorkspaceRecord[] }>(`/workspace/records/${kind}/matches` + query(
+            kind === "company" ? { name: key } : { sku: key, manufacturer_id: manufacturerId },
+        )),
+    async review(kind: ReviewKind, file: File) {
+        const body = new FormData();
+        body.set("file", file);
+        body.set("private_draft", "true");
+        const uploaded = await request<{ id: string }>("/files", { method: "POST", body });
+        return workspaceRecordApi.reviewStored(kind, uploaded.id);
+    },
+    reviewStored: (kind: ReviewKind, fileId: string) =>
+        request<RecordReview>("/workspace/records/review", json("POST", { kind, file_id: fileId })),
+    files: (folderId?: string) =>
+        request<{ files: Array<{ id: string; filename: string }>; folders: Array<{ id: string; name: string }> }>(
+            "/files" + query({ folder_id: folderId }),
+        ),
+    save: (kind: WorkspaceRecordKind, body: RecordEdits) =>
+        request<WorkspaceRecord>(`/workspace/records/${kind}`, json("POST", body)),
+    compliance: (body: ComplianceEdits) =>
+        request<ComplianceLibraryItem>("/workspace/records/compliance", json("POST", body)),
+    createPartnerDeal: (companyId: string, lead: {
+        submission_id: string;
+        title: string;
+        market: string;
+        counterparty_name: string;
+        counterparty_role: "buyer" | "distributor" | "partner";
+    }, manufacturerId: string, productId?: string, workflowKey?: string) => request<{ id: string }>("/deals", json("POST", {
+        lead, counterparty_company_id: companyId, manufacturer_company_id: manufacturerId,
+        product_id: productId || undefined, workflow_key: workflowKey || undefined,
+    })),
+};

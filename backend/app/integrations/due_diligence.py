@@ -42,6 +42,9 @@ MARKETS = {
     "CN": ("China", "中华人民共和国", "中国"),
     "SG": ("Singapore", "新加坡"),
     "DE": ("Germany", "德国"),
+    "FR": ("France", "法国"),
+    "NL": ("Netherlands", "荷兰"),
+    "NO": ("Norway", "挪威"),
     "GB": ("United Kingdom", "英国"),
     "US": ("United States", "USA", "美国"),
     "AU": ("Australia", "澳大利亚", "澳洲"),
@@ -87,7 +90,9 @@ class Check:
 
 
 def eu_fire_pump_conformity(market: str, enquiry: str) -> Check | None:
-    if market_key(market) not in {"DE", "EU"} or not re.search(
+    from app.integrations.import_clearance import _is_eu
+
+    if not _is_eu(market) or not re.search(
         r"(?im)^Supplied configuration: complete, ready-to-operate fire pump assembly\.?$",
         enquiry,
     ):
@@ -423,6 +428,8 @@ def _identified_company(
 
 
 def _market_check(provider: ProviderClient, market: str, product: str, origin: bool) -> Check:
+    from app.integrations.import_clearance import _is_eu
+
     kind = "export" if origin else "import"
     key = f"market_{kind}"
     if not market:
@@ -493,7 +500,8 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
                 for url in [f"https://www.customs.gov.sg/{path}"]
             ],
         )
-    if code in {"DE", "EU"}:
+    eu_market = _is_eu(market)
+    if eu_market:
         references = (
             (
                 "eu-import",
@@ -535,9 +543,9 @@ def _market_check(provider: ProviderClient, market: str, product: str, origin: b
         if item.source_url
         and (
             market_key(str((item.metadata or {}).get("notifying_member") or ""))
-            in ({code, "EU"} if code == "DE" else {code})
+            in ({code, "EU"} if eu_market else {code})
             or (item.metadata or {}).get("notifying_member_code")
-            in ({code, "EU"} if code == "DE" else {code})
+            in ({code, "EU"} if eu_market else {code})
         )
     ]
     scoped = ProviderResult(

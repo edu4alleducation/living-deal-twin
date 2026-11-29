@@ -15,6 +15,12 @@ export function displayBusinessText(value: string | null | undefined): string | 
   return parts.filter(part => !testCommentary.test(part)).join(" · ").trim() || null;
 }
 
+export function displayActionText(value: string | null | undefined): string | null {
+  return displayBusinessText(value)
+    ?.replace(/^请在飞书补充[：:]\s*/, "补充")
+    .replace(/^在飞书商机卡片下补充/, "补充") ?? null;
+}
+
 export function findingContext(finding: Finding): ActionContext {
   if (/^market_(export|import)(?:_|$)|^trade_/.test(finding.check_key)) return "commercial";
   if (/screening|adverse_news|identity/.test(finding.kind) || /screening|adverse_news|identity/.test(finding.check_key)) return "risks";
@@ -49,7 +55,7 @@ export function getListNextStep(deal: DealListItem): string {
   if (deal.status === "archived") return "已归档";
   if (deal.delivery_completed) return "查看签收记录";
   if (deal.commercial_stage === "lost") return "商机已结束";
-  const title = displayBusinessText(deal.next_action?.title);
+  const title = displayActionText(deal.next_action?.title);
   if (title) return title;
   if (deal.active_jobs.some(job => job.status === "needs_review")) return "复核新提取的事实";
   if (deal.active_jobs.some(job => job.status === "queued" || job.status === "running")) return "正在更新评估";
@@ -71,8 +77,8 @@ export function getDetailNextStep(deal: DealDetail, commercial?: Schemas["Delive
     : deal.commercial_stage === "negotiating" ? "谈判中" : "评估中";
   if (deal.active_jobs?.some(job => job.status === "needs_review")) return { stage, text: "复核新提取的事实", context: "evidence" };
   if (deal.active_jobs?.some(job => job.status === "queued" || job.status === "running")) return { stage, text: "正在更新评估", context: null };
-  const action = sortOpenActions(deal).find(item => displayBusinessText(item.title));
-  if (action) return { stage, text: displayBusinessText(action.title)!, context: actionSection(deal, action), actionId: action.id };
+  const action = sortOpenActions(deal).find(item => displayActionText(item.title));
+  if (action) return { stage, text: displayActionText(action.title)!, context: actionSection(deal, action), actionId: action.id };
   if (deal.requirements.some(item => item.review_status === "proposed" && !deal.requirements.some(other => other.supersedes_id === item.id))) {
     return { stage, text: "审核买方要求", context: "requirements" };
   }

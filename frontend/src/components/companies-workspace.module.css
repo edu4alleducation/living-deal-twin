@@ -306,3 +306,15 @@
 .page .paginationFooter :global(*) { font-size: inherit; line-height: inherit; }
 
 .tableHeader .countryBadge { font-size: inherit; }
+
+.searchRow:has(> button) {
+  gap: 8px;
+}
+.searchRow > button {
+  flex: none;
+  white-space: nowrap;
+}
+.searchRow > .searchControl {
+  flex: 1;
+  min-width: 0;
+}

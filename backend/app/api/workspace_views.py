@@ -12,6 +12,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.providers import get_provider_client
+from app.api.workspace_records import router as records_router
 from app.api.routes import _provenance, _utc
 from app.api.schemas import EvidenceDetail, StrictModel
 from app.auth import Identity, get_current_identity
@@ -43,6 +44,7 @@ def _private_response(response: Response) -> None:
 
 
 router = APIRouter(prefix="/api/v1", tags=["workspace"], dependencies=[Depends(_private_response)])
+router.include_router(records_router)
 
 
 @router.get("/workspace/onboarding", response_model=onboarding.OnboardingView)

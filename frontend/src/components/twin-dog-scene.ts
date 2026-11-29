@@ -246,15 +246,12 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
     // Angular mapping keeps the motion responsive without hitting a shallow tilt cap.
     const x = event.clientX - (bounds.left + bounds.width / 2);
     const y = event.clientY - (bounds.top + bounds.height / 2);
-    if (onHomepage) {
-      const horizontal = THREE.MathUtils.clamp(x / Math.max(window.innerWidth / 2, 1), -1, 1);
-      const vertical = THREE.MathUtils.clamp(y / Math.max(window.innerHeight / 2, 1), -1, 1);
-      follow(-horizontal * .75, restPitch + vertical * .35);
-      return;
-    }
     const tilt = Math.atan2(y, bounds.height * .65);
+    const yaw = -Math.atan2(x, bounds.width * .7);
     // Looking down needs less camera travel to keep the protruding nose in view.
-    follow(-Math.atan2(x, bounds.width * .7), restPitch + tilt * (y > 0 ? .60 : 1));
+    const pitch = restPitch + tilt * (y > 0 ? .60 : 1);
+    follow(onHomepage ? THREE.MathUtils.clamp(yaw, -.8, .8) : yaw,
+      onHomepage ? THREE.MathUtils.clamp(pitch, -.55, .55) : pitch);
   }
 
   function onPointerLeave(event: PointerEvent) {

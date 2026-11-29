@@ -1,7 +1,9 @@
 import { expect, test } from "@playwright/test";
 
-test("a delivery case opens on the stable assessment overview", async ({ page }) => {
+test("a delivery case opens on progress and retains a separate assessment overview", async ({ page }) => {
   await page.goto("/twins/10000000-0000-4000-8000-000000000002");
+  await expect(page.getByRole("button", { name: "商机进展", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "概览", exact: true }).click();
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toBeVisible();
   await expect(page.getByRole("button", { name: "概览", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("navigation", { name: "商机详情" }).getByRole("button")).toHaveCount(3);
@@ -12,7 +14,7 @@ test("a delivery case opens on the stable assessment overview", async ({ page })
   await expect(page.getByRole("heading", { name: "交付时间线" })).toBeVisible();
   await expect(page.locator('img[src*="clipboard"]')).toBeVisible();
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toHaveCount(0);
-  await page.getByRole("button", { name: "活动记录", exact: true }).click();
+  await page.getByRole("button", { name: "商机进展", exact: true }).click();
   await expect(page.getByRole("heading", { name: "交付时间线" })).toHaveCount(0);
 });
 
@@ -37,7 +39,7 @@ test("the complete Twin overview fits a laptop viewport with a long partner name
     await route.fulfill({ response, json: deal });
   });
   await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto(`/twins/${twinId}`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/twins/${twinId}?view=overview`, { waitUntil: "domcontentloaded" });
   const graph = page.getByRole("group", { name: "商机分身关联图" });
   await expect(graph).toBeVisible();
   const partner = graph.getByRole("button", { name: "查看交易方资料", exact: true });
@@ -47,8 +49,6 @@ test("the complete Twin overview fits a laptop viewport with a long partner name
     const box = (await graph.boundingBox())!;
     expect(box.y).toBeGreaterThan(0);
     expect(box.y + box.height, `entire overview fits ${viewport.width}×${viewport.height}`).toBeLessThanOrEqual(viewport.height - 12);
-    const banner = (await page.locator('[aria-label="当前进展"]').boundingBox())!;
-    expect(banner.height).toBeLessThanOrEqual(60);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     expect(await page.evaluate(() => scrollY)).toBe(0);
     await page.screenshot({ path: testInfo.outputPath(`twin-laptop-fit-${viewport.width}.png`) });

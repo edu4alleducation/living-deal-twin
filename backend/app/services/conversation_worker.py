@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from datetime import timedelta
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import select
@@ -11,7 +12,7 @@ from sqlalchemy import select
 from app.api.routes import _get_deal
 from app.auth import Identity
 from app.db.conversations import Conversation, ConversationMessage
-from app.db.models import Membership, User, utc_now
+from app.db.models import Deal, Membership, User, utc_now
 from app.errors import APIError
 from app.integrations.providers import ProviderRateLimit, UpstreamError
 from app.services import conversations, deal_assistant
@@ -59,7 +60,7 @@ def process_one(db, settings, provider, *, position=None):
     member = db.get(Membership, (workspace_id, job.author_id)) if job.author_id else None
     user = db.get(User, job.author_id) if member else None
     result = None
-    if row is not None and row.archived_at is None and user:
+    if row is not None and user:
         actor = Identity(user.id, workspace_id, member.role, user.auth_subject)
         try:
             with db.begin_nested():
@@ -90,6 +91,26 @@ def process_one(db, settings, provider, *, position=None):
                             "delivery.recovery_research_updated",
                         )
                 else:
+                    history_rows = list(db.scalars(select(ConversationMessage).where(
+                        ConversationMessage.conversation_id == row.id,
+                        ConversationMessage.position < job.position,
+                        ConversationMessage.pending_at.is_(None),
+                    ).order_by(ConversationMessage.position.desc()).limit(8)))
+                    references = []
+                    for turn in history_rows:
+                        for source in turn.details.get("sources", []):
+                            path = source.get("url", "")
+                            if not path.startswith("/twins/"):
+                                continue
+                            try:
+                                target = db.get(Deal, UUID(urlsplit(path).path.removeprefix("/twins/")))
+                            except ValueError:
+                                continue
+                            if target and target.workspace_id == workspace_id and target.lifecycle_state == "active":
+                                if target not in references:
+                                    references.append(target)
+                        if references:
+                            break
                     result = deal_assistant.reply(
                         db,
                         settings,
@@ -101,6 +122,8 @@ def process_one(db, settings, provider, *, position=None):
                         attachment=(job.details["filename"], job.payload) if job.payload else None,
                         workspace=workspace,
                         confirmed_enquiry=job.details.get("action") == "confirm_enquiry",
+                        history=[{"role": turn.role, "content": turn.content[:1000]} for turn in reversed(history_rows)],
+                        references=references,
                     )
         except (ProviderRateLimit, UpstreamError) as failure:
             count = max(1, attempt)

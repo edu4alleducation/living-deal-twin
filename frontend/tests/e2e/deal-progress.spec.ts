@@ -1,0 +1,114 @@
+import { expect, test } from "@playwright/test";
+
+const dealId = "10000000-0000-4000-8000-000000000001";
+
+test("deal progress opens first and links recorded branches to their evidence and full log", async ({ page }) => {
+  const origin = "2026-11-18T08:00:00Z";
+  const evidenceId = "00000000-0000-4000-8000-000000000021";
+  const event = (id: string, revision: number, kind: string, hour: string, payload: Record<string, string> = {}) => ({
+    id, revision, sequence: 1, kind, occurred_at: hour, payload, actor_id: null,
+    actor_kind: "system", actor_display_name: null, summary: kind, changed_action_ids: [], changed_finding_ids: [],
+  });
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}/activity`, route => {
+    const cursor = new URL(route.request().url()).searchParams.get("cursor");
+    return route.fulfill({
+      json: cursor
+        ? { items: [event("opened", 1, "deal.opened", origin)], next_cursor: null }
+        : { items: [
+          event("rejected", 3, "evidence.rejected", "2026-11-20T08:00:00Z", { evidence_id: evidenceId, summary: "报告缺少测试条件" }),
+          event("uploaded", 2, "evidence.uploaded", "2026-11-19T08:00:00Z"),
+        ], next_cursor: "older" },
+    });
+  });
+
+  await page.goto(`/twins/${dealId}`);
+  await expect(page.getByRole("button", { name: "商机进展", exact: true })).toHaveAttribute("aria-current", "page");
+  const path = page.getByRole("list", { name: "进展路径", exact: true });
+  const issue = path.getByRole("button", { name: "拒绝证据", exact: true });
+  await expect(issue).toBeVisible();
+  await expect(issue).toHaveAttribute("data-tone", "issue");
+  await issue.click();
+  const details = page.getByRole("region", { name: "节点详情", exact: true });
+  await expect(details).toContainText("报告缺少测试条件");
+  await expect(details.locator("time")).toHaveAttribute("datetime", "2026-11-20T08:00:00Z");
+  await expect(details.getByRole("button", { name: "查看证据 1" })).toBeVisible();
+  await expect(path.locator('[data-path="possible"]').first()).toBeVisible();
+  await expect(path.locator('[data-path="actual"]').first()).toBeVisible();
+
+  await page.getByText("完整时间日志", { exact: true }).click();
+  await page.getByRole("button", { name: "加载更早记录" }).click();
+  const log = page.getByRole("list", { name: "时间日志", exact: true });
+  await expect(log.locator("time").first()).toHaveAttribute("datetime", origin);
+  await expect(log.locator("time").last()).toHaveAttribute("datetime", "2026-11-20T08:00:00Z");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("a requirement row submits its own PDF for evaluation in the web workspace", async ({ page }) => {
+  const response = await page.request.get(`/api/v1/deals/${dealId}`);
+  const deal = await response.json() as import("../../src/lib/product-api/types").DealDetail;
+  const finding = deal.findings.find(item => item.is_current && item.check_key === "p100_model_test_report")!;
+  const requirement = deal.requirements.find(item => item.id === finding.requirement_id)!;
+  requirement.rule_type = "documented_minimum_performance";
+  deal.actions = deal.actions.map(action => action.finding_id === finding.id ? {
+    ...action, action_type: "provide_performance_report", allowed_commands: [],
+  } : action);
+  let nativeDeal = {
+    ...deal,
+    documents: deal.documents.map(item => ({
+      id: item.id, filename: item.latest_version.file_name, size_bytes: item.latest_version.size_bytes,
+      provenance: item.latest_version.provenance, created_at: item.updated_at,
+    })),
+  };
+  await page.route("**/api/v1/**", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
+  });
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}`, route =>
+    route.fulfill({ json: nativeDeal, headers: { "x-data-source": "backend" } }));
+  const endpoint = `/api/v1/deals/${dealId}/requirements/${requirement.id}/evaluate-document`;
+  await page.route(url => url.pathname === endpoint, route => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postData()).toContain('name="base_revision"');
+    expect(route.request().postData()).toContain('filename="P100.pdf"');
+    nativeDeal = {
+      ...nativeDeal, revision: deal.revision + 1,
+      findings: deal.findings.map(item => item.id === finding.id
+        ? { ...item, status: "met", explanation: "实测 108 m³/h，符合要求。" } : item),
+    };
+    return route.fulfill({ headers: { "x-data-source": "backend" }, json: nativeDeal });
+  });
+
+  await page.goto(`/twins/${dealId}?view=requirements`);
+  const row = page.getByRole("region", { name: "产品适配", exact: true })
+    .getByRole("listitem").filter({ hasText: requirement.label });
+  const upload = row.getByRole("button", { name: "上传资料核验", exact: true });
+  await expect(upload).toBeVisible();
+  const chooser = page.waitForEvent("filechooser");
+  const evaluated = page.waitForResponse(url => url.url().endsWith(endpoint) && url.ok());
+  await upload.click();
+  await (await chooser).setFiles({ name: "P100.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4") });
+  await evaluated;
+  await expect(row).toContainText("已有证据支持");
+});
+
+test("recorded outcomes use distinct terminal states and remove future paths", async ({ page }) => {
+  const dealResponse = await page.request.get(`/api/v1/deals/${dealId}`);
+  const deal = await dealResponse.json();
+  for (const outcome of [
+    { stage: "won", complete: true, event: "delivery.completed", label: "已交付", tone: "success" },
+    { stage: "lost", complete: false, event: "delivery.deal_rejected", label: "商机已结束", tone: "lost" },
+  ]) {
+    await page.route(url => url.pathname === `/api/v1/deals/${dealId}`, route =>
+      route.fulfill({ json: { ...deal, commercial_stage: outcome.stage, delivery_completed: outcome.complete } }));
+    await page.route(url => url.pathname === `/api/v1/deals/${dealId}/activity`, route => route.fulfill({
+      json: { items: [{ id: "terminal", revision: 4, sequence: 1, kind: outcome.event, occurred_at: "2026-11-19T08:00:00Z",
+        payload: {}, actor_id: null, actor_kind: "system", summary: outcome.label }], next_cursor: null },
+    }));
+    await page.goto(`/twins/${dealId}`);
+    const path = page.getByRole("list", { name: "进展路径", exact: true });
+    await expect(path.getByRole("button", { name: outcome.label, exact: true })).toHaveAttribute("data-tone", outcome.tone);
+    await expect(path.locator('[data-path="possible"]')).toHaveCount(0);
+    await page.unrouteAll({ behavior: "wait" });
+  }
+});

@@ -1,5 +1,5 @@
 import { markets } from "@/app/compliance/markets";
-import { activityDisplayTitle, displayBusinessText, getListNextStep } from "@/lib/deal-presentation";
+import { activityDisplayTitle, displayActionText, displayBusinessText, getListNextStep } from "@/lib/deal-presentation";
 import { regionLabel } from "@/lib/display-format";
 import type { components } from "@/lib/generated/api";
 import type { Activity, DealDetail, DealListItem } from "@/lib/product-api/types";
@@ -66,7 +66,7 @@ export function buildHomeAttention(deal: DealListItem, detail: DealDetail | unde
   const finding = detail?.findings.find(item => item.id === sourceAction?.finding_id && item.is_current);
   const disruption = order?.record.disruption;
   const replan = needsReplan(order);
-  const explanation = shown(deal.home_context?.action_explanation ?? finding?.explanation);
+  const explanation = displayActionText(deal.home_context?.action_explanation ?? finding?.explanation);
   const action = replan
     ? disruption?.buyer_video_declined ? "确认新的现场验收时段" : "选择新的验收安排"
     : explanation || getListNextStep(deal);

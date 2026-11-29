@@ -10,6 +10,7 @@ from sqlalchemy.types import DateTime, LargeBinary, Uuid
 
 from app.auth import Identity
 from app.config import Settings
+from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import (
     Action,
     Company,
@@ -28,10 +29,22 @@ from app.db.models import (
     utc_now,
 )
 from app.db.workflows import DealFileCleanup, EvidenceDocument
+from app.db.workspace_files import WorkspaceFile, WorkspaceFolder
 from app.errors import APIError
 from app.integrations.feishu_models import FeishuInbox
+from app.services.compliance_selections import (
+    COMPLIANCE_DOCUMENT_LINKS_KEY,
+    COMPLIANCE_REFERENCE_IDS_KEY,
+)
 
 BASELINE = "demo_baseline"
+WORKSPACE_RECORD_KEYS = (
+    COMPLIANCE_REFERENCE_IDS_KEY,
+    COMPLIANCE_DOCUMENT_LINKS_KEY,
+    "compliance_uploads",
+    "reviewed_records",
+)
+FILE_ROWS = (WorkspaceFolder.__table__, WorkspaceFile.__table__)
 # Foreign keys point from later rows to earlier rows. Requirements can reference
 # earlier requirements in the same table, so they are inserted in one statement.
 DEAL_ROWS = (
@@ -85,6 +98,7 @@ def _deserialize(table, row):
         if (value := row[column.name]) is not None
         else None
         for column in table.columns
+        if column.name in row
     }
 
 
@@ -117,11 +131,33 @@ def capture_baseline(db: Session, workspace_id: UUID, deal_ids: list[UUID]) -> N
     )
     if not deals or active != set(deal_ids) or len(deals) != len(deal_ids):
         raise ValueError("The demo baseline must name every active deal in the workspace")
+    conversations = _deal_rows(db, Conversation, workspace_id, deal_ids)
+    message_table = ConversationMessage.__table__
+    messages = db.execute(
+        select(message_table)
+        .where(
+            message_table.c.conversation_id.in_([row["id"] for row in conversations]),
+            message_table.c.pending_at.is_(None),
+        )
+        .order_by(message_table.c.position)
+    ).mappings()
     workspace.setup = {
         **setup,
         BASELINE: {
             "captured_at": utc_now().isoformat(),
             "test_slots": workspace.test_slots,
+            "conversations": [_serialize(row) for row in conversations],
+            "messages": [_serialize({**row, "payload": None}) for row in messages],
+            "files": {
+                table.name: [
+                    _serialize(row)
+                    for row in db.execute(
+                        select(table).where(table.c.workspace_id == workspace_id)
+                    ).mappings()
+                ]
+                for table in FILE_ROWS
+            },
+            "workspace_records": {key: setup[key] for key in WORKSPACE_RECORD_KEYS if key in setup},
             "rows": {
                 Deal.__tablename__: [_serialize(row) for row in deals],
                 **{
@@ -161,9 +197,14 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
     if not baseline:
         raise APIError(409, "demo_unconfigured", "此工作区尚未配置演示基线。")
 
-    from app.db.conversations import Conversation
-
     ws = workspace.id
+    db.execute(
+        delete(ConversationMessage).where(
+            ConversationMessage.conversation_id.in_(
+                select(Conversation.id).where(Conversation.workspace_id == ws)
+            )
+        )
+    )
     db.execute(delete(Conversation).where(Conversation.workspace_id == ws))
     captured_at = datetime.fromisoformat(baseline["captured_at"])
     now = utc_now()
@@ -227,8 +268,8 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
         )
     )
     rehearsal_companies = {row["company_id"] for row in _deal_rows(db, DealParty, ws, affected)}
-    # Clear restrictive links first. The deal's remaining children cascade.
-    for model in (Action, Finding, Requirement, Evidence):
+    # Remove the captured children in reverse dependency order before reusing their IDs.
+    for model in reversed(DEAL_ROWS):
         db.execute(delete(model).where(model.workspace_id == ws, model.deal_id.in_(affected)))
     db.execute(delete(Deal).where(Deal.workspace_id == ws, Deal.id.in_(affected)))
     db.execute(
@@ -254,6 +295,15 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
         ]
         if restore:
             db.execute(insert(table).values(restore))
+    for key, model in (("conversations", Conversation), ("messages", ConversationMessage)):
+        table = model.__table__
+        if restored := baseline.get(key):
+            db.execute(insert(table).values([_deserialize(table, row) for row in restored]))
+    for table in reversed(FILE_ROWS):
+        db.execute(delete(table).where(table.c.workspace_id == ws))
+    for table in FILE_ROWS:
+        if restored := baseline.get("files", {}).get(table.name):
+            db.execute(insert(table).values([_deserialize(table, row) for row in restored]))
 
     original_companies = [UUID(value) for value in baseline["companies"]]
     if rehearsal_companies:
@@ -322,6 +372,10 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
             job.finished_at = now
             job.last_error = "workspace_cleared"
 
+    setup = {
+        **{key: value for key, value in setup.items() if key not in WORKSPACE_RECORD_KEYS},
+        **baseline.get("workspace_records", {}),
+    }
     workspace.setup = {
         **setup,
         "generation": str(uuid4()),

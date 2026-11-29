@@ -34,7 +34,14 @@ async function handle(request: Request, context: Context) {
         if (path[0] === "auth" && path[1] === "feishu") {
             headers.set("X-Workspace-Web-Origin", publicUrl.origin);
         }
-        const response = await fetch(target, { method: request.method, headers, body: ["GET", "HEAD"].includes(request.method) ? undefined : await request.arrayBuffer(), redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(["GET", "HEAD"].includes(request.method) ? 60000 : 20000) });
+        const read = ["GET", "HEAD"].includes(request.method);
+        const evaluatesReport = request.method === "POST" && path.length === 5 &&
+            path[0] === "deals" && path[2] === "requirements" && path[4] === "evaluate-document";
+        const evaluatesWorkspacePdf = request.method === "POST" && (
+            (path[0] === "files" && path.length === 1) || (path[0] === "workspace" && path[1] === "records")
+        );
+        const timeout = read || evaluatesReport || evaluatesWorkspacePdf ? 60_000 : 20_000;
+        const response = await fetch(target, { method: request.method, headers, body: read ? undefined : await request.arrayBuffer(), redirect: "manual", cache: "no-store", signal: AbortSignal.timeout(timeout) });
         const output = new Headers(response.headers);
         for (const key of ["content-encoding", "content-length", "transfer-encoding", "connection"])
             output.delete(key);

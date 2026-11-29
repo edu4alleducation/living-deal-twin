@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import Identity
 from app.config import Settings
+from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import (
     Action,
     ComplianceLibrary,
@@ -23,6 +24,7 @@ from app.db.models import (
     utc_now,
 )
 from app.db.workflows import DealFileCleanup, EvidenceDocument, OnboardingDocument
+from app.db.workspace_files import WorkspaceFile, WorkspaceFolder
 from app.errors import APIError
 from app.integrations.feishu_models import FeishuInbox
 from app.services.documents import PrivateStorage
@@ -133,6 +135,13 @@ def reset_deals(
                 if not old.get("reset_thread"):
                     job.parameters = {"reset_thread": True, **identifiers} if identifiers else {}
                 job.response = None
+            db.execute(delete(ConversationMessage).where(
+                ConversationMessage.conversation_id.in_(
+                    select(Conversation.id).where(Conversation.workspace_id == workspace)
+                )
+            ))
+            for model in (Conversation, WorkspaceFile, WorkspaceFolder):
+                db.execute(delete(model).where(model.workspace_id == workspace))
             db.execute(delete(OnboardingDocument).where(OnboardingDocument.workspace_id == workspace))
             for model in (Product, Company, Opportunity, SourceSnapshot):
                 db.execute(delete(model).where(model.workspace_id == workspace))

@@ -54,7 +54,7 @@ from app.integrations.providers import (
 from app.integrations.zhida import _bare_json
 from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.findings import replace_finding
-from app.services.mutations import lock_deal, require_editor
+from app.services.mutations import lock_deal, require_editor, require_revision
 from app.services.product_documents import current_documents
 from app.services.onboarding import WorkflowKey
 
@@ -2054,6 +2054,9 @@ def apply_report(
     data: bytes,
     filename: str,
     client: ProviderClient,
+    *,
+    requirement_id: UUID | None = None,
+    expected_revision: int | None = None,
 ) -> tuple[Deal, Finding]:
     require_editor(actor)
     parsed = parse_enquiry_pdf(data)
@@ -2068,19 +2071,35 @@ def apply_report(
         or SIMULATED_DECLARATION in (parsed.passage or "").splitlines()
     ):
         _require_complete_pdf(parsed)
-    if import_clearance.clearance_document(parsed.passage or ""):
-        return _apply_clearance(db, actor, twin, data, filename, parsed, client)
-    if packing := compliance_library.try_proof(db, actor, twin, data, filename, parsed):
-        return packing
-    specimen = _declaration_specimen(parsed)
-    if SIMULATED_DECLARATION in (parsed.passage or "").splitlines() or specimen:
-        return _apply_simulated_declaration(
-            db, actor, twin, data, filename, parsed, specimen=specimen
-        )
+    if requirement_id is None:
+        from app.services.simulation_evidence import BUYER_VERIFICATION, review_buyer_record
+
+        if BUYER_VERIFICATION in (parsed.passage or "").splitlines():
+            return review_buyer_record(db, actor, twin, data, filename, parsed)
+        if import_clearance.clearance_document(parsed.passage or ""):
+            return _apply_clearance(db, actor, twin, data, filename, parsed, client)
+        if packing := compliance_library.try_proof(db, actor, twin, data, filename, parsed):
+            return packing
+        specimen = _declaration_specimen(parsed)
+        if SIMULATED_DECLARATION in (parsed.passage or "").splitlines() or specimen:
+            return _apply_simulated_declaration(
+                db, actor, twin, data, filename, parsed, specimen=specimen
+            )
     current_rows = _current_requirements(db, twin)
-    report = _certificate_addendum(parsed, current_rows)
+    report_rows = current_rows
+    if requirement_id is not None:
+        report_rows = [
+            (finding, requirement)
+            for finding, requirement in current_rows
+            if requirement.id == requirement_id
+            and requirement.review_status != "proposed"
+            and requirement.applicability != "not_applicable"
+        ]
+        if not report_rows:
+            raise APIError(404, "requirement_unavailable", "没有找到当前可核验的买方要求。")
+    report = _certificate_addendum(parsed, report_rows)
     if report is None:
-        if mismatch := _certificate_model_mismatch(parsed, current_rows):
+        if mismatch := _certificate_model_mismatch(parsed, report_rows):
             raise mismatch
         if parsed.passage and UL_CERTIFICATE_NUMBER.search(parsed.passage) and db.scalar(
             select(Finding.id).where(
@@ -2099,7 +2118,7 @@ def apply_report(
             )
         criteria = tuple(
             Measurement.model_validate(requirement.rule_inputs_json)
-            for _, requirement in current_rows
+            for _, requirement in report_rows
             if requirement.rule_type == RULE
         )
         from app.services.evidence_investigation import comparable_observations
@@ -2112,14 +2131,17 @@ def apply_report(
             raise _as_text_error("多项要求的可比实测记录存在冲突，请注明要复核的项目。")
         report = conflicts[0] if conflicts else extract_report(client, parsed, criteria=criteria)
     twin = lock_deal(db, actor, deal_id)
+    if expected_revision is not None:
+        require_revision(twin, expected_revision)
     current_rows = _current_requirements(db, twin)
     matches = [
         (finding, requirement)
         for finding, requirement in current_rows
-        if _matches_requirement(requirement, report)
+        if (requirement_id is None or requirement.id == requirement_id)
+        and _matches_requirement(requirement, report)
     ]
     if not matches:
-        raise _report_mismatch(current_rows, report)
+        raise _report_mismatch(report_rows, report)
     if len(matches) > 1:
         raise _as_text_error("这份报告对应多项要求。请注明要核验哪一项，本次未更新。")
     old, requirement = matches[0]
@@ -2168,6 +2190,7 @@ def apply_report(
     source = _pdf(
         db, twin, data, filename, parsed, quote=report.quote, summary=explanation,
         review_state="pending" if status == "unresolved" else "accepted",
+        source_system="uploaded_pdf" if requirement_id is not None else "feishu_pdf",
     )
     twin.revision += 1
     twin.updated_at = utc_now()
@@ -2211,6 +2234,7 @@ def apply_report(
             "evidence_id": str(source.id),
             **({"measurement": report.model_dump()} if isinstance(report, Measurement) else {}),
             "check_key": current.check_key,
+            "finding_status": current.status,
             "summary": explanation,
         },
     )

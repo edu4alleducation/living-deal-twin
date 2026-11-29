@@ -61,6 +61,8 @@ def ingest_product_document(
     document_key: str,
     filename: str,
     data: bytes,
+    *,
+    parsed: ParsedEvidence | None = None,
 ) -> ProductDocument:
     require_editor(actor)
     # Keep the catalog version stable through an investigation's final check and write.
@@ -75,7 +77,7 @@ def ingest_product_document(
     )
     if product is None:
         raise APIError(404, "not_found", "Product not found")
-    parsed = parse_pdf(data)
+    parsed = parsed or parse_pdf(data)
     if not parsed.passage:
         raise APIError(422, "document_text_required", "Upload a PDF with selectable text")
     latest = db.scalar(
@@ -100,7 +102,7 @@ def ingest_product_document(
         version=latest.version + 1 if latest else 1,
         filename=filename[:180],
         digest=digest,
-        passage=parsed.passage,
+        passage=parsed.passage[:3000],
         page_index=parsed.page_index,
         search_text=product_search_text(parsed),
         data=data,

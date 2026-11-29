@@ -4,30 +4,43 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass, field
-from uuid import UUID
+from dataclasses import dataclass, field, replace
+from uuid import UUID, uuid4
 
+from pydantic import TypeAdapter
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
-from app.api.workflows import ManualLead
+from app.api.workflows import CreateDeal, ManualLead, open_deal
 from app.auth import Identity
 from app.config import Settings
-from app.db.models import Deal, Workspace
+from app.db.models import (
+    Action,
+    Company,
+    Deal,
+    DealEvent,
+    Evidence,
+    Product,
+    SourceSnapshot,
+    Workspace,
+    utc_now,
+)
 from app.db.workflows import EvidenceDocument
+from app.db.workspace_files import WorkspaceFile
 from app.errors import APIError
-from app.integrations import feishu_workspace_answers
+from app.integrations import due_diligence, feishu_workspace_answers
 from app.integrations.feishu_documents import (
+    _new_finding,
+    _persist_trade_check,
     apply_report,
     classify_upload,
-    create_enquiry,
     extract_enquiry,
 )
 from app.integrations.providers import ZHIDA_FAST, ProviderClient
 from app.services import evidence_investigation
 from app.services.documents import parse_enquiry_pdf
-from app.services.enquiry_intake import prepare_enquiry
+from app.services.enquiry_drafts import assess_file
 from app.services.mutations import require_editor
 
 
@@ -49,6 +62,8 @@ def reply(
     attachment: tuple[str, bytes] | None,
     workspace: Workspace,
     confirmed_enquiry: bool = False,
+    history: list[dict[str, str]] | None = None,
+    references: list[Deal] | None = None,
 ) -> AssistantReply:
     if attachment:
         require_editor(actor)
@@ -74,14 +89,46 @@ def reply(
                 text,
             )
         )
+    if deal is None and references and re.search(
+        r"^(?:那|这笔|这单|它|and\b|then\b|what about (?:it|that))", text, re.I,
+    ):
+        if len(references) == 1:
+            deal = references[0]
+        else:
+            return AssistantReply("你指的是哪笔商机？", {"sources": [
+                {"label": target.title, "url": f"/twins/{target.id}"} for target in references
+            ]})
+    waiting = {}
+    if deal is not None and actor.role in {"owner", "editor"}:
+        waiting = {
+            run.id: run for run in evidence_investigation.list_runs(db, deal)
+            if run.status == "waiting" and run.result_payload.get("question")
+        }
     plan = None
-    if deal is None:
+    if deal is None or history or waiting:
         plan = feishu_workspace_answers.plan_workspace_question(
-            provider, text, False, defer_rate_limit=True, allow_manual_lead=True,
+            provider, text, deal is not None, defer_rate_limit=True,
+            allow_manual_lead=deal is None, history=history,
+            waiting_investigations=[
+                {"id": str(run_id), "question": run.result_payload["question"]}
+                for run_id, run in waiting.items()
+            ],
         )
+        if deal is not None and plan and plan.investigation_reply in waiting:
+            target = waiting[plan.investigation_reply]
+            if evidence_investigation.wake(
+                db, actor, deal, answer=text, run_id=target.id,
+                question_round=target.result_payload["question_rounds"],
+            ):
+                return AssistantReply("已记录补充说明，继续核查证据。", {
+                    "sources": [{"label": "查看核查进展", "url": f"/twins/{deal.id}?view=requirements"}],
+                })
+            return AssistantReply("这条核查问题已更新，请查看最新核查事项。")
         if isinstance(plan, feishu_workspace_answers.HomeWorkspaceQuery) and plan.manual_lead:
-            return _propose_manual_lead(actor, text, request_id, plan.manual_lead)
-        if plan is None:
+            return _propose_manual_lead(
+                db, actor, provider, text, request_id, plan.manual_lead, history,
+            )
+        if plan is None and deal is None:
             return AssistantReply(
                 "工作区问答暂时不可用，请稍后重试。有买方询盘时可以直接上传 PDF。"
             )
@@ -104,18 +151,151 @@ ROLE_CUES = {
 }
 
 
+@dataclass(frozen=True)
+class LeadCatalog:
+    id: UUID
+    manufacturer_id: UUID
+    sku: str
+    name: str
+
+
+@dataclass(frozen=True)
+class ManualLeadAssessment:
+    source_text: str
+    original_text: str
+    checks: list[due_diligence.Check]
+    catalog: LeadCatalog | None
+
+
+manual_lead_assessment = TypeAdapter(ManualLeadAssessment)
+
+PRODUCT_QUESTION = "请补充买方原始询盘、关键规格与验收条件，以核对产品是否满足要求。"
+CORRECTION_CUE = re.compile(
+    r"更正|纠正|改成|改为|改一下|写错|\b(?:correction|correct|change|replace|instead)\b", re.I,
+)
+
+
+def _lead_catalog(db: Session, actor: Identity, title: str) -> LeadCatalog | None:
+    products = db.scalars(
+        select(Product).join(Company, Company.id == Product.manufacturer_company_id).where(
+            Product.workspace_id == actor.workspace_id, Company.workspace_id == actor.workspace_id,
+            Company.is_our_company.is_(True),
+        )
+    )
+    matched = [
+        LeadCatalog(item.id, item.manufacturer_company_id, item.sku, item.name)
+        for item in products
+        if item.name.casefold() == title.casefold() or
+        re.search(rf"(?<![a-z0-9_-]){re.escape(item.sku)}(?![a-z0-9_-])", title, re.I | re.ASCII)
+    ]
+    return matched[0] if len(matched) == 1 else None
+
+
+def _assessment_sources(assessment: ManualLeadAssessment) -> list[dict[str, str]]:
+    catalog = assessment.catalog
+    sources = {f"/knowledge/products/{catalog.id}": f"产品目录 · {catalog.sku}"} if catalog else {}
+    for check in assessment.checks:
+        for result in (check.source, *check.additional_sources):
+            if result:
+                for item in result.items:
+                    if item.source_url:
+                        sources.setdefault(item.source_url, item.title)
+    return [{"label": value, "url": key} for key, value in list(sources.items())[:8]]
+
+
+def create_assessed_manual_lead(
+    db: Session, actor: Identity, lead: ManualLead, assessment: ManualLeadAssessment,
+) -> Deal:
+    catalog = assessment.catalog
+    if catalog != _lead_catalog(db, actor, lead.title):
+        raise APIError(409, "assessment_stale", "产品目录有变更，请重新评估。")
+    twin = open_deal(db, actor, CreateDeal(
+        lead=lead,
+        manufacturer_company_id=catalog.manufacturer_id if catalog else None,
+        product_id=catalog.id if catalog else None,
+    ))
+    source = db.scalar(select(Evidence).where(
+        Evidence.workspace_id == actor.workspace_id, Evidence.deal_id == twin.id,
+    ))
+    source.quote = assessment.source_text
+    source.locator = "工作区聊天中的询盘"
+    fit_refs = [source.id]
+    if catalog:
+        snapshot = SourceSnapshot(
+            id=uuid4(), workspace_id=actor.workspace_id, source_system="product_catalog",
+            external_id=str(catalog.id), provenance="provided", retrieved_at=utc_now(),
+        )
+        db.add(snapshot)
+        db.flush()
+        evidence = Evidence(
+            id=uuid4(), workspace_id=actor.workspace_id, deal_id=twin.id,
+            source_snapshot_id=snapshot.id, quote=f"{catalog.sku} · {catalog.name}",
+            summary="工作区产品目录", locator="产品目录记录",
+        )
+        db.add(evidence)
+        db.flush()
+        fit_refs.append(evidence.id)
+    finding = _new_finding(
+        db, twin, check="typed_product_fit", kind="fit", evidence=fit_refs,
+        explanation=_lead_product_explanation(catalog),
+    )
+    db.add(Action(
+        id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id, finding_id=finding.id,
+        title=PRODUCT_QUESTION, action_type="clarify_and_prepare", state="open",
+        dedupe_key="typed_product_fit",
+    ))
+    for check in assessment.checks:
+        _persist_trade_check(db, twin, check, input_evidence=source)
+    twin.recommendation_state = "clarify_and_prepare"
+    twin.recommendation_summary = _lead_product_explanation(catalog)
+    twin.recommendation_main_blocker = PRODUCT_QUESTION
+    db.add(DealEvent(
+        id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id, revision=twin.revision,
+        sequence=2, kind="deal.enquiry_assessed", actor_id=actor.user_id, occurred_at=utc_now(),
+        payload_json={
+            "summary": "已根据确认的询盘草稿记录交易方核验、贸易检查和产品适配待核对项。",
+            "evidence_ids": [str(item) for item in fit_refs],
+        },
+    ))
+    return twin
+
+
+def _lead_product_explanation(catalog: LeadCatalog | None) -> str:
+    base = (
+        f"产品目录中找到 {catalog.sku} · {catalog.name}。"
+        if catalog else "尚未匹配唯一的目录产品。"
+    )
+    return base + PRODUCT_QUESTION
+
+
 def _propose_manual_lead(
+    db: Session,
     actor: Identity,
+    provider: ProviderClient,
     text: str,
     request_id: UUID,
     proposal: feishu_workspace_answers.ManualLeadIntent,
+    history: list[dict[str, str]] | None,
 ) -> AssistantReply:
     if actor.role not in {"owner", "editor"}:
         return AssistantReply("需要工作区编辑权限才能创建商机。")
 
+    inherited = ""
+    if CORRECTION_CUE.search(text) and history:
+        unchanged = [
+            value.casefold() for value in (
+                proposal.title, proposal.market, proposal.counterparty_name, proposal.role_text,
+            ) if value and value.casefold() not in text.casefold()
+        ]
+        inherited = next((
+            turn["content"] for turn in reversed(history) if turn["role"] == "user"
+            and unchanged and all(value in turn["content"].casefold() for value in unchanged)
+        ), "")
+
     def sourced(value: str | None) -> str:
         candidate = (value or "").strip()
-        return candidate if candidate.casefold() in text.casefold() else ""
+        grounded = any(candidate.casefold() in source.casefold() for source in (text, inherited))
+        return candidate if grounded else ""
 
     title = sourced(proposal.title)
     market = sourced(proposal.market)
@@ -139,9 +319,43 @@ def _propose_manual_lead(
         counterparty_name=company,
         counterparty_role=role,
     )
+    catalog = _lead_catalog(db, actor, title)
+    jurisdiction = db.scalar(select(Company.jurisdiction).where(
+        Company.workspace_id == actor.workspace_id,
+        Company.id == catalog.manufacturer_id if catalog else Company.is_our_company.is_(True),
+    ))
+    origin = "中国" if jurisdiction == "CN" else jurisdiction or ""
+    checks = due_diligence.assess(
+        provider, company, origin, market, catalog.name if catalog else title,
+    )
+    retained_checks = [
+        replace(
+            check, source=replace(check.source, response=None) if check.source else None,
+            additional_sources=tuple(
+                replace(result, response=None) for result in check.additional_sources
+            ),
+        )
+        for check in checks
+    ]
+    assessment = ManualLeadAssessment(
+        source_text="\n".join(part for part in (inherited, text) if part),
+        original_text=(inherited or text)[:1000], checks=retained_checks, catalog=catalog,
+    )
+    status = {
+        "met": "已核对", "unresolved": "待核对", "not_met": "需处理",
+        "not_applicable": "不适用", "stale": "需重新核对",
+    }
+    findings = "\n".join(
+        f"• {status.get(check.status, '待核对')} · {check.text}" for check in checks
+    )
     return AssistantReply(
-        f"请核对商机草稿。\n商机：{title}\n目标市场：{market}\n{role_label}：{company}",
-        {"manual_lead": lead.model_dump(mode="json", exclude={"submission_id"})},
+        f"请核对商机评估草稿。\n商机：{title}\n目标市场：{market}\n{role_label}：{company}\n"
+        f"{_lead_product_explanation(catalog)}\n{findings}".strip(),
+        {
+            "manual_lead": lead.model_dump(mode="json", exclude={"submission_id"}),
+            "manual_lead_assessment": manual_lead_assessment.dump_python(assessment, mode="json"),
+            "sources": _assessment_sources(assessment),
+        },
     )
 
 
@@ -175,9 +389,18 @@ def upload(
     else:
         purpose, enquiry = classify_upload(provider, parsed)
     if purpose == "evidence":
+        file = WorkspaceFile(
+            workspace_id=actor.workspace_id, uploaded_by=actor.user_id, private_to=actor.user_id,
+            filename=filename, digest=digest, data=data, links=[],
+        )
+        db.add(file)
+        db.flush()
         return AssistantReply(
-            "这份 PDF 看起来是支持资料。请先选择对应商机。如果这是新询盘，可以确认重新核对。",
-            {"intake_confirmation": True},
+            "这份 PDF 看起来是支持资料。打开文件后，选择对应的商机和买方要求。",
+            {
+                "intake_confirmation": True,
+                "sources": [{"label": "选择商机并核对文件", "url": f"/files?selected={file.id}"}],
+            },
         )
     if purpose != "enquiry" or enquiry is None:
         return AssistantReply(
@@ -206,22 +429,18 @@ def upload(
         return AssistantReply(
             "已找到与这份 PDF 对应的商机。", attachment_result(db, existing, digest)
         )
-    research, prepared = prepare_enquiry(db, settings, actor, provider, parsed, enquiry, workspace)
-    created = create_enquiry(
-        db,
-        actor,
-        request_id,
-        filename,
-        data,
-        parsed,
-        enquiry,
-        research,
-        **prepared,
+    file = WorkspaceFile(
+        workspace_id=actor.workspace_id, uploaded_by=actor.user_id,
+        private_to=actor.user_id, filename=filename, digest=digest, data=data, links=[],
     )
+    db.add(file)
     db.flush()
+    draft = assess_file(db, settings, actor, provider, file, workspace, enquiry=enquiry)
     return AssistantReply(
-        f"已创建商机：{created.title}。请核对买方要求。", attachment_result(db, created, digest)
+        "询盘已评估。请核对买方要求和核验结果，再确认创建商机。",
+        {"assessment_file_id": str(file.id), "assessment_title": draft.get("title")},
     )
+
 
 
 def attachment_result(db: Session, deal: Deal, digest: str, status: str | None = None) -> dict:

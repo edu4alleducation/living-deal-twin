@@ -584,3 +584,43 @@ def test_trade_question_reports_the_specific_state_of_each_checkpoint():
     ]
     assert trade_readiness(view, "What's left on the export side?", False) == "• Export review · Reviewed."
     assert not trade_readiness(view, "那份实测报告现在怎么样了？", True)
+
+
+def test_web_requirement_report_evaluates_without_a_feishu_thread(webhooks):
+    client, settings, *_, sessions = webhooks
+    from app.api.providers import get_provider_client
+
+    settings.feishu_app_id = None
+    quote = "P100 measured water flow 108 m3/h at 30 m."
+    provider = FixedProposal(measure(108, quote))
+    client.app.dependency_overrides[get_provider_client] = lambda: provider
+    with sessions.begin() as db:
+        twin, _ = setup_deal(db)
+        finding = db.scalar(select(Finding).where(
+            Finding.deal_id == twin.id, Finding.check_key == CHECK,
+        ))
+        path = f"/api/v1/deals/{twin.id}/requirements/{finding.requirement_id}/evaluate-document"
+        revision = twin.revision
+    data = _text_pdf([quote])
+    stale = client.post(
+        path, data={"base_revision": revision + 1},
+        files={"file": ("test-report.pdf", data, "application/pdf")},
+    )
+    assert stale.status_code == 409
+    wrong_target = client.post(
+        path.replace(str(finding.requirement_id), str(uuid4())),
+        data={"base_revision": revision},
+        files={"file": ("test-report.pdf", data, "application/pdf")},
+    )
+    assert wrong_target.status_code == 404
+    result = client.post(
+        path, data={"base_revision": revision},
+        files={"file": ("test-report.pdf", data, "application/pdf")},
+    )
+    assert result.status_code == 200, result.json()
+    updated = result.json()
+    assert updated["revision"] > revision
+    current = next(
+        item for item in updated["findings"] if item["check_key"] == CHECK and item["is_current"]
+    )
+    assert current["status"] == "met"

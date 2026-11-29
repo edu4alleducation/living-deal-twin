@@ -157,7 +157,7 @@ def test_feishu_asks_for_workflow_and_creates_selected_case(webhooks):
 
     from app.db.models import Deal
     from app.services.documents import parse_enquiry_pdf
-    from tests.test_feishu import _header
+    from tests.test_feishu import _header, approve_intake_card
 
     client, settings, deliveries, _, sessions = webhooks
     settings.feishu_document_agent = True
@@ -213,6 +213,10 @@ def test_feishu_asks_for_workflow_and_creates_selected_case(webhooks):
     }
     assert client.post(f"{ROOT}/cards", json=choice).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "询盘待审核" in deliveries[-1]["content"]
+    with sessions() as db:
+        assert db.scalar(select(Deal).where(Deal.title.contains("NX-295"))) is None
+    approve_intake_card(client, deliveries, deliveries[-1])
     with sessions() as db:
         deal = db.scalar(select(Deal).where(Deal.title.contains("NX-295")))
         assert deal.workflow["key"] == "buyer_inspection"
@@ -222,10 +226,17 @@ def test_feishu_asks_for_workflow_and_creates_selected_case(webhooks):
 def test_full_reset_cancels_queued_and_old_callbacks(webhooks):
     client, settings, deliveries, _, sessions = webhooks
     settings.feishu_document_agent = True
+    assert client.post("/api/v1/files/folders", json={"name": "Rehearsal"}).status_code == 201
+    assert client.post("/api/v1/files", files={
+        "file": ("rehearsal.pdf", _text_pdf(["Rehearsal document"]), "application/pdf"),
+    }).status_code == 201
+    home = client.post("/api/v1/chat/conversations", json={}).json()["id"]
     queued = _message("queued_before_reset", {"text": "/start"})
     assert client.post(f"{ROOT}/events", json=queued).status_code == 200
     response = client.post("/api/v1/workspace/reset", json={"confirmation": "清空工作区数据"})
     assert response.status_code == 200, response.text
+    assert client.get("/api/v1/files").json() == {"folders": [], "files": []}
+    assert client.get(f"/api/v1/chat/conversations/{home}").status_code == 404
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
     with sessions() as db:
         assert db.scalar(select(FeishuInbox.last_error)) == "workspace_cleared"

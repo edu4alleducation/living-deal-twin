@@ -826,3 +826,10 @@
   .page .recordsGrid { grid-template-columns: 1fr; }
   .page .recordPanel { padding: 1rem; }
 }
+
+.recordActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  padding-top: .65rem;
+}

@@ -62,6 +62,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
     await expect(page.getByRole("heading", { name: dealTitle, exact: true })).toBeVisible();
 
+    await page.getByRole("button", { name: "概览", exact: true }).click();
     await page.getByRole("button", { name: "查看证据", exact: true }).click();
     const sources = page.getByRole("region", { name: "证据档案" });
     await sources.getByText("买方要求原文", { exact: true }).click();
@@ -160,6 +161,7 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     const sample = await readFile(path.resolve(__dirname, "../../../backend/tests/fixtures/demo-reference.pdf"));
     // Keep the sample passages while forcing the normal manual-review path.
     const pdf = Buffer.concat([sample, Buffer.from("\n% live browser review\n")]);
+    await page.getByRole("button", { name: "概览", exact: true }).click();
     await page.getByRole("button", { name: "查看证据", exact: true }).click();
     const upload = page.waitForResponse(response =>
       response.request().method() === "POST" && new URL(response.url()).pathname === `${dealUrl}/documents`,
@@ -393,6 +395,7 @@ test("quote opens after both trade reviews and closes on a new submission", asyn
 test("reviews a sourced buyer requirement and retains version history", async ({ page }) => {
   await page.goto(`/twins/${dealId}`);
   await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
+  await page.getByRole("button", { name: "概览", exact: true }).click();
   await page.getByRole("button", { name: "查看产品适配判断", exact: true }).click();
   const pending = page.getByRole("button", { name: /待审核/ });
   await expect(pending).toHaveCount(1);

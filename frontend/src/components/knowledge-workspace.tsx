@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type RefObject } from "react";
 
 import { useSession, WorkspaceShell } from "@/components/app-shell";
+import { RecordIntakeButton, RecordSources } from "@/components/workspace-record-intake";
 import { WorkspaceOnboarding } from "@/components/workspace-onboarding";
 import { PageEntrance } from "@/components/page-entrance";
 import { ApiError, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
@@ -222,8 +223,11 @@ function CompanyOverview() {
   if (loading && !knowledge) return <div className={`${styles.panel} signal-panel p-7`}><LoadingBlock lines={8} /></div>;
   if (error && !knowledge) return <ErrorState message={error} onRetry={retryKnowledge} />;
   if (!knowledge) return <EmptyState icon="building" title="还没有公司知识" description="先在业务服务中配置制造商与产品，资料和事实才能在这里共享。" />;
-  if (sessionState.source === "backend" && sessionState.session?.role === "owner" && (!knowledge.manufacturer || !knowledge.products.length)) {
-    return <WorkspaceOnboarding onPublished={() => { void loadKnowledge(); }} />;
+  if (sessionState.source === "backend" && sessionState.session?.role === "owner" && !knowledge.manufacturer) {
+    return <div className={styles.page}>
+      <RecordIntakeButton kind="company" label="新增本公司档案" ourCompany onSaved={() => { void loadKnowledge(); }} />
+      <WorkspaceOnboarding onPublished={() => { void loadKnowledge(); }} />
+    </div>;
   }
   if (!knowledge.manufacturer) return <EmptyState icon="building" title="公司知识尚未完成设置" description="工作区还没有可用的制造商。完成初始化后，这里会显示公司资料和产品列表。" />;
 
@@ -231,6 +235,8 @@ function CompanyOverview() {
   const companyDetails = company?.id !== manufacturer.id ? null : company;
   const registrationPlace = regionLabel(companyDetails?.jurisdiction ?? manufacturer.jurisdiction);
   const manufacturerDescription = companyDetails?.description ?? manufacturer.description;
+  const canEditCompany = sessionState.source === "backend" && sessionState.session?.role === "owner";
+  const canEditProducts = canEditCompany || (sessionState.source === "backend" && sessionState.session?.role === "editor");
 
   return <PageEntrance ready={!loading}>
     <div className={`${styles.page} ${styles.overviewPage}`}>
@@ -241,7 +247,9 @@ function CompanyOverview() {
 
       <section className={styles.companyCatalogue} aria-label="公司档案与产品目录">
         <aside className={styles.companyProfilePanel} aria-labelledby="company-profile-title">
-          <div className={styles.sectionLead}><h2 id="company-profile-title" className={styles.sectionHeading}>公司档案</h2></div>
+          <div className={styles.sectionLead}><h2 id="company-profile-title" className={styles.sectionHeading}>公司档案</h2>
+            {canEditCompany ? <RecordIntakeButton kind="company" recordId={manufacturer.id} label="更新公司档案" onSaved={() => { void loadKnowledge(); }} /> : null}
+          </div>
           <div className={styles.companyIdentity}>
             <div className={styles.companyIdentityIcon} aria-hidden="true"><Icon name="factory" size={18} /></div>
             <h3 className={styles.companyName}>{manufacturer.legal_name}</h3>
@@ -260,10 +268,13 @@ function CompanyOverview() {
               {detail.sources.map((item, index) => <p key={index}>{item.filename} · 第 {item.page} 页 · {item.quote}</p>)}
             </div>)}
           </details> : null}
+          {sessionState.source === "backend" ? <RecordSources kind="company" recordId={manufacturer.id} /> : null}
         </aside>
 
         <section className={styles.productsSection} aria-labelledby="products-title">
-          <div className={styles.sectionLead}><h2 id="products-title" className={styles.sectionHeading}>产品列表</h2><span className={styles.productCount}>{knowledge.products.length} 个产品</span></div>
+          <div className={styles.sectionLead}><h2 id="products-title" className={styles.sectionHeading}>产品列表</h2><span className={styles.productCount}>{knowledge.products.length} 个产品</span>
+            {canEditProducts ? <RecordIntakeButton kind="product" manufacturerId={manufacturer.id} label="添加产品" onSaved={() => { void loadKnowledge(); }} /> : null}
+          </div>
           {knowledge.products.length ? <div className={styles.productGrid}>
             <div className={styles.productListHeader} role="row"><span>型号</span><span>产品名称</span><span>资料摘要</span><span aria-hidden="true" /></div>
             {knowledge.products.map((product) => <Link key={product.id} href={`/knowledge/products/${encodeURIComponent(product.id)}`} className={styles.productLink} aria-label={`打开 ${product.sku} ${product.name} 产品详情`}>
@@ -274,7 +285,7 @@ function CompanyOverview() {
                 <Icon name="arrow" size={18} />
               </article>
             </Link>)}
-          </div> : <EmptyState icon="cube" title="还没有产品" description="完成公司初始化后，产品列表会出现在这里。" />}
+          </div> : <EmptyState icon="cube" title="还没有产品" description={canEditProducts ? "点击「添加产品」，可手工填写或从 PDF 核对字段。" : "产品资料将在完成复核后显示。"} />}
         </section>
       </section>
     </div>
@@ -626,6 +637,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       <section className={styles.productHero} aria-labelledby="product-hero-title">
         <div className={styles.productHeroIcon} aria-hidden="true"><Icon name="cube" size={24} /></div>
         <div className={styles.productHeroCopy}><h1 id="product-hero-title" className={styles.productHeroName} title={selectedProduct.name}>{productModelLabel(selectedProduct) ? <><span className={styles.productHeroModel}>{productModelLabel(selectedProduct)}</span> {selectedProduct.name}</> : selectedProduct.name}</h1><p className={styles.productHeroDescription}>制造商：{manufacturer.legal_name} · 知识版本 {selectedProduct.knowledge_revision}</p></div>
+        {liveBackend && (sessionState.session?.role === "owner" || sessionState.session?.role === "editor") ? <RecordIntakeButton kind="product" recordId={selectedProduct.id} label="复核并更新产品" onSaved={() => { void loadKnowledge(); }} /> : null}
       </section>
 
       <nav className={styles.productTabs} role="tablist" aria-label="产品详情页签">
@@ -637,6 +649,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
         }} className={styles.productTab} onClick={() => setActiveTab(tab)}>{label}{tab === "pending" && proposedClaimCount !== null && proposedClaimCount > 0 ? <span className={styles.tabCount}>{proposedClaimCount}</span> : null}</button>)}
       </nav>
 
+      {liveBackend ? <RecordSources key={selectedProduct.id} kind="product" recordId={selectedProduct.id} /> : null}
       {selectedEvidenceId ? <EvidenceInspector evidence={selectedEvidence} loading={evidenceLoadingId === selectedEvidenceId} error={evidenceError} onClose={() => { setSelectedEvidenceId(null); setEvidenceError(null); }} /> : null}
 
       <div className={styles.productTabPanel} role="tabpanel" id="product-tab-panel" aria-labelledby={`product-tab-${activeTab}`}>

@@ -130,7 +130,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Saved Conversations */
+        get: operations["saved_conversations_api_v1_chat_conversations_get"];
         put?: never;
         /** Open Chat */
         post: operations["open_chat_api_v1_chat_conversations_post"];
@@ -236,6 +237,23 @@ export interface paths {
         put?: never;
         /** Share Deal Message */
         post: operations["share_deal_message_api_v1_chat_conversations__conversation_id__messages__position__share_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/chat/conversations/{conversation_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reopen Conversation */
+        post: operations["reopen_conversation_api_v1_chat_conversations__conversation_id__reopen_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -557,6 +575,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete Delivery */
+        post: operations["complete_delivery_api_v1_deals__deal_id__delivery_complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/delivery/decision": {
         parameters: {
             query?: never;
@@ -831,6 +866,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/requirements/{requirement_id}/evaluate-document": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Evaluate Requirement Document */
+        post: operations["evaluate_requirement_document_api_v1_deals__deal_id__requirements__requirement_id__evaluate_document_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/requirements/{requirement_id}/review": {
         parameters: {
             query?: never;
@@ -1031,6 +1083,143 @@ export interface paths {
         /** Read Company Evidence */
         get: operations["read_company_evidence_api_v1_evidence__evidence_id__get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Files */
+        get: operations["list_files_api_v1_files_get"];
+        put?: never;
+        /** Upload File */
+        post: operations["upload_file_api_v1_files_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Create Folder */
+        post: operations["create_folder_api_v1_files_folders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/{file_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Move File */
+        patch: operations["move_file_api_v1_files__file_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/files/{file_id}/apply-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Apply Evidence */
+        post: operations["apply_evidence_api_v1_files__file_id__apply_evidence_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/{file_id}/approve-enquiry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Enquiry */
+        post: operations["approve_enquiry_api_v1_files__file_id__approve_enquiry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/{file_id}/assess-enquiry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Assess Enquiry */
+        post: operations["assess_enquiry_api_v1_files__file_id__assess_enquiry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/{file_id}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download File */
+        get: operations["download_file_api_v1_files__file_id__download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/{file_id}/links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Link File */
+        put: operations["link_file_api_v1_files__file_id__links_put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -1261,6 +1450,125 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/workspace/records/company": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Company Record */
+        post: operations["confirm_company_record_api_v1_workspace_records_company_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/records/company/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Company Matches */
+        get: operations["company_matches_api_v1_workspace_records_company_matches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/records/compliance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Compliance Pdf */
+        post: operations["confirm_compliance_pdf_api_v1_workspace_records_compliance_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/records/product": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirm Product Record */
+        post: operations["confirm_product_record_api_v1_workspace_records_product_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/records/product/matches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Product Matches */
+        get: operations["product_matches_api_v1_workspace_records_product_matches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/records/review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Review Record File */
+        post: operations["review_record_file_api_v1_workspace_records_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/workspace/records/{kind}/{record_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Workspace Record */
+        get: operations["workspace_record_api_v1_workspace_records__kind___record_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/reset": {
         parameters: {
             query?: never;
@@ -1417,6 +1725,26 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ApplyEvidence */
+        ApplyEvidence: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Deal Id
+             * Format: uuid
+             */
+            deal_id: string;
+            /**
+             * Requirement Id
+             * Format: uuid
+             */
+            requirement_id: string;
+        };
+        /** Approval */
+        Approval: {
+            /** Title */
+            title?: string | null;
+        };
         /** Assignment */
         Assignment: {
             freight: components["schemas"]["Freight"];
@@ -1433,6 +1761,13 @@ export interface components {
              * Format: date-time
              */
             test_end: string;
+        };
+        /** Body_evaluate_requirement_document_api_v1_deals__deal_id__requirements__requirement_id__evaluate_document_post */
+        Body_evaluate_requirement_document_api_v1_deals__deal_id__requirements__requirement_id__evaluate_document_post: {
+            /** Base Revision */
+            base_revision: number;
+            /** File */
+            file: string;
         };
         /** Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put */
         Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put: {
@@ -1478,6 +1813,18 @@ export interface components {
             base_revision: number;
             /** File */
             file: string;
+        };
+        /** Body_upload_file_api_v1_files_post */
+        Body_upload_file_api_v1_files_post: {
+            /** File */
+            file: string;
+            /** Folder Id */
+            folder_id?: string | null;
+            /**
+             * Private Draft
+             * @default false
+             */
+            private_draft: boolean;
         };
         /** Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post */
         Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post: {
@@ -1530,6 +1877,25 @@ export interface components {
              * @enum {string}
              */
             role: "user" | "assistant";
+        };
+        /** Citation */
+        Citation: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "company_name" | "jurisdiction" | "description" | "registration" | "address" | "market" | "language" | "product_model" | "product_name" | "capability" | "certificate" | "rated_flow" | "rated_head" | "rated_power" | "voltage" | "material";
+            /**
+             * File Id
+             * Format: uuid
+             */
+            file_id: string;
+            /** Page */
+            page: number;
+            /** Quote */
+            quote: string;
+            /** Value */
+            value: string;
         };
         /**
          * CommercialStage
@@ -1624,6 +1990,32 @@ export interface components {
             /** Items */
             items: components["schemas"]["CompanyRelationship"][];
         };
+        /** CompanyReviewInput */
+        CompanyReviewInput: {
+            /** Description */
+            description?: string | null;
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            };
+            /** File Ids */
+            file_ids?: string[];
+            /** Id */
+            id?: string | null;
+            /** Jurisdiction */
+            jurisdiction?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Our Company
+             * @default false
+             */
+            our_company: boolean;
+            /** Revision */
+            revision?: number | null;
+            /** Sources */
+            sources?: components["schemas"]["Citation"][];
+        };
         /** CompanySummary */
         CompanySummary: {
             /** Description */
@@ -1708,6 +2100,29 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** CompliancePdfInput */
+        CompliancePdfInput: {
+            /** Company Ids */
+            company_ids?: string[];
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * File Id
+             * Format: uuid
+             */
+            file_id: string;
+            /** Jurisdiction */
+            jurisdiction?: string | null;
+            /** Product Ids */
+            product_ids?: string[];
+            /** Title */
+            title: string;
+            /** Twin Ids */
+            twin_ids?: string[];
+        };
         /** ComplianceReferenceLinksRequest */
         ComplianceReferenceLinksRequest: {
             /** Reference Id */
@@ -1786,6 +2201,8 @@ export interface components {
         };
         /** CreateDeal */
         CreateDeal: {
+            /** Counterparty Company Id */
+            counterparty_company_id?: string | null;
             lead?: components["schemas"]["ManualLead"] | null;
             /** Manufacturer Company Id */
             manufacturer_company_id?: string | null;
@@ -2055,6 +2472,18 @@ export interface components {
             trade_reviews?: components["schemas"]["TradeReviewItem"][];
             /** Waivable Risk */
             waivable_risk?: string | null;
+        };
+        /** DeliveryCompletion */
+        DeliveryCompletion: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+            /** Reason */
+            reason: string;
         };
         /** DeliveryInputs */
         DeliveryInputs: {
@@ -2384,6 +2813,50 @@ export interface components {
              */
             status: "queued" | "checked" | "rejected" | "failed";
         };
+        /** FileList */
+        FileList: {
+            /** Files */
+            files: components["schemas"]["FileView"][];
+            /** Folders */
+            folders: components["schemas"]["FolderView"][];
+        };
+        /** FileMove */
+        FileMove: {
+            /** Folder Id */
+            folder_id: string | null;
+        };
+        /** FileReview */
+        FileReview: {
+            excerpt: components["schemas"]["PageExcerpt"] | null;
+            /** Fields */
+            fields: components["schemas"]["Citation"][];
+            file: components["schemas"]["RecordFile"];
+            /** Incomplete Pages */
+            incomplete_pages: number[];
+        };
+        /** FileView */
+        FileView: {
+            /** Assessment */
+            assessment?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /** Filename */
+            filename: string;
+            /** Folder Id */
+            folder_id: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Links */
+            links?: components["schemas"]["WorkspaceFileLink"][];
+        };
         /** FindingResponse */
         FindingResponse: {
             /** Check Key */
@@ -2423,6 +2896,25 @@ export interface components {
          * @enum {string}
          */
         FindingStatus: "met" | "not_met" | "unresolved" | "stale" | "not_applicable";
+        /** FolderCreate */
+        FolderCreate: {
+            /** Name */
+            name: string;
+            /** Parent Id */
+            parent_id?: string | null;
+        };
+        /** FolderView */
+        FolderView: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Parent Id */
+            parent_id?: string | null;
+        };
         /** Freight */
         Freight: {
             /**
@@ -2721,6 +3213,13 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** PageExcerpt */
+        PageExcerpt: {
+            /** Page */
+            page: number;
+            /** Quote */
+            quote: string;
+        };
         /** PasswordChange */
         PasswordChange: {
             /** Code */
@@ -2804,6 +3303,30 @@ export interface components {
              */
             use_sourced_details: boolean;
         };
+        /** ProductReviewInput */
+        ProductReviewInput: {
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            };
+            /** File Ids */
+            file_ids?: string[];
+            /** Id */
+            id?: string | null;
+            /**
+             * Manufacturer Id
+             * Format: uuid
+             */
+            manufacturer_id: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision?: number | null;
+            /** Sku */
+            sku: string;
+            /** Sources */
+            sources?: components["schemas"]["Citation"][];
+        };
         /** ProvenanceResponse */
         ProvenanceResponse: {
             /** External Id */
@@ -2840,7 +3363,7 @@ export interface components {
              * Provider
              * @enum {string}
              */
-            provider: "ted" | "gleif" | "zhihu" | "zhihu_global" | "zhihu_rag" | "opensanctions" | "eping" | "adverse_news" | "china_customs" | "singapore_customs" | "eu_trade";
+            provider: "ted" | "gleif" | "zhihu" | "zhihu_global" | "zhihu_rag" | "opensanctions" | "eping" | "adverse_news" | "china_customs" | "singapore_customs" | "eu_trade" | "eur_lex";
             /**
              * Retrieved At
              * Format: date-time
@@ -2995,6 +3518,67 @@ export interface components {
          * @enum {string}
          */
         RecommendationState: "investigate" | "clarify_and_prepare" | "ready_for_next_step" | "deprioritise";
+        /** RecordFile */
+        RecordFile: {
+            /** Filename */
+            filename: string;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Url */
+            url: string;
+        };
+        /** RecordFileReviewInput */
+        RecordFileReviewInput: {
+            /**
+             * File Id
+             * Format: uuid
+             */
+            file_id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "company" | "product" | "compliance";
+        };
+        /** RecordMatches */
+        RecordMatches: {
+            /** Items */
+            items: components["schemas"]["RecordSummary"][];
+        };
+        /** RecordSummary */
+        RecordSummary: {
+            /** Description */
+            description?: string | null;
+            /** Fields */
+            fields?: {
+                [key: string]: string;
+            };
+            /** Files */
+            files?: components["schemas"]["RecordFile"][];
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jurisdiction */
+            jurisdiction?: string | null;
+            /** Manufacturer Id */
+            manufacturer_id?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Revision
+             * @default 1
+             */
+            revision: number;
+            /** Sku */
+            sku?: string | null;
+            /** Sources */
+            sources?: components["schemas"]["Citation"][];
+        };
         /** RecoveryDecision */
         RecoveryDecision: {
             /** Base Revision */
@@ -3232,6 +3816,18 @@ export interface components {
             finding_id: string;
             /** Reason */
             reason: string;
+        };
+        /** SavedConversation */
+        SavedConversation: {
+            /** Active */
+            active: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Title */
+            title: string;
         };
         /** ScenarioPreview */
         ScenarioPreview: {
@@ -3531,6 +4127,19 @@ export interface components {
         WorkspaceConnections: {
             /** Items */
             items: components["schemas"]["WorkspaceConnection"][];
+        };
+        /** WorkspaceFileLink */
+        WorkspaceFileLink: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "deal" | "company" | "product";
         };
         /** WorkspaceMember */
         WorkspaceMember: {
@@ -3847,6 +4456,39 @@ export interface operations {
             };
         };
     };
+    saved_conversations_api_v1_chat_conversations_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedConversation"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     open_chat_api_v1_chat_conversations_post: {
         parameters: {
             query?: never;
@@ -4088,6 +4730,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeishuLinkReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reopen_conversation_api_v1_chat_conversations__conversation_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConversationFeed"];
                 };
             };
             /** @description Validation Error */
@@ -5232,6 +5909,45 @@ export interface operations {
             };
         };
     };
+    complete_delivery_api_v1_deals__deal_id__delivery_complete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryCompletion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     delivery_decision_api_v1_deals__deal_id__delivery_decision_post: {
         parameters: {
             query?: never;
@@ -6274,6 +6990,73 @@ export interface operations {
             };
         };
     };
+    evaluate_requirement_document_api_v1_deals__deal_id__requirements__requirement_id__evaluate_document_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                requirement_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_evaluate_requirement_document_api_v1_deals__deal_id__requirements__requirement_id__evaluate_document_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DealDetail"];
+                };
+            };
+            /** @description Invalid request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Record not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Request validation failed */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     review_buyer_requirement_api_v1_deals__deal_id__requirements__requirement_id__review_post: {
         parameters: {
             query?: never;
@@ -6881,6 +7664,341 @@ export interface operations {
             };
         };
     };
+    list_files_api_v1_files_get: {
+        parameters: {
+            query?: {
+                folder_id?: string | null;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_file_api_v1_files_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_file_api_v1_files_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_folder_api_v1_files_folders_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FolderCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    move_file_api_v1_files__file_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FileMove"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    apply_evidence_api_v1_files__file_id__apply_evidence_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApplyEvidence"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_enquiry_api_v1_files__file_id__approve_enquiry_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Approval"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    assess_enquiry_api_v1_files__file_id__assess_enquiry_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_file_api_v1_files__file_id__download_get: {
+        parameters: {
+            query?: {
+                inline?: boolean;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    link_file_api_v1_files__file_id__links_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceFileLink"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     job_status_api_v1_jobs__job_id__get: {
         parameters: {
             query?: never;
@@ -7475,6 +8593,261 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OnboardingView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_company_record_api_v1_workspace_records_company_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompanyReviewInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    company_matches_api_v1_workspace_records_company_matches_get: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordMatches"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_compliance_pdf_api_v1_workspace_records_compliance_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CompliancePdfInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComplianceLibraryItem"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    confirm_product_record_api_v1_workspace_records_product_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductReviewInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordSummary"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    product_matches_api_v1_workspace_records_product_matches_get: {
+        parameters: {
+            query: {
+                sku: string;
+                manufacturer_id: string;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordMatches"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_record_file_api_v1_workspace_records_review_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RecordFileReviewInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileReview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    workspace_record_api_v1_workspace_records__kind___record_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                kind: "company" | "product";
+                record_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RecordSummary"];
                 };
             };
             /** @description Validation Error */

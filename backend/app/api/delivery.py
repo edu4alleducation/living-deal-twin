@@ -61,6 +61,11 @@ class QuoteDecision(RevisionRequest):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class DeliveryCompletion(RevisionRequest):
+    document_id: UUID
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class RiskDecision(RevisionRequest):
     finding_id: UUID
     reason: str = Field(min_length=1, max_length=500)
@@ -98,6 +103,26 @@ def delivery_case(
     identity: Identity = Depends(get_current_identity),
 ) -> delivery.DeliveryCase:
     return delivery.case_view(db, _get_deal(db, identity, deal_id))
+
+
+@router.post("/deals/{deal_id}/delivery/complete", response_model=delivery.DeliveryCase)
+def complete_delivery(
+    deal_id: UUID,
+    body: DeliveryCompletion,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> delivery.DeliveryCase:
+    workspace = delivery.lock_workspace(db, identity)
+    deal = lock_deal(db, identity, deal_id)
+    before = delivery.schedule(db, workspace)
+    result = delivery.complete_order(db, identity, deal, body.base_revision, body.document_id, body.reason)
+    kind = "delivery.completed"
+    enqueue_delivery_update(db, settings, workspace.id, deal.id, deal.revision, kind)
+    enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace),
+                                    exclude=deal.id)
+    db.commit()
+    return result
 
 
 @router.post("/deals/{deal_id}/delivery/decision", response_model=delivery.DeliveryCase)

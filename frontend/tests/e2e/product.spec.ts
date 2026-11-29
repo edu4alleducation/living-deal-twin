@@ -22,6 +22,7 @@ test('evidence review updates only the dependent finding and survives navigation
   await page.locator(`a[href="/twins/${dealId}"]`).click();
   await expect(page.getByRole('heading',{name:'P100 工业泵 · 德国供货合作',exact:true})).toBeVisible();
   const before=await snapshot(page);
+  await page.getByRole('button', { name: '概览', exact: true }).click();
   await page.getByRole('button',{name:'查看证据',exact:true}).click();
   await openTwinEvidence(page);
   await expect(page.getByRole('heading',{name:'原文与解释'})).toBeVisible();
@@ -46,9 +47,9 @@ test('evidence review updates only the dependent finding and survives navigation
     expect(after.findings.find(f=>f.check_key===key)).toEqual(before.findings.find(f=>f.check_key===key));
   expect(after.recommendation.state).toBe('clarify_and_prepare');
   expect(after.actions.find(a=>a.resolution_mode==='evidence')?.state).toBe('completed');
-  await page.getByRole('button',{name:'活动记录',exact:true}).click();
-  await expect(page.getByRole('heading',{name:'活动记录',exact:true})).toBeVisible();
-  await expect(page.getByText('已接受证据并更新关联判定。',{exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'商机进展',exact:true}).click();
+  await page.getByText('完整时间日志', { exact: true }).click();
+  await expect(page.getByRole('list', { name: '时间日志', exact: true }).getByText('已接受证据并更新关联判定。',{exact:true})).toBeVisible();
   await page.reload();
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
   expect((await snapshot(page)).revision).toBe(after.revision);
@@ -115,6 +116,7 @@ test('companies link to their deals and shared sources without mixing in our man
   await page.getByRole('button', { name: '关闭证据', exact: true }).click();
   await page.locator(`a[href^="/twins/${dealId}?"]`).click();
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
+  await page.getByRole('button', { name: '概览', exact: true }).click();
   await page.getByRole('button', { name: '查看交易方资料', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Müller Industrial GmbH', exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/twins/${dealId}\\?from_company=`));
@@ -179,6 +181,7 @@ test('the Twin keeps assessment, risk, compliance, and company details in one wo
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1680, height: 960 });
   await page.goto(`/twins/${dealId}`);
+  await page.getByRole('button', { name: '概览', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
   const mascot = page.locator('[data-twin-dog]');
   await expect(mascot).toBeVisible();
@@ -350,7 +353,7 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
 test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.goto(`/twins/${dealId}`);
+  await page.goto(`/twins/${dealId}?view=overview`);
   await page.getByRole('button', { name: '查看风险', exact: true }).click();
   const panel = page.getByRole('region', { name: '风险', exact: true });
   const finding = panel.getByRole('article').filter({ has: page.getByRole('button', { name: /OpenSanctions 筛查/ }) });
@@ -506,6 +509,7 @@ test('motion keeps navigation responsive and respects reduced-motion preferences
 
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto(`/twins/${dealId}`);
+  await page.getByRole('button', { name: '概览', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
   expect(await page.locator('.product-theme').evaluate(element =>
     element.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length
