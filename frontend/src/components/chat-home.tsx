@@ -151,8 +151,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
           welcome={<div className={styles.welcome}>
             <div className={styles.mascot}>
               <div className={styles.mascotModel}>
-                <TwinDog trackingMode="page" fallbackSrc="/artwork/chat-home-dog.webp"
-                  onActivate={() => composer.current?.querySelector("textarea")?.focus()} />
+                <TwinDog trackingMode="page" fallbackSrc="/artwork/chat-home-dog.webp" />
               </div>
             </div>
             <h1>今天想推进什么？</h1>

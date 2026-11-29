@@ -220,8 +220,8 @@
 }
 
 .homeConversation .composer:focus-within {
-  border-color: #6599cf;
-  box-shadow: 0 0 1.7rem #3385d545;
+  border-color: #75b6f5;
+  box-shadow: 0 0 0 1px #5aaafa50, 0 0 1.9rem #3385d565;
 }
 
 .homeConversation .composer textarea {
@@ -234,7 +234,7 @@
   font-size: 1rem;
 }
 
-.homeConversation .composer textarea:focus-visible { outline-offset: -2px; }
+.homeConversation .composer textarea:focus { outline: none; }
 .homeConversation .composer > button { order: 2; grid-column: 1; }
 .homeConversation .composer > button:last-child { grid-column: 3; }
 .homeConversation .composer > button[type="submit"] { color: #13273e; background: #a4d3ff; }

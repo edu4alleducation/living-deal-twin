@@ -9,14 +9,12 @@ import type { TwinDogScene } from "./twin-dog-scene";
 
 type TwinDogState = "loading" | "ready" | "unavailable";
 
-export function TwinDog({ trackingAreaRef, trackingMode = "local", onActivate, fallbackSrc }: {
+export function TwinDog({ trackingAreaRef, trackingMode = "local", fallbackSrc }: {
   trackingAreaRef?: RefObject<HTMLElement | null>; trackingMode?: "local" | "page";
-  onActivate?: () => void;
   fallbackSrc?: string;
 }) {
   const root = useRef<HTMLSpanElement>(null);
   const launchChat = useWorkspaceChat();
-  const activate = onActivate ?? launchChat;
   const tap = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const scene = useRef<TwinDogScene | null>(null);
   const [state, setState] = useState<TwinDogState>("loading");
@@ -79,6 +77,22 @@ export function TwinDog({ trackingAreaRef, trackingMode = "local", onActivate, f
     }
   }
 
+  const still = <Image
+    className={styles.still}
+    src={fallbackSrc ?? "/artwork/liu-kanshan-blue-earth-still.png"}
+    alt=""
+    aria-hidden="true"
+    fill
+    sizes="155px"
+    unoptimized
+    preload
+  />;
+
+  if (trackingMode === "page") {
+    return <span ref={root} className={`${styles.root} ${styles.passive}`} data-twin-dog data-state={state}
+      data-render-count="0" aria-hidden="true">{still}</span>;
+  }
+
   return (
     <span
       ref={root}
@@ -87,20 +101,20 @@ export function TwinDog({ trackingAreaRef, trackingMode = "local", onActivate, f
       data-state={state}
       data-render-count="0"
       role="button"
-      aria-label={onActivate ? "聚焦消息输入" : "问这笔商机"}
-      title={onActivate ? "点击开始输入" : "点击打开聊天，拖动或用方向键旋转"}
+      aria-label="问这笔商机"
+      title="点击打开聊天，拖动或用方向键旋转"
       aria-busy={state === "loading" ? "true" : undefined}
       tabIndex={0}
       onKeyDown={(event) => {
         root.current?.removeAttribute("data-pointer-focus");
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          if (!event.repeat) activate();
+          if (!event.repeat) launchChat();
         } else onKeyDown(event);
       }}
       onBlur={() => root.current?.removeAttribute("data-pointer-focus")}
       onClick={event => {
-        if (event.detail === 0 || (tap.current && !tap.current.moved)) activate();
+        if (event.detail === 0 || (tap.current && !tap.current.moved)) launchChat();
         tap.current = null;
       }}
       onPointerMove={event => {
@@ -112,22 +126,13 @@ export function TwinDog({ trackingAreaRef, trackingMode = "local", onActivate, f
       onPointerDown={event => {
         if (event.button !== 0) return;
         tap.current = { x: event.clientX, y: event.clientY, moved: false };
-        if (state === "ready" && trackingMode === "local") {
+        if (state === "ready") {
           root.current?.setAttribute("data-pointer-focus", "true");
           root.current?.focus({ preventScroll: true });
         }
       }}
     >
-      <Image
-        className={styles.still}
-        src={fallbackSrc ?? "/artwork/liu-kanshan-blue-earth-still.png"}
-        alt=""
-        aria-hidden="true"
-        fill
-        sizes="155px"
-        unoptimized
-        preload
-      />
+      {still}
     </span>
   );
 }

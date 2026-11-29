@@ -33,22 +33,37 @@ for (const viewport of [{ width: 1280, height: 646 }, { width: 1468, height: 829
   });
 }
 
-test("the homepage mascot follows the desktop pointer and can focus the composer", async ({ browser }) => {
+test("the homepage mascot follows the desktop pointer without intercepting clicks", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   try {
     const page = await context.newPage();
     await page.goto("/");
-    const mascot = page.getByRole("button", { name: "聚焦消息输入" });
+    const mascot = page.locator("[data-twin-dog]");
     await expect(mascot).toHaveAttribute("data-state", "ready", { timeout: 20_000 });
     await page.mouse.move(220, 140);
     const yaw = () => mascot.getAttribute("data-yaw").then(Number);
     await expect.poll(yaw).toBeGreaterThan(0.2);
     await page.mouse.move(1100, 630);
     await expect.poll(yaw).toBeLessThan(-0.2);
-    await mascot.focus();
-    await page.keyboard.press("Enter");
-    await expect(page.getByRole("textbox", { name: "输入消息" })).toBeFocused();
+    await expect(mascot).toHaveAttribute("aria-hidden", "true");
+    await expect(mascot).toHaveCSS("pointer-events", "none");
+    const bounds = (await mascot.boundingBox())!;
+    await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    await expect(page.getByRole("textbox", { name: "输入消息" })).not.toBeFocused();
+    await expect(page.getByRole("heading", { name: "今天想推进什么？" })).toBeVisible();
   } finally {
     await context.close();
   }
+});
+
+test("keyboard focus lights the whole homepage composer", async ({ page }) => {
+  await page.goto("/");
+  const input = page.getByRole("textbox", { name: "输入消息" });
+  const composer = page.locator("form").filter({ has: input });
+  const idle = await composer.evaluate(element => getComputedStyle(element).boxShadow);
+  await page.getByRole("button", { name: "添加 PDF" }).focus();
+  await page.keyboard.press("Tab");
+  await expect(input).toBeFocused();
+  await expect(input).toHaveCSS("outline-style", "none");
+  await expect(composer).not.toHaveCSS("box-shadow", idle);
 });

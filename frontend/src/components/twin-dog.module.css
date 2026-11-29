@@ -52,3 +52,8 @@
 .root[data-state="ready"] > [data-twin-dog-canvas]:active {
   cursor: grabbing;
 }
+
+.root.passive, .root.passive > [data-twin-dog-canvas] {
+  pointer-events: none;
+  cursor: default;
+}
