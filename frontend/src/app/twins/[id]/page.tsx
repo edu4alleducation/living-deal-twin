@@ -9,7 +9,6 @@ export default async function TwinDetailPage({ params, searchParams }: {
   return <TwinDetailWorkspace
     dealId={id}
     returnCompanyId={typeof from_company === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(from_company) ? from_company : undefined}
-    initialOverview={view === "overview"}
     initialEvidence={view === "evidence"}
     initialRequirements={view === "requirements"}
     feishuUpload={view === "upload"}

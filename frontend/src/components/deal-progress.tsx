@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { Button, ErrorState, Icon, LoadingBlock, formatDate } from "@/components/ui";
 import { activityDisplayTitle, displayActionText, displayBusinessText, type DealNextStep } from "@/lib/deal-presentation";
@@ -27,10 +27,14 @@ const milestones: Record<string, [string, Tone]> = {
   "delivery.risk_accepted": ["接受风险", "recorded"],
   "delivery.quote_approved": ["批准报价", "recorded"],
   "delivery.buyer_confirmed": ["买方确认订单", "recorded"],
+  "delivery.inputs_updated": ["确认交付条件", "recorded"],
   "delivery.deal_rejected": ["商机已结束", "lost"],
   "delivery.inspector_unavailable": ["验收安排受阻", "issue"],
   "delivery.remote_buyer_declined": ["买方拒绝远程验收", "issue"],
   "delivery.test_rescheduled": ["已重新安排验收", "recorded"],
+  "delivery.remote_buyer_confirmed": ["买方接受远程验收", "recorded"],
+  "delivery.remote_qa_confirmed": ["确认远程验收", "recorded"],
+  "delivery.onsite_restored": ["恢复现场验收", "recorded"],
   "delivery.completed": ["已交付", "success"],
   "delivery.delivery_completed": ["已交付", "success"],
 };
@@ -113,25 +117,48 @@ export function DealProgress({
   children?: React.ReactNode;
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const detailRef = useRef<HTMLElement>(null);
+  const selectedButton = useRef<HTMLButtonElement>(null);
+  const detailId = useId();
   const log = [...items].sort(chronological);
-  const path = log.map(activity => fromActivity(activity, deal));
+  const milestonesInLog = log.filter(activity => Object.hasOwn(milestones, activity.kind));
+  const path = (milestonesInLog.length > 0 ? milestonesInLog : log.slice(-1))
+    .map(activity => fromActivity(activity, deal));
   const current = currentMilestone(deal, path);
   if (current) path.push(current);
   const latest = path.at(-1);
-  const selected = path.find(node => node.id === selectedId) ?? latest;
   const options = nextOptions(deal, latest, nextStep);
-  const refs = selected ? evidenceIds(selected, deal) : [];
 
   return <section aria-label="商机进展" className={styles.progress}>
-    <div className={styles.header}>
-      <h2>商机进展</h2>
-      <ul className={styles.legend} aria-label="路径图例">
-        <li><i className={styles.solid} />已走路径</li>
-        <li><i className={styles.dashed} />可选路径</li>
-        <li><i className={styles.issue} />问题节点</li>
-      </ul>
-    </div>
+    <ul className={styles.legend} aria-label="路径图例">
+      <li><i className={styles.solid} />已走路径</li>
+      <li><i className={styles.dashed} />可选路径</li>
+      <li><i className={styles.issue} />问题节点</li>
+    </ul>
+    {error ? <ErrorState message={error} onRetry={onRetry} /> : null}
+    {loading && items.length === 0 ? <LoadingBlock lines={4} /> : <div className={styles.route}>
+      {path.length > 0 || options.length > 0 ? <ol className={styles.path} aria-label="进展路径" role="list">
+        {path.map((node, index) => {
+          const expanded = node.id === selectedId;
+          return <li key={node.id} className={styles.step}>
+            <button type="button" data-path="actual" data-tone={node.tone}
+              aria-expanded={expanded} aria-controls={expanded ? detailId : undefined}
+              className={styles.node} onClick={(event) => {
+                selectedButton.current = event.currentTarget;
+                setSelectedId(expanded ? null : node.id);
+              }}>
+              <span className={styles.marker} aria-hidden="true" />
+              <span className={styles.nodeLabel}>{node.title}</span>
+            </button>
+            {expanded ? <NodeDetails
+              node={node} deal={deal} id={detailId} onEvidence={onEvidence}
+              onClose={() => { setSelectedId(null); selectedButton.current?.focus(); }}
+            /> : null}
+            {index === path.length - 1 && options.length > 0 ? <Branches options={options} onOpenContext={onOpenContext} /> : null}
+          </li>;
+        })}
+        {path.length === 0 && options.length > 0 ? <li><Branches options={options} onOpenContext={onOpenContext} detached /></li> : null}
+      </ol> : <p className={styles.empty}>暂时没有进展记录。</p>}
+    </div>}
     <details className={styles.log}>
       <summary>完整时间日志</summary>
       {hasMore ? <Button tone="quiet" disabled={loading} onClick={onLoadMore}>{loading ? "正在读取…" : "加载更早记录"}</Button> : null}
@@ -145,46 +172,41 @@ export function DealProgress({
         })}
       </ol> : <p className={styles.empty}>暂时没有时间日志。</p>}
     </details>
-    {error ? <ErrorState message={error} onRetry={onRetry} /> : null}
-    {loading && items.length === 0 ? <LoadingBlock lines={4} /> : <div className={styles.layout}>
-      <div className={styles.route}>
-        {hasMore ? <p className={styles.older}>更早进展见完整时间日志</p> : null}
-        {path.length > 0 || options.length > 0 ? <ol className={styles.path} aria-label="进展路径" role="list">
-          {path.map((node, index) => <li key={node.id} className={styles.step}>
-            <button type="button" data-path="actual" data-tone={node.tone} aria-pressed={node.id === selected?.id} className={styles.node} onClick={() => {
-              setSelectedId(node.id);
-              if (window.matchMedia("(max-width: 720px)").matches) {
-                window.requestAnimationFrame(() => detailRef.current?.scrollIntoView({ block: "nearest" }));
-              }
-            }}>
-              <span className={styles.marker} aria-hidden="true" />
-              <span>{node.title}</span>
-            </button>
-            {index === path.length - 1 && options.length ? <Branches options={options} onOpenContext={onOpenContext} /> : null}
-          </li>)}
-          {path.length === 0 && options.length ? <li><Branches options={options} onOpenContext={onOpenContext} /></li> : null}
-        </ol> : <p className={styles.empty}>暂时没有进展记录。</p>}
-      </div>
-      {selected ? <section ref={detailRef} className={styles.detail} aria-label="节点详情">
-        <p className={styles.label}>节点详情</p>
-        <h3>{selected.title}</h3>
-        <dl>
-          <div><dt>时间</dt><dd>{selected.activity
-            ? <time dateTime={selected.activity.occurred_at}>{formatDate(selected.activity.occurred_at, true)}</time>
-            : "当前状态"}</dd></div>
-          <div><dt>决策与说明</dt><dd>{decisionText(selected) ?? selected.title}</dd></div>
-          <div><dt>关联证据</dt><dd>{refs.length > 0 ? refs.map((id, index) =>
-            <button key={id} type="button" className={styles.evidence} onClick={() => onEvidence(id)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)
-            : "暂无关联证据"}</dd></div>
-        </dl>
-      </section> : null}
-    </div>}
     {children}
   </section>;
 }
 
-function Branches({ options, onOpenContext }: { options: Option[]; onOpenContext: (context: NonNullable<DealNextStep["context"]>) => void }) {
-  return <ul className={styles.branches} aria-label="可选路径" role="list">
+function NodeDetails({ node, deal, id, onEvidence, onClose }: {
+  node: Milestone;
+  deal: DealDetail;
+  id: string;
+  onEvidence: (id: string) => void;
+  onClose: () => void;
+}) {
+  const refs = evidenceIds(node, deal);
+  return <section id={id} className={styles.detail} aria-label="节点详情">
+    <div className={styles.detailHeader}>
+      <h3>{node.title}</h3>
+      <button type="button" aria-label="关闭节点详情" onClick={onClose}><Icon name="close" size={16} /></button>
+    </div>
+    <dl>
+      <div><dt>时间</dt><dd>{node.activity
+        ? <time dateTime={node.activity.occurred_at}>{formatDate(node.activity.occurred_at, true)}</time>
+        : "当前状态"}</dd></div>
+      <div><dt>决策与说明</dt><dd>{decisionText(node) ?? node.title}</dd></div>
+      <div><dt>关联证据</dt><dd>{refs.length > 0 ? refs.map((evidenceId, index) =>
+        <button key={evidenceId} type="button" className={styles.evidence} onClick={() => onEvidence(evidenceId)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)
+        : "暂无关联证据"}</dd></div>
+    </dl>
+  </section>;
+}
+
+function Branches({ options, onOpenContext, detached = false }: {
+  options: Option[];
+  onOpenContext: (context: NonNullable<DealNextStep["context"]>) => void;
+  detached?: boolean;
+}) {
+  return <ul className={styles.branches} aria-label="可选路径" role="list" data-detached={detached || undefined}>
     {options.map(({ title, context }) => <li key={title} data-path="possible" className={styles.option}>
       {context ? <button type="button" onClick={() => onOpenContext(context)}>{title}<Icon name="arrow" size={14} /></button> : <span>{title}</span>}
     </li>)}

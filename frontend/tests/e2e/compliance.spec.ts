@@ -38,7 +38,7 @@ test("the fixture compliance endpoint serves the reviewed baseline", async ({ pa
   await expect(unknown.json()).resolves.toEqual({ entries: [], reviewedOn: baseline.reviewedOn });
 });
 
-test("globe market choices filter collected documents without browsing the corpus", async ({ page }) => {
+test("globe market choices show official references separately from team documents", async ({ page }) => {
   await page.goto("/compliance");
   await expect(page.getByRole("link", { name: "全球合规" }).first()).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "合规资料库", exact: true })).toBeVisible();
@@ -53,11 +53,37 @@ test("globe market choices filter collected documents without browsing the corpu
   expect(library.total).toBe(0);
   const corpus = await (await page.request.get("/api/v1/compliance/library/references?country=MO")).json();
   expect(corpus.total).toBeGreaterThan(0);
-  await expect(page.getByRole("heading", { name: corpus.items[0].title, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "中国澳门官方合规参考" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "合规资料结果" }).getByText(corpus.items[0].title, { exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "清除国家筛选", exact: true }).click();
   await expect(page.getByText("全部市场", { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "中国澳门官方合规参考" })).toHaveCount(0);
   await page.getByRole("link", { name: "商机分身", exact: true }).first().click();
   await expect(page).toHaveURL(/\/twins$/);
+});
+
+test("Norway exposes authoritative country sources and sector-specific guidance", async ({ page }, testInfo) => {
+  await page.goto("/compliance");
+  const search = page.getByRole("combobox", { name: "搜索国家或地区" });
+  await search.fill("挪威");
+  await page.getByRole("option").filter({ hasText: "挪威" }).click();
+  const references = page.getByRole("region", { name: "挪威官方合规参考" });
+  await expect(references.getByRole("link", { name: "挪威海关 · 企业进口指南", exact: true })).toHaveAttribute(
+    "href", "https://www.toll.no/en/corporate/import/import-guide-for-beginners",
+  );
+  await expect(references.getByRole("link", { name: "欧洲自由贸易联盟 · 商品规则", exact: true })).toHaveAttribute(
+    "href", "https://www.efta.int/eea/policy-areas/goods",
+  );
+  await expect(references.getByText("机械与泵准入查询", { exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("norway-official-desktop.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await references.getByRole("combobox", { name: "行业" }).selectOption("electrical");
+  await expect(references.getByText("电气设备准入查询", { exact: true })).toBeVisible();
+  await expect(references.getByText("机械与泵准入查询", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "合规资料结果" })).toContainText("没有匹配的团队资料");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+  await page.getByRole("region", { name: "挪威官方合规参考" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("norway-official-mobile.png") });
 });
 
 test("drag, zoom and country selection work on the rendered globe", async ({ page }) => {

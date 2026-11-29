@@ -1,9 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-test("a delivery case opens on progress and retains a separate assessment overview", async ({ page }) => {
+test("a delivery case opens on overview and retains separate commercial and progress tabs", async ({ page }) => {
   await page.goto("/twins/10000000-0000-4000-8000-000000000002");
-  await expect(page.getByRole("button", { name: "商机进展", exact: true })).toHaveAttribute("aria-current", "page");
-  await page.getByRole("button", { name: "概览", exact: true }).click();
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toBeVisible();
   await expect(page.getByRole("button", { name: "概览", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("navigation", { name: "商机详情" }).getByRole("button")).toHaveCount(3);

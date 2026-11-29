@@ -52,7 +52,6 @@ type TwinDetailProps = {
   initialFinding?: string;
   initialEvidence?: boolean;
   initialRequirements?: boolean;
-  initialOverview?: boolean;
   feishuUpload?: boolean;
   initialWorkflow?: boolean;
   initialDelivery?: boolean;
@@ -62,7 +61,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialOverview, feishuUpload, initialWorkflow, initialDelivery }: TwinDetailProps) {
+function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery }: TwinDetailProps) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -73,8 +72,7 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" :
-    initialOverview || initialEvidence || initialRequirements || initialFinding ? "overview" : "activity");
+  const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" : "overview");
   const deliveryCase = useDeliveryCase(dealId, deal?.revision, activeTab === "commercial");
   const ongoing = !deal?.delivery_completed && (deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won");
   const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(() => peekApiRead("getActivity", dealId) ?? null);
@@ -526,9 +524,9 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
       <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
     </header>
     <nav className={styles.detailNav} aria-label="商机详情">
-      <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => setActiveTab("activity")}>商机进展</button>
       <button type="button" aria-current={currentTab === "overview" ? "page" : undefined} onClick={() => setActiveTab("overview")}>概览</button>
       <button type="button" aria-current={currentTab === "commercial" ? "page" : undefined} onClick={() => setActiveTab("commercial")}>报价与交付</button>
+      <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => setActiveTab("activity")}>商机进展</button>
     </nav>
     {feishuUpload ? <div className={styles.notice}>
       <span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span>

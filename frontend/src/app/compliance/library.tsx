@@ -25,7 +25,7 @@ import type {
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { displayBusinessText } from "@/lib/deal-presentation";
 import { shortRecordId } from "@/lib/display-format";
-import { type Entry } from "./catalog";
+import { industries, type Entry, type Industry } from "./catalog";
 import { markets } from "./markets";
 import { TwinLinkDialog } from "./twin-selector";
 import { ComplianceReferencePicker } from "./reference-picker";
@@ -283,10 +283,7 @@ export function ComplianceLibrary({
 
   return <section className={styles.library} aria-labelledby="compliance-library-title">
     <header className={styles.heading}>
-      <div>
-        <p className={styles.eyebrow}>团队资料</p>
-        <h2 id="compliance-library-title">合规资料库</h2>
-      </div>
+      <h2 id="compliance-library-title">合规资料库</h2>
       <div className={styles.headingActions}>
         {visible && source === "backend" && canEdit ? <CompliancePdfIntakeButton country={country} onAdded={setLastAdded} /> : null}
         <button type="button" className={styles.addReference} onClick={() => setPickerOpen(true)} disabled={!canEdit} title={canEdit ? undefined : "需要工作区编辑权限"}>
@@ -300,11 +297,12 @@ export function ComplianceLibrary({
       <button type="button" onClick={() => setLastAdded(null)} aria-label="关闭添加提示"><Icon name="close" size={14} /></button>
     </div> : null}
 
+    {country ? <OfficialMarketReferences key={country} country={country} visible={visible} /> : null}
     <div className={styles.toolbar}>
       <label className={styles.search}>
         <span className="sr-only">搜索合规资料</span>
         <Icon name="search" size={17} />
-        <input type="search" value={query} maxLength={200} aria-label="搜索合规资料" placeholder="搜索标题、来源、公司或产品" onChange={(event) => setQuery(event.target.value.slice(0, 200))} />
+        <input type="search" value={query} maxLength={200} aria-label="搜索合规资料" placeholder="搜索团队资料" onChange={(event) => setQuery(event.target.value.slice(0, 200))} />
       </label>
       <button type="button" className={styles.filterButton} aria-haspopup="dialog" aria-expanded={filterOpen} onClick={() => setFilterOpen(true)}>
         <Icon name="sliders" size={16} />筛选{activeFilters.length ? <span className={styles.filterCount}>{activeFilters.length}</span> : null}
@@ -347,6 +345,64 @@ export function ComplianceLibrary({
     </div> : null}
     {pickerOpen && visible ? <ComplianceReferencePicker country={country} onClose={() => setPickerOpen(false)} onAdded={setLastAdded} /> : null}
     {linkItem ? <TwinLinkDialog item={linkItem} onClose={() => setLinkItem(null)} /> : null}
+  </section>;
+}
+
+
+function OfficialMarketReferences({ country, visible }: { country: string; visible: boolean }) {
+  const headingId = useId();
+  const name = countryLabel(country);
+  const [industry, setIndustry] = useState<Industry>("machinery");
+  const [retry, setRetry] = useState(0);
+  const [result, setResult] = useState<{ key: string; entries: Entry[] | null } | null>(null);
+  const version = useApiReadVersion("getComplianceCatalog", [country, industry]);
+  const requestKey = `${industry}:${retry}:${version}`;
+  const entries = result?.key === requestKey ? result.entries : undefined;
+
+  useEffect(() => {
+    if (!visible) return;
+    let active = true;
+    productApi.getComplianceCatalog(country, industry).then((catalog) => {
+      if (active) setResult({
+        key: requestKey,
+        entries: catalog.entries.filter((entry) => !entry.discoveredBy),
+      });
+    }).catch(() => {
+      if (active) setResult({ key: requestKey, entries: null });
+    });
+    return () => { active = false; };
+  }, [country, industry, requestKey, visible]);
+
+  return <section className={styles.official} aria-labelledby={headingId} aria-busy={entries === undefined}>
+    <header className={styles.officialHeading}>
+      <h3 id={headingId}>{name}官方合规参考</h3>
+      <select aria-label="行业" value={industry} onChange={(event) => setIndustry(event.target.value as Industry)}>
+        {Object.entries(industries).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
+      </select>
+    </header>
+    {entries === undefined ? <p role="status">正在读取官方参考…</p> : entries === null ? <p role="alert">暂时无法读取官方参考。<button type="button" onClick={() => {
+      invalidateApiRead("getComplianceCatalog", country, industry);
+      setRetry((value) => value + 1);
+    }}>重试</button></p> : entries.length === 0 ? <p>目前没有此市场和行业的官方参考条目。</p> : (
+      <ul className={styles.officialEntries}>
+        {entries.map((entry) => {
+          const sourceUrl = safeSourceUrl(entry.source[1]);
+          const alternateUrl = safeSourceUrl(entry.alternate?.[1]);
+          return <li key={entry.title}>
+            <details>
+              <summary>{entry.title}<Icon name="chevron" size={13} /></summary>
+              <ReferenceContent entry={entry} />
+              {entry.alternate && alternateUrl ? <a href={alternateUrl} target="_blank" rel="noreferrer">
+                {entry.alternate[0]}<Icon name="external" size={13} />
+              </a> : null}
+            </details>
+            {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noreferrer">
+              {entry.source[0]}<Icon name="external" size={13} />
+            </a> : <span>{entry.source[0]}</span>}
+          </li>;
+        })}
+      </ul>
+    )}
   </section>;
 }
 

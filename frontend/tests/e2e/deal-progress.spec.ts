@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 const dealId = "10000000-0000-4000-8000-000000000001";
 
-test("deal progress opens first and links recorded branches to their evidence and full log", async ({ page }) => {
+test("deal progress is the third tab and opens node evidence on demand", async ({ page }, testInfo) => {
   const origin = "2026-11-18T08:00:00Z";
   const evidenceId = "00000000-0000-4000-8000-000000000021";
   const event = (id: string, revision: number, kind: string, hour: string, payload: Record<string, string> = {}) => ({
@@ -22,16 +22,28 @@ test("deal progress opens first and links recorded branches to their evidence an
   });
 
   await page.goto(`/twins/${dealId}`);
-  await expect(page.getByRole("button", { name: "商机进展", exact: true })).toHaveAttribute("aria-current", "page");
+  const tabs = page.getByRole("navigation", { name: "商机详情" });
+  await expect(tabs.getByRole("button")).toHaveText(["概览", "报价与交付", "商机进展"]);
+  await expect(tabs.getByRole("button", { name: "概览", exact: true })).toHaveAttribute("aria-current", "page");
+  await tabs.getByRole("button", { name: "商机进展", exact: true }).click();
+  const details = page.getByRole("region", { name: "节点详情", exact: true });
+  await expect(details).toHaveCount(0);
   const path = page.getByRole("list", { name: "进展路径", exact: true });
   const issue = path.getByRole("button", { name: "拒绝证据", exact: true });
   await expect(issue).toBeVisible();
   await expect(issue).toHaveAttribute("data-tone", "issue");
+  await expect(issue).toHaveAttribute("aria-expanded", "false");
+  const branch = await path.getByRole("list", { name: "可选路径" }).boundingBox();
+  const marker = await issue.locator('[aria-hidden="true"]').boundingBox();
+  expect(Math.abs(branch!.x + branch!.width / 2 - marker!.x - marker!.width / 2)).toBeLessThan(2);
+  await page.screenshot({ path: testInfo.outputPath("center-line-progress.png") });
   await issue.click();
-  const details = page.getByRole("region", { name: "节点详情", exact: true });
   await expect(details).toContainText("报告缺少测试条件");
   await expect(details.locator("time")).toHaveAttribute("datetime", "2026-11-20T08:00:00Z");
   await expect(details.getByRole("button", { name: "查看证据 1" })).toBeVisible();
+  await details.getByRole("button", { name: "关闭节点详情" }).click();
+  await expect(details).toHaveCount(0);
+  await expect(issue).toBeFocused();
   await expect(path.locator('[data-path="possible"]').first()).toBeVisible();
   await expect(path.locator('[data-path="actual"]').first()).toBeVisible();
 
@@ -106,6 +118,7 @@ test("recorded outcomes use distinct terminal states and remove future paths", a
         payload: {}, actor_id: null, actor_kind: "system", summary: outcome.label }], next_cursor: null },
     }));
     await page.goto(`/twins/${dealId}`);
+    await page.getByRole("button", { name: "商机进展", exact: true }).click();
     const path = page.getByRole("list", { name: "进展路径", exact: true });
     await expect(path.getByRole("button", { name: outcome.label, exact: true })).toHaveAttribute("data-tone", outcome.tone);
     await expect(path.locator('[data-path="possible"]')).toHaveCount(0);

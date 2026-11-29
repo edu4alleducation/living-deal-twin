@@ -24,6 +24,7 @@ test("activity updates a paused evidence investigation without reloading the dea
     }] } });
   });
   await page.goto(`/twins/${dealId}`);
+  await page.getByRole("button", { name: "商机进展", exact: true }).click();
   await expect(page.getByRole("button", { name: "商机进展", exact: true })).toHaveAttribute("aria-current", "page");
   const panel = page.getByRole("region", { name: "证据核查", exact: true });
   await expect(panel.getByText("待补充", { exact: false })).toBeVisible();
