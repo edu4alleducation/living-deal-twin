@@ -169,7 +169,7 @@ export function DealProgress({
   return <section aria-label="商机进展" className={styles.progress}>
     <ul className={styles.legend} aria-label="路径图例">
       <li><i className={styles.solid} />已走路径</li>
-      <li><i className={styles.dashed} />核验与备选分支</li>
+      <li><i className={styles.dashed} />备选行动</li>
       <li><i className={styles.issue} />问题节点</li>
     </ul>
     {error ? <ErrorState message={error} onRetry={onRetry} /> : null}
@@ -231,10 +231,18 @@ function NodeDetails({ node, deal, id, onEvidence, onOpenContext, onClose }: {
         ? <time dateTime={node.activity.occurred_at}>{formatDate(node.activity.occurred_at, true)}</time>
         : node.at ? <time dateTime={node.at}>{formatDate(node.at, true)}</time> : "当前状态"}</dd></div>
       <div><dt>决策与说明</dt><dd>{decisionText(node) ?? node.title}</dd></div>
-      <div><dt>关联证据</dt><dd>{refs.length > 0 ? refs.map((evidenceId, index) =>
+      {!node.checks?.length ? <div><dt>关联证据</dt><dd>{refs.length > 0 ? refs.map((evidenceId, index) =>
         <button key={evidenceId} type="button" className={styles.evidence} onClick={() => onEvidence(evidenceId)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)
-        : "暂无关联证据"}</dd></div>
+        : "暂无关联证据"}</dd></div> : null}
     </dl>
+    {node.checks?.length ? <ul className={styles.checks} aria-label="核验结果">
+      {node.checks.map(check => <li key={check.id}>
+        <strong>{check.title} · {check.status}</strong>
+        {check.explanation ? <p>{check.explanation}</p> : null}
+        {check.evidenceIds.map((id, index) => <button key={id} type="button" className={styles.evidence}
+          onClick={() => onEvidence(id)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)}
+      </li>)}
+    </ul> : null}
     {node.context ? <Button tone="quiet" onClick={() => { if (node.context) onOpenContext(node.context); }}>打开相关页面</Button> : null}
   </section>;
 }
@@ -252,7 +260,7 @@ function Branches({ options, selectedId, detailId, onSelect, nested = false }: {
       aria-expanded={node.id === selectedId} aria-controls={node.id === selectedId ? detailId : undefined}
       onClick={event => onSelect(node.id, event.currentTarget)}>
       <i className={styles.marker} data-progress-dot aria-hidden="true" />
-      <span className={styles.nodeLabel}>{node.shortTitle ?? node.title}</span>
+      <span className={styles.nodeLabel}>{node.title}</span>
     </button>
     {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} detailId={detailId}
       onSelect={onSelect} nested /> : null}

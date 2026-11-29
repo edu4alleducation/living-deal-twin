@@ -125,7 +125,10 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
     official_path = "/api/v1/compliance/official-pdfs"
     baseline = client.get(official_path)
     assert baseline.status_code == 200
-    assert {row["market"] for row in baseline.json()["items"]} >= {"CN", "DE", "FR", "NL", "NO", "SG"}
+    items = baseline.json()["items"]
+    for market in ("CN", "DE", "FR", "NL", "NO", "SG"):
+        assert len({row["pdfUrl"] for row in items
+                    if row["market"] == market and "machinery" in row["industries"]}) >= 4
     discovery_id = f"learned:{uuid.uuid4()}"
 
     origin = "/api/v1/chat/conversations"

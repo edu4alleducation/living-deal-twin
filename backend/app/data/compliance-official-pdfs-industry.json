@@ -1,0 +1,174 @@
+[
+  {
+    "id": "china-customs-procedures",
+    "markets": [
+      "CN"
+    ],
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "中国进出口海关办事流程 · 2025 指引第 6.4 节",
+    "publisher": "商务部",
+    "sourceUrl": "https://fdi.mofcom.gov.cn/come-newzonghe.html?Liindex=3&comeID=5&parentId=133",
+    "pdfUrl": "https://fdi.mofcom.gov.cn/resource/pdf/wx2024/2025CN.pdf"
+  },
+  {
+    "id": "china-export-rebate",
+    "markets": [
+      "CN"
+    ],
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "出口业务增值税和消费税退（免）税管理办法",
+    "publisher": "国家税务总局",
+    "sourceUrl": "https://ftz.jinan.gov.cn/col/col67628/art/2026/art_5c1e8b17731643b9bf558a9e3a992606.html",
+    "pdfUrl": "https://shanghai.chinatax.gov.cn/gate/big5/shanghai.chinatax.gov.cn/tax/zcfw/zcfgk/zzs/202602/P020260202556061424058.pdf"
+  },
+  {
+    "id": "eu-eori-guidance",
+    "markets": [
+      "DE",
+      "FR",
+      "NL"
+    ],
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "欧盟 EORI 注册和清关指南",
+    "publisher": "欧盟委员会 · DG TAXUD",
+    "sourceUrl": "https://taxation-customs.ec.europa.eu/customs/union-customs-code/ucc-guidance-documents_en",
+    "pdfUrl": "https://taxation-customs.ec.europa.eu/document/download/bbe4c653-3b6d-4bed-932c-61bb77711384_en?filename=EN_EORI+Guidance+document.pdf&prefLang=nl"
+  },
+  {
+    "id": "eu-machinery-declaration",
+    "markets": [
+      "DE",
+      "FR",
+      "NL",
+      "NO"
+    ],
+    "industries": [
+      "machinery"
+    ],
+    "title": "机械符合性声明 · 2006/42/EC 附录 II",
+    "publisher": "欧盟委员会 · Access2Markets",
+    "sourceUrl": "https://single-market-economy.ec.europa.eu/sectors/mechanical-engineering/machinery_en",
+    "pdfUrl": "https://webgate.ec.europa.eu/reqs2/public/v2/requirement/auxi/eu/32006L0042_stdmachi_annex_2.pdf"
+  },
+  {
+    "id": "eu-water-pump-ecodesign",
+    "markets": [
+      "DE",
+      "FR",
+      "NL",
+      "NO"
+    ],
+    "industries": [
+      "machinery"
+    ],
+    "title": "适用清水泵的能效与铭牌要求 · 547/2012 附录 II",
+    "publisher": "欧盟委员会 · Access2Markets",
+    "sourceUrl": "https://energy-efficient-products.ec.europa.eu/product-list/water-pumps_en",
+    "pdfUrl": "https://webgate.ec.europa.eu/reqs2/public/v2/requirement/auxi/eu/32012R0547_stdecopumps_annex_2.pdf"
+  },
+  {
+    "id": "eu-low-voltage-safety",
+    "markets": [
+      "DE",
+      "FR",
+      "NL"
+    ],
+    "industries": [
+      "electrical"
+    ],
+    "title": "适用电压范围内的电气安全目标 · 2014/35/EU 附录 I",
+    "publisher": "欧盟委员会 · Access2Markets",
+    "sourceUrl": "https://single-market-economy.ec.europa.eu/sectors/electrical-and-electronic-engineering-industries-eei/low-voltage-directive-lvd_en",
+    "pdfUrl": "https://webgate.ec.europa.eu/reqs2/public/v2/requirement/auxi/eu/32014L0035_stdlovol_annex_1.pdf"
+  },
+  {
+    "id": "ispm15-wood-packaging",
+    "markets": [
+      "DE",
+      "FR",
+      "NL",
+      "NO",
+      "CN"
+    ],
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "ISPM 15 · 国际贸易木质包装标准（使用实木时）",
+    "publisher": "国际植物保护公约 · FAO",
+    "sourceUrl": "https://www.ippc.int/en/archive-old-pages/phytosanitary-system/ispm-15-implementation/",
+    "pdfUrl": "https://www.ippc.int/static/media/files/publication/en/2019/02/ISPM_15_2018_En_WoodPackaging_Post-CPM13_Rev_Annex1and2_Fixed_2019-02-01.pdf"
+  },
+  {
+    "id": "fr-customs-import-checklist",
+    "markets": [
+      "FR"
+    ],
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "法国进口前的十项海关核对事项",
+    "publisher": "法国海关 · DGDDI",
+    "sourceUrl": "https://www.douane.gouv.fr/demarche/connaitre-la-taxation-et-la-reglementation-de-votre-produit-limport",
+    "pdfUrl": "https://www.douane.gouv.fr/sites/default/files/2022-12/27/10_questions_import_fr_1.pdf"
+  },
+  {
+    "id": "sg-import-overview",
+    "markets": [
+      "SG"
+    ],
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "新加坡进口流程 · 许可、清关、税费与留档",
+    "publisher": "新加坡海关 · Singapore Customs",
+    "sourceUrl": "https://www.customs.gov.sg/doing-business/import-operations/import-procedures/import-procedures-overview/",
+    "pdfUrl": "https://isomer-user-content.by.gov.sg/174/a499469a-3e52-4a83-9756-5f560aa96fb2/Infographics-6-Import-Procedures-V5.pdf"
+  },
+  {
+    "id": "sg-customs-declaring-agent",
+    "markets": [
+      "SG"
+    ],
+    "industries": [
+      "machinery",
+      "electrical",
+      "textiles"
+    ],
+    "title": "经申报代理办理海关许可证",
+    "publisher": "新加坡海关 · Singapore Customs",
+    "sourceUrl": "https://www.customs.gov.sg/doing-business/getting-started/complete-setup-checklist/",
+    "pdfUrl": "https://isomer-user-content.by.gov.sg/174/74e895a9-96e7-4822-98ef-b283aab8acca/Infographics%204%20-%20DA1-V3.pdf"
+  },
+  {
+    "id": "sg-fire-code-2023",
+    "markets": [
+      "SG"
+    ],
+    "industries": [
+      "machinery",
+      "electrical"
+    ],
+    "title": "消防规范 · 第 6 章消防泵与控制柜",
+    "publisher": "新加坡民防部队 · SCDF",
+    "sourceUrl": "https://www.scdf.gov.sg/fire-safety-services-listing/fire-code-2023/table-of-content/chapter-6-firefighting-systems",
+    "pdfUrl": "https://www.scdf.gov.sg/docs/default-source/fire-safety-docs/firecode-2023-111220241013.pdf"
+  }
+]

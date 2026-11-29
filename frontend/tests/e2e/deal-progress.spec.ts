@@ -33,7 +33,13 @@ test("deal progress is the third tab and opens node evidence on demand", async (
   await expect(issue).toBeVisible();
   await expect(issue).toHaveAttribute("data-tone", "issue");
   await expect(issue).toHaveAttribute("aria-expanded", "false");
-  const branch = await path.getByRole("button", { name: "条件满足后批准报价", exact: true }).boundingBox();
+  await expect(path.getByRole("button", { name: "批准报价", exact: true })).toHaveCount(0);
+  await expect(path.getByRole("button", { name: /已有证据支持/ })).toHaveCount(0);
+  const checkStage = path.getByRole("button", { name: "产品适配核验", exact: true });
+  await checkStage.click();
+  await expect(details.getByRole("list", { name: "核验结果" })).toBeVisible();
+  await details.getByRole("button", { name: "关闭节点详情" }).click();
+  const branch = await path.getByRole("button", { name: "暂缓报价并复核阻碍项", exact: true }).boundingBox();
   const marker = await issue.locator('[aria-hidden="true"]').boundingBox();
   expect(Math.abs(branch!.x + branch!.width / 2 - marker!.x - marker!.width / 2)).toBeGreaterThan(15);
   await page.screenshot({ path: testInfo.outputPath("center-line-progress.png") });

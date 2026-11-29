@@ -111,6 +111,10 @@
 .detail dd { margin: 0; color: #e1e9f3; font-size: 13px; overflow-wrap: anywhere; }
 .evidence { display: inline-flex; align-items: center; gap: 5px; margin-right: 7px; color: #8acaff; text-decoration: underline; text-underline-offset: 3px; }
 
+.checks { margin: 12px 0 0; padding: 0; list-style: none; text-align: left; }
+.checks li { padding: 8px 0; border-top: 1px solid #597d9b50; color: #e1e9f3; font-size: 12px; }
+.checks p { margin: 4px 0; color: #b9c8db; overflow-wrap: anywhere; }
+
 .log { padding: 0 16px 12px; }
 .log > summary { cursor: pointer; padding-top: 12px; color: #dceaff; font-size: 14px; font-weight: 650; }
 .log > :is(button, p, ol) { margin-top: 12px; }

@@ -586,10 +586,27 @@ def review_proof(db: Session, twin: Deal, document: EvidenceDocument, accept: bo
 
 
 def official_pdfs(db: Session) -> dict:
-    record = db.get(ComplianceLibrary, "baseline:official-pdfs:v1")
-    if record is None:
+    versions = db.scalars(
+        select(ComplianceLibrary)
+        .where(
+            ComplianceLibrary.kind == "baseline",
+            ComplianceLibrary.workspace_id.is_(None),
+            ComplianceLibrary.id.startswith("baseline:official-pdfs:"),
+        )
+        .order_by(ComplianceLibrary.id)
+    ).all()
+    if not versions:
         raise APIError(503, "official_pdfs_unavailable", "官方 PDF 目录尚未初始化。")
-    return record.payload
+    items = []
+    for record in versions:
+        for item in record.payload["items"]:
+            if "markets" not in item:
+                items.append(item)
+                continue
+            markets = item["markets"]
+            entry = {key: value for key, value in item.items() if key != "markets"}
+            items.extend({**entry, "id": f"{entry['id']}:{market}", "market": market} for market in markets)
+    return {"items": items}
 
 
 def catalog(db: Session, workspace_id: UUID, market: str, industry: str) -> dict:

@@ -16,6 +16,7 @@ import e201 from '../../../../docs/api-examples/evidence-201.json';
 import e202 from '../../../../docs/api-examples/evidence-202.json';
 import e203 from '../../../../docs/api-examples/evidence-203.json';
 import e204 from '../../../../docs/api-examples/evidence-204.json';
+import industryCompliancePdfs from '../../../../backend/app/data/compliance-official-pdfs-industry.json';
 import officialCompliancePdfs from '../../../../backend/app/data/compliance-official-pdfs.json';
 import complianceBaselineData from '../../../../backend/app/data/compliance-baseline.json';
 
@@ -721,7 +722,11 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
         const finish = (payload: unknown, status = 200) => { if (receiptKey)
             state!.receipts.set(receiptKey, { body: bodyText, status, payload: clone(payload) }); return result(payload, status, setCookie); };
         if (key === 'compliance/official-pdfs' && method === 'GET')
-            return finish({ items: officialCompliancePdfs });
+            return finish({ items: [
+                ...officialCompliancePdfs,
+                ...industryCompliancePdfs.flatMap(({ markets, ...pdf }) =>
+                    markets.map(market => ({ ...pdf, id: `${pdf.id}:${market}`, market }))),
+            ] });
         if (key === 'compliance/relationships' && method === 'GET')
             return finish({ items: externalCompanies(state).map(company => ({ company, deals: [state.deal, state.deliveryDeal].filter(deal => deal.status === 'active' && (deal.manufacturer.id === company.id || deal.parties.some(party => party.company_id === company.id))).map(deal => ({ id: deal.id, title: deal.title })) })) });
         if (key === 'compliance/library/search' && method === 'GET') {

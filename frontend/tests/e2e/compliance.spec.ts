@@ -93,15 +93,16 @@ test("each seeded deal market opens its own source-published PDF", async ({ page
   const search = page.getByRole("combobox", { name: "搜索国家或地区" });
   for (const code of ["CN", "DE", "FR", "NL", "NO", "SG"]) {
     const market = markets.find(item => item.code === code)!;
-    const pdf = items.find(item => item.market === code && item.industries.includes("machinery"))!;
-    expect(pdf).toBeDefined();
+    const documents = items.filter(item => item.market === code && item.industries.includes("machinery"));
+    expect(documents.length).toBeGreaterThanOrEqual(4);
+    const [pdf] = documents;
     await search.fill(market.name);
     await page.getByRole("option").filter({ hasText: market.name }).first().click();
     const panel = page.getByRole("region", { name: `${market.name}官方合规参考`, exact: true });
     const link = panel.getByRole("link", { name: `查看 PDF · ${pdf.title}`, exact: true });
     await expect(link).toHaveAttribute("href", pdf.pdfUrl);
     await expect(link).toHaveAttribute("target", "_blank");
-    await expect(panel.getByRole("link", { name: "发布页面" })).toHaveAttribute("href", pdf.sourceUrl);
+    await expect(panel.getByRole("link", { name: "发布页面" }).first()).toHaveAttribute("href", pdf.sourceUrl);
   }
 });
 
