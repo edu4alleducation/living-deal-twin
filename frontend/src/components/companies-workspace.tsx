@@ -1,9 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { CompanyProfileContent } from "@/components/company-profile-workspace";
 import { Dropdown } from "@/components/dropdown";
 import { PageEntrance } from "@/components/page-entrance";
 import { RecordIntakeButton } from "@/components/workspace-record-intake";
@@ -59,7 +59,10 @@ function CompaniesContent() {
   const [loading, setLoading] = useState(() => initialRead === undefined);
   const [error, setError] = useState<string | null>(null);
   const [navigationError, setNavigationError] = useState<string | null>(null);
+  const [selectedCompany, setSelectedCompany] = useState<CompanyListItem | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
+  const drawerRef = useRef<HTMLDialogElement>(null);
+  const returnFocusRef = useRef<HTMLButtonElement | null>(null);
   const requestIdRef = useRef(0);
   const lastRequestRef = useRef<CompanyPageRequest | null>(null);
 
@@ -163,6 +166,24 @@ function CompaniesContent() {
     listRef.current?.scrollTo({ top: 0 });
   }, [country, pageIndex, query]);
 
+  useEffect(() => {
+    const drawer = drawerRef.current;
+    if (selectedCompany && drawer && !drawer.open) drawer.showModal();
+  }, [selectedCompany]);
+
+  function openCompany(company: CompanyListItem, trigger: HTMLButtonElement) {
+    returnFocusRef.current = trigger;
+    setSelectedCompany(company);
+  }
+
+  function finishClosingCompany() {
+    setSelectedCompany(null);
+    const trigger = returnFocusRef.current;
+    const target = trigger?.isConnected ? trigger : listRef.current;
+    target?.focus({ preventScroll: true });
+    returnFocusRef.current = null;
+  }
+
   function resetPagination() {
     requestIdRef.current += 1;
     lastRequestRef.current = null;
@@ -251,8 +272,8 @@ function CompaniesContent() {
           tabIndex={0}
         >
           <div className={styles.tableHeader} aria-hidden="true">
-            <span>国家/地区</span>
             <span>伙伴名称</span>
+            <span>国家/地区</span>
             <span className={styles.dealColumn}>关联商机</span>
             <span />
           </div>
@@ -272,7 +293,8 @@ function CompaniesContent() {
             <div className={styles.grid}>
               {items.map((company) => {
                 const duplicate = (companyNameCounts.get(company.legal_name.trim().toLocaleLowerCase()) ?? 0) > 1;
-                return <CompanyCard key={company.id} company={company} duplicate={duplicate} />;
+                return <CompanyCard key={company.id} company={company} duplicate={duplicate}
+                  onOpen={trigger => openCompany(company, trigger)} />;
               })}
             </div>
           )}
@@ -294,24 +316,48 @@ function CompaniesContent() {
           />
         </div> : null}
       </section>
+      {selectedCompany ? <dialog ref={drawerRef} className={styles.drawer} aria-label={selectedCompany.legal_name}
+        onClose={event => {
+          if (event.target === event.currentTarget) finishClosingCompany();
+        }}
+        onClick={event => {
+          if (event.target === event.currentTarget) event.currentTarget.close();
+        }}>
+        <header className={styles.drawerHeader}>
+          <span>伙伴详情</span>
+          <button type="button" className={styles.drawerClose} aria-label="关闭伙伴详情"
+            onClick={() => drawerRef.current?.close()}><Icon name="close" size={19} /></button>
+        </header>
+        <div className={styles.drawerBody}>
+          <CompanyProfileContent key={selectedCompany.id} companyId={selectedCompany.id} compact />
+        </div>
+      </dialog> : null}
     </div></PageEntrance>
   );
 }
 
-function CompanyCard({ company, duplicate }: { company: CompanyListItem; duplicate: boolean }) {
+function CompanyCard({ company, duplicate, onOpen }: {
+  company: CompanyListItem;
+  duplicate: boolean;
+  onOpen: (trigger: HTMLButtonElement) => void;
+}) {
+  const id = useId();
   const flag = regionFlag(company.jurisdiction);
-  return <Link href={`/companies/${encodeURIComponent(company.id)}`} className={styles.card}>
-    <span className={styles.countryBadge}>
+  return <div className={styles.card}>
+    <div className={styles.companyHeading}>
+      <h2 id={`${id}-name`} title={company.legal_name}>{company.legal_name}</h2>
+      {duplicate ? <span id={`${id}-record`} className={styles.recordId} title={`记录 ID：${company.id}`}>{shortRecordId(company.id)}</span> : null}
+    </div>
+    <span id={`${id}-country`} className={styles.countryBadge}>
       {flag ? <span className={styles.flag} aria-hidden="true">{flag}</span> : null}
       <span>{regionLabel(company.jurisdiction)}</span>
     </span>
-    <div className={styles.companyHeading}>
-      <h2 title={company.legal_name}>{company.legal_name}</h2>
-      {duplicate ? <span className={styles.recordId} title={`记录 ID：${company.id}`}>{shortRecordId(company.id)}</span> : null}
-    </div>
     <span className={styles.dealColumn}>
-      <span className={styles.dealCount}><span className="sr-only">关联商机 </span>{company.linked_deal_count ?? "—"}</span>
+      <span id={`${id}-count`} className={styles.dealCount}><span className="sr-only">关联商机 </span>{company.linked_deal_count ?? "—"}</span>
     </span>
     <span className={styles.cardArrow} aria-hidden="true"><Icon name="chevron" size={18} /></span>
-  </Link>;
+    <button type="button" className={styles.rowTrigger} aria-haspopup="dialog"
+      aria-labelledby={duplicate ? `${id}-name ${id}-record` : `${id}-name`}
+      aria-describedby={`${id}-country ${id}-count`} onClick={event => onOpen(event.currentTarget)} />
+  </div>;
 }

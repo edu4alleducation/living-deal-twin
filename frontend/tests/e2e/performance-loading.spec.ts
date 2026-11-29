@@ -77,6 +77,7 @@ test("twin pages replace cursor pages, expose counts, and reset on filters", asy
 });
 
 test("company pages use replacement navigation and counted filter results", async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 550 });
   await page.route(/\/api\/v1\/companies(?:\?.*)?$/, async (route) => {
     // Seed the mocked list from a valid fixture request; "page-two" is a test-only cursor.
     const seedUrl = new URL(route.request().url());
@@ -104,20 +105,39 @@ test("company pages use replacement navigation and counted filter results", asyn
     await route.fulfill({ response, json: { ...body, items: syntheticItems(pageTwo ? "第二页公司" : "第一页公司", pageTwo ? 7 : 10), next_cursor: pageTwo ? null : "page-two", total: 17 } });
   });
 
+  await page.route("**/api/v1/companies/20000000-0000-4000-8000-000000000007", async (route) => {
+    const response = await route.fetch({ url: new URL("/api/v1/companies/00000000-0000-4000-8000-000000000011", route.request().url()).href });
+    await route.fulfill({ response, json: {
+      ...(await response.json()), id: "20000000-0000-4000-8000-000000000007", legal_name: "第二页公司 7",
+    } });
+  });
+
   await page.goto("/companies");
-  const companyLinks = page.locator('a[href^="/companies/"]');
+  const companyList = page.getByRole("region", { name: "公司列表", exact: true });
+  const companyRows = companyList.locator('button[aria-haspopup="dialog"]');
   await expect(page.getByText("显示 1–10 条，共 17 条", { exact: true })).toBeVisible();
-  await expect(companyLinks).toHaveCount(10);
+  await expect(companyRows).toHaveCount(10);
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(page.getByText("显示 11–17 条，共 17 条", { exact: true })).toBeVisible();
-  await expect(companyLinks).toHaveCount(7);
+  await expect(companyRows).toHaveCount(7);
   await expect(page.getByRole("button", { name: "上一页", exact: true })).toBeEnabled();
-  await expect(page.getByRole("link", { name: /第一页公司 1/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /第一页公司 1/ })).toHaveCount(0);
+  const lastCompany = companyList.getByRole("button", { name: "第二页公司 7", exact: true });
+  await lastCompany.scrollIntoViewIfNeeded();
+  const scrollTop = await companyList.evaluate(element => element.scrollTop);
+  expect(scrollTop).toBeGreaterThan(0);
+  await lastCompany.click();
+  const drawer = page.getByRole("dialog", { name: "第二页公司 7", exact: true });
+  await expect(drawer.getByRole("heading", { name: "第二页公司 7", exact: true })).toBeVisible();
+  await drawer.getByRole("button", { name: "关闭伙伴详情" }).click();
+  await expect(lastCompany).toBeFocused();
+  await expect(page.getByText("显示 11–17 条，共 17 条", { exact: true })).toBeVisible();
+  expect(await companyList.evaluate(element => element.scrollTop)).toBe(scrollTop);
 
   await page.getByPlaceholder("搜索公司名称").fill("筛选");
   await expect(page.getByText("显示 1–3 条，共 3 条", { exact: true })).toBeVisible();
   await expect(page.getByText("第 1 页，共 1 页", { exact: true })).toBeVisible();
-  await expect(companyLinks).toHaveCount(3);
+  await expect(companyRows).toHaveCount(3);
 });
 
 test("company profile related twins replace cursor pages and reset on status", async ({ page }) => {

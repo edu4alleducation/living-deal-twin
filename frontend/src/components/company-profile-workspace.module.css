@@ -540,7 +540,7 @@
   background: transparent;
   padding: 0;
 }
-.page:has(.dialog) {
+.page:has(.dialogBackdrop) {
   width: calc(100% - 35vw);
 }
 .dialog {
@@ -688,7 +688,7 @@
   }
 }
 @media (max-width: 620px) {
-  .page:has(.dialog) {
+  .page:has(.dialogBackdrop) {
     width: auto;
   }
   .heroMain {
@@ -833,3 +833,30 @@
   gap: .5rem;
   padding-top: .65rem;
 }
+
+.page.compact {
+  overflow: visible;
+  padding-bottom: 1.5rem;
+}
+
+.compact .heroMain { min-height: 0; }
+.compact .heroText h1 { font-size: 1.5rem; }
+.compact .heroText p { font-size: .9375rem; }
+.page.compact .heroContext { display: grid; gap: .65rem; }
+.compact .heroIcon { display: none; }
+.compact .recordsGrid { grid-template-columns: 1fr; gap: 1rem; }
+.compact .dealRow { gap: .65rem; padding-inline: .4rem; }
+.compact .dealMeta span { display: none; }
+.compact .dealIcon { width: 1.75rem; }
+
+.nestedEvidence {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100%, 34rem);
+  min-width: 0;
+  height: 100dvh;
+  margin: 0;
+  color: var(--text, #f0f3f8);
+}
+
+.nestedEvidence::backdrop { background: #070c1480; }

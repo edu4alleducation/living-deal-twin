@@ -53,6 +53,19 @@
   max-width: 100%;
 }
 
+.createFolder {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.retry {
+  color: #95d1ff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
 .collection {
   display: grid;
   gap: 14px;
@@ -239,6 +252,84 @@
 .workspace :is(button, a):focus-visible {
   outline: 2px solid #a2d6ff;
   outline-offset: 3px;
+}
+
+.workspace[data-embedded] {
+  gap: .8rem;
+  color: var(--text);
+}
+
+.workspace[data-embedded] .toolbar {
+  gap: .6rem;
+  padding-bottom: .8rem;
+  border-color: var(--line);
+}
+
+.workspace[data-embedded] .toolbar :is(button, input) {
+  min-height: 2.25rem;
+  border-color: var(--line);
+  background: var(--field);
+  padding: .375rem .75rem;
+}
+
+.workspace[data-embedded] .toolbar button:enabled:hover {
+  border-color: var(--blue);
+}
+
+.workspace[data-embedded] .collection {
+  gap: .55rem;
+}
+
+.workspace[data-embedded] .folderGrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: .6rem;
+}
+
+.workspace[data-embedded] .folderButton {
+  display: flex;
+  min-height: 3.25rem;
+  align-items: center;
+  gap: .65rem;
+  padding: .5rem .7rem;
+  border-color: var(--line);
+  border-radius: .375rem;
+  background: var(--field);
+  text-align: left;
+}
+
+.workspace[data-embedded] .folderButton:enabled:hover,
+.workspace[data-embedded] .folderButton:focus-visible {
+  border-color: var(--blue);
+  background: #1688ff22;
+}
+
+.workspace[data-embedded] .folderIcon {
+  flex: none;
+  width: 1.45rem;
+  height: 1.05rem;
+}
+
+.workspace[data-embedded] .folderIcon::before,
+.workspace[data-embedded] .folderIcon::after,
+.workspace[data-embedded] .folderIcon i {
+  border-radius: .2rem;
+}
+
+.workspace[data-embedded] .folderIcon i {
+  inset: 3px 2px 2px;
+}
+
+.workspace[data-embedded] .folderIcon::after {
+  inset: 5px 0 0;
+}
+
+.workspace[data-embedded] [aria-label="文件详情"] {
+  overflow-wrap: anywhere;
+}
+
+.workspace[data-embedded] a > svg {
+  display: inline-block;
+  vertical-align: middle;
 }
 
 @media (max-width: 500px) {

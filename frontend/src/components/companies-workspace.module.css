@@ -127,7 +127,7 @@
 .tableHeader,
 .card {
   display: grid;
-  grid-template-columns: minmax(7.5rem, .3fr) minmax(0, 1fr) minmax(5rem, .23fr) 20px;
+  grid-template-columns: minmax(0, 1fr) minmax(7.5rem, .3fr) minmax(5rem, .23fr) 20px;
   column-gap: 16px;
   align-items: center;
   padding-inline: 20px;
@@ -145,6 +145,7 @@
 }
 
 .card {
+  position: relative;
   min-height: 66px;
   padding-block: .75rem;
   border-bottom: 1px solid var(--line);
@@ -157,11 +158,19 @@
 }
 
 .card:hover,
-.card:focus-visible {
+.card:has(.rowTrigger:focus-visible) {
   background: rgb(47 128 237 / .08);
 }
 
-.card:focus-visible {
+.rowTrigger {
+  position: absolute;
+  inset: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+
+.rowTrigger:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: -2px;
 }
@@ -229,7 +238,7 @@
 }
 
 .card:hover .cardArrow,
-.card:focus-visible .cardArrow {
+.card:has(.rowTrigger:focus-visible) .cardArrow {
   color: var(--blue);
 }
 
@@ -254,6 +263,67 @@
   line-height: inherit;
 }
 
+.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100%, 34rem);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-left: 1px solid var(--line, #3a4458);
+  background: #111b2b;
+  color: var(--text, #f3f5fa);
+  box-shadow: -16px 0 48px #0006;
+}
+
+.drawer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  animation: slideIn 200ms ease-out;
+}
+
+.drawer::backdrop { background: #070c1480; }
+
+.drawerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  min-height: 3.25rem;
+  border-bottom: 1px solid var(--line, #3a4458);
+  padding-inline: clamp(.85rem, 2.5vw, 1.5rem);
+  color: var(--muted, #aeb6c6);
+  font-size: .875rem;
+}
+
+.drawerClose {
+  display: grid;
+  width: 2.5rem;
+  height: 2.5rem;
+  place-items: center;
+  border-radius: .375rem;
+  color: var(--text, #f3f5fa);
+  cursor: pointer;
+}
+
+.drawerClose:hover { background: rgb(255 255 255 / .09); }
+
+.drawerBody {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 1rem clamp(.85rem, 2.5vw, 1.5rem) 0;
+}
+
+@keyframes slideIn {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
 @media (max-width: 640px) {
   .header > button {
     padding-inline: 10px;
@@ -266,7 +336,7 @@
 
   .tableHeader,
   .card {
-    grid-template-columns: minmax(3.75rem, 24%) minmax(0, 1fr) max-content 16px;
+    grid-template-columns: minmax(0, 1fr) minmax(3.75rem, 24%) max-content 16px;
     column-gap: 8px;
     padding-inline: 10px;
   }
@@ -294,4 +364,5 @@
   .card {
     transition: none;
   }
+  .drawer[open] { animation: none; }
 }

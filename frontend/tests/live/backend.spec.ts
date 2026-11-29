@@ -88,10 +88,10 @@ test("local sign-in opens PostgreSQL pages and persists reassessment, PDF review
     await page.getByRole("link", { name: "业务伙伴", exact: true }).click();
     await expect(page).toHaveURL(/\/companies$/);
     expectBackend(await page.request.get("/api/v1/companies"));
-    const companyLink = page.locator(`main a[href="/companies/${companyId}"]`);
-    await expect(companyLink).toContainText(counterparty);
-    await companyLink.click();
-    await expect(page.getByRole("heading", { name: counterparty, exact: true })).toBeVisible();
+    await page.getByRole("button", { name: counterparty, exact: true }).click();
+    const partner = page.getByRole("dialog", { name: counterparty, exact: true });
+    await expect(partner.getByRole("heading", { name: counterparty, exact: true })).toBeVisible();
+    await partner.getByRole("button", { name: "关闭伙伴详情" }).click();
 
     await page.locator('a[href="/knowledge"]:visible').first().click();
     await expect(page).toHaveURL(/\/knowledge$/);

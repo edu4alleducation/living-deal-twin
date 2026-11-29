@@ -1,20 +1,24 @@
 import { expect, test } from "@playwright/test";
 
-test("partners show their country and linked deals, filter together and retain company navigation", async ({ page }) => {
+test("partners show name, country and linked deals in order and open details on the list", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.goto("/companies");
   await expect(page.getByRole("heading", { name: "业务伙伴", exact: true })).toBeVisible();
   await expect(page.getByText("查找合作公司及其关联商机。", { exact: true })).toBeVisible();
   const list = page.getByRole("region", { name: "公司列表", exact: true });
-  const partner = list.getByRole("link").filter({ hasText: "Müller Industrial GmbH" });
-  const nordicPartner = list.getByRole("link").filter({ hasText: "Nordic Flow Partners" });
+  const partner = list.getByRole("button", { name: "Müller Industrial GmbH", exact: true });
+  const nordicPartner = list.getByRole("button", { name: "Nordic Flow Partners", exact: true });
+  const partnerRow = partner.locator("..");
   await expect(partner).toBeVisible();
-  await expect(partner).toContainText("关联商机 2");
-  await expect(nordicPartner).toContainText("关联商机 0");
+  await expect(partnerRow).toContainText("关联商机 2");
+  await expect(nordicPartner.locator("..")).toContainText("关联商机 0");
   await expect(list).not.toContainText(/记录编号|记录 ID/);
-  const country = partner.getByText("德国", { exact: true });
-  expect((await country.boundingBox())!.x).toBeLessThan((await partner.getByRole("heading").boundingBox())!.x);
-  expect(await partner.evaluate(element => getComputedStyle(element).borderRadius)).toBe("0px");
+  const country = partnerRow.getByText("德国", { exact: true });
+  const name = partnerRow.getByRole("heading");
+  const count = partnerRow.getByText("关联商机 2", { exact: true });
+  expect((await name.boundingBox())!.x).toBeLessThan((await country.boundingBox())!.x);
+  expect((await country.boundingBox())!.x).toBeLessThan((await count.boundingBox())!.x);
+  await expect(partnerRow).toContainText("🇩🇪");
   const market = page.getByRole("combobox", { name: "国家/地区", exact: true });
   const search = page.getByRole("textbox", { name: "搜索公司", exact: true });
   await market.focus();
@@ -28,6 +32,27 @@ test("partners show their country and linked deals, filter together and retain c
   await expect(market).toContainText("德国");
   await expect(partner).toBeVisible();
   await expect(nordicPartner).toHaveCount(0);
+  const filtered = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === "/api/v1/companies" && url.searchParams.get("q") === "Müller";
+  });
+  await search.fill("Müller");
+  await filtered;
+  await expect(partner).toBeVisible();
+  await partner.press("Enter");
+  const drawer = page.getByRole("dialog", { name: "Müller Industrial GmbH", exact: true });
+  await expect(drawer.getByRole("heading", { name: "相关商机" })).toBeVisible();
+  await expect(page).toHaveURL(/\/companies$/);
+  await expect.poll(async () => {
+    const bounds = (await drawer.boundingBox())!;
+    return Math.round(bounds.x + bounds.width);
+  }).toBe(1366);
+  expect((await drawer.boundingBox())!.width).toBeLessThan(700);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toBeHidden();
+  await expect(partner).toBeFocused();
+  await expect(market).toContainText("德国");
+  await expect(search).toHaveValue("Müller");
   await search.fill("Nordic");
   await expect(list.getByText("没有匹配的公司", { exact: true })).toBeVisible();
   await market.click();
@@ -51,8 +76,16 @@ test("partners show their country and linked deals, filter together and retain c
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: "/tmp/partners-clean-mobile.png" });
   await partner.click();
-  await expect(page.getByRole("heading", { name: "Müller Industrial GmbH", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "全部业务伙伴", exact: true })).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: "Müller Industrial GmbH", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/companies$/);
+  await expect.poll(async () => {
+    const bounds = (await drawer.boundingBox())!;
+    return Math.round(bounds.x + bounds.width);
+  }).toBe(390);
+  expect(Math.round((await drawer.boundingBox())!.x)).toBeGreaterThanOrEqual(0);
+  expect(Math.round((await drawer.boundingBox())!.width)).toBeLessThanOrEqual(390);
+  await drawer.getByRole("button", { name: "关闭伙伴详情" }).click();
+  await expect(drawer).toBeHidden();
 });
 
 test("calendar highlights today and uses the available screen height", async ({ page }) => {

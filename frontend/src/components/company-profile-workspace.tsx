@@ -120,7 +120,7 @@ export function CompanyProfileWorkspace({ companyId }: { companyId: string }) {
   );
 }
 
-function CompanyProfileContent({ companyId }: { companyId: string }) {
+export function CompanyProfileContent({ companyId, compact = false }: { companyId: string; compact?: boolean }) {
   const companySubject = useMemo(() => ({ type: "company" as const, id: companyId }), [companyId]);
   const initialCompany = peekApiRead("getCompany", companyId);
   const initialDocuments = peekApiRead("getDocuments", companySubject);
@@ -149,6 +149,7 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
   const [selectedEvidence, setSelectedEvidence] = useState<Evidence | null>(null);
   const [sourceLoadingId, setSourceLoadingId] = useState<string | null>(null);
   const [sourceError, setSourceError] = useState<string | null>(null);
+  const evidenceTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const companyReadVersion = useApiReadVersion("getCompany", [companyId]);
   const recordsReadVersion = useApiReadVersion("getDocuments", [companySubject]);
@@ -378,8 +379,9 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
     }
   }
 
-  async function openSource(evidenceId: string) {
+  async function openSource(evidenceId: string, trigger: HTMLButtonElement) {
     setSourceError(null);
+    evidenceTriggerRef.current = trigger;
     const cached = peekApiRead("getSharedEvidence", companySubject, evidenceId);
     if (cached) {
       setSelectedEvidence(cached);
@@ -421,6 +423,7 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
 
   return (
     <CompanyProfileLayout
+      compact={compact}
       company={company}
       documents={documents}
       claims={claims}
@@ -449,7 +452,10 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
       sourceError={sourceError}
       clearSourceError={() => setSourceError(null)}
       selectedEvidence={selectedEvidence}
-      closeEvidence={() => setSelectedEvidence(null)}
+      closeEvidence={() => {
+        setSelectedEvidence(null);
+        evidenceTriggerRef.current?.focus({ preventScroll: true });
+      }}
       error={error}
       reload={() => {
         reload();
@@ -459,6 +465,7 @@ function CompanyProfileContent({ companyId }: { companyId: string }) {
 }
 
 type CompanyProfileLayoutProps = {
+  compact: boolean;
   company: CompanyDetail;
   documents: DocumentSummary[];
   claims: Claim[];
@@ -480,7 +487,7 @@ type CompanyProfileLayoutProps = {
   documentBusy: string | null;
   openDocument: (document: DocumentSummary) => Promise<void>;
   sourceLoadingId: string | null;
-  openSource: (evidenceId: string) => Promise<void>;
+  openSource: (evidenceId: string, trigger: HTMLButtonElement) => Promise<void>;
   sourceError: string | null;
   clearSourceError: () => void;
   selectedEvidence: Evidence | null;
@@ -490,6 +497,7 @@ type CompanyProfileLayoutProps = {
 };
 
 function CompanyProfileLayout({
+  compact,
   company,
   documents,
   claims,
@@ -536,7 +544,7 @@ function CompanyProfileLayout({
   const hasHeroFacts = Boolean(companyContext || company.jurisdiction || company.identifiers.length);
 
   return (
-    <div className={styles.page}>
+    <div className={compact ? `${styles.page} ${styles.compact}` : styles.page}>
       <section className={styles.heroPanel} aria-labelledby="company-profile-heading">
         <div className={styles.heroLabelRow}>
           <span className="signal-section-heading">公司资料</span>
@@ -735,7 +743,7 @@ function CompanyProfileLayout({
         </div>
       ) : null}
 
-      {selectedEvidence ? <EvidenceDialog evidence={selectedEvidence} onClose={closeEvidence} /> : null}
+      {selectedEvidence ? <EvidenceDialog evidence={selectedEvidence} onClose={closeEvidence} nested={compact} /> : null}
     </div>
   );
 }
@@ -802,7 +810,7 @@ function ClaimRow({
 }: {
   claim: Claim;
   loadingId: string | null;
-  onOpen: (evidenceId: string) => void;
+  onOpen: (evidenceId: string, trigger: HTMLButtonElement) => void;
 }) {
   return (
     <article className={styles.claimRow}>
@@ -833,12 +841,12 @@ function SourceButton({
 }: {
   evidenceId: string;
   loadingId: string | null;
-  onOpen: (evidenceId: string) => void;
+  onOpen: (evidenceId: string, trigger: HTMLButtonElement) => void;
 }) {
   return (
     <button
       type="button"
-      onClick={() => onOpen(evidenceId)}
+      onClick={event => onOpen(evidenceId, event.currentTarget)}
       disabled={loadingId === evidenceId}
       className={`signal-button ${styles.sourceButton}`}
     >
@@ -848,61 +856,74 @@ function SourceButton({
   );
 }
 
-function EvidenceDialog({ evidence, onClose }: { evidence: Evidence; onClose: () => void }) {
+function EvidenceDialog({ evidence, onClose, nested }: { evidence: Evidence; onClose: () => void; nested: boolean }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  useEffect(() => {
+    if (nested) return;
     function onKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") onClose();
     }
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [nested, onClose]);
+
+  const content = <>
+    <div className={styles.dialogHeader}>
+      <div>
+        <h2>来源 / 原文与解释</h2>
+      </div>
+      <button type="button" aria-label="关闭证据" onClick={() => {
+        if (nested) dialogRef.current?.close();
+        else onClose();
+      }} className={styles.closeButton}>
+        <Icon name="close" size={16} />
+      </button>
+    </div>
+
+    <div className={styles.dialogBody}>
+      <div className={styles.dialogSource}>
+        <Icon name="file" size={18} />
+        <span>{evidence.locator ?? evidence.provenance.source_system}</span>
+      </div>
+      <div>
+        <p className={styles.dialogLabel}>原文</p>
+        <blockquote className={styles.dialogQuote}>{evidence.quote ?? "未提供原文。"}</blockquote>
+      </div>
+      {evidence.translation_zh ? (
+        <div>
+          <p className={styles.dialogLabel}>中文翻译</p>
+          <p className={styles.translation}>{evidence.translation_zh}</p>
+        </div>
+      ) : null}
+      {evidence.summary ? (
+        <div>
+          <p className={styles.dialogLabel}>说明</p>
+          <p className={styles.dialogSummary}>{evidence.summary}</p>
+        </div>
+      ) : null}
+      {evidence.source_url ? (
+        <a href={evidence.source_url} target="_blank" rel="noreferrer" className={styles.externalLink}>
+          <Icon name="external" size={13} />
+          打开来源链接
+        </a>
+      ) : null}
+    </div>
+  </>;
+
+  if (nested) return <dialog ref={dialogRef} aria-label="原文与解释" className={`${styles.dialog} ${styles.nestedEvidence}`} onClose={onClose}>
+    {content}
+  </dialog>;
 
   return (
     <div className={`motion-overlay ${styles.dialogBackdrop}`} onMouseDown={onClose}>
-      <section
-        role="dialog"
-        aria-modal="true"
-        aria-label="原文与解释"
-        className={`motion-dialog ${styles.dialog}`}
-        onMouseDown={(event) => event.stopPropagation()}
-      >
-        <div className={styles.dialogHeader}>
-          <div>
-            <h2>来源 / 原文与解释</h2>
-          </div>
-          <button type="button" aria-label="关闭证据" onClick={onClose} className={styles.closeButton}>
-            <Icon name="close" size={16} />
-          </button>
-        </div>
-
-        <div className={styles.dialogBody}>
-          <div className={styles.dialogSource}>
-            <Icon name="file" size={18} />
-            <span>{evidence.locator ?? evidence.provenance.source_system}</span>
-          </div>
-          <div>
-            <p className={styles.dialogLabel}>原文</p>
-            <blockquote className={styles.dialogQuote}>{evidence.quote ?? "未提供原文。"}</blockquote>
-          </div>
-          {evidence.translation_zh ? (
-            <div>
-              <p className={styles.dialogLabel}>中文翻译</p>
-            <p className={styles.translation}>{evidence.translation_zh}</p>
-            </div>
-          ) : null}
-          {evidence.summary ? (
-            <div>
-              <p className={styles.dialogLabel}>说明</p>
-              <p className={styles.dialogSummary}>{evidence.summary}</p>
-            </div>
-          ) : null}
-          {evidence.source_url ? (
-            <a href={evidence.source_url} target="_blank" rel="noreferrer" className={styles.externalLink}>
-              <Icon name="external" size={13} />
-              打开来源链接
-            </a>
-          ) : null}
-        </div>
+      <section role="dialog" aria-modal="true" aria-label="原文与解释" className={`motion-dialog ${styles.dialog}`}
+        onMouseDown={event => event.stopPropagation()}>
+        {content}
       </section>
     </div>
   );

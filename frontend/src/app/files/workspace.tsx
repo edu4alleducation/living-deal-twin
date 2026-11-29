@@ -18,11 +18,13 @@ import styles from "./workspace.module.css";
 const labels: Record<string, string> = { met: "已通过", not_met: "未通过", unresolved: "待核验", stale: "需重新核验", not_applicable: "不适用" };
 const inputStyle = "rounded border border-slate-600 bg-slate-950 px-3 py-2 text-slate-100";
 
-export function FilesWorkspace({ companyId, companyCategory }: {
+export function FilesWorkspace({ companyId, companyCategory, embedded = false }: {
   companyId?: string;
   companyCategory?: CompanyFileCategory;
+  embedded?: boolean;
 }) {
   const { session, source } = useSession();
+  const [inlineCategory, setInlineCategory] = useState<CompanyFileCategory>();
   const [path, setPath] = useState<WorkspaceFolder[]>([]);
   const [officialPath, setOfficialPath] = useState<OfficialPath | null>(null);
   const [listing, setListing] = useState<WorkspaceFileList | null>(null);
@@ -41,18 +43,19 @@ export function FilesWorkspace({ companyId, companyCategory }: {
   const [reload, setReload] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const folder = path.at(-1);
+  const category = embedded ? inlineCategory : companyCategory;
   const editable = (!companyId || source === "backend") && (session?.role === "editor" || session?.role === "owner");
 
   useEffect(() => {
     if (!session) return;
     let current = true;
     const request = companyId && !folder
-      ? productApi.listCompanyWorkspaceFiles(companyId, companyCategory)
+      ? productApi.listCompanyWorkspaceFiles(companyId, category)
       : productApi.listWorkspaceFiles(folder?.id);
     request.then(result => {
       if (!current) return;
       setListing(result);
-      const requested = new URLSearchParams(window.location.search).get("selected");
+      const requested = embedded ? null : new URLSearchParams(window.location.search).get("selected");
       if (requested && !folder?.id) {
         const file = result.files.find(item => item.id === requested);
         if (file) selectFile(file);
@@ -61,12 +64,12 @@ export function FilesWorkspace({ companyId, companyCategory }: {
       if (current) setError(reason instanceof ApiError ? reason.message : "暂时无法读取文件。");
     });
     return () => { current = false; };
-  }, [session, folder, companyId, companyCategory, reload]);
+  }, [session, folder, companyId, category, embedded, reload]);
 
   async function writableFolder() {
     if (folder) return folder.id;
     if (!companyId) return null;
-    return (await productApi.ensureCompanyWorkspaceFolder(companyId, companyCategory)).id;
+    return (await productApi.ensureCompanyWorkspaceFolder(companyId, category)).id;
   }
 
   function selectFile(file: WorkspaceFile) {
@@ -84,13 +87,20 @@ export function FilesWorkspace({ companyId, companyCategory }: {
     finally { setBusy(false); }
   }
 
-  function navigate(next: WorkspaceFolder[]) {
+  function navigate(next: WorkspaceFolder[], nextCategory: CompanyFileCategory | null = category ?? null) {
+    if (embedded && busy) return;
+    const targetCategory = nextCategory ?? undefined;
+    const changed = next.at(-1)?.id !== folder?.id || targetCategory !== category;
     setOfficialPath(null);
-    if (next.at(-1)?.id !== folder?.id) {
+    if (changed) {
       setPath(next);
       setListing(null);
+      if (embedded) {
+        setInlineCategory(targetCategory);
+        setFolderName("");
+      }
     }
-    setError("");
+    if (changed || !embedded) setError("");
     setSelected(null);
     setTargets([]);
     setTargetDeal(null);
@@ -129,19 +139,19 @@ export function FilesWorkspace({ companyId, companyCategory }: {
     ...(industry ? [{ key: industry, label: industries[industry].label, open: () => openOfficial([industry]) }] : []),
     ...(market ? [{ key: market, label: <RegionLabel value={market} />, open: () => openOfficial(officialPath) }] : []),
   ] : [
-    ...(companyCategory ? [{ key: companyCategory, label: companyFileCategories[companyCategory], open: () => navigate([]) }] : []),
+    ...(category ? [{ key: category, label: companyFileCategories[category], open: () => navigate([]) }] : []),
     ...path.map((entry, index) => ({ key: entry.id, label: entry.name, open: () => navigate(path.slice(0, index + 1)) })),
   ];
-  const companyCategoryEntries = companyId && !companyCategory && !folder
-    ? (Object.entries(companyFileCategories) as [CompanyFileCategory, string][]).map(([category, name]) => ({
-        id: category, name, href: companyFilesHref(companyId, category),
+  const companyCategoryEntries = companyId && !category && !folder
+    ? (Object.entries(companyFileCategories) as [CompanyFileCategory, string][]).map(([key, name]) => ({
+        id: key, name, ...(embedded ? { open: () => navigate([], key) } : { href: companyFilesHref(companyId, key) }),
       }))
     : [];
   const visibleFolders = listing?.folders ?? [];
-  return <div className={styles.workspace}>
-    <nav aria-label="文件夹路径">
+  return <div className={styles.workspace} data-embedded={embedded || undefined}>
+    {(!embedded || crumbs.length > 0) && <nav aria-label="文件夹路径">
       <ol className={styles.breadcrumbs}>
-        {companyId ? <>
+        {embedded ? <li><button type="button" disabled={busy} onClick={() => navigate([], null)}>公司文件</button></li> : companyId ? <>
           <li>{companyId === session.workspace.primary_company_id
             ? <Link href="/knowledge">我们公司</Link>
             : <Link href={`/companies/${encodeURIComponent(companyId)}`}>公司资料</Link>}</li>
@@ -149,10 +159,10 @@ export function FilesWorkspace({ companyId, companyCategory }: {
         </> : <li><button type="button" aria-current={!crumbs.length ? "location" : undefined} onClick={() => navigate([])}>全部文件</button></li>}
         {crumbs.map((crumb, index) => <li key={crumb.key}>
           <Icon name="chevron" size={13} />
-          <button type="button" aria-current={index === crumbs.length - 1 ? "location" : undefined} onClick={crumb.open}>{crumb.label}</button>
+          <button type="button" disabled={embedded && busy} aria-current={index === crumbs.length - 1 ? "location" : undefined} onClick={crumb.open}>{crumb.label}</button>
         </li>)}
       </ol>
-    </nav>
+    </nav>}
     {officialPath !== null ? <OfficialFolderContents path={officialPath} onNavigate={openOfficial} /> : <>
     {editable && <div className={styles.toolbar}>
       <button type="button" className={inputStyle} disabled={busy} onClick={() => input.current?.click()}>上传 PDF</button>
@@ -164,8 +174,9 @@ export function FilesWorkspace({ companyId, companyCategory }: {
           setReload(value => value + 1);
         });
       }} />
-      <form className="flex flex-wrap gap-2" onSubmit={event => {
+      <form className={styles.createFolder} onSubmit={event => {
         event.preventDefault();
+        if (busy || !folderName.trim()) return;
         void run(async () => {
           await productApi.createWorkspaceFolder(folderName, await writableFolder());
           setFolderName("");
@@ -177,11 +188,17 @@ export function FilesWorkspace({ companyId, companyCategory }: {
         <button className={inputStyle} disabled={busy || !folderName.trim()}>新建文件夹</button>
       </form>
     </div>}
-    {error && <p role="alert" className="text-amber-200">{error}</p>}
+    {error && <p role="alert" className="text-amber-200">{error} {embedded && !listing && (
+      <button className={styles.retry} type="button" onClick={() => {
+        setError("");
+        setReload(value => value + 1);
+      }}>重试</button>
+    )}</p>}
     {busy && <p role="status">正在处理…</p>}
+    {embedded && !listing && !error && <p role="status">正在读取文件…</p>}
     {((!companyId && !folder) || companyCategoryEntries.length > 0 || visibleFolders.length > 0) && <section className={styles.collection} aria-labelledby="workspace-folders">
       <h2 id="workspace-folders">文件夹</h2>
-      <FolderGrid entries={[
+      <FolderGrid disabled={embedded && busy} entries={[
         ...(!companyId && !folder ? [{ id: "official-compliance", name: "合规资料", open: () => openOfficial([]) }] : []),
         ...companyCategoryEntries,
         ...visibleFolders.map(entry => ({ ...entry, open: () => navigate([...path, entry]) })),
@@ -197,10 +214,14 @@ export function FilesWorkspace({ companyId, companyCategory }: {
         </li>)}
       </ul>
     </section>}
-    {(folder || companyCategory) && listing && !listing.files.length && !listing.folders.length && <p>此文件夹暂无文件。</p>}
+    {(folder || category) && listing && !listing.files.length && !listing.folders.length && <p>此文件夹暂无文件。</p>}
     {selected && <section className="signal-inset grid gap-3 p-4" aria-label="文件详情">
       <h2 className="text-lg font-semibold">{selected.filename}</h2>
-      <a className="text-sky-300" href={`/api/v1/files/${selected.id}/download`}>下载原始 PDF</a>
+      <div className="flex flex-wrap gap-3">
+        {embedded && <a className="text-sky-300" href={`/api/v1/files/${selected.id}/download?inline=true`}
+          target="_blank" rel="noreferrer">打开 PDF <Icon name="external" size={14} /></a>}
+        <a className="text-sky-300" href={`/api/v1/files/${selected.id}/download`}>下载原始 PDF</a>
+      </div>
       {selected.links.map(link => <Link className="text-sky-300" key={`${link.kind}:${link.id}`}
         href={`/${link.kind === "deal" ? "twins" : link.kind === "company" ? "companies" : "knowledge/products"}/${link.id}`}>
         {link.kind === "deal" ? "打开关联商机" : link.kind === "company" ? "打开关联公司" : "打开关联产品"}

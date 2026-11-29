@@ -11,10 +11,10 @@ import { WorkspaceOnboarding } from "@/components/workspace-onboarding";
 import { PageEntrance } from "@/components/page-entrance";
 import { ApiError, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
-import { companyFileCategories, companyFilesHref, type CompanyFileCategory } from "@/lib/product-api/workspace-files";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { Button, EmptyState, ErrorState, fieldClass, formatDate, Icon, LoadingBlock, StatusPill } from "@/components/ui";
 import { OwnCompanyProfile } from "@/components/own-company-profile";
+import { FilesWorkspace } from "@/app/files/workspace";
 
 import styles from "./knowledge-workspace.module.css";
 import companyStyles from "./own-company.module.css";
@@ -177,6 +177,7 @@ function CompanyOverview() {
   const initialKnowledge = peekApiRead("getKnowledge");
   const tabId = useId();
   const [tab, setTab] = useState<CompanyTab>("products");
+  const [filesOpened, setFilesOpened] = useState(false);
   const [query, setQuery] = useState("");
   const [knowledge, setKnowledge] = useState<Knowledge | null>(() => initialKnowledge ?? null);
   const [company, setCompany] = useState<CompanyDetail | null>(null);
@@ -246,6 +247,11 @@ function CompanyOverview() {
   const canEditCompany = sessionState.source === "backend" && sessionState.session?.role === "owner";
   const canEditProducts = canEditCompany || (sessionState.source === "backend" && sessionState.session?.role === "editor");
 
+  function selectTab(next: CompanyTab) {
+    setTab(next);
+    if (next === "files") setFilesOpened(true);
+  }
+
   return <PageEntrance ready={!loading}>
     <div className={`${styles.page} ${styles.overviewPage}`}>
       {error || companyError ? <div className={styles.alertStack}>
@@ -260,19 +266,20 @@ function CompanyOverview() {
           <div className={`${libraryStyles.tabs} ${companyStyles.tabs}`} role="tablist" aria-label="公司资料">
             {(Object.entries(companyTabs) as [CompanyTab, string][]).map(([value, label]) => (
               <button key={value} type="button" role="tab" id={`${tabId}-${value}`}
-                aria-selected={tab === value} aria-controls={`${tabId}-panel`} tabIndex={tab === value ? 0 : -1}
-                onClick={() => setTab(value)} onKeyDown={event => {
+                aria-selected={tab === value} aria-controls={`${tabId}-${value}-panel`} tabIndex={tab === value ? 0 : -1}
+                onClick={() => selectTab(value)} onKeyDown={event => {
                   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
                   event.preventDefault();
                   const next = event.key === "Home" ? "products" : event.key === "End" ? "files"
                     : value === "products" ? "files" : "products";
-                  setTab(next);
+                  selectTab(next);
                   document.getElementById(`${tabId}-${next}`)?.focus();
                 }}>{label}</button>
             ))}
           </div>
-          <div className={companyStyles.tabPanel} role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
-            {tab === "products" ? <>
+          <div className={companyStyles.tabPanel} role="tabpanel" id={`${tabId}-products-panel`} aria-labelledby={`${tabId}-products`} tabIndex={0}
+            hidden={tab !== "products"}>
+            {tab === "products" && <>
               <div className={companyStyles.productToolbar}>
                 <label className={libraryStyles.search}>
                   <Icon name="search" size={16} />
@@ -282,28 +289,16 @@ function CompanyOverview() {
                   primary triggerClassName={companyStyles.primaryButton} onSaved={() => { void loadKnowledge(); }} /> : null}
               </div>
               <ProductCatalogue products={knowledge.products} query={query} canEdit={canEditProducts} onSaved={loadKnowledge} />
-            </> : <CompanyFolders companyId={manufacturer.id} />}
+            </>}
+          </div>
+          <div className={companyStyles.tabPanel} role="tabpanel" id={`${tabId}-files-panel`} aria-labelledby={`${tabId}-files`} tabIndex={0}
+            hidden={tab !== "files"}>
+            {filesOpened && <FilesWorkspace key={manufacturer.id} companyId={manufacturer.id} embedded />}
           </div>
         </section>
       </div>
     </div>
   </PageEntrance>;
-}
-
-function CompanyFolders({ companyId }: { companyId: string }) {
-  return <>
-    <ul className={companyStyles.folderList}>
-      {(Object.entries(companyFileCategories) as [CompanyFileCategory, string][]).map(([category, name]) => (
-        <li key={category}>
-          <Link href={companyFilesHref(companyId, category)}>
-            <span className={companyStyles.folderIcon} aria-hidden="true" />
-            {name}
-          </Link>
-        </li>
-      ))}
-    </ul>
-    <Link className={companyStyles.allFiles} href={companyFilesHref(companyId)}>查看全部 <Icon name="arrow" size={16} /></Link>
-  </>;
 }
 
 const productPhotos: Record<string, string> = {

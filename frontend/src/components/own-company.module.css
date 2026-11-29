@@ -164,68 +164,6 @@
   flex: 1;
 }
 
-.allFiles {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  margin-top: .8rem;
-  color: #7dbdff;
-  font-size: 0.875rem;
-}
-
-.allFiles:hover {
-  text-decoration: underline;
-}
-
-.folderList {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .6rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.folderList a {
-  display: flex;
-  min-height: 3.25rem;
-  align-items: center;
-  gap: .65rem;
-  padding: .5rem .7rem;
-  border: 1px solid var(--line);
-  border-radius: .375rem;
-  background: var(--field);
-}
-
-.folderList a:hover,
-.folderList a:focus-visible {
-  border-color: var(--blue);
-  background: #1688ff22;
-  color: #bedfff;
-}
-
-.folderIcon {
-  position: relative;
-  display: inline-block;
-  flex: none;
-  width: 1.45rem;
-  height: 0.95rem;
-  margin-top: 0.125rem;
-  border-radius: 0.2rem;
-  background: linear-gradient(145deg, #64b7ff, #0c7eec);
-  box-shadow: 0 2px 4px rgb(0 0 0 / 0.22);
-}
-
-.folderIcon::before {
-  position: absolute;
-  inset: -0.16rem auto auto 0.03rem;
-  width: 0.65rem;
-  height: 0.21rem;
-  border-radius: 0.16rem 0.22rem 0 0;
-  background: #3b9af5;
-  content: "";
-}
-
 .identifiers {
   display: grid;
   margin: 0.625rem 0;
@@ -346,8 +284,7 @@
 }
 
 @media (max-width: 23rem) {
-  .productGrid,
-  .folderList {
+  .productGrid {
     grid-template-columns: minmax(0, 1fr);
   }
 }

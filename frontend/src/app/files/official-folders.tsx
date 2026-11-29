@@ -13,8 +13,9 @@ import styles from "./workspace.module.css";
 
 export type OfficialPath = [] | [Industry] | [Industry, string];
 
-export function FolderGrid({ entries }: {
+export function FolderGrid({ entries, disabled = false }: {
   entries: ({ id: string; name: ReactNode } & ({ open: () => void } | { href: string }))[];
+  disabled?: boolean;
 }) {
   return <ul className={styles.folderGrid}>
     {entries.map(entry => {
@@ -24,7 +25,7 @@ export function FolderGrid({ entries }: {
       </>;
       return <li key={entry.id}>{"href" in entry
         ? <Link className={styles.folderButton} href={entry.href}>{content}</Link>
-        : <button type="button" className={styles.folderButton} onClick={entry.open}>{content}</button>}</li>;
+        : <button type="button" className={styles.folderButton} disabled={disabled} onClick={entry.open}>{content}</button>}</li>;
     })}
   </ul>;
 }

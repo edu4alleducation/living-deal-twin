@@ -2,7 +2,12 @@ import { expect, test } from "@playwright/test";
 
 const productId = "00000000-0000-4000-8000-000000000012";
 
-test("company files open in their own tab beside the company profile", async ({ page }) => {
+test("company folders stay in their own tab beside the company profile", async ({ page }) => {
+  await page.route("**/api/v1/files/company/*", route => route.fulfill({ json: { files: [], folders: [] } }));
+  await page.route("**/api/v1/files/company/*/risk", route => route.fulfill({
+    json: { files: [], folders: [{ id: "internal-risk", name: "内部材料", parent_id: null }] },
+  }));
+  await page.route("**/api/v1/files?folder_id=internal-risk", route => route.fulfill({ json: { files: [], folders: [] } }));
   await page.goto("/knowledge");
   const profile = page.getByRole("complementary", { name: "公司档案" });
   const products = page.getByRole("tab", { name: "产品", exact: true });
@@ -10,20 +15,31 @@ test("company files open in their own tab beside the company profile", async ({ 
 
   await expect(profile).toBeVisible();
   await expect(products).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("link", { name: "风险资料", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "风险资料", exact: true })).toHaveCount(0);
 
   await products.focus();
   await products.press("ArrowRight");
   await expect(files).toBeFocused();
   await expect(files).toHaveAttribute("aria-selected", "true");
-  const folder = page.getByRole("tabpanel", { name: "公司文件" }).getByRole("link", { name: "风险资料" });
-  await expect(folder).toHaveAttribute("href", "/files?company=00000000-0000-4000-8000-000000000010&category=risk");
+  const panel = page.getByRole("tabpanel", { name: "公司文件" });
+  await panel.getByRole("button", { name: "风险资料", exact: true }).click();
+  await panel.getByRole("button", { name: "内部材料", exact: true }).click();
+  const breadcrumbs = panel.getByRole("navigation", { name: "文件夹路径" });
+  await expect(breadcrumbs.getByRole("button", { name: "内部材料" })).toHaveAttribute("aria-current", "location");
+  await expect(panel.getByText("此文件夹暂无文件。")).toBeVisible();
+  await expect(page).toHaveURL(/\/knowledge$/);
   await expect(profile).toBeVisible();
   await expect(page.getByRole("searchbox", { name: "搜索产品" })).toHaveCount(0);
 
   await files.press("Home");
   await expect(products).toBeFocused();
   await expect(page.getByRole("searchbox", { name: "搜索产品" })).toBeVisible();
+  await products.press("ArrowRight");
+  await expect(breadcrumbs.getByRole("button", { name: "内部材料" })).toBeVisible();
+  await breadcrumbs.getByRole("button", { name: "公司文件", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "产品资料", exact: true })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
 
 test("company overview links to a product detail with organized facts, documents, and review tabs", async ({ page }) => {
