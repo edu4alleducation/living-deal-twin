@@ -43,7 +43,7 @@ function matchesPath(pathname: string, href: string) {
 }
 
 function DealResetButton({ workspaceName, demo }: { workspaceName: string; demo: boolean }) {
-  const resetConfirmation = demo ? "重置演示" : "清空工作区数据";
+  const resetConfirmation = demo ? "清空新增数据" : "清空工作区数据";
   const dialog = useRef<HTMLDialogElement>(null);
   const [confirmation, setConfirmation] = useState("");
   const [busy, setBusy] = useState(false);
@@ -90,7 +90,7 @@ function DealResetButton({ workspaceName, demo }: { workspaceName: string; demo:
           {cleanupPending
             ? `还有 ${pendingFiles} 个附件及 ${pendingCalendar} 个飞书日历预约待清理。`
             : demo
-              ? "恢复 5 个预置商机、原始排程、PDF 和已保存的商机对话。清除本轮演示新增的商机、附件、网站对话和日历预约。飞书里的消息仍保留。"
+              ? "恢复预置商机、原始排程、PDF 和已保存的商机对话。清除新增的商机、附件、网站对话和日历预约。飞书里的消息仍保留。"
               : `将永久清空「${workspaceName}」的公司档案、产品、文件、商机、排程及本工作区发现的合规规则，并清理系统创建的飞书日历预约。成员、飞书连接、聊天记录及默认合规规则会保留。`}
         </p>
         {!cleanupPending ? <label className="block text-sm">
@@ -107,7 +107,7 @@ function DealResetButton({ workspaceName, demo }: { workspaceName: string; demo:
         <div className="flex justify-end gap-2">
           <Button type="button" tone="quiet" disabled={busy} onClick={() => dialog.current?.close()}>取消</Button>
           <Button type="submit" tone="danger" disabled={busy || (!cleanupPending && confirmation !== resetConfirmation)}>
-            {busy ? "正在清理…" : cleanupPending ? "检查并重试清理" : demo ? "重置演示" : "永久删除"}
+            {busy ? "正在清理…" : cleanupPending ? "检查并重试清理" : demo ? "清空新增数据" : "永久删除"}
           </Button>
         </div>
       </form>
@@ -239,6 +239,26 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
       const message = error instanceof ApiError ? error.message : "退出登录暂时失败，请重试。";
       setState((current) => ({ ...current, error: message }));
     }
+  }
+
+  const publicAuthRoute = pathname === "/sign-in" || pathname === "/sign-in/recover";
+  if (publicAuthRoute || !state.session || identityLost) {
+    const message = identityLost || publicAuthRoute
+      ? "登录状态已失效，请重新登录。"
+      : state.error ?? "暂时无法确认登录状态，请重试。";
+    return (
+      <SessionContext.Provider value={context}>
+        <main className="app-noise grid min-h-screen place-items-center px-5 py-12" aria-busy={state.loading}>
+          <section className="signal-inset w-full max-w-md rounded-2xl p-6 text-center">
+            {state.loading
+              ? <p role="status" aria-live="polite">正在确认登录状态…</p>
+              : <p role="alert" aria-live="assertive">{message}</p>}
+            {!state.loading && !identityLost && !publicAuthRoute ? <Button tone="quiet" className="mt-4" onClick={context.retry}>重试</Button> : null}
+            {!state.loading || identityLost || publicAuthRoute ? <Link href="/sign-in" className="mt-4 inline-block">进入登录</Link> : null}
+          </section>
+        </main>
+      </SessionContext.Provider>
+    );
   }
 
   return (

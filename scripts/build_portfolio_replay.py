@@ -11,16 +11,18 @@ from pathlib import Path
 from build_demo_catalog import make_pdf
 from demo_pdf import table
 from demo_portfolio_data import PROJECTS
+from reportlab.platypus import Image, Table
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "output" / "pdf" / "portfolio-replay"
-SUPPLIER = "Hualan Pump Systems Demo Ltd."
-SUPPLIER_ADDRESS = "7 Example Works Road, Ningbo, China"
+SUPPLIER = "Hualan Pump Systems Ltd."
+SUPPLIER_ADDRESS = "7 Yonggang Works Road, Ningbo, China"
 COMPLETE_ASSEMBLY = (
     "Supplied configuration: complete, ready-to-operate fire pump assembly"
 )
 PORTFOLIO_IDENTITY = "INTERNAL COUNTERPARTY REVIEW"
 CRATE = "RA204-CR07"
+CRATE_PHOTOS = Path(__file__).parent / "demo_assets" / "crate-photos"
 
 SCOPE = {
     "MW-26041": (
@@ -75,7 +77,7 @@ BUYER_RECORDS = {
     "MW-26041": {
         "address": "18 Kadeweg, Rotterdam, Netherlands",
         "domain": "maaskade.example",
-        "identifier": "NL-SPECIMEN-MW-26041",
+        "identifier": "NL-ACCT-MW26041",
         "reviewer": "Ningbo HPS / A. Zhou",
         "contact_role": "Procurement engineer",
         "buyer_country": "Netherlands",
@@ -85,7 +87,7 @@ BUYER_RECORDS = {
     "NK-26118": {
         "address": "12 Kuldeveien, Bergen, Norway",
         "domain": "nordvik.example",
-        "identifier": "NO-SPECIMEN-NK-26118",
+        "identifier": "NO-ACCT-NK26118",
         "reviewer": "Ningbo HPS / A. Zhou",
         "contact_role": "Project procurement coordinator",
         "buyer_country": "Norway",
@@ -95,19 +97,19 @@ BUYER_RECORDS = {
     "TC-26-087": {
         "address": "26 Pioneer Sector Walk, Singapore",
         "domain": "tembusu.example",
-        "identifier": "SG-SPECIMEN-TC-26-087",
+        "identifier": "SG-ACCT-TC26087",
         "reviewer": "Ningbo HPS / A. Zhou",
         "contact_role": "Controls project purchaser",
         "buyer_country": "Singapore",
         "review_scope": "identity, purchasing contact and two-release delivery plan",
-        "customs_note": "Singapore UEN and a simulated local permit agent are recorded for internal handover; no external registry or permit query is represented.",
-        "uen": "TEMBUSU-SIM-UEN-26087",
-        "permit_agent": "Harbourline Customs Services Pte. Ltd. (simulated agent)",
+        "customs_note": "Buyer provided the permit coordination contact. No UEN verification or permit result is on file.",
+        "import_account": "TC-FILE-26087",
+        "permit_agent": "Harbourline Customs Services Pte. Ltd.",
     },
     "RA-26-204": {
         "address": "42 Hafenring, Duisburg, Germany",
         "domain": "rheinkai.example",
-        "identifier": "DE-SPECIMEN-RA-26-204",
+        "identifier": "DE-ACCT-RA26204",
         "reviewer": "Ningbo HPS / A. Zhou",
         "contact_role": "Project purchasing coordinator",
         "buyer_country": "Germany",
@@ -117,7 +119,7 @@ BUYER_RECORDS = {
     "LP-26-063": {
         "address": "42 Hafenring, Duisburg, Germany",
         "domain": "rheinkai.example",
-        "identifier": "DE-SPECIMEN-LP-26-063",
+        "identifier": "DE-ACCT-LP26063",
         "reviewer": "Ningbo HPS / A. Zhou",
         "contact_role": "Le Havre site project contact",
         "buyer_country": "Germany",
@@ -139,7 +141,7 @@ def _table(headers, rows, widths=None):
 
 
 def _common_footer(kind):
-    return f"SIMULATED FILE  /  {kind}  /  Internal evidence record; no external approval or commercial commitment"
+    return f"{kind}  /  Controlled copy"
 
 
 def _render(
@@ -443,11 +445,15 @@ def _build_buyer_verification(folder, project):
     record = _record(ref)
     if ref == "TC-26-087":
         customs = [
-            ("Singapore UEN", record["uen"], "Recorded for internal handover"),
+            (
+                "Singapore import account",
+                record["import_account"],
+                "Internal account reference; UEN pending verification",
+            ),
             (
                 "TradeNet coordination",
                 record["permit_agent"],
-                "Simulated contact; no permit query",
+                "Permit application reference pending",
             ),
             (
                 "EU EORI",
@@ -585,12 +591,12 @@ def _build_broker_worksheet(folder, project, check):
     elif export:
         identifier, declarant = (
             "Exporter registration: not supplied",
-            "Exporter of record: Hualan Pump Systems Demo Ltd.; Chinese export declarant not supplied",
+            "Exporter of record: Hualan Pump Systems Ltd.; Chinese export declarant not supplied",
         )
     elif ref == "TC-26-087":
         identifier, declarant = (
-            f"Singapore UEN: {record['uen']} | EU EORI: not applicable to this Singapore handover",
-            f"TradeNet / simulated declaring-agent contact: {record['permit_agent']} - permitdesk@harbourline.example",
+            f"Singapore import account: {record['import_account']}; UEN verification pending | EU EORI: not applicable to this Singapore handover",
+            f"TradeNet declaring-agent contact: {record['permit_agent']} - permitdesk@harbourline.example",
         )
     elif ref == "NK-26118":
         identifier, declarant = (
@@ -630,7 +636,7 @@ def _build_broker_worksheet(folder, project, check):
         docs[-1] = (
             "Import / export filing",
             "TradeNet coordination contact recorded; permit number pending",
-            "Simulated agent",
+            "Declaring-agent contact",
         )
     _render(
         folder / f"{ref}-{check}.pdf",
@@ -881,7 +887,7 @@ DECLARATIONS = {
         "placing": "2026-12-08",
         "buyer": "Rheinkai Anlagenbau GmbH",
         "site": "Duisburg, Germany",
-        "signature": "Mira Chen, Demo Quality Manager",
+        "signature": "Mira Chen, Quality Manager",
         "drive": "electric vertical turbine fire pump with controller and HL-J25 pressure-maintenance package",
     },
     "LP-26-063": {
@@ -893,7 +899,7 @@ DECLARATIONS = {
         "placing": "2027-02-02",
         "buyer": "Rheinkai Anlagenbau GmbH",
         "site": "Le Havre, France",
-        "signature": "Mira Chen, Demo Quality Manager",
+        "signature": "Mira Chen, Quality Manager",
         "drive": "diesel vertical turbine fire pump with engine, controller interface and non-wood transport frame",
     },
 }
@@ -1011,6 +1017,31 @@ def _build_declaration(folder, reference):
 
 
 def _build_crate_inspection(folder):
+    photo_rows = []
+    for suffix, height, caption in (
+        ("01", 144, "Closed crate and handling marks."),
+        (
+            "02",
+            144,
+            "Crate ID and lower edge. Treatment mark is not visible in this view.",
+        ),
+        ("03", 136, "Assembly serial plate before closure."),
+    ):
+        photo_id = f"{CRATE}-{suffix}"
+        photo_rows.extend(
+            (
+                (
+                    Image(
+                        str(CRATE_PHOTOS / f"{photo_id}.jpg"),
+                        335,
+                        height,
+                        kind="proportional",
+                    ),
+                ),
+                (f"{photo_id} · {caption}",),
+            )
+        )
+    contact_sheet = Table(photo_rows, colWidths=[380], hAlign="LEFT")
     _render(
         folder / "RA-26-204-crate-inspection.pdf",
         "RA-26-204 / WH-QA-147 / Rev 1",
@@ -1028,7 +1059,7 @@ def _build_crate_inspection(folder):
                             ("Crate ID", CRATE),
                             (
                                 "Inspection date / place",
-                                "2026-11-20 / Hualan Pump Systems Demo Ltd., Ningbo",
+                                "2026-11-20 / Hualan Pump Systems Ltd., Ningbo",
                             ),
                             ("Inspector", "Mei Lin / Warehouse QA"),
                             (
@@ -1073,8 +1104,8 @@ def _build_crate_inspection(folder):
                             ),
                             (
                                 "Wood treatment",
-                                "IPPC mark: CN-DEMO204 HT",
-                                "Specimen mark recorded",
+                                "Treatment label not visible in the submitted photographs",
+                                "Pending verification",
                             ),
                             ("Crate identity", CRATE, "Matched to packing list"),
                             (
@@ -1085,8 +1116,8 @@ def _build_crate_inspection(folder):
                         ],
                         (1.35, 2.35, 1.0),
                     ),
-                    "Observed IPPC mark: CN-DEMO204 HT. The mark is retained as a document specimen, not as evidence of external phytosanitary issuance.",
-                    "Photograph references: RA204-CR07-01 (closed crate), RA204-CR07-02 (mark panel), RA204-CR07-03 (serial plate). Images are not attached to this PDF.",
+                    "The treatment label could not be read from the submitted photographs. Obtain the legible mark and supporting treatment record before packing release.",
+                    "Photograph references: RA204-CR07-01 (closed crate), RA204-CR07-02 (lower crate panel), RA204-CR07-03 (serial plate). See the inspection contact sheet.",
                 ),
             ),
             (
@@ -1097,7 +1128,7 @@ def _build_crate_inspection(folder):
                         [
                             (
                                 "Packing disposition",
-                                "ACCEPTED for the internal packing record",
+                                "Crate identity and construction recorded; treatment check remains open",
                             ),
                             ("First EU market placing", "2026-12-08"),
                             (
@@ -1126,6 +1157,10 @@ def _build_crate_inspection(folder):
                         ]
                     ),
                 ),
+            ),
+            (
+                "Inspection contact sheet",
+                (contact_sheet,),
             ),
         ],
         organization=SUPPLIER.upper(),
@@ -1158,7 +1193,7 @@ def _build_goods_receipt(folder):
                             ("Document date", "2026-11-24"),
                         ]
                     ),
-                    "Singapore handover: UEN TEMBUSU-SIM-UEN-26087; TradeNet coordination with Harbourline Customs Services Pte. Ltd. (simulated agent).",
+                    "Singapore handover: account file TC-FILE-26087; TradeNet coordination with Harbourline Customs Services Pte. Ltd..",
                     "Order quantity: 6 units across two releases of three cabinets.",
                     "Receiving note covers quantity and visible receipt only; commissioning and controller acceptance remain separate records.",
                 ),
@@ -1600,7 +1635,7 @@ def _build_order_confirmation(folder, reference):
                                 "Customs parties",
                                 "Importer / identifier / declarant fields remain open"
                                 if not confirmed
-                                else "Singapore UEN and simulated TradeNet contact recorded",
+                                else "Singapore account and TradeNet contact recorded; UEN verification pending",
                                 "Buyer / broker",
                             ),
                             (
@@ -1732,14 +1767,14 @@ def _build_commercial_invoice_draft(folder, reference):
                             ),
                             (
                                 "Importer / identifier",
-                                "Singapore UEN TEMBUSU-SIM-UEN-26087"
+                                "Singapore account TC-FILE-26087; UEN verification pending"
                                 if linked
                                 else "Not provided",
                                 "Buyer / broker",
                             ),
                             (
                                 "Declarant",
-                                "Harbourline Customs Services Pte. Ltd. (simulated agent)"
+                                "Harbourline Customs Services Pte. Ltd."
                                 if linked
                                 else "Not nominated",
                                 "Permit or broker record",
@@ -1819,7 +1854,7 @@ def _build_delivery_release(folder, reference, release_no, date, quantity, seria
                             ),
                             (
                                 "Import coordination",
-                                "UEN TEMBUSU-SIM-UEN-26087 / TradeNet contact recorded",
+                                "UEN TC-FILE-26087 / TradeNet contact recorded",
                             ),
                         ],
                         (1.35, 2.15),
@@ -1884,7 +1919,7 @@ def _build_packing_list(folder, reference):
                 "HL-F160 drive train",
                 "1",
                 "HPS-E160-204",
-                "Solid wood crate / IPPC mark CN-DEMO204 HT",
+                "Solid wood crate / treatment record pending",
             ),
             (
                 "Open",
@@ -1909,7 +1944,7 @@ def _build_packing_list(folder, reference):
             ),
         ]
         packing, status = (
-            "Solid-wood crate RA204-CR07; ISPM 15 mark specimen CN-DEMO204 HT.",
+            "Solid-wood crate RA204-CR07; legible treatment mark and record pending.",
             "Draft packing list - crate inspection recorded; remaining package fields open",
         )
     else:

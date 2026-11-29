@@ -17,7 +17,7 @@ from demo_seed_knowledge import (
 )
 from sqlalchemy import delete, select
 
-from app.auth import Identity
+from app.auth import DEMO_WORKSPACE_ID, Identity
 from app.config import get_settings
 from app.db.models import (
     Action,
@@ -789,7 +789,8 @@ def seed(workspace_id, folder, apply):
             select(Workspace).where(Workspace.id == workspace_id).with_for_update()
         ).one()
         setup = workspace.setup or {}
-        if "(synthetic)" not in workspace.name or BASELINE not in setup:
+        local_replay = workspace.id == DEMO_WORKSPACE_ID and setup.get("website_portfolio_replay") is True
+        if ("(synthetic)" not in workspace.name and not local_replay) or BASELINE not in setup:
             raise ValueError("Select the provisioned presentation workspace.")
         current = list(
             db.scalars(

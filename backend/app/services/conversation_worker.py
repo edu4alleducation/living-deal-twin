@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from datetime import timedelta
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -17,8 +18,12 @@ from app.errors import APIError
 from app.integrations.providers import ProviderRateLimit, UpstreamError
 from app.integrations.zhida import name_chat
 from app.services import conversations, deal_assistant
+from app.services.mutations import require_editor
+from app.services.onboarding import WORKFLOWS
 
 LEASE = timedelta(minutes=5)
+WORKFLOW_CHOICE = re.compile(r"(?P<label>.+)（询盘流程 (?P<reference>[0-9a-f]{32})）")
+WORKFLOW_BY_LABEL = {config["label"]: key for key, config in WORKFLOWS.items()}
 logger = logging.getLogger(__name__)
 
 
@@ -67,7 +72,7 @@ def process_one(db, settings, provider, *, position=None):
             with db.begin_nested():
                 deal = _get_deal(db, actor, row.deal_id) if row.deal_id else None
                 if job.details.get("action") == "report_delay" and deal:
-                    result = _report_delay(db, actor, deal, job, provider)
+                    result = _report_delay(db, actor, workspace, deal, job, provider)
                 elif job.details.get("action") == "recovery_research" and deal:
                     from app.integrations.feishu_delivery import refresh_recovery_research
 
@@ -79,7 +84,7 @@ def process_one(db, settings, provider, *, position=None):
                         job.details["report_id"],
                         exhausted=attempt >= 4,
                     )
-                    result = _schedule_reply(researched) if researched else None
+                    result = _schedule_reply(researched, db, actor, workspace, deal) if researched else None
                     if result:
                         from app.integrations.feishu import enqueue_delivery_update
 
@@ -112,7 +117,9 @@ def process_one(db, settings, provider, *, position=None):
                                     references.append(target)
                         if references:
                             break
-                    result = deal_assistant.reply(
+                    result = _choose_enquiry_workflow(
+                        db, settings, actor, provider, workspace, row, job,
+                    ) or deal_assistant.reply(
                         db,
                         settings,
                         actor,
@@ -161,7 +168,8 @@ def process_one(db, settings, provider, *, position=None):
                 request_key=f"{job.request_key}:answer",
                 author_id=(
                     job.author_id
-                    if details.get("workspace_action") or details.get("action_question") else None
+                    if details.get("workspace_action") or details.get("action_question")
+                    or details.get("enquiry_workflow_options") else None
                 ),
                 role="assistant",
                 content=result.text,
@@ -171,12 +179,69 @@ def process_one(db, settings, provider, *, position=None):
     job.pending_at = None
     keep_pending_pdf = result and (
         result.details.get("workspace_action")
+        or result.details.get("enquiry_workflow_options")
         or (result.details.get("intake_confirmation") and job.attempts < 4)
     )
     if not keep_pending_pdf:
         job.payload = None
     db.commit()
     return True
+
+
+def _choose_enquiry_workflow(db, settings, actor, provider, workspace, conversation, job):
+    if job.channel != "web" or job.payload or conversation.owner_id != actor.user_id:
+        return None
+    marker = WORKFLOW_CHOICE.fullmatch(job.content)
+    label = marker["label"] if marker else job.content
+    key = WORKFLOW_BY_LABEL.get(label)
+    if not (marker or key):
+        return None
+    prompt = db.scalar(
+        select(ConversationMessage)
+        .where(
+            ConversationMessage.conversation_id == conversation.id,
+            ConversationMessage.position < job.position,
+        )
+        .order_by(ConversationMessage.position.desc())
+        .limit(1)
+    )
+    offered = (
+        prompt.details.get("enquiry_workflow_options")
+        if prompt and prompt.role == "assistant" and prompt.author_id == actor.user_id
+        and prompt.pending_at is None
+        else None
+    )
+    if not offered and not marker:
+        return None
+    stale = deal_assistant.AssistantReply("流程选项已失效，请重新发送询盘。")
+    job.content = label
+    if (
+        not offered or conversation.archived_at is not None
+        or key not in offered or key not in deal_assistant.enquiry_workflows(workspace)
+        or (workspace.setup or {}).get("default_workflow")
+    ):
+        return stale
+    position = prompt.details.get("attachment_position")
+    source = db.get(ConversationMessage, position) if isinstance(position, int) else None
+    filename = source.details.get("filename") if source else None
+    if (
+        source is None or source.conversation_id != conversation.id
+        or source.role != "user" or source.author_id != actor.user_id or source.pending_at is not None
+        or source.position >= prompt.position or prompt.request_key != f"{source.request_key}:answer"
+        or not isinstance(filename, str) or not source.payload
+        or (marker and not source.request_key.endswith(f":{UUID(hex=marker['reference'])}"))
+    ):
+        return stale
+    require_editor(actor)
+    result = deal_assistant.upload(
+        db, settings, actor, provider, None, UUID(job.request_key.rsplit(":", 1)[-1]),
+        (filename, source.payload), workspace, confirmed_enquiry=True, workflow_key=key,
+    )
+    if not result.details.get("intake_confirmation"):
+        source.payload = None
+    return deal_assistant.AssistantReply(result.text, {
+        **result.details, "attachment_position": source.position,
+    })
 
 
 def _set_chat_title(db, provider, position):
@@ -218,15 +283,54 @@ def process_submitted_message(settings, position):
         logger.exception("Website assistant could not process the queued message")
 
 
-def _schedule_reply(response):
+def _schedule_choices(disruption, current_start, revision):
+    if not disruption or disruption.buyer_video_declined or current_start is None:
+        return []
+
+    actions = [] if disruption.buyer else [("记录买方同意", "buyer")]
+    for check, approve, decline in (
+        ("time", "确认质检时间", "时间无法配合"),
+        ("video", "确认质检视频", "视频无法配合"),
+    ):
+        if not disruption.qa_receipt(check):
+            actions.append((approve, f"qa_{check}"))
+            if check not in disruption.qa_blocked:
+                actions.append((decline, f"decline_qa_{check}"))
+    return [
+        {
+            "kind": "delivery", "label": label, "value": label,
+            "decision": decision, "base_revision": revision,
+            "current_start": current_start.isoformat(),
+        }
+        for label, decision in actions
+    ]
+
+
+def _schedule_reply(response, db=None, actor=None, workspace=None, deal=None):
     title, sections, leads = response
+    choices = []
+    if deal is not None and actor.role in {"owner", "editor"}:
+        from app.services import delivery
+
+        order = next(
+            (item for item in delivery.schedule(db, workspace).orders if item.deal_id == deal.id),
+            None,
+        )
+        if order and order.assignment:
+            choices = _schedule_choices(
+                order.record.disruption, order.assignment.slot.start, deal.revision,
+            )
     return deal_assistant.AssistantReply(
-        "\n".join([title, *(f"{label} {text}".strip() for label, text in sections if text)]),
-        {"sources": [{"label": f"知乎 · {lead.title}", "url": str(lead.url)} for lead in leads]},
+        title,
+        {
+            "sections": [{"label": label, "text": text} for label, text in sections if text],
+            "sources": [{"label": f"知乎 · {lead.title}", "url": str(lead.url)} for lead in leads],
+            **({"choices": choices} if choices else {}),
+        },
     )
 
 
-def _report_delay(db, actor, deal, job, provider):
+def _report_delay(db, actor, workspace, deal, job, provider):
     from app.integrations.feishu_delivery import active_research_disruption, delivery_reply
 
     report_id = f"web-{job.position}"
@@ -255,4 +359,4 @@ def _report_delay(db, actor, deal, job, provider):
                 pending_at=utc_now(),
             )
         )
-    return _schedule_reply(outcome)
+    return _schedule_reply(outcome, db, actor, workspace, deal)

@@ -52,6 +52,63 @@ def open_conversation(
     return row
 
 
+def retain_enquiry_intake(db: Session, actor: Identity, file_id: UUID, deal: Deal) -> None:
+    """Carry the approved upload into its deal without copying the private thread."""
+    assessment = db.scalar(
+        select(ConversationMessage)
+        .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
+        .where(
+            Conversation.workspace_id == actor.workspace_id,
+            Conversation.owner_id == actor.user_id,
+            ConversationMessage.role == "assistant",
+            ConversationMessage.details["assessment_file_id"].as_string() == str(file_id),
+        )
+        .order_by(ConversationMessage.position.desc())
+        .limit(1)
+    )
+    if assessment is None:
+        return
+    position = assessment.details.get("attachment_position")
+    attachment = db.get(ConversationMessage, position) if isinstance(position, int) else None
+    if (
+        attachment is None or attachment.conversation_id != assessment.conversation_id
+        or attachment.author_id != actor.user_id or attachment.role != "user"
+    ):
+        return
+    original_position = attachment.details.get("original_attachment_position")
+    if isinstance(original_position, int):
+        original = db.get(ConversationMessage, original_position)
+        if (
+            original is not None and original.conversation_id == attachment.conversation_id
+            and original.author_id == actor.user_id and original.role == "user"
+        ):
+            attachment = original
+    row = open_conversation(db, actor, deal.id)
+    key = f"web:enquiry-intake:{file_id}"
+    if db.scalar(select(ConversationMessage.position).where(
+        ConversationMessage.conversation_id == row.id, ConversationMessage.request_key == key,
+    )) is not None:
+        return
+    filename = attachment.details.get("filename")
+    db.add(ConversationMessage(
+        conversation_id=row.id, request_key=key, role="user", author_id=actor.user_id,
+        content=attachment.content, created_at=attachment.created_at,
+        details={"filename": filename} if isinstance(filename, str) else {},
+    ))
+    db.flush()
+    db.add(ConversationMessage(
+        conversation_id=row.id, request_key=f"{key}:answer", role="assistant",
+        content=assessment.content, created_at=assessment.created_at,
+        details={},
+    ))
+    db.flush()
+    db.add(ConversationMessage(
+        conversation_id=row.id, request_key=f"{key}:approved", role="assistant",
+        content="已创建商机。可以查看已记录的买方要求和核验结果。",
+        details={"sources": [{"label": "查看买方要求", "url": f"/twins/{deal.id}?view=requirements"}]},
+    ))
+
+
 def get_conversation(db: Session, actor: Identity, conversation_id: UUID) -> Conversation:
     row = db.scalar(
         select(Conversation).where(

@@ -43,6 +43,8 @@ from app.services import evidence_investigation, workspace_chat_actions
 from app.services.documents import parse_enquiry_pdf
 from app.services.enquiry_drafts import assess_file
 from app.services.mutations import require_editor
+from app.services.onboarding import WORKFLOWS, WorkflowKey
+from app.services.purchase_scope_revision import propose_scope_revision
 
 
 @dataclass(frozen=True)
@@ -107,6 +109,20 @@ def reply(
                 "Treat the input as a greeting. Ask what you can help with.",
                 text,
             )
+        )
+    if deal is not None and re.fullmatch(
+        r"\s*(?:现在|现阶段)?(?:可不可以|可以|能不能|能|可否)(?:安排)?(?:视频|远程|线上)验收(?:吗|么)?[？?。]?\s*"
+        r"|\s*can (?:we|they) (?:do |arrange |use )?(?:a )?(?:remote|video) inspection[?.]?\s*",
+        text, re.IGNORECASE,
+    ):
+        inspection_plan = feishu_workspace_answers.WorkspaceQuery(
+            sources=["deals"], terms=[], refers_to_thread=True, portfolio=False,
+            date_order="updated", current_fact="inspection",
+        )
+        return _workspace_reply(
+            feishu_workspace_answers.answer_workspace(
+                db, actor, provider, text, thread=deal, plan=inspection_plan,
+            ),
         )
     if deal is None and references and re.search(
         r"^(?:那|这笔|这单|它|and\b|then\b|what about (?:it|that))", text, re.I,
@@ -189,14 +205,33 @@ def reply(
             return AssistantReply(
                 "工作区问答暂时不可用，请稍后重试。有买方询盘时可以直接上传 PDF。"
             )
-    answer = feishu_workspace_answers.answer_workspace(
+    return _workspace_reply(feishu_workspace_answers.answer_workspace(
         db, actor, provider, text, thread=deal, plan=plan,
-    )
+    ))
+
+
+def _workspace_reply(answer: feishu_workspace_answers.WorkspaceAnswer) -> AssistantReply:
+    choices = [
+        {"label": choice, "value": choice} for choice in answer.choices
+    ] or [
+        {
+            "label": step if len(step) <= 26 else step[:25] + "…",
+            "value": f"请解释这一步怎么做，并告诉我需要哪些资料：{step}",
+        }
+        for step in dict.fromkeys(answer.steps) if step.strip()
+    ][:2]
     return AssistantReply(
         answer.text,
         {
             "steps": list(answer.steps),
-            "sources": [{"label": source.label, "url": source.path} for source in answer.sources],
+            **({"choices": choices} if choices else {}),
+            "sources": [
+                {
+                    "label": source.label, "url": source.path,
+                    **({"page_index": source.page_index} if source.page_index is not None else {}),
+                }
+                for source in answer.sources
+            ],
         },
     )
 
@@ -428,6 +463,7 @@ def upload(
     *,
     confirmed_enquiry: bool,
     attachment_note: str = "",
+    workflow_key: WorkflowKey | None = None,
 ) -> AssistantReply:
     filename, data = attachment
     parsed = parse_enquiry_pdf(data)
@@ -444,6 +480,18 @@ def upload(
         else:
             purpose, enquiry = classify_upload(provider, parsed, existing_deal=True)
         if purpose == "enquiry" and enquiry is not None:
+            scope = propose_scope_revision(db, actor, deal.id, data, filename, parsed, enquiry)
+            if scope is not None:
+                updated, previous_scope, revised_scope = scope
+                details = attachment_result(db, updated, digest)
+                details["sources"].append({
+                    "label": "核对并审核修订", "url": f"/twins/{deal.id}?view=requirements",
+                })
+                details["sections"] = [
+                    {"label": "当前采购范围", "text": previous_scope},
+                    {"label": "拟修订采购范围", "text": revised_scope},
+                ]
+                return AssistantReply("采购范围修订待审核。通过审核后更新采购明细。", details)
             updated, previous, proposal = propose_revision(
                 db, actor, deal.id, data, filename, parsed, enquiry,
             )
@@ -510,17 +558,44 @@ def upload(
         return AssistantReply(
             "已找到与这份 PDF 对应的商机。", attachment_result(db, existing, digest)
         )
+    enabled = enquiry_workflows(workspace)
+    if workflow_key is None and len(enabled) > 1 and not (workspace.setup or {}).get(
+        "default_workflow"
+    ):
+        return AssistantReply(
+            "已读取买方询盘。请选择业务流程，再查看评估。",
+            {
+                "enquiry_workflow_options": list(enabled),
+                "choices": [
+                    {
+                        "label": WORKFLOWS[key]["label"],
+                        "value": f"{WORKFLOWS[key]['label']}（询盘流程 {request_id.hex}）",
+                    }
+                    for key in enabled
+                ],
+            },
+        )
     file = WorkspaceFile(
         workspace_id=actor.workspace_id, uploaded_by=actor.user_id,
         private_to=actor.user_id, filename=filename, digest=digest, data=data, links=[],
     )
     db.add(file)
     db.flush()
-    draft = assess_file(db, settings, actor, provider, file, workspace, enquiry=enquiry)
+    draft = assess_file(
+        db, settings, actor, provider, file, workspace, enquiry=enquiry,
+        workflow_key=workflow_key,
+    )
+    summary = f"已按「{WORKFLOWS[workflow_key]['label']}」评估询盘。" if workflow_key else "询盘已评估。"
     return AssistantReply(
-        "询盘已评估。请核对买方要求和核验结果，再确认创建商机。",
+        summary + "请核对买方要求和核验结果，再确认创建商机。",
         {"assessment_file_id": str(file.id), "assessment_title": draft.get("title")},
     )
+
+
+def enquiry_workflows(workspace: Workspace) -> tuple[WorkflowKey, ...]:
+    return tuple(dict.fromkeys(
+        key for key in (workspace.setup or {}).get("workflows", []) if key in WORKFLOWS
+    ))
 
 
 

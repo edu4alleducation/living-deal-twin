@@ -1,0 +1,936 @@
+"""Validate seven website chat intakes in a disposable local portfolio database."""
+
+import json
+from argparse import ArgumentParser
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from hashlib import sha256
+from pathlib import Path
+from urllib.parse import urlsplit
+from uuid import uuid4
+from zoneinfo import ZoneInfo
+
+from replay_demo_portfolio import (
+    CHAT,
+    DEFAULT_CATALOG,
+    DEFAULT_PDFS,
+    FILES,
+    PREFIX,
+    ROOT,
+    Replay,
+    configure,
+    initialize_catalog,
+)
+
+DEFAULT_DOCUMENTS = ROOT / "output" / "pdf" / "website-demo" / "live"
+
+
+@dataclass(frozen=True)
+class Walkthrough:
+    reference: str
+    pdf_suffix: str
+    market: str
+    opening: str
+    alternate: str
+    models: tuple[tuple[str, int], ...]
+
+    @property
+    def filename(self):
+        return f"{self.reference}-{self.pdf_suffix}.pdf"
+
+
+WALKTHROUGHS = (
+    Walkthrough(
+        "EL-26018",
+        "rfq",
+        "DE",
+        "刚收到这份询盘，帮我建个商机，看看能不能报。",
+        "Can we quote this as written? Open a deal and tell me what we still owe the buyer.",
+        (("HL-F160", 2), ("HL-J25", 2)),
+    ),
+    Walkthrough(
+        "MW-LIVE-26141",
+        "rfq-rev-1",
+        "NL",
+        "Open a deal for this P100 enquiry. The buyer's schedule says 150 m³/h.",
+        "先登记这份询盘，顺便告诉我选型前该问什么。",
+        (("P100", 4),),
+    ),
+    Walkthrough(
+        "KT-26014",
+        "rfq",
+        "US",
+        "先登记这份询盘，报价前查一下联系人。",
+        "Can you open this enquiry and flag anything that needs human review?",
+        (("HL-F160", 2),),
+    ),
+    Walkthrough(
+        "PP-26073",
+        "rfq",
+        "SG",
+        "新加坡这单先帮我登记，控制柜分两批，每批三台，备件单独报价。",
+        "Open a deal for six cabinets. Quote two spare relay kits separately.",
+        (("HL-C90", 6),),
+    ),
+    Walkthrough(
+        "AK-26178",
+        "rfq",
+        "NO",
+        "Open a deal for a Bergen retrofit. We need 105 m³/h at 30 m. Can our DT-96 do it?",
+        "客户要 30 米扬程下 105 方，先开商机，帮我核这两份报告。",
+        (("DT-96", 2),),
+    ),
+    Walkthrough(
+        "KT-26091",
+        "rfq",
+        "HK",
+        "收到觀塘一個消防泵更換詢價，幫我開個商機，睇吓報價前仲欠咩。",
+        "請根據附件建立商機，核對泵組型號及所需文件。",
+        (("HL-F160", 2), ("HL-J25", 1)),
+    ),
+    Walkthrough(
+        "EA-26113",
+        "rfq-rev-1",
+        "DE",
+        "Bitte legen Sie für diese Anfrage ein neues Projekt an. "
+        "Zunächst benötigen wir nur die Pumpe.",
+        "Können Sie die Anfrage erfassen und prüfen, "
+        "welche Unterlagen wir für ein Angebot brauchen?",
+        (("DT-96", 2),),
+    ),
+)
+
+
+def inspect_pdf(documents, case):
+    from app.integrations.feishu_documents import parse_enquiry_pdf
+
+    data = (documents / case.filename).read_bytes()
+    passage = parse_enquiry_pdf(data).passage or ""
+    missing = [
+        term
+        for term in (case.reference, *(model for model, _ in case.models))
+        if term not in passage
+    ]
+    if len(data) > 3 * 1024 * 1024 or not data.startswith(b"%PDF-") or missing:
+        raise RuntimeError(f"Website intake cannot verify expected PDF text: {missing}")
+    return {"file": case.filename, "sha256": sha256(data).hexdigest()}
+
+
+def validate_intake(replay, case, alternate):
+    from app.integrations.due_diligence import market_key
+
+    opening = case.alternate if alternate else case.opening
+    thread = replay.request("POST", f"{CHAT}/new-home")["id"]
+    queued = replay.request(
+        "POST",
+        f"{CHAT}/{thread}/messages",
+        data={"request_id": str(uuid4()), "text": opening},
+        files=replay.file(case.filename),
+    )
+    position = queued["items"][-1]["position"]
+    answer = replay.wait_for_reply(thread, position)
+    if answer["details"].get("intake_confirmation"):
+        queued = replay.request("POST", f"{CHAT}/{thread}/attachments/{position}/confirm-enquiry")
+        position = queued["items"][-1]["position"]
+        answer = replay.wait_for_reply(thread, position)
+    file_id = answer["details"].get("assessment_file_id")
+    if not file_id:
+        raise RuntimeError(
+            f"No new enquiry draft. Use a fresh database. Reply was: {answer['content']}"
+        )
+    draft = replay.request("GET", f"{FILES}/{file_id}")["assessment"]
+    if draft["status"] != "ready" or not all(
+        draft.get(key) for key in ("buyer", "market", "requirements")
+    ):
+        raise RuntimeError("The intake draft lacks a buyer, market or supported requirements.")
+    if market_key(draft["market"]) != case.market:
+        raise RuntimeError(f"Expected market {case.market}, got {draft['market']}.")
+    expected_models = {model for model, _ in case.models}
+    actual_models = {item["name"] for item in draft["products"]}
+    if not expected_models <= actual_models:
+        raise RuntimeError(f"Catalog match is missing {sorted(expected_models - actual_models)}.")
+    draft_route = f"{FILES}/{file_id}/approve-enquiry"
+    deal_id = replay.request("POST", draft_route, json={"title": draft["title"]})["assessment"][
+        "deal_id"
+    ]
+    repeated = replay.request("POST", draft_route, json={"title": draft["title"]})
+    if repeated["assessment"]["deal_id"] != deal_id:
+        raise RuntimeError("Repeated approval created a different deal.")
+    deal = replay.request("GET", f"{PREFIX}/deals/{deal_id}")
+    schedule = {(item["model"], item["quantity"]) for item in deal["purchase_schedule"]}
+    if not set(case.models) <= schedule:
+        raise RuntimeError(
+            f"Confirmed purchase schedule has {sorted(schedule)}. Expected {case.models}."
+        )
+    if case.reference == "PP-26073" and ("HL-C90 spare relays", 2) not in schedule:
+        raise RuntimeError("The optional relay kits did not survive as a separate purchase line.")
+    deal_feed = replay.request("POST", CHAT, json={"deal_id": deal_id})
+    matching = [
+        row
+        for row in deal_feed["items"]
+        if row["channel"] == "web"
+        and row["role"] == "user"
+        and row["content"] == opening
+        and row["details"].get("filename") == case.filename
+    ]
+    if len(matching) != 1:
+        raise RuntimeError(
+            "The confirmed deal chat lacks exactly one original website intake message."
+        )
+    return {
+        "deal_id": deal_id,
+        "conversation_id": deal_feed["id"],
+        "market": draft["market"],
+        "buyer": draft["buyer"],
+        "catalog_models": sorted(actual_models),
+        "draft_source_count": len(draft.get("sources", [])),
+    }
+
+
+def record_runs(cases, documents, report, *, replay=None, alternate=False):
+    results = []
+    report.parent.mkdir(parents=True, exist_ok=True)
+    for case in cases:
+        entry = {"reference": case.reference, "mode": "website_api" if replay else "pdf_preflight"}
+        try:
+            entry.update(inspect_pdf(documents, case))
+            if replay:
+                entry.update(validate_intake(replay, case, alternate))
+            entry["status"] = "passed"
+        except (OSError, RuntimeError, KeyError, StopIteration) as exc:
+            entry.update(status="failed", error=str(exc) or type(exc).__name__)
+        results.append(entry)
+        report.write_text(
+            json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"{case.reference}: {entry['status']} ({entry['mode']})", flush=True)
+    return int(any(entry["status"] == "failed" for entry in results))
+
+
+def record_check(checks, name, operation, *args):
+    record = {"checkpoint": name}
+    try:
+        record["result"] = operation(*args)
+        record["status"] = "passed"
+    except (OSError, RuntimeError, KeyError, StopIteration) as exc:
+        record.update(status="failed", error=str(exc) or type(exc).__name__)
+    checks.append(record)
+
+
+def verify_zhihu(replay, chat, text, source_cues=()):
+    answer = replay.question_once(chat, text)
+    sources = []
+    for raw in answer["details"].get("sources", []):
+        url = urlsplit(raw["url"])
+        if url.scheme == "https" and url.hostname in {"www.zhihu.com", "zhuanlan.zhihu.com"}:
+            sources.append({"label": raw["label"], "url": raw["url"]})
+    if not sources:
+        raise RuntimeError(
+            "The website reply did not save a Zhihu result for this research question."
+        )
+    matching = [
+        source
+        for source in sources
+        if not source_cues
+        or any(cue.casefold() in source["label"].casefold() for cue in source_cues)
+    ]
+    if not matching:
+        links = " | ".join(f"{source['label']} ({source['url']})" for source in sources)
+        raise RuntimeError(f"The returned leads did not establish the requested topic. {links}")
+    return {"question": text, "reply": answer["content"], "relevant_sources": matching}
+
+
+def evidence_file(replay, deal_id, filename, reason, *, source_path=None, decision="accept"):
+    route = f"{PREFIX}/deals/{deal_id}/documents"
+    source = source_path or replay.documents / filename
+    document = next(
+        (row for row in replay.request("GET", route)["items"] if row["filename"] == filename),
+        None,
+    )
+    if document is None:
+        replay.request(
+            "POST",
+            route,
+            data={"base_revision": replay.read_deal(deal_id)["revision"]},
+            files={"file": (filename, source.read_bytes(), "application/pdf")},
+        )
+        document = next(
+            row for row in replay.request("GET", route)["items"] if row["filename"] == filename
+        )
+    if document["review_state"] == "pending":
+        replay.request(
+            "POST",
+            f"{route}/{document['id']}/review",
+            json={
+                "base_revision": replay.read_deal(deal_id)["revision"],
+                "decision": decision,
+                "reason": reason,
+            },
+        )
+    document = next(
+        row for row in replay.request("GET", route)["items"] if row["id"] == document["id"]
+    )
+    downloaded = replay.client.get(f"{route}/{document['id']}/file")
+    if (
+        document["review_state"] != ("accepted" if decision == "accept" else "rejected")
+        or not downloaded.is_success
+        or downloaded.content != source.read_bytes()
+    ):
+        raise RuntimeError(f"Could not verify reviewed source PDF: {filename}")
+    return document["id"]
+
+
+def report_reply(replay, chat, filename):
+    prior = next(
+        (
+            row
+            for row in replay.chat_feed(chat)["items"]
+            if row["role"] == "user" and row["details"].get("filename") == filename
+        ),
+        None,
+    )
+    return (
+        replay.wait_for_reply(chat, prior["position"])
+        if prior is not None
+        else replay.message(chat, text="实测报告", filename=filename)
+    )
+
+
+def uploaded_report(replay, chat, deal_id, filename, statuses):
+    answer = report_reply(replay, chat, filename)
+    status = answer["details"].get("finding_status")
+    if status not in statuses or answer["details"].get("deal_id") != deal_id:
+        raise RuntimeError(f"{filename}: expected {statuses}, got {status}. {answer['content']}")
+    if not any(row["label"] == filename for row in answer["details"].get("sources", [])):
+        raise RuntimeError(f"{filename}: the website reply has no source link.")
+    return status
+
+
+def verify_bergen_reports(replay, chat, deal_id):
+    replay.approve_requirements(deal_id)
+    reference = uploaded_report(
+        replay, chat, deal_id, "AK-26178-reference-test.pdf", {"met", "unresolved"}
+    )
+    production = uploaded_report(
+        replay, chat, deal_id, "AK-26178-production-test.pdf", {"not_met", "unresolved"}
+    )
+    evidence_file(
+        replay,
+        deal_id,
+        "AK-26178-engineering-disposition.pdf",
+        "保留参考和生产试验结果，工程批准 202 mm 叶轮并要求实机复测。",
+    )
+    if production == "unresolved":
+        evidence_file(
+            replay,
+            deal_id,
+            "AK-26178-production-test.pdf",
+            "保留原始记录。198 mm 叶轮配置未达标，ENG-04 已批准更换至 202 mm。",
+            decision="reject",
+        )
+    retest = uploaded_report(replay, chat, deal_id, "AK-26178-retest.pdf", {"met", "unresolved"})
+    document_id = evidence_file(
+        replay,
+        deal_id,
+        "AK-26178-retest.pdf",
+        "按 ENG-04 核对同一序列号、新叶轮配置和 30 m 扬程下的复测结果。",
+    )
+    if not any(
+        row["is_current"] and row["status"] == "met" and document_id in row["evidence_ids"]
+        for row in replay.read_deal(deal_id)["findings"]
+    ):
+        raise RuntimeError("The reviewed passing retest is not the source of a current finding.")
+    return {
+        "reference_test": reference,
+        "production_test": production,
+        "retest_before_review": retest,
+        "retest_final": "met",
+    }
+
+
+def verify_hong_kong_clarification(replay, deal_id):
+    detail = replay.read_deal(deal_id)
+    before = {
+        item["id"] for item in detail["findings"] if item["is_current"] and item["status"] != "met"
+    }
+    document_id = evidence_file(
+        replay,
+        deal_id,
+        "KT-26091-contractor-clarification.pdf",
+        "擬供配置為 HL-F160-E50；承辦商未確認設備獲接納，請保留待核對狀態。",
+    )
+    after = replay.read_deal(deal_id)
+    remaining = {
+        item["id"] for item in after["findings"] if item["is_current"] and item["status"] != "met"
+    }
+    if not before or not before <= remaining:
+        raise RuntimeError("The contractor clarification cleared an unrelated unresolved finding.")
+    if after["purchase_schedule"] != detail["purchase_schedule"]:
+        raise RuntimeError("The clarification unexpectedly overwrote the original RFQ lines.")
+    return {"document_id": document_id, "unresolved_findings_retained": len(before)}
+
+
+def confirm_order(replay, deal_id, reason):
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+    delivery = replay.request("GET", route)
+    if delivery["record"]["order"]:
+        return delivery
+    if delivery["blockers"]:
+        raise RuntimeError("Quote and order are still blocked: " + " | ".join(delivery["blockers"]))
+    if delivery["phase"] == "review":
+        replay.decision(deal_id, "approve_quote")
+    return replay.decision(deal_id, "confirm_buyer", reason)
+
+
+def verify_singapore_receipts(replay, deal_id, checks):
+    from app.integrations.feishu_documents import parse_enquiry_pdf
+
+    delivery_url = f"{PREFIX}/deals/{deal_id}/delivery"
+    replay.approve_requirements(deal_id)
+    scope_document = evidence_file(
+        replay,
+        deal_id,
+        "PP-26073-buyer-acceptance.pdf",
+        "PO-118 买方确认六台控制柜，分两批各三台，另行报价的继电器包不订购。",
+    )
+
+    def confirm():
+        return confirm_order(replay, deal_id, "按 PO-118 记录买方接受；单独报价的继电器包不订购。")[
+            "phase"
+        ]
+
+    record_check(checks, "website_singapore_order_confirmation", confirm)
+    first = evidence_file(
+        replay,
+        deal_id,
+        "PP-26073-receipt-a.pdf",
+        "PO-118 首批签收控制柜三台，尚有三台待收。",
+    )
+    first_phase = replay.request("GET", delivery_url)["phase"]
+    second = evidence_file(
+        replay,
+        deal_id,
+        "PP-26073-receipt-b.pdf",
+        "PO-118 第二批签收控制柜三台。",
+    )
+    combined = evidence_file(
+        replay,
+        deal_id,
+        "PP-26073-receipt-consolidated.pdf",
+        "已核对 PO-118 两批签收记录与六台控制柜序列号，已全部接收。",
+    )
+    for filename, expected in (
+        ("PP-26073-receipt-a.pdf", "3 HL-C90 control cabinets"),
+        ("PP-26073-receipt-b.pdf", "3 HL-C90 control cabinets"),
+        ("PP-26073-receipt-consolidated.pdf", "Received 6 of 6 HL-C90 control cabinets"),
+    ):
+        passage = parse_enquiry_pdf((replay.documents / filename).read_bytes()).passage or ""
+        if "PO-118" not in passage or expected not in passage:
+            raise RuntimeError(
+                f"The received quantity or order reference is missing from {filename}."
+            )
+    state = replay.request("GET", delivery_url)
+    if first_phase == "completed" and state["record"]["completion"]["document_id"] != combined:
+        raise RuntimeError("The first three cabinets incorrectly closed the order.")
+
+    def complete():
+        completed = state
+        if first_phase != "ongoing" and not completed["record"]["completion"]:
+            raise RuntimeError("No confirmed order was in place for the first receipt.")
+        if not completed["record"]["completion"]:
+            completed = replay.request(
+                "POST",
+                f"{delivery_url}/complete",
+                json={
+                    "base_revision": completed["revision"],
+                    "document_id": combined,
+                    "reason": "PO-118 两批累计六台，签收完成。",
+                },
+            )
+        if (
+            completed["phase"] != "completed"
+            or completed["record"]["completion"]["document_id"] != combined
+        ):
+            raise RuntimeError("The reviewed consolidated receipt did not close this order.")
+        return completed["phase"]
+
+    record_check(checks, "website_singapore_consolidated_completion", complete)
+    return {
+        "accepted_scope_source": scope_document,
+        "first_receipt": first,
+        "second_receipt": second,
+        "consolidated_receipt": combined,
+        "phase_after_first": first_phase,
+    }
+
+
+def verify_singapore_manual(replay, deal_id):
+    from app.integrations.feishu_documents import DOCUMENT_RULE, parse_enquiry_pdf
+
+    catalog = getattr(replay, "catalog", DEFAULT_CATALOG)
+    source = catalog / "HL-C90-english-manual-rev-a.pdf"
+    data = source.read_bytes()
+    passage = parse_enquiry_pdf(data).passage or ""
+    quote = "Terminal pair TB4.01 and TB4.02 provides a volt-free common alarm output."
+    if quote not in passage:
+        raise RuntimeError("The source manual does not identify both common-alarm terminals.")
+    replay.approve_requirements(deal_id)
+    detail = replay.read_deal(deal_id)
+    requirement = next(
+        row
+        for row in detail["requirements"]
+        if row["rule_type"] == DOCUMENT_RULE
+        and "HL-C90" in row["label"]
+        and "English" in row["label"]
+    )
+
+    def is_met(deal):
+        return any(
+            row["is_current"]
+            and row["status"] == "met"
+            and row["requirement_id"] == requirement["id"]
+            for row in deal["findings"]
+        )
+
+    if not is_met(detail):
+        detail = replay.request(
+            "POST",
+            f"{PREFIX}/deals/{deal_id}/requirements/{requirement['id']}/evaluate-document",
+            data={"base_revision": detail["revision"]},
+            files={"file": (source.name, data, "application/pdf")},
+        )
+    if not is_met(detail):
+        raise RuntimeError("The cited English manual did not clear the buyer's manual requirement.")
+    document_id = evidence_file(
+        replay,
+        deal_id,
+        source.name,
+        "已查阅 HL-C90 英文操作手册。TB4.01 和 TB4.02 为无源公共报警输出。",
+        source_path=source,
+    )
+    return {"document_id": document_id, "excerpt": quote, "manual_requirement": "met"}
+
+
+def verify_elbe_schedule(replay, chat, deal_id):
+    evidence_file(
+        replay,
+        deal_id,
+        "EL-26018-declarant-reply.pdf",
+        "买方指定报关经纪；此信并未证明 EORI 已验证，也不能作为放行依据。",
+    )
+    delivery = confirm_order(replay, deal_id, "记录买方接受 EL-26018 的报价。")
+    schedule_url = f"{PREFIX}/delivery/schedule"
+    shared = replay.request("GET", schedule_url)
+    beijing = ZoneInfo("Asia/Shanghai")
+    now = datetime.now(beijing)
+    tuesday = (now + timedelta(days=(1 - now.weekday()) % 7 + 7)).replace(
+        hour=9,
+        minute=0,
+        second=0,
+        microsecond=0,
+    )
+    later = tuesday + timedelta(days=1)
+    slots = [
+        {
+            "label": label,
+            "start": start.isoformat(),
+            "end": (start + timedelta(hours=2)).isoformat(),
+        }
+        for label, start in (("周二验收", tuesday), ("周三备选", later))
+    ]
+    new_slots = [
+        slot for slot in slots if not any(old["label"] == slot["label"] for old in shared["slots"])
+    ]
+    if new_slots:
+        replay.request(
+            "PUT",
+            f"{PREFIX}/delivery/calendar",
+            json={"slots": [*shared["slots"], *new_slots], "previous_slots": shared["slots"]},
+        )
+    freight = [
+        {
+            "label": label,
+            "cutoff": (start + timedelta(hours=4)).isoformat(),
+            "departure": (start + timedelta(hours=6)).isoformat(),
+            "arrival": (start + timedelta(days=3)).isoformat(),
+        }
+        for label, start in (("周二班次", tuesday), ("周三班次", later))
+    ]
+    delivery_url = f"{PREFIX}/deals/{deal_id}/delivery"
+    replay.request(
+        "PUT",
+        delivery_url,
+        json={
+            "base_revision": delivery["revision"],
+            "inputs": {
+                "ready_at": tuesday.isoformat(),
+                "due_at": (tuesday + timedelta(days=3, hours=3)).isoformat(),
+                "test_minutes": 60,
+                "release_minutes": 30,
+                "freight": freight,
+                "buyer_timezone": "Europe/Berlin",
+            },
+        },
+    )
+    before = next(
+        row for row in replay.request("GET", schedule_url)["orders"] if row["deal_id"] == deal_id
+    )
+    assignment = before.get("assignment")
+    if not assignment or assignment["mode"] != "onsite":
+        raise RuntimeError("Expected an original onsite assignment.")
+    answer = replay.message(
+        chat, text="买方验收员无法按原时段到场，到货期限不变。", action="report_delay"
+    )
+    order = next(
+        row for row in replay.request("GET", schedule_url)["orders"] if row["deal_id"] == deal_id
+    )
+    if not order["record"]["disruption"] or not answer["details"].get("choices"):
+        raise RuntimeError(f"The website did not offer recovery choices: {answer['content']}")
+    for decision in ("buyer", "qa_time", "qa_video"):
+        choice = next(
+            (
+                item
+                for item in answer["details"].get("choices", [])
+                if item["kind"] == "delivery" and item["decision"] == decision
+            ),
+            None,
+        )
+        if choice is None or choice["base_revision"] != order["revision"]:
+            raise RuntimeError(f"No current website button for {decision}.")
+        body = {key: choice[key] for key in ("base_revision", "decision", "current_start")}
+        if choice.get("new_start"):
+            body["new_start"] = choice["new_start"]
+        updated = replay.request(
+            "POST",
+            f"{delivery_url}/recovery",
+            json=body,
+        )
+        order = next(row for row in updated["orders"] if row["deal_id"] == deal_id)
+        answer = next(
+            row
+            for row in reversed(replay.chat_feed(chat)["items"])
+            if row["role"] == "assistant" and not row["pending"]
+        )
+    assignment = order.get("assignment")
+    if not assignment or assignment["mode"] != "remote":
+        raise RuntimeError("Buyer and QA confirmations did not produce the video assignment.")
+    if any(item.get("kind") == "delivery" for item in answer["details"].get("choices", [])):
+        raise RuntimeError("The confirmed chat still offered old recovery decisions.")
+    return {"mode": assignment["mode"], "slot": assignment["slot"]}
+
+
+def validate_followup(replay, entry, checks):
+    reference = entry["reference"]
+    deal_id = entry["deal_id"]
+    chat = entry["conversation_id"]
+    deal_url = f"{PREFIX}/deals/{deal_id}"
+
+    if reference == "MW-LIVE-26141":
+        replay.approve_requirements(deal_id)
+        detail = replay.read_deal(deal_id)
+        if not any(
+            row.get("supersedes_id")
+            and row["review_status"] == "accepted"
+            and "170" in row["label"]
+            for row in detail["requirements"]
+        ):
+            result = replay.message(chat, text="修订询盘", filename="MW-LIVE-26141-rfq-rev-2.pdf")
+            if not all(value in result["content"] for value in ("150", "170")):
+                raise RuntimeError("The revised buyer PDF did not show both flow values.")
+            detail = replay.read_deal(deal_id)
+            pending = next(
+                row for row in detail["requirements"] if row.get("proposed_replacement_for")
+            )
+            updated = replay.request(
+                "POST",
+                f"{deal_url}/requirements/{pending['id']}/review",
+                json={
+                    "base_revision": detail["revision"],
+                    "decision": "accept",
+                    "reason": "已核对修订询盘原文",
+                },
+            )
+            if not any(
+                row["id"] == pending["id"] and row["review_status"] == "accepted"
+                for row in updated["requirements"]
+            ):
+                raise RuntimeError(
+                    "The existing deal did not retain the approved 170 m³/h requirement."
+                )
+        record_check(
+            checks,
+            "website_buyer_flow_basis",
+            evidence_file,
+            replay,
+            deal_id,
+            "MW-LIVE-26141-buyer-clarification.pdf",
+            "买方明确 170 m³/h 是三台工作泵的合计流量。",
+        )
+        for suffix in ("crate-initial", "crate-follow-up"):
+            record_check(
+                checks,
+                f"website_{suffix}",
+                evidence_file,
+                replay,
+                deal_id,
+                f"MW-LIVE-26141-{suffix}.pdf",
+                "保存同一木箱的装箱核对证据。",
+            )
+        record_check(
+            checks,
+            "packing_zhihu",
+            verify_zhihu,
+            replay,
+            chat,
+            "请用知乎查一下胶合板运输木箱如果用了实木底脚，国际木包装规则有什么区别？",
+            ("ispm", "木包装", "木质包装", "木箱"),
+        )
+        return "same_deal_150_to_170"
+
+    if reference == "KT-26014":
+        delivery = replay.request("GET", f"{deal_url}/delivery")
+        if delivery["phase"] == "rejected" and delivery["record"]["rejected"]:
+            detail = replay.read_deal(deal_id)
+            if any(
+                row.get("provider_response_evidence_id")
+                for row in detail["findings"]
+                if row["check_key"] == "counterparty_person_screening"
+            ):
+                return "screening_hold_and_reviewer_decision"
+        if not delivery["screening_hold"]:
+            raise RuntimeError("An OpenSanctions review hold was not recorded.")
+        replay.decision(deal_id, "reject_deal", "联系人筛查仍需核对，本次询盘不继续。")
+        if replay.request("GET", f"{deal_url}/delivery")["phase"] != "rejected":
+            raise RuntimeError("The reviewer decision was not saved.")
+        return "screening_hold_and_reviewer_decision"
+
+    if reference == "EL-26018":
+
+        def pressure_evidence():
+            from app.integrations.feishu_documents import RULE
+
+            replay.approve_requirements(deal_id)
+            before = replay.read_deal(deal_id)
+            criterion = next(
+                row
+                for row in before["requirements"]
+                if row["rule_type"] == RULE and "HL-F160" in row["label"]
+            )
+            wrong = report_reply(replay, chat, "EL-26018-test-80-psi.pdf")
+            if not (
+                "80 psi" in wrong["content"]
+                and "100 psi" in wrong["content"]
+                and wrong["details"].get("finding_status") != "met"
+            ):
+                raise RuntimeError(f"Wrong-pressure PDF was not explained: {wrong['content']}")
+            after = replay.read_deal(deal_id)
+            if [row for row in before["findings"] if row["requirement_id"] == criterion["id"]] != [
+                row for row in after["findings"] if row["requirement_id"] == criterion["id"]
+            ]:
+                raise RuntimeError("The 80 psi report changed the 100 psi finding.")
+            correct = uploaded_report(replay, chat, deal_id, "EL-26018-test-100-psi.pdf", {"met"})
+            return {"wrong_pressure": wrong["content"], "correct_pressure": correct}
+
+        record_check(checks, "pressure_evidence", pressure_evidence)
+        record_check(
+            checks,
+            "eori_zhihu",
+            verify_zhihu,
+            replay,
+            chat,
+            "请用知乎查一下欧盟进口报关 EORI 的作用，再给我一条实用建议。",
+            ("eori",),
+        )
+        record_check(
+            checks,
+            "website_schedule_and_video_recovery",
+            verify_elbe_schedule,
+            replay,
+            chat,
+            deal_id,
+        )
+        record_check(
+            checks,
+            "inspection_zhihu",
+            verify_zhihu,
+            replay,
+            chat,
+            "请用知乎查一下工厂验收的远程见证有哪些实用建议，并给我可打开的来源。",
+            ("远程", "遠程", "视频", "視像", "witness"),
+        )
+        return "flagship_checks"
+
+    if reference == "EA-26113":
+        from app.services.purchase_scope_revision import SCOPE_RULE
+
+        deal = replay.read_deal(deal_id)
+        if not any(
+            row["rule_type"] == SCOPE_RULE and row["review_status"] == "accepted"
+            for row in deal["requirements"]
+        ):
+            replay.approve_requirements(deal_id)
+            before = replay.read_deal(deal_id)["purchase_schedule"]
+            result = replay.message(chat, text="修订询盘", filename="EA-26113-rfq-rev-2.pdf")
+            draft = replay.read_deal(deal_id)
+            if draft["purchase_schedule"] != before:
+                raise RuntimeError("The complete assembly was applied before the scope review.")
+            scope = next(
+                (
+                    row
+                    for row in draft["requirements"]
+                    if row["rule_type"] == SCOPE_RULE and row["review_status"] == "proposed"
+                ),
+                None,
+            )
+            if scope is None:
+                raise RuntimeError(f"No scope review was recorded. Reply: {result['content']}")
+            deal = replay.request(
+                "POST",
+                f"{deal_url}/requirements/{scope['id']}/review",
+                json={
+                    "base_revision": draft["revision"],
+                    "decision": "accept",
+                    "reason": "Änderung 2 bestätigt das vollständige Aggregat.",
+                },
+            )
+        if not any(
+            row["model"] == "DT-96"
+            and row["quantity"] == 2
+            and "Grundrahmen" in row["description"]
+            and "Vollständiges" in row["description"]
+            for row in deal["purchase_schedule"]
+        ):
+            raise RuntimeError("The reviewed supply scope and original quantity were not saved.")
+        record_check(
+            checks,
+            "website_market_placement_evidence",
+            evidence_file,
+            replay,
+            deal_id,
+            "EA-26113-market-date.pdf",
+            "Vom Käufer bestätigtes Datum der Bereitstellung erfasst.",
+        )
+        record_check(
+            checks,
+            "machinery_regulation_zhihu",
+            verify_zhihu,
+            replay,
+            chat,
+            "Bitte auf Zhihu recherchieren, wann die neue EU-Maschinenverordnung angewendet wird.",
+            ("机械法规", "機械法規", "机械指令", "maschinenverordnung", "machinery regulation"),
+        )
+        return "same_deal_scope_review_and_zhihu"
+
+    questions = {
+        "PP-26073": (
+            "请用知乎查一下新加坡进口的 TradeNet 许可通常由谁提交。",
+            ("新加坡", "singapore", "tradenet"),
+        ),
+        "AK-26178": (
+            "请用知乎查一下挪威进口工业泵，应让当地报关行确认哪些申报资料？",
+            ("挪威", "norway"),
+        ),
+        "KT-26091": (
+            "請用知乎查一下香港消防處 FSD 消防裝置及設備認可，承辦商須核對哪些文件。",
+            ("香港", "hong kong"),
+        ),
+    }
+    if reference == "PP-26073":
+        name = "website_reviewed_receipt_sources"
+        record_check(
+            checks, "website_common_alarm_manual_source", verify_singapore_manual, replay, deal_id
+        )
+        record_check(checks, name, verify_singapore_receipts, replay, deal_id, checks)
+    elif reference == "AK-26178":
+        name = "website_reference_production_and_retest"
+        record_check(checks, name, verify_bergen_reports, replay, chat, deal_id)
+    else:
+        name = "website_contractor_clarification"
+        record_check(checks, name, verify_hong_kong_clarification, replay, deal_id)
+    record_check(checks, "live_zhihu_result", verify_zhihu, replay, chat, *questions[reference])
+    return name
+
+
+def resume_followups(replay, source, report, cases):
+    saved = {entry["reference"]: entry for entry in json.loads(source.read_text(encoding="utf-8"))}
+    results = []
+    report.parent.mkdir(parents=True, exist_ok=True)
+    for case in cases:
+        entry = saved.get(case.reference)
+        checks = []
+        record = {"reference": case.reference, "mode": "website_followup", "checks": checks}
+        if entry is None or entry["status"] != "passed":
+            record.update(
+                status="blocked",
+                error=(entry or {}).get("error") or "No passing intake in the source report.",
+            )
+        else:
+            try:
+                record["checkpoint"] = validate_followup(replay, entry, checks)
+                record["status"] = (
+                    "failed" if any(check["status"] == "failed" for check in checks) else "passed"
+                )
+            except (OSError, RuntimeError, KeyError, StopIteration) as exc:
+                record.update(status="failed", error=str(exc) or type(exc).__name__)
+        results.append(record)
+        report.write_text(
+            json.dumps(results, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        print(f"{record['reference']}: {record['status']} ({record['mode']})", flush=True)
+    return int(any(item["status"] != "passed" for item in results))
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("--documents", type=Path, default=DEFAULT_DOCUMENTS)
+    parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
+    parser.add_argument("--portfolio-pdfs", type=Path, default=DEFAULT_PDFS)
+    parser.add_argument("--provider-env", type=Path)
+    parser.add_argument("--report", type=Path, required=True)
+    parser.add_argument(
+        "--resume-intake", type=Path, help="Validate follow-ups from a saved website intake report."
+    )
+    parser.add_argument("--retry-seconds", type=int, default=60)
+    parser.add_argument(
+        "--case", choices=[case.reference for case in WALKTHROUGHS], action="append"
+    )
+    parser.add_argument(
+        "--alternate", action="store_true", help="Use alternate openings in a fresh database."
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Check PDF text locally. No database or provider calls.",
+    )
+    args = parser.parse_args()
+    documents = args.documents.resolve()
+    report = args.report.resolve()
+    resume = args.resume_intake.resolve() if args.resume_intake else None
+    cases = [case for case in WALKTHROUGHS if not args.case or case.reference in args.case]
+    if args.dry_run:
+        return record_runs(cases, documents, report)
+
+    catalog, portfolio = args.catalog.resolve(), args.portfolio_pdfs.resolve()
+    configure(args.provider_env)
+    from fastapi.testclient import TestClient
+
+    from app.config import get_settings
+    from app.integrations.feishu_http import open_feishu_http
+    from app.integrations.providers import ProviderClient
+    from app.main import create_app
+
+    if resume is None:
+        initialize_catalog(catalog, portfolio)
+    with (
+        open_feishu_http() as http,
+        TestClient(create_app(), headers={"X-Demo-User": "demo"}) as client,
+    ):
+        replay = Replay(client, ProviderClient(http, get_settings()), documents, args.retry_seconds)
+        replay.catalog = catalog
+        if resume:
+            return resume_followups(replay, resume, report, cases)
+        return record_runs(cases, documents, report, replay=replay, alternate=args.alternate)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

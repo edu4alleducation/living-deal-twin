@@ -150,3 +150,100 @@ test("a homepage chat proposal requires confirmation before opening the new deal
   await panel.getByRole("button", { name: "打开商机" }).click();
   await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
 });
+
+test("a structured website reply keeps evidence, next steps, and the current choices visible", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const conversationId = "00000000-0000-4000-8000-000000000321";
+  const base = `/api/v1/chat/conversations/${conversationId}`;
+  const feed = { id: conversationId, deal_id: dealId, items: [], next_cursor: null };
+  const reply = {
+    position: 2, role: "assistant", channel: "web",
+    content: "买方已拒绝视频验收。",
+    details: {
+      sections: [{ label: "可选方案", text: "• 周三现场验收\n• 请买方委派代表" }],
+      steps: ["与买方核对可用时段"],
+      sources: [
+        { label: "买方回复", url: "/api/v1/files/evidence/pdf", page_index: 1 },
+        { label: "不应显示", url: "javascript:alert(1)" },
+      ],
+      choices: [
+        { label: "比较验收方案", value: "比较现场验收和委派代表的方案" },
+        { label: "暂不处理", value: "暂时保留当前安排" },
+      ],
+    },
+  };
+  let items: Array<{position: number; role: string; channel: string; content: string; details: object}> = [reply];
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: { ...feed, items } }));
+  await page.route(`**${base}`, route => route.fulfill({ json: { ...feed, items } }));
+  await page.route(`**${base}/messages`, async route => {
+    const request = route.request();
+    const form = await new Response(new Uint8Array(request.postDataBuffer()!), {
+      headers: { "Content-Type": request.headers()["content-type"] },
+    }).formData();
+    expect(request.method()).toBe("POST");
+    expect(form.get("text")).toBe("比较现场验收和委派代表的方案");
+    expect(form.get("action")).toBe("message");
+    expect(form.has("file")).toBe(false);
+    items = [reply, {
+      position: 3, role: "user", channel: "web", content: "比较现场验收和委派代表的方案", details: {},
+    }];
+    return route.fulfill({ status: 202, json: { ...feed, items } });
+  });
+  await page.goto(`/?deal=${dealId}`);
+  const chat = page.getByRole("main");
+  const draft = chat.getByRole("textbox", { name: "输入消息" });
+  await expect(chat.getByText("买方已拒绝视频验收。", { exact: true })).toBeVisible();
+  await expect(chat.getByRole("heading", { name: "可选方案" })).toBeVisible();
+  await expect(chat.getByRole("listitem").filter({ hasText: "周三现场验收" })).toBeVisible();
+  await expect(chat.getByRole("heading", { name: "下一步" })).toBeVisible();
+  await expect(chat.getByText("与买方核对可用时段", { exact: true })).toBeVisible();
+  await expect(chat.getByRole("link", { name: /买方回复.*第 2 页/ }))
+    .toHaveAttribute("href", "/api/v1/files/evidence/pdf#page=2");
+  await expect(chat.getByRole("link", { name: "不应显示" })).toHaveCount(0);
+  await draft.fill("这是另一段草稿。");
+  const choice = chat.getByRole("button", { name: "比较验收方案" });
+  await choice.click();
+  await expect(chat.getByText("比较现场验收和委派代表的方案", { exact: true })).toBeVisible();
+  await expect(choice).toHaveCount(0);
+  await expect(draft).toHaveValue("这是另一段草稿。");
+});
+
+test("an inspection choice records its current proposal and refreshes the matching chat", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const conversationId = "00000000-0000-4000-8000-000000000321";
+  const currentStart = "2026-12-01T01:00:00+00:00";
+  const choice = {
+    kind: "delivery", label: "记录买方同意", value: "buyer", decision: "buyer",
+    base_revision: 4, current_start: currentStart,
+  };
+  const assistantMessage = {
+    position: 2, role: "assistant", channel: "web",
+    content: "建议按原时间进行视频验收。", details: { choices: [choice] },
+  };
+  let recorded = 0;
+  const conversation = () => ({
+    id: conversationId, deal_id: dealId, next_cursor: null,
+    items: recorded ? [assistantMessage, {
+      position: 3, role: "assistant", channel: "web", content: "已记录买方同意视频验收。",
+      details: { choices: [{ ...choice, label: "确认质检档期", value: "qa_time", decision: "qa_time", base_revision: 5 }] },
+    }] : [assistantMessage],
+  });
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: conversation() }));
+  await page.route(`**/api/v1/chat/conversations/${conversationId}`, route => route.fulfill({ json: conversation() }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery/recovery`, route => {
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().postDataJSON()).toEqual({
+      base_revision: 4, current_start: currentStart, decision: "buyer", new_start: null,
+    });
+    recorded += 1;
+    return route.fulfill({ json: { orders: [] } });
+  });
+  await page.goto(`/?deal=${dealId}`);
+  const chat = page.getByRole("main");
+  const approve = chat.getByRole("button", { name: "记录买方同意" });
+  await approve.click();
+  await expect(chat.getByText("已记录买方同意视频验收。", { exact: true })).toBeVisible();
+  await expect(approve).toHaveCount(0);
+  await expect(chat.getByRole("button", { name: "确认质检档期" })).toBeVisible();
+  expect(recorded).toBe(1);
+});

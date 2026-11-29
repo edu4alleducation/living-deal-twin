@@ -104,10 +104,11 @@ def prepare_enquiry(
         product_description = product_description or item.name
         # Locate evidence only for models with a technical proof requested.
         criteria = tuple(row for row in measures if row.model.casefold() == item.sku.casefold())
-        documents = enquiry.documents if enquiry else []
-        if criteria or any(
-            not row.model or row.model.casefold() == item.sku.casefold() for row in documents
-        ):
+        documents = tuple(
+            row for row in (enquiry.documents if enquiry else ())
+            if not row.model or row.model.casefold() == item.sku.casefold()
+        )
+        if criteria or documents:
             catalog_reports.update(
                 review_catalog_documents(
                     db,
@@ -115,7 +116,7 @@ def prepare_enquiry(
                     item.id,
                     provider,
                     criteria=criteria,
-                    check_documents=bool(documents),
+                    requested_documents=documents,
                 )
             )
     research = (

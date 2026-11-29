@@ -9,8 +9,8 @@ under technical and destination review.
 from demo_pdf import make_pdf, table
 from demo_portfolio_data import PROJECTS
 
-SUPPLIER = "Hualan Pump Systems Demo Ltd."
-SUPPLIER_ADDRESS = "7 Example Works Road, Ningbo, China"
+SUPPLIER = "Hualan Pump Systems Ltd."
+SUPPLIER_ADDRESS = "7 Yonggang Works Road, Ningbo, China"
 ORDERS = {
     "TC-26-087": {
         "quote_date": "2026-11-04",
@@ -46,7 +46,7 @@ ORDERS = {
 
 
 def _footer(kind):
-    return f"SIMULATED FILE  /  ACCEPTED ORDER BASELINE /  {kind}  /  Internal record; no external approval or payment instruction"
+    return f"{kind}  /  Commercial records"
 
 
 def _control(rows):
@@ -220,7 +220,7 @@ def build_scheduled_order_documents(folder):
                             ("Correspondence field", "Recorded value"),
                             [
                                 ("From", order["contact"]),
-                                ("To", "Lin Chen / Hualan Pump Systems Demo Ltd."),
+                                ("To", "Lin Chen / Hualan Pump Systems Ltd."),
                                 ("Date", order["order_date"]),
                                 ("Subject", f"{ref} order acceptance"),
                                 ("Delivery record", order["delivery"]),
@@ -306,7 +306,7 @@ def _inspection_change(folder, project):
                     _control(
                         [
                             ("From", "Klara Steinbach / Rheinkai Anlagenbau GmbH"),
-                            ("To", "Lin Chen / Hualan Pump Systems Demo Ltd."),
+                            ("To", "Lin Chen / Hualan Pump Systems Ltd."),
                             ("Date received", "28 November 2026"),
                             ("Subject", "RA-26-204 onsite witness appointment"),
                             (

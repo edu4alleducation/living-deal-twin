@@ -581,7 +581,10 @@ def confirm_enquiry(
             request_key=key,
             role="user",
             content="将这份询盘建成商机",
-            details={**source.details, "action": "confirm_enquiry"},
+            details={
+                **source.details, "action": "confirm_enquiry",
+                "original_attachment_position": source.position,
+            },
             payload=source.payload,
             pending_at=utc_now(),
         )

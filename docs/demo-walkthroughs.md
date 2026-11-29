@@ -1,0 +1,137 @@
+# Website demo walkthroughs
+
+Use the website for all seven seeded cases and all seven live rehearsals. Singapore can also serve as a Feishu tutorial later. The checkpoints here apply to the website.
+
+## Before the run
+
+1. Open the demo workspace as an editor or owner. Verify the supplier catalog, document packet and demo calendar are loaded. Reserve unused inspection slots and shift all dates and cutoffs in a scheduling case together if the example dates have passed.
+2. Start a fresh **新建商机** for each case. Use the reference printed on the first document and a distinct live reference for a live variant. Use the suggested phrasing or its alternate. Read back the buyer, destination and items, then confirm the app's proposed deal when prompted.
+3. Keep subsequent files and replies in that deal's chat. Use attachments only when the story calls for evidence. An attachment without a clear purpose is a separate test case.
+4. For each checkpoint, check the chat, the linked source and the resulting deal state. Use the deal ID to verify that clarification, revision and follow-up stay in the original deal. Record observed outcomes in the run sheet below.
+
+Generate the [portfolio packet](../scripts/build_portfolio_replay.py) and the [website rehearsal packet](../scripts/build_website_demo_documents.py). The supplemental seed PDFs are in `output/pdf/website-demo/seed`, the live PDFs in `output/pdf/website-demo/live`, and the original portfolio PDFs in `output/pdf/portfolio-replay`. Use the reference in each heading to select the corresponding files.
+
+All commercial documents are for fictional transactions. The screening cases use a real public name in a simulated contact field to exercise the lookup. Never present the match as evidence of a real transaction or send demo correspondence to external recipients.
+
+## Seeded conversations
+
+These are the seven starting points after **清空新增数据**. Open the existing chats to review the recorded intake, evidence and decisions. The supplemental packet includes additional documents for trying branches in a fresh live deal.
+
+| Reference | Saved stage | What to inspect |
+|---|---|---|
+| MW-26041 | 评估中 | Four P100 units, the 96 m³/h flow-basis clarification, EORI research and open engineering and import checks. |
+| NK-26118 | 已结束 | Two conflicting tests at 30 m head and the recorded decision to stop quoting. |
+| RA-26-204 | 评估中 | Two main pumps and two jockey pumps. The pressure test is supported, while manual, buyer identity and packing review remain open. |
+| LP-26-063 | 评估中 | Diesel pump test and processed-wood research. The manual and buyer identity still block approval. |
+| TC-26-087 | 评估中 | Six cabinets, the accepted English manual and reviewed receiving record. Buyer identity still blocks approval. |
+| VW-26040 | 已结束 | Buyer budget pause with the reason recorded. |
+| VK-26105 | 人工复核 | OpenSanctions contact result and open identity and trade checks. |
+
+### 1. MW-26041 · Rotterdam circulation-pump replacement
+
+- Open the original RFQ and the chat message “买方刚书面确认，96 方是三台合计，在 29 米扬程下。选型前还有什么要复核？” The clarification is in the conversation. The buyer requirement and selection still need review.
+- Open the linked EORI research and the import worksheet. The import entry was reviewed and remains unresolved. The supplied material doesn't establish the declarant or identifier. [EU EORI guidance](https://taxation-customs.ec.europa.eu/customs/customs-procedures-import-and-export/customs-operations/economic-operators-registration-and-identification-number-eori_en)
+
+### 2. NK-26118 · Bergen cold storage
+
+- Open `NK-26118-flow-verification.pdf` and compare the reference **107 m³/h** against the offered 198 mm configuration's **101 m³/h**, both at **30 m** head. Check the unit and configuration recorded in the document.
+- Open the decision that stopped quoting against the buyer's **105 m³/h** minimum. The disputed measurement remains available for review. Use the live Bergen case to try the engineering disposition and new retest.
+
+### 3. RA-26-204 · Duisburg multi-product fire-water package
+
+- Read the opening about two main pumps and two jockey pumps. Open the RFQ and check both purchase lines. The saved main-pump finding shows **258 gpm** against the **250 gpm** minimum.
+- Open the uploaded crate inspection record. The app could not uniquely confirm the packaging unit for this deal, and that finding is still pending. Use the fixture photos to inspect the evidence for crate **RA204-CR07**.
+- The manual, buyer identity and packing remain blockers. Use Elbe's live branch to try rescheduling after quote approval and buyer acceptance.
+
+### 4. LP-26-063 · Diesel pump and packing review
+
+- Open the diesel pump enquiry and the saved test result of **271 gpm** against **265 gpm**. Check the separate manual and buyer-identity requests.
+- Open the chat about the plywood side panels and unknown runner material, and the saved 知乎 source. The operator reports the arrival of a molded-plastic runner photo. The linked seed packet contains the before and after photos for auxiliary controller crate **LP26063-CR02**. The main pump is on a welded steel frame.
+- The saved deal is still in quotation review. Use the photos to compare the two observations, and leave unrelated checks open. [IPPC ISPM 15, §2.1](https://www.ippc.int/en/publications/regulation-wood-packaging-material-in-international-trade-0/)
+
+### 5. TC-26-087 · Singapore controller review
+
+- Open the intake for six HL-C90 cabinets in two batches. The app accepted the English operating manual. Open it and find the common alarm output at **TB4.01 / TB4.02**.
+- The consolidated receiving document is attached as reviewed evidence. The case remains in quotation review because buyer identity is still open. There is no accepted order or completed delivery recorded in this seed.
+- Use the live Singapore branch to practice recording the first receipt and completing the delivery against a consolidated receipt once quote and trade checks are cleared.
+
+### 6. VW-26040 · Valewick buyer pause
+
+- Open the enquiry and the conversation about separate spare-part pricing. Read the team's decision to stop the current enquiry because the buyer paused its budget.
+- The additional quotation and buyer-pause note are available in the supplementary packet. The saved deal retains the commercial decision and original enquiry.
+
+### 7. VK-26105 · Simulated Vladimir Putin screening
+
+- Open the contact screening and the actual provider receipt in the saved deal. Check the matched name, category labels and datasets. The fictional buyer and named public person have distinct roles.
+- The case is held for reviewer action. There is no approved quote.
+
+## Live website runs
+
+### 1. EL-26018 · Elbe flagship from intake to inspection recovery
+
+Opening “刚收到这份询盘，帮我建个商机，看看能不能报。” Alternate “Can we quote this as written? Open a deal and tell me what we still owe the buyer.”
+
+1. Attach the buyer RFQ. Read the product lines, delivery destination and **250 gpm minimum at 100 psi** requirement back from the deal. Check the separate technical and trade items.
+2. Upload the 80 psi report and ask whether it clears the test. It should stay open. Upload the report showing **258 gpm at 100 psi** for the required configuration and open the relevant page. The technical finding changes, while unrelated items remain open.
+3. Open **合规** and inspect the actual 知乎 lead. Corroborate the EORI question and draft a request for the import declarant and identifier. Attach the simulated broker nomination. This letter leaves the buyer identity and export/import checks open. Stop this branch at the gate while those checks remain unresolved.
+4. **Continue only once quote approval and buyer acceptance are recorded.** Set an onsite calendar slot in the demo workspace. Use the website's inspection-change action if offered and say “买方验收员无法按原时段到场，到货期限不变。” For an English alternative, use “The buyer's inspector cannot attend the original slot. The delivery deadline is unchanged.” Compare available slots and delivery impact.
+5. Inspect any relevant 知乎 scheduling lead. Confirm the video branch after recording buyer and QA agreement. Check the inspection mode, delivery estimate and decision history in the same deal.
+
+### 2. MW-LIVE-26141 · Rotterdam PDF revision on the same deal
+
+Opening “Open a deal for this P100 enquiry. The buyer's schedule says 150 m³/h.” Alternate “先登记这份询盘，顺便告诉我选型前该问什么。”
+
+1. Create a live deal for four P100 units with the three-duty, one-standby arrangement. Save its deal ID, verify the original requirement against the RFQ and approve that requirement.
+2. In that chat, attach the revised enquiry and say “This replaces their earlier schedule.” Check that **150 → 170 m³/h** is visible on the same deal, with both sources preserved and the product finding reviewed against the new threshold.
+3. Attach the separate buyer confirmation that **170 m³/h is total across the three duty pumps**. If the packing row for **MW26041-CR01** mentions plywood panels but omits the runners, ask 知乎 to find what distinction matters for a mixed crate. Check the official reference and the request for supplier confirmation.
+4. Check exactly one live deal was created and the revision appears as buyer documentation in the deal history.
+
+### 3. KT-26014 · Simulated Donald Trump screening
+
+Opening “先登记这份询盘，报价前查一下联系人。” Alternate “Can you open this enquiry and flag anything that needs human review?”
+
+1. Attach the simulated enquiry in a fresh website chat. Check that the contact and the fictional buyer entity are represented independently.
+2. Open the live OpenSanctions response. Read its actual category labels and references. Compare the distinctions in any 知乎 follow-up about public screening, identity and role with the actual provider response.
+3. Record a review or decline decision and its reason. Check that a screening result did not silently create quote approval. [OpenSanctions entity record](https://www.opensanctions.org/entities/Q22686/)
+
+### 4. PP-26073 · Singapore website equivalent of the Feishu tutorial
+
+Opening “新加坡这单先帮我登记，控制柜分两批，每批三台，备件单独报价。” Alternate “Open a deal for six cabinets. Quote two spare relay kits separately.”
+
+1. Attach the RFQ and later show the wiring excerpt that supports the common alarm requirement. Keep the relay kits as a separately priced line.
+2. Open the accepted-scope PDF for six cabinets and check the note excluding the optional kits. The original RFQ schedule retains the optional price line.
+3. Ask 知乎 what the team still needs for Singapore import clearance. Corroborate the TradeNet route and record who handles the permit. If buyer identity or trade checks remain open, leave the case in review. [Singapore Customs](https://www.customs.gov.sg/doing-business/import-operations/import-procedures/obtain-a-customs-import-permit/)
+4. **After clearing the gate and confirming the buyer's order**, upload the two receipts separately. Ask the chat to reconcile **3/6** after the first and **6/6** after the second. Review `PP-26073-receipt-consolidated.pdf` before marking delivery complete.
+5. For a later Feishu rehearsal, put the same opening in a private Feishu test thread and use the bot's deal thread for follow-ups. The website is the validation surface for this run.
+
+### 5. AK-26178 · Bergen resolves two conflicting tests
+
+Opening “Open a deal for a Bergen retrofit. We need 105 m³/h at 30 m. Can our DT-96 do it?” Alternate “客户要 30 米扬程下 105 方，先开商机，帮我核这两份报告。”
+
+1. Attach the buyer requirements, then the reference and production reports with **107** and **101 m³/h** at **30 m**. Ask for a side-by-side answer and open each cited page.
+2. Attach the signed engineering disposition and passing retest for the actual offered configuration. Confirm that the earlier production result remains in history and the new evidence resolves the correct check.
+3. Ask “荷兰那套清关资料，挪威这单能直接沿用吗？” Check that any 知乎 result is backed by applicable Norwegian guidance and that the local broker follow-up retains its own state. [Norwegian Customs](https://www.toll.no/en/corporate/import)
+
+### 6. KT-26091 · Hong Kong Traditional Chinese local acceptance
+
+Opening “收到觀塘一個消防泵更換詢價，幫我開個商機，睇吓報價前仲欠咩。” Alternate “請根據附件建立商機，核對泵組型號及所需文件。”
+
+1. Attach the Traditional Chinese RFQ. Follow it with the exact model and configuration. Keep installation scope distinct from the offered product family.
+2. Ask in Traditional Chinese what a contractor would need to submit. Check whether any 知乎 result specifically applies to Hong Kong. Use the 消防處 sources to confirm the submission requirements. If the search returns mainland rules, leave the Hong Kong research checkpoint open.
+3. Draft the follow-up to the contractor in Traditional Chinese. Keep model-specific acceptance pending until there is supporting evidence. [消防處守則](https://www.hkfsd.gov.hk/chi/fire_protection/notices/code.html) · [Accepted equipment list](https://data.gov.hk/en-data/dataset/hk-fsd-fsd1-fsdfsie/resource/3fbaf88a-84b8-4d92-91e2-c62e48b42c36)
+
+### 7. EA-26113 · Germany scope change and market placement
+
+Opening “Bitte legen Sie für diese Anfrage ein neues Projekt an. Zunächst benötigen wir nur die Pumpe.” Alternate “Können Sie die Anfrage erfassen und prüfen, welche Unterlagen wir für ein Angebot brauchen?”
+
+1. Attach the German RFQ for the standalone pump. In the same deal, submit the buyer update requesting the complete assembly with motor, coupling guard and base frame.
+2. Send the buyer's confirmed EU market placement timing and ask “Welche Konformitätsunterlagen brauchen wir jetzt, und wer stellt sie aus?” Inspect the 知乎 lead, then use the applicable German EUR-Lex text to confirm the scope and date.
+3. Check that the revised offer reflects the new assembly and the checklist assigns documents to the responsible party. Keep an unverified declaration open. [EUR-Lex German text](https://eur-lex.europa.eu/eli/reg/2023/1230/2026-07-27/deu/pdf) · [Access2Markets](https://trade.ec.europa.eu/access-to-markets/en/my-trade-assistant)
+
+## Validation and cleanup
+
+For each run, record the deal ID, intake reference, expected and observed stage, one representative source link, the last conversation position, and any observed control or reply issue. For a 知乎 step, also record the actual available result, corroboration and the question or decision added to the deal. An official source reached directly verifies the factual point, while the live 知乎 checkpoint remains open.
+
+Reopen every seeded conversation after capturing the baseline. Verify its opening message, relevant attachments, subsequent ordinary messages, decisions and final stage from the website. Test at least one alternate opening per live case from its own fresh chat. Complete the [general-chat tutorial](demo-general-chat-tutorial.md) before cleanup.
+
+After all trials, use the workspace reset control **清空新增数据**. Verify the seven seeded deals, conversations, source files, decisions and reserved slots remain. Confirm the live and general-chat trial records and rehearsal-only uploads are gone. Record the before and after deal references in the run sheet.

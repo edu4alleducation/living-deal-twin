@@ -649,6 +649,36 @@ test('owner workspace reset requires confirmation and retries cleanup only', asy
   await page.unrouteAll({ behavior: 'wait' });
 });
 
+test('owner demo reset restores the baseline through the demo endpoint', async ({ page }) => {
+  const requests: unknown[] = [];
+  await page.route('**/api/v1/session', async route => {
+    const response = await route.fetch();
+    const session = await response.json();
+    await route.fulfill({
+      response, headers: { ...response.headers(), 'x-data-source': 'backend' },
+      json: { ...session, capabilities: [...session.capabilities, 'demo_reset'] },
+    });
+  });
+  await page.route('**/api/v1/workspace/demo/reset', async route => {
+    expect(route.request().headers()['x-csrf-token']).toBeTruthy();
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: { deleted_deals: 1, pending_files: 0, pending_calendar: 0 } });
+  });
+  await page.goto('/twins');
+  await page.getByRole('button', { name: '用户菜单', exact: true }).click();
+  await page.getByRole('menu').getByRole('button', { name: '清空新增数据', exact: true }).click();
+  const confirmation = page.getByRole('dialog', { name: '清空新增数据？' });
+  await expect(confirmation.getByText(/恢复预置商机/)).toBeVisible();
+  const submit = confirmation.getByRole('button', { name: '清空新增数据', exact: true });
+  await expect(submit).toBeDisabled();
+  await confirmation.getByRole('textbox').fill('清空新增数据');
+  await submit.click();
+  await expect(confirmation).toBeHidden();
+  expect(requests).toEqual([{ confirmation: '重置演示', files_only: false }]);
+  await expect(page).toHaveURL(/\/twins$/);
+  await page.unrouteAll({ behavior: 'wait' });
+});
+
 test('buyer confirmation opens blank delivery inputs before showing the shared schedule', async ({ page }) => {
   const deal = await snapshot(page);
   await page.clock.install({ time: new Date('2026-11-21T18:30:00+08:00') });

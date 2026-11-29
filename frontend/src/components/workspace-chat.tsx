@@ -10,6 +10,7 @@ import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { Icon } from "./ui";
 import { DealChatActions } from "./deal-chat-actions";
+import { ReplyBody, ReplyChoices, ReplySources, type ReplyChoice } from "./workspace-chat-reply";
 import styles from "./workspace-chat.module.css";
 
 type Feed = components["schemas"]["ConversationFeed"];
@@ -29,11 +30,6 @@ export function useWorkspaceChat() { return useContext(Chat).launch; }
 
 function actionText(error: unknown) {
   return error instanceof ApiError ? error.message : "暂时无法完成，请重试。";
-}
-
-function safeLink(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  return /^\/(?![\\/])/.test(value) || /^(https?):\/\//i.test(value) ? value : null;
 }
 
 export function WorkspaceChatHost({ children }: { children: ReactNode }) {
@@ -99,6 +95,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [recording, setRecording] = useState(false);
+  const [resolvedChoice, setResolvedChoice] = useState<number | null>(null);
   const reportDelay = Boolean(dealId && onEndInspectionReport);
   const [linked, setLinked] = useState(false);
   const messageInput = useRef<HTMLTextAreaElement>(null);
@@ -107,6 +104,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const upload = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const request = useRef<string | null>(null);
+  const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
   const latest = useRef(0);
   const wasReplying = useRef(false);
   const sendable = Boolean(draft.trim() || file);
@@ -226,6 +224,38 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     }
   }
 
+  async function choose(position: number, choice: ReplyChoice) {
+    if (!threadId || replying || recording || reportDelay || feed?.items.at(-1)?.position !== position) return;
+    if (choice.kind === "delivery" && !dealId) return;
+    setBusy(true);
+    setError("");
+    const { value } = choice;
+    const previous = choiceRequest.current;
+    const id = previous?.position === position && previous.value === value ? previous.id : crypto.randomUUID();
+    choiceRequest.current = { position, value, id };
+    try {
+      if (choice.kind === "delivery" && dealId) {
+        await productApi.decideRecovery(dealId, choice.body);
+        setResolvedChoice(position);
+        onMutation?.();
+        setFeed(await productApi.getConversation(threadId));
+      } else {
+        const result = await productApi.sendConversationMessage(threadId, id, value, null);
+        setFeed(current => current?.id === result.id ? result : current);
+      }
+      choiceRequest.current = null;
+    } catch (reason) {
+      if (choice.kind === "delivery" && reason instanceof ApiError && reason.status === 409) {
+        setResolvedChoice(position);
+        onMutation?.();
+        void productApi.getConversation(threadId).then(setFeed).catch(() => undefined);
+      }
+      setError(actionText(reason));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function earlier() {
     if (!feed?.next_cursor) return;
     try {
@@ -242,6 +272,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     setDraft("");
     setFile(null);
     request.current = null;
+    choiceRequest.current = null;
+    setResolvedChoice(null);
     setError("");
     onRestart?.();
   }
@@ -301,38 +333,40 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       {feed?.items.map(item => {
         const target = item.details?.deal_id;
         const linkedDeal = !dealId && typeof target === "string" && /^[0-9a-f-]{36}$/i.test(target) ? target : null;
+        const assistant = item.role === "assistant";
+        const attachmentPosition = item.details?.attachment_position;
+        const confirmEnquiry = !dealId && threadId && item.details?.intake_confirmation === true
+          && typeof attachmentPosition === "number";
+        const confirmLead = !dealId && threadId && assistant && Boolean(item.details?.manual_lead);
+        const confirmWorkspace = threadId && assistant && item.details?.workspace_action === true;
+        const share = threadId && linked && item.channel === "web" && assistant;
         return <article key={item.position} className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
-          <MessageAuthor assistant={item.role === "assistant"} slot={feed.mascot_slot} deal={Boolean(dealId)} />
+          <MessageAuthor assistant={assistant} slot={feed.mascot_slot} deal={Boolean(dealId)} />
           <div className={item.role === "user" ? styles.mine : styles.reply}>
-            {item.channel === "feishu" && <small>来自飞书</small>}
-            {typeof item.details?.filename === "string" && <strong>{item.details?.filename}</strong>}
-            {item.content && <p>{item.content}</p>}
-            {Array.isArray(item.details?.sources) && item.details?.sources.map((source, index) => {
-              if (source === null || typeof source !== "object") return null;
-              const link = safeLink(source.url);
-              if (linkedDeal && link === `/twins/${linkedDeal}`) return null;
-              return link && typeof source.label === "string" ? <a key={index} href={link} target="_blank" rel="noreferrer">{source.label}</a> : null;
-            })}
-            {!dealId && threadId && item.details?.intake_confirmation === true &&
-              typeof item.details.attachment_position === "number" && (() => {
-                const position = item.details.attachment_position;
-                return <button type="button" onClick={() => {
-                  void productApi.confirmChatEnquiry(threadId, position).then(setFeed)
-                    .catch(reason => setError(actionText(reason)));
-                }}>按询盘重新评估</button>;
-              })()}
+            {item.channel === "feishu" && <small className={styles.messageOrigin}>来自飞书</small>}
+            {typeof item.details?.filename === "string" && <strong className={styles.messageFile}>{item.details.filename}</strong>}
+            {assistant ? <ReplyBody content={item.content} details={item.details} /> : item.content && <p>{item.content}</p>}
+            <ReplySources details={item.details} linkedDeal={linkedDeal} />
+            {assistant && feed.items.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
+              <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
+                onChoose={choice => { void choose(item.position, choice); }} />}
             {typeof item.details?.assessment_file_id === "string" &&
               <ChatEnquiryReview fileId={item.details.assessment_file_id} onSaved={onMutation} />}
-            {!dealId && threadId && item.role === "assistant" && Boolean(item.details?.manual_lead) &&
-              <button type="button" disabled={busy} onClick={() => void confirm(item.position, "lead")}>确认创建商机</button>}
-            {threadId && item.role === "assistant" && item.details?.workspace_action === true &&
-              <button type="button" disabled={busy} onClick={() => void confirm(item.position, "workspace")}>确认变更</button>}
-            {linkedDeal && <button type="button" onClick={() => onOpenDeal(linkedDeal)}>打开商机</button>}
-            {threadId && linked && item.channel === "web" && item.role === "assistant" &&
-              <button type="button" onClick={() => {
+            {(confirmEnquiry || confirmLead || confirmWorkspace || linkedDeal || share) && <div className={styles.replyActions}>
+              {confirmEnquiry && <button type="button" onClick={() => {
+                void productApi.confirmChatEnquiry(threadId, attachmentPosition).then(setFeed)
+                  .catch(reason => setError(actionText(reason)));
+              }}>按询盘重新评估</button>}
+              {confirmLead && <button type="button" disabled={busy}
+                onClick={() => void confirm(item.position, "lead")}>确认创建商机</button>}
+              {confirmWorkspace && <button type="button" disabled={busy}
+                onClick={() => void confirm(item.position, "workspace")}>确认变更</button>}
+              {linkedDeal && <button type="button" onClick={() => onOpenDeal(linkedDeal)}>打开商机</button>}
+              {share && <button type="button" onClick={() => {
                 if (!window.confirm("将这条回复发送到已关联的飞书讨论？")) return;
                 void productApi.shareChatMessage(threadId, item.position).catch(reason => setError(actionText(reason)));
               }}>发送到飞书</button>}
+            </div>}
           </div>
         </article>;
       })}

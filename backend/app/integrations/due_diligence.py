@@ -43,9 +43,9 @@ OFFICIAL_DOMAINS = (
 MARKETS = {
     "CN": ("China", "中华人民共和国", "中国"),
     "SG": ("Singapore", "新加坡"),
-    "DE": ("Germany", "德国"),
-    "FR": ("France", "法国"),
-    "NL": ("Netherlands", "荷兰"),
+    "DE": ("Germany", "Deutschland", "德国", "德國"),
+    "FR": ("France", "法国", "法國"),
+    "NL": ("Netherlands", "Nederland", "荷兰", "荷蘭"),
     "NO": ("Norway", "挪威"),
     "GB": ("United Kingdom", "英国"),
     "US": ("United States", "USA", "美国"),

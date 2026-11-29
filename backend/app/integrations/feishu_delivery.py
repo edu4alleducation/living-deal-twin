@@ -60,6 +60,13 @@ _DIRECT_MOVE = re.compile(
     r"(?:\d{1,2}:\d{2}|(?:\d{1,2}|[零一二两三四五六七八九十]{1,3})[点时](?:半|\d{1,2}分?)?))"
     r"[。！!.]*"
 )
+_EXPLICIT_WEB_DELAY = re.compile(
+    r"(?:买方验收员(?:无法|不能)按原(?:定)?(?:时间|时段)到场[,;。.]\s*"
+    r"(?:到货|交付)期限不变[。.]?"
+    r"|the buyer['’]s inspector cannot attend the original slot\.\s*"
+    r"the delivery deadline is unchanged\.?)",
+    re.I,
+)
 
 
 _DELIVERY_INTENT = """Classify a teammate's latest message in one order's delivery thread.
@@ -166,6 +173,12 @@ class UpdateInterpretation(StrictModel):
     confirms_onsite_switch: bool = False
     video_refusal: VideoRefusal | None = None
     qa_checks: dict[delivery.QACheck, QADecision] = Field(default_factory=dict)
+
+
+def _explicit_web_delay(text: str) -> UpdateInterpretation | None:
+    if not _EXPLICIT_WEB_DELAY.fullmatch(unicodedata.normalize("NFKC", text).strip()):
+        return None
+    return UpdateInterpretation(intent="delay", quote=text.strip(), slot_reference="matches")
 
 
 class RestorationReview(StrictModel):
@@ -639,10 +652,17 @@ def delivery_reply(
         slot_key = slot.start.astimezone(UTC).isoformat()
         prior_message = _prior_delivery_message(db, job, deal.id, slot_key)
         job.parameters = {**job.parameters, "delivery_slot": slot_key}
-    update = _interpret(
-        provider, question, slot, before.record.disruption, prior_message=prior_message,
-        approval_prompt=job is not None and allow_changes and is_bare_assent(question) and _has_recent_approval_prompt(db, job, deal.id),
-    )
+    # The website's explicit delay control can accept an unambiguous current-slot
+    # statement without depending on model availability.
+    update = _explicit_web_delay(question) if delay_only and slot is not None else None
+    if update is None:
+        update = _interpret(
+            provider, question, slot, before.record.disruption, prior_message=prior_message,
+            approval_prompt=(
+                job is not None and allow_changes and is_bare_assent(question)
+                and _has_recent_approval_prompt(db, job, deal.id)
+            ),
+        )
     intent = update.intent
     refusal = update.video_refusal
     if delay_only and (intent != "delay" or refusal):

@@ -20,8 +20,8 @@ from app.services.product_documents import current_documents, ingest_product_doc
 from app.services.workspace_record_files import describe_file, link_file_to_record
 from app.services.workspace_records import RECORDS, Citation
 
-SUPPLIER = "Hualan Pump Systems Demo Ltd."
-SUPPLIER_ADDRESS = "7 Example Works Road, Ningbo, China"
+SUPPLIER = "Hualan Pump Systems Ltd."
+SUPPLIER_ADDRESS = "7 Yonggang Works Road, Ningbo, China"
 SUPPLIER_DESCRIPTION = (
     "虚构的宁波工业泵及消防泵组制造商，供应清水循环泵、电动及柴油消防泵、"
     "稳压泵与控制柜，负责选型、工况试验和出口资料交接。全部资料用于演示。"
@@ -111,7 +111,12 @@ def publish_file(db, workspace, actor, filename, data, *, folder_name, links=())
 
 def select_manufacturer(db, workspace, company):
     """Keep the selected synthetic supplier, its products and Our company aligned."""
-    if "synthetic" not in workspace.name.casefold():
+    from app.auth import DEMO_WORKSPACE_ID
+
+    local_replay = workspace.id == DEMO_WORKSPACE_ID and (workspace.setup or {}).get(
+        "website_portfolio_replay",
+    ) is True
+    if not local_replay and "synthetic" not in workspace.name.casefold():
         raise ValueError("Catalog publication is restricted to the synthetic workspace.")
     for previous in db.scalars(
         select(Company).where(

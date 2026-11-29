@@ -21,3 +21,24 @@ def test_purchase_rows_keep_exact_models_quantities_and_source():
     ]
     assert rows[1]["page_index"] == 0
     assert rows[1]["quote"] == "Line 2 | BX-82D | Qty: 3 sets | Diesel assembly"
+
+
+def test_extracted_catalog_table_keeps_second_product_and_optional_lot():
+    pdf = _text_pdf([
+        "Equipment schedule", "Line", "Model", "Quantity", "Description",
+        "1", "HL-F160", "2", "Main pumps", "2", "HL-J25", "2 sets", "Jockey pumps",
+        "3", "HL-J25 spare seals", "4", "Optional seal kits",
+        "Performance note", "HL-F160", "250", "gpm at rated pressure",
+    ])
+    rows = parse_purchase_lines(parse_enquiry_pdf(pdf))
+    assert [(row["model"], row["quantity"]) for row in rows] == [
+        ("HL-F160", 2), ("HL-J25", 2), ("HL-J25 spare seals", 4),
+    ]
+    assert rows[1]["quote"] == "2\nHL-J25\n2 sets\nJockey pumps"
+
+
+def test_three_column_german_and_hong_kong_purchase_tables():
+    german = _text_pdf(["Position", "Menge", "Lieferumfang", "DT-96", "2", "Pumpen"])
+    hk = _text_pdf(["Item", "Model", "Quantity", "Electric fire pump", "HL-F160", "2 sets"])
+    assert parse_purchase_lines(parse_enquiry_pdf(german))[0]["model"] == "DT-96"
+    assert parse_purchase_lines(parse_enquiry_pdf(hk))[0]["quantity"] == 2

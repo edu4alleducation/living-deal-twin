@@ -41,7 +41,7 @@ from app.db.models import (
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations import compliance_library, import_clearance
-from app.integrations.due_diligence import Check, market_key, zhihu_risk_search
+from app.integrations.due_diligence import MARKETS, Check, market_key, zhihu_risk_search
 from app.integrations.providers import (
     ZHIDA_FAST,
     ZHIDA_THINKING,
@@ -55,8 +55,8 @@ from app.integrations.zhida import _bare_json
 from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_editor, require_revision
-from app.services.product_documents import current_documents
 from app.services.onboarding import WorkflowKey
+from app.services.product_documents import current_documents
 
 CHECK = "enquiry_performance"
 RULE = "documented_minimum_performance"
@@ -104,8 +104,8 @@ class DocumentClause(StrictModel):
 
 DOCUMENT_LABELS = {"manual": "安装或操作手册", "certificate": "证书"}
 DOCUMENT_TERMS = {
-    "manual": r"\b(?:manual|installation instructions|operating instructions)\b|手册|说明书",
-    "certificate": r"\b(?:certificate|certification)\b|证书|证明",
+    "manual": r"\b(?:manual|installation instructions|operating instructions|betriebsanleitung|montageanleitung)\b|手[册冊]|[说說]明[书書]",
+    "certificate": r"\b(?:certificate|certification|zertifikat|bescheinigung)\b|[证證][书書]|[证證]明",
 }
 DOCUMENT_RULE = "buyer_document"
 CERTIFICATE_EXPIRY = re.compile(
@@ -234,21 +234,27 @@ def _model_result(
         raise _as_text_error("请发送有可选文字的 PDF，并标明型号、测试条件和指标。")
     if not client.analysis_ready():
         raise _as_text_error("文档提取服务尚未配置。请联系管理员后重试。")
+    instructions = (PURPOSE_INSTRUCTIONS if kind == "purpose" else INSTRUCTIONS) + correction
+    content = json.dumps({"kind": kind, "excerpt": parsed.passage}, ensure_ascii=False)
+    schema = {"purpose": UploadPurpose, "enquiry": EnquiryResult, "report": ReportResult}[
+        kind
+    ].model_json_schema()
+
+    def complete(model: str) -> str:
+        return _bare_json(client.analysis_completion(model, instructions, content, schema=schema))
+
     try:
-        completion = client.analysis_completion(
-            ZHIDA_THINKING,
-            (PURPOSE_INSTRUCTIONS if kind == "purpose" else INSTRUCTIONS) + correction,
-            json.dumps({"kind": kind, "excerpt": parsed.passage}, ensure_ascii=False),
-            schema={"purpose": UploadPurpose, "enquiry": EnquiryResult, "report": ReportResult}[
-                kind
-            ].model_json_schema(),
-        )
+        try:
+            return complete(ZHIDA_THINKING)
+        except ProviderRateLimit:
+            raise
+        except UpstreamError:
+            return complete(ZHIDA_FAST)
     except ProviderRateLimit as exc:
         raise APIError(503, "feishu_analysis_retry", "文件核验暂未完成，请稍后重新提交。",
                        {"retry_after": exc.retry_after}) from exc
     except UpstreamError as exc:
         raise _as_text_error("暂时无法处理此文件。请保留原件并稍后重新提交。") from exc
-    return _bare_json(completion)
 
 
 def _quote_page(parsed: ParsedEvidence, quote: str) -> int | None:
@@ -307,15 +313,21 @@ def _measurement_issue(
     unit = re.escape(_normalized(measurement.unit))
     number = rf"(?<![\w.,+-])(\d+(?:\.\d+)?)\s*{unit}(?!\w)"
     numbers = re.findall(number, quote)
-    metric = rf"(?<!\w){re.escape(_normalized(measurement.metric))}(?!\w)"
+    metric_text = _normalized(measurement.metric)
+    metric = (
+        re.escape(metric_text) if re.search(r"[\u3400-\u9fff]", metric_text)
+        else rf"(?<!\w){re.escape(metric_text)}(?!\w)"
+    )
     qualifier = (
-        r"\b(?:minimum|at least|no less than)\b|≥|至少|最低"
+        r"\b(?:minimum|at least|no less than|mindestens|nicht weniger als)\b|≥|至少|最低|須達"
         if minimum
-        else r"\b(?:measured|recorded|observed)\b|实测"
+        else r"\b(?:measured|recorded|observed|gemessen)\b|[实實][测測]"
     )
     model = rf"(?<![\w.-]){re.escape(_normalized(measurement.model))}(?![\w-]|\.(?=\w))"
     conditions = [
-        rf"(?<!\w){re.escape(_normalized(item))}(?!\w)" for item in measurement.conditions
+        (re.escape(_normalized(item)) if re.search(r"[\u3400-\u9fff]", item)
+         else rf"(?<!\w){re.escape(_normalized(item))}(?!\w)")
+        for item in measurement.conditions
     ]
     # The value and qualifier must belong to the same statement. A report can
     # describe measured conditions separately from a nominal performance claim.
@@ -465,6 +477,16 @@ def classify_upload(
     return "other", None
 
 
+def _market_matches_text(country: str, source: str) -> bool:
+    stated_market = _normalized(source)
+    names = (_normalized(country), *MARKETS.get(market_key(country), ()))
+    return any(
+        (_normalized(name) in stated_market if re.search(r"[\u3400-\u9fff]", name)
+         else re.search(rf"(?<!\w){re.escape(_normalized(name))}(?!\w)", stated_market))
+        for name in names
+    )
+
+
 def _validated_enquiry(parsed: ParsedEvidence, response: str) -> Enquiry:
     try:
         result = EnquiryResult.model_validate_json(response)
@@ -480,10 +502,22 @@ def _validated_enquiry(parsed: ParsedEvidence, response: str) -> Enquiry:
     if enquiry is None:
         raise _enquiry_issue("enquiry_missing")
     if not _quoted(parsed, enquiry.market_quote):
-        raise _enquiry_issue("market_quote_not_in_pdf")
+        buyer = _normalized(enquiry.buyer)
+        grounded_lines = list(dict.fromkeys(
+            line.strip()
+            for _, page in parsed.pages
+            for line in page.splitlines()
+            if buyer in _normalized(line)
+            and re.search(r"\bbuyer\b|\bkäufer\b|[买買]方", line, re.I)
+            and re.search(r"delivery country|destination|lieferort|收[货貨]地点|收[货貨]地點", line, re.I)
+            and _market_matches_text(enquiry.country, line)
+        ))
+        if len(grounded_lines) != 1:
+            raise _enquiry_issue("market_quote_not_in_pdf")
+        enquiry = enquiry.model_copy(update={"market_quote": grounded_lines[0]})
     if _normalized(enquiry.buyer) not in _normalized(enquiry.market_quote):
         raise _enquiry_issue("buyer_not_in_market_quote")
-    if _normalized(enquiry.country) not in _normalized(enquiry.market_quote):
+    if not _market_matches_text(enquiry.country, enquiry.market_quote):
         raise _enquiry_issue("country_not_in_market_quote")
     criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
     # An inferred document type absent from the PDF cannot be a buyer requirement.
@@ -556,9 +590,9 @@ def _supports_document(parsed: ParsedEvidence, item: DocumentClause, *, requeste
     quote = _normalized(item.quote)
     document_terms = DOCUMENT_TERMS[item.kind]
     has_request = bool(
-        re.search(r"\b(?:provide|submit|required|shall|must)\b|提供|提交|须|要求", quote)
+        re.search(r"\b(?:provide|submit|required|shall|must|einreichen|beilegen)\b|提供|提交|[须須]|要求", quote)
     ) or any(
-        re.search(rf"\bplease\s+(?:include|supply)\b.*(?:{document_terms})", clause)
+        re.search(rf"^\s*(?:please\s+)?(?:include|supply)\b.*(?:{document_terms})", clause)
         for clause in re.split(r"(?<=[.!?])\s+|[;；。！？]", quote)
     )
     return (
@@ -657,17 +691,46 @@ def _explicit_report(
     return candidates[0] if len(candidates) == 1 else None
 
 
+def _explicit_manual(
+    parsed: ParsedEvidence, requested: tuple[DocumentClause, ...]
+) -> DocumentClause | None:
+    if parsed.incomplete_pages:
+        return None
+    matches: dict[tuple[str, str], DocumentClause] = {}
+    for clause in requested:
+        if clause.kind != "manual" or not clause.model or not clause.language:
+            continue
+        model, language = map(re.escape, (clause.model, clause.language))
+        heading = re.compile(
+            rf"{model}\s+{language}\s+(?:installation and operating|installation|operating) manual",
+            re.IGNORECASE,
+        )
+        for _, text in parsed.pages:
+            for line in text.splitlines():
+                quote = line.strip()
+                if not heading.fullmatch(quote):
+                    continue
+                found = clause.model_copy(update={"quote": quote})
+                if _supports_document(parsed, found, requested=False):
+                    matches.setdefault((clause.model.casefold(), clause.language.casefold()), found)
+    return next(iter(matches.values())) if len(matches) == 1 else None
+
+
 def extract_report(
     client: ProviderClient,
     parsed: ParsedEvidence,
     *,
     criteria: tuple[Measurement, ...] = (),
+    requested_documents: tuple[DocumentClause, ...] = (),
 ) -> Measurement | DocumentClause:
+    manual = _explicit_manual(parsed, requested_documents) if requested_documents else None
+    if manual is not None and not criteria:
+        return manual
     try:
         result = ReportResult.model_validate_json(_model_result(client, parsed, kind="report"))
     except APIError as error:
         if isinstance(error.__cause__, UpstreamError) and (
-            recovered := _explicit_report(parsed, criteria)
+            recovered := _explicit_report(parsed, criteria) or manual
         ):
             logger.warning("Feishu report verified from the PDF after provider failure")
             return recovered
@@ -685,8 +748,8 @@ def extract_report(
             issue = "document_not_supported"
         else:
             issue = "empty_or_ambiguous"
-    if criteria:
-        recovered = _explicit_report(parsed, criteria)
+    if criteria or manual:
+        recovered = _explicit_report(parsed, criteria) or manual
         logger.warning(
             "Feishu report validation check=%s source_recovery=%s", issue, bool(recovered)
         )
@@ -869,7 +932,8 @@ def _measurement_threshold(criterion: Measurement) -> str:
 
 def review_catalog_documents(
     db: Session, actor: Identity, product_id: UUID, client: ProviderClient,
-    *, criteria: tuple[Measurement, ...] = (), check_documents: bool = True,
+    *, criteria: tuple[Measurement, ...] = (),
+    requested_documents: tuple[DocumentClause, ...] = (),
 ) -> dict[UUID, Measurement | DocumentClause]:
     documents = current_documents(db, actor.workspace_id, product_id)
     excerpts = [
@@ -903,12 +967,14 @@ def review_catalog_documents(
                 return literal
             # Manuals and selection sheets are not measured-results candidates.
             text = excerpt.passage or ""
-            if not check_documents and re.search(
+            if not requested_documents and re.search(
                 r"installation (?:and \w+ )?manual|selection sheet|sizing and selection|产品说明书",
                 text, re.I,
             ) and not re.search(r"measured|实测", text, re.I):
                 return None
-            return extract_report(client, excerpt, criteria=criteria)
+            return extract_report(
+                client, excerpt, criteria=criteria, requested_documents=requested_documents,
+            )
         except APIError as error:
             if error.code not in {"feishu_document_clarification", "feishu_analysis_retry"}:
                 raise
@@ -1153,7 +1219,7 @@ def create_enquiry(
                 workspace_id=twin.workspace_id,
                 deal_id=twin.id,
                 finding_id=finding.id,
-                title="在飞书商机卡片下补充匹配的实测报告" if is_measurement else f"补充{label}",
+                title="补充匹配的实测报告" if is_measurement else f"补充{label}",
                 action_type=FEISHU_REPORT_ACTION,
                 state="open",
                 dedupe_key=check,
@@ -1591,7 +1657,7 @@ def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: boo
 
 
 def _document_descriptor(item: DocumentClause) -> frozenset[str]:
-    text = _normalized(item.quote)
+    text = re.sub(r"^(?:critical )?buyer requirements?\s*:\s*", "", _normalized(item.quote))
     for value in (item.model, item.language):
         if value:
             text = re.sub(rf"(?<![\w.-]){re.escape(_normalized(value))}(?![\w-])", " ", text)
@@ -1612,6 +1678,7 @@ def _document_descriptor(item: DocumentClause) -> frozenset[str]:
             "of",
             "for",
             "to",
+            "model",
             "manual",
             "certificate",
             "certification",
@@ -2137,7 +2204,14 @@ def apply_report(
                 conflicts.append(observations[0])
         if len(conflicts) > 1:
             raise _as_text_error("多项要求的可比实测记录存在冲突，请注明要复核的项目。")
-        report = conflicts[0] if conflicts else extract_report(client, parsed, criteria=criteria)
+        requested_documents = tuple(
+            DocumentClause.model_validate(requirement.rule_inputs_json)
+            for _, requirement in report_rows
+            if requirement.rule_type == DOCUMENT_RULE
+        )
+        report = conflicts[0] if conflicts else extract_report(
+            client, parsed, criteria=criteria, requested_documents=requested_documents,
+        )
     twin = lock_deal(db, actor, deal_id)
     if expected_revision is not None:
         require_revision(twin, expected_revision)
@@ -2272,13 +2346,20 @@ def propose_revision(
     require_editor(actor)
     _require_complete_pdf(parsed)
     twin = lock_deal(db, actor, deal_id)
-    candidates = [
+    matching_requirements = [
         (finding, req)
         for finding, req in _current_requirements(db, twin)
+        if enquiry.criterion and _matches_requirement(req, enquiry.criterion)
+    ]
+    candidates = [
+        (finding, req) for finding, req in matching_requirements
         if req.review_status in {"legacy", "accepted"}
-        and enquiry.criterion and _matches_requirement(req, enquiry.criterion)
     ]
     if not enquiry.criterion or len(candidates) != 1:
+        if not candidates and any(
+            req.review_status == "proposed" for _, req in matching_requirements
+        ):
+            raise _as_text_error("请先审核原买方要求，再提交这份修订询盘。")
         raise _as_text_error("此流程只修订同一型号、指标和工况的数值门槛。请单独确认范围变化。")
     old, requirement = candidates[0]
     other_rows = [req for f, req in _current_requirements(db, twin) if f.id != old.id]

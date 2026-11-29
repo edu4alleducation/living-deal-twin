@@ -24,8 +24,8 @@ a full performance curve from one or two observations. Raw readings and approval
 entries remain fictional fixtures, just like the original rounded test values.
 
 Business records use the language of the actual enquiry, account, order or
-handover rather than narrating a software scenario. The specimen notice remains
-in the footer. An internal desk review must still disclose its limited sources;
+handover, with a document reference and page number in the footer.
+An internal desk review must still disclose its limited sources;
 it must not become an invented registry extract, live sanctions result or customs
 approval. Blank pending fields are retained where the case actually lacks them.
 

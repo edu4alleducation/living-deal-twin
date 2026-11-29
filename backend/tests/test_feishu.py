@@ -1118,10 +1118,11 @@ def test_document_workflow(
     [research_id] = findings(before)["market_research_context"]["evidence_ids"]
     evidence = client.get(f"{url}/evidence/{research_id}").json()
     assert evidence["provenance"]["source_url"] == "https://example.test/market-research"
+    analysis_count = len(settings.analysis_requests)
     enquiry("om_ax_reuploaded", minimum)
     card = send(_message("ax_create_again", {"text": "/create-twin"}), "om_ax_reuploaded")
     assert f"/twins/{twin_id}" in deliveries[-1]["content"]
-    assert [request["kind"] for request in settings.analysis_requests] == ["enquiry", "report"]
+    assert len(settings.analysis_requests) == analysis_count
 
     foreign_workspace, foreign_user = uuid.uuid4(), uuid.uuid4()
     with sessions.begin() as db:

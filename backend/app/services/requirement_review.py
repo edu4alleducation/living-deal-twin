@@ -13,6 +13,7 @@ from app.db.models import Action, Deal, Finding, FindingEvidence, Requirement, u
 from app.errors import APIError
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_revision
+from app.services.purchase_scope_revision import SCOPE_RULE, apply_scope_review
 
 
 def pending_proposals(db: Session, deal: Deal) -> list[Requirement]:
@@ -28,8 +29,16 @@ def review_requirement(
     decision: str, reason: str, correction: dict | None,
 ) -> DealDetail:
     from app.integrations.feishu_documents import (
-        DOCUMENT_LABELS, DOCUMENT_RULE, RULE, DocumentClause, Measurement,
-        _criterion_text, _linked_measurements, _record_event, _reopen_report_action, meets_threshold,
+        DOCUMENT_LABELS,
+        DOCUMENT_RULE,
+        RULE,
+        DocumentClause,
+        Measurement,
+        _criterion_text,
+        _linked_measurements,
+        _record_event,
+        _reopen_report_action,
+        meets_threshold,
     )
 
     deal = lock_deal(db, actor, deal_id)
@@ -38,6 +47,8 @@ def review_requirement(
     requirement = db.scalar(select(Requirement).where(*scope, Requirement.id == requirement_id))
     if requirement is None:
         raise APIError(404, "not_found", "买方要求不存在。")
+    if requirement.rule_type == SCOPE_RULE and decision not in {"accept", "reject"}:
+        raise APIError(422, "scope_review_required", "请选择接受或拒绝采购范围修订。")
     active = {"legacy", "accepted"}
     allowed = {
         "accept": {"proposed"}, "reject": {"proposed"}, "retire": active,
@@ -148,6 +159,8 @@ def review_requirement(
         "evidence_ids": [str(current.clause_evidence_id)] if current.clause_evidence_id else [],
     })
     db.flush()
+    if current.rule_type == SCOPE_RULE:
+        apply_scope_review(db, actor, deal, current, decision)
     from app.services.evidence_investigation import cancel_obsolete_runs
     cancel_obsolete_runs(db, deal)
     db.flush()

@@ -26,11 +26,10 @@ CATALOG = ROOT / "Company library"
 PORTFOLIO = ROOT / "Portfolio documents"
 REHEARSAL = ROOT / "Feishu uploads"
 
-SUPPLIER_LEGAL = "Hualan Pump Systems Demo Ltd."
-SUPPLIER_ADDRESS = "7 Example Works Road, Ningbo, China"
+SUPPLIER_LEGAL = "Hualan Pump Systems Ltd."
+SUPPLIER_ADDRESS = "7 Yonggang Works Road, Ningbo, China"
 SUPPLIER_HEADER = "HUALAN PUMP SYSTEMS"
 CONTROLLED_FOOTER = "Controlled copy  /  Refer to the document number and revision"
-SYNTHETIC_FOOTER = "SYNTHETIC DEMO SPECIMEN  /  No certification or commercial commitment"
 BUYER_CONTACTS = {
     "MW-26041": (
         "Ivo van Rijnveld",
@@ -824,7 +823,9 @@ def _j25_sizing():
         (
             "Pressure-maintenance duty and identity",
             (
-                _control_rows("HPS-SG-J25", "Rev A", "2026-08-04", "Sizing and selection guide"),
+                _control_rows(
+                    "HPS-SG-J25", "Rev A", "2026-08-04", "Sizing and selection guide"
+                ),
                 "Model HL-J25 is a vertical multistage jockey pump for routine pressure maintenance in a fire-water system. Its sizing is driven by leakage, static pressure, allowable starts, and the selected fire-pump set point.",
                 _kv_rows(
                     (
@@ -956,7 +957,9 @@ def _c90_compatibility():
         (
             "Controller identity and compatibility scope",
             (
-                _control_rows("HPS-CM-C90", "Rev C", "2026-09-17", "Compatibility matrix"),
+                _control_rows(
+                    "HPS-CM-C90", "Rev C", "2026-09-17", "Compatibility matrix"
+                ),
                 "Model HL-C90 is an electric fire-pump controller. This matrix records interfaces to be checked at order stage; it is not a wiring approval or a certification.",
                 _kv_rows(
                     (
@@ -1183,14 +1186,16 @@ def library():
                 title,
                 pages,
                 organization=SUPPLIER_HEADER,
-                footer=SYNTHETIC_FOOTER,
+                footer=CONTROLLED_FOOTER,
                 style="inspection" if report_key else "supplier",
                 page_breaks=not natural,
             ),
         )
 
 
-def _rehearsal_rfq_pages(reference, buyer, destination, items, requirement, clarifications):
+def _rehearsal_rfq_pages(
+    reference, buyer, destination, items, requirement, clarifications
+):
     line_sentences = tuple(
         f"Line {line} | {model} | Quantity: {quantity} | {description}"
         for line, model, quantity, description in items
@@ -1426,7 +1431,9 @@ def rehearsal():
     )
     for filename, code, title, organization, pages in cases:
         if filename.startswith(("03-", "04-")):
-            pages = enrich_report(pages, "E90" if filename.startswith("03-") else "E110")
+            pages = enrich_report(
+                pages, "E90" if filename.startswith("03-") else "E110"
+            )
         make_pdf(
             REHEARSAL / filename,
             code,
@@ -1503,7 +1510,9 @@ def _portfolio_brief_pages(project):
                     (
                         (
                             "Model / quantity",
-                            "; ".join(f"{sku} x {count}" for sku, count, _ in project.items),
+                            "; ".join(
+                                f"{sku} x {count}" for sku, count, _ in project.items
+                            ),
                             "Buyer and supplier",
                         ),
                         (

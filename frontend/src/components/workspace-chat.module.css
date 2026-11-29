@@ -75,7 +75,6 @@
   background: #1d2b3b;
   border-radius: .35rem .9rem .9rem;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
   font-size: .875rem;
   line-height: 1.65;
 }
@@ -83,6 +82,77 @@
   background: #25486e;
   border-color: #41678d;
   border-radius: .9rem .35rem .9rem .9rem;
+  white-space: pre-wrap;
+}
+.reply { padding: .85rem 1rem; }
+.replyBody, .replyText { display: grid; gap: .65rem; }
+.replyText p { margin: 0; white-space: pre-line; }
+.replyText ul, .replyText ol, .replySection > ul {
+  margin: 0;
+  padding-inline-start: 1.2rem;
+}
+.replyText ul, .replySection > ul { list-style: disc; }
+.replyText ol { list-style: decimal; }
+.replyText li + li, .replySection li + li { margin-top: .22rem; }
+.replyText li::marker, .replySection li::marker { color: #a8c3dd; }
+.replySection {
+  display: grid;
+  gap: .3rem;
+  padding-top: .65rem;
+  border-top: 1px solid #90b5d422;
+  color: #d9e5f2;
+}
+.replySection h3 { margin: 0; color: #f3f8ff; font-size: .875rem; font-weight: 650; }
+.messageOrigin, .messageFile { display: block; }
+.messageOrigin { color: #b8c8dc; }
+.messageOrigin + *, .messageFile + * { margin-top: .32rem; }
+.replySources, .replyChoices {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: .35rem;
+  padding: 0;
+  margin: .65rem 0 0;
+  list-style: none;
+}
+.replySources li, .replyChoices button { min-width: 0; max-width: 100%; }
+.replySources a {
+  display: inline-flex;
+  align-items: center;
+  gap: .35rem;
+  padding: .23rem .4rem;
+  border: 1px solid transparent;
+  border-radius: .4rem;
+  color: #b3d7ff;
+  font-size: .8rem;
+  line-height: 1.4;
+  text-decoration: none;
+}
+.replySources a:hover { border-color: #456587; text-decoration: underline; text-underline-offset: .2em; }
+.replySources a svg { flex: 0 0 auto; }
+.sourcePage { color: #afc3db; }
+.reply .replyChoices button {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  border: 1px solid #526f90;
+  background: #223c56;
+  color: #e3f0ff;
+  min-height: 2rem;
+  text-align: start;
+  line-height: 1.35;
+}
+.replyChoices button svg { flex: 0 0 auto; color: #b3d7ff; }
+.reply .replyChoices button:hover:enabled { border-color: #88bbef; background: #2c4862; }
+.replyChoices button:focus-visible, .replySources a:focus-visible {
+  outline: 2px solid #9ccfff;
+  outline-offset: 2px;
+}
+.replyActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .4rem;
+  margin-top: .6rem;
 }
 .typing { display: flex; align-items: center; gap: .32rem; min-height: 2.4rem; }
 .typing i {
@@ -112,8 +182,6 @@
   color: #c0ddff;
 }
 
-.reply a, .mine small, .reply small, .mine strong, .reply strong { display: block; }
-.reply a { text-decoration: underline; color: #95caff; margin-top: .3rem; }
 .panel input, .panel textarea, .homeConversation input, .homeConversation textarea {
   border: 1px solid #536981;
   color: inherit;
@@ -220,6 +288,7 @@
 .shortcuts button:hover, .homeConversation .scope button:hover { background: #26415d; }
 
 .enquiry { margin-top: .6rem; white-space: normal; }
+.enquiry a { display: block; margin-top: .3rem; color: #95caff; text-decoration: underline; }
 .enquiry form, .enquiry label { display: grid; gap: .4rem; }
 .enquiry input { width: 100%; min-width: 0; }
 .enquiry form button { justify-self: start; }

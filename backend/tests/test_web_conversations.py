@@ -106,12 +106,13 @@ def test_explicit_enquiry_confirmation_reuses_the_scoped_pdf(client, test_databa
     assert upload.status_code == 202
     position = upload.json()["items"][-1]["position"]
     with test_database.factory() as db:
-        assert process_one(db, Settings(), None)
+        assert process_one(db, Settings(), None, position=position)
         for _ in range(2):
             response = client.post(f"{path}/attachments/{position}/confirm-enquiry")
             assert response.status_code == 202
-        assert process_one(db, Settings(), None)
-        assert not process_one(db, Settings(), None)
+        confirmed_position = response.json()["items"][-1]["position"]
+        assert process_one(db, Settings(), None, position=confirmed_position)
+        assert not process_one(db, Settings(), None, position=confirmed_position)
     assert receipts == [(("enquiry.pdf", file), False), (("enquiry.pdf", file), True)]
 
 
@@ -148,6 +149,9 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
         ids = list(db.scalars(select(Deal.id).where(
             Deal.workspace_id == DEMO_WORKSPACE_ID, Deal.lifecycle_state == "active",
         )))
+        baseline_chats = set(db.scalars(select(Conversation.id).where(
+            Conversation.workspace_id == DEMO_WORKSPACE_ID, Conversation.deal_id.in_(ids),
+        )))
         capture_baseline(db, DEMO_WORKSPACE_ID, ids)
         db.add(ComplianceLibrary(
             id=discovery_id, workspace_id=DEMO_WORKSPACE_ID, kind="learned",
@@ -168,7 +172,9 @@ def test_demo_reset_removes_active_archived_linked_and_pending_chat(client, test
         assert response.status_code == 200
         assert client.get(official_path).json() == baseline.json()
         with test_database.factory() as db:
-            assert db.scalar(select(func.count()).select_from(Conversation)) == 1
+            assert set(db.scalars(select(Conversation.id).where(
+                Conversation.workspace_id == DEMO_WORKSPACE_ID,
+            ))) == baseline_chats
             assert db.scalar(select(func.count()).select_from(ConversationMessage).where(
                 ConversationMessage.pending_at.is_not(None),
             )) == 0
@@ -458,3 +464,64 @@ def test_other_chat_is_named_from_first_turn_and_only_its_owner_can_delete(
     assert client.post(f"{origin}/{other}/reopen").status_code == 404
     assert other not in {item["id"] for item in client.get(origin).json()}
     assert client.get(f"{origin}/{twin['id']}").json()["mascot_slot"] == twin["mascot_slot"]
+
+
+def test_home_chat_keeps_private_deal_and_opportunity_titles_out_of_public_search(
+    client, test_database  # noqa: F811
+):
+    import json
+    from types import SimpleNamespace
+
+    from app.config import Settings
+    from app.db.models import Deal, Opportunity
+    from app.services.conversation_worker import process_one
+
+    with test_database.factory.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        deal.title = "Confidential Pier Refit"
+        opportunity = db.get(Opportunity, deal.opportunity_id)
+        opportunity.title = "Internal Harbor Expansion"
+
+    queries = []
+
+    class Provider:
+        def analysis_ready(self):
+            return True
+
+        def analysis_completion(self, model, instructions, content, *, schema):
+            request = json.loads(content)
+            if "first_message" in request:
+                return json.dumps({"title": "公开资料核查"})
+            assert request["purpose"] == "workspace_query"
+            return json.dumps({
+                "sources": [],
+                "terms": [],
+                "portfolio": False,
+                "date_order": "updated",
+                "public_topic": request["question"],
+            })
+
+        def zhihu(self, query, limit):
+            queries.append(query)
+            return SimpleNamespace(items=[])
+
+    base = "/api/v1/chat/conversations"
+    neutral = "Industrial pump import requirements"
+    for question in (
+        "Confidential Pier Refit import guidance",
+        "Internal Harbor Expansion import guidance",
+        neutral,
+    ):
+        thread = client.post(f"{base}/new-home").json()["id"]
+        url = f"{base}/{thread}"
+        response = client.post(f"{url}/messages", data={
+            "request_id": str(uuid.uuid4()),
+            "text": question,
+        })
+        assert response.status_code == 202
+        position = response.json()["items"][-1]["position"]
+        with test_database.factory() as db:
+            assert process_one(db, Settings(), Provider(), position=position)
+        assert client.get(url).json()["items"][-1]["role"] == "assistant"
+
+    assert queries == [neutral]

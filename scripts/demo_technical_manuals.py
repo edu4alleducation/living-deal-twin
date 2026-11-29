@@ -33,7 +33,7 @@ def _control(document: str, revision: str, issue: str, status: str, scope: str):
             ("Revision / issue date", f"{revision} / {issue}"),
             ("Status", status),
             ("Equipment scope", scope),
-            ("Issuer", "Hualan Pump Systems Demo Ltd."),
+            ("Issuer", "Hualan Pump Systems Ltd."),
             (
                 "Use of this copy",
                 "Reference manual; match the supplied nameplate and issued drawing",

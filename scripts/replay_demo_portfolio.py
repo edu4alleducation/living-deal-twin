@@ -1,4 +1,4 @@
-"""Replay the five procurement projects through the local app and capture their baseline."""
+"""Replay seven procurement projects through website chat and capture their baseline."""
 
 import json
 import os
@@ -6,18 +6,20 @@ import time
 from argparse import ArgumentParser
 from hashlib import sha256
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from demo_portfolio_data import PROJECTS
 from dotenv import dotenv_values
 from fastapi.testclient import TestClient
-from sqlalchemy import make_url, select
+from sqlalchemy import delete, make_url, select
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PDFS = ROOT / "output" / "pdf" / "portfolio-replay"
 DEFAULT_CATALOG = ROOT / "output" / "pdf" / "catalog-demo" / "Company library"
-SUPPLIER = "Hualan Pump Systems Demo Ltd."
-ROOT_FOLDER = "五个采购项目"
+SUPPLIER = "Hualan Pump Systems Ltd."
+ROOT_FOLDER = "采购项目"
+SUPPLEMENTARY = ROOT / "output" / "pdf" / "website-demo" / "seed"
 PREFIX = "/api/v1"
 CHAT = f"{PREFIX}/chat/conversations"
 FILES = f"{PREFIX}/files"
@@ -25,9 +27,33 @@ TRADE = ("market_export", "market_import")
 EXPECTED = {
     "MW-26041": "review",
     "NK-26118": "rejected",
-    "TC-26-087": "completed",
+    "TC-26-087": "review",
     "RA-26-204": "review",
     "LP-26-063": "review",
+    "VW-26040": "rejected",
+    "VK-26105": "review",
+}
+SUPPLEMENTARY_PROJECTS = (
+    SimpleNamespace(reference="VW-26040", title="赫尔循环水泵更新", items=(("P100", 2),)),
+    SimpleNamespace(reference="VK-26105", title="喀山消防泵询盘", items=(("HL-F160", 2),)),
+)
+OPENINGS = {
+    "MW-26041": "新建商机：鹿特丹码头的询盘刚到。96 方是单台还是三台合计？先记下来。",
+    "NK-26118": "新建商机：卑尔根冷库需要两台 DT-96。先记下验收工况，我再补实测报告。",
+    "TC-26-087": "新建商机：新加坡裕廊项目有六台控制柜要分两批发，先看看买方对报警接点有什么要求。",
+    "RA-26-204": "新建商机：杜伊斯堡要两台主泵和两台稳压泵，帮我分开核对要交的资料。",
+    "LP-26-063": "新建商机：勒阿弗尔要一台柴油消防泵。买方要核对发动机号和报警记录。",
+    "VW-26040": "新建商机：赫尔的买方想要两台 P100，备件单独报价。先帮我登记一下。",
+    "VK-26105": "新建商机：喀山来了两台消防泵的询盘。先核一下联系人，先别报价。",
+}
+FOLLOW_UPS = {
+    "MW-26041": "鹿特丹这单报价前，还缺谁的确认？",
+    "NK-26118": "买方验收时要看哪个扬程下的流量？我不想拿错报告。",
+    "TC-26-087": "柜子分两批到货。买方要求的共用报警接点，在我们哪份资料里能看到？",
+    "RA-26-204": "主泵和稳压泵都要一起发。现在有哪些资料还会影响报价？",
+    "LP-26-063": "这单柴油泵的验收记录里，买方还要求我们提供哪些内容？",
+    "VW-26040": "采购说预算要重新审批了。现有选型和报价先帮我保留。",
+    "VK-26105": "联系人筛查返回了什么？需要我们人工确认哪几项？",
 }
 PROVIDERS = (
     "ZHIHU_ACCESS_SECRET",
@@ -90,8 +116,10 @@ def initialize_catalog(catalog, documents):
         actor = Identity(
             DEMO_USER_ID, workspace.id, "owner", db.get(User, DEMO_USER_ID).auth_subject
         )
-        workspace.name = "Portfolio replay (synthetic)"
+        workspace.name = "华澜消防设备"
+        workspace.setup = {**(workspace.setup or {}), "website_portfolio_replay": True}
         db.get(Deal, SYNTHETIC_DEAL_ID).lifecycle_state = "archived"
+        db.get(User, DEMO_USER_ID).display_name = "业务团队"
         db.flush()
         company = db.scalar(
             select(Company).where(
@@ -163,10 +191,14 @@ class Replay:
         return {
             "file": (
                 filename,
-                (self.documents / filename).read_bytes(),
+                self.document_path(filename).read_bytes(),
                 "application/pdf",
             )
         }
+
+    def document_path(self, filename):
+        primary = self.documents / filename
+        return primary if primary.is_file() else SUPPLEMENTARY / filename
 
     def folder(self, name, parent=None):
         listing = self.request("GET", FILES, params={"folder_id": parent} if parent else {})
@@ -185,99 +217,167 @@ class Replay:
                 "POST", FILES, data={"folder_id": folder}, files=self.file(filename)
             )
         else:
-            downloaded = self.client.get(f"{FILES}/{file['id']}/download")
-            expected = (self.documents / filename).read_bytes()
-            if (
-                not downloaded.is_success
-                or sha256(downloaded.content).digest() != sha256(expected).digest()
-            ):
-                raise RuntimeError(
-                    f"{filename} differs from the saved rehearsal. Replay the revised pack "
-                    "in a fresh isolated portfolio database; do not reuse stale decisions."
-                )
+            self.verify_saved_file(file, filename)
         link = {"kind": "deal", "id": deal_id}
         if deal_id and link not in file["links"]:
             file = self.request("PUT", f"{FILES}/{file['id']}/links", json=link)
         return file
 
+    def verify_saved_file(self, file, filename):
+        downloaded = self.client.get(f"{FILES}/{file['id']}/download")
+        expected = self.document_path(filename).read_bytes()
+        if (
+            not downloaded.is_success
+            or sha256(downloaded.content).digest() != sha256(expected).digest()
+        ):
+            raise RuntimeError(
+                f"{filename} differs from the saved rehearsal. Start a fresh portfolio database."
+            )
+
     def intake(self, folder, project):
-        file = self.store(folder, f"{project.reference}-procurement-brief.pdf")
+        filename = f"{project.reference}-procurement-brief.pdf"
+        opening = OPENINGS[project.reference]
+        file = next(
+            (
+                row
+                for params in ({"folder_id": folder}, {})
+                for row in self.request("GET", FILES, params=params)["files"]
+                if row["filename"] == filename and row.get("assessment")
+            ),
+            None,
+        )
+        if file is None:
+            home = self.request("POST", f"{CHAT}/new-home")["id"]
+            answer = self.message(home, filename=filename, text=opening)
+            file_id = answer["details"].get("assessment_file_id")
+            if not file_id:
+                raise RuntimeError(
+                    f"{project.reference} website chat did not assess its enquiry. "
+                    f"{answer['content']}"
+                )
+            file = self.request("GET", f"{FILES}/{file_id}")
+        self.verify_saved_file(file, filename)
         route = f"{FILES}/{file['id']}"
+        if file.get("folder_id") != folder:
+            file = self.request("PATCH", route, json={"folder_id": folder})
         state = file.get("assessment") or {}
         if state.get("status") == "approved":
-            return state["deal_id"]
-        if state.get("status") != "ready":
-            for attempt in range(3):
-                response = self.client.post(f"{route}/assess-enquiry")
-                if response.is_success:
-                    state = response.json()["assessment"]
-                    break
-                error = response.json()["error"]
-                if response.status_code not in {429, 503} or attempt == 2:
-                    raise RuntimeError(
-                        f"{project.reference} assessment failed ({response.status_code}): {error}"
-                    )
-                delay = max(
-                    self.retry_seconds,
-                    (error.get("details") or {}).get("retry_after") or 0,
+            deal = state["deal_id"]
+        else:
+            if state.get("status") != "ready":
+                raise RuntimeError(f"{project.reference} is waiting for clarification: {state}")
+            products = {row["name"] for row in state["products"]}
+            if not {item[0] for item in project.items} <= products:
+                raise RuntimeError(
+                    f"{project.reference} assessment did not match expected catalog: {products}"
                 )
-                print(
-                    f"{project.reference} assessment delayed. Retrying in {delay} seconds.",
-                    flush=True,
-                )
-                time.sleep(delay)
-        if state.get("status") != "ready":
-            raise RuntimeError(f"{project.reference} is waiting for intake clarification: {state}")
-        products = {row["name"] for row in state["products"]}
-        if not {item[0] for item in project.items} <= products:
+            if not state["requirements"]:
+                raise RuntimeError(f"{project.reference} did not extract buyer requirements.")
+            approved = self.request(
+                "POST",
+                f"{route}/approve-enquiry",
+                json={"title": f"{project.title} · {project.items[0][0]}"},
+            )["assessment"]
+            deal = approved["deal_id"]
+        items = self.chat_feed(self.chat(deal))["items"]
+        if (
+            len(items) < 2
+            or items[0]["role"] != "user"
+            or items[0]["content"] != opening
+            or items[0].get("details", {}).get("filename") != filename
+            or items[1]["role"] != "assistant"
+            or not items[1]["content"]
+        ):
             raise RuntimeError(
-                f"{project.reference} assessment did not match expected catalog: {products}"
+                f"{project.reference} has no retained chat opening. "
+                "Start a fresh portfolio database."
             )
-        if not state["requirements"]:
-            raise RuntimeError(
-                f"{project.reference} assessment did not extract buyer requirements."
-            )
-        approved = self.request(
-            "POST",
-            f"{route}/approve-enquiry",
-            json={"title": f"{project.title} · {project.items[0][0]}"},
-        )["assessment"]
-        return approved["deal_id"]
+        return deal
 
     def chat(self, deal_id):
         return self.request("POST", CHAT, json={"deal_id": deal_id})["id"]
 
-    def message(self, chat, *, filename=None, text="", action="message"):
-        from app.config import get_settings
-        from app.db.session import SessionLocal
-        from app.services.conversation_worker import process_one
+    def chat_feed(self, chat):
+        route = f"{CHAT}/{chat}"
+        latest = self.request("GET", route)
+        items = latest["items"]
+        cursor = latest["next_cursor"]
+        while cursor is not None:
+            previous = self.request("GET", route, params={"before": cursor})
+            items = [*previous["items"], *items]
+            cursor = previous["next_cursor"]
+        return {**latest, "items": items}
 
+    def question_once(self, chat, text):
+        prior = next(
+            (
+                row for row in reversed(self.chat_feed(chat)["items"])
+                if row["role"] == "user" and row["content"] == text
+            ),
+            None,
+        )
+        answer = (
+            self.wait_for_reply(chat, prior["position"])
+            if prior
+            else self.message(chat, text=text)
+        )
+        if prior and (not answer["content"] or "暂时不可用" in answer["content"]):
+            answer = self.message(chat, text=text)
+        if not answer["content"] or "暂时不可用" in answer["content"]:
+            raise RuntimeError(f"Conversation {chat} could not answer this question: {text}")
+        return answer
+
+    def research_once(self, chat, text):
+        answer = self.question_once(chat, text)
+        sources = answer["details"].get("sources", [])
+        if not any(source["url"].startswith(("https://www.zhihu.com/", "https://zhuanlan.zhihu.com/"))
+                   for source in sources):
+            raise RuntimeError("The website reply did not save a Zhihu result for this research question.")
+
+    def message(self, chat, *, filename=None, text="", action="message"):
         queued = self.request(
             "POST",
             f"{CHAT}/{chat}/messages",
             data={"request_id": str(uuid4()), "text": text, "action": action},
             files=self.file(filename) if filename else None,
         )
-        position = queued["items"][-1]["position"]
-        for _ in range(4):
+        return self.wait_for_reply(chat, queued["items"][-1]["position"])
+
+    def wait_for_reply(self, chat, position):
+        from app.config import get_settings
+        from app.db.session import SessionLocal
+        from app.services.conversation_worker import process_one
+
+        deadline = time.monotonic() + max(180, self.retry_seconds * 4)
+        while time.monotonic() < deadline:
             with SessionLocal() as db:
                 process_one(db, get_settings(), self.provider, position=position)
-            feed = self.request("GET", f"{CHAT}/{chat}")
+            feed = self.chat_feed(chat)
             if not any(row["pending"] and row["position"] == position for row in feed["items"]):
-                return next(row for row in reversed(feed["items"]) if row["role"] == "assistant")
-            time.sleep(self.retry_seconds)
-        raise RuntimeError(f"Conversation {chat} message {position} still pending.")
+                answer = next(
+                    (
+                        row for row in feed["items"]
+                        if row["position"] > position and row["role"] == "assistant"
+                        and not row["pending"]
+                    ),
+                    None,
+                )
+                if answer is not None:
+                    return answer
+                break
+            time.sleep(min(self.retry_seconds, 10))
+        raise RuntimeError(f"Conversation {chat} has no completed reply for message {position}.")
 
     def read_deal(self, deal_id):
         return self.request("GET", f"{PREFIX}/deals/{deal_id}")
 
-    def evidence(self, folder, chat, deal_id, filename):
+    def evidence(self, folder, chat, deal_id, filename, *, text=""):
         file = self.store(folder, filename, deal_id)
         route = f"{PREFIX}/deals/{deal_id}/documents"
         entries = self.request("GET", route)["items"]
         if document := next((item for item in entries if item["filename"] == filename), None):
             return document
-        answer = self.message(chat, filename=filename)
+        answer = self.message(chat, filename=filename, text=text)
         entries = self.request("GET", route)["items"]
         if document := next((item for item in entries if item["filename"] == filename), None):
             return document
@@ -346,13 +446,8 @@ class Replay:
             },
         )
 
-    def complete_singapore(self, folder, deal_id):
+    def review_singapore_receipt(self, folder, deal_id):
         route = f"{PREFIX}/deals/{deal_id}"
-        delivery = self.request("GET", f"{route}/delivery")
-        if not delivery["record"]["quote"]:
-            self.decision(deal_id, "approve_quote")
-        if not delivery["record"]["order"]:
-            self.decision(deal_id, "confirm_buyer", "模拟采购单 TC-26-087，分两批三台交付。")
         name = "TC-26-087-goods-receipt.pdf"
         self.store(folder, name, deal_id)
         doc = next(
@@ -384,18 +479,9 @@ class Replay:
                 json={
                     "base_revision": self.read_deal(deal_id)["revision"],
                     "decision": "accept",
-                    "reason": "已核对同一模拟订单两批收货记录，三台加三台，合计六台。",
+                    "reason": "已核对同一订单两批收货记录，三台加三台，合计六台。",
                 },
             )
-        self.request(
-            "POST",
-            f"{route}/delivery/complete",
-            json={
-                "base_revision": self.read_deal(deal_id)["revision"],
-                "document_id": doc["id"],
-                "reason": "签收单 GRN-SG-261124 确认两批共六台 HL-C90 已签收。",
-            },
-        )
 
     def shipping_checks(self, deal_id):
         from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity
@@ -414,28 +500,61 @@ class Replay:
         folder = self.folder(ref, self.folder(ROOT_FOLDER))
         deal = self.intake(folder, project)
         chat = self.chat(deal)
+        self.question_once(chat, FOLLOW_UPS[ref])
+        if project in SUPPLEMENTARY_PROJECTS:
+            for path in sorted(SUPPLEMENTARY.glob(f"{ref}-*.pdf")):
+                self.store(folder, path.name, deal)
+            if ref == "VW-26040" and self.request("GET", f"{PREFIX}/deals/{deal}/delivery")["phase"] != "rejected":
+                self.decision(deal, "reject_deal", "买方书面确认预算暂停，请关闭当前询盘并保留报价。")
+            result = self.snapshot(ref, deal, chat)
+            if result["phase"] != EXPECTED[ref]:
+                raise RuntimeError(f"{ref} expected {EXPECTED[ref]} but persisted {result['phase']}")
+            if ref == "VK-26105" and not result["screening_hold"]:
+                raise RuntimeError(f"{ref} provider did not return a recorded screening hold.")
+            return result
         route = f"{PREFIX}/deals/{deal}/delivery"
         current = self.request("GET", route)
+        if ref == "MW-26041":
+            self.research_once(chat, "请用知乎查一下欧盟进口报关 EORI 的作用，再给我一条实用建议。")
+            self.store(folder, "MW-26041-buyer-clarification.pdf", deal)
+            self.question_once(chat, "买方刚书面确认，96 方是三台合计，在 29 米扬程下。选型前还有什么要复核？")
+        if ref == "LP-26-063":
+            self.store(folder, "LP-26-063-crate-initial.pdf", deal)
+            self.research_once(chat, "请用知乎查一下出口木箱是胶合板、底脚材质不清楚时，ISPM 15 应该怎么核对。")
+            self.store(folder, "LP-26-063-crate-follow-up.pdf", deal)
+            self.question_once(chat, "包装厂补发了底脚近照，确认是模塑塑料。把这份记录和柴油泵的主机底座分开看。")
         if current["phase"] not in {"completed", "rejected"}:
-            self.evidence(folder, chat, deal, f"{ref}-buyer-verification.pdf")
+            self.store(folder, f"{ref}-buyer-verification.pdf", deal)
             self.trade(folder, project, deal, "market_export")
             self.trade(folder, project, deal, "market_import", reject=ref == "MW-26041")
             if ref != "MW-26041":
                 self.approve_requirements(deal)
             if ref == "NK-26118":
-                self.evidence(folder, chat, deal, f"{ref}-flow-verification.pdf")
+                self.evidence(
+                    folder, chat, deal, f"{ref}-flow-verification.pdf",
+                    text="工程刚发来供货机的实测报告。麻烦对一下 30 米扬程那一行。",
+                )
                 self.decision(
                     deal,
                     "reject_deal",
-                    "供货机组 198 mm 叶轮实测 101 m³/h。买方最低 105 m³/h，技术负责人确认停止报价。",
+                    "供货机组 198 mm 叶轮实测 101 m³/h。"
+                    "买方最低 105 m³/h，技术负责人确认停止报价。",
                 )
             if ref == "TC-26-087":
-                if any(
-                    row["check_key"].startswith("buyer_document") and row["status"] != "met"
-                    for row in self.read_deal(deal)["findings"]
-                ):
-                    self.evidence(folder, chat, deal, "HL-C90-english-operating-manual.pdf")
-                self.complete_singapore(folder, deal)
+                detail = self.read_deal(deal)
+                if any(row["is_current"] and row["check_key"].startswith("buyer_document")
+                       and row["status"] != "met" for row in detail["findings"]):
+                    manual = "HL-C90-english-operating-manual.pdf"
+                    requirement = next(row for row in detail["requirements"] if "手册" in row["label"])
+                    self.store(folder, manual, deal)
+                    self.request(
+                        "POST",
+                        f"{PREFIX}/deals/{deal}/requirements/{requirement['id']}/evaluate-document",
+                        data={"base_revision": detail["revision"]},
+                        files=self.file(manual),
+                    )
+                self.question_once(chat, "我刚挂上了英文说明书，现在能报价吗？还缺什么？")
+                self.review_singapore_receipt(folder, deal)
             if ref in {"RA-26-204", "LP-26-063"}:
                 detail = self.read_deal(deal)
                 if any(
@@ -452,7 +571,10 @@ class Replay:
                 ]
                 if len(packing) != 1:
                     raise RuntimeError(f"{ref} has no shipment-scoped packing rule.")
-                self.evidence(folder, chat, deal, f"{ref}-crate-inspection.pdf")
+                self.evidence(
+                    folder, chat, deal, f"{ref}-crate-inspection.pdf",
+                    text="包装厂刚发了这个木箱的检查记录。帮我核对箱号和底脚资料。",
+                )
         # The evidence checks above deliberately use only the reviewed inputs.
         # Supplementary order/transport records remain available for inspection
         # without silently approving any open requirement.
@@ -472,7 +594,7 @@ class Replay:
         route = f"{PREFIX}/deals/{deal}"
         docs = self.request("GET", f"{route}/documents")["items"]
         delivery = self.request("GET", f"{route}/delivery")
-        feed = self.request("GET", f"{CHAT}/{chat or self.chat(deal)}")
+        feed = self.chat_feed(chat or self.chat(deal))
         by_key = {row["check_key"]: row for row in detail["findings"] if row["is_current"]}
         for key in ("counterparty_screening", "counterparty_person_screening"):
             screening = by_key.get(key)
@@ -537,7 +659,7 @@ def main():
     configure(args.provider_env)
     from app.auth import DEMO_WORKSPACE_ID
     from app.config import get_settings
-    from app.db.models import Workspace
+    from app.db.models import Deal, Workspace
     from app.db.session import SessionLocal
     from app.integrations.feishu_http import open_feishu_http
     from app.integrations.providers import ProviderClient
@@ -552,23 +674,32 @@ def main():
         TestClient(create_app(), headers={"X-Demo-User": "demo"}) as client,
     ):
         replay = Replay(client, ProviderClient(http, get_settings()), documents, args.retry_seconds)
-        for project in PROJECTS:
+        projects = (*PROJECTS, *SUPPLEMENTARY_PROJECTS)
+        failures = []
+        for project in projects:
             if args.case and project.reference not in args.case:
                 continue
-            results.append(replay.run(project))
-            report.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
-        if len(results) == len(PROJECTS):
+            try:
+                results.append(replay.run(project))
+            except (OSError, RuntimeError) as error:
+                failures.append({"reference": project.reference, "status": "failed", "error": str(error)})
+                print(f"{project.reference} failed: {error}", flush=True)
+            report.write_text(json.dumps([*results, *failures], ensure_ascii=False, indent=2), encoding="utf-8")
+        if failures:
+            raise SystemExit(1)
+        if len(results) == len(projects):
             with SessionLocal.begin() as db:
                 workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
-                from seed_profile_demo import seed_workspace_profiles
-
-                seed_workspace_profiles(db, workspace, include_assessments=False)
                 workspace.setup = {
                     key: value
                     for key, value in workspace.setup.items()
                     if key not in {BASELINE, "demo_reset_revisions"}
                 }
-                capture_baseline(db, workspace.id, [UUID(row["deal_id"]) for row in results])
+                seeds = [UUID(row["deal_id"]) for row in results]
+                db.execute(delete(Deal).where(
+                    Deal.workspace_id == workspace.id, Deal.id.not_in(seeds),
+                ))
+                capture_baseline(db, workspace.id, seeds)
             # Company source files are part of the final packet and reset baseline,
             # so compare the completed packet rather than its pre-profile snapshot.
             results = [
@@ -596,7 +727,8 @@ def main():
                 if replay.snapshot(ref, original["deal_id"], original["chat_id"]) != original:
                     raise RuntimeError(f"Reset changed the saved {ref} baseline.")
             print(
-                "All five seeded Twins restored with the same evidence, conversations and workflow results."
+                "All seven seeded Twins restored with the same evidence, "
+                "conversations and workflow results."
             )
 
 

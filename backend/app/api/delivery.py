@@ -204,8 +204,41 @@ def update_recovery(
     settings: Settings = Depends(get_settings),
 ) -> delivery.SharedSchedule:
     result = apply_recovery_decision(deal_id, body, db, identity, settings)
+    order = next((item for item in result.orders if item.deal_id == deal_id), None)
+    if order and order.revision != body.base_revision:
+        _record_recovery_chat(db, identity, deal_id, result, order.revision)
     db.commit()
     return result
+
+
+def _record_recovery_chat(db, actor, deal_id, schedule, revision) -> None:
+    from app.db.conversations import Conversation, ConversationMessage
+    from app.integrations.feishu_delivery import describe_schedule
+    from app.services.conversation_worker import _schedule_reply
+
+    row = db.scalar(select(Conversation).where(
+        Conversation.workspace_id == actor.workspace_id,
+        Conversation.deal_id == deal_id,
+        Conversation.archived_at.is_(None),
+    ))
+    if row is None:
+        return
+    order = next(item for item in schedule.orders if item.deal_id == deal_id)
+    receipt = order.record.latest_update
+    if receipt and receipt.text:
+        db.add(ConversationMessage(
+            conversation_id=row.id, request_key=f"web:delivery:{revision}:decision",
+            role="user", author_id=actor.user_id, content=receipt.text, details={},
+        ))
+        db.flush()
+    reply = _schedule_reply(
+        describe_schedule(schedule, deal_id), db, actor,
+        db.get(Workspace, actor.workspace_id), db.get(Deal, deal_id),
+    )
+    db.add(ConversationMessage(
+        conversation_id=row.id, request_key=f"web:delivery:{revision}:status",
+        role="assistant", content=reply.text, details=reply.details,
+    ))
 
 
 def apply_recovery_decision(

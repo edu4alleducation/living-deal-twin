@@ -468,8 +468,6 @@ def _draw_footer(
 ):
     palette = STYLE_PALETTES[style]
     footer_text = footer.strip()
-    if not any(label in footer_text.upper() for label in ("SYNTHETIC", "SIMULATED")):
-        footer_text += "  /  SYNTHETIC DEMO DOCUMENT"
     canvas.setStrokeColor(HexColor("#C8D9DF"))
     canvas.setLineWidth(0.6)
     canvas.line(MARGIN_X, 59, PAGE_WIDTH - MARGIN_X, 59)
@@ -672,7 +670,7 @@ def make_pdf_bytes(
     pages,
     *,
     organization="HUALAN PUMP SYSTEMS",
-    footer="SYNTHETIC DEMO SPECIMEN  /  No certification or commercial commitment",
+    footer="Controlled copy",
     style="supplier",
     page_breaks=True,
 ):
@@ -684,7 +682,7 @@ def make_pdf_bytes(
     canvas = Canvas(buffer, pagesize=A4, invariant=1)
     canvas.setTitle(str(title))
     canvas.setAuthor(str(organization))
-    canvas.setSubject("Synthetic procurement and supplier demonstration document")
+    canvas.setSubject("Procurement and supplier records")
     _render(
         canvas,
         code,
@@ -706,7 +704,7 @@ def make_pdf(
     pages,
     *,
     organization="HUALAN PUMP SYSTEMS",
-    footer="SYNTHETIC DEMO SPECIMEN  /  No certification or commercial commitment",
+    footer="Controlled copy",
     style="supplier",
     page_breaks=True,
 ):

@@ -22,18 +22,54 @@ SENTENCE = re.compile(
     rf"(?P<model>{MODEL})\b(?P<description>[^.;]*)[.;]?\s*$",
     re.I,
 )
+TABLE_LAYOUTS = (
+    (("line", "model", "quantity", "description"), (1, 2, 3, 0)),
+    (("line", "model", "qty", "description"), (1, 2, 3, 0)),
+    (("item", "model", "quantity"), (1, 2, 0, None)),
+    (("position", "menge", "lieferumfang"), (0, 1, 2, None)),
+)
+CELL_MODEL = re.compile(rf"{MODEL}(?: [\w -]{{1,50}})?", re.I)
+CELL_QUANTITY = re.compile(rf"{QUANTITY}\s*(?P<unit>{UNITS})?", re.I)
+
+
+def _table_rows(lines):
+    """Recover table rows when PDF extraction puts each cell on a separate line."""
+    headings = [line.casefold() for line in lines]
+    for offset in range(len(lines)):
+        for header, (model_at, quantity_at, description_at, ordinal_at) in TABLE_LAYOUTS:
+            width = len(header)
+            if tuple(headings[offset:offset + width]) != header:
+                continue
+            for start in range(offset + width, len(lines) - width + 1, width):
+                cells = lines[start:start + width]
+                if ordinal_at is not None and not re.fullmatch(r"[1-9]\d{0,2}", cells[ordinal_at]):
+                    break
+                model = cells[model_at]
+                quantity = CELL_QUANTITY.fullmatch(cells[quantity_at])
+                if not CELL_MODEL.fullmatch(model) or quantity is None:
+                    break
+                yield {
+                    "model": model, "quantity": quantity["quantity"], "unit": quantity["unit"],
+                    "description": cells[description_at], "quote": "\n".join(cells),
+                }
 
 
 def parse_purchase_lines(parsed) -> list[dict]:
     rows = []
     seen = set()
     for page, text in parsed.pages:
-        for passage in text.splitlines():
-            match = ROW.fullmatch(passage.strip()) or SENTENCE.fullmatch(passage.strip())
-            if not match:
-                continue
-            row = match.groupdict()
-            pattern = (row["model"].casefold(), row["quantity"], passage.strip())
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        explicit = [
+            {**match.groupdict(), "quote": line}
+            for line in lines if (match := ROW.fullmatch(line) or SENTENCE.fullmatch(line))
+        ]
+        explicit_items = {(row["model"].casefold(), row["quantity"]) for row in explicit}
+        extracted = (
+            row for row in _table_rows(lines)
+            if (row["model"].casefold(), row["quantity"]) not in explicit_items
+        )
+        for row in [*explicit, *extracted]:
+            pattern = (row["model"].casefold(), row["quantity"], row["quote"])
             if pattern in seen:
                 continue
             seen.add(pattern)
@@ -43,7 +79,7 @@ def parse_purchase_lines(parsed) -> list[dict]:
                     "quantity": int(row["quantity"]),
                     "unit": row["unit"] or "units",
                     "description": (row["description"] or "").strip()[:240],
-                    "quote": passage.strip()[:650],
+                    "quote": row["quote"][:650],
                     "page_index": page,
                 }
             )

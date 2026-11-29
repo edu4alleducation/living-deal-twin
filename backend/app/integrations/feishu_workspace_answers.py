@@ -59,7 +59,7 @@ FILE_SUBJECT = re.compile(
     re.I,
 )
 FILE_DELIVERY = re.compile(
-    r"链接|发(?:给我|我|下|一下)|传给我|帮我找|打开|下载|丢我"
+    r"链接|发(?:给我|我|下|一下)|传给我|帮我找|打开|下载|丢我|哪份(?:资料|文件|报告|手册)"
     r"|\b(?:link|send|share|download|open|pull up|find)\b",
     re.I,
 )
@@ -89,6 +89,13 @@ TECHNICAL_CONDITION = re.compile(
 SCHEDULE_QUESTION = re.compile(
     r"验收|排程|排期|何时|哪天|几时|几点|什么时候|\b(?:schedule|scheduled|appointment|when)\b",
     re.I,
+)
+PUBLIC_COMPLIANCE_TOPICS = (
+    (r"\bEORI\b", "欧盟进口报关 EORI 申报主体"),
+    (r"\bISPM\s*15\b", "ISPM 15 胶合板 木质包装 底脚"),
+    (r"\bTradeNet\b", "新加坡 TradeNet 进口许可 申报代理"),
+    (r"香港.{0,30}消防|消防.{0,30}香港", "香港消防泵 消防處 接納 文件"),
+    (r"Maschinenverordnung|欧盟机械法规|EU machinery", "欧盟机械法规 机械产品 适用日期"),
 )
 
 
@@ -154,6 +161,7 @@ class WorkspaceAnswer:
     steps: tuple[str, ...] = ()
     sources: tuple[Source, ...] = ()
     priority: bool = False
+    choices: tuple[str, ...] = ()
 
 
 ROUTER = """
@@ -269,6 +277,15 @@ def plan_workspace_question(
     pending_workspace_action: dict[str, str] | None = None,
 ) -> WorkspaceQuery | None:
     fallback = _deal_question_fallback(question, has_thread)
+    if re.search(r"知乎|\bZhihu\b", question, re.I):
+        public_topic = next((
+            topic for pattern, topic in PUBLIC_COMPLIANCE_TOPICS if re.search(pattern, question, re.I)
+        ), None)
+        if public_topic:
+            fallback = WorkspaceQuery(
+                sources=["research"], terms=[], refers_to_thread=has_thread, portfolio=False,
+                date_order="updated", public_topic=public_topic,
+            )
     if FILE_SUBJECT.search(question) and FILE_DELIVERY.search(question):
         fallback = WorkspaceQuery(
             sources=["knowledge"], terms=[], document_focus=True, file_lookup="one",
@@ -324,6 +341,8 @@ def plan_workspace_question(
                 return plan
             if isinstance(plan, HomeWorkspaceQuery) and plan.manual_lead is not None:
                 return plan
+            if fallback and fallback.public_topic and not plan.public_topic:
+                return fallback
             if fallback and not plan.public_topic and (
                 not plan.sources
                 or (fallback.priority and not plan.priority and plan.sources == ["deals"])
@@ -1505,6 +1524,7 @@ def _research_sources(
             select(Company.legal_name).where(Company.workspace_id == identity.workspace_id)
         ),
         *db.scalars(select(Product.sku).where(Product.workspace_id == identity.workspace_id)),
+        *db.scalars(select(Deal.title).where(Deal.workspace_id == identity.workspace_id)),
         *db.scalars(
             select(User.display_name)
             .join(Membership, Membership.user_id == User.id)
@@ -1515,6 +1535,9 @@ def _research_sources(
                 Opportunity.workspace_id == identity.workspace_id,
                 Opportunity.buyer_label.is_not(None),
             )
+        ),
+        *db.scalars(
+            select(Opportunity.title).where(Opportunity.workspace_id == identity.workspace_id)
         ),
     ]
     if any(
@@ -1543,6 +1566,24 @@ def _research_sources(
             )
         )
     return result
+
+
+def _research_excerpt_answer(question: str, sources: Sequence[Source]) -> WorkspaceAnswer | None:
+    leads = tuple(source for source in sources if source.label.startswith("知乎 · "))
+    if not leads:
+        return None
+    chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    heading = "找到了以下知乎线索，可先查看原文。" if chinese else "These Zhihu results are available to review."
+    excerpts = [
+        source.evidence.excerpt.removeprefix("External research lead: ").strip()[:190]
+        for source in leads
+    ]
+    return WorkspaceAnswer(
+        "\n\n".join([heading, "\n".join(f"• {excerpt}" for excerpt in excerpts if excerpt)]),
+        steps=("用官方来源核对这些线索是否适用于本单。" if chinese
+               else "Check each relevant lead against the applicable official guidance.",),
+        sources=leads,
+    )
 
 
 def answer_workspace(
@@ -1638,6 +1679,7 @@ def answer_workspace(
             "有多笔商机符合描述。你问的是哪一笔？"
             if chinese else "Several deals match. Which one did you mean?",
             sources=tuple(sources),
+            choices=tuple(dict.fromkeys(source.label for source in sources))[:4],
         )
     result = synthesize(
         provider,
@@ -1649,7 +1691,9 @@ def answer_workspace(
         requested_document=plan.document_focus,
     )
     if result.status == "unavailable":
-        return WorkspaceAnswer("工作区问答暂时不可用，请稍后重试。")
+        return _research_excerpt_answer(question, sources) or WorkspaceAnswer(
+            "工作区问答暂时不可用，请稍后重试。",
+        )
     if (result.status != "ok" or not result.summary) and "knowledge" in plan.sources:
         recovered = [
             item for item in private_documents()
@@ -1668,9 +1712,13 @@ def answer_workspace(
                 requested_document=plan.document_focus,
             )
             if result.status == "unavailable":
-                return WorkspaceAnswer("工作区问答暂时不可用，请稍后重试。")
+                return _research_excerpt_answer(question, sources) or WorkspaceAnswer(
+                    "工作区问答暂时不可用，请稍后重试。",
+                )
     if result.status != "ok" or not result.summary:
-        return WorkspaceAnswer("现有资料不足以确认。可以补充更具体的商机、产品或文件名称。")
+        return _research_excerpt_answer(question, sources) or WorkspaceAnswer(
+            "现有资料不足以确认。可以补充更具体的商机、产品或文件名称。",
+        )
     cited = set(result.evidence_ids)
     for suggestion in result.suggestions:
         cited.update(suggestion.evidence_ids)

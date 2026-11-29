@@ -421,12 +421,14 @@ def approve_enquiry(
     file_id: UUID, body: Approval, actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ):
+    from app.services.conversations import retain_enquiry_intake
     from app.services.enquiry_drafts import approve_file
 
     require_editor(actor)
     lock_workspace(db, actor.workspace_id)
     row = get_workspace_file(db, actor, file_id)
-    approve_file(db, actor, row, body.title)
+    deal = approve_file(db, actor, row, body.title)
+    retain_enquiry_intake(db, actor, row.id, deal)
     result = file_view(row)
     db.commit()
     return result

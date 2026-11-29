@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import sys
 from pathlib import Path
 
 import pytest
+from pypdf import PdfReader
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_ROOT = REPOSITORY_ROOT / "scripts"
+VISIBLE_FIXTURE_LABEL = re.compile(r"\b(?:demo|fictional|simulated|specimen|synthetic)\b", re.I)
 
 
 def _load_builder(name: str):
@@ -97,6 +100,64 @@ def test_generated_pdf_pack_preserves_source_evidence(generated_pack: tuple[Path
     assert all(item.size_bytes < verify.MAX_PDF_BYTES for item in report.artifacts)
     assert all((item.page_count or 0) <= verify.MAX_PAGES for item in report.artifacts)
     assert all((item.text_chars or 0) <= verify.MAX_TEXT_CHARS for item in report.artifacts)
+
+
+def test_crate_record_embeds_all_three_referenced_photos(generated_pack: tuple[Path, Path]) -> None:
+    _, replay_root = generated_pack
+    report = PdfReader(replay_root / "RA-26-204-crate-inspection.pdf")
+    contact_sheet = report.pages[-1]
+
+    assert len(contact_sheet.images) == 3
+    assert "Inspection contact sheet" in contact_sheet.extract_text()
+    for suffix in ("01", "02", "03"):
+        assert f"RA204-CR07-{suffix}" in contact_sheet.extract_text()
+
+
+def test_generated_documents_use_neutral_document_control_footers(
+    generated_pack: tuple[Path, Path],
+) -> None:
+    for directory in generated_pack:
+        for path in directory.rglob("*.pdf"):
+            visible = "\n".join(page.extract_text() for page in PdfReader(path).pages)
+            assert not VISIBLE_FIXTURE_LABEL.search(visible), path.name
+
+
+def test_website_pack_preserves_live_revision_localized_text_and_photo_evidence(
+    tmp_path: Path,
+) -> None:
+    pytest.importorskip("reportlab")
+    builder = _load_builder("build_website_demo_documents")
+    builder.build(tmp_path)
+    for path in tmp_path.rglob("*.pdf"):
+        visible = "\n".join(page.extract_text() for page in PdfReader(path).pages)
+        assert not VISIBLE_FIXTURE_LABEL.search(visible), path.name
+
+    def read(folder: str, filename: str) -> PdfReader:
+        return PdfReader(tmp_path / folder / f"{filename}.pdf")
+
+    first = read("live", "MW-LIVE-26141-rfq-rev-1")
+    revised = read("live", "MW-LIVE-26141-rfq-rev-2")
+    assert "at least 150 m3/h at 29 m head" in first.pages[0].extract_text()
+    assert "at least 170 m3/h at 29 m head" in revised.pages[0].extract_text()
+    hk_enquiry = read("live", "KT-26091-rfq").pages[0].extract_text()
+    hk_clarification = read("live", "KT-26091-contractor-clarification").pages[0].extract_text()
+    assert "消防泵更換工程" in hk_enquiry
+    assert "HL-F160 電動消防泵組：每套在淨壓力 100 psi 時，最低流量為 250 gpm。" in hk_enquiry
+    assert "HL-F160-E50 工頻電動泵組" in hk_clarification
+    assert all(character not in hk_enquiry + hk_clarification for character in ("\0", "\ufffd"))
+    assert (
+        "Kupplungsschutz und Grundrahmen"
+        in read("live", "EA-26113-rfq-rev-2").pages[0].extract_text()
+    )
+    assert "6 of 6 HL-C90" in read("live", "PP-26073-receipt-consolidated").pages[0].extract_text()
+
+    gap = read("seed", "LP-26-063-crate-initial")
+    resolved = read("seed", "LP-26-063-crate-follow-up")
+    assert "Runner end is obscured" in gap.pages[0].extract_text()
+    assert "molded polymer runners" in resolved.pages[0].extract_text()
+    for record in (gap, resolved):
+        assert "LP26063-CR02" in record.pages[0].extract_text()
+        assert len(record.pages[0].images) == 1
 
 
 def test_replay_outcome_report_is_checked_without_rebuilding_pdfs(
