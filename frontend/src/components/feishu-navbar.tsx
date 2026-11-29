@@ -67,7 +67,7 @@ export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) 
     } finally { setBusy(false); }
   }
 
-  const logo = <Image src="/artwork/feishu-logo.png" width={23} height={23} alt="" unoptimized />;
+  const logo = <Image src="/artwork/feishu-logo.svg" width={23} height={23} alt="" unoptimized />;
   return <div className={styles.feishu}>
     {authorize ? <a className={styles.feishuIcon} aria-label="飞书 · 授权连接" title="授权连接飞书"
       href={`/api/v1/auth/feishu/start?connect_workspace=true&return_to=${encodeURIComponent(pathname)}`}

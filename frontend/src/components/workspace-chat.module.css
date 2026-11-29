@@ -142,9 +142,8 @@
   .composer { padding-bottom: max(.8rem, env(safe-area-inset-bottom)); }
 }
 .feishu { position: relative; }
-.feishuIcon { display: grid; place-items: center; width: var(--rail-avatar-size); height: var(--rail-avatar-size); border-radius: .6rem; }
+.feishuIcon { display: grid; place-items: center; width: var(--rail-avatar-size); height: var(--rail-avatar-size); border-radius: .6rem; background: transparent; }
 .feishuIcon:not([data-connected="true"]) img { filter: grayscale(1); opacity: .7; }
-.feishuIcon:hover, .feishuIcon:focus-visible { background: #202939; }
 .feishuIcon:disabled { opacity: .6; }
 .feishuPopup {
   position: absolute;

@@ -36,12 +36,22 @@ test("the disconnected Feishu logo sits above the profile and starts authorizati
   });
   await page.goto("/");
   const feishu = page.getByRole("link", { name: "飞书 · 授权连接" });
-  await expect(feishu.locator("img")).toHaveAttribute("src", "/artwork/feishu-logo.png");
-  await expect(feishu.locator("img")).toHaveCSS("filter", "grayscale(1)");
+  await feishu.hover();
+  await expect(feishu).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const image = feishu.locator("img");
+  await expect(image).toHaveAttribute("src", "/artwork/feishu-logo.svg");
+  const backingAlpha = await image.evaluate(async (logo: HTMLImageElement) => {
+    await logo.decode();
+    const pixels = document.createElement("canvas").getContext("2d")!;
+    pixels.drawImage(logo, 0, 0);
+    return pixels.getImageData(Math.floor(logo.width / 2), 1, 1, 1).data[3];
+  });
+  expect(backingAlpha).toBe(0);
+  await expect(image).toHaveCSS("filter", "grayscale(1)");
   const profile = await page.getByRole("button", { name: "用户菜单" }).boundingBox();
   const logo = await feishu.boundingBox();
   expect(profile!.x).toBe(logo!.x);
-  expect(logo!.y).toBeLessThan(profile!.y);
+  expect(profile!.y - logo!.y - logo!.height).toBeGreaterThanOrEqual(13);
   await feishu.click();
   await expect(page).toHaveURL(/\/api\/v1\/auth\/feishu\/start\?connect_workspace=true/);
 });

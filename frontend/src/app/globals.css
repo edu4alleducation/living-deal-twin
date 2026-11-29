@@ -195,7 +195,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   margin-inline-start: calc((var(--rail-collapsed-width) - 1px - var(--rail-avatar-size)) / 2 - var(--rail-padding));
   position: relative;
   display: grid;
-  gap: .55rem;
+  gap: .875rem;
   justify-items: start;
 }
 .rail-avatar {
