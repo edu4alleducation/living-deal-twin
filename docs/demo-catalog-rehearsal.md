@@ -2,6 +2,88 @@
 
 Generate the PDFs with `python scripts/build_demo_catalog.py` in an environment with ReportLab. The pack is written to `output/pdf/catalog-demo`. All supplier, buyer, and test documents in this pack are fictional. Use the private demo group and its website workspace.
 
+## Rebuild and verify the document packet
+
+The document builders produce working-style forms, specification tables, manuals,
+test records and project attachments. Fictional identities and specimen labeling
+remain explicit. Document length follows the content; it is not a page-count target.
+The current technical documents use original wording and fictional product data,
+with structure informed by the [Tornatech controller manual](https://www.tornatech.com/pdf/Manuals/en/GFX-EN.pdf)
+and [Grundfos performance-test documentation](https://api.grundfos.com/literature/Grundfosliterature-5439549.pdf).
+The [KSB WKL operating instructions](https://configurator.ksbindia.co.in/GeneralUtilities/KSBDocumentation/WKL/WKL_Op_Ins.pdf)
+also informed the installation, component, maintenance and service-record coverage.
+The wording, product drawings, dimensions and data in this packet are original
+fictional material; the source manufacturers' products and approvals are not reused.
+
+Technical manuals include sectional and connection drawings, identification,
+installation procedures, commissioning records, maintenance, troubleshooting and
+spares. Bench reports retain their measurement statements on page 2 and add raw
+sample groups, instrument-register references, test methods and plots. The plots
+show only the recorded points: they do not extrapolate an untested duty or create
+a full performance curve from one or two observations. Raw readings and approval
+entries remain fictional fixtures, just like the original rounded test values.
+
+Business records use the language of the actual enquiry, account, order or
+handover rather than narrating a software scenario. The specimen notice remains
+in the footer. An internal desk review must still disclose its limited sources;
+it must not become an invented registry extract, live sanctions result or customs
+approval. Blank pending fields are retained where the case actually lacks them.
+
+From `backend/`, install the optional document tooling and build both alternative
+packets. PDF outputs are generated artifacts and are not checked into Git.
+
+```sh
+uv sync --extra demo-documents
+PYTHONPATH="$PWD" uv run --extra demo-documents python ../scripts/build_demo_catalog.py
+PYTHONPATH="$PWD" uv run --extra demo-documents python ../scripts/build_portfolio_replay.py
+PYTHONPATH="$PWD" uv run --extra demo-documents python ../scripts/verify_demo_documents.py \
+  --catalog-root ../output/pdf/catalog-demo \
+  --replay-root ../output/pdf/portfolio-replay
+uv run --extra demo-documents pytest tests/test_demo_document_pack.py tests/test_demo_seed_knowledge.py
+```
+
+The original scheduled portfolio and the newer File Library replay are distinct
+baselines. Do not mix RFQs from the two packets as though they were the same
+issued enquiry. The original packet keeps two scheduled orders; the replay leaves
+those projects under review until its missing destination evidence is supplied.
+
+Keep these deliberate conditions when editing or reviewing the packet:
+
+- Rotterdam: 96 m³/h is ambiguous between an individual pump and the running bank;
+  the requirement remains proposed. The import declarant is not verified.
+- Bergen: the reference unit has a 202 mm impeller and records 107 m³/h at 30 m;
+  the 198 mm release build records 101 m³/h at the same head. Do not silently
+  substitute the reference result for the supplied build or remove the hold.
+- P100 Revision C is superseded by D. Its catalog selection points are nominal,
+  not measured proof for a buyer's acceptance requirement.
+- The electric fire-pump library does not contain measured proof at 110 psi.
+  The 276 gpm result at 90 psi remains insufficient for the 110 psi requirement;
+  the later uploaded 268 gpm at 110 psi is the applicable evidence.
+- Singapore: both receipts total six cabinets, in two releases of three on
+  November 17 and 24. The manual and terminal description support the alarm output.
+- Duisburg: onsite witness disruption and declined video remain unresolved in the
+  original scheduled case. The solid-wood crate is identified independently.
+- Le Havre: the German buyer's French destination is intentional. Diesel engine,
+  run-duration and alarm-check release evidence remains pending. The later first
+  EU market-placement date is distinct from the Duisburg case.
+- Reference test serials and shipment serials are different. The packet explains
+  their scope; it does not invent completed shipment-specific tests.
+
+For an already provisioned **dedicated synthetic** scheduled workspace, rerun
+`seed_demo_portfolio.py` with the regenerated `Portfolio documents` folder beside
+`Company library`. Its dry run is the default. `--apply` refreshes the packet,
+linked source locations, shared files, product specifications and company profiles,
+then recaptures the reset baseline while checking that inspection windows stay put.
+It preserves unrelated files and the intended case decisions. This operator command
+must not be pointed at a normal customer workspace.
+
+For the provider-backed replay, use a fresh isolated `portfolio…` database when
+the PDF bytes have changed. A resume against older documents is rejected instead
+of reusing stale approvals. The replay stores supplementary files for inspection
+without treating their presence as approval of an open requirement. Provider-free
+document and seed tests establish local consistency; a live replay additionally
+checks extraction and reasoning against the configured providers.
+
 ## 1. Start from the scheduled Feishu rehearsal
 
 The following walkthrough uses the original scheduled cases. For the independently replayed

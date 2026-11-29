@@ -1,9 +1,15 @@
 """Load the demo catalog and capture five explicitly selected synthetic cases."""
 
 from argparse import ArgumentParser
-from hashlib import sha256
 from pathlib import Path
 from uuid import UUID, uuid4
+
+from demo_seed_knowledge import (
+    load_catalog_files,
+    publish_catalog_knowledge,
+    select_manufacturer,
+)
+from sqlalchemy import select
 
 from app.auth import Identity
 from app.db.models import (
@@ -18,11 +24,8 @@ from app.db.models import (
     utc_now,
 )
 from app.db.session import SessionLocal
-from app.db.workflows import ProductDocument
 from app.services.delivery import schedule
 from app.services.demo_reset import BASELINE, capture_baseline
-from app.services.product_documents import ingest_product_document
-from sqlalchemy import select
 
 PRODUCTS = {
     "HL-F160": ("电动立式消防泵", "Fire-water supply", "Electric"),
@@ -45,9 +48,7 @@ def assigned_slots(db, workspace):
     return [
         (str(order.deal_id), slot.start.isoformat(), slot.end.isoformat())
         for order in schedule(db, workspace).orders
-        if (
-            slot := order.assignment.slot if order.assignment else order.infeasible_slot
-        )
+        if (slot := order.assignment.slot if order.assignment else order.infeasible_slot)
     ]
 
 
@@ -58,9 +59,7 @@ def seed(workspace_id, manufacturer_id, identifiers, library, *, apply):
         )
         company = db.get(Company, manufacturer_id)
         if not workspace or not company or company.workspace_id != workspace.id:
-            raise ValueError(
-                "Select an existing manufacturer in the dedicated workspace."
-            )
+            raise ValueError("Select an existing manufacturer in the dedicated workspace.")
         if "(synthetic)" not in workspace.name.casefold():
             raise ValueError(
                 "This command is restricted to the designated synthetic demo workspace."
@@ -75,12 +74,8 @@ def seed(workspace_id, manufacturer_id, identifiers, library, *, apply):
                 .with_for_update()
             )
         )
-        if len(identifiers) != len(STAGES) or set(identifiers) != {
-            deal.id for deal in active
-        }:
-            raise ValueError(
-                "Supply exactly the five intended active deals in stage order."
-            )
+        if len(identifiers) != len(STAGES) or set(identifiers) != {deal.id for deal in active}:
+            raise ValueError("Supply exactly the five intended active deals in stage order.")
         owner = db.scalars(
             select(Membership).where(
                 Membership.workspace_id == workspace.id,
@@ -90,6 +85,7 @@ def seed(workspace_id, manufacturer_id, identifiers, library, *, apply):
         user = db.get(User, owner.user_id)
         actor = Identity(user.id, workspace.id, owner.role, user.auth_subject)
         before = assigned_slots(db, workspace)
+        select_manufacturer(db, workspace, company)
         for sku, (name, use, drive) in PRODUCTS.items():
             row = db.scalar(
                 select(Product).where(
@@ -116,18 +112,8 @@ def seed(workspace_id, manufacturer_id, identifiers, library, *, apply):
             files = sorted(library.glob(f"{sku}-*-rev-*.pdf"))
             if not files:
                 raise ValueError(f"Missing PDF for {sku}.")
-            for file in files:
-                document_key = file.stem.removeprefix(f"{sku}-").rsplit("-rev-", 1)[0]
-                data = file.read_bytes()
-                if db.scalar(select(ProductDocument.id).where(
-                    ProductDocument.workspace_id == workspace.id, ProductDocument.product_id == row.id,
-                    ProductDocument.document_key == document_key,
-                    ProductDocument.digest == sha256(data).hexdigest(),
-                )):
-                    continue
-                ingest_product_document(
-                    db, actor, row.id, document_key, file.name, data
-                )
+            load_catalog_files(db, actor, row, files)
+        publish_catalog_knowledge(db, workspace, company, actor)
         by_id = {deal.id: deal for deal in active}
         for identifier, stage in zip(identifiers, STAGES, strict=True):
             deal = by_id[identifier]
