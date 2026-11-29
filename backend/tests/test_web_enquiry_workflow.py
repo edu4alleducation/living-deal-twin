@@ -31,8 +31,9 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
         assessed.append(True)
         return ProviderResult("zhihu", "ok", "", utc_now(), []), {}
 
-    monkeypatch.setattr(deal_assistant, "classify_upload", lambda *args: ("enquiry", enquiry))
-    monkeypatch.setattr(deal_assistant, "extract_enquiry", lambda *args: enquiry)
+    monkeypatch.setattr(
+        deal_assistant, "classify_website_rfq", lambda *args, **kwargs: ("enquiry", enquiry)
+    )
     monkeypatch.setattr(enquiry_drafts, "prepare_enquiry", assess)
 
     with test_database.factory.begin() as db:

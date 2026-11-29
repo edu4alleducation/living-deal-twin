@@ -47,6 +47,7 @@ from app.integrations.providers import (
     ZHIDA_THINKING,
     ProviderClient,
     ProviderItem,
+    ProviderQuotaExceeded,
     ProviderRateLimit,
     ProviderResult,
     UpstreamError,
@@ -475,6 +476,210 @@ def classify_upload(
             return "evidence", None
     logger.warning("Feishu PDF purpose could not be verified")
     return "other", None
+
+
+def classify_website_rfq(
+    client: ProviderClient, parsed: ParsedEvidence, *, confirmed_enquiry: bool = False,
+) -> tuple[str, Enquiry | None]:
+    try:
+        if confirmed_enquiry:
+            return "enquiry", extract_enquiry(client, parsed)
+        return classify_upload(client, parsed)
+    except APIError as error:
+        if not isinstance(error.__cause__, ProviderQuotaExceeded):
+            raise
+        enquiry = _structured_website_enquiry(parsed)
+        if enquiry is None:
+            raise
+        return "enquiry", enquiry
+
+
+_RFQ_HEADING = re.compile(
+    r"^(?:request for quotation(?:s)?|rfq|anfrage zur angebotsabgabe|"
+    r"[采採][购購][询詢][价價][书書]|[询詢][价價][书書])(?:$|[\s:：])", re.I,
+)
+_RFQ_REPORT_HEADING = re.compile(
+    r"^(?:(?:factory )?acceptance test report|test report|inspection report|"
+    r"prüfbericht|[实實][测測][报報]告|[测測][试試][报報]告)(?:$|[\s:：])", re.I,
+)
+_RFQ_REQUEST = re.compile(
+    r"^(?:(?:please\s+)?(?:return|submit|send|provide)\s+(?:a\s+|your\s+)?"
+    r"(?:signed\s+)?(?:quotation|quote|offer)\b|please quote\b|"
+    r"bitte\b.*\b(?:aufführen|anbieten|einreichen|angeben)\b|"
+    r"[请請](?:[报報][价價]|.*(?:[价價]格|[报報][价價]|交[货貨]期)))", re.I,
+)
+_RFQ_BUYER = r"(?:buyer(?: legal name)?|käufer|[买買]方(?:全[称稱])?)"
+_RFQ_DESTINATION = (
+    r"(?:delivery country|delivery destination|destination(?: country)?|"
+    r"lieferort|lieferland|收[货貨]地[点點]|目的[国國]|目的地)"
+)
+_RFQ_COUNTRY_LABEL = re.compile(
+    r"(?:delivery country|destination country|lieferland|目的[国國])", re.I,
+)
+_RFQ_MARKET = re.compile(
+    rf"^{_RFQ_BUYER}\s*[:：]\s*(?P<buyer>.+?)\s*[|·;；]\s*"
+    rf"(?P<label>{_RFQ_DESTINATION})\s*[:：]\s*(?P<destination>.+)$", re.I,
+)
+_RFQ_CONTACT = re.compile(
+    r"(?:^|·\s*)(?:purchasing contact|buyer contact|ansprechpartner(?:in)?|"
+    r"[买買]方[联聯][络絡]人|[采採][购購][联聯][络絡]人)\s*[:：]?\s*(?P<name>.*)$", re.I,
+)
+_RFQ_UNIT = r"(?P<unit>m[³3]/h|l/min|gpm|kw|w|bar|psi|mpa|rpm)"
+_RFQ_VALUE = rf"(?P<value>\d+(?:\.\d+)?)\s*{_RFQ_UNIT}"
+_RFQ_METRIC = r"(?P<metric>water flow|flow rate|flow|förderstrom|durchfluss|流量|功率|pressure)"
+_RFQ_MINIMA = (
+    re.compile(
+        rf"\b{_RFQ_METRIC}\b.*?\b(?:at least|minimum|no less than|mindestens)\b"
+        rf"\s*{_RFQ_VALUE}\s+(?:at|under|bei)\s+(?P<condition>[^.;。；]+)[.。]?$", re.I,
+    ),
+    re.compile(
+        rf"(?:在|于|於)\s*(?P<condition>[^,，。；]+?)\s*[时時]\s*[,，]\s*"
+        rf"最低{_RFQ_METRIC}(?:[为為]|需[达達])"
+        rf"\s*{_RFQ_VALUE}[.。]?$", re.I,
+    ),
+)
+_RFQ_DOCUMENT_REQUEST = re.compile(
+    r"(?:^|(?<=[.!?。；])\s*)(?:(?:please\s+)?(?:provide|submit|include)\s+|"
+    r"bitte\s+.*(?:einreichen|beilegen)|(?:[请請]|[须須])?(?:提供|提交))", re.I,
+)
+_RFQ_QUALIFIED = re.compile(
+    r"\b(?:optional|if available|if applicable|up to|not required|must not|reference only|"
+    r"historical|nominal|estimated)\b"
+    r"|[选選]配|如有|如适用|如適用|不[须須]|不要求|[仅僅]供参考|[僅]供參考", re.I,
+)
+
+
+def _structured_website_enquiry(parsed: ParsedEvidence) -> Enquiry | None:
+    """Read only explicit, sourced requirements from a complete structured RFQ."""
+    from app.services.purchase_schedule import parse_purchase_lines
+
+    if not parsed.pages or parsed.incomplete_pages:
+        return None
+    first_lines = [line.strip() for line in parsed.pages[0][1].splitlines() if line.strip()][:12]
+    if not any(_RFQ_HEADING.match(line) for line in first_lines) or any(
+        _RFQ_REPORT_HEADING.match(line) for line in first_lines
+    ):
+        return None
+    lines = list(dict.fromkeys(
+        line.strip() for _, page in parsed.pages for line in page.splitlines()
+        if line.strip() and "[unclear]" not in line
+    ))
+    request = next((line for line in lines if _RFQ_REQUEST.match(line)), None)
+    buyer_market = _rfq_buyer_market(parsed, lines)
+    items = parse_purchase_lines(parsed)
+    if (
+        not request or not _quoted(parsed, request) or buyer_market is None or not items
+        or any(not _quoted(parsed, row["quote"]) for row in items)
+    ):
+        return None
+    buyer, country, market_quote = buyer_market
+    models = tuple(dict.fromkeys(row["model"] for row in items))
+    criteria, documents = _rfq_requirements(parsed, lines, models)
+    if not (criteria or documents) or len(criteria) > 6 or len(documents) > 6:
+        return None
+    contact, contact_quote = _rfq_contact(parsed)
+    try:
+        enquiry = Enquiry(
+            buyer=buyer, country=country, market_quote=market_quote, request_quote=request,
+            buyer_contact=contact, buyer_contact_quote=contact_quote,
+            criterion=criteria[0] if criteria else None, additional_criteria=criteria[1:],
+            documents=documents,
+        )
+        return _validated_enquiry(parsed, EnquiryResult(enquiry=enquiry).model_dump_json())
+    except (APIError, ValidationError):
+        return None
+
+
+def _rfq_buyer_market(parsed: ParsedEvidence, lines: list[str]) -> tuple[str, str, str] | None:
+    combined = [
+        (match["buyer"], match["label"], match["destination"], line)
+        for line in lines if (match := _RFQ_MARKET.fullmatch(line))
+    ]
+    if not combined:
+        buyer_field = re.compile(rf"^{_RFQ_BUYER}\s*[:：]\s*(.+)$", re.I)
+        market_field = re.compile(rf"^({_RFQ_DESTINATION})\s*[:：]\s*(.+)$", re.I)
+        for _, page in parsed.pages:
+            page_lines = page.splitlines()
+            for index, line in enumerate(page_lines[:-1]):
+                buyer = buyer_field.fullmatch(line.strip())
+                market = market_field.fullmatch(page_lines[index + 1].strip())
+                if buyer and market:
+                    quote = "\n".join(page_lines[index:index + 2])
+                    combined.append((buyer[1], market[1], market[2], quote))
+    normalized = {}
+    for buyer, label, destination, quote in combined:
+        country = destination.strip().rstrip(".。")
+        if not _RFQ_COUNTRY_LABEL.fullmatch(label):
+            country = country.rsplit(",", 1)[-1].strip()
+            if market_key(country) not in MARKETS:
+                continue
+        normalized.setdefault((_normalized(buyer), market_key(country)), (buyer, country, quote))
+    return next(iter(normalized.values())) if len(normalized) == 1 else None
+
+
+def _rfq_contact(parsed: ParsedEvidence) -> tuple[str | None, str | None]:
+    candidates = {}
+    for _, page in parsed.pages:
+        lines = page.splitlines()
+        for index, line in enumerate(lines):
+            match = _RFQ_CONTACT.search(line.strip())
+            if match is None:
+                continue
+            raw = match["name"].strip()
+            if raw:
+                quote = line.strip()
+            elif index + 1 < len(lines):
+                raw = lines[index + 1].strip()
+                quote = "\n".join(lines[index:index + 2])
+            else:
+                continue
+            name = re.split(r"\s+/\s+|[,，。；]", raw, maxsplit=1)[0].strip()
+            if re.fullmatch(r"[^\W\d_][^\W\d_\n]*(?:[ .’'-][^\W\d_]+)*", name):
+                candidates.setdefault(_normalized(name), (name, quote))
+    return next(iter(candidates.values())) if len(candidates) == 1 else (None, None)
+
+
+def _rfq_requirements(
+    parsed: ParsedEvidence, lines: list[str], models: tuple[str, ...],
+) -> tuple[list[Measurement], list[DocumentClause]]:
+    criteria = []
+    documents = []
+    for quote in lines:
+        if len(quote) > 650 or _RFQ_QUALIFIED.search(quote):
+            continue
+        explicit_models = [
+            model for model in models
+            if re.search(rf"(?<![\w.-]){re.escape(model)}(?![\w-])", quote, re.I)
+        ]
+        measure = next((match for pattern in _RFQ_MINIMA if (match := pattern.search(quote))), None)
+        if len(explicit_models) == 1 and measure:
+            try:
+                candidate = Measurement(
+                    model=explicit_models[0], metric=measure["metric"],
+                    value=float(measure["value"]), unit=measure["unit"],
+                    conditions=[measure["condition"]], quote=quote,
+                )
+            except ValidationError:
+                continue
+            if not _measurement_issue(parsed, candidate, minimum=True):
+                criteria.append(candidate)
+        clauses = re.split(r"(?<=[.!?])\s+|[。！？；;]", quote)
+        for clause in clauses:
+            if not _RFQ_DOCUMENT_REQUEST.match(clause.strip()):
+                continue
+            for kind, terms in DOCUMENT_TERMS.items():
+                if not re.search(terms, clause, re.I):
+                    continue
+                language = re.search(
+                    r"\b(?:English|German|Chinese|French)\b|英[文語语]", clause, re.I,
+                )
+                candidate = DocumentClause(
+                    kind=kind, model=explicit_models[0] if len(explicit_models) == 1 else None,
+                    language=language[0] if language else None, quote=clause.strip(),
+                )
+                if _supports_document(parsed, candidate, requested=True):
+                    documents.append(candidate)
+    return criteria, documents
 
 
 def _market_matches_text(country: str, source: str) -> bool:

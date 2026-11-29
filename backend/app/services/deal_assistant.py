@@ -35,6 +35,7 @@ from app.integrations.feishu_documents import (
     _persist_trade_check,
     apply_report,
     classify_upload,
+    classify_website_rfq,
     extract_enquiry,
     propose_revision,
 )
@@ -124,15 +125,28 @@ def reply(
                 db, actor, provider, text, thread=deal, plan=inspection_plan,
             ),
         )
-    if deal is None and references and re.search(
-        r"^(?:那|这笔|这单|它|and\b|then\b|what about (?:it|that))", text, re.I,
-    ):
-        if len(references) == 1:
+    if deal is None and references:
+        selected = next((target for target in references if text.strip() == target.title), None)
+        is_reference = re.search(
+            r"^(?:那|这笔|这单|它|所以.{0,20}放行|把工程和清关|and\b|then\b|what about (?:it|that))",
+            text,
+            re.I,
+        )
+        if selected is not None:
+            deal = selected
+            text += " 下一步是什么？"
+        elif is_reference and len(references) == 1:
             deal = references[0]
-        else:
-            return AssistantReply("你指的是哪笔商机？", {"sources": [
-                {"label": target.title, "url": f"/twins/{target.id}"} for target in references
-            ]})
+        elif is_reference:
+            return AssistantReply(
+                "你指的是哪笔商机？",
+                {
+                    "sources": [
+                        {"label": target.title, "url": f"/twins/{target.id}"}
+                        for target in references
+                    ]
+                },
+            )
     waiting = {}
     if deal is not None and actor.role in {"owner", "editor"}:
         waiting = {
@@ -513,10 +527,9 @@ def upload(
         return AssistantReply(
             finding.explanation, attachment_result(db, updated, digest, finding.status)
         )
-    if confirmed_enquiry:
-        purpose, enquiry = "enquiry", extract_enquiry(provider, parsed)
-    else:
-        purpose, enquiry = classify_upload(provider, parsed)
+    purpose, enquiry = classify_website_rfq(
+        provider, parsed, confirmed_enquiry=confirmed_enquiry,
+    )
     if purpose == "evidence":
         file = WorkspaceFile(
             workspace_id=actor.workspace_id, uploaded_by=actor.user_id, private_to=actor.user_id,
