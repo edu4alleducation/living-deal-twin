@@ -8,6 +8,15 @@ from hashlib import sha256
 from pathlib import Path
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
 
+from demo_portfolio_data import PROJECTS
+from demo_seed_knowledge import (
+    load_catalog_files,
+    publish_catalog_knowledge,
+    publish_project_files,
+    select_manufacturer,
+)
+from sqlalchemy import delete, select
+
 from app.auth import Identity
 from app.config import get_settings
 from app.db.models import (
@@ -49,8 +58,6 @@ from app.services.purchase_schedule import (
     parse_purchase_lines,
     record_purchase_schedule,
 )
-from demo_portfolio_data import PROJECTS
-from sqlalchemy import select
 
 PERFORMANCE = {
     "MW-26041": (96, "m3/h", "29 m head"),
@@ -89,7 +96,7 @@ def snapshot(db, workspace_id, source_system, external_id, digest, stamp):
         external_id=external_id,
         content_sha256=digest,
         retrieved_at=stamp,
-        provenance="provided",
+        provenance="synthetic",
     )
     db.add(source)
     db.flush()
@@ -99,13 +106,9 @@ def snapshot(db, workspace_id, source_system, external_id, digest, stamp):
 def attach(db, deal, path, quote, summary, stamp):
     data = path.read_bytes()
     parsed = parse_enquiry_pdf(data)
-    page = next(
-        index for index, text in parsed.pages if quote in " ".join(text.split())
-    )
+    page = next(index for index, text in parsed.pages if quote in " ".join(text.split()))
     digest = sha256(data).hexdigest()
-    source = snapshot(
-        db, deal.workspace_id, "procurement_document", path.name, digest, stamp
-    )
+    source = snapshot(db, deal.workspace_id, "procurement_document", path.name, digest, stamp)
     evidence = Evidence(
         id=uuid4(),
         workspace_id=deal.workspace_id,
@@ -143,6 +146,9 @@ def supplier_evidence(db, deal, filename, quote, stamp):
         .order_by(ProductDocument.version.desc())
         .limit(1)
     ).one()
+    evidence_id = uuid5(deal.id, f"catalog:{report.id}:{quote}")
+    if existing := db.get(Evidence, evidence_id):
+        return existing
     page = next(
         index
         for index, text in parse_enquiry_pdf(report.data).pages
@@ -152,7 +158,7 @@ def supplier_evidence(db, deal, filename, quote, stamp):
         db, deal.workspace_id, "product_document", str(report.id), report.digest, stamp
     )
     evidence = Evidence(
-        id=uuid4(),
+        id=evidence_id,
         workspace_id=deal.workspace_id,
         deal_id=deal.id,
         source_snapshot_id=source.id,
@@ -166,6 +172,259 @@ def supplier_evidence(db, deal, filename, quote, stamp):
     return evidence
 
 
+def refresh_project_knowledge(db, workspace, deals, actor, folder, stamp):
+    """Refresh inspectable files and sources without changing any scenario decision."""
+    from seed_profile_demo import seed_workspace_profiles
+
+    from app.db.workflows import CaseJob
+    from app.integrations.feishu_documents import (
+        Measurement,
+        _explicit_observations,
+        _same_test,
+        meets_threshold,
+    )
+
+    for project, deal in zip(PROJECTS, deals, strict=True):
+        performance_status = None
+        for document in db.scalars(
+            select(EvidenceDocument).where(
+                EvidenceDocument.workspace_id == workspace.id,
+                EvidenceDocument.deal_id == deal.id,
+            )
+        ):
+            path = folder / document.filename
+            if not path.is_file():
+                continue
+            data = path.read_bytes()
+            digest = sha256(data).hexdigest()
+            if digest == document.digest:
+                continue
+            parsed = parse_enquiry_pdf(data)
+            previous = db.get(Evidence, document.id).source_snapshot_id
+            source = snapshot(db, workspace.id, "procurement_document", path.name, digest, stamp)
+            for evidence in db.scalars(
+                select(Evidence).where(
+                    Evidence.deal_id == deal.id,
+                    Evidence.source_snapshot_id == previous,
+                )
+            ):
+                evidence.page_index = next(
+                    page
+                    for page, value in parsed.pages
+                    if " ".join(evidence.quote.split()) in " ".join(value.split())
+                )
+                evidence.source_snapshot_id = source.id
+            document.local_bytes = data
+            document.storage_key = None
+            document.digest = digest
+        publish_project_files(db, workspace, actor, deal, project, folder)
+        if report := REPORTS.get(project.reference):
+            finding = db.scalars(
+                select(Finding).where(
+                    Finding.workspace_id == workspace.id,
+                    Finding.deal_id == deal.id,
+                    Finding.check_key == "enquiry_performance",
+                    Finding.is_current.is_(True),
+                )
+            ).one()
+            evidence = supplier_evidence(db, deal, *report, stamp)
+            db.execute(
+                delete(FindingEvidence).where(
+                    FindingEvidence.finding_id == finding.id,
+                    FindingEvidence.relation == "supports",
+                    FindingEvidence.evidence_id != evidence.id,
+                )
+            )
+            if not db.scalar(
+                select(FindingEvidence.id).where(
+                    FindingEvidence.finding_id == finding.id,
+                    FindingEvidence.evidence_id == evidence.id,
+                    FindingEvidence.relation == "supports",
+                )
+            ):
+                db.add(
+                    FindingEvidence(
+                        id=uuid4(),
+                        workspace_id=workspace.id,
+                        deal_id=deal.id,
+                        finding_id=finding.id,
+                        evidence_id=evidence.id,
+                        relation="supports",
+                    )
+                )
+            db.flush()
+            requirement = db.get(Requirement, finding.requirement_id)
+            criterion = Measurement.model_validate(requirement.rule_inputs_json)
+            # These fixture sources were already reviewed. Read every explicit
+            # observation, selecting the required condition, rather than asking
+            # the single-observation upload fallback to interpret a whole curve.
+            outcomes = []
+            for linked in db.scalars(select(Evidence).join(
+                FindingEvidence, FindingEvidence.evidence_id == Evidence.id
+            ).where(FindingEvidence.finding_id == finding.id)):
+                source = db.get(SourceSnapshot, linked.source_snapshot_id)
+                document = db.get(EvidenceDocument, linked.id)
+                catalog_document = (
+                    db.get(ProductDocument, UUID(source.external_id))
+                    if source.source_system == "product_document" else None
+                )
+                data = catalog_document.data if catalog_document else (
+                    document.local_bytes if document else None
+                )
+                if not data:
+                    continue
+                parsed = parse_enquiry_pdf(data)
+                outcomes.extend(
+                    meets_threshold(criterion, observed)
+                    for observed in _explicit_observations(parsed, (criterion,))
+                    if _same_test(criterion, observed)
+                )
+            if not outcomes:
+                raise ValueError(f"No comparable report after refreshing {project.reference}.")
+            finding.status = (
+                "met" if all(outcomes) else "not_met" if not any(outcomes) else "unresolved"
+            )
+            finding.explanation = EXPLANATIONS[project.reference]
+            finding.evaluated_at = stamp
+            performance_status = finding.status
+        if project.reference == "TC-26-087":
+            seed_controller_requirement(db, deal, stamp)
+        if record_for(deal).completion or (project.stage == "won" and performance_status == "met"):
+            deal.recommendation_state = "ready_for_next_step"
+            deal.recommendation_main_blocker = None
+            deal.recommendation_summary = (
+                "两批共六台控制柜已全部签收。" if record_for(deal).completion
+                else EXPLANATIONS[project.reference]
+            )
+        elif project.reference == "NK-26118":
+            deal.recommendation_state = "clarify_and_prepare"
+            deal.recommendation_main_blocker = EXPLANATIONS[project.reference]
+            deal.recommendation_summary = EXPLANATIONS[project.reference]
+        # Runtime catalog jobs must not later reapply an obsolete format-only
+        # invalidation after this controlled source refresh has resolved it.
+        for job in db.scalars(select(CaseJob).where(
+            CaseJob.deal_id == deal.id, CaseJob.kind == "catalog_reassessment",
+            CaseJob.status == "queued",
+        )):
+            identifiers = (job.result_payload or {}).get("findings", [])
+            if identifiers and all(
+                (current := db.get(Finding, UUID(value))) is None
+                or not current.is_current or current.status != "stale"
+                for value in identifiers
+            ):
+                job.status = "cancelled"
+    seed_workspace_profiles(db, workspace)
+
+
+def seed_controller_requirement(db, deal, stamp):
+    """Keep the completed cabinet order's technical manual review inspectable too."""
+    clause_quote = "Please provide the English operating manual for model HL-C90."
+    support_quote = "Terminal pair TB4.01 and TB4.02 provides a volt-free common alarm output."
+    identifier = uuid5(deal.id, "portfolio:hl-c90-manual")
+    requirement = db.get(Requirement, identifier)
+    finding_id = uuid5(deal.id, "portfolio:hl-c90-manual:finding")
+    if requirement is not None:
+        finding_id = db.scalars(select(Finding.id).where(
+            Finding.requirement_id == requirement.id, Finding.is_current.is_(True)
+        )).one()
+    if requirement is None:
+        source_id = db.get(Opportunity, deal.opportunity_id).source_snapshot_id
+        rfq = db.scalars(
+            select(EvidenceDocument)
+            .join(Evidence, Evidence.id == EvidenceDocument.id)
+            .where(
+                Evidence.deal_id == deal.id,
+                Evidence.source_snapshot_id == source_id,
+            )
+        ).first()
+        parsed = parse_enquiry_pdf(rfq.local_bytes)
+        page = next(page for page, value in parsed.pages if clause_quote in " ".join(value.split()))
+        clause = Evidence(
+            id=uuid5(deal.id, "portfolio:hl-c90-manual:clause"),
+            workspace_id=deal.workspace_id,
+            deal_id=deal.id,
+            source_snapshot_id=source_id,
+            quote=clause_quote,
+            summary="英文手册与报警接口要求",
+            page_index=page,
+            locator=rfq.filename,
+        )
+        db.add(clause)
+        db.flush()
+        requirement = Requirement(
+            id=identifier,
+            workspace_id=deal.workspace_id,
+            deal_id=deal.id,
+            label="HL-C90 · 英文操作手册与公共报警端子说明",
+            type="technical",
+            applicability="applicable",
+            rule_type="buyer_document",
+            rule_inputs_json={
+                "kind": "manual",
+                "model": "HL-C90",
+                "language": "English",
+                "quote": clause_quote,
+            },
+            clause_evidence_id=clause.id,
+            review_status="accepted",
+        )
+        db.add(requirement)
+        db.flush()
+        db.add(
+            Finding(
+                id=finding_id,
+                workspace_id=deal.workspace_id,
+                deal_id=deal.id,
+                requirement_id=identifier,
+                check_key="buyer_document_hlc90_manual",
+                kind="requirement",
+                status="met",
+                evaluated_at=stamp,
+                created_revision=deal.revision,
+                explanation="已复核英文操作手册及 TB4.01/TB4.02 无源公共报警输出说明。",
+            )
+        )
+        db.flush()
+        db.add(
+            FindingEvidence(
+                id=uuid4(),
+                workspace_id=deal.workspace_id,
+                deal_id=deal.id,
+                finding_id=finding_id,
+                evidence_id=clause.id,
+                relation="context",
+            )
+        )
+    support = supplier_evidence(db, deal, "HL-C90-english-manual-rev-a.pdf", support_quote, stamp)
+    current_finding = db.get(Finding, finding_id)
+    current_finding.status = "met"
+    current_finding.explanation = "已复核英文操作手册及 TB4.01/TB4.02 无源公共报警输出说明。"
+    current_finding.evaluated_at = stamp
+    db.execute(
+        delete(FindingEvidence).where(
+            FindingEvidence.finding_id == finding_id,
+            FindingEvidence.relation == "supports",
+            FindingEvidence.evidence_id != support.id,
+        )
+    )
+    if not db.scalar(
+        select(FindingEvidence.id).where(
+            FindingEvidence.finding_id == finding_id,
+            FindingEvidence.evidence_id == support.id,
+        )
+    ):
+        db.add(
+            FindingEvidence(
+                id=uuid4(),
+                workspace_id=deal.workspace_id,
+                deal_id=deal.id,
+                finding_id=finding_id,
+                evidence_id=support.id,
+                relation="supports",
+            )
+        )
+
+
 def delivery_record(old, actor, project, stamp, slot_labels):
     prior = record_for(old)
     receipt = lambda text: Receipt(actor=actor.user_id, at=stamp, text=text)
@@ -174,9 +433,7 @@ def delivery_record(old, actor, project, stamp, slot_labels):
             "buyer_timezone": "Europe/Berlin" if prior.disruption else "Europe/Paris",
             "freight": [
                 item.model_copy(update={"label": label})
-                for item, label in zip(
-                    prior.inputs.freight, ("优先空运", "次日空运"), strict=False
-                )
+                for item, label in zip(prior.inputs.freight, ("优先空运", "次日空运"), strict=False)
             ],
         }
     )
@@ -184,15 +441,9 @@ def delivery_record(old, actor, project, stamp, slot_labels):
     if prior.disruption:
         original = prior.disruption.slot
         disruption = Disruption(
-            slot=original.model_copy(
-                update={"label": slot_labels[original.start.isoformat()]}
-            ),
-            reported=receipt(
-                "买方现场验收工程师行程有变，原预约无法到场；到货期限维持不变。"
-            ),
-            buyer_video_declined=receipt(
-                "买方要求现场见证泵组联动，暂不接受视频替代。"
-            ),
+            slot=original.model_copy(update={"label": slot_labels[original.start.isoformat()]}),
+            reported=receipt("买方现场验收工程师行程有变，原预约无法到场；到货期限维持不变。"),
+            buyer_video_declined=receipt("买方要求现场见证泵组联动，暂不接受视频替代。"),
         )
     return DeliveryRecord(
         quote=receipt(f"已批准 {project.reference} 报价"),
@@ -225,12 +476,8 @@ def portfolio_buyer(db, workspace, project):
     return buyer
 
 
-def reconcile_portfolio_buyer(
-    db, workspace, deals, project, folder, stamp, actor, settings
-):
-    deal_id = uuid5(
-        NAMESPACE_URL, f"{workspace.id}/portfolio/2026-11/{project.reference}"
-    )
+def reconcile_portfolio_buyer(db, workspace, deals, project, folder, stamp, actor, settings):
+    deal_id = uuid5(NAMESPACE_URL, f"{workspace.id}/portfolio/2026-11/{project.reference}")
     deal = next(row for row in deals if row.id == deal_id)
     opportunity = db.get(Opportunity, deal.opportunity_id)
     if opportunity is None or opportunity.external_id != project.reference:
@@ -247,8 +494,9 @@ def reconcile_portfolio_buyer(
     old_source = str(opportunity.source_snapshot_id)
     pdf = folder / f"{project.reference}-procurement-brief.pdf"
     data = pdf.read_bytes()
+    parsed = parse_enquiry_pdf(data)
     digest = sha256(data).hexdigest()
-    lines = parse_purchase_lines(parse_enquiry_pdf(data))
+    lines = parse_purchase_lines(parsed)
     baseline = deepcopy(workspace.setup[BASELINE])
     rows = baseline["rows"]
     schedule_event = next(
@@ -259,9 +507,7 @@ def reconcile_portfolio_buyer(
     schedule_items = schedule_event["payload_json"]["items"]
     source = db.get(SourceSnapshot, opportunity.source_snapshot_id)
     same_pdf = source.content_sha256 == digest
-    same_schedule = [item["quote"] for item in schedule_items] == [
-        line["quote"] for line in lines
-    ]
+    same_schedule = [item["quote"] for item in schedule_items] == [line["quote"] for line in lines]
     if (
         party.company_id == buyer.id
         and opportunity.buyer_label == buyer.legal_name
@@ -270,21 +516,22 @@ def reconcile_portfolio_buyer(
     ):
         return False
     if not same_pdf:
-        source = snapshot(
-            db, workspace.id, "procurement_document", pdf.name, digest, stamp
-        )
+        source = snapshot(db, workspace.id, "procurement_document", pdf.name, digest, stamp)
     for row in rows["deal_parties"]:
         if row["deal_id"] == str(deal_id) and row["role"] == "buyer":
             row["company_id"] = str(buyer.id)
     for row in rows["evidence"]:
         if row["deal_id"] == str(deal_id) and row["source_snapshot_id"] == old_source:
             row["source_snapshot_id"] = str(source.id)
+            row["page_index"] = next(
+                page
+                for page, value in parsed.pages
+                if " ".join(row["quote"].split()) in " ".join(value.split())
+            )
     for row in rows["evidence_documents"]:
         if row["deal_id"] == str(deal_id) and row["filename"] == pdf.name:
             row.update(digest=digest, local_bytes=b64encode(data).decode("ascii"))
-    line_evidence = {
-        row["id"]: row for row in rows["evidence"] if row["deal_id"] == str(deal_id)
-    }
+    line_evidence = {row["id"]: row for row in rows["evidence"] if row["deal_id"] == str(deal_id)}
     for item, line in zip(schedule_items, lines, strict=True):
         assert (item["model"], item["quantity"]) == (line["model"], line["quantity"])
         item.update(line)
@@ -311,9 +558,7 @@ def create_project(
     model = project.items[0][0]
     buyer = portfolio_buyer(db, workspace, project)
     deal = Deal(
-        id=uuid5(
-            NAMESPACE_URL, f"{workspace.id}/portfolio/2026-11/{project.reference}"
-        ),
+        id=uuid5(NAMESPACE_URL, f"{workspace.id}/portfolio/2026-11/{project.reference}"),
         workspace_id=workspace.id,
         manufacturer_company_id=manufacturer_id,
         product_id=products[model].id,
@@ -396,9 +641,7 @@ def create_project(
         label=project.requirement,
         type="technical" if performance else "delivery",
         applicability="applicable",
-        rule_type="documented_minimum_performance"
-        if performance
-        else "documented_reference",
+        rule_type="documented_minimum_performance" if performance else "documented_reference",
         rule_inputs_json=rule,
         clause_evidence_id=clause.id,
         review_status="proposed" if project.reference == "MW-26041" else "accepted",
@@ -462,9 +705,7 @@ def create_project(
         )
     )
     if old:
-        deal.delivery = delivery_record(old, actor, project, stamp, labels).model_dump(
-            mode="json"
-        )
+        deal.delivery = delivery_record(old, actor, project, stamp, labels).model_dump(mode="json")
     return deal
 
 
@@ -529,9 +770,7 @@ def booked_windows(db, workspace):
     return sorted(
         (slot.start, slot.end)
         for order in schedule(db, workspace).orders
-        if (
-            slot := order.assignment.slot if order.assignment else order.infeasible_slot
-        )
+        if (slot := order.assignment.slot if order.assignment else order.infeasible_slot)
     )
 
 
@@ -567,9 +806,7 @@ def seed(workspace_id, folder, apply):
         }:
             raise ValueError("Reset rehearsal cases before replacing the baseline.")
         new_refs = {
-            uuid5(
-                NAMESPACE_URL, f"{workspace.id}/portfolio/2026-11/{project.reference}"
-            )
+            uuid5(NAMESPACE_URL, f"{workspace.id}/portfolio/2026-11/{project.reference}")
             for project in PROJECTS
         }
         already_seeded = {row.id for row in current} == new_refs
@@ -589,31 +826,41 @@ def seed(workspace_id, folder, apply):
             db.get(User, owner.user_id).auth_subject,
         )
         stamp = utc_now()
+        manufacturer_id = UUID(setup["demo_catalog_company_id"])
+        company = db.get(Company, manufacturer_id)
+        products = {
+            row.sku: row
+            for row in db.scalars(
+                select(Product).where(
+                    Product.workspace_id == workspace.id,
+                    Product.manufacturer_company_id == manufacturer_id,
+                )
+            )
+        }
+        library = folder.parent / "Company library"
+        if not library.is_dir():
+            raise ValueError("Generate the complete catalog beside the Portfolio documents folder.")
+        select_manufacturer(db, workspace, company)
+        for product in products.values():
+            paths = sorted(library.glob(f"{product.sku}-*-rev-*.pdf"))
+            if not paths:
+                raise ValueError(f"Missing supplier documents for {product.sku}.")
+            load_catalog_files(db, actor, product, paths)
         if already_seeded:
-            new = current
+            by_id = {deal.id: deal for deal in current}
+            new = [
+                by_id[uuid5(NAMESPACE_URL, f"{workspace.id}/portfolio/2026-11/{project.reference}")]
+                for project in PROJECTS
+            ]
         else:
             previous = [row for row in current if row.commercial_stage == "won"]
             disrupted, confirmed = sorted(
                 previous, key=lambda row: not bool(record_for(row).disruption)
             )
-            assert (
-                record_for(disrupted).disruption
-                and not record_for(confirmed).disruption
-            )
-            manufacturer_id = UUID(setup["demo_catalog_company_id"])
-            products = {
-                row.sku: row
-                for row in db.scalars(
-                    select(Product).where(
-                        Product.workspace_id == workspace.id,
-                        Product.manufacturer_company_id == manufacturer_id,
-                    )
-                )
-            }
+            assert record_for(disrupted).disruption and not record_for(confirmed).disruption
             labels = {item["start"]: "泵组验收台" for item in workspace.test_slots}
             workspace.test_slots = [
-                {**item, "label": labels[item["start"]]}
-                for item in workspace.test_slots
+                {**item, "label": labels[item["start"]]} for item in workspace.test_slots
             ]
             new = []
             for project in PROJECTS:
@@ -653,7 +900,16 @@ def seed(workspace_id, folder, apply):
                 buyer_changed |= reconcile_portfolio_buyer(
                     db, workspace, new, project, folder, stamp, actor, settings
                 )
+            publish_catalog_knowledge(db, workspace, company, actor)
             if record_for(tembusu).completion:
+                refresh_project_knowledge(db, workspace, new, actor, folder, stamp)
+                workspace.setup = {
+                    key: value
+                    for key, value in workspace.setup.items()
+                    if key not in {BASELINE, "demo_reset_revisions"}
+                }
+                db.flush()
+                capture_baseline(db, workspace.id, [deal.id for deal in new])
                 assert booked_windows(db, workspace) == before
                 if apply:
                     db.flush()
@@ -663,16 +919,17 @@ def seed(workspace_id, folder, apply):
                 else:
                     print("Portfolio already provisioned.")
                 return
+        if not already_seeded:
+            publish_catalog_knowledge(db, workspace, company, actor)
         complete_tembusu(db, tembusu, actor, folder, stamp)
+        refresh_project_knowledge(db, workspace, new, actor, folder, stamp)
         workspace.setup = {
             key: value
             for key, value in workspace.setup.items()
             if key not in {BASELINE, "demo_reset_revisions"}
         }
         db.flush()
-        assert booked_windows(db, workspace) == before, (
-            "Existing inspection windows would move"
-        )
+        assert booked_windows(db, workspace) == before, "Existing inspection windows would move"
         capture_baseline(db, workspace.id, [deal.id for deal in new])
         if settings.feishu_calendar_id and settings.feishu_workspace_id == workspace_id:
             anchor = db.scalars(
