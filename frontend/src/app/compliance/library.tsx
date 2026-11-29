@@ -52,6 +52,7 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
   const [linkItem, setLinkItem] = useState<ComplianceLibraryItem>();
   const [lastAdded, setLastAdded] = useState<string>();
   const menuButton = useRef<HTMLButtonElement>(null);
+  const resultsRef = useRef<HTMLDivElement>(null);
   const tabId = useId();
   const official = scope === "official";
   const method = official ? "searchComplianceReferences" : "searchCompliance";
@@ -89,6 +90,10 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
   }, [args, key, official, page, pageKey, visible, workspaceArgs]);
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
+
+  useEffect(() => {
+    resultsRef.current?.scrollTo({ top: 0 });
+  }, [pageKey, page]);
 
   function onAdded(item: ComplianceLibraryItem) {
     setScope("workspace");
@@ -157,11 +162,11 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
                 document.getElementById(`${tabId}-${next}`)?.focus();
               }}>{label}</button>)}
         </div>
-        <div role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${scope}`} tabIndex={0}>
+        <div className={styles.tabPanel} role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${scope}`}>
           {lastAdded ? <p className={styles.notice} role="status">
             已添加 · {lastAdded}<button type="button" aria-label="关闭添加提示" onClick={() => setLastAdded(undefined)}><Icon name="close" size={14} /></button>
           </p> : null}
-          <div role="region" aria-label="合规资料结果" aria-busy={!current}>
+          <div ref={resultsRef} className={styles.results} role="region" aria-label="合规资料结果" aria-busy={!current} tabIndex={0}>
             {!current ? <p className={styles.state} role="status">正在读取资料…</p>
               : current.error ? <p className={styles.state} role="alert">{current.error} <button type="button" onClick={() => invalidateApiRead(method, readArgs)}>重试</button></p>
               : data?.items.length ? <ul className={styles.list}>

@@ -143,6 +143,12 @@ button.rowTitle:hover { color: #8bc5ff; }
 .pagination { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; margin-top: .6rem; color: var(--muted); }
 .pagination button { width: 2rem; height: 2rem; border: 0; border-radius: .3rem; background: transparent; color: var(--text); cursor: pointer; font-size: 1.15rem; }
 .pagination button:disabled { opacity: .35; cursor: default; }
+@media (width > 60rem) and (height >= 36rem) {
+  .library, .tabPanel { display: flex; min-height: 0; flex-direction: column; }
+  .tabPanel, .results { min-height: 0; flex: 1; }
+  .results { overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
+  .row:nth-child(n+4):nth-last-child(-n+3) .preview { top: auto; bottom: calc(100% + .25rem); }
+}
 @media (max-width: 36rem) {
   .toolbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .toolbar .search { grid-column: 1 / -1; }

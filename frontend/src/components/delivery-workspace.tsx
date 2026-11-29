@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import workspaceStyles from "@/app/compliance/workspace.module.css";
 import { Dropdown } from "@/components/dropdown";
 import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
@@ -1001,7 +1002,7 @@ function CalendarEditor({ slots, save, close }: {
   const [rows, setRows] = useState<({ key: string; slot?: Slot })[]>(() =>
     slots.length ? slots.map((slot, index) => ({ key: String(index), slot })) : [{ key: "first" }],
   );
-  return <Editor title="共享验收台时段" onClose={close} onSave={data => save(rows.map(({ key }) => ({
+  return <Editor title="全部验收时段" onClose={close} onSave={data => save(rows.map(({ key }) => ({
     label: String(data.get(`label-${key}`)), start: fromLocal(data.get(`start-${key}`)),
     end: fromLocal(data.get(`end-${key}`)),
   })))}>
@@ -1113,15 +1114,21 @@ function reservedOrdersByStart(schedule: Schedule) {
   }));
 }
 
-function DeliveryCalendar({ schedule, canWrite, refresh }: {
+function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
   schedule: Schedule; canWrite: boolean; refresh: () => Promise<void>;
+  updateCalendar: (slots: Slot[], previousSlots: Slot[]) => Promise<void>;
 }) {
   const [today] = useState(() => benchDay.format(new Date()));
   const [rangeStart, setRangeStart] = useState(() => weekOf(today));
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editingOrder, setEditingOrder] = useState<string | null>(null);
+  const [calendarDraft, setCalendarDraft] = useState<Slot[] | null>(null);
+  const [calendarSaving, setCalendarSaving] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
+  const editor = useRef<HTMLDivElement>(null);
+  const manageButtonId = useId();
   const titleId = useId();
+  const rangeId = useId();
   const days = Array.from({ length: calendarDayCount }, (_, index) => shiftDay(rangeStart, index));
   const rangeEnd = days[days.length - 1];
   const ordersByStart = reservedOrdersByStart(schedule);
@@ -1134,24 +1141,40 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
   }
   const selectedSlots = selectedDay ? slotsByDay.get(selectedDay) ?? [] : [];
 
+  useEffect(() => {
+    if (calendarDraft) editor.current?.querySelector("input")?.focus();
+  }, [calendarDraft]);
+
   function openDay(day: string) {
     setSelectedDay(day);
     dialog.current?.showModal();
   }
 
+  function closeCalendarEditor() {
+    setCalendarDraft(null);
+    requestAnimationFrame(() => document.getElementById(manageButtonId)?.focus());
+  }
+
+  async function saveCalendar(slots: Slot[]) {
+    if (!calendarDraft) return;
+    setCalendarSaving(true);
+    try {
+      await updateCalendar(slots, calendarDraft);
+    } finally {
+      setCalendarSaving(false);
+    }
+  }
+
   return <div className={styles.calendar}>
+    <p id={rangeId} className="sr-only" role="status">{rangeStart} 至 {rangeEnd}</p>
     <div className={styles.rangeHeader}>
-      <h3 className="font-semibold tabular-nums text-white" aria-live="polite">{rangeStart} 至 {rangeEnd}</h3>
-      <div className="flex gap-2">
-        <Button tone="quiet" aria-label="前四周" onClick={() => setRangeStart(day => shiftDay(day, -calendarDayCount))}>←</Button>
-        <Button tone="quiet" onClick={() => setRangeStart(weekOf(benchDay.format(new Date())))}>今天</Button>
-        <Button tone="quiet" aria-label="后四周" onClick={() => setRangeStart(day => shiftDay(day, calendarDayCount))}>→</Button>
-      </div>
+      <Button type="button" tone="quiet" aria-label="前四周" onClick={() => setRangeStart(day => shiftDay(day, -calendarDayCount))}>←</Button>
+      <Button type="button" tone="quiet" onClick={() => setRangeStart(weekOf(benchDay.format(new Date())))}>今天</Button>
+      <Button type="button" tone="quiet" aria-label="后四周" onClick={() => setRangeStart(day => shiftDay(day, calendarDayCount))}>→</Button>
     </div>
-    <div className={`${styles.calendarGrid} overflow-x-auto rounded-xl border border-teal-200/20`}>
-      <div className={styles.dayGrid} role="group" aria-label="四周验收日历">
-        {workweekLabels.map(label => <div key={label}
-          className="border-b border-teal-200/15 bg-teal-200/[.04] p-2 text-center text-xs font-medium text-teal-50">
+    <div className={styles.calendarGrid}>
+      <div className={styles.dayGrid} role="group" aria-label="四周验收日历" aria-describedby={rangeId}>
+        {workweekLabels.map(label => <div key={label} className={styles.weekdayHeading}>
           {label}
         </div>)}
         {days.map(day => {
@@ -1164,12 +1187,14 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
           const held = bookings.filter(({ order }) => order.infeasible_slot).length;
           const confirmed = bookings.length - held;
           const dateLabel = dayName.format(new Date(`${day}T00:00:00Z`));
+          const date = Number(day.slice(-2));
+          const showMonth = day === rangeStart || date === 1;
           const summary = [confirmed ? `${confirmed} 项验收` : "", held ? `${held} 个暂留时段` : "", available ? `${available} 个可用时段` : ""].filter(Boolean).join("，");
           return <button key={day} type="button" aria-current={day === today ? "date" : undefined}
             aria-haspopup="dialog" aria-label={summary ? `${dateLabel}，${summary}` : `${dateLabel}，无排程`} onClick={() => openDay(day)}
-            className="flex min-h-24 min-w-0 flex-col items-start gap-1 border-b border-r border-teal-200/10 p-1 text-left transition focus-visible:z-10 focus-visible:outline focus-visible:outline-teal-200 sm:min-h-28 sm:p-2">
-            <time dateTime={day} className="inline-flex min-w-6 items-center justify-center rounded-md px-1 py-0.5 text-xs tabular-nums sm:text-sm">
-              {Number(day.slice(-2))}
+            className={styles.dayCell}>
+            <time dateTime={day} className={styles.dayDate}>
+              {showMonth ? <span className={styles.monthContext}>{Number(day.slice(5, 7))}/</span> : null}{date}
             </time>
             {bookings.slice(0, 2).map(({ slot, order }) => {
               const status = scheduleStatus(order);
@@ -1180,14 +1205,19 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
                 <span className={styles.appointmentBuyer}>买方 · {buyer}</span>
               </span>;
             })}
-            {bookings.length > 2 ? <span className="block text-[10px] text-slate-300">+{bookings.length - 2} 项</span> : null}
-            {available ? <span className="block truncate text-[10px] text-slate-300">可用 {available}</span> : null}
+            {bookings.length > 2 ? <span className={styles.cellNote}>+{bookings.length - 2} 项</span> : null}
+            {available ? <span className={styles.cellNote}>可用 {available}</span> : null}
           </button>;
         })}
       </div>
     </div>
     <dialog ref={dialog} aria-labelledby={titleId}
-      onClose={() => { setSelectedDay(null); setEditingOrder(null); }} className={styles.dayDialog}>
+      onCancel={event => {
+        if (!calendarDraft) return;
+        event.preventDefault();
+        if (!calendarSaving) closeCalendarEditor();
+      }}
+      onClose={() => { setSelectedDay(null); setEditingOrder(null); setCalendarDraft(null); }} className={styles.dayDialog}>
       <div className={styles.dayDialogFrame}>
         <header className={styles.dayDialogHeader}>
           <h3 id={titleId} className="text-lg font-semibold text-white">
@@ -1195,7 +1225,8 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
           </h3>
         </header>
         <div className={styles.dayDialogBody}>
-          {!selectedSlots.length ? <p className="text-sm text-slate-300">当天没有验收时段。</p> : <ul className="space-y-2">
+          {calendarDraft ? <div ref={editor}><CalendarEditor slots={calendarDraft} close={closeCalendarEditor} save={saveCalendar} /></div>
+            : !selectedSlots.length ? <p className="text-sm text-slate-300">当天没有验收时段。</p> : <ul className="space-y-2">
             {selectedSlots.map(slot => {
               const order = ordersByStart.get(Date.parse(slot.start));
               const assignment = order?.assignment;
@@ -1223,7 +1254,9 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
           </ul>}
         </div>
         <footer className={styles.dayDialogFooter}>
-          <Button type="button" tone="quiet" onClick={() => dialog.current?.close()}>关闭</Button>
+          {canWrite && !calendarDraft && !editingOrder ? <Button id={manageButtonId} type="button" tone="quiet"
+            onClick={() => setCalendarDraft(schedule.slots)}>管理时段</Button> : null}
+          <Button type="button" tone="quiet" disabled={calendarSaving} onClick={() => dialog.current?.close()}>关闭</Button>
         </footer>
       </div>
     </dialog>
@@ -1233,38 +1266,33 @@ function DeliveryCalendar({ schedule, canWrite, refresh }: {
 export function DeliverySchedule() {
   const { session } = useSession();
   const { schedule, setSchedule, error } = useSchedule(Boolean(session));
-  const [calendarDraft, setCalendarDraft] = useState<Slot[] | null>(null);
   const [draftOrder, setDraftOrder] = useState<string | null>(null);
   const canWrite = Boolean(session?.capabilities.includes("deal_write"));
-  if (!schedule) return error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />;
-  const unscheduled = schedule.orders.filter(order => !order.assignment);
+  const unscheduled = schedule?.orders.filter(order => !order.assignment) ?? [];
   const refresh = async () => setSchedule(await productApi.getSchedule());
-  return <div className={`${styles.workspace} ${styles.delivery} ${styles.scheduleWorkspace} space-y-5`}>
-    <section className={`glass-panel ${styles.schedulePanel} space-y-4 rounded-2xl p-4 sm:p-6`} aria-label="共享验收台">
-      <div className={styles.scheduleHeader}>
-        <div className="flex flex-wrap items-center gap-3">
-          <h2 className="text-lg font-semibold text-white">共享验收台</h2>
-          <span className="text-xs text-slate-300">北京时间</span>
-        </div>
-        {canWrite && !calendarDraft ? <Button tone="quiet" onClick={() => setCalendarDraft(schedule.slots)}>编辑时段</Button> : null}
-      </div>
-      {calendarDraft ? <CalendarEditor slots={calendarDraft} close={() => setCalendarDraft(null)}
-        save={async slots => setSchedule(await productApi.updateCalendar({ slots, previous_slots: calendarDraft }))} /> : null}
-      <DeliveryCalendar schedule={schedule} canWrite={canWrite} refresh={refresh} />
-    </section>
-    {unscheduled.length ? <section className={`glass-panel ${styles.unscheduledPanel} space-y-3 rounded-2xl p-4 sm:p-6`}>
-      <h2 className="text-lg font-semibold text-white">待安排</h2>
-      {unscheduled.map(order => <div key={order.deal_id} className={`${styles.unscheduledRow} space-y-2`}>
-        <div className="flex flex-wrap items-center gap-2">
-          <Link href={`/twins/${order.deal_id}?view=delivery`} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
-          <StatusPill tone="warn">{order.record.inputs ? "暂无可用时段" : "待填写交付条件"}</StatusPill>
-          {canWrite && draftOrder !== order.deal_id ? <Button onClick={() => setDraftOrder(order.deal_id)}>
-            {order.record.inputs ? "编辑交付条件" : "填写交付条件"}
-          </Button> : null}
-        </div>
-        {draftOrder === order.deal_id ? <PlanEditor order={order} close={() => setDraftOrder(null)} refresh={refresh} /> : null}
-      </div>)}
-    </section> : null}
-    {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : null}
+  return <div className={styles.workspace}>
+    <div className={workspaceStyles.workspace}>
+      <header className={workspaceStyles.heading}><h1>交付排程</h1></header>
+      {schedule ? <div className={styles.scheduleWorkspace}>
+        <section className={workspaceStyles.panel} aria-label="共享验收台">
+          <DeliveryCalendar schedule={schedule} canWrite={canWrite} refresh={refresh}
+            updateCalendar={async (slots, previousSlots) => setSchedule(await productApi.updateCalendar({ slots, previous_slots: previousSlots }))} />
+        </section>
+        {unscheduled.length ? <section className={`${workspaceStyles.panel} ${styles.unscheduledPanel}`}>
+          <h2 className="text-lg font-semibold text-white">待安排</h2>
+          {unscheduled.map(order => <div key={order.deal_id} className={`${styles.unscheduledRow} space-y-2`}>
+            <div className="flex flex-wrap items-center gap-2">
+              <Link href={`/twins/${order.deal_id}?view=delivery`} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
+              <StatusPill tone="warn">{order.record.inputs ? "暂无可用时段" : "待填写交付条件"}</StatusPill>
+              {canWrite && draftOrder !== order.deal_id ? <Button onClick={() => setDraftOrder(order.deal_id)}>
+                {order.record.inputs ? "编辑交付条件" : "填写交付条件"}
+              </Button> : null}
+            </div>
+            {draftOrder === order.deal_id ? <PlanEditor order={order} close={() => setDraftOrder(null)} refresh={refresh} /> : null}
+          </div>)}
+        </section> : null}
+        {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : null}
+      </div> : error ? <ErrorState message={error} /> : <LoadingBlock lines={4} />}
+    </div>
   </div>;
 }

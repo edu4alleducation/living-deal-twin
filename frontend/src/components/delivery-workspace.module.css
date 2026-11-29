@@ -696,35 +696,16 @@
   margin: 4px 0 0;
 }
 
-.delivery {
+.scheduleWorkspace {
   display: grid;
-  gap: 24px;
+  min-width: 0;
+  gap: clamp(1rem, 2.2vw, 2rem);
 }
 
-.schedulePanel,
-.unscheduledPanel {
-  border-radius: 6px !important;
-  background: transparent !important;
-  box-shadow: none !important;
-  padding: 0 !important;
-}
-
-.schedulePanel {
-  display: grid;
-  gap: 18px;
-}
-
-.scheduleHeader,
 .rangeHeader {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.rangeHeader {
-  margin-top: 2px;
+  gap: .5rem;
 }
 
 .rangeHeader :global(.product-button) {
@@ -733,42 +714,67 @@
 
 .calendar {
   display: grid;
-  gap: 14px;
+  min-width: 0;
+  gap: clamp(.6rem, 1.2vw, .875rem);
 }
 
 .calendarGrid {
   overflow-x: auto;
-  border: 1px solid var(--line-strong) !important;
-  border-radius: 8px !important;
-  background: transparent !important;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
 }
 
-.calendarGrid > :global(div) {
-  border-color: var(--line) !important;
+.weekdayHeading {
+  border-bottom: 1px solid var(--line);
+  background: var(--field);
+  padding: .5rem;
+  color: var(--muted);
+  text-align: center;
+  font-size: .75rem;
+  font-weight: 500;
 }
 
-.calendarGrid :global(button) {
-  min-height: 90px;
-  border-color: var(--line) !important;
-  background: transparent !important;
+.dayCell {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .25rem;
+  border-bottom: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line);
+  background: transparent;
+  padding: .5rem;
   color: var(--text);
+  text-align: left;
+  cursor: pointer;
 }
 
-.calendarGrid :global(button:hover) {
-  background: transparent !important;
+.dayCell:nth-child(7n) { border-inline-end: 0; }
+.dayCell:nth-last-child(-n + 7) { border-bottom: 0; }
+.dayCell[aria-current="date"] { background: #1688ff31; }
+.dayCell:hover { background: #1688ff19; }
+.dayCell[aria-current="date"]:hover { background: #1688ff3d; }
+
+.dayCell:focus-visible {
+  z-index: 1;
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
 }
 
-.calendarGrid :global(button[aria-current="date"]) {
-  background: rgb(255 255 255 / 0.045) !important;
+.dayDate {
+  padding: .125rem .25rem;
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.calendarGrid :global(button time) {
-  color: var(--text) !important;
-}
+.monthContext { color: var(--muted); }
 
-.calendarGrid :global(button[aria-current="date"] time) {
-  background: transparent !important;
-  color: var(--text) !important;
+.cellNote {
+  color: var(--muted);
+  font-size: .625rem;
+  white-space: nowrap;
 }
 
 .sharedCalendarGrid {
@@ -789,7 +795,7 @@
 
 .dayGrid {
   display: grid;
-  min-width: 18rem;
+  min-width: 0;
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
@@ -897,11 +903,13 @@
   background: rgb(174 191 218 / 0.06) !important;
 }
 
+.dayDialog .calendarRow {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
 .unscheduledPanel {
   display: grid;
   gap: 14px;
-  border-top: 1px solid var(--line) !important;
-  padding-top: 22px !important;
 }
 
 .unscheduledRow {
@@ -1045,26 +1053,20 @@
     padding-inline: 8px;
   }
 
-  .calendarGrid > :global(div) > :global(div) {
-    padding-block: 7px;
-    border-right: 1px solid var(--line);
-  }
-
-  .calendarGrid :global(button) {
-    min-height: 74px;
-    padding: 6px 8px;
-    gap: 3px;
-  }
-
-  .calendarGrid :global(button time) {
-    min-width: 28px;
-    min-height: 28px;
-  }
+  .weekdayHeading { padding: .4rem .125rem; }
+  .dayCell { gap: .2rem; padding: .35rem .25rem; }
+  .dayCell > span { max-width: 100%; }
+  .dayDate { padding-inline: 0; font-size: .75rem; }
+  .cellNote { font-size: .5625rem; }
+  .dayDialog .calendarRow { grid-template-columns: minmax(0, 1fr); }
 
   .appointmentChip {
     font-size: 10px;
-    padding-inline: 3px;
+    padding-inline: 1px;
+    gap: 2px;
   }
+
+  .appointmentTime { font-size: 9px; }
 
   .appointmentBuyer {
     font-size: 10px;

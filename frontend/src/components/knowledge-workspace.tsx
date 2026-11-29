@@ -18,6 +18,7 @@ import { FilesWorkspace } from "@/app/files/workspace";
 
 import styles from "./knowledge-workspace.module.css";
 import companyStyles from "./own-company.module.css";
+import drawerStyles from "./companies-workspace.module.css";
 import workspaceStyles from "@/app/compliance/workspace.module.css";
 import libraryStyles from "@/app/compliance/library.module.css";
 
@@ -95,6 +96,10 @@ function productModelLabel(product: ProductSummary) {
   const sku = product.sku.trim();
   if (!sku || product.name.toLocaleLowerCase().includes(sku.toLocaleLowerCase())) return null;
   return sku;
+}
+
+function productDetailsHref(productId: string) {
+  return `/knowledge/products/${encodeURIComponent(productId)}`;
 }
 
 function normalizedDocumentLabel(value: string) {
@@ -179,6 +184,9 @@ function CompanyOverview() {
   const [tab, setTab] = useState<CompanyTab>("products");
   const [filesOpened, setFilesOpened] = useState(false);
   const [query, setQuery] = useState("");
+  const [openedProduct, setOpenedProduct] = useState<ProductSummary | null>(null);
+  const productTrigger = useRef<HTMLAnchorElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [knowledge, setKnowledge] = useState<Knowledge | null>(() => initialKnowledge ?? null);
   const [company, setCompany] = useState<CompanyDetail | null>(null);
   const [loading, setLoading] = useState(() => initialKnowledge === undefined);
@@ -252,6 +260,18 @@ function CompanyOverview() {
     if (next === "files") setFilesOpened(true);
   }
 
+  function openProduct(product: ProductSummary, trigger: HTMLAnchorElement) {
+    productTrigger.current = trigger;
+    setOpenedProduct(product);
+  }
+
+  function closeProduct() {
+    setOpenedProduct(null);
+    const trigger = productTrigger.current;
+    (trigger?.isConnected ? trigger : searchRef.current)?.focus({ preventScroll: true });
+    productTrigger.current = null;
+  }
+
   return <PageEntrance ready={!loading}>
     <div className={`${styles.page} ${styles.overviewPage}`}>
       {error || companyError ? <div className={styles.alertStack}>
@@ -283,12 +303,12 @@ function CompanyOverview() {
               <div className={companyStyles.productToolbar}>
                 <label className={libraryStyles.search}>
                   <Icon name="search" size={16} />
-                  <input type="search" aria-label="搜索产品" placeholder="搜索产品" value={query} onChange={event => setQuery(event.target.value)} />
+                  <input ref={searchRef} type="search" aria-label="搜索产品" placeholder="搜索产品" value={query} onChange={event => setQuery(event.target.value)} />
                 </label>
                 {canEditProducts ? <RecordIntakeButton kind="product" manufacturerId={manufacturer.id} label="添加产品"
                   primary triggerClassName={companyStyles.primaryButton} onSaved={() => { void loadKnowledge(); }} /> : null}
               </div>
-              <ProductCatalogue products={knowledge.products} query={query} canEdit={canEditProducts} onSaved={loadKnowledge} />
+              <ProductCatalogue products={knowledge.products} query={query} canEdit={canEditProducts} onOpen={openProduct} onSaved={loadKnowledge} />
             </>}
           </div>
           <div className={companyStyles.tabPanel} role="tabpanel" id={`${tabId}-files-panel`} aria-labelledby={`${tabId}-files`} tabIndex={0}
@@ -297,8 +317,40 @@ function CompanyOverview() {
           </div>
         </section>
       </div>
+      {openedProduct ? <ProductDrawer product={knowledge.products.find(product => product.id === openedProduct.id) ?? openedProduct}
+        onClose={closeProduct} /> : null}
     </div>
   </PageEntrance>;
+}
+
+function ProductDrawer({ product, onClose }: { product: ProductSummary; onClose: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const model = productModelLabel(product);
+
+  useEffect(() => {
+    const node = dialog.current;
+    if (node && !node.open) {
+      node.showModal();
+      closeButton.current?.focus({ preventScroll: true });
+    }
+  }, []);
+
+  return <dialog ref={dialog} className={`${drawerStyles.drawer} ${styles.productDrawer}`}
+    aria-label={model ? `${model} ${product.name}` : product.name}
+    onClose={event => { if (event.target === event.currentTarget) onClose(); }}
+    onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
+    <header className={drawerStyles.drawerHeader}>
+      <Link className={styles.fullProductLink} href={productDetailsHref(product.id)}>
+        打开完整详情 <Icon name="arrow" size={14} />
+      </Link>
+      <button ref={closeButton} type="button" className={drawerStyles.drawerClose} aria-label="关闭产品详情"
+        onClick={() => dialog.current?.close()}><Icon name="close" size={19} /></button>
+    </header>
+    <div className={drawerStyles.drawerBody}>
+      <KnowledgeContent key={product.id} productId={product.id} inDrawer />
+    </div>
+  </dialog>;
 }
 
 const productPhotos: Record<string, string> = {
@@ -310,10 +362,11 @@ const productPhotos: Record<string, string> = {
   "HL-J25": "hl-j25",
 };
 
-function ProductCatalogue({ products, query, canEdit, onSaved }: {
+function ProductCatalogue({ products, query, canEdit, onOpen, onSaved }: {
   products: ProductSummary[];
   query: string;
   canEdit: boolean;
+  onOpen: (product: ProductSummary, trigger: HTMLAnchorElement) => void;
   onSaved: () => Promise<void>;
 }) {
   const search = query.trim().toLocaleLowerCase();
@@ -323,21 +376,27 @@ function ProductCatalogue({ products, query, canEdit, onSaved }: {
   if (!visible.length) return <p className={companyStyles.noProducts}>没有匹配的产品。</p>;
 
   return <ul className={companyStyles.productGrid}>
-    {visible.map(product => <ProductCard key={product.id} product={product} canEdit={canEdit} onSaved={onSaved} />)}
+    {visible.map(product => <ProductCard key={product.id} product={product} canEdit={canEdit} onOpen={onOpen} onSaved={onSaved} />)}
   </ul>;
 }
 
-function ProductCard({ product, canEdit, onSaved }: {
+function ProductCard({ product, canEdit, onOpen, onSaved }: {
   product: ProductSummary;
   canEdit: boolean;
+  onOpen: (product: ProductSummary, trigger: HTMLAnchorElement) => void;
   onSaved: () => Promise<void>;
 }) {
   const [failedPhoto, setFailedPhoto] = useState<string>();
   const photo = productPhotos[product.sku.toUpperCase()];
   const name = product.name.startsWith(product.sku + " ") ? product.name.slice(product.sku.length).trim() : product.name;
   return <li className={companyStyles.productCard}>
-    <Link href={`/knowledge/products/${encodeURIComponent(product.id)}`}
-      className={companyStyles.productLink} aria-label={`打开 ${product.sku} ${name} 产品详情`}>
+    <Link href={productDetailsHref(product.id)} aria-haspopup="dialog"
+      className={companyStyles.productLink} aria-label={`打开 ${product.sku} ${name} 产品详情`}
+      onClick={event => {
+        if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        onOpen(product, event.currentTarget);
+      }}>
       <div className={companyStyles.productPhoto} aria-hidden="true">
         {photo && failedPhoto !== photo ? <Image src={`/images/company-products/${photo}.webp`} alt="" fill unoptimized onError={() => setFailedPhoto(photo)} />
           : <Icon name="cube" size={40} stroke={1.2} />}
@@ -353,19 +412,17 @@ function ProductCard({ product, canEdit, onSaved }: {
   </li>;
 }
 
-function KnowledgeContent({ productId }: { productId?: string }) {
+function KnowledgeContent({ productId, inDrawer = false }: { productId: string; inDrawer?: boolean }) {
   const sessionState = useSession();
   const initialKnowledge = peekApiRead("getKnowledge");
-  const initialProductId = productId ?? initialKnowledge?.products[0]?.id;
-  const initialSubject = initialProductId ? { type: "product" as const, id: initialProductId } : null;
-  const initialDocuments = initialSubject ? peekApiRead("getDocuments", initialSubject) : undefined;
-  const initialClaims = initialSubject ? peekApiRead("getClaims", initialSubject) : undefined;
+  const subject = useMemo(() => ({ type: "product" as const, id: productId }), [productId]);
+  const initialDocuments = peekApiRead("getDocuments", subject);
+  const initialClaims = peekApiRead("getClaims", subject);
   const [knowledge, setKnowledge] = useState<Knowledge | null>(() => initialKnowledge ?? null);
-  const [selectedProductId, setSelectedProductId] = useState<string | null>(() => initialProductId ?? null);
   const [documents, setDocuments] = useState<DocumentSummary[]>(() => initialDocuments?.items ?? []);
   const [claims, setClaims] = useState<Claim[]>(() => initialClaims?.items ?? []);
-  const [documentsLoadedFor, setDocumentsLoadedFor] = useState<string | null>(() => initialDocuments ? initialProductId ?? null : null);
-  const [claimsLoadedFor, setClaimsLoadedFor] = useState<string | null>(() => initialClaims ? initialProductId ?? null : null);
+  const [documentsLoadedFor, setDocumentsLoadedFor] = useState<string | null>(() => initialDocuments ? productId : null);
+  const [claimsLoadedFor, setClaimsLoadedFor] = useState<string | null>(() => initialClaims ? productId : null);
   const [loading, setLoading] = useState(() => initialKnowledge === undefined);
   const [detailsLoading, setDetailsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -391,7 +448,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
   const liveBackend = sessionState.source === "backend";
   const canReview = !liveBackend && capabilities.includes("fact_review");
   const canUpload = capabilities.includes("evidence_upload");
-  const selectedProduct = useMemo(() => knowledge?.products.find((product) => product.id === (productId ?? selectedProductId)) ?? null, [knowledge, productId, selectedProductId]);
+  const selectedProduct = knowledge?.products.find((product) => product.id === productId);
   const knowledgeReadVersion = useApiReadVersion("getKnowledge", []);
 
   const loadKnowledge = useCallback(async () => {
@@ -401,16 +458,12 @@ function KnowledgeContent({ productId }: { productId?: string }) {
     try {
       const result = await productApi.getKnowledge();
       setKnowledge(result);
-      setSelectedProductId((current) => {
-        if (productId) return result.products.some((product) => product.id === productId) ? productId : null;
-        return result.products.some((product) => product.id === current) ? current : result.products[0]?.id ?? null;
-      });
     } catch (reason) {
       setError(apiMessage(reason, "公司知识暂时无法读取，请重试。"));
     } finally {
       setLoading(false);
     }
-  }, [productId]);
+  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => { void loadKnowledge(); }, 0);
@@ -423,39 +476,28 @@ function KnowledgeContent({ productId }: { productId?: string }) {
     setReloadToken((value) => value + 1);
   }, []);
 
-  const selectedProductIdForEffect = selectedProduct?.id;
-  const selectedSubjectForEffect = useMemo(
-    () => selectedProductIdForEffect
-      ? { type: "product" as const, id: selectedProductIdForEffect }
-      : null,
-    [selectedProductIdForEffect],
-  );
-  const documentsReadVersion = useApiReadVersion("getDocuments", [selectedSubjectForEffect ?? { type: "product" as const, id: "" }]);
-  const claimsReadVersion = useApiReadVersion("getClaims", [selectedSubjectForEffect ?? { type: "product" as const, id: "" }]);
+  const hasSelectedProduct = Boolean(selectedProduct);
+  const documentsReadVersion = useApiReadVersion("getDocuments", [subject]);
+  const claimsReadVersion = useApiReadVersion("getClaims", [subject]);
   useEffect(() => {
-    if (!selectedProductIdForEffect || !selectedSubjectForEffect) return;
+    if (!hasSelectedProduct) return;
     const needsDocuments = activeTab === "documents" || activeTab === "overview";
-    const needsClaims = activeTab === "overview" || activeTab === "specifications" || activeTab === "pending";
+    const needsClaims = (activeTab === "overview" && !inDrawer) || activeTab === "specifications" || activeTab === "pending";
     if (!needsDocuments && !needsClaims) return;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      const documentsCached = needsDocuments && selectedSubjectForEffect
-        ? peekApiRead("getDocuments", selectedSubjectForEffect)
-        : undefined;
-      const claimsCached = needsClaims && selectedSubjectForEffect
-        ? peekApiRead("getClaims", selectedSubjectForEffect)
-        : undefined;
+      const documentsCached = needsDocuments ? peekApiRead("getDocuments", subject) : undefined;
+      const claimsCached = needsClaims ? peekApiRead("getClaims", subject) : undefined;
       if (documentsCached) {
         setDocuments(documentsCached.items);
-        setDocumentsLoadedFor(selectedProductIdForEffect);
+        setDocumentsLoadedFor(productId);
       }
       if (claimsCached) {
         setClaims(claimsCached.items);
-        setClaimsLoadedFor(selectedProductIdForEffect);
+        setClaimsLoadedFor(productId);
       }
       setDetailsLoading((needsDocuments && !documentsCached) || (needsClaims && !claimsCached));
       setDetailsError(null);
-      const subject = { type: "product" as const, id: selectedProductIdForEffect };
       Promise.all([
         needsDocuments ? productApi.getDocuments(subject) : Promise.resolve(null),
         needsClaims ? productApi.getClaims(subject) : Promise.resolve(null),
@@ -463,11 +505,11 @@ function KnowledgeContent({ productId }: { productId?: string }) {
         if (cancelled) return;
         if (documentResult) {
           setDocuments(documentResult.items);
-          setDocumentsLoadedFor(selectedProductIdForEffect);
+          setDocumentsLoadedFor(productId);
         }
         if (claimResult) {
           setClaims(claimResult.items);
-          setClaimsLoadedFor(selectedProductIdForEffect);
+          setClaimsLoadedFor(productId);
         }
       }).catch((reason: unknown) => {
         if (!cancelled) setDetailsError(apiMessage(reason, "产品资料暂时无法读取，请重试。"));
@@ -478,16 +520,14 @@ function KnowledgeContent({ productId }: { productId?: string }) {
       });
     }, 0);
     return () => { cancelled = true; window.clearTimeout(timer); };
-  }, [activeTab, claimsReadVersion, detailsReloadToken, documentsReadVersion, selectedProductIdForEffect, selectedSubjectForEffect]);
+  }, [activeTab, claimsReadVersion, detailsReloadToken, documentsReadVersion, hasSelectedProduct, inDrawer, productId, subject]);
 
   const refreshDetails = useCallback(() => setDetailsReloadToken((value) => value + 1), []);
   const retryDetails = useCallback(() => {
-    if (selectedSubjectForEffect) {
-      invalidateApiRead("getDocuments", selectedSubjectForEffect);
-      invalidateApiRead("getClaims", selectedSubjectForEffect);
-    }
+    invalidateApiRead("getDocuments", subject);
+    invalidateApiRead("getClaims", subject);
     refreshDetails();
-  }, [refreshDetails, selectedSubjectForEffect]);
+  }, [refreshDetails, subject]);
 
   const pollJob = useCallback(async (jobId: string) => {
     setJobMessage("资料已提交，正在等待业务服务处理…");
@@ -670,7 +710,7 @@ function KnowledgeContent({ productId }: { productId?: string }) {
     return <WorkspaceOnboarding onPublished={() => { void loadKnowledge(); }} />;
   }
   if (!knowledge.manufacturer || !knowledge.products.length) return <EmptyState icon="building" title="公司知识尚未完成设置" description="工作区还没有可用的制造商或产品。完成初始化后，这里会显示共享资料。" />;
-  if (!selectedProduct) return <InvalidProduct productId={productId ?? "unknown"} />;
+  if (!selectedProduct) return <InvalidProduct productId={productId} />;
 
   const manufacturer = knowledge.manufacturer;
   const selectedDocuments = documentsLoadedFor === selectedProduct.id ? documents : [];
@@ -710,15 +750,20 @@ function KnowledgeContent({ productId }: { productId?: string }) {
         }} className={styles.productTab} onClick={() => setActiveTab(tab)}>{label}{tab === "pending" && proposedClaimCount !== null && proposedClaimCount > 0 ? <span className={styles.tabCount}>{proposedClaimCount}</span> : null}</button>)}
       </nav>
 
-      {liveBackend ? <RecordSources key={selectedProduct.id} kind="product" recordId={selectedProduct.id} /> : null}
+      {liveBackend && !inDrawer ? <RecordSources key={selectedProduct.id} kind="product" recordId={selectedProduct.id} /> : null}
       {selectedEvidenceId ? <EvidenceInspector evidence={selectedEvidence} loading={evidenceLoadingId === selectedEvidenceId} error={evidenceError} onClose={() => { setSelectedEvidenceId(null); setEvidenceError(null); }} /> : null}
 
       <div className={styles.productTabPanel} role="tabpanel" id="product-tab-panel" aria-labelledby={`product-tab-${activeTab}`}>
         {activeTab === "overview" && detailsError ? <ErrorState message={detailsError} onRetry={retryDetails} /> : null}
-        {activeTab === "overview" ? <ProductOverviewPanel product={selectedProduct} documentCount={documentCount} acceptedFactCount={acceptedFactCount} proposedClaimCount={proposedClaimCount} onSpecifications={() => setActiveTab("specifications")} onDocuments={() => setActiveTab("documents")} /> : null}
-        {activeTab === "specifications" ? <AcceptedFactsPanel product={selectedProduct} claims={selectedClaims.filter((claim) => claim.status === "accepted")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onCorrectionStart={(claim) => { setReviewClaimId(null); startCorrection(claim); }} onCorrectionDraft={setCorrectionDraft} onSubmitCorrection={(claim) => { void submitCorrection(claim); }} onCloseCorrection={() => setCorrectionClaimId(null)} onRetry={retryDetails} /> : null}
+        {activeTab === "overview" ? inDrawer
+          ? <DrawerProductOverview product={selectedProduct} documents={selectedDocuments}
+            loadingDocuments={documentsLoadedFor !== selectedProduct.id && !detailsError}
+            busyAction={busyAction} onOpen={openDocument} unavailable={Boolean(detailsError)} />
+          : <ProductOverviewPanel product={selectedProduct} documentCount={documentCount} acceptedFactCount={acceptedFactCount} proposedClaimCount={proposedClaimCount} onSpecifications={() => setActiveTab("specifications")} onDocuments={() => setActiveTab("documents")} />
+          : null}
+        {activeTab === "specifications" ? <AcceptedFactsPanel product={selectedProduct} claims={selectedClaims.filter((claim) => claim.status === "accepted")} compact={inDrawer} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onCorrectionStart={(claim) => { setReviewClaimId(null); startCorrection(claim); }} onCorrectionDraft={setCorrectionDraft} onSubmitCorrection={(claim) => { void submitCorrection(claim); }} onCloseCorrection={() => setCorrectionClaimId(null)} onRetry={retryDetails} /> : null}
         {activeTab === "documents" ? <DocumentsPanel documents={selectedDocuments} detailsLoading={detailsLoading} detailsError={detailsError} canUpload={canUpload} busyAction={busyAction} fileInputRef={fileInputRef} onFileSelected={onFileSelected} onOpen={openDocument} onRetry={retryDetails} /> : null}
-        {activeTab === "pending" ? <PendingClaimsPanel claims={selectedClaims.filter((claim) => claim.status === "proposed")} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} reviewClaimId={reviewClaimId} reviewReason={reviewReason} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onReviewStart={(claim) => { setReviewClaimId(claim.id); setCorrectionClaimId(null); }} onReviewReason={setReviewReason} onReview={(claim, decision) => { void reviewClaim(claim, decision); }} onClose={() => setReviewClaimId(null)} onRetry={retryDetails} /> : null}
+        {activeTab === "pending" ? <PendingClaimsPanel claims={selectedClaims.filter((claim) => claim.status === "proposed")} compact={inDrawer} detailsLoading={detailsLoading} detailsError={detailsError} canReview={canReview} busyAction={busyAction} reviewClaimId={reviewClaimId} reviewReason={reviewReason} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(claim, evidenceId) => { void openEvidence(claim, evidenceId); }} onReviewStart={(claim) => { setReviewClaimId(claim.id); setCorrectionClaimId(null); }} onReviewReason={setReviewReason} onReview={(claim, decision) => { void reviewClaim(claim, decision); }} onClose={() => setReviewClaimId(null)} onRetry={retryDetails} /> : null}
       </div>
 
       {jobMessage ? <div className={`${styles.notice} ${styles.jobNotice}`}><span className={styles.noticeMessage}><Icon name={job?.status === "failed" ? "warning" : job?.status === "succeeded" ? "check" : "clock"} size={15} />{jobMessage}</span>{job ? <span>{jobStatusLabel(job.status)}</span> : null}</div> : null}
@@ -732,12 +777,47 @@ function InvalidProduct({ productId }: { productId: string }) {
   return <section className={styles.invalidProduct} role="alert" aria-labelledby="invalid-product-title"><div className={styles.invalidProductIcon}><Icon name="warning" size={22} /></div><h2 id="invalid-product-title">找不到这个产品</h2><p>产品编号「{productId}」不存在，或者已经不属于当前工作区。</p><Link href="/knowledge" className="signal-button">返回公司总览</Link></section>;
 }
 
+function ProductAttributes({ product }: { product: ProductSummary }) {
+  return product.attributes.map((attribute) => <div key={`${attribute.name}:${attribute.value}`} className={styles.attribute}>
+    <span className={styles.attributeLabel}>{attributeLabel(attribute.name)}</span>
+    <span className={styles.attributeValue}>{attributeValue(attribute.value, attribute.unit)}</span>
+  </div>);
+}
+
+function DrawerProductOverview({ product, documents, loadingDocuments, busyAction, onOpen, unavailable }: {
+  product: ProductSummary;
+  documents: DocumentSummary[];
+  loadingDocuments: boolean;
+  busyAction: string | null;
+  onOpen: (document: DocumentSummary) => void;
+  unavailable: boolean;
+}) {
+  const hasDocuments = documents.length > 0;
+  if (!product.attributes.length && !hasDocuments && !loadingDocuments) {
+    return unavailable ? null : <p className={styles.attributeEmpty}>暂无规格或产品资料。</p>;
+  }
+
+  return <div className={styles.drawerOverview}>
+    {product.attributes.length > 0 && <section className={styles.specificationSummary} aria-labelledby="drawer-product-specifications">
+      <h2 id="drawer-product-specifications" className={styles.panelTitle}>产品规格</h2>
+      <div className={styles.overviewAttributes}><ProductAttributes product={product} /></div>
+    </section>}
+    {(loadingDocuments || hasDocuments) && <section className={styles.knowledgeSourceSummary} aria-labelledby="drawer-product-documents">
+      <h2 id="drawer-product-documents" className={styles.panelTitle}>产品资料</h2>
+      {loadingDocuments && !hasDocuments ? <LoadingBlock lines={2} /> : <div className={styles.documentsList}>
+        {documents.map(document => <DocumentCard key={document.id} document={document}
+          busy={busyAction === `file:${document.latest_version.id}`} onOpen={() => onOpen(document)} />)}
+      </div>}
+    </section>}
+  </div>;
+}
+
 function ProductOverviewPanel({ product, documentCount, acceptedFactCount, proposedClaimCount, onSpecifications, onDocuments }: { product: ProductSummary; documentCount: number | null; acceptedFactCount: number | null; proposedClaimCount: number | null; onSpecifications: () => void; onDocuments: () => void }) {
   return <section className={styles.summaryPanel} aria-labelledby="product-overview-title"><div className={styles.knowledgeOverviewGrid}>
     <div className={styles.specificationSummary}>
       <div className={styles.sectionLead}><h2 id="product-overview-title" className={styles.panelTitle}>产品规格</h2></div>
       <div className={styles.overviewAttributes}>
-        {product.attributes.length ? product.attributes.map((attribute) => <div key={`${attribute.name}:${attribute.value}`} className={styles.attribute}><span className={styles.attributeLabel}>{attributeLabel(attribute.name)}</span><span className={styles.attributeValue}>{attributeValue(attribute.value, attribute.unit)}</span></div>) : <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p>}
+        {product.attributes.length ? <ProductAttributes product={product} /> : <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p>}
       </div>
       <div className={styles.overviewActions}><Button tone="quiet" className="signal-button" onClick={onSpecifications}><Icon name="layers" size={14} />查看规格与事实</Button></div>
     </div>
@@ -758,8 +838,8 @@ function ProductOverviewPanel({ product, documentCount, acceptedFactCount, propo
   </div></section>;
 }
 
-function AcceptedFactsPanel({ product, claims, detailsLoading, detailsError, canReview, busyAction, correctionClaimId, correctionDraft, evidenceById, evidenceLoadingId, onEvidence, onCorrectionStart, onCorrectionDraft, onSubmitCorrection, onCloseCorrection, onRetry }: { product: ProductSummary; claims: Claim[]; detailsLoading: boolean; detailsError: string | null; canReview: boolean; busyAction: string | null; correctionClaimId: string | null; correctionDraft: CorrectionDraft; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onCorrectionStart: (claim: Claim) => void; onCorrectionDraft: (draft: CorrectionDraft) => void; onSubmitCorrection: (claim: Claim) => void; onCloseCorrection: () => void; onRetry: () => void }) {
-  return <section className={styles.specificationPanel} aria-labelledby="product-specifications-title"><div className={styles.sectionLead}><div><h2 id="product-specifications-title" className={styles.panelTitle}>规格与已接受事实</h2><p className={styles.panelDescription}>每一行事实都可以展开查看来源和历史；更正会作为独立候选进入待复核。</p></div></div><div className={styles.attributePanel}>{product.attributes.length ? product.attributes.map((attribute) => <div key={`${attribute.name}:${attribute.value}`} className={styles.attribute}><span className={styles.attributeLabel}>{attributeLabel(attribute.name)}</span><span className={styles.attributeValue}>{attributeValue(attribute.value, attribute.unit)}</span></div>) : <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p>}</div>{detailsLoading ? <div className={styles.panelEmpty}><LoadingBlock lines={5} /></div> : detailsError ? <div className={styles.panelEmpty}><ErrorState message={detailsError} onRetry={onRetry} /></div> : claims.length ? <AcceptedFactTable claims={claims} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={onEvidence} onCorrectionStart={onCorrectionStart} onCorrectionDraft={onCorrectionDraft} onSubmitCorrection={onSubmitCorrection} onCloseCorrection={onCloseCorrection} /> : <div className={styles.panelEmpty}><div className={styles.compactEmptyState}><div className={styles.compactEmptyHeader}><StatusPill tone="muted">还没有已接受事实</StatusPill></div><p>资料解析并完成复核后，事实会带着来源出现在这里。</p></div></div>}</section>;
+function AcceptedFactsPanel({ product, claims, compact, detailsLoading, detailsError, canReview, busyAction, correctionClaimId, correctionDraft, evidenceById, evidenceLoadingId, onEvidence, onCorrectionStart, onCorrectionDraft, onSubmitCorrection, onCloseCorrection, onRetry }: { product: ProductSummary; claims: Claim[]; compact: boolean; detailsLoading: boolean; detailsError: string | null; canReview: boolean; busyAction: string | null; correctionClaimId: string | null; correctionDraft: CorrectionDraft; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onCorrectionStart: (claim: Claim) => void; onCorrectionDraft: (draft: CorrectionDraft) => void; onSubmitCorrection: (claim: Claim) => void; onCloseCorrection: () => void; onRetry: () => void }) {
+  return <section className={styles.specificationPanel} aria-labelledby="product-specifications-title"><div className={styles.sectionLead}><div><h2 id="product-specifications-title" className={styles.panelTitle}>规格与已接受事实</h2><p className={styles.panelDescription}>每一行事实都可以展开查看来源和历史；更正会作为独立候选进入待复核。</p></div></div><div className={styles.attributePanel}>{product.attributes.length ? <ProductAttributes product={product} /> : !compact ? <p className={styles.attributeEmpty}>当前产品还没有结构化规格。</p> : null}</div>{detailsLoading ? <div className={styles.panelEmpty}><LoadingBlock lines={5} /></div> : detailsError ? <div className={styles.panelEmpty}><ErrorState message={detailsError} onRetry={onRetry} /></div> : claims.length ? <AcceptedFactTable claims={claims} canReview={canReview} busyAction={busyAction} correctionClaimId={correctionClaimId} correctionDraft={correctionDraft} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={onEvidence} onCorrectionStart={onCorrectionStart} onCorrectionDraft={onCorrectionDraft} onSubmitCorrection={onSubmitCorrection} onCloseCorrection={onCloseCorrection} /> : compact && product.attributes.length ? null : <div className={styles.panelEmpty}><div className={styles.compactEmptyState}><div className={styles.compactEmptyHeader}><StatusPill tone="muted">还没有已接受事实</StatusPill></div><p>资料解析并完成复核后，事实会带着来源出现在这里。</p></div></div>}</section>;
 }
 
 function AcceptedFactTable({ claims, canReview, busyAction, correctionClaimId, correctionDraft, evidenceById, evidenceLoadingId, onEvidence, onCorrectionStart, onCorrectionDraft, onSubmitCorrection, onCloseCorrection }: { claims: Claim[]; canReview: boolean; busyAction: string | null; correctionClaimId: string | null; correctionDraft: CorrectionDraft; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onCorrectionStart: (claim: Claim) => void; onCorrectionDraft: (draft: CorrectionDraft) => void; onSubmitCorrection: (claim: Claim) => void; onCloseCorrection: () => void }) {
@@ -782,8 +862,8 @@ function DocumentsPanel({ documents, detailsLoading, detailsError, canUpload, bu
   return <section className={styles.documentsPanel} aria-labelledby="product-documents-title"><div className={styles.panelHeading}><div><h2 id="product-documents-title" className={styles.panelTitle}>产品资料</h2><p className={styles.panelDescription}>保留版本、解析状态和来源说明，上传后的候选事实仍需人工复核。</p></div><div className={styles.panelAction}><input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="sr-only" onChange={onFileSelected} /><Button className="signal-button" onClick={() => fileInputRef.current?.click()} disabled={!canUpload || busyAction === "upload"}><Icon name="upload" size={14} />{busyAction === "upload" ? "上传中…" : "上传 PDF"}</Button></div></div>{!canUpload ? <p className={styles.companyError}>当前角色没有上传权限。</p> : null}{documents.length ? <div className={styles.documentHeader} aria-hidden="true"><span>资料名称</span><span>{hasDocumentSize ? "版本与大小" : "版本"}</span><span>解析状态</span><span>来源说明</span><span>原文件</span></div> : null}<div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={4} /> : detailsError ? <ErrorState message={detailsError} onRetry={onRetry} /> : documents.length ? <div className={styles.documentsList}>{documents.map((document) => <DocumentCard key={document.id} document={document} busy={busyAction === `file:${document.latest_version.id}`} onOpen={() => onOpen(document)} />)}</div> : <EmptyState icon="file" title="还没有产品文档" description="上传 PDF 后，这里会显示可追溯的文档版本。" />}</div></section>;
 }
 
-function PendingClaimsPanel({ claims, detailsLoading, detailsError, canReview, busyAction, reviewClaimId, reviewReason, evidenceById, evidenceLoadingId, onEvidence, onReviewStart, onReviewReason, onReview, onClose, onRetry }: { claims: Claim[]; detailsLoading: boolean; detailsError: string | null; canReview: boolean; busyAction: string | null; reviewClaimId: string | null; reviewReason: string; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onReviewStart: (claim: Claim) => void; onReviewReason: (value: string) => void; onReview: (claim: Claim, decision: "accept" | "reject") => void; onClose: () => void; onRetry: () => void }) {
-  return <section className={styles.pendingPanel} aria-labelledby="product-pending-title"><div className={styles.sectionLead}><div><h2 id="product-pending-title" className={styles.panelTitle}>待复核候选</h2><p className={styles.panelDescription}>新解析事实与已提交的规格更正分开保留，接受前不会替代当前事实。</p></div><StatusPill tone={claims.length ? "warn" : "good"} dot>{claims.length ? `${claims.length} 条候选` : "当前无待复核"}</StatusPill></div><div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={5} /> : detailsError ? <ErrorState message={detailsError} onRetry={onRetry} /> : claims.length ? <div className={styles.claimsList}>{claims.map((claim) => <ClaimCard key={claim.id} claim={claim} canReview={canReview} busy={busyAction === claim.id} reviewOpen={reviewClaimId === claim.id} correctionOpen={false} reviewReason={reviewReason} correctionDraft={{ attribute: "", value: "", unit: "", evidenceId: "", reason: "" }} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(evidenceId) => onEvidence(claim, evidenceId)} onReviewStart={() => onReviewStart(claim)} onCorrectionStart={() => undefined} onReviewReason={onReviewReason} onCorrectionDraft={() => undefined} onReview={(decision) => onReview(claim, decision)} onSubmitCorrection={() => undefined} onClose={onClose} />)}</div> : <div className={styles.compactEmptyState}><div className={styles.compactEmptyHeader}><StatusPill tone="good" dot>没有待复核候选</StatusPill></div><p>上传产品资料或提交规格更正后，候选事实会出现在这里。</p></div>}</div></section>;
+function PendingClaimsPanel({ claims, compact, detailsLoading, detailsError, canReview, busyAction, reviewClaimId, reviewReason, evidenceById, evidenceLoadingId, onEvidence, onReviewStart, onReviewReason, onReview, onClose, onRetry }: { claims: Claim[]; compact: boolean; detailsLoading: boolean; detailsError: string | null; canReview: boolean; busyAction: string | null; reviewClaimId: string | null; reviewReason: string; evidenceById: Record<string, Evidence>; evidenceLoadingId: string | null; onEvidence: (claim: Claim, evidenceId: string) => void; onReviewStart: (claim: Claim) => void; onReviewReason: (value: string) => void; onReview: (claim: Claim, decision: "accept" | "reject") => void; onClose: () => void; onRetry: () => void }) {
+  return <section className={styles.pendingPanel} aria-labelledby="product-pending-title"><div className={styles.sectionLead}><div><h2 id="product-pending-title" className={styles.panelTitle}>待复核候选</h2><p className={styles.panelDescription}>新解析事实与已提交的规格更正分开保留，接受前不会替代当前事实。</p></div><StatusPill tone={claims.length ? "warn" : "good"} dot>{claims.length ? `${claims.length} 条候选` : "当前无待复核"}</StatusPill></div><div className={styles.panelEmpty}>{detailsLoading ? <LoadingBlock lines={5} /> : detailsError ? <ErrorState message={detailsError} onRetry={onRetry} /> : claims.length ? <div className={styles.claimsList}>{claims.map((claim) => <ClaimCard key={claim.id} claim={claim} canReview={canReview} busy={busyAction === claim.id} reviewOpen={reviewClaimId === claim.id} correctionOpen={false} reviewReason={reviewReason} correctionDraft={{ attribute: "", value: "", unit: "", evidenceId: "", reason: "" }} evidenceById={evidenceById} evidenceLoadingId={evidenceLoadingId} onEvidence={(evidenceId) => onEvidence(claim, evidenceId)} onReviewStart={() => onReviewStart(claim)} onCorrectionStart={() => undefined} onReviewReason={onReviewReason} onCorrectionDraft={() => undefined} onReview={(decision) => onReview(claim, decision)} onSubmitCorrection={() => undefined} onClose={onClose} />)}</div> : compact ? null : <div className={styles.compactEmptyState}><div className={styles.compactEmptyHeader}><StatusPill tone="good" dot>没有待复核候选</StatusPill></div><p>上传产品资料或提交规格更正后，候选事实会出现在这里。</p></div>}</div></section>;
 }
 
 function DocumentCard({ document, busy, onOpen }: { document: DocumentSummary; busy: boolean; onOpen: () => void }) {

@@ -23,16 +23,29 @@ test("reviews a standalone partner, a catalogue product and a linked compliance 
   const companyId = new URL(page.url()).pathname.split("/").at(-1);
   const beforeDeal = await page.request.get(`/api/v1/companies/${companyId}`);
   expect((await beforeDeal.json()).deal_ids).toEqual([]);
+  await expect(page.getByRole("button", { name: "新建商机", exact: true })).toBeVisible();
 
-  await page.getByRole("button", { name: "复核并更新公司资料" }).click();
-  const edit = page.getByRole("dialog", { name: "复核并更新公司资料" });
+  await page.getByRole("button", { name: "编辑", exact: true }).click();
+  const edit = page.getByRole("dialog", { name: "编辑", exact: true });
   await edit.getByRole("textbox", { name: "注册地址" }).fill("Singapore");
   await edit.getByRole("button", { name: "核对匹配记录" }).click();
   await expect(edit.getByRole("status")).toContainText("将更新当前记录");
   await edit.getByRole("button", { name: "确认保存" }).click();
   await expect(edit).toHaveCount(0);
-  await page.getByText("已核对的字段与 PDF", { exact: true }).click();
+  await page.getByText("补充资料", { exact: true }).click();
   await expect(page.getByText("注册地址 · Singapore", { exact: true })).toBeVisible();
+
+  const companyFilename = "partner-record-source.pdf";
+  await page.getByRole("button", { name: "编辑", exact: true }).click();
+  await edit.getByLabel("上传 PDF").setInputFiles({
+    name: companyFilename, mimeType: "application/pdf", buffer: await readFile(sourcePdf),
+  });
+  await expect(edit.getByRole("link", { name: companyFilename })).toBeVisible();
+  await edit.getByRole("button", { name: "核对匹配记录" }).click();
+  await edit.getByRole("button", { name: "确认保存" }).click();
+  await expect(edit).toHaveCount(0);
+  await page.getByText("资料来源", { exact: true }).click();
+  await expect(page.getByRole("link", { name: companyFilename, exact: true })).toBeVisible();
 
   await page.goto("/knowledge");
   await page.getByRole("button", { name: "添加产品", exact: true }).click();
@@ -46,14 +59,28 @@ test("reviews a standalone partner, a catalogue product and a linked compliance 
   await product.getByRole("textbox", { name: "产品能力" }).fill("Metering");
   await product.getByRole("button", { name: "核对匹配记录" }).click();
   await product.getByRole("button", { name: "确认保存" }).click();
-  await page.getByRole("link", { name: "打开 LIVE-MTR-01 Live Metering Unit 产品详情" }).click();
-  await expect(page.getByRole("heading", { name: "LIVE-MTR-01 Live Metering Unit" })).toBeVisible();
-  const productId = new URL(page.url()).pathname.split("/").at(-1);
+  const productLink = page.getByRole("link", { name: "打开 LIVE-MTR-01 Live Metering Unit 产品详情" });
+  await expect(productLink).toHaveAttribute("href", /^\/knowledge\/products\/[a-f0-9-]{36}$/);
+  const productId = (await productLink.getAttribute("href"))!.split("/").at(-1);
+  await productLink.click();
+  const productDetail = page.getByRole("dialog", { name: "LIVE-MTR-01 Live Metering Unit" });
+  await expect(productDetail.getByRole("heading", { name: "LIVE-MTR-01 Live Metering Unit" })).toBeVisible();
+  await expect(productDetail.getByText("Metering", { exact: true })).toBeVisible();
+  await expect(productDetail.getByRole("heading", { name: filename, exact: true })).toBeVisible();
+  await expect(productDetail.getByRole("button", { name: "打开原文件" })).toBeVisible();
+  await productDetail.getByRole("button", { name: "复核并更新产品" }).click();
+  const editProduct = page.getByRole("dialog", { name: "复核并更新产品" });
+  await expect(editProduct.getByRole("button", { name: "关闭", exact: true })).toBeEnabled();
+  await page.keyboard.press("Escape");
+  await expect(editProduct).toHaveCount(0);
+  await expect(productDetail).toBeVisible();
+  await expect(page).toHaveURL(/\/knowledge$/);
   const productRecord = await page.request.get(`/api/v1/workspace/records/product/${productId}`);
   expect((await productRecord.json()).files).toHaveLength(1);
 
   await page.goto("/compliance");
-  await page.getByRole("button", { name: "上传合规 PDF" }).click();
+  await page.getByRole("button", { name: "添加资料", exact: true }).click();
+  await page.getByRole("button", { name: "上传 PDF", exact: true }).click();
   const compliance = page.getByRole("dialog", { name: "复核合规 PDF" });
   await compliance.getByRole("button", { name: "从工作区文件选择" }).click();
   await compliance.getByRole("button", { name: filename, exact: true }).click();

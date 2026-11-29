@@ -13,7 +13,7 @@ import styles from "./workspace-record-intake.module.css";
 export function PartnerDealIntake({ company }: { company: CompanyDetail }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button type="button" tone="quiet" className="signal-button" onClick={() => setOpen(true)}><Icon name="plus" size={15} />新建关联商机</Button>
+    <Button type="button" tone="quiet" className="signal-button" onClick={() => setOpen(true)}><Icon name="plus" size={15} />新建商机</Button>
     {open ? <PartnerDealDialog company={company} close={() => setOpen(false)} /> : null}
   </>;
 }
@@ -78,7 +78,7 @@ function PartnerDealDialog({ company, close }: { company: CompanyDetail; close: 
   }
 
   const ourCompany = knowledge?.manufacturer?.id === company.id;
-  return <IntakeDialog title="新建关联商机" busy={busy} close={close}>
+  return <IntakeDialog title="新建商机" busy={busy} close={close}>
     <p>交易方 · {company.legal_name}</p>
     <form className={styles.content} onSubmit={(event) => { void submit(event); }}>
       <div className={styles.grid}>

@@ -2,6 +2,10 @@ import { expect, test } from "@playwright/test";
 
 test("partners show name, country and linked deals in order and open details on the list", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 });
+  await page.route("**/api/v1/companies/00000000-0000-4000-8000-000000000014", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...await response.json(), description: null, jurisdiction: null } });
+  });
   await page.goto("/companies");
   await expect(page.getByRole("heading", { name: "业务伙伴", exact: true })).toBeVisible();
   await expect(page.getByText("查找合作公司及其关联商机。", { exact: true })).toBeVisible();
@@ -42,6 +46,7 @@ test("partners show name, country and linked deals in order and open details on 
   await partner.press("Enter");
   const drawer = page.getByRole("dialog", { name: "Müller Industrial GmbH", exact: true });
   await expect(drawer.getByRole("heading", { name: "相关商机" })).toBeVisible();
+  await expect(drawer.getByText(/记录 ID/)).toHaveCount(0);
   await expect(page).toHaveURL(/\/companies$/);
   await expect.poll(async () => {
     const bounds = (await drawer.boundingBox())!;
@@ -59,6 +64,12 @@ test("partners show name, country and linked deals in order and open details on 
   await countries.getByRole("option", { name: "瑞典", exact: true }).click();
   await expect(nordicPartner).toBeVisible();
   await expect(partner).toHaveCount(0);
+  await nordicPartner.click();
+  const nordicDrawer = page.getByRole("dialog", { name: "Nordic Flow Partners", exact: true });
+  await expect(nordicDrawer.getByText("暂无未归档商机", { exact: true })).toBeVisible();
+  await expect(nordicDrawer.getByText("0 条商机", { exact: true })).toHaveCount(0);
+  await expect(nordicDrawer.getByText(/公司简介未提供|没有匹配的商机分身|已核对的字段与 PDF/)).toHaveCount(0);
+  await nordicDrawer.getByRole("button", { name: "关闭伙伴详情" }).click();
   await search.clear();
   await market.click();
   await market.press("Home");
@@ -95,6 +106,14 @@ test("calendar highlights today and uses the available screen height", async ({ 
   const grid = page.getByRole("group", { name: "四周验收日历" });
   await expect(grid).toBeVisible();
   await expect(grid.locator("button")).toHaveCount(28);
+  await expect(grid).toHaveAccessibleDescription("2026-11-23 至 2026-12-20");
+  await expect(page.getByRole("heading", { name: "共享验收台", exact: true })).toHaveCount(0);
+  await expect(page.getByText("北京时间", { exact: true })).toBeHidden();
+  await expect(page.getByRole("button", { name: /编辑时段|管理时段/ })).toHaveCount(0);
+  await expect(grid.locator('time[datetime="2026-11-23"]')).toHaveText("11/23");
+  await expect(grid.locator('time[datetime="2026-12-01"]')).toHaveText("12/1");
+  const previous = page.getByRole("button", { name: "前四周", exact: true });
+  expect((await previous.boundingBox())!.x - (await grid.boundingBox())!.x).toBeLessThan(15);
   const today = grid.locator('button[aria-current="date"]');
   await expect(today).toHaveCount(1);
   const colors = await grid.locator("button").evaluateAll(buttons => buttons.map(button => ({
@@ -110,9 +129,23 @@ test("calendar highlights today and uses the available screen height", async ({ 
   await page.screenshot({ path: "/tmp/calendar-clean-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  const sunday = (await grid.getByText("周日", { exact: true }).boundingBox())!;
+  const mobileGrid = (await grid.locator("..").boundingBox())!;
+  expect(Math.round(sunday.x + sunday.width)).toBeLessThanOrEqual(Math.round(mobileGrid.x + mobileGrid.width));
   await page.screenshot({ path: "/tmp/calendar-clean-mobile.png" });
   await today.click();
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(page.getByRole("dialog")).toBeHidden();
+  const day = page.getByRole("dialog");
+  await expect(day).toBeVisible();
+  await day.getByRole("button", { name: "管理时段", exact: true }).click();
+  await expect(day.getByRole("heading", { name: /全部验收时段/ })).toBeVisible();
+  const saved = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/v1/delivery/calendar" && response.request().method() === "PUT");
+  await day.getByRole("button", { name: "保存", exact: true }).click();
+  const calendarUpdate = await saved;
+  expect(calendarUpdate.ok()).toBe(true);
+  const body = calendarUpdate.request().postDataJSON();
+  expect(body.slots).toHaveLength(body.previous_slots.length);
+  await expect(day.getByRole("button", { name: "管理时段", exact: true })).toBeFocused();
+  await day.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(day).toBeHidden();
 });

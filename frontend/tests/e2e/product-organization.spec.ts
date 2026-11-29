@@ -42,7 +42,8 @@ test("company folders stay in their own tab beside the company profile", async (
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 });
 
-test("company overview links to a product detail with organized facts, documents, and review tabs", async ({ page }) => {
+test("company catalogue opens a drawer with product evidence and restores the filtered catalogue", async ({ page }) => {
+  await page.request.get("/api/v1/session");
   await page.goto("/knowledge");
   await expect(page.getByRole("heading", { name: "公司档案", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "产品", exact: true })).toBeVisible();
@@ -56,7 +57,12 @@ test("company overview links to a product detail with organized facts, documents
   await expect(productLink).toBeVisible();
   await productLink.click();
 
-  await expect(page).toHaveURL(new RegExp("/knowledge/products/" + productId + "$"));
+  const drawer = page.getByRole("dialog", { name: /P100 .*工业离心泵/ });
+  await expect(drawer).toBeVisible();
+  await expect(page).toHaveURL(/\/knowledge$/);
+  await expect(drawer.getByText("P100 产品规格书", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("110 m³/h", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("link", { name: "打开完整详情" })).toHaveAttribute("href", "/knowledge/products/" + productId);
   await expect(page.getByRole("heading", { name: /P100 .*工业离心泵/ })).toBeVisible();
   await expect(page.getByRole("tab", { name: "概览", exact: true })).toHaveAttribute("aria-selected", "true");
 
@@ -90,6 +96,12 @@ test("company overview links to a product detail with organized facts, documents
   await expect(page.getByRole("heading", { name: "待复核候选", exact: true })).toBeVisible();
   await expect(page.getByText("测试结果", { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("更正当前已接受事实", { exact: true })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await drawer.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(drawer).toHaveCount(0);
+  await expect(productLink).toBeFocused();
+  await expect(page.getByRole("searchbox", { name: "搜索产品" })).toHaveValue("P100");
 });
 
 test("product detail supports direct URLs and reports unknown product IDs", async ({ page }) => {

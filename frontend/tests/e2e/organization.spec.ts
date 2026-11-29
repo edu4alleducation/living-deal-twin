@@ -36,9 +36,33 @@ test('Schedule is discoverable in fixture navigation', async ({ page }) => {
 
 test('all compliance markets link to unfiltered deals', async ({ page }) => {
   await page.goto('/compliance');
+  const response = await page.request.get('/api/v1/deals?status=active&limit=1');
+  expect(response.ok()).toBeTruthy();
+  const { total } = await response.json();
+  expect(total).toBeGreaterThan(0);
   await expect(page.getByRole('combobox', { name: '搜索国家或地区' })).toHaveValue('全部市场');
-  await page.getByRole('region', { name: '全球市场地球' }).getByRole('link', { name: '查看商机', exact: true }).click();
+  await page.getByRole('region', { name: '全球市场地球' }).getByRole('link', { name: `查看商机（${total}）`, exact: true }).click();
   await expect(page).toHaveURL('/twins');
+});
+
+test('compliance fills the laptop viewport and scrolls only the results before pagination', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 780 });
+  await page.goto('/compliance');
+  const globe = page.getByRole('region', { name: '全球市场地球' });
+  const library = page.getByRole('region', { name: '合规资料库' });
+  const results = page.getByRole('region', { name: '合规资料结果' });
+  const pagination = page.getByRole('navigation', { name: '合规资料分页' });
+  await expect(pagination.getByText(/^1 \/ \d+$/)).toBeInViewport();
+  const [globeBox, libraryBox, pagerBox] = await Promise.all([globe.boundingBox(), library.boundingBox(), pagination.boundingBox()]);
+  expect(globeBox!.height).toBeCloseTo(libraryBox!.height, 0);
+  expect(libraryBox!.y + libraryBox!.height).toBeGreaterThan(740);
+  expect(libraryBox!.y + libraryBox!.height).toBeLessThan(780);
+  expect(await results.evaluate(element => element.scrollHeight > element.clientHeight)).toBeTruthy();
+  await results.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  expect(await pagination.boundingBox()).toEqual(pagerBox);
+  await pagination.getByRole('button', { name: '下一页' }).click();
+  await expect(pagination.getByText(/^2 \/ \d+$/)).toBeInViewport();
+  expect(await results.evaluate(element => element.scrollTop)).toBe(0);
 });
 
 test('company markets connect compliance to related companies and deals', async ({ page }) => {

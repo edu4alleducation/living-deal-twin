@@ -304,6 +304,19 @@ export function RecordSources({ kind, recordId }: { kind: WorkspaceRecordKind; r
   const [record, setRecord] = useState<WorkspaceRecord | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const company = kind === "company";
+
+  useEffect(() => {
+    if (!company) return;
+    let cancelled = false;
+    workspaceRecordApi.record(kind, recordId).then(value => {
+      if (!cancelled) setRecord(value);
+    }).catch(() => {
+      // Company disclosures appear once the supplemental record has confirmed contents.
+    });
+    return () => { cancelled = true; };
+  }, [company, kind, recordId]);
+
   async function load() {
     setLoading(true);
     setFailure(null);
@@ -315,15 +328,18 @@ export function RecordSources({ kind, recordId }: { kind: WorkspaceRecordKind; r
       setLoading(false);
     }
   }
+  const fields = Object.entries(record?.fields ?? {}).filter(([, value]) => !company || value.trim());
+  const hasSources = Boolean(record?.files.length || record?.sources.length);
+  if (company && !hasSources && !fields.length) return null;
   return <details className={styles.review} onToggle={(event) => {
-    if (event.currentTarget.open) void load();
+    if (!company && event.currentTarget.open) void load();
   }}>
-    <summary>已核对的字段与 PDF</summary>
+    <summary>{company ? hasSources ? "资料来源" : "补充资料" : "已核对的字段与 PDF"}</summary>
     {loading ? <span role="status">正在读取来源…</span> : null}
     {failure ? <p role="alert" className={styles.error}>{failure}</p> : null}
-    {record && !record.sources.length && !record.files.length && !Object.keys(record.fields).length ? <p className={styles.secondary}>还没有通过资料复核保存的字段或文件。</p> : null}
+    {record && !hasSources && !fields.length ? <p className={styles.secondary}>还没有通过资料复核保存的字段或文件。</p> : null}
     {record ? <ul className={styles.sourceList}>
-      {Object.entries(record.fields).map(([field, value]) => <li key={field}>{labels[field] ?? field} · {value}</li>)}
+      {fields.map(([field, value]) => <li key={field}>{labels[field] ?? field} · {value}</li>)}
       {record.sources.map((source) => {
         const file = record.files.find(({ id }) => id === source.file_id);
         return <li className={styles.review} key={JSON.stringify(source)}>

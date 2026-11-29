@@ -437,7 +437,7 @@ test('workspace pages share the root gradient and icon rail while retaining read
     ['/settings', '工作区设置', 'settings'],
     ['/settings/team', '平台访问角色', 'team'],
     ['/settings/responsibilities', '核心流程负责人', 'responsibilities'],
-    ['/schedule', '共享验收台', 'schedule'],
+    ['/schedule', '今天', 'schedule'],
   ]) {
     await page.goto(path);
     await expect(page.locator('main')).toContainText(text);
@@ -478,8 +478,10 @@ test('company and product layouts support unrelated industries without custom ar
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
   await page.getByRole('link', { name: /打开 LINEN-30/ }).click();
+  const emptyProduct = page.getByRole('dialog', { name: 'LINEN-30 亚麻混纺面料' });
+  await expect(emptyProduct.getByText('暂无规格或产品资料。')).toBeVisible();
   await page.getByRole('tab', { name: '规格', exact: true }).click();
-  await expect(page.locator('main')).toContainText('当前产品还没有结构化规格。');
+  await expect(emptyProduct.getByText('还没有已接受事实', { exact: true })).toBeVisible();
   await page.getByRole('tab', { name: '资料', exact: true }).click();
   await expect(page.getByRole('heading', { name: '产品资料', exact: true })).toBeVisible();
 });
@@ -847,7 +849,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByRole('link', { name: '13:00 · 原时段暂留' })).toBeVisible();
   await page.goto('/schedule');
   await page.getByRole('button', { name: '后四周' }).click();
-  await expect(page.getByRole('heading', { name: '2026-12-14 至 2027-01-10' })).toBeVisible();
+  await expect(fourWeeks).toHaveAccessibleDescription('2026-12-14 至 2027-01-10');
   await page.getByRole('button', { name: '今天', exact: true }).click();
   await fourWeeks.getByRole('button', { name: /11\/23周一，无排程/ }).click();
   await expect(page.getByRole('dialog').getByText('当天没有验收时段。')).toBeVisible();

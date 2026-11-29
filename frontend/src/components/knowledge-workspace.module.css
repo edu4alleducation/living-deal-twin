@@ -1820,3 +1820,95 @@
   grid-column: 1 / -1;
   justify-self: start;
 }
+
+.productDrawer[open] {
+  width: min(100%, 46rem);
+}
+
+.fullProductLink {
+  display: inline-flex;
+  align-items: center;
+  gap: .4rem;
+  min-height: 2.5rem;
+  color: #a1cdff;
+}
+
+.fullProductLink:hover {
+  text-decoration: underline;
+}
+
+.drawerOverview {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr));
+  align-items: start;
+  gap: .9rem;
+}
+
+.drawerOverview > section {
+  padding: .85rem 1rem;
+}
+
+.drawerOverview .overviewAttributes {
+  margin-top: .65rem;
+  border-bottom: 0;
+}
+
+.drawerOverview .overviewAttributes .attribute {
+  grid-template-columns: minmax(5rem, .55fr) minmax(0, 1fr);
+  gap: .6rem;
+  padding-block: .55rem;
+  align-items: start;
+  overflow-wrap: anywhere;
+}
+
+.productDrawer .documentHeader {
+  display: none;
+}
+
+.productDrawer .documentCard {
+  padding-inline: 0;
+}
+
+.drawerOverview .documentCard:last-child {
+  border-bottom: 0;
+}
+
+.productDrawer .documentBody {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: .3rem .6rem;
+}
+
+.productDrawer .documentPrimary {
+  grid-column: 1 / -1;
+  grid-row: 1;
+}
+
+.productDrawer :is(.documentTitle, .documentMeta) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.productDrawer :is(.documentVersion, .documentSource) {
+  grid-column: 1;
+  overflow-wrap: anywhere;
+}
+
+.productDrawer :is(.documentStatus, .documentOpen) {
+  grid-column: 2;
+  justify-self: end;
+}
+
+.productDrawer :is(.documentVersion, .documentStatus) {
+  grid-row: 2;
+}
+
+.productDrawer :is(.documentSource, .documentOpen) {
+  grid-row: 3;
+}
+
+@media (max-width: 560px) {
+  .productDrawer .productTab {
+    padding-inline: .65rem;
+  }
+}

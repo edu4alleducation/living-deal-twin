@@ -25,7 +25,6 @@ import {
   StatusPill,
 } from "@/components/ui";
 import { RegionLabel } from "@/components/region-label";
-import { shortRecordId } from "@/lib/display-format";
 
 import { RecordIntakeButton, RecordSources } from "@/components/workspace-record-intake";
 import { PartnerDealIntake } from "@/components/partner-deal-intake";
@@ -425,6 +424,7 @@ export function CompanyProfileContent({ companyId, compact = false }: { companyI
     <CompanyProfileLayout
       compact={compact}
       company={company}
+      sourceRevision={reloadToken}
       documents={documents}
       claims={claims}
       recordsLoading={recordsLoading}
@@ -467,6 +467,7 @@ export function CompanyProfileContent({ companyId, compact = false }: { companyI
 type CompanyProfileLayoutProps = {
   compact: boolean;
   company: CompanyDetail;
+  sourceRevision: number;
   documents: DocumentSummary[];
   claims: Claim[];
   recordsLoading: boolean;
@@ -499,6 +500,7 @@ type CompanyProfileLayoutProps = {
 function CompanyProfileLayout({
   compact,
   company,
+  sourceRevision,
   documents,
   claims,
   recordsLoading,
@@ -546,22 +548,17 @@ function CompanyProfileLayout({
   return (
     <div className={compact ? `${styles.page} ${styles.compact}` : styles.page}>
       <section className={styles.heroPanel} aria-labelledby="company-profile-heading">
-        <div className={styles.heroLabelRow}>
-          <span className="signal-section-heading">公司资料</span>
-        </div>
-
         <div className={styles.heroMain}>
           <div className={styles.heroCopy}>
             <div className={styles.heroIdentity}>
               <div className={styles.heroText}>
                 <h1 id="company-profile-heading">{company.legal_name}</h1>
                 {companyDescription ? <p>{companyDescription}</p> : null}
-                <span className={styles.recordId} title={`记录 ID：${company.id}`}>记录 ID {shortRecordId(company.id)}</span>
               </div>
             </div>
           </div>
           {canEdit ? <div className={styles.recordActions}>
-            <RecordIntakeButton kind="company" recordId={company.id} label="复核并更新公司资料" onSaved={reload} />
+            <RecordIntakeButton kind="company" recordId={company.id} label="编辑" onSaved={reload} />
             {session?.workspace.primary_company_id !== company.id ? <PartnerDealIntake company={company} /> : null}
           </div> : null}
         </div>
@@ -593,10 +590,11 @@ function CompanyProfileLayout({
               </div>
             ) : null}
           </div>
-        </div> : description ? null : <p className={styles.compactEmpty}><span>公司资料：</span>公司简介未提供，暂无更多公司资料</p>}
+        </div> : null}
       </section>
 
-      {source === "backend" ? <RecordSources kind="company" recordId={company.id} /> : null}
+      {source === "backend" ? <RecordSources key={`${company.id}-${company.knowledge_revision}-${sourceRevision}`}
+        kind="company" recordId={company.id} /> : null}
       <section className={styles.relatedPanel} aria-labelledby="related-twins-heading">
         <div className={styles.sectionHeading}>
           <div className={styles.sectionTitleGroup}>
@@ -638,11 +636,7 @@ function CompanyProfileLayout({
               ))}
             </div>
           ) : (
-            <div className={styles.emptyDeals}>
-              <span className={styles.emptyDealsIcon} aria-hidden="true"><Icon name="grid" size={18} /></span>
-              <h3>{dealFilter === "active" ? "暂无未归档商机" : "暂无已归档商机"}</h3>
-              <p>这个公司资料下暂时没有匹配的商机分身。</p>
-            </div>
+            <p className={styles.emptyDeals}>{dealFilter === "active" ? "暂无未归档商机" : "暂无已归档商机"}</p>
           )}
         </div>
         {(dealsPageCount > 1 || (dealsLoading && dealsTotal === null && !dealsError)) ? <CollectionPagination
@@ -659,7 +653,7 @@ function CompanyProfileLayout({
           onNext={() => navigateDeals(1)}
           label="相关商机分页"
         /> : null}
-        {!dealsLoading && dealsTotal !== null && dealsPageCount === 1 ? <p className={styles.dealCount}>{dealsTotal} 条商机</p> : null}
+        {!dealsLoading && dealsTotal !== null && dealsTotal > 0 && dealsPageCount === 1 ? <p className={styles.dealCount}>{dealsTotal} 条商机</p> : null}
       </section>
 
       {recordsLoading ? (
@@ -762,7 +756,6 @@ function DealRow({ deal, companyId }: { deal: DealListItem; companyId: string })
         </p>
       </div>
       <div className={styles.dealMeta}>
-        <span className={styles.recordId} title={`记录 ID：${deal.id}`}>ID {shortRecordId(deal.id)}</span>
         <span>{formatDate(deal.updated_at)}</span>
         <Icon name="arrow" size={18} />
       </div>
