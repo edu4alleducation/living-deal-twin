@@ -5,7 +5,15 @@ const productId = "00000000-0000-4000-8000-000000000012";
 test("company overview links to a product detail with organized facts, documents, and review tabs", async ({ page }) => {
   await page.goto("/knowledge");
   await expect(page.getByRole("heading", { name: "公司档案", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "产品列表", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "产品目录", exact: true })).toBeVisible();
+
+  await expect(page.getByRole("searchbox", { name: "搜索产品" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "风险资料", exact: true })).toHaveAttribute(
+    "href", "/files?company=00000000-0000-4000-8000-000000000010&category=risk",
+  );
+  await page.getByRole("searchbox", { name: "搜索产品" }).fill("zz-no-product");
+  await expect(page.getByRole("link", { name: /打开 P100 .*产品详情/ })).toHaveCount(0);
+  await page.getByRole("searchbox", { name: "搜索产品" }).fill("P100");
 
   const productLink = page.getByRole("link", { name: /打开 P100 .*产品详情/ });
   await expect(productLink).toBeVisible();

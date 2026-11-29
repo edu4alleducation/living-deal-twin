@@ -54,7 +54,7 @@ test("the complete Twin overview fits a laptop viewport with a long partner name
   for (const [path, heading, padding] of [
     ["/twins", "商机分身", "24px"],
     ["/companies", "业务伙伴", "24px"],
-    ["/knowledge", "产品列表", "20px"],
+    ["/knowledge", "产品目录", "20px"],
     ["/schedule", "交付排程", "24px"],
     ["/settings", "工作区设置", "24px"],
   ]) {

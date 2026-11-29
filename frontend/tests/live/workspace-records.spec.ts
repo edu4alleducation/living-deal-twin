@@ -10,8 +10,8 @@ test("reviews a standalone partner, a catalogue product and a linked compliance 
   await page.getByRole("link", { name: "继续本地工作区", exact: true }).click();
   await page.waitForURL("/");
   await page.goto("/companies");
-  await page.getByRole("button", { name: "添加业务伙伴", exact: true }).click();
-  const partner = page.getByRole("dialog", { name: "添加业务伙伴" });
+  await page.getByRole("button", { name: "添加伙伴", exact: true }).click();
+  const partner = page.getByRole("dialog", { name: "添加伙伴" });
   await partner.getByRole("textbox", { name: "公司名称" }).fill("Live Record Partner");
   await partner.getByRole("textbox", { name: "国家/地区代码" }).fill("SG");
   await partner.getByRole("textbox", { name: "公司简介" }).fill("Equipment distributor");

@@ -1125,6 +1125,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/files/company/{company_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Company Files */
+        get: operations["list_company_files_api_v1_files_company__company_id__get"];
+        /** Ensure Company Folder */
+        put: operations["ensure_company_folder_api_v1_files_company__company_id__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/files/company/{company_id}/{category}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Company Category */
+        get: operations["list_company_category_api_v1_files_company__company_id___category__get"];
+        /** Ensure Company Folder */
+        put: operations["ensure_company_folder_api_v1_files_company__company_id___category__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/files/folders": {
         parameters: {
             query?: never;
@@ -1901,7 +1937,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "company_name" | "jurisdiction" | "description" | "registration" | "address" | "market" | "language" | "product_model" | "product_name" | "capability" | "certificate" | "rated_flow" | "rated_head" | "rated_power" | "voltage" | "material";
+            field: "company_name" | "jurisdiction" | "description" | "registration" | "address" | "market" | "language" | "industry" | "website" | "phone" | "email" | "product_model" | "product_name" | "capability" | "certificate" | "rated_flow" | "rated_head" | "rated_power" | "voltage" | "material";
             /**
              * File Id
              * Format: uuid
@@ -1989,12 +2025,30 @@ export interface components {
         };
         /** CompanyList */
         CompanyList: {
+            /** Countries */
+            countries?: string[] | null;
             /** Items */
-            items: components["schemas"]["CompanySummary"][];
+            items: components["schemas"]["CompanyListItem"][];
             /** Next Cursor */
             next_cursor?: string | null;
             /** Total */
             total: number;
+        };
+        /** CompanyListItem */
+        CompanyListItem: {
+            /** Description */
+            description?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Jurisdiction */
+            jurisdiction: string | null;
+            /** Legal Name */
+            legal_name: string;
+            /** Linked Deal Count */
+            linked_deal_count: number;
         };
         /** CompanyRelationship */
         CompanyRelationship: {
@@ -2009,6 +2063,8 @@ export interface components {
         };
         /** CompanyReviewInput */
         CompanyReviewInput: {
+            /** Clear Fields */
+            clear_fields?: ("company_name" | "jurisdiction" | "description" | "registration" | "address" | "market" | "language" | "industry" | "website" | "phone" | "email" | "product_model" | "product_name" | "capability" | "certificate" | "rated_flow" | "rated_head" | "rated_power" | "voltage" | "material")[];
             /** Description */
             description?: string | null;
             /** Fields */
@@ -2032,20 +2088,6 @@ export interface components {
             revision?: number | null;
             /** Sources */
             sources?: components["schemas"]["Citation"][];
-        };
-        /** CompanySummary */
-        CompanySummary: {
-            /** Description */
-            description?: string | null;
-            /**
-             * Id
-             * Format: uuid
-             */
-            id: string;
-            /** Jurisdiction */
-            jurisdiction: string | null;
-            /** Legal Name */
-            legal_name: string;
         };
         /** CompletionReceipt */
         CompletionReceipt: {
@@ -5010,6 +5052,8 @@ export interface operations {
                 q?: string | null;
                 cursor?: string | null;
                 limit?: number;
+                country?: string | null;
+                include_countries?: boolean;
             };
             header?: {
                 "X-Demo-User"?: string | null;
@@ -7804,6 +7848,150 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FileView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_company_files_api_v1_files_company__company_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ensure_company_folder_api_v1_files_company__company_id__put: {
+        parameters: {
+            query?: {
+                category?: ("compliance" | "risk" | "product" | "other") | null;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderView"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_company_category_api_v1_files_company__company_id___category__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+                category: "compliance" | "risk" | "product" | "other";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ensure_company_folder_api_v1_files_company__company_id___category__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+                category: ("compliance" | "risk" | "product" | "other") | null;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderView"];
                 };
             };
             /** @description Validation Error */

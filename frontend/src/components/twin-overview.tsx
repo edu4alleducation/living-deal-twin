@@ -4,7 +4,7 @@ import type { CSSProperties, ReactNode, RefObject } from "react";
 import { Icon } from "@/components/ui";
 import { TwinDog } from "@/components/twin-dog";
 import type { TwinOverviewCounts } from "@/components/twin-detail-sections";
-import { regionLabel } from "@/lib/display-format";
+import { RegionLabel } from "@/components/region-label";
 import type { DealDetail } from "@/lib/product-api/types";
 
 import styles from "./twin-overview.module.css";
@@ -67,7 +67,6 @@ export function TwinOverview({ deal, selected, counts, onSelect, panelRef, child
   const counterparty = getCounterparties(deal)[0];
   const partySummary = counterparty?.company_name ?? deal.opportunity?.buyer_label ?? "交易方待确认";
   const market = deal.opportunity?.market;
-  const marketName = market ? regionLabel(market) : null;
   const role = { buyer: "买方", distributor: "经销伙伴", partner: "合作伙伴", counterparty: "交易方" }[counterparty?.role ?? ""] ?? "交易方";
   const nodes: readonly OrbitNode[] = [
     { id: "requirements", icon: "cube", label: "产品适配", accessibleLabel: "查看产品适配判断", count: counts.pendingRequirements, status: pendingStatus(counts.pendingRequirements), warn: counts.pendingRequirements > 0 },
@@ -292,7 +291,7 @@ export function TwinOverview({ deal, selected, counts, onSelect, panelRef, child
           onClick={() => onSelect("counterparty")}
         >
           <span className={styles.buyerIcon}><Icon name="building" size={40} stroke={1.3} /></span>
-          <span className={styles.buyerMeta}>{role}{marketName ? ` · ${marketName}` : ""}</span>
+          <span className={styles.buyerMeta}>{role}{market ? <> · <RegionLabel value={market} /></> : null}</span>
           <strong>{partySummary}</strong>
           <span className={styles.buyerAction}>查看交易方资料</span>
         </button>

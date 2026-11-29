@@ -55,7 +55,7 @@ test('a populated short desktop keeps all panels in view and longer rows reachab
     { title: '杜伊斯堡仓储园消防泵组', company: 'Rheinkai Anlagenbau GmbH', market: 'DE', action: '买方要求现场见证泵组联动，暂不接受视频替代。' },
     { title: 'Valewick Utility Systems Ltd. 工业泵交付', company: 'Valewick Utility Systems Ltd.', market: 'GB', action: '请在飞书补充 P100 工业泵的额定流量、压力要求与最新验收记录。' },
     { title: '鹿特丹码头循环水泵更新', company: 'Rotterdam Terminal', market: 'NL', action: '设备表给出 96 m³/h，技术负责人须确认是单泵还是运行泵组的工作点，并提供能够证明当前使用工况的原始设备表。' },
-    { title: '里昂采购项目', company: 'Lyon Process', market: 'FR', action: '' },
+    { title: '上海采购项目', company: 'Shanghai Process', market: 'China', action: '' },
     { title: '新加坡供水设备升级', company: 'Singapore Waterworks', market: 'SG', action: '' },
   ];
   const ids = deals.map((_, index) => `10000000-0000-4000-8000-${String(index + 2).padStart(12, '0')}`);
@@ -104,6 +104,7 @@ test('a populated short desktop keeps all panels in view and longer rows reachab
   await expect(schedule.getByRole('link', { name: /优先空运/ })).toBeInViewport({ ratio: 1 });
   await expect(changes.getByRole('button', { name: /创建商机/ })).toHaveCount(3);
   await expect(compliance.getByRole('listitem')).toHaveCount(5);
+  await expect(compliance.getByRole('listitem').filter({ hasText: '中国大陆' })).toContainText('🇨🇳 中国大陆');
   for (const panel of [attention, schedule, changes, compliance]) {
     await expect(panel).toBeInViewport({ ratio: 1 });
   }

@@ -13,7 +13,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       ['twin-detail', '/twins/10000000-0000-4000-8000-000000000001', 'P100 工业泵 · 德国供货合作'],
       ['companies', '/companies', 'Nordic Flow Partners'],
       ['company-detail', '/companies/00000000-0000-4000-8000-000000000011', '相关商机'],
-      ['our-company', '/knowledge', '产品列表'],
+      ['our-company', '/knowledge', '产品目录'],
       ['product', '/knowledge/products/00000000-0000-4000-8000-000000000012', '产品规格'],
       ['settings', '/settings', '工作区设置'],
       ['team', '/settings/team', '平台访问角色'],

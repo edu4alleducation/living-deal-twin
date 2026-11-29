@@ -26,7 +26,8 @@
   color: #7f96b4;
 }
 
-.breadcrumbs button {
+.breadcrumbs button,
+.breadcrumbs a {
   min-height: 34px;
   padding: 4px 6px;
   border-radius: 5px;
@@ -35,7 +36,7 @@
   overflow-wrap: anywhere;
 }
 
-.breadcrumbs button[aria-current] {
+.breadcrumbs [aria-current] {
   color: #f1f6ff;
   font-weight: 600;
 }

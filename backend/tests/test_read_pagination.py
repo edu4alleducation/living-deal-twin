@@ -362,6 +362,44 @@ def test_company_cursor_rejects_a_different_search_filter(read_api) -> None:
     assert response.status_code == 400
 
 
+def test_company_country_filter_and_linked_deal_counts(read_api) -> None:
+    client, engine, _first_deal_id, _deal_ids = read_api
+    swedish_partner_id = _id(COMPANY_START, 100)
+    with Session(engine) as db:
+        db.add(
+            Company(
+                id=swedish_partner_id,
+                workspace_id=WORKSPACE_A,
+                legal_name="Buyer from Sweden",
+                jurisdiction=" se ",
+                is_our_company=False,
+            )
+        )
+        db.commit()
+
+    filtered = client.get(
+        "/api/v1/companies?q=Buyer&country=se&limit=1&include_countries=true"
+    ).json()
+    assert filtered["total"] == 1
+    assert filtered["countries"] == ["DE", "SE"]
+    assert filtered["next_cursor"] is None
+    assert [(company["id"], company["linked_deal_count"]) for company in filtered["items"]] == [
+        (str(swedish_partner_id), 0)
+    ]
+
+    german = client.get("/api/v1/companies?country=DE&q=Equal&limit=1").json()
+    assert german["total"] == 3
+    assert german["items"][0]["linked_deal_count"] == 1
+    next_cursor = german["next_cursor"]
+    assert (
+        client.get(f"/api/v1/companies?country=SE&q=Equal&limit=1&cursor={next_cursor}").status_code
+        == 400
+    )
+
+    archived = client.get("/api/v1/companies?q=Buyer+05").json()["items"][0]
+    assert archived["linked_deal_count"] == 1
+
+
 def test_deals_apply_filters_before_each_page(read_api) -> None:
     client, _engine, _first_deal_id, _deal_ids = read_api
     response = client.get(

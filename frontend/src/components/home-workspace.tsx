@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useId, useRef, useState, type MouseEvent } from "react";
 
 import { TwinDog } from "@/components/twin-dog";
+import { RegionLabel } from "@/components/region-label";
 import { Button, Icon } from "@/components/ui";
 import {
   useHomeOverview,
@@ -198,10 +199,10 @@ function ChangesSection({ overview, loading, error, retry, onOpen }: { overview:
   );
 }
 
-function MarketBar({ label, count, percent }: { label: string; count: number; percent: number }) {
+function MarketBar({ code, label, count, percent }: { code: string; label: string; count: number; percent: number }) {
   return (
     <li className={styles.marketRow}>
-      <span>{label}</span>
+      <span><RegionLabel value={code} label={label} /></span>
       <span className={styles.marketBar} aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
       <span className={styles.marketValue}>{count} 笔</span>
     </li>

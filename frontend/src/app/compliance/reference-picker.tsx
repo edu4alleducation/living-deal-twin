@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type SyntheticEvent } from "react";
 
 import { CollectionPagination } from "@/components/collection-pagination";
+import { RegionLabel } from "@/components/region-label";
 import { Icon } from "@/components/ui";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type {
@@ -26,15 +27,6 @@ const documentTypeLabels = {
   source_excerpt: "来源摘录",
 } as const;
 
-type CountryOption = {
-  code: string;
-  name: string;
-};
-
-const countryOptions: CountryOption[] = [
-  { code: "EU", name: "欧盟" },
-  ...markets.map((market) => ({ code: market.code, name: market.name })),
-];
 const euMarketCodes = new Set(markets.filter((market) => market.group === "eu").map((market) => market.code));
 
 function errorMessage(error: unknown) {
@@ -44,21 +36,14 @@ function safeSourceUrl(url: string | null | undefined) {
   return typeof url === "string" && /^https:\/\//i.test(url) ? url : null;
 }
 
-function countryName(country: string | null | undefined) {
-  if (typeof country !== "string" || !country) return "未标注市场";
-  return countryOptions.find((option) => option.code === country)?.name ?? country;
-}
-
-function compactCountryLabels(countries: readonly string[]) {
+function compactCountryCodes(countries: readonly string[]) {
   const codes = new Set(countries.map((country) => country.toUpperCase()));
   const representsEu = codes.has("EU") || [...euMarketCodes].every((code) => codes.has(code));
-  const labels: string[] = representsEu ? ["欧盟"] : [];
-  for (const country of countries) {
+  if (!representsEu) return countries;
+  return ["EU", ...countries.filter(country => {
     const code = country.toUpperCase();
-    if (representsEu && (code === "EU" || euMarketCodes.has(code))) continue;
-    labels.push(countryName(country));
-  }
-  return labels.length <= 3 ? labels : [...labels.slice(0, 3), `另${labels.length - 3}个市场`];
+    return code !== "EU" && !euMarketCodes.has(code);
+  })];
 }
 
 function isSourcePair(value: unknown): value is readonly [string, string] {
@@ -367,10 +352,15 @@ export function ComplianceReferencePicker({
           {!submittedArgs ? <p className={styles.empty}>输入搜索词、国家/地区或行业，再搜索可添加资料。</p> : loading && !currentResult ? <p className={styles.loading} role="status">正在搜索资料…</p> : currentError && !currentResult ? <div className={styles.error} role="alert"><div><strong>资料暂时无法读取</strong><span>{currentError}</span></div><button type="button" onClick={retrySearch}>重试</button></div> : currentResult?.items.length ? currentResult.items.map((item) => {
             const pending = pendingIds.has(item.id);
             const alreadyAdded = item.in_workspace || addedIds.has(item.id);
+            const countryCodes = compactCountryCodes(item.countries);
             return <article className={styles.result} key={item.id}>
               <div className={styles.resultHeading}>
                 <div className={styles.resultTitle}>
-                  <div className={styles.meta}><span>{documentTypeLabels[item.document_type]}</span>{compactCountryLabels(item.countries).map((market) => <span key={market}>{market}</span>)}</div>
+                  <div className={styles.meta}>
+                    <span>{documentTypeLabels[item.document_type]}</span>
+                    {countryCodes.slice(0, 3).map(code => <span key={code}><RegionLabel value={code || null} label={code ? undefined : "未标注市场"} /></span>)}
+                    {countryCodes.length > 3 ? <span>另{countryCodes.length - 3}个市场</span> : null}
+                  </div>
                   <h4>{item.title}</h4>
                 </div>
                 <button type="button" className={styles.addButton} disabled={pending || alreadyAdded} onClick={() => void addReference(item)}>{pending ? "添加中…" : alreadyAdded ? "已在工作区" : "添加到工作区"}</button>

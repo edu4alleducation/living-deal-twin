@@ -407,7 +407,7 @@ test('workspace pages share the root gradient and icon rail while retaining read
   await expect(page.locator('main')).toContainText('DEMO-DE-001');
   await page.screenshot({ animations: 'disabled', path: 'test-results/workspace-company-profile.png', fullPage: true });
   await page.locator('a[href="/knowledge"]:visible').first().click();
-  await expect(page.getByRole('heading', { name: '产品列表', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '产品目录', exact: true })).toBeVisible();
   await expect(page.locator('.product-theme')).toHaveCount(1);
   await page.screenshot({ animations: 'disabled', path: 'test-results/workspace-our-company.png', fullPage: true });
   await page.getByRole('link', { name: /打开 P100 .*产品详情/ }).click();
@@ -423,7 +423,7 @@ test('workspace pages share the root gradient and icon rail while retaining read
     ['/twins', 'P100 工业泵 · 德国供货合作', 'twins-list'],
     ['/companies', 'Nordic Flow Partners', 'companies'],
     [profilePath, 'DEMO-DE-001', 'company-profile'],
-    ['/knowledge', '产品列表', 'our-company'],
+    ['/knowledge', '产品目录', 'our-company'],
     ['/knowledge/products/00000000-0000-4000-8000-000000000012', '产品规格', 'product-detail'],
     ['/settings', '工作区设置', 'settings'],
     ['/settings/team', '平台访问角色', 'team'],

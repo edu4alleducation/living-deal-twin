@@ -16,6 +16,10 @@ const labels: Record<string, string> = {
   description: "公司简介",
   registration: "注册编号",
   address: "注册地址",
+  industry: "行业",
+  website: "官网",
+  phone: "电话",
+  email: "电子邮箱",
   market: "主要市场",
   language: "业务语言",
   product_model: "产品型号",
@@ -138,11 +142,16 @@ type IntakeProps = {
   onSaved: (record: WorkspaceRecord) => void;
 };
 
-export function RecordIntakeButton(props: IntakeProps) {
+export function RecordIntakeButton({ primary = false, iconOnly = false, triggerClassName = "signal-button", ...props }: IntakeProps & {
+  primary?: boolean;
+  iconOnly?: boolean;
+  triggerClassName?: string;
+}) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button type="button" tone="quiet" className="signal-button" onClick={() => setOpen(true)}>
-      <Icon name={props.recordId ? "edit" : "plus"} size={15} />{props.label}
+    <Button type="button" tone={primary ? "default" : "quiet"} className={triggerClassName}
+      aria-label={iconOnly ? props.label : undefined} title={iconOnly ? props.label : undefined} onClick={() => setOpen(true)}>
+      <Icon name={props.recordId ? "edit" : "plus"} size={15} />{iconOnly ? null : props.label}
     </Button>
     {open ? <RecordIntake {...props} close={() => setOpen(false)} onSaved={(value) => {
       setOpen(false);

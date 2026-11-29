@@ -38,6 +38,7 @@ export type RecordEdits = {
   jurisdiction?: string | null;
   description?: string | null;
   our_company?: boolean;
+  clear_fields?: string[];
   manufacturer_id?: string;
   sku?: string;
   fields: Record<string, string>;

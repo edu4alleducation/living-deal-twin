@@ -1,17 +1,35 @@
 import { expect, test } from "@playwright/test";
 
-test("partners use clean rows with country on the right and retain company navigation", async ({ page }) => {
+test("partners show their country and linked deals, filter together and retain company navigation", async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 900 });
   await page.goto("/companies");
   await expect(page.getByRole("heading", { name: "业务伙伴", exact: true })).toBeVisible();
+  await expect(page.getByText("查找合作公司及其关联商机。", { exact: true })).toBeVisible();
   const list = page.getByRole("region", { name: "公司列表", exact: true });
   const partner = list.getByRole("link").filter({ hasText: "Müller Industrial GmbH" });
+  const nordicPartner = list.getByRole("link").filter({ hasText: "Nordic Flow Partners" });
   await expect(partner).toBeVisible();
+  await expect(partner).toContainText("关联商机 2");
+  await expect(nordicPartner).toContainText("关联商机 0");
   await expect(list).not.toContainText(/记录编号|记录 ID/);
   const country = partner.getByText("德国", { exact: true });
-  expect((await country.boundingBox())!.x).toBeGreaterThan((await partner.getByRole("heading").boundingBox())!.x);
+  expect((await country.boundingBox())!.x).toBeLessThan((await partner.getByRole("heading").boundingBox())!.x);
   expect(await partner.evaluate(element => getComputedStyle(element).borderRadius)).toBe("0px");
-  await expect(partner.locator("svg")).toHaveCount(2);
+  const market = page.getByRole("combobox", { name: "国家/地区", exact: true });
+  const search = page.getByRole("textbox", { name: "搜索公司", exact: true });
+  await expect(market.getByRole("option", { name: "🇩🇪 德国", exact: true })).toBeAttached();
+  await market.selectOption("DE");
+  await expect(partner).toBeVisible();
+  await expect(nordicPartner).toHaveCount(0);
+  await search.fill("Nordic");
+  await expect(list.getByText("没有匹配的公司", { exact: true })).toBeVisible();
+  await market.selectOption("SE");
+  await expect(nordicPartner).toBeVisible();
+  await expect(partner).toHaveCount(0);
+  await search.clear();
+  await market.selectOption("");
+  await expect(partner).toBeVisible();
+  await page.getByRole("heading", { name: "业务伙伴", exact: true }).click();
   await page.screenshot({ path: "/tmp/partners-clean-desktop.png" });
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);

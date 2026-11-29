@@ -2,27 +2,35 @@ from datetime import datetime
 from hashlib import sha256
 from typing import Annotated, Literal
 from urllib.parse import quote
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import Response
 from pydantic import Field, StringConstraints
-from sqlalchemy import or_, select
+from sqlalchemy import String, cast, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
 from app.api.schemas import StrictModel
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
-from app.db.models import Company, Product
+from app.db.models import Company, Product, Workspace
 from app.db.session import get_db
 from app.db.workspace_files import WorkspaceFile, WorkspaceFolder
 from app.errors import APIError
+from app.services.compliance_documents import COMPLIANCE_UPLOADS
 from app.services.conversations import lock_workspace
 from app.services.documents import MAX_PDF_BYTES, parse_enquiry_pdf
 from app.services.mutations import require_editor
 
 router = APIRouter(prefix="/api/v1/files", tags=["workspace files"])
+CompanyFileCategory = Literal["compliance", "risk", "product", "other"]
+COMPANY_FOLDERS: dict[CompanyFileCategory, str] = {
+    "compliance": "合规资料",
+    "risk": "风险资料",
+    "product": "产品资料",
+    "other": "其他文件",
+}
 
 
 class FolderCreate(StrictModel):
@@ -68,15 +76,23 @@ def get_folder(db: Session, actor: Identity, folder_id: UUID | None) -> Workspac
 
 def get_workspace_file(db: Session, actor: Identity, file_id: UUID) -> WorkspaceFile:
     row = db.get(WorkspaceFile, file_id)
-    if row is None or row.workspace_id != actor.workspace_id or row.private_to not in (None, actor.user_id):
+    if (
+        row is None
+        or row.workspace_id != actor.workspace_id
+        or row.private_to not in (None, actor.user_id)
+    ):
         raise APIError(404, "workspace_file_not_found", "文件不可用。")
     return row
 
 
 def file_view(row: WorkspaceFile) -> FileView:
+    assessment = (
+        {key: value for key, value in row.assessment.items() if key != "inputs"}
+        if row.assessment else None
+    )
     return FileView(
         id=row.id, filename=row.filename, folder_id=row.folder_id, created_at=row.created_at,
-        links=row.links, assessment={k: v for k, v in row.assessment.items() if k != "inputs"} if row.assessment else None,
+        links=row.links, assessment=assessment,
     )
 
 
@@ -100,9 +116,141 @@ def list_files(
     )
 
 
+def file_company(db: Session, actor: Identity, company_id: UUID) -> Company:
+    company = db.get(Company, company_id)
+    if company is None or company.workspace_id != actor.workspace_id:
+        raise APIError(404, "not_found", "找不到该公司。")
+    return company
+
+
+def company_folder_id(company_id: UUID, category: CompanyFileCategory | None = None) -> UUID:
+    root = uuid5(company_id, "workspace-company-files")
+    return uuid5(root, category) if category else root
+
+
+def add_company_file_associations(
+    db: Session,
+    actor: Identity,
+    company_id: UUID,
+    listing: FileList,
+    category: CompanyFileCategory | None = None,
+) -> FileList:
+    product_ids = {
+        str(identifier)
+        for identifier in db.scalars(
+            select(Product.id).where(
+                Product.workspace_id == actor.workspace_id,
+                Product.manufacturer_company_id == company_id,
+            )
+        )
+    }
+    targets = set()
+    filters = []
+    if category is None:
+        targets.add(("company", str(company_id)))
+        filters.append(cast(WorkspaceFile.links, String).contains(str(company_id)))
+    if category != "compliance" and product_ids:
+        targets.update(("product", identifier) for identifier in product_ids)
+        filters.append(cast(WorkspaceFile.links, String).contains('"product"'))
+    compliance_files = set()
+    if category == "compliance":
+        setup = db.get(Workspace, actor.workspace_id).setup or {}
+        compliance_files = {
+            UUID(record["workspace_file_id"])
+            for record in setup.get(COMPLIANCE_UPLOADS, {}).values()
+            if str(company_id) in record.get("company_ids", [])
+            or product_ids.intersection(record.get("product_ids", []))
+        }
+    if compliance_files:
+        filters.append(WorkspaceFile.id.in_(compliance_files))
+    if not filters:
+        return listing
+
+    linked = db.scalars(
+        select(WorkspaceFile).where(
+            WorkspaceFile.workspace_id == actor.workspace_id,
+            or_(WorkspaceFile.private_to.is_(None), WorkspaceFile.private_to == actor.user_id),
+            or_(*filters),
+        ).order_by(WorkspaceFile.created_at.desc(), WorkspaceFile.id)
+    )
+    files = {file.id: file for file in listing.files}
+    for row in linked:
+        if row.id in compliance_files or any(
+            (link["kind"], link["id"]) in targets for link in row.links
+        ):
+            files.setdefault(row.id, file_view(row))
+    return FileList(folders=listing.folders, files=list(files.values()))
+
+
+@router.get("/company/{company_id}", response_model=FileList)
+def list_company_files(
+    company_id: UUID,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    file_company(db, actor, company_id)
+    root_id = company_folder_id(company_id)
+    root = db.get(WorkspaceFolder, root_id)
+    listing = list_files(root_id, actor, db) if root is not None else FileList(folders=[], files=[])
+    categories = {company_folder_id(company_id, category) for category in COMPANY_FOLDERS}
+    listing.folders = [folder for folder in listing.folders if folder.id not in categories]
+    return add_company_file_associations(db, actor, company_id, listing)
+
+
+@router.get("/company/{company_id}/{category}", response_model=FileList)
+def list_company_category(
+    company_id: UUID,
+    category: CompanyFileCategory,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    file_company(db, actor, company_id)
+    folder_id = company_folder_id(company_id, category)
+    if db.get(WorkspaceFolder, folder_id) is not None:
+        listing = list_files(folder_id, actor, db)
+    else:
+        listing = FileList(folders=[], files=[])
+    if category in ("compliance", "product"):
+        return add_company_file_associations(db, actor, company_id, listing, category)
+    return listing
+
+
+@router.put("/company/{company_id}", response_model=FolderView)
+@router.put("/company/{company_id}/{category}", response_model=FolderView)
+def ensure_company_folder(
+    company_id: UUID,
+    category: CompanyFileCategory | None = None,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    require_editor(actor)
+    lock_workspace(db, actor.workspace_id)
+    company = file_company(db, actor, company_id)
+    root_id = company_folder_id(company_id)
+    root_name = f"{company.legal_name[:108]} · 公司文件"
+    root = db.get(WorkspaceFolder, root_id)
+    if root is None:
+        db.add(WorkspaceFolder(id=root_id, workspace_id=actor.workspace_id, name=root_name))
+        db.flush()
+    else:
+        root_name = root.name
+    folder = FolderView(id=root_id, name=root_name, parent_id=None)
+    if category:
+        folder = FolderView(
+            id=company_folder_id(company_id, category), name=COMPANY_FOLDERS[category],
+            parent_id=root_id,
+        )
+        if db.get(WorkspaceFolder, folder.id) is None:
+            db.add(WorkspaceFolder(workspace_id=actor.workspace_id, **folder.model_dump()))
+    db.commit()
+    return folder
+
+
 @router.post("/folders", response_model=FolderView, status_code=201)
 def create_folder(
-    body: FolderCreate, actor: Identity = Depends(get_current_identity), db: Session = Depends(get_db),
+    body: FolderCreate,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
 ):
     require_editor(actor)
     lock_workspace(db, actor.workspace_id)
@@ -194,7 +342,9 @@ def download_file(
 
 
 class Approval(StrictModel):
-    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)] | None = None
+    title: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=300)
+    ] | None = None
 
 
 @router.post("/{file_id}/assess-enquiry", response_model=FileView)

@@ -28,6 +28,10 @@ FieldKey = Literal[
     "address",
     "market",
     "language",
+    "industry",
+    "website",
+    "phone",
+    "email",
     "product_model",
     "product_name",
     "capability",
@@ -41,6 +45,7 @@ FieldKey = Literal[
 FieldValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 RECORDS = "reviewed_records"
 COMPANY_DETAILS = {"registration", "address", "market", "language"}
+COMPANY_PROFILE_DETAILS = COMPANY_DETAILS | {"industry", "website", "phone", "email"}
 PRODUCT_DETAILS = {
     "capability",
     "certificate",
@@ -102,6 +107,7 @@ class CompanyReviewInput(ReviewInput):
     jurisdiction: Region | None = None
     description: FieldValue | None = None
     our_company: bool = False
+    clear_fields: set[FieldKey] = Field(default_factory=set, max_length=8)
 
 
 class ProductReviewInput(ReviewInput):
@@ -211,6 +217,7 @@ def confirm(
         raise APIError(409, "record_changed", "该记录已有更新，请重新核对后保存。")
 
     updates: dict[str, str | None] = dict(body.fields)
+    cleared_fields = set()
     if isinstance(body, CompanyReviewInput):
         jurisdiction = body.jurisdiction
         description = body.description
@@ -222,8 +229,12 @@ def confirm(
         own = row.is_our_company if isinstance(row, Company) else body.our_company
         if own and actor.role != "owner":
             raise APIError(403, "owner_required", "只有工作区所有者可以设置本公司资料。")
-        if body.fields.keys() - COMPANY_DETAILS:
+        if (body.fields.keys() | body.clear_fields) - COMPANY_PROFILE_DETAILS:
             raise APIError(422, "invalid_record_fields", "公司资料包含不适用的字段。")
+        if body.fields.keys() & body.clear_fields:
+            raise APIError(422, "invalid_record_fields", "同一个公司字段不能同时填写和清除。")
+        cleared_fields = body.clear_fields
+        updates.update(dict.fromkeys(cleared_fields))
         matches = company_matches(db, workspace.id, body.name)
         if row is None and own:
             matches.extend(
@@ -296,9 +307,13 @@ def confirm(
     db.flush()
     registry = apply_files(db, actor, row, body, old, updates)
     effective = {**old.get("fields", {}), **body.fields}
+    for key in cleared_fields:
+        effective.pop(key, None)
     setup = dict(workspace.setup or {})
     if isinstance(row, Company) and row.is_our_company:
         profile = dict(setup.get("profile", {}))
+        for key in cleared_fields:
+            profile.pop(key, None)
         for key, value in body.fields.items():
             profile[key] = {
                 "value": value,

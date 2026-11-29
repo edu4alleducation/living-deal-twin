@@ -56,10 +56,17 @@ test("market selection synchronizes the globe, flag and document tabs", async ({
   await expect(results.getByRole("listitem").first()).toBeVisible();
   await page.getByRole("tab", { name: "工作区资料" }).click();
   await expect(results).toContainText("没有匹配的工作区资料");
+  await selector.fill("中国");
+  const mainland = page.getByRole("option", { name: "中国大陆", exact: true });
+  await expect(mainland).toContainText("🇨🇳");
+  await mainland.click();
+  await expect(selector).toHaveValue("中国大陆");
+  await expect(page.getByRole("img", { name: "中国大陆旗帜" })).toBeVisible();
+  await expect(page.locator("[data-market=CN]")).toHaveCount(1);
   await selector.click();
   await page.getByRole("option", { name: "全部市场" }).click();
   await expect(selector).toHaveValue("全部市场");
-  await expect(page.locator("[data-market=MO]")).toHaveCount(0);
+  await expect(page.locator("[data-market=CN]")).toHaveCount(0);
   await expect(page.getByText(/NASA Blue Marble|Natural Earth|拖动旋转/)).toHaveCount(0);
   await page.getByRole("link", { name: "商机分身", exact: true }).first().click();
   await expect(page).toHaveURL(/\/twins$/);

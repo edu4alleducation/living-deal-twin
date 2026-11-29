@@ -1,9 +1,10 @@
 const regionNames: Record<string, string> = {
   AU: "澳大利亚",
   CA: "加拿大",
-  CN: "中国",
+  CN: "中国大陆",
   DE: "德国",
   ES: "西班牙",
+  EU: "欧盟",
   FR: "法国",
   GB: "英国",
   HK: "中国香港",
@@ -18,44 +19,52 @@ const regionNames: Record<string, string> = {
   SE: "瑞典",
   SG: "新加坡",
   TH: "泰国",
+  TR: "土耳其",
   US: "美国",
   VN: "越南",
-  AUSTRALIA: "澳大利亚",
-  CANADA: "加拿大",
-  CHINA: "中国",
-  FRANCE: "法国",
-  GERMANY: "德国",
-  "HONG KONG": "中国香港",
-  INDIA: "印度",
-  INDONESIA: "印度尼西亚",
-  ITALY: "意大利",
-  JAPAN: "日本",
-  MALAYSIA: "马来西亚",
-  NETHERLANDS: "荷兰",
-  SINGAPORE: "新加坡",
-  "SOUTH KOREA": "韩国",
-  SPAIN: "西班牙",
-  SWEDEN: "瑞典",
-  THAILAND: "泰国",
-  "UNITED KINGDOM": "英国",
-  "UNITED STATES": "美国",
-  VIETNAM: "越南",
+  XK: "科索沃",
 };
 
-export function regionLabel(value: string | null | undefined) {
-  const normalized = value?.trim();
-  if (!normalized) return "未提供";
-  const upper = normalized.toUpperCase();
-  if (regionNames[upper]) return regionNames[upper];
-  if (/^[A-Z]{2}$/.test(upper)) {
-    try {
-      const label = new Intl.DisplayNames(["zh-CN"], { type: "region" }).of(upper);
-      return label && label !== upper && label !== "未知地区" ? label : value;
-    } catch {
-      return value;
-    }
+const chinese = new Intl.DisplayNames(["zh-CN"], { type: "region", fallback: "none" });
+const english = new Intl.DisplayNames(["en"], { type: "region", fallback: "none" });
+const nonCountryCodes = new Set(["EZ", "QO", "XA", "XB", "ZZ"]);
+let regionAliases: Map<string, string> | undefined;
+
+export function regionCode(value: string | null | undefined) {
+  const normalized = value?.trim().toUpperCase();
+  if (!normalized) return undefined;
+  if (/^[A-Z]{2}$/.test(normalized)) {
+    const code = new Intl.Locale(`en-${normalized}`).region ?? normalized;
+    return !nonCountryCodes.has(code) && english.of(code) ? code : undefined;
   }
-  return value;
+
+  if (!regionAliases) {
+    regionAliases = new Map();
+    for (const first of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") for (const second of "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+      const code = first + second;
+      if (regionCode(code) !== code) continue;
+      for (const name of [chinese.of(code), english.of(code), regionNames[code]]) {
+        if (name) regionAliases.set(name.toUpperCase(), code);
+      }
+    }
+    for (const alias of ["Mainland China", "China Mainland", "People's Republic of China", "PRC", "中华人民共和国"]) {
+      regionAliases.set(alias.toUpperCase(), "CN");
+    }
+    for (const alias of ["USA", "United States of America"]) regionAliases.set(alias.toUpperCase(), "US");
+    regionAliases.set("DEUTSCHLAND", "DE");
+  }
+  return regionAliases.get(normalized);
+}
+
+export function regionLabel(value: string | null | undefined) {
+  if (!value?.trim()) return "未提供";
+  const code = regionCode(value);
+  return code ? regionNames[code] ?? chinese.of(code) ?? value : value;
+}
+
+export function regionFlag(value: string | null | undefined) {
+  const code = regionCode(value);
+  return code ? String.fromCodePoint(...Array.from(code, letter => 0x1F1E6 + letter.charCodeAt(0) - 65)) : undefined;
 }
 
 export function shortRecordId(value: string | null | undefined) {

@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useState } from "react";
 
+import { RegionLabel } from "@/components/region-label";
 import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate, fieldClass } from "@/components/ui";
 import { actionSection, displayActionText, displayBusinessText } from "@/lib/deal-presentation";
 import { productApi } from "@/lib/product-api/client";
@@ -479,7 +480,7 @@ function RequirementsSection({
               <div className={styles.requirementMeta}>
                 {requirement.review_status === "legacy" ? <span>沿用历史要求</span> : null}
                 {isProposed && requirement.proposed_replacement_for ? <span>拟修订：{deal.requirements.find((row) => row.id === requirement.proposed_replacement_for)?.label}</span> : null}
-                {requirement.jurisdiction ? <span>辖区 {requirement.jurisdiction}</span> : null}
+                {requirement.jurisdiction ? <span>辖区 <RegionLabel value={requirement.jurisdiction} /></span> : null}
                 {requirement.applicability !== "applicable" ? <span>{applicabilityLabel(requirement.applicability)}</span> : null}
               </div>
             ) : null}

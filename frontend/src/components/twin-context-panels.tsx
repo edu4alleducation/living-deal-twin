@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { RegionLabel } from "@/components/region-label";
 import { ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { CompanyDetail, DealDetail } from "@/lib/product-api/types";
@@ -61,11 +62,11 @@ export function CounterpartyPanel({ deal, onEvidence }: {
         <>
           <p className={styles.contextDescription}>{company.description ?? "公司简介尚未补充。"}</p>
           <dl className={styles.companyFacts}>
-            <div><dt>注册地</dt><dd>{company.jurisdiction ?? "未提供"}</dd></div>
+            <div><dt>注册地</dt><dd><RegionLabel value={company.jurisdiction} /></dd></div>
             {company.identifiers.map((identifier) => (
               <div key={`${identifier.scheme}:${identifier.value}:${identifier.evidence_id}`}>
                 <dt>{identifier.scheme}</dt>
-                <dd>{identifier.value}{identifier.jurisdiction ? ` · ${identifier.jurisdiction}` : ""}</dd>
+                <dd>{identifier.value}{identifier.jurisdiction ? <> · <RegionLabel value={identifier.jurisdiction} /></> : null}</dd>
                 <button type="button" className={styles.sourceButton} onClick={() => onEvidence(company.id, identifier.evidence_id)}>查看来源</button>
               </div>
             ))}

@@ -9,9 +9,9 @@ import { RecordIntakeButton } from "@/components/workspace-record-intake";
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
-import type { CompanySummary, CountedPage } from "@/lib/product-api/types";
+import type { CompanyListItem } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
-import { regionLabel, shortRecordId } from "@/lib/display-format";
+import { regionFlag, regionLabel, shortRecordId } from "@/lib/display-format";
 
 import { CollectionPagination } from "@/components/collection-pagination";
 import styles from "./companies-workspace.module.css";
@@ -22,6 +22,7 @@ type CompanyPageRequest = {
   pageIndex: number;
   cursor?: string;
   query?: string;
+  country?: string;
   reset: boolean;
 };
 
@@ -29,8 +30,8 @@ function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
 }
 
-function companyReadArgs(query: string | undefined, cursor?: string) {
-  return { q: query, cursor, limit: PAGE_SIZE };
+function companyReadArgs(query?: string, cursor?: string, country?: string) {
+  return { q: query, cursor, limit: PAGE_SIZE, country, includeCountries: !cursor };
 }
 
 export function CompaniesWorkspace() {
@@ -45,9 +46,11 @@ function CompaniesContent() {
   const router = useRouter();
   const { session, source } = useSession();
   const canEdit = source === "backend" && (session?.role === "owner" || session?.role === "editor");
-  const initialRead = peekApiRead("listCompanies", { q: undefined, cursor: undefined, limit: PAGE_SIZE });
+  const initialRead = peekApiRead("listCompanies", companyReadArgs());
   const [query, setQuery] = useState("");
-  const [items, setItems] = useState<CompanySummary[]>(() => initialRead?.items ?? []);
+  const [country, setCountry] = useState("");
+  const [countries, setCountries] = useState<string[]>(() => initialRead?.countries ?? []);
+  const [items, setItems] = useState<CompanyListItem[]>(() => initialRead?.items ?? []);
   const [pageIndex, setPageIndex] = useState(0);
   const [pageCursors, setPageCursors] = useState<Array<string | undefined>>([undefined]);
   const [nextCursor, setNextCursor] = useState<string | null>(() => initialRead?.next_cursor ?? null);
@@ -59,15 +62,16 @@ function CompaniesContent() {
   const requestIdRef = useRef(0);
   const lastRequestRef = useRef<CompanyPageRequest | null>(null);
 
-  const currentReadArgs = useMemo(() => companyReadArgs(query.trim() || undefined, pageCursors[pageIndex]), [pageCursors, pageIndex, query]);
+  const currentReadArgs = useMemo(() => companyReadArgs(query.trim() || undefined, pageCursors[pageIndex], country || undefined), [country, pageCursors, pageIndex, query]);
   const readVersion = useApiReadVersion("listCompanies", [currentReadArgs]);
   const currentReadKey = apiReadKey("listCompanies", [currentReadArgs]);
   const currentRequest = useMemo<CompanyPageRequest>(() => ({
     pageIndex,
     cursor: pageCursors[pageIndex],
     query: query.trim() || undefined,
+    country: country || undefined,
     reset: false,
-  }), [pageCursors, pageIndex, query]);
+  }), [country, pageCursors, pageIndex, query]);
 
   const loadPage = useCallback(async (request: CompanyPageRequest) => {
     const requestId = requestIdRef.current + 1;
@@ -75,10 +79,11 @@ function CompaniesContent() {
     lastRequestRef.current = request;
     setError(null);
     setNavigationError(null);
-    const readArgs = companyReadArgs(request.query, request.cursor);
+    const readArgs = companyReadArgs(request.query, request.cursor, request.country);
     const cached = peekApiRead("listCompanies", readArgs);
     if (cached) {
       setItems(cached.items);
+      if (cached.countries) setCountries(cached.countries);
       setNextCursor(cached.next_cursor);
       setTotal(cached.total);
       setPageIndex(request.pageIndex);
@@ -102,9 +107,10 @@ function CompaniesContent() {
       }
     }
     try {
-      const result: CountedPage<CompanySummary> = await productApi.listCompanies({ q: request.query, cursor: request.cursor, limit: PAGE_SIZE });
+      const result = await productApi.listCompanies(readArgs);
       if (requestId !== requestIdRef.current) return;
       setItems(result.items);
+      if (result.countries) setCountries(result.countries);
       setNextCursor(result.next_cursor);
       setTotal(result.total);
       setPageIndex(request.pageIndex);
@@ -130,14 +136,14 @@ function CompaniesContent() {
     let cancelled = false;
     const timer = window.setTimeout(() => {
       if (cancelled || effectId !== requestIdRef.current) return;
-      void loadPage({ pageIndex: 0, cursor: undefined, query: query.trim() || undefined, reset: true });
+      void loadPage({ pageIndex: 0, query: query.trim() || undefined, country: country || undefined, reset: true });
     }, 160);
     return () => {
       cancelled = true;
       requestIdRef.current += 1;
       window.clearTimeout(timer);
     };
-  }, [loadPage, query]);
+  }, [country, loadPage, query]);
 
   const didMountVersionRef = useRef(false);
   const previousReadRef = useRef({ key: currentReadKey, version: readVersion });
@@ -154,7 +160,7 @@ function CompaniesContent() {
 
   useEffect(() => {
     listRef.current?.scrollTo({ top: 0 });
-  }, [pageIndex, query]);
+  }, [country, pageIndex, query]);
 
   function resetPagination() {
     requestIdRef.current += 1;
@@ -172,7 +178,7 @@ function CompaniesContent() {
   function retryLastRequest() {
     const request = lastRequestRef.current;
     if (request) {
-      invalidateApiRead("listCompanies", companyReadArgs(request.query, request.cursor));
+      invalidateApiRead("listCompanies", companyReadArgs(request.query, request.cursor, request.country));
       void loadPage(request);
     }
   }
@@ -184,12 +190,15 @@ function CompaniesContent() {
     if (targetPage < 0 || targetPage >= pageCount) return;
     const cursor = pageCursors[targetPage] ?? (delta === 1 ? nextCursor ?? undefined : undefined);
     if (targetPage > 0 && !cursor) return;
-    void loadPage({ pageIndex: targetPage, cursor, query: query.trim() || undefined, reset: false });
+    void loadPage({ pageIndex: targetPage, cursor, query: query.trim() || undefined, country: country || undefined, reset: false });
   }
 
   const pageCount = total === null ? 1 : Math.max(1, Math.ceil(total / PAGE_SIZE));
   const canPrevious = pageIndex > 0;
   const canNext = pageIndex < pageCount - 1 && Boolean(nextCursor);
+  const countryOptions = useMemo(() => countries
+    .map(code => ({ code, name: regionLabel(code) ?? code }))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN")), [countries]);
   const companyNameCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const company of items) {
@@ -204,11 +213,14 @@ function CompaniesContent() {
       <header className={`signal-page-heading ${styles.header}`}>
         <div className={styles.identity}>
           <h1>业务伙伴</h1>
-          <p>管理客户、供应商与合作伙伴，查看关联商机。</p>
+          <p>查找合作公司及其关联商机。</p>
         </div>
-        <div className={styles.searchRow}>
-          {canEdit ? <RecordIntakeButton kind="company" label="添加业务伙伴"
-            onSaved={(record) => router.push(`/companies/${encodeURIComponent(record.id)}`)} /> : null}
+        {canEdit ? <RecordIntakeButton kind="company" label="添加伙伴" primary
+          onSaved={(record) => router.push(`/companies/${encodeURIComponent(record.id)}`)} /> : null}
+      </header>
+
+      <section className={styles.panel}>
+        <div className={styles.filters}>
           <label className={styles.searchControl}>
             <span className="sr-only">搜索公司</span>
             <span className={styles.searchIcon} aria-hidden="true">
@@ -221,10 +233,18 @@ function CompaniesContent() {
               placeholder="搜索公司名称"
             />
           </label>
+          <label className={styles.countryControl}>
+            <span className="sr-only">国家/地区</span>
+            <select value={country} onChange={(event) => { resetPagination(); setCountry(event.target.value); }}>
+              <option value="">全部国家/地区</option>
+              {countryOptions.map(({ code, name }) => {
+                const flag = regionFlag(code);
+                return <option key={code} value={code}>{flag ? `${flag} ${name}` : name}</option>;
+              })}
+            </select>
+            <span className={styles.selectArrow} aria-hidden="true"><Icon name="chevron" size={15} /></span>
+          </label>
         </div>
-      </header>
-
-      <section className={`signal-panel ${styles.panel}`}>
         <div
           ref={listRef}
           className={styles.content}
@@ -235,8 +255,9 @@ function CompaniesContent() {
           tabIndex={0}
         >
           <div className={styles.tableHeader} aria-hidden="true">
-            <span className={styles.headName}>公司</span>
-            <span className={styles.countryBadge}>国家/地区</span>
+            <span>国家/地区</span>
+            <span>伙伴名称</span>
+            <span className={styles.dealColumn}>关联商机</span>
             <span />
           </div>
           {loading ? (
@@ -249,7 +270,7 @@ function CompaniesContent() {
             <EmptyState
               icon="building"
               title="没有匹配的公司"
-              description={canEdit ? "试试其他名称，或点击「添加业务伙伴」。" : "试试其他名称。"}
+              description={query || country ? "试试其他名称或国家/地区。" : canEdit ? "点击「添加伙伴」登记合作公司。" : "工作区暂无合作公司。"}
             />
           ) : (
             <div className={styles.grid}>
@@ -281,18 +302,20 @@ function CompaniesContent() {
   );
 }
 
-function CompanyCard({ company, duplicate }: { company: CompanySummary; duplicate: boolean }) {
-  const description = company.description?.trim() || null;
-  const rawRegion = company.jurisdiction?.trim();
-  const country = rawRegion ? regionLabel(rawRegion) : "—";
-  return <Link href={`/companies/${company.id}`} className={`signal-card ${styles.card} ${duplicate ? styles.cardDuplicate : ""}`}>
-    <span className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={20} stroke={1.35} /></span>
+function CompanyCard({ company, duplicate }: { company: CompanyListItem; duplicate: boolean }) {
+  const flag = regionFlag(company.jurisdiction);
+  return <Link href={`/companies/${encodeURIComponent(company.id)}`} className={styles.card}>
+    <span className={styles.countryBadge}>
+      {flag ? <span className={styles.flag} aria-hidden="true">{flag}</span> : null}
+      <span>{regionLabel(company.jurisdiction)}</span>
+    </span>
     <div className={styles.companyHeading}>
       <h2 title={company.legal_name}>{company.legal_name}</h2>
-      {description ? <span className={styles.description} title={description}>{description}</span> : null}
       {duplicate ? <span className={styles.recordId} title={`记录 ID：${company.id}`}>{shortRecordId(company.id)}</span> : null}
     </div>
-    <span className={styles.countryBadge}>{country}</span>
+    <span className={styles.dealColumn}>
+      <span className={styles.dealCount}><span className="sr-only">关联商机 </span>{company.linked_deal_count ?? "—"}</span>
+    </span>
     <span className={styles.cardArrow} aria-hidden="true"><Icon name="chevron" size={18} /></span>
   </Link>;
 }

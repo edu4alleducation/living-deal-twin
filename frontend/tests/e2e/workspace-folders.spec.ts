@@ -44,15 +44,18 @@ test("workspace and official folders share a grid and keep official PDFs read-on
   await expect(officialRoot.getByRole("button")).toHaveText(["工业机械与泵", "电气设备", "纺织品"]);
   await officialRoot.getByRole("button", { name: "电气设备" }).click();
   const industry = page.getByRole("region", { name: "电气设备", exact: true });
-  await industry.getByRole("button", { name: "新加坡", exact: true }).click();
+  const marketFolder = industry.getByRole("button", { name: "新加坡", exact: true });
+  await expect(marketFolder).toContainText("🇸🇬 新加坡");
+  await marketFolder.click();
 
   const country = page.getByRole("region", { name: "新加坡", exact: true });
+  await expect(country.getByRole("heading", { name: "新加坡", exact: true })).toContainText("🇸🇬 新加坡");
   await expect(country).toContainText("官方资料 · 只读");
   await expect(country.getByRole("link", { name: "查看官方 PDF · 贸易许可申请指引" })).toHaveAttribute("href", official);
   await expect(country.getByRole("link", { name: "发布页面 · 贸易许可申请指引" })).toBeVisible();
   await expect(page.getByRole("button", { name: "上传 PDF", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "新建文件夹", exact: true })).toHaveCount(0);
-  await expect(breadcrumbs.getByRole("button")).toHaveText(["全部文件", "合规资料", "电气设备", "新加坡"]);
+  await expect(breadcrumbs.getByRole("button")).toHaveText(["全部文件", "合规资料", "电气设备", "🇸🇬 新加坡"]);
 
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);

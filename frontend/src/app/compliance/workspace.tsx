@@ -22,6 +22,7 @@ export function ComplianceWorkspace({ visible = true }: { visible?: boolean }) {
   const related = relationships?.find(item => item.code === market?.code);
   const companies = related?.companies ?? [];
   const relatedTwinCount = new Set(companies.flatMap(item => item.deals.map(deal => deal.id))).size;
+  const dealCount = relationshipError ? "数量暂不可用" : relationships ? relatedTwinCount : "读取中…";
   const markers = useMemo(() => (relationships ?? []).flatMap(item => {
     const location = markets.find(candidate => candidate.code === item.code);
     return location ? [{
@@ -45,9 +46,9 @@ export function ComplianceWorkspace({ visible = true }: { visible?: boolean }) {
       globe={<section className={styles.map} aria-label="全球市场地球">
         <div className={styles.mapVisual}>
           <Globe visible={visible} selected={market} onSelect={setMarket} relationships={markers} />
-          {market ? <Link className={styles.countryTwinsButton} href={`/twins?country=${market.code}`}>
-            {relationshipError ? "查看商机（数量暂不可用）" : relationships ? `查看商机（${relatedTwinCount}）` : "查看商机（读取中…）"}
-          </Link> : null}
+          <Link className={styles.countryTwinsButton} href={market ? `/twins?country=${market.code}` : "/twins"}>
+            查看商机{market ? `（${dealCount}）` : ""}
+          </Link>
         </div>
       </section>} />
   </div>;

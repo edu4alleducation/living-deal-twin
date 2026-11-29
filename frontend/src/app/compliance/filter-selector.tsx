@@ -2,15 +2,15 @@
 
 import { useId, useState, type KeyboardEvent } from "react";
 import { Icon } from "@/components/ui";
+import { regionFlag, regionLabel } from "@/lib/display-format";
 import { industries, type Industry } from "./catalog";
 import { markets } from "./markets";
 import styles from "./workspace.module.css";
 
 type Choice = { code: string; name: string; terms?: string[]; flag?: string };
 export type LibraryIndustry = Industry | "unclassified" | "";
-const flag = (code: string) => String.fromCodePoint(...Array.from(code, letter => 127397 + letter.charCodeAt(0)));
 const countryChoices: Choice[] = [...markets].sort((left, right) => left.name.localeCompare(right.name, "zh-CN"))
-  .map(({ code, name, english, aliases }) => ({ code, name, terms: [english, ...aliases], flag: flag(code) }));
+  .map(({ code, name, english, aliases }) => ({ code, name, terms: [english, ...aliases], flag: regionFlag(code) }));
 const industriesChoices = Object.entries(industries).map(([code, item]) => ({ code, name: item.label }));
 
 export function CountrySelector({ value, onChange, label = "搜索国家或地区", includeEu = false }: {
@@ -19,7 +19,7 @@ export function CountrySelector({ value, onChange, label = "搜索国家或地�
   label?: string;
   includeEu?: boolean;
 }) {
-  const options = includeEu ? [{ code: "EU", name: "欧盟", terms: ["European Union"], flag: flag("EU") }, ...countryChoices] : countryChoices;
+  const options = includeEu ? [{ code: "EU", name: regionLabel("EU"), terms: ["European Union"], flag: regionFlag("EU") }, ...countryChoices] : countryChoices;
   return <FilterSelector label={label} all="全部市场" value={value ?? ""} choices={options} onChange={onChange} />;
 }
 

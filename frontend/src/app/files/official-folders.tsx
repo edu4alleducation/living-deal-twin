@@ -1,32 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
 
+import { RegionLabel } from "@/components/region-label";
 import { Icon } from "@/components/ui";
+import { regionLabel } from "@/lib/display-format";
 import { productApi } from "@/lib/product-api/client";
 
 import { industries, type Industry, type OfficialCompliancePdf } from "../compliance/catalog";
-import { markets } from "../compliance/markets";
 import styles from "./workspace.module.css";
 
 export type OfficialPath = [] | [Industry] | [Industry, string];
 
-export function marketName(code: string) {
-  if (code === "CN") return "中国大陆";
-  if (code === "EU") return "欧盟";
-  return markets.find(market => market.code === code)?.name ?? code;
-}
-
 export function FolderGrid({ entries }: {
-  entries: { id: string; name: string; open: () => void }[];
+  entries: ({ id: string; name: ReactNode } & ({ open: () => void } | { href: string }))[];
 }) {
   return <ul className={styles.folderGrid}>
-    {entries.map(entry => <li key={entry.id}>
-      <button type="button" className={styles.folderButton} onClick={entry.open}>
+    {entries.map(entry => {
+      const content = <>
         <span className={styles.folderIcon} aria-hidden="true"><i /></span>
         <span>{entry.name}</span>
-      </button>
-    </li>)}
+      </>;
+      return <li key={entry.id}>{"href" in entry
+        ? <Link className={styles.folderButton} href={entry.href}>{content}</Link>
+        : <button type="button" className={styles.folderButton} onClick={entry.open}>{content}</button>}</li>;
+    })}
   </ul>;
 }
 
@@ -58,10 +57,10 @@ export function OfficialFolderContents({ path, onNavigate }: {
     return () => { current = false; };
   }, [attempt]);
 
-  const title = market ? marketName(market) : industry ? industries[industry].label : "合规资料";
+  const title = market ? <RegionLabel value={market} /> : industry ? industries[industry].label : "合规资料";
   const industryFiles = items?.filter(file => industry && file.industries.includes(industry)) ?? [];
   const marketCodes = [...new Set(industryFiles.map(file => file.market))]
-    .sort((a, b) => marketName(a).localeCompare(marketName(b), "zh-CN"));
+    .sort((a, b) => regionLabel(a).localeCompare(regionLabel(b), "zh-CN"));
   const files = industryFiles.filter(file => file.market === market);
 
   return <section className={styles.collection} aria-labelledby="official-folder">
@@ -78,7 +77,7 @@ export function OfficialFolderContents({ path, onNavigate }: {
       </div>
     ) : !market ? (
       marketCodes.length > 0 ? <FolderGrid entries={marketCodes.map(code => ({
-        id: code, name: marketName(code), open: () => onNavigate([industry, code]),
+        id: code, name: <RegionLabel value={code} />, open: () => onNavigate([industry, code]),
       }))} /> : <p>此行业暂无官方 PDF。</p>
     ) : files.length ? <ul className={styles.fileList}>
       {files.map(file => {

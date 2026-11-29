@@ -1,3 +1,5 @@
+import { regionLabel } from "@/lib/display-format";
+
 export type MarketGroup = "eu" | "eea" | "cefta" | "europe" | "asean" | "asia" | "america";
 
 type MarketSeed = readonly [code: string, numeric: string, group: MarketGroup, center?: readonly [number, number]];
@@ -24,10 +26,9 @@ const seeds: MarketSeed[] = [
   ["US","840","america",[-99,39]],
 ];
 
-const chinese = new Intl.DisplayNames(["zh-CN"], { type: "region" });
 const english = new Intl.DisplayNames(["en"], { type: "region" });
-const names: Record<string, string> = { HK: "中国香港", MO: "中国澳门", XK: "科索沃", TR: "土耳其" };
 const aliases: Record<string, string[]> = {
+  CN: ["中国", "中华人民共和国", "Mainland China", "PRC"],
   US: ["USA", "United States of America"], GB: ["UK", "Great Britain", "英格兰", "英国"],
   HK: ["Hongkong"], MO: ["Macau"], CZ: ["Czech Republic"], TR: ["Turkey"],
   LA: ["Laos", "Lao PDR"], MM: ["Burma"], TL: ["East Timor"], VA: ["Vatican"],
@@ -35,7 +36,7 @@ const aliases: Record<string, string[]> = {
 
 export const markets = seeds.map(([code, numeric, group, center]) => ({
   code, numeric, group, center,
-  name: names[code] ?? chinese.of(code) ?? code,
+  name: regionLabel(code),
   english: english.of(code) ?? code,
   aliases: aliases[code] ?? [],
 }));

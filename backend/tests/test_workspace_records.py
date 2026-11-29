@@ -48,6 +48,35 @@ def test_partner_can_be_created_independently_and_reuses_reviewed_match(webhooks
     assert stale.status_code == 409
 
 
+def test_own_company_profile_persists_industries_and_clears_optional_details(webhooks):
+    client, _, _, _, _ = webhooks
+    company = client.get("/api/v1/knowledge").json()["manufacturer"]
+    record = client.get(f"{PATH}/company/{company['id']}").json()
+    payload = {
+        "id": record["id"], "revision": record["revision"], "name": record["name"],
+        "jurisdiction": "CN",
+        "fields": {
+            "industry": "消防设备\n工业机械",
+            "website": "https://example.com",
+            "phone": "+86 21 5555 0100",
+            "email": "sales@example.com",
+        },
+    }
+    result = client.post(f"{PATH}/company", json=payload)
+    assert result.status_code == 200, result.text
+    assert {
+        key: result.json()["fields"][key] for key in payload["fields"]
+    } == payload["fields"]
+    payload.update(revision=result.json()["revision"], fields={}, clear_fields=["website"])
+    cleared = client.post(f"{PATH}/company", json=payload)
+    assert cleared.status_code == 200, cleared.text
+    assert "website" not in cleared.json()["fields"]
+    profile = client.get("/api/v1/knowledge").json()["manufacturer"]
+    assert profile["jurisdiction"] == "CN"
+    assert profile["profile_details"]["industry"]["value"] == "消防设备\n工业机械"
+    assert "website" not in profile["profile_details"]
+
+
 def test_product_match_is_manufacturer_scoped_and_updates_catalog(webhooks):
     client, _, _, _, sessions = webhooks
     with sessions() as db:

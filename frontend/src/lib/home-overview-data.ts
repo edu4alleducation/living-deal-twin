@@ -1,6 +1,6 @@
 import { markets } from "@/app/compliance/markets";
 import { activityDisplayTitle, displayActionText, displayBusinessText, getListNextStep } from "@/lib/deal-presentation";
-import { regionLabel } from "@/lib/display-format";
+import { regionCode, regionLabel } from "@/lib/display-format";
 import type { components } from "@/lib/generated/api";
 import type { Activity, DealDetail, DealListItem } from "@/lib/product-api/types";
 
@@ -123,9 +123,9 @@ export function buildHomeMarkets(deals: DealListItem[], details: Map<string, Dea
   for (const deal of active) {
     const value = (deal.home_context?.market ?? details.get(deal.id)?.opportunity?.market)?.trim() ?? "";
     const known = markets.find(market => [market.code, market.name, market.english, ...market.aliases].some(alias => alias.toLocaleLowerCase() === value.toLocaleLowerCase()));
-    const region = known ? { code: known.code, label: known.name } : recognizedRegion(value);
-    const code = region?.code ?? "unknown";
-    const label = region?.label ?? "未知市场";
+    const region = known?.code ?? regionCode(value);
+    const code = region ?? "unknown";
+    const label = region ? regionLabel(region) : "未知市场";
     const entry = counts.get(code) ?? { code, label, count: 0 };
     entry.count++;
     counts.set(code, entry);
@@ -138,25 +138,6 @@ export function buildHomeMarkets(deals: DealListItem[], details: Map<string, Dea
   if (unknown) displayed.push(unknown);
   return { marketDistribution: displayed.map(item => ({ ...item, percent: active.length ? Math.round(item.count / active.length * 1000) / 10 : 0 })),
     marketCount: known.length, unknownMarketCount: unknown?.count ?? 0 };
-}
-
-let regionIndex: Map<string, { code: string; label: string }> | undefined;
-function recognizedRegion(value: string) {
-  if (!value || /^(synthetic|unknown|未知|未提供|未确认)$/i.test(value)) return null;
-  if (!regionIndex) {
-    regionIndex = new Map();
-    const english = new Intl.DisplayNames(["en"], { type: "region" });
-    const chinese = new Intl.DisplayNames(["zh-CN"], { type: "region" });
-    for (let first = 65; first <= 90; first++) for (let second = 65; second <= 90; second++) {
-      const code = String.fromCharCode(first, second);
-      const name = english.of(code);
-      const label = chinese.of(code);
-      if (!name || !label || name === code || code === "ZZ") continue;
-      const region = { code, label: regionLabel(code) || label };
-      for (const alias of [code, name, label]) regionIndex.set(alias.toLocaleLowerCase(), region);
-    }
-  }
-  return regionIndex.get(value.toLocaleLowerCase()) ?? null;
 }
 
 export function buildHomeChange(event: Activity, deal: DealListItem): HomeChange | null {

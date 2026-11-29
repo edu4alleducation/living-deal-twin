@@ -1,11 +1,11 @@
-import type { FileTarget, SavedChat, WorkspaceFile, WorkspaceFileList, WorkspaceFolder } from "./workspace-files";
+import type { CompanyFileCategory, FileTarget, SavedChat, WorkspaceFile, WorkspaceFileList, WorkspaceFolder } from "./workspace-files";
 import { defaultReadPolicy, readCache, readKey } from "./read-cache";
 import type { components } from "@/lib/generated/api";
 import type { ComplianceEdits, RecordEdits, RecordReview, ReviewKind, WorkspaceRecord, WorkspaceRecordKind } from "./workspace-records";
 import type { ComplianceLibraryItem, ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters, ComplianceReferenceSearchParams, ComplianceReferenceSaveResult } from "./compliance-types";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
-import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanySummary, Knowledge, Claim, CompanyClaim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
+import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanyList, CompanySummary, Knowledge, Claim, CompanyClaim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle } from './types';
 type Schemas = components["schemas"];
 
 export class ApiError extends Error {
@@ -80,6 +80,9 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
 }
 const json = (method: string, body: unknown) => ({ method, body: JSON.stringify(body) });
 const id = encodeURIComponent;
+function companyFilesPath(companyId: string, category?: CompanyFileCategory) {
+    return `/files/company/${id(companyId)}${category ? `/${category}` : ""}`;
+}
 function query(values: Record<string, string | number | undefined>) { const params = new URLSearchParams(); for (const [key, value] of Object.entries(values))
     if (value !== undefined && value !== "")
         params.set(key, String(value)); return params.size ? '?' + params.toString() : ''; }
@@ -114,6 +117,10 @@ const uncachedProductApi = {
         request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(chatId)}/reopen`, { method: "POST" }),
     listWorkspaceFiles: (folderId?: string) =>
         request<WorkspaceFileList>("/files" + query({ folder_id: folderId })),
+    listCompanyWorkspaceFiles: (companyId: string, category?: CompanyFileCategory) =>
+        request<WorkspaceFileList>(companyFilesPath(companyId, category)),
+    ensureCompanyWorkspaceFolder: (companyId: string, category?: CompanyFileCategory) =>
+        request<WorkspaceFolder>(companyFilesPath(companyId, category), { method: "PUT" }),
     createWorkspaceFolder: (name: string, parentId: string | null) =>
         request<WorkspaceFolder>("/files/folders", json("POST", { name, parent_id: parentId })),
     uploadWorkspaceFile(file: File, folderId: string | null) {
@@ -317,10 +324,16 @@ const uncachedProductApi = {
         const result = await request<{ items: Schemas["ActivityResponse"][]; next_cursor: string | null } | Page<Activity>>(`/deals/${id(dealId)}/activity` + query({ cursor, limit: 25 }));
         return source === "backend" ? { items: result.items.map(event => backendActivity(event as Schemas["ActivityResponse"])), next_cursor: result.next_cursor } : result as Page<Activity>;
     },
-    async listCompanies(filters: { q?: string; cursor?: string; limit?: number } = {}): Promise<CountedPage<CompanySummary>> {
-        const path = '/companies' + query(filters);
-        const result = await request<Schemas["CompanyList"] | CountedPage<CompanySummary>>(path);
-        return source === "backend" ? { items: (result as Schemas["CompanyList"]).items.map(backendCompany), next_cursor: result.next_cursor ?? null, total: result.total } : result as CountedPage<CompanySummary>;
+    async listCompanies({ includeCountries, ...filters }: { q?: string; cursor?: string; limit?: number; country?: string; includeCountries?: boolean } = {}): Promise<CompanyList> {
+        const path = '/companies' + query({ ...filters, include_countries: includeCountries ? "true" : undefined });
+        const result = await request<Schemas["CompanyList"] | CompanyList>(path);
+        if (source !== "backend") return result as CompanyList;
+        return {
+            items: result.items.map(company => ({ ...backendCompany(company), linked_deal_count: company.linked_deal_count ?? null })),
+            next_cursor: result.next_cursor ?? null,
+            total: result.total,
+            countries: result.countries ?? null,
+        };
     },
     getSharedEvidence: (subject: { type: 'company' | 'product'; id: string }, evidenceId: string) => request<Evidence>('/evidence/' + id(evidenceId) + query({ subject_type: subject.type, subject_id: subject.id })),
     async getCompany(companyId: string): Promise<CompanyDetail> {

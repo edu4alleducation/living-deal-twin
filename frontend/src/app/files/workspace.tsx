@@ -4,20 +4,24 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { useSession } from "@/components/app-shell";
+import { RegionLabel } from "@/components/region-label";
 import { Icon } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealDetail } from "@/lib/product-api/types";
-import type { FileTarget, WorkspaceFile, WorkspaceFileList, WorkspaceFolder } from "@/lib/product-api/workspace-files";
+import { companyFileCategories, companyFilesHref, type CompanyFileCategory, type FileTarget, type WorkspaceFile, type WorkspaceFileList, type WorkspaceFolder } from "@/lib/product-api/workspace-files";
 
 import { industries } from "../compliance/catalog";
-import { FolderGrid, marketName, OfficialFolderContents, type OfficialPath } from "./official-folders";
+import { FolderGrid, OfficialFolderContents, type OfficialPath } from "./official-folders";
 import styles from "./workspace.module.css";
 
 const labels: Record<string, string> = { met: "已通过", not_met: "未通过", unresolved: "待核验", stale: "需重新核验", not_applicable: "不适用" };
 const inputStyle = "rounded border border-slate-600 bg-slate-950 px-3 py-2 text-slate-100";
 
-export function FilesWorkspace() {
-  const { session } = useSession();
+export function FilesWorkspace({ companyId, companyCategory }: {
+  companyId?: string;
+  companyCategory?: CompanyFileCategory;
+}) {
+  const { session, source } = useSession();
   const [path, setPath] = useState<WorkspaceFolder[]>([]);
   const [officialPath, setOfficialPath] = useState<OfficialPath | null>(null);
   const [listing, setListing] = useState<WorkspaceFileList | null>(null);
@@ -36,12 +40,15 @@ export function FilesWorkspace() {
   const [reload, setReload] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const folder = path.at(-1);
-  const editable = session?.role === "editor" || session?.role === "owner";
+  const editable = (!companyId || source === "backend") && (session?.role === "editor" || session?.role === "owner");
 
   useEffect(() => {
     if (!session) return;
     let current = true;
-    productApi.listWorkspaceFiles(folder?.id).then(result => {
+    const request = companyId && !folder
+      ? productApi.listCompanyWorkspaceFiles(companyId, companyCategory)
+      : productApi.listWorkspaceFiles(folder?.id);
+    request.then(result => {
       if (!current) return;
       setListing(result);
       const requested = new URLSearchParams(window.location.search).get("selected");
@@ -53,7 +60,13 @@ export function FilesWorkspace() {
       if (current) setError(reason instanceof ApiError ? reason.message : "暂时无法读取文件。");
     });
     return () => { current = false; };
-  }, [session, folder?.id, reload]);
+  }, [session, folder, companyId, companyCategory, reload]);
+
+  async function writableFolder() {
+    if (folder) return folder.id;
+    if (!companyId) return null;
+    return (await productApi.ensureCompanyWorkspaceFolder(companyId, companyCategory)).id;
+  }
 
   function selectFile(file: WorkspaceFile) {
     setSelected(file);
@@ -113,12 +126,26 @@ export function FilesWorkspace() {
   const crumbs = officialPath ? [
     { key: "compliance", label: "合规资料", open: () => openOfficial([]) },
     ...(industry ? [{ key: industry, label: industries[industry].label, open: () => openOfficial([industry]) }] : []),
-    ...(market ? [{ key: market, label: marketName(market), open: () => openOfficial(officialPath) }] : []),
-  ] : path.map((entry, index) => ({ key: entry.id, label: entry.name, open: () => navigate(path.slice(0, index + 1)) }));
+    ...(market ? [{ key: market, label: <RegionLabel value={market} />, open: () => openOfficial(officialPath) }] : []),
+  ] : [
+    ...(companyCategory ? [{ key: companyCategory, label: companyFileCategories[companyCategory], open: () => navigate([]) }] : []),
+    ...path.map((entry, index) => ({ key: entry.id, label: entry.name, open: () => navigate(path.slice(0, index + 1)) })),
+  ];
+  const companyCategoryEntries = companyId && !companyCategory && !folder
+    ? (Object.entries(companyFileCategories) as [CompanyFileCategory, string][]).map(([category, name]) => ({
+        id: category, name, href: companyFilesHref(companyId, category),
+      }))
+    : [];
+  const visibleFolders = listing?.folders ?? [];
   return <div className={styles.workspace}>
     <nav aria-label="文件夹路径">
       <ol className={styles.breadcrumbs}>
-        <li><button type="button" aria-current={!crumbs.length ? "location" : undefined} onClick={() => navigate([])}>全部文件</button></li>
+        {companyId ? <>
+          <li>{companyId === session.workspace.primary_company_id
+            ? <Link href="/knowledge">我们公司</Link>
+            : <Link href={`/companies/${encodeURIComponent(companyId)}`}>公司资料</Link>}</li>
+          <li><Icon name="chevron" size={13} /><Link aria-current={!crumbs.length ? "location" : undefined} href={companyFilesHref(companyId)}>公司文件</Link></li>
+        </> : <li><button type="button" aria-current={!crumbs.length ? "location" : undefined} onClick={() => navigate([])}>全部文件</button></li>}
         {crumbs.map((crumb, index) => <li key={crumb.key}>
           <Icon name="chevron" size={13} />
           <button type="button" aria-current={index === crumbs.length - 1 ? "location" : undefined} onClick={crumb.open}>{crumb.label}</button>
@@ -132,14 +159,14 @@ export function FilesWorkspace() {
         const file = event.target.files?.[0];
         event.target.value = "";
         if (file) void run(async () => {
-          selectFile(await productApi.uploadWorkspaceFile(file, folder?.id ?? null));
+          selectFile(await productApi.uploadWorkspaceFile(file, await writableFolder()));
           setReload(value => value + 1);
         });
       }} />
       <form className="flex flex-wrap gap-2" onSubmit={event => {
         event.preventDefault();
         void run(async () => {
-          await productApi.createWorkspaceFolder(folderName, folder?.id ?? null);
+          await productApi.createWorkspaceFolder(folderName, await writableFolder());
           setFolderName("");
           setReload(value => value + 1);
         });
@@ -151,11 +178,12 @@ export function FilesWorkspace() {
     </div>}
     {error && <p role="alert" className="text-amber-200">{error}</p>}
     {busy && <p role="status">正在处理…</p>}
-    {(!folder || !!listing?.folders.length) && <section className={styles.collection} aria-labelledby="workspace-folders">
+    {((!companyId && !folder) || companyCategoryEntries.length > 0 || visibleFolders.length > 0) && <section className={styles.collection} aria-labelledby="workspace-folders">
       <h2 id="workspace-folders">文件夹</h2>
       <FolderGrid entries={[
-        ...(!folder ? [{ id: "official-compliance", name: "合规资料", open: () => openOfficial([]) }] : []),
-        ...(listing?.folders ?? []).map(entry => ({ ...entry, open: () => navigate([...path, entry]) })),
+        ...(!companyId && !folder ? [{ id: "official-compliance", name: "合规资料", open: () => openOfficial([]) }] : []),
+        ...companyCategoryEntries,
+        ...visibleFolders.map(entry => ({ ...entry, open: () => navigate([...path, entry]) })),
       ]} />
     </section>}
     {!!listing?.files.length && <section className={styles.collection} aria-labelledby="workspace-pdfs">
@@ -168,7 +196,7 @@ export function FilesWorkspace() {
         </li>)}
       </ul>
     </section>}
-    {folder && listing && !listing.files.length && !listing.folders.length && <p>此文件夹暂无文件。</p>}
+    {(folder || companyCategory) && listing && !listing.files.length && !listing.folders.length && <p>此文件夹暂无文件。</p>}
     {selected && <section className="signal-inset grid gap-3 p-4" aria-label="文件详情">
       <h2 className="text-lg font-semibold">{selected.filename}</h2>
       <a className="text-sky-300" href={`/api/v1/files/${selected.id}/download`}>下载原始 PDF</a>
@@ -228,7 +256,7 @@ export function FilesWorkspace() {
         });
       }}>
         <label>商机名称 <input className={inputStyle} value={title} onChange={event => setTitle(event.target.value)} readOnly={!editable} required /></label>
-        <p>{selected.assessment.buyer} · {selected.assessment.market}</p>
+        <p>{selected.assessment.buyer} · <RegionLabel value={selected.assessment.market} /></p>
         {selected.assessment.products?.map(product => <p key={product.id}>{product.name}</p>)}
         {selected.assessment.requirements?.map((requirement, index) => <p key={index}>{requirement}</p>)}
         <ul className="grid gap-2">{selected.assessment.findings?.map((finding, index) => <li key={index}>

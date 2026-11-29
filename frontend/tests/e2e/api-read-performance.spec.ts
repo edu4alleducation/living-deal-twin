@@ -102,9 +102,17 @@ test("list totals are mapped in both backend and fixture modes", async () => {
   const originalFetch = globalThis.fetch;
   try {
     for (const source of ["backend", "fixtures"]) {
-      globalThis.fetch = async () => response({ items: [], next_cursor: "next-page", total: 43 }, source);
-      expect(await productApi.listDeals({ limit: 10 })).toEqual({ items: [], next_cursor: "next-page", total: 43 });
-      expect(await productApi.listCompanies({ limit: 10 })).toEqual({ items: [], next_cursor: "next-page", total: 43 });
+      const emptyPage = { items: [], next_cursor: "next-page", total: 43 };
+      globalThis.fetch = async () => response(emptyPage, source);
+      expect(await productApi.listDeals({ limit: 10 })).toEqual(emptyPage);
+
+      const companyPage = {
+        ...emptyPage,
+        items: [{ id: "company-1", legal_name: "Partner", jurisdiction: "DE", description: null, knowledge_revision: 1, linked_deal_count: 2 }],
+        countries: ["DE", "SE"],
+      };
+      globalThis.fetch = async () => response(companyPage, source);
+      expect(await productApi.listCompanies({ limit: 10, includeCountries: true })).toEqual(companyPage);
     }
   } finally {
     globalThis.fetch = originalFetch;

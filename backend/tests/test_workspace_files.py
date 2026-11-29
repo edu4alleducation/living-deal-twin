@@ -1,9 +1,11 @@
 import uuid
 
-from app.auth import DEMO_WORKSPACE_ID, Identity, get_current_identity
+from app.auth import Identity, get_current_identity
 from app.main import app
-from tests.test_api_postgres import client, test_database  # noqa: F401
+from tests.test_api_postgres import client, test_database
 from tests.test_feishu import _text_pdf
+
+__all__ = ["client", "test_database"]
 
 
 def test_workspace_file_can_move_inside_nested_folders_and_stays_workspace_scoped(client):
@@ -32,9 +34,9 @@ def test_workspace_file_can_move_inside_nested_folders_and_stays_workspace_scope
 
 
 def test_pdf_assessment_requires_approval_and_retries_create_one_twin(client, monkeypatch):
+    from app.db.models import utc_now
     from app.integrations.feishu_documents import Enquiry
     from app.integrations.providers import ProviderResult
-    from app.db.models import utc_now
 
     buyer = f"Enquiry buyer {uuid.uuid4().hex[:8]}"
     passage = f"Buyer: {buyer}\nDestination: Germany"
@@ -66,3 +68,68 @@ def test_pdf_assessment_requires_approval_and_retries_create_one_twin(client, mo
     different_upload = client.post(f"{base}/{duplicate['id']}/approve-enquiry", json={})
     assert different_upload.status_code == 200
     assert different_upload.json()["assessment"]["deal_id"] == one.json()["assessment"]["deal_id"]
+
+
+def test_company_folders_keep_company_files_scoped_and_allow_existing_upload_flow(client):
+    base = "/api/v1/files"
+    company = client.post("/api/v1/workspace/records/company", json={
+        "name": f"Company files {uuid.uuid4()}",
+    }).json()
+    model = client.post("/api/v1/workspace/records/product", json={
+        "name": "Company model",
+        "sku": "TEST-COMPANY-MODEL",
+        "manufacturer_id": company["id"],
+    }).json()
+    scope = f"{base}/company/{company['id']}"
+    listing = client.get(scope)
+    assert listing.status_code == 200, listing.text
+    assert listing.json() == {"folders": [], "files": []}
+
+    risk_folder = client.put(f"{scope}/risk")
+    assert risk_folder.status_code == 200, risk_folder.text
+    assert risk_folder.json()["name"] == "风险资料"
+    assert client.put(f"{scope}/risk").json() == risk_folder.json()
+    pdf = _text_pdf(["Company file"])
+    saved = client.post(
+        base,
+        files={"file": ("company.pdf", pdf, "application/pdf")},
+        data={"folder_id": risk_folder.json()["id"]},
+    ).json()
+    assert client.get(f"{scope}/risk").json()["files"][0]["id"] == saved["id"]
+    assert client.get(f"{scope}/product").json()["files"] == []
+    assert client.get(f"{base}/{saved['id']}/download").content == pdf
+
+    linked = client.post(base, files={"file": ("linked.pdf", pdf, "application/pdf")}).json()
+    assert client.put(
+        f"{base}/{linked['id']}/links", json={"kind": "company", "id": company["id"]},
+    ).status_code == 200
+    assert linked["id"] in {item["id"] for item in client.get(scope).json()["files"]}
+
+    product = client.post(base, files={"file": ("product.pdf", pdf, "application/pdf")}).json()
+    assert client.put(
+        f"{base}/{product['id']}/links",
+        json={"kind": "product", "id": model["id"]},
+    ).status_code == 200
+    assert [item["id"] for item in client.get(f"{scope}/product").json()["files"]] == [
+        product["id"],
+    ]
+
+    compliance = client.post(
+        base,
+        files={"file": ("compliance.pdf", _text_pdf(["Company compliance"]), "application/pdf")},
+    ).json()
+    reviewed = client.post("/api/v1/workspace/records/compliance", json={
+        "file_id": compliance["id"],
+        "title": "Company compliance",
+        "company_ids": [company["id"]],
+    })
+    assert reviewed.status_code == 200, reviewed.text
+    assert [item["id"] for item in client.get(f"{scope}/compliance").json()["files"]] == [
+        compliance["id"],
+    ]
+
+    other = Identity(uuid.uuid4(), uuid.uuid4(), "owner", "other-workspace")
+    app.dependency_overrides[get_current_identity] = lambda: other
+    assert client.get(f"{scope}/risk").status_code == 404
+    assert client.put(f"{scope}/risk").status_code == 404
+    assert client.get(f"{base}/company/{uuid.uuid4()}").status_code == 404

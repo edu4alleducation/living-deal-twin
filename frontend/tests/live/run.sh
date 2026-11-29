@@ -93,7 +93,7 @@ fi
 project="$run_dir/frontend"
 mkdir "$project" "$run_dir/docs"
 mkdir -p "$run_dir/backend/app/data"
-cp "$backend/app/data/compliance-baseline.json" "$run_dir/backend/app/data/"
+cp "$backend/app/data/"*.json "$run_dir/backend/app/data/"
 cp -R "$frontend/src" "$frontend/public" "$frontend/next.config.ts" "$frontend/package.json" \
   "$frontend/postcss.config.mjs" "$frontend/tsconfig.json" "$project"
 cp -R "$frontend/../docs/api-examples" "$run_dir/docs"

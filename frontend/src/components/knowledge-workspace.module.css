@@ -118,22 +118,6 @@
   color: var(--muted, #aeb6c6);
   font-size: 13px;
 }
-.descriptionDetails {
-  display: inline;
-  color: inherit;
-}
-.descriptionDetails summary {
-  display: inline;
-  cursor: pointer;
-}
-.descriptionDetails summary span {
-  color: var(--text, #f0f3f8);
-  white-space: nowrap;
-}
-.descriptionDetails p {
-  margin: 8px 0 0;
-  color: inherit;
-}
 .heroMetaInline {
   color: var(--muted, #aeb6c6);
   white-space: nowrap;
@@ -1010,24 +994,6 @@
   letter-spacing: 0.14em;
   text-transform: uppercase;
 }
-.profileDetails {
-  margin-top: 13px;
-  color: var(--muted, #aeb6c6);
-  font-size: 13px;
-  line-height: 1.55;
-}
-.profileDetails summary {
-  color: var(--text, #f0f3f8);
-  cursor: pointer;
-}
-.profileDetail {
-  margin-top: 10px;
-  border-top: 1px solid var(--line, #3a4458);
-  padding-top: 8px;
-}
-.profileDetail p {
-  margin: 3px 0;
-}
 .overviewPage {
   min-width: 0;
 }
@@ -1043,18 +1009,6 @@
   min-width: 0;
   border-bottom: 1px solid var(--line, #3a4458);
   padding-bottom: 28px;
-}
-.overviewPage .companyProfilePanel,
-.overviewPage .productsSection {
-  min-width: 0;
-  border-bottom: 1px solid var(--line, #3a4458);
-  padding-bottom: 20px;
-}
-.overviewPage .companyProfilePanel {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  padding: 0 0 20px;
 }
 .sectionLead {
   display: flex;
@@ -1097,111 +1051,9 @@
   font-size: 15px;
   font-weight: 500;
 }
-.overviewPage .profileLabel {
-  color: var(--muted, #aeb6c6);
-  font-size: 12px;
-}
-.overviewPage .identifierList {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0;
-  margin-top: 13px;
-  border-top: 1px solid var(--line, #3a4458);
-  padding-top: 11px;
-}
-.overviewPage .identifier {
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  padding: 0 12px 0 0;
-  color: var(--text, #f0f3f8);
-  font-size: 12px;
-}
-.overviewPage .identifier + .identifier {
-  border-left: 1px solid var(--line, #3a4458);
-  padding-left: 12px;
-}
-.overviewPage .productsSection {
-  border-bottom: 0;
-  padding-bottom: 0;
-}
 .overviewPage .sectionHeading {
   font-size: 19px;
   font-weight: 500;
-}
-.overviewPage .productCount {
-  color: var(--muted, #aeb6c6);
-  font-size: 12px;
-}
-.overviewPage .productGrid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0;
-  margin-top: 12px;
-  border-top: 1px solid var(--line, #3a4458);
-}
-.overviewPage .productLink {
-  min-width: 0;
-  color: inherit;
-}
-.overviewPage .productCard {
-  display: grid;
-  min-width: 0;
-  min-height: 0;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 12px;
-  border: 0;
-  border-bottom: 1px solid var(--line, #3a4458);
-  border-radius: 0;
-  background: transparent;
-  padding: 12px 0;
-  transition: background 160ms ease;
-}
-.overviewPage .productLink:hover .productCard,
-.overviewPage .productLink:focus-visible .productCard {
-  background: rgb(255 255 255 / 0.035);
-}
-.overviewPage .productCardIcon {
-  display: grid;
-  width: 34px;
-  height: 34px;
-  place-items: center;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: #79bbff;
-}
-.overviewPage .productCardBody {
-  min-width: 0;
-}
-.overviewPage .productCardBody h3 {
-  margin: 1px 0 0;
-  overflow-wrap: anywhere;
-  color: var(--text, #f0f3f8);
-  font-size: 15px;
-  font-weight: 500;
-  line-height: 1.35;
-}
-.overviewPage .productCardSku {
-  margin: 0;
-  color: #79bbff;
-  font-size: 11px;
-  letter-spacing: 0.08em;
-}
-.overviewPage .productCardMeta {
-  margin: 6px 0 0;
-  overflow: hidden;
-  color: var(--muted, #aeb6c6);
-  font-size: 12px;
-  line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.overviewPage .productCard > svg {
-  color: #79bbff;
 }
 .productHero {
   display: grid;
@@ -1489,9 +1341,6 @@
   }
 }
 @media (max-width: 560px) {
-  .overviewPage .companyProfilePanel {
-    padding-bottom: 17px;
-  }
   .overviewPage .profileGrid,
   .summaryCards {
     grid-template-columns: 1fr 1fr;
@@ -1685,197 +1534,6 @@
 }
 
 /* Catalogue and product overview composition from the reference layouts. */
-.companyCatalogue {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(235px, 0.28fr) minmax(0, 0.72fr);
-  align-items: start;
-  gap: 20px;
-  margin-top: 24px;
-}
-.companyCatalogue .companyProfilePanel,
-.companyCatalogue .productsSection {
-  min-width: 0;
-  border: 1px solid var(--line, #3a4458);
-  border-radius: 8px;
-  background: rgb(18 25 39 / 0.68);
-  padding: 20px;
-}
-.companyCatalogue .sectionLead {
-  align-items: center;
-}
-.companyCatalogue .sectionHeading {
-  margin: 0;
-  font-size: 18px;
-  font-weight: 500;
-  line-height: 1.45;
-}
-.companyIdentity {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 12px;
-  margin-top: 18px;
-  border-top: 1px solid var(--line, #3a4458);
-  padding-top: 18px;
-}
-.companyIdentityIcon {
-  display: grid;
-  width: 24px;
-  height: 24px;
-  place-items: center;
-  color: var(--text, #f0f3f8);
-}
-.companyName {
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--text, #f0f3f8);
-  font-size: 18px;
-  font-weight: 500;
-  line-height: 1.35;
-}
-.companyDescription {
-  margin-top: 18px;
-  color: var(--text, #f0f3f8);
-  font-size: 12px;
-  line-height: 1.65;
-  overflow-wrap: anywhere;
-}
-.profileFacts {
-  min-width: 0;
-  margin: 18px 0 0;
-  border-top: 1px solid var(--line, #3a4458);
-  border-bottom: 1px solid var(--line, #3a4458);
-}
-.profileFacts > div {
-  display: grid;
-  min-width: 0;
-  min-height: 45px;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  align-items: center;
-  gap: 10px;
-  border-bottom: 1px solid var(--line, #3a4458);
-}
-.profileFacts > div:last-child {
-  border-bottom: 0;
-}
-.profileFacts dt {
-  color: var(--muted, #aeb6c6);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.profileFacts dd {
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--text, #f0f3f8);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-  text-align: right;
-}
-.companyCatalogue .identifierList {
-  margin-top: 16px;
-  border-top: 0;
-  padding-top: 0;
-}
-.companyCatalogue .identifier {
-  font-size: 12px;
-}
-.companyCatalogue .profileDetails {
-  margin-top: 16px;
-  font-size: 12px;
-}
-.companyCatalogue .profileDetail {
-  margin-top: 8px;
-  padding-top: 7px;
-}
-.companyCatalogue .profileDetail p {
-  overflow-wrap: anywhere;
-}
-.companyCatalogue .productCount {
-  color: var(--muted, #aeb6c6);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.companyCatalogue .productGrid {
-  min-width: 0;
-  margin-top: 18px;
-  border-top: 1px solid var(--line, #3a4458);
-}
-.companyCatalogue .productListHeader,
-.companyCatalogue .productCard {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(105px, 0.72fr) minmax(150px, 0.98fr) minmax(190px, 1.3fr) auto;
-  align-items: center;
-  gap: 16px;
-}
-.companyCatalogue .productListHeader {
-  min-height: 42px;
-  border-bottom: 1px solid var(--line, #3a4458);
-  padding: 0 12px;
-  color: var(--muted, #aeb6c6);
-  font-size: 12px;
-  line-height: 1.4;
-}
-.companyCatalogue .productCard {
-  min-height: 60px;
-  border-bottom: 1px solid var(--line, #3a4458);
-  padding: 8px 12px;
-  transition: background 160ms ease;
-}
-.companyCatalogue .productLink:hover .productCard,
-.companyCatalogue .productLink:focus-visible .productCard {
-  background: rgb(255 255 255 / 0.035);
-}
-.companyCatalogue .productModelCell {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 10px;
-}
-.companyCatalogue .productCardIcon {
-  display: grid;
-  width: 24px;
-  height: 24px;
-  flex: 0 0 auto;
-  place-items: center;
-  color: #79bbff;
-}
-.companyCatalogue .productCardSku {
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: #79bbff;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-}
-.companyCatalogue .productNameCell {
-  min-width: 0;
-}
-.companyCatalogue .productNameCell h3 {
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--text, #f0f3f8);
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-}
-.companyCatalogue .productCardMeta {
-  min-width: 0;
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--muted, #aeb6c6);
-  font-size: 12px;
-  line-height: 1.45;
-}
-.companyCatalogue .productCard > svg {
-  color: #79bbff;
-}
 
 .productContextHeader {
   display: flex;
@@ -2100,48 +1758,14 @@
 }
 
 @media (max-width: 840px) {
-  .companyCatalogue,
   .knowledgeOverviewGrid {
     grid-template-columns: 1fr;
   }
-  .companyCatalogue .productListHeader,
-  .companyCatalogue .productCard {
-    grid-template-columns: minmax(100px, 0.72fr) minmax(145px, 0.98fr) minmax(170px, 1.3fr) auto;
-    gap: 12px;
-  }
 }
 @media (max-width: 560px) {
-  .companyCatalogue {
-    margin-top: 18px;
-  }
-  .companyCatalogue .companyProfilePanel,
-  .companyCatalogue .productsSection,
   .specificationSummary,
   .knowledgeSourceSummary {
     padding: 16px;
-  }
-  .companyCatalogue .productListHeader {
-    display: none;
-  }
-  .companyCatalogue .productCard {
-    grid-template-columns: minmax(92px, 0.72fr) minmax(0, 1fr) auto;
-    grid-template-areas:
-      "model name arrow"
-      "summary summary summary";
-    gap: 5px 10px;
-    padding: 10px 0;
-  }
-  .companyCatalogue .productModelCell {
-    grid-area: model;
-  }
-  .companyCatalogue .productNameCell {
-    grid-area: name;
-  }
-  .companyCatalogue .productCardMeta {
-    grid-area: summary;
-  }
-  .companyCatalogue .productCard > svg {
-    grid-area: arrow;
   }
   .productContextHeader {
     margin-bottom: 14px;
@@ -2158,11 +1782,6 @@
   }
 }
 
-.companyCatalogue {
-  margin-top: 4px;
-  align-items: stretch;
-}
-
 /* The catalogue follows the shell's available height; both panels share a rhythm. */
 .overviewPage {
   --reading-size: clamp(1rem, .94rem + .15vw, 1.125rem);
@@ -2171,74 +1790,10 @@
   font-size: var(--reading-size);
   line-height: 1.5;
 }
-.companyCatalogue {
-  grid-template-columns: minmax(18rem, .34fr) minmax(0, .66fr);
-  gap: var(--catalogue-space);
-}
-.companyCatalogue .companyProfilePanel,
-.companyCatalogue .productsSection {
-  padding: var(--catalogue-space);
-}
-.companyCatalogue .sectionHeading { font-size: 1.375em; line-height: 1.35; }
-.companyIdentity { margin-top: 1.25rem; padding-top: 1.25rem; gap: .75rem; }
-.companyName { font-size: 1.25em; line-height: 1.4; }
-.companyDescription { margin-top: 1.25rem; font-size: 1em; line-height: 1.75; }
-.profileFacts { margin-top: 1.25rem; }
-.profileFacts > div { min-height: 0; padding-block: 1rem; }
-.profileFacts dt, .profileFacts dd { font-size: 1em; line-height: 1.5; }
-.companyCatalogue .identifierList { display: grid; gap: .375rem; margin-top: 1.25rem; }
-.companyCatalogue .profileLabel,
-.companyCatalogue .identifier,
-.companyCatalogue .profileDetails,
-.companyCatalogue .productCount,
-.companyCatalogue .productListHeader,
-.companyCatalogue .productCardMeta { font-size: var(--supporting-size); line-height: 1.5; }
-.companyCatalogue .productGrid { display: block; margin-top: 1.25rem; }
-.companyCatalogue .productListHeader,
-.companyCatalogue .productCard {
-  grid-template-columns: minmax(0, .8fr) minmax(0, 1fr) minmax(0, 1.2fr) auto;
-  gap: 1rem;
-}
-.companyCatalogue .productListHeader { min-height: 0; padding: .875rem .625rem; }
-.companyCatalogue .productLink { display: block; }
-.companyCatalogue .productCard { min-height: 0; padding: 1.125rem .625rem; }
-.companyCatalogue .productCardSku,
-.companyCatalogue .productNameCell h3 { font-size: 1em; line-height: 1.5; }
-.companyCatalogue .productCardMeta { white-space: normal; overflow: visible; text-overflow: clip; }
-.companyCatalogue .productCardIcon { width: 1.5em; height: 1.5em; }
 @media (min-width: 64.01rem) {
-  :global(.signal-main):has(.companyCatalogue) {
-    display: flex;
-    flex-direction: column;
-    height: 100dvh;
-    min-height: 0;
-    padding-block: clamp(1.25rem, 2.5vh, 2rem);
-  }
-  :global(.signal-main):has(.companyCatalogue) > :global(.motion-page-cohort) {
-    display: flex;
-    flex: 1 1 auto;
-    flex-direction: column;
-    min-height: 0;
-  }
   .page.overviewPage { display: flex; flex: 1 1 auto; min-height: 0; flex-direction: column; padding: 0; }
-  .companyCatalogue { flex: 1 1 auto; min-height: 0; align-items: stretch; }
-  .companyCatalogue .companyProfilePanel,
-  .companyCatalogue .productsSection { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
-}
-@media (max-width: 64rem) {
-  .companyCatalogue { grid-template-columns: 1fr; align-items: start; }
-}
-@media (max-width: 35rem) {
-  .companyCatalogue .productListHeader { display: none; }
-  .companyCatalogue .productCard {
-    grid-template-columns: minmax(0, .8fr) minmax(0, 1.2fr) auto;
-    grid-template-areas: "model name arrow" "summary summary summary";
-    gap: .5rem .75rem;
-    padding-inline: 0;
-  }
 }
 .specificationSummary :global(.signal-button), .knowledgeSourceSummary :global(.signal-button) { min-height: 36px; padding: 6px 12px; font-size: 14px; line-height: 20px; }
-@media (max-width: 900px) { .companyCatalogue { align-items: start; } }
 
 /* Product documents and facts retain the same reading scale as the catalogue. */
 .page:not(.overviewPage) { --reading-size: clamp(1rem, .94rem + .15vw, 1.125rem); --supporting-size: clamp(.875rem, .83rem + .1vw, 1rem); font-size: var(--reading-size); line-height: 1.5; }
@@ -2261,9 +1816,6 @@
 .page .productTabPanel :global(.product-button),
 .specificationSummary :global(.signal-button), .knowledgeSourceSummary :global(.signal-button) { min-height: 2.75rem; font-size: var(--supporting-size); line-height: 1.5; }
 @media (max-width: 35rem) { .productTabs { flex-wrap: wrap; } .knowledgeOverviewGrid { grid-template-columns: 1fr; } }
-
-:global(.signal-main):has(.companyCatalogue) > :global(.signal-page-heading) h1 { font-size: clamp(1.625rem, 1.35rem + .5vw, 2rem); line-height: 1.3; }
-:global(.signal-main):has(.companyCatalogue) > :global(.signal-page-heading) p { font-size: 1rem; line-height: 1.5; }
 
 .productHero > button {
   grid-column: 1 / -1;

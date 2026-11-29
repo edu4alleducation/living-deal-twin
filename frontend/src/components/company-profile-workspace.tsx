@@ -24,7 +24,8 @@ import {
   stageLabel,
   StatusPill,
 } from "@/components/ui";
-import { regionLabel, shortRecordId } from "@/lib/display-format";
+import { RegionLabel } from "@/components/region-label";
+import { shortRecordId } from "@/lib/display-format";
 
 import { RecordIntakeButton, RecordSources } from "@/components/workspace-record-intake";
 import { PartnerDealIntake } from "@/components/partner-deal-intake";
@@ -62,7 +63,7 @@ function claimLabel(claim: Claim) {
 function claimSummary(claim: Claim) {
   switch (claim.kind) {
     case "legal_identifier":
-      return `${claim.value.scheme} · ${claim.value.identifier}${claim.value.jurisdiction ? ` · ${claim.value.jurisdiction}` : ""}`;
+      return <>{claim.value.scheme} · {claim.value.identifier}{claim.value.jurisdiction ? <> · <RegionLabel value={claim.value.jurisdiction} /></> : null}</>;
     case "company_fact":
       return claim.value.value;
     case "product_spec":
@@ -563,7 +564,7 @@ function CompanyProfileLayout({
           </span>
           <div className={styles.heroContext}>
             {companyContext ? <p className={styles.contextDescription}>{companyContext}</p> : null}
-            {company.jurisdiction ? <p className={styles.registrationLine}>注册地：<strong>{regionLabel(company.jurisdiction)}</strong></p> : null}
+            {company.jurisdiction ? <p className={styles.registrationLine}>注册地：<strong><RegionLabel value={company.jurisdiction} /></strong></p> : null}
             {company.identifiers.length ? (
               <div className={styles.identifierList}>
                 {company.identifiers.map((identifier) => (
@@ -572,7 +573,7 @@ function CompanyProfileLayout({
                     className={styles.identifierRow}
                   >
                     <div className={styles.identifierCopy}>
-                      <p><span className={styles.identifierLabel}>公司标识：</span>{identifier.scheme} / <strong>{identifier.value}{identifier.jurisdiction ? ` · ${regionLabel(identifier.jurisdiction)}` : ""}</strong></p>
+                      <p><span className={styles.identifierLabel}>公司标识：</span>{identifier.scheme} / <strong>{identifier.value}{identifier.jurisdiction ? <> · <RegionLabel value={identifier.jurisdiction} /></> : null}</strong></p>
                     </div>
                     <SourceButton
                       evidenceId={identifier.evidence_id}

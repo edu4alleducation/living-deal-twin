@@ -264,6 +264,11 @@ function externalCompanies(state: State): CompanySummary[] {
 function companySummary(state: State, id: string): CompanySummary | undefined {
     return state.knowledge.manufacturer?.id === id ? state.knowledge.manufacturer : externalCompanies(state).find(c => c.id === id);
 }
+function companyDeals(state: State, companyId: string) {
+    return [state.deal, state.deliveryDeal]
+        .filter(deal => deal.parties.some(party => party.company_id === companyId))
+        .map(deal => ({ id: deal.id, title: deal.title }));
+}
 function requireSubject(state: State, type: string | null, id: string | null) {
     const exists = type === 'company' ? id && companySummary(state, id) : type === 'product' ? state.knowledge.products.find(p => p.id === id) : type === 'deal' && (state.deal.id === id || state.deliveryDeal.id === id);
     if (!exists) fail(404, 'not_found', '资料对象不存在。');
@@ -744,6 +749,10 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
         }
         const finish = (payload: unknown, status = 200) => { if (receiptKey)
             state!.receipts.set(receiptKey, { body: bodyText, status, payload: clone(payload) }); return result(payload, status, setCookie); };
+        if (path[0] === 'files' && path[1] === 'company' && (path.length === 3 || path.length === 4) && method === 'GET') {
+            if (!companySummary(state, path[2])) fail(404, 'not_found', '找不到该公司。');
+            return finish({ folders: [], files: [] });
+        }
         if (key === 'compliance/official-pdfs' && method === 'GET')
             return finish({ items: officialPdfs });
         if (key === 'compliance/relationships' && method === 'GET')
@@ -1035,14 +1044,30 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             return finish({ ...state.knowledge, proposed_claim_count: state.claims.filter(c => c.status === 'proposed' && c.subject.type !== 'deal').length });
         if (key === 'companies' && method === 'GET') {
             const q = url.searchParams.get('q')?.trim().toLowerCase();
-            return finish(paginate(url, externalCompanies(state).filter(c => !q || c.legal_name.toLowerCase().includes(q))));
+            const rawCountry = url.searchParams.get('country');
+            if (rawCountry !== null && !/^[A-Za-z]{2}$/.test(rawCountry)) fail(422, 'validation_error', '国家或地区代码不正确。');
+            const country = rawCountry?.toUpperCase();
+            if (country) url.searchParams.set('country', country);
+            const companies = externalCompanies(state);
+            const countries = url.searchParams.get('include_countries') === 'true'
+                ? [...new Set(companies.flatMap(company => company.jurisdiction ? [company.jurisdiction] : []))].sort()
+                : null;
+            // Country options do not affect the cursor's result set.
+            url.searchParams.delete('include_countries');
+            const page = paginate(url, companies.filter(company =>
+                (!q || company.legal_name.toLowerCase().includes(q)) && (!country || company.jurisdiction === country),
+            ));
+            return finish({
+                ...page,
+                items: page.items.map(company => ({ ...company, linked_deal_count: companyDeals(state, company.id).length })),
+                countries,
+            });
         }
         if (path[0] === 'companies' && path.length === 2 && method === 'GET') {
             const company = companySummary(state, path[1]);
             if (!company) fail(404, 'not_found', '公司不存在。');
             const identifiers = state.claims.flatMap(c => c.subject.type === 'company' && c.subject.id === company.id && c.kind === 'legal_identifier' && c.status === 'accepted' ? [{ scheme: c.value.scheme, jurisdiction: c.value.jurisdiction, value: c.value.identifier, evidence_id: c.evidence_ids[0] }] : []);
-            const linkedDeals = [state.deal, state.deliveryDeal].filter(deal => deal.status === 'active' && deal.parties.some(p => p.company_id === company.id)).map(deal => ({ id: deal.id, title: deal.title }));
-            const detail: CompanyDetail = { ...company, identifiers, linked_deals: linkedDeals };
+            const detail: CompanyDetail = { ...company, identifiers, linked_deals: companyDeals(state, company.id) };
             return finish(detail);
         }
         if (path[0] === 'evidence' && path.length === 2 && method === 'GET') {

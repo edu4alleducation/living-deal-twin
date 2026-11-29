@@ -34,6 +34,13 @@ test('Schedule is discoverable in fixture navigation', async ({ page }) => {
   await expect(page.getByText('请连接业务服务后查看交付排程。', { exact: true })).toHaveCount(0);
 });
 
+test('all compliance markets link to unfiltered deals', async ({ page }) => {
+  await page.goto('/compliance');
+  await expect(page.getByRole('combobox', { name: '搜索国家或地区' })).toHaveValue('全部市场');
+  await page.getByRole('region', { name: '全球市场地球' }).getByRole('link', { name: '查看商机', exact: true }).click();
+  await expect(page).toHaveURL('/twins');
+});
+
 test('company markets connect compliance to related companies and deals', async ({ page }) => {
   await page.goto('/compliance');
   const selector = page.getByRole('combobox', { name: '搜索国家或地区' });

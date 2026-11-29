@@ -39,7 +39,7 @@ export function backendDealListItem(deal: Schemas["DealListItem"]): DealListItem
   return { ...deal, next_action: deal.next_action ?? null, active_jobs: [] };
 }
 
-export function backendCompany(company: Schemas["CompanySummary"] & { description?: string | null }): CompanySummary {
+export function backendCompany(company: Pick<CompanySummary, "id" | "legal_name" | "jurisdiction"> & { description?: string | null }): CompanySummary {
   return { ...company, description: company.description ?? null, knowledge_revision: 1 };
 }
 

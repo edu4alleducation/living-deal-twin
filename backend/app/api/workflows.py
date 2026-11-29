@@ -215,10 +215,15 @@ class CompanyDetail(CompanySummary):
     identifiers: list[CompanyIdentifier] = Field(default_factory=list)
 
 
+class CompanyListItem(CompanySummary):
+    linked_deal_count: int = Field(ge=0)
+
+
 class CompanyList(StrictModel):
-    items: list[CompanySummary]
+    items: list[CompanyListItem]
     total: int = Field(ge=0)
     next_cursor: str | None = None
+    countries: list[str] | None = None
 
 
 class ManualLead(StrictModel):
@@ -343,15 +348,29 @@ def companies(
     q: str | None = Query(default=None, max_length=200),
     cursor: str | None = Query(default=None),
     limit: int = Query(default=25, ge=1, le=100),
+    country: str | None = Query(default=None, pattern=r"^[A-Za-z]{2}$"),
+    include_countries: bool = False,
 ) -> CompanyList:
-    statement = select(Company).where(
-        Company.workspace_id == identity.workspace_id, Company.is_our_company.is_(False)
+    workspace_companies = (
+        Company.workspace_id == identity.workspace_id,
+        Company.is_our_company.is_(False),
     )
+    jurisdiction = func.upper(func.trim(Company.jurisdiction))
+    statement = select(Company).where(*workspace_companies)
     term = q.strip() if q and q.strip() else None
     filters = {"q": term}
     if term:
         statement = statement.where(Company.legal_name.icontains(term, autoescape=True))
+    if country:
+        filters["country"] = country.upper()
+        statement = statement.where(jurisdiction == filters["country"])
     total_count = select(func.count()).select_from(statement.subquery()).scalar_subquery()
+    linked_deal_count = (
+        select(func.count(func.distinct(DealParty.deal_id)))
+        .where(DealParty.company_id == Company.id, DealParty.workspace_id == Company.workspace_id)
+        .correlate(Company)
+        .scalar_subquery()
+    )
     if cursor is not None:
         try:
             sort = decode_cursor(
@@ -377,16 +396,24 @@ def companies(
             )
         )
     page_rows = db.execute(
-        statement.add_columns(total_count).order_by(Company.legal_name, Company.id).limit(limit + 1)
+        statement.add_columns(total_count, linked_deal_count)
+        .order_by(Company.legal_name, Company.id)
+        .limit(limit + 1)
     ).all()
     total = page_rows[0][1] if page_rows else (db.scalar(select(total_count)) if cursor else 0)
-    rows = [company for company, _total in page_rows]
-    has_next = len(rows) > limit
-    if has_next:
-        rows = rows[:limit]
+    countries = None
+    if include_countries:
+        countries = [
+            value
+            for value in db.scalars(
+                select(jurisdiction).where(*workspace_companies).distinct().order_by(jurisdiction)
+            )
+            if value and len(value) == 2 and value.isascii() and value.isalpha()
+        ]
     next_cursor = None
-    if has_next:
-        last = rows[-1]
+    if len(page_rows) > limit:
+        page_rows = page_rows[:limit]
+        last = page_rows[-1][0]
         next_cursor = encode_cursor(
             "companies",
             identity.workspace_id,
@@ -395,12 +422,16 @@ def companies(
         )
     return CompanyList(
         total=total,
+        countries=countries,
         items=[
-            CompanySummary(
-                id=r.id, legal_name=r.legal_name,
-                jurisdiction=r.jurisdiction, description=r.description,
+            CompanyListItem(
+                id=row.id,
+                legal_name=row.legal_name,
+                jurisdiction=row.jurisdiction,
+                description=row.description,
+                linked_deal_count=count,
             )
-            for r in rows
+            for row, _total, count in page_rows
         ],
         next_cursor=next_cursor,
     )
