@@ -91,7 +91,7 @@ function DealResetButton({ workspaceName, demo }: { workspaceName: string; demo:
           {cleanupPending
             ? `还有 ${pendingFiles} 个附件及 ${pendingCalendar} 个飞书日历预约待清理。`
             : demo
-              ? "恢复 5 个预置商机及原始排程，清除所有网站对话及本轮演示新增的商机、附件和日历预约。飞书里的消息仍保留。"
+              ? "恢复 5 个预置商机、原始排程、PDF 和已保存的商机对话。清除本轮演示新增的商机、附件、网站对话和日历预约。飞书里的消息仍保留。"
               : `将永久清空「${workspaceName}」的公司档案、产品、文件、商机、排程及本工作区发现的合规规则，并清理系统创建的飞书日历预约。成员、飞书连接、聊天记录及默认合规规则会保留。`}
         </p>
         {!cleanupPending ? <label className="block text-sm">

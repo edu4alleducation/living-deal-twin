@@ -268,8 +268,14 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
         )
     )
     rehearsal_companies = {row["company_id"] for row in _deal_rows(db, DealParty, ws, affected)}
-    # Remove the captured children in reverse dependency order before reusing their IDs.
-    for model in reversed(DEAL_ROWS):
+    # Clear the RESTRICT relationships before deleting the deal. PostgreSQL
+    # cascades the other children without requiring direct delete grants.
+    # Local SQLite databases can have foreign key enforcement disabled.
+    delete_order = (
+        reversed(DEAL_ROWS) if db.get_bind().dialect.name == "sqlite"
+        else (Action, Finding, Requirement)
+    )
+    for model in delete_order:
         db.execute(delete(model).where(model.workspace_id == ws, model.deal_id.in_(affected)))
     db.execute(delete(Deal).where(Deal.workspace_id == ws, Deal.id.in_(affected)))
     db.execute(
