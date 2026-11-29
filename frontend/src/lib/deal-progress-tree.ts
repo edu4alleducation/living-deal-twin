@@ -26,10 +26,7 @@ const statusLabels: Record<Finding["status"], string> = {
   met: "已有证据支持", unresolved: "待核验", not_met: "未通过", stale: "待重新核验", not_applicable: "不适用",
 };
 
-const categoryLabels = {
-  requirements: "产品适配核验", risks: "交易方与风险筛查", compliance: "进口、出口与市场合规",
-} as const;
-type Category = keyof typeof categoryLabels;
+type Category = "requirements" | "risks" | "compliance";
 
 function category(finding: Finding): Category {
   return findingContext(finding) === "risks" ? "risks"
@@ -79,7 +76,7 @@ function checkDetail(deal: DealDetail, finding: Finding): ProgressCheck {
 
 const verificationActions = {
   requirements: ["补交产品证据", "澄清买方要求", "requirements"],
-  risks: ["补充交易方身份资料", "复核筛查命中", "risks"],
+  risks: ["补充交易方身份资料", "复核筛查结果", "risks"],
   compliance: ["补齐合规文件", "确认买卖双方的申报责任", "commercial"],
 } as const;
 
@@ -124,23 +121,17 @@ export function buildProgressTree(
       branches: reviewPast ? historicalOptions(reviewOptions) : reviewOptions,
     });
   }
-  const checks = deal.findings.filter(item => item.is_current);
-  for (const key of Object.keys(categoryLabels) as Category[]) {
-    const findings = checks.filter(item => category(item) === key);
-    if (!findings.length) continue;
-    const issues = findings.filter(item => item.status !== "met" && item.status !== "not_applicable");
+  const findings = deal.findings.filter(item => item.is_current);
+  const checks = findings.map(item => checkDetail(deal, item));
+  const issues = findings.filter(item => item.status !== "met" && item.status !== "not_applicable");
+  const issueCategories = new Set(issues.map(category));
+  const verificationOptions = [...issueCategories].flatMap(key => {
     const [evidenceAction, reviewAction, context] = verificationActions[key];
-    const options = issues.length ? [
+    return [
       option(`checks:${key}:evidence`, evidenceAction, context),
       option(`checks:${key}:review`, reviewAction, context),
-    ] : [];
-    path.push({
-      id: `checks:${key}`, title: categoryLabels[key], tone: issues.length ? "issue" : "recorded",
-      decision: `当前核验 · ${findings.length} 项检查 · ${issues.length} 项待核验或未通过`,
-      checks: findings.map(item => checkDetail(deal, item)),
-      branches: reviewPast ? historicalOptions(options) : options,
-    });
-  }
+    ];
+  });
 
   // Keep actual evidence and requirement decisions visible. Delivery receipts are
   // inserted at their workflow position once their corresponding records exist.
@@ -161,10 +152,18 @@ export function buildProgressTree(
   if (record?.reschedules?.length) covered.add("delivery.test_rescheduled");
   const events = milestones.filter(node => !covered.has(node.activity?.kind ?? ""));
   path.push(...events.filter(node => !receiptActivity.has(node.activity?.kind ?? "")));
+  if ((reviewPast || record?.quote) && verificationOptions.length) {
+    path.push({
+      id: "review-decision", title: "如何处理核验问题？", tone: "issue",
+      decision: `当前记录中有 ${issues.length} 项待核验或未通过。以下处理方式供回顾。`,
+      checks, branches: historicalOptions(verificationOptions),
+    });
+  }
   if (record?.quote) {
     path.push({
-      id: "quote-decision", title: "决定是否批准报价", tone: "recorded",
+      id: "quote-decision", title: "是否批准报价？", tone: "recorded",
       decision: "当时已批准报价，进入买方确认。",
+      checks: issues.length ? undefined : checks,
       branches: historicalOptions([
         option("quote-defer", "暂缓报价，补齐资料", undefined, "补齐资料后可重新提交审批。"),
       ]),
@@ -172,8 +171,8 @@ export function buildProgressTree(
   }
   if (record?.order) {
     path.push({
-      id: "buyer-decision", title: "买方是否接受报价", tone: "recorded",
-      decision: "已记录买方接受报价。",
+      id: "buyer-decision", title: "买方是否确认订单？", tone: "recorded",
+      decision: "已记录买方确认订单。",
       branches: historicalOptions([
         option("buyer-follow-up", "等待买方回复"),
         option("buyer-revise", "按买方反馈修订报价"),
@@ -222,7 +221,7 @@ export function buildProgressTree(
   } else if (!terminal && (deal.commercial_stage === "won" || delivery?.phase === "awaiting_buyer")) {
     const awaitingBuyer = delivery?.phase === "awaiting_buyer";
     path.push({
-      id: "pending", title: awaitingBuyer ? "待买方确认报价" : "待验收与交付",
+      id: "pending", title: awaitingBuyer ? "如何跟进买方确认？" : "如何完成验收与交付？",
       tone: "recorded", context: "commercial", decision: nextStep.text,
       branches: awaitingBuyer
         ? [option("confirm-order", "记录买方确认", "commercial"), option("follow-up", "跟进报价反馈", "commercial")]
@@ -230,14 +229,16 @@ export function buildProgressTree(
     });
   } else if (!terminal && !record?.order) {
     const blocker = delivery ? delivery.blockers.length > 0 || delivery.screening_hold
-      : path.some(node => node.tone === "issue");
+      : issues.length > 0 || path.some(node => node.tone === "issue");
     const next = nextStep.context && nextStep.text !== "批准报价"
       ? [option("next", nextStep.text, nextStep.context)] : [];
     path.push({
-      id: "quote-readiness", title: "报价前核验", tone: blocker ? "issue" : "recorded",
+      id: "quote-readiness", title: "是否批准报价？", tone: blocker ? "issue" : "recorded",
       decision: delivery?.blockers.length ? delivery.blockers.join(" · ") : nextStep.text,
+      checks,
       branches: [
         ...next,
+        ...(blocker ? verificationOptions : []),
         ...(!blocker && delivery?.phase === "review" ? [option("quote-review", "批准报价", "commercial")] : []),
         ...(blocker ? [option("quote-defer", "暂缓报价并复核阻碍项", "commercial")] : []),
         ...(delivery?.screening_hold ? [option("quote-reject", "拒绝商机", "commercial")] : []),

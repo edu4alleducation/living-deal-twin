@@ -12,18 +12,18 @@ import styles from "./deal-progress.module.css";
 
 type Schemas = components["schemas"];
 type Milestone = ProgressNode;
-type Edge = { from: string; to: string; branch: boolean };
+type Edge = { from: string; to: string; branch: boolean; recorded?: boolean };
 
 function branchEdges(node: ProgressNode): Edge[] {
   return (node.branches ?? []).flatMap(child => [
-    { from: node.id, to: child.id, branch: true },
+    { from: node.id, to: child.id, branch: true, recorded: child.recorded },
     ...branchEdges(child),
   ]);
 }
 
 function ProgressConnections({ path }: { path: ProgressNode[] }) {
   const svg = useRef<SVGSVGElement>(null);
-  const edges = path.flatMap((node, index) => [
+  const edges = path.flatMap<Edge>((node, index) => [
     ...(index > 0 ? [{ from: path[index - 1].id, to: node.id, branch: false }] : []),
     ...branchEdges(node),
   ]);
@@ -64,9 +64,9 @@ function ProgressConnections({ path }: { path: ProgressNode[] }) {
   });
 
   return <svg ref={svg} className={styles.connections} aria-hidden="true">
-    {edges.map(({ from, to, branch }) => <path key={JSON.stringify([from, to])}
-      className={branch ? styles.forkLine : styles.trunkLine} data-progress-edge
-      data-from={from} data-to={to} data-branch={branch} />)}
+    {edges.map(({ from, to, branch, recorded }) => <path key={JSON.stringify([from, to])}
+      className={branch && !recorded ? styles.forkLine : styles.trunkLine} data-progress-edge
+      data-from={from} data-to={to} data-branch={branch} data-recorded={recorded || undefined} />)}
   </svg>;
 }
 
@@ -81,7 +81,13 @@ const milestones: Record<string, [string, ProgressTone]> = {
   "evidence.expired": ["证据已过期", "issue"],
   "source.changed": ["来源更新", "issue"],
   "requirement.proposed": ["买方要求待复核", "issue"],
+  "requirement.accept": ["接受买方要求", "recorded"],
+  "requirement.correct": ["修订并接受买方要求", "recorded"],
+  "requirement.reject": ["拒绝买方要求提案", "issue"],
+  "requirement.retire": ["停用买方要求", "recorded"],
   "requirement.revised": ["修订买方要求", "recorded"],
+  "trade.accepted": ["采纳贸易合规凭证", "recorded"],
+  "trade.rejected": ["退回贸易合规凭证", "issue"],
   "delivery.risk_accepted": ["接受风险", "recorded"],
   "delivery.quote_approved": ["批准报价", "recorded"],
   "delivery.buyer_confirmed": ["买方确认订单", "recorded"],
@@ -96,6 +102,9 @@ const milestones: Record<string, [string, ProgressTone]> = {
   "delivery.completed": ["已交付", "success"],
   "delivery.delivery_completed": ["已交付", "success"],
 };
+
+const logOnly = new Set(["deal.opened", "fixture.case_created", "deal.enquiry_assessed",
+  "evidence.uploaded", "requirement.proposed", "delivery.inputs_updated"]);
 
 const actorLabels = { human: "工作区成员", agent: "商机助手", system: "系统" };
 
@@ -157,7 +166,7 @@ export function DealProgress({
   const selectedButton = useRef<HTMLButtonElement>(null);
   const detailId = useId();
   const log = [...items].sort(chronological);
-  const path = buildProgressTree(deal, log.filter(activity => Object.hasOwn(milestones, activity.kind))
+  const path = buildProgressTree(deal, log.filter(activity => Object.hasOwn(milestones, activity.kind) && !logOnly.has(activity.kind))
     .map(activity => fromActivity(activity, deal)), delivery, order, nextStep);
   const flatten = (node: ProgressNode): ProgressNode[] => [node, ...(node.branches ?? []).flatMap(flatten)];
   const selected = path.flatMap(flatten).find(node => node.id === selectedId);

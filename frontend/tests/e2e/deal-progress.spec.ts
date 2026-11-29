@@ -16,6 +16,7 @@ test("deal progress is the third tab and opens node evidence on demand", async (
         ? { items: [event("opened", 1, "deal.opened", origin)], next_cursor: null }
         : { items: [
           event("rejected", 3, "evidence.rejected", "2026-11-20T08:00:00Z", { evidence_id: evidenceId, summary: "报告缺少测试条件" }),
+          event("trade", 2, "trade.accepted", "2026-11-19T09:00:00Z"),
           event("uploaded", 2, "evidence.uploaded", "2026-11-19T08:00:00Z"),
         ], next_cursor: "older" },
     });
@@ -35,7 +36,12 @@ test("deal progress is the third tab and opens node evidence on demand", async (
   await expect(issue).toHaveAttribute("aria-expanded", "false");
   await expect(path.getByRole("button", { name: "批准报价", exact: true })).toHaveCount(0);
   await expect(path.getByRole("button", { name: /已有证据支持/ })).toHaveCount(0);
-  const checkStage = path.getByRole("button", { name: "产品适配核验", exact: true });
+  for (const category of ["产品适配核验", "交易方与风险筛查", "进口、出口与市场合规"]) {
+    await expect(path.getByRole("button", { name: category, exact: true })).toHaveCount(0);
+  }
+  await expect(path.getByRole("button", { name: "上传证据", exact: true })).toHaveCount(0);
+  await expect(path.getByRole("button", { name: "采纳贸易合规凭证", exact: true })).toBeVisible();
+  const checkStage = path.getByRole("button", { name: "是否批准报价？", exact: true });
   await checkStage.click();
   await expect(details.getByRole("list", { name: "核验结果" })).toBeVisible();
   await details.getByRole("button", { name: "关闭节点详情" }).click();
@@ -160,7 +166,7 @@ test("closed deals retain earlier decision branches and remove future actions", 
     await expect(path.locator('[data-path="possible"]')).toHaveCount(0);
     const branch = path.getByRole("button", { name: "补齐合规文件", exact: true });
     await expect(branch).toHaveAttribute("data-path", "historical");
-    await expect(path.locator("..").locator('path[data-from="checks:compliance"][data-to="checks:compliance:evidence"]'))
+    await expect(path.locator("..").locator('path[data-from="review-decision"][data-to="checks:compliance:evidence"]'))
       .toHaveAttribute("d", /^M .* C /);
     await branch.click();
     const details = page.getByRole("region", { name: "节点详情" });
