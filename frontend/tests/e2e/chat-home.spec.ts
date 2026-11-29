@@ -21,8 +21,8 @@ test("homepage chat, actionable drawer and all saved chats share the same worksp
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
   await expect(drawer.getByRole("heading", { name: "需要你关注" })).toBeVisible();
   await drawer.getByRole("button", { name: "查看全部对话" }).click();
-  await expect(drawer.getByRole("button", { name: "询盘整理" })).toBeVisible();
-  await drawer.getByRole("button", { name: "鹿特丹项目" }).click();
+  await expect(drawer.getByRole("region", { name: "工作区对话" }).getByRole("button", { name: "询盘整理" })).toBeVisible();
+  await drawer.getByRole("region", { name: "商机对话" }).getByRole("button", { name: "鹿特丹项目" }).click();
   await expect(drawer).not.toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}`));
   await expect(page.getByRole("link", { name: "查看商机" })).toHaveAttribute("href", `/twins/${dealId}`);
@@ -92,4 +92,33 @@ test("the homepage stays blank until a new message or an explicitly selected cha
   await expect(page).toHaveURL("/");
   await expect(page.getByRole("heading", { name: "今天想推进什么？" })).toBeVisible();
   await expect(page.getByText("上次的采购讨论", { exact: true })).toHaveCount(0);
+});
+
+test("replying uses an assistant label and dots, and the brand resets an open chat", async ({ page }) => {
+  const feed = { id: personalId, deal_id: null, next_cursor: null, items: [] };
+  await page.route("**/api/v1/chat/conversations/new-home", route => route.fulfill({ json: feed }));
+  let release!: () => void;
+  const response = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`**/api/v1/chat/conversations/${personalId}/messages`, async route => {
+    await response;
+    await route.fulfill({ json: { ...feed, items: [
+      { position: 1, role: "user", channel: "web", content: "有哪些待办？", details: {} },
+      { position: 2, role: "assistant", channel: "web", content: "请核对采购资料。", details: {} },
+    ] } });
+  });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "待办", exact: true })).toBeEnabled();
+  await page.getByRole("textbox", { name: "输入消息" }).fill("有哪些待办？");
+  try {
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    const status = page.getByRole("status", { name: "知球正在回复" });
+    await expect(status).toBeVisible();
+    await expect(status.locator("i")).toHaveCount(3);
+  } finally { release(); }
+  const reply = page.getByRole("article").filter({ hasText: "请核对采购资料。" });
+  await expect(reply.getByText("知球", { exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "知球", exact: true }).click();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("heading", { name: "今天想推进什么？" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
 });

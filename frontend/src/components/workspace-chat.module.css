@@ -39,19 +39,79 @@
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: .85rem;
+  gap: 1.1rem;
   padding: .8rem 1rem;
 }
+.message {
+  display: grid;
+  justify-items: start;
+  gap: .35rem;
+  width: fit-content;
+  max-width: min(94%, 42rem);
+  min-width: 0;
+}
+.outgoing { align-self: flex-end; justify-items: end; max-width: min(87%, 39rem); }
+.messageAuthor {
+  display: flex;
+  align-items: center;
+  gap: .45rem;
+  min-height: 1.625rem;
+  color: #bdccdf;
+  font-size: .82rem;
+  font-weight: 650;
+  padding-inline: .15rem;
+}
+.messageAuthor img {
+  object-fit: contain;
+  border-radius: .4rem;
+  background: #214068;
+}
 .mine, .reply {
-  max-width: 91%;
-  padding: .7rem .9rem;
-  background: #1c2b3b;
-  border-radius: .9rem;
+  min-width: 0;
+  max-width: 100%;
+  padding: .7rem .95rem;
+  color: #f2f6fb;
+  border: 1px solid #34475d;
+  background: #1d2b3b;
+  border-radius: .35rem .9rem .9rem;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  font-size: .925rem;
+  font-size: .975rem;
+  line-height: 1.65;
 }
-.mine { align-self: flex-end; background: #234c79; }
+.mine {
+  background: #25486e;
+  border-color: #41678d;
+  border-radius: .9rem .35rem .9rem .9rem;
+}
+.typing { display: flex; align-items: center; gap: .32rem; min-height: 2.4rem; }
+.typing i {
+  width: .38rem;
+  height: .38rem;
+  border-radius: 50%;
+  background: #aacff8;
+  animation: typing-dot 1.25s ease-in-out infinite;
+}
+.typing i:nth-child(2) { animation-delay: .15s; }
+.typing i:nth-child(3) { animation-delay: .3s; }
+
+@keyframes typing-dot {
+  0%, 65%, 100% { opacity: .55; transform: translateY(0); }
+  32% { opacity: 1; transform: translateY(-.18rem); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .typing i { animation: none; }
+}
+
+.scopeName { display: inline-flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
+.scopeName small {
+  padding: .14rem .4rem;
+  border-radius: .3rem;
+  background: #223951;
+  color: #c0ddff;
+}
+
 .reply a, .mine small, .reply small, .mine strong, .reply strong { display: block; }
 .reply a { text-decoration: underline; color: #95caff; margin-top: .3rem; }
 .panel input, .panel textarea, .homeConversation input, .homeConversation textarea {

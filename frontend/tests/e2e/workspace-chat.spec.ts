@@ -20,12 +20,14 @@ test("the chooser keeps chat open with the selected deal context", async ({ page
   } }));
   await page.goto("/");
   await page.getByRole("button", { name: "更新商机" }).click();
-  await page.getByRole("textbox", { name: "搜索商机" }).fill("P100");
+  const picker = page.getByRole("dialog", { name: "选择商机对话" });
+  await picker.getByRole("textbox", { name: "搜索商机" }).fill("P100");
   const scopedRequest = page.waitForRequest(request =>
     request.url().endsWith("/api/v1/chat/conversations") &&
     request.method() === "POST" && request.postDataJSON().deal_id === dealId
   );
-  await page.getByRole("button", { name: /P100 工业泵 · 德国供货合作/ }).click();
+  await picker.getByRole("button", { name: /P100 工业泵 · 德国供货合作/ }).click();
+  await expect(picker).not.toBeVisible();
   await scopedRequest;
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
   await expect(page.getByRole("link", { name: "查看商机" })).toBeVisible();

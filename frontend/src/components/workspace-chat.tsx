@@ -1,12 +1,14 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealListItem } from "@/lib/product-api/types";
 import type { components } from "@/lib/generated/api";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
+import { Icon, stageLabel } from "./ui";
 import { DealChatActions } from "./deal-chat-actions";
 import styles from "./workspace-chat.module.css";
 
@@ -69,9 +71,9 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   </Chat.Provider>;
 }
 
-export function DealChooser({ onChoose, onWorkspace }: { onChoose: (id: string) => void; onWorkspace: () => void }) {
+export function DealChooser({ onChoose }: { onChoose: (id: string) => void }) {
   const [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<DealListItem[]>([]);
+  const [matches, setMatches] = useState<DealListItem[] | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
@@ -83,13 +85,20 @@ export function DealChooser({ onChoose, onWorkspace }: { onChoose: (id: string) 
     return () => { current = false; window.clearTimeout(timer); };
   }, [query]);
   return <div className={styles.chooser}>
-    <h2>你想聊哪笔商机？</h2>
-    <button type="button" onClick={onWorkspace}>返回对话</button>
     <input aria-label="搜索商机" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索买方或商机" autoFocus />
     {error && <p role="alert">{error}</p>}
-    <ul>{matches.map(deal => <li key={deal.id}><button type="button" onClick={() => onChoose(deal.id)}>
-      <strong>{deal.title}</strong><small>{[deal.counterparty_name, deal.commercial_stage].filter(Boolean).join(" · ")}</small>
+    {!error && !matches && <p role="status">正在加载商机…</p>}
+    {!error && matches?.length === 0 && <p>没有匹配的商机。</p>}
+    <ul>{matches?.map(deal => <li key={deal.id}><button type="button" onClick={() => onChoose(deal.id)}>
+      <strong>{deal.title}</strong><small>{[deal.counterparty_name, stageLabel(deal.commercial_stage)].filter(Boolean).join(" · ")}</small>
     </button></li>)}</ul>
+  </div>;
+}
+
+function MessageAuthor({ assistant }: { assistant: boolean }) {
+  return <div className={styles.messageAuthor}>
+    {assistant && <Image src="/artwork/navbar-dog-front-144.webp" width={26} height={26} alt="" unoptimized />}
+    {assistant ? "知球" : "你"}
   </div>;
 }
 
@@ -119,8 +128,10 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
   const bottom = useRef<HTMLDivElement>(null);
   const request = useRef<string | null>(null);
   const latest = useRef(0);
+  const wasReplying = useRef(false);
   const sendable = Boolean(draft.trim() || file);
   const threadId = feed?.id;
+  const replying = busy || Boolean(feed?.items.some(item => item.pending));
   const fresh = !dealId && !savedId;
 
   useEffect(() => {
@@ -175,9 +186,10 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
 
   useEffect(() => {
     const position = feed?.items.at(-1)?.position ?? 0;
-    if (position > latest.current) bottom.current?.scrollIntoView({ block: "nearest" });
+    if (position > latest.current || (replying && !wasReplying.current)) bottom.current?.scrollIntoView({ block: "nearest" });
     latest.current = position;
-  }, [feed]);
+    wasReplying.current = replying;
+  }, [feed, replying]);
 
   async function send() {
     if ((!threadId && !fresh) || busy || recording || !sendable) return;
@@ -282,10 +294,11 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
   }
 
   const home = Boolean(welcome);
-  const empty = !dealId && (fresh || feed !== null) && !feed?.items.length;
+  const empty = !dealId && !replying && (fresh || feed !== null) && !feed?.items.length;
   return <div className={home ? styles.homeConversation : styles.conversation} data-empty={empty}>
     {(!empty || dealId) && <div className={styles.scope}>
-      <span>{dealId ? title || "当前商机" : "工作区对话"}</span>
+      <span className={styles.scopeName}><Icon name={dealId ? "briefcase" : "quote"} size={16} />
+        {dealId ? <><small>商机对话</small>{title || "当前商机"}</> : "工作区对话"}</span>
       {dealId && home && <a href={`/twins/${dealId}`}>查看商机</a>}
       {!dealId && onChoose && <button type="button" onClick={onChoose}>选择商机</button>}
       {!dealId && <button type="button" onClick={restart} disabled={busy || recording}>开启新对话</button>}
@@ -294,39 +307,45 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
     {dealId && <DealChatActions dealId={dealId} onMutation={onMutation} />}
     <div className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}>
       {feed?.next_cursor && <button type="button" onClick={() => void earlier()}>查看较早消息</button>}
-      {feed?.items.map(item => <article key={item.position} className={item.role === "user" ? styles.mine : styles.reply}>
-        {item.channel === "feishu" && <small>来自飞书</small>}
-        {typeof item.details?.filename === "string" && <strong>{item.details?.filename}</strong>}
-        {item.content && <p>{item.content}</p>}
-        {Array.isArray(item.details?.sources) && item.details?.sources.map((source, index) => {
-          if (source === null || typeof source !== "object") return null;
-          const link = safeLink(source.url);
-          return link && typeof source.label === "string" ? <a key={index} href={link} target="_blank" rel="noreferrer">{source.label}</a> : null;
-        })}
-        {!dealId && threadId && item.details?.intake_confirmation === true &&
-          typeof item.details.attachment_position === "number" && (() => {
-            const position = item.details.attachment_position;
-            return <button type="button" onClick={() => {
-              void productApi.confirmChatEnquiry(threadId, position).then(setFeed)
-                .catch(reason => setError(actionText(reason)));
-            }}>按询盘重新评估</button>;
-          })()}
-        {typeof item.details?.assessment_file_id === "string" &&
-          <ChatEnquiryReview fileId={item.details.assessment_file_id} onSaved={onMutation} />}
-        {!dealId && threadId && item.role === "assistant" && Boolean(item.details?.manual_lead) &&
-          <button type="button" disabled={busy} onClick={() => void confirm(item.position, "lead")}>确认创建商机</button>}
-        {threadId && item.role === "assistant" && item.details?.workspace_action === true &&
-          <button type="button" disabled={busy} onClick={() => void confirm(item.position, "workspace")}>确认变更</button>}
-        {!dealId && typeof item.details?.deal_id === "string" && /^[0-9a-f-]{36}$/i.test(item.details.deal_id) &&
-          <button type="button" onClick={() => onOpenDeal(String(item.details?.deal_id))}>打开商机</button>}
-        {threadId && linked && item.channel === "web" && item.role === "assistant" &&
-          <button type="button" onClick={() => {
-            if (!window.confirm("将这条回复发送到已关联的飞书讨论？")) return;
-            void productApi.shareChatMessage(threadId, item.position).catch(reason => setError(actionText(reason)));
-          }}>发送到飞书</button>}
+      {feed?.items.map(item => <article key={item.position} className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
+        <MessageAuthor assistant={item.role === "assistant"} />
+        <div className={item.role === "user" ? styles.mine : styles.reply}>
+          {item.channel === "feishu" && <small>来自飞书</small>}
+          {typeof item.details?.filename === "string" && <strong>{item.details?.filename}</strong>}
+          {item.content && <p>{item.content}</p>}
+          {Array.isArray(item.details?.sources) && item.details?.sources.map((source, index) => {
+            if (source === null || typeof source !== "object") return null;
+            const link = safeLink(source.url);
+            return link && typeof source.label === "string" ? <a key={index} href={link} target="_blank" rel="noreferrer">{source.label}</a> : null;
+          })}
+          {!dealId && threadId && item.details?.intake_confirmation === true &&
+            typeof item.details.attachment_position === "number" && (() => {
+              const position = item.details.attachment_position;
+              return <button type="button" onClick={() => {
+                void productApi.confirmChatEnquiry(threadId, position).then(setFeed)
+                  .catch(reason => setError(actionText(reason)));
+              }}>按询盘重新评估</button>;
+            })()}
+          {typeof item.details?.assessment_file_id === "string" &&
+            <ChatEnquiryReview fileId={item.details.assessment_file_id} onSaved={onMutation} />}
+          {!dealId && threadId && item.role === "assistant" && Boolean(item.details?.manual_lead) &&
+            <button type="button" disabled={busy} onClick={() => void confirm(item.position, "lead")}>确认创建商机</button>}
+          {threadId && item.role === "assistant" && item.details?.workspace_action === true &&
+            <button type="button" disabled={busy} onClick={() => void confirm(item.position, "workspace")}>确认变更</button>}
+          {!dealId && typeof item.details?.deal_id === "string" && /^[0-9a-f-]{36}$/i.test(item.details.deal_id) &&
+            <button type="button" onClick={() => onOpenDeal(String(item.details?.deal_id))}>打开商机</button>}
+          {threadId && linked && item.channel === "web" && item.role === "assistant" &&
+            <button type="button" onClick={() => {
+              if (!window.confirm("将这条回复发送到已关联的飞书讨论？")) return;
+              void productApi.shareChatMessage(threadId, item.position).catch(reason => setError(actionText(reason)));
+            }}>发送到飞书</button>}
+        </div>
       </article>)}
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
-      {(busy || feed?.items.some(item => item.pending)) && <p role="status">正在处理…</p>}
+      {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
+        <MessageAuthor assistant />
+        <div className={`${styles.reply} ${styles.typing}`} aria-hidden="true"><i /><i /><i /></div>
+      </div>}
       <div ref={bottom} />
     </div>
     {error && <div className={styles.error} role="alert">{error}{!fresh && !feed &&

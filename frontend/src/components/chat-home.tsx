@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { useHomeTasks } from "@/lib/home-overview";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { SavedChat } from "@/lib/product-api/workspace-files";
+import { useNavigationState } from "./navigation-state";
 import { useSession } from "./app-shell";
 import { TemporaryComplianceChat } from "./temporary-compliance-chat";
 import { TwinDog } from "./twin-dog";
@@ -21,19 +22,47 @@ function Head({ color }: { color: typeof colors[number] | "green" }) {
   return <Image className={styles.head} src={`/artwork/chat-head-${color}.png`} alt="" width={38} height={38} />;
 }
 
+function SavedChatGroup({ chats, scope, selected, onOpen }: {
+  chats: SavedChat[];
+  scope: "workspace" | "deal";
+  selected?: string | null;
+  onOpen: (chat: SavedChat) => void;
+}) {
+  if (!chats.length) return null;
+  const deal = scope === "deal";
+  const label = deal ? "商机对话" : "工作区对话";
+  return <section className={styles.chatGroup} aria-label={label}>
+    <h4>{label}</h4>
+    <ul>{chats.map(chat => <li key={chat.id}>
+      <button type="button" className={styles.row} aria-current={(deal ? chat.deal_id : chat.id) === selected || undefined}
+        onClick={() => onOpen(chat)}>
+        <span className={styles.chatIcon} data-deal={deal}><Icon name={deal ? "briefcase" : "quote"} size={19} /></span>
+        <strong>{chat.title}</strong>
+        <Icon name="chevron" size={15} />
+      </button>
+    </li>)}</ul>
+  </section>;
+}
+
 export function ChatHome() {
-  const router = useRouter();
-  const { session } = useSession();
+  const { homeVersion } = useNavigationState();
   const params = useSearchParams();
   const deal = params.get("deal") ?? "";
   const saved = params.get("chat") ?? "";
   const dealId = uuid.test(deal) ? deal : null;
   const savedId = !dealId && uuid.test(saved) ? saved : undefined;
+  return <ChatWorkspace key={dealId ?? savedId ?? `home-${homeVersion}`} dealId={dealId} savedId={savedId} />;
+}
+
+function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: string }) {
+  const router = useRouter();
+  const { session } = useSession();
   const [refreshVersion, setRefreshVersion] = useState(0);
   const { tasks, retry } = useHomeTasks(refreshVersion);
   const errors = tasks?.errors ?? {};
   const attention = tasks?.attention ?? [];
   const scheduled = tasks?.deliveries.filter(event => event.status === "已排程" || event.status === "计划发运") ?? [];
+  const picker = useRef<HTMLDialogElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const taskToggle = useRef<HTMLButtonElement>(null);
   const composer = useRef<HTMLDivElement>(null);
@@ -68,7 +97,14 @@ export function ChatHome() {
     setChats(null);
   }
 
+  function openPicker() {
+    drawer.current?.close();
+    setChoosing(true);
+    picker.current?.showModal();
+  }
+
   function openDeal(id: string) {
+    picker.current?.close();
     drawer.current?.close();
     setChoosing(false);
     setIntake(undefined);
@@ -106,14 +142,11 @@ export function ChatHome() {
         setIntake(undefined);
         requestAnimationFrame(() => composer.current?.querySelector("textarea")?.focus());
       }} />}
-      {choosing && <div className={styles.chooser}>
-        <DealChooser onChoose={openDeal} onWorkspace={() => setChoosing(false)} />
-      </div>}
-      <div className={styles.chat} ref={composer} hidden={Boolean(intake) || choosing} aria-label="知球对话">
+      <div className={styles.chat} ref={composer} hidden={Boolean(intake)} aria-label="知球对话">
         <Conversation key={dealId ?? savedId ?? "home"} dealId={dealId} savedId={savedId}
           onRestart={savedId ? () => router.replace("/", { scroll: false }) : undefined}
           onMutation={retry}
-          onChoose={() => setChoosing(true)} onOpenDeal={id => router.push(`/twins/${id}`)}
+          onChoose={openPicker} onOpenDeal={id => router.push(`/twins/${id}`)}
           onCompliance={file => setIntake({ file })}
           welcome={<div className={styles.welcome}>
             <div className={styles.mascot}>
@@ -126,6 +159,17 @@ export function ChatHome() {
           </div>} />
       </div>
     </div>
+    <dialog ref={picker} className={styles.picker} aria-labelledby="deal-picker-title"
+      onClose={() => setChoosing(false)}
+      onClick={event => { if (event.target === event.currentTarget) picker.current?.close(); }}>
+      <div className={styles.pickerFrame}>
+        <header>
+          <h2 id="deal-picker-title">选择商机对话</h2>
+          <button type="button" aria-label="关闭商机选择" onClick={() => picker.current?.close()}><Icon name="close" /></button>
+        </header>
+        {choosing && <DealChooser onChoose={openDeal} />}
+      </div>
+    </dialog>
     <dialog ref={drawer} id="home-task-drawer" aria-labelledby="home-task-title" className={styles.drawer} data-expanded={allChats}
       onClose={() => {
         setDrawerOpen(false);
@@ -148,13 +192,10 @@ export function ChatHome() {
           {loadError ? <p role="alert">{loadError} <button type="button" onClick={() => {
             resetList(); setListAttempt(value => value + 1);
           }}>重试</button></p> : !chats ? <p role="status">正在加载对话…</p>
-            : chats.length ? <ul>{chats.map(chat => <li key={chat.id}>
-              <button type="button" className={styles.row} aria-label={chat.title} onClick={() => openSaved(chat)}>
-                <Head color={chat.deal_id ? "blue" : "green"} />
-                <span><strong>{chat.title}</strong><small>{chat.deal_id ? "商机对话" : "工作区对话"}</small></span>
-                <Icon name="chevron" size={15} />
-              </button>
-            </li>)}</ul> : <p>暂无已保存的对话。</p>}
+            : chats.length ? <>
+              <SavedChatGroup chats={chats.filter(chat => !chat.deal_id)} scope="workspace" selected={savedId} onOpen={openSaved} />
+              <SavedChatGroup chats={chats.filter(chat => chat.deal_id)} scope="deal" selected={dealId} onOpen={openSaved} />
+            </> : <p>暂无已保存的对话。</p>}
         </section> : <>
           <section className={styles.drawerSection}>
             <h3>需要你关注</h3>

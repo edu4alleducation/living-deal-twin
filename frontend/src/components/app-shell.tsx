@@ -126,7 +126,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const [attempt, setAttempt] = useState(0);
   const [menuOpen, setMenuOpen] = useState(false);
-  const { pinned, setPinned } = useNavigationState();
+  const { pinned, setPinned, resetHome } = useNavigationState();
   const [navigationHovered, setNavigationHovered] = useState(false);
   const [navigationFocused, setNavigationFocused] = useState(false);
   const navigationExpanded = pinned || navigationHovered || navigationFocused;
@@ -264,7 +264,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
           }}>
 
           <button type="button" className="rail-menu" aria-label={pinned ? "收起导航" : navigationExpanded ? "固定导航" : "展开导航"} aria-expanded={navigationExpanded} aria-pressed={pinned} onClick={toggleNavigation}><Icon name="menu" size={23} /></button>
-          <Link href="/" className="rail-brand" aria-label="知球" title="知球" aria-current={activeHref === "/" ? "page" : undefined} onClick={navigate}>
+          <Link href="/" className="rail-brand" aria-label="知球" title="知球" aria-current={activeHref === "/" ? "page" : undefined} onClick={navigate} onNavigate={resetHome}>
             <Image src="/artwork/navbar-dog-front-144.webp" width={48} height={48} alt="" unoptimized />
             <span className="rail-label rail-brand-name">知球</span>
           </Link>
