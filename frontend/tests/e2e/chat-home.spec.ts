@@ -166,8 +166,16 @@ test("only other chats reveal a delete control and deal mascot colors stay stabl
   await expect(row.locator("svg path").first()).toHaveAttribute("fill", "#adb4be");
   const remove = other.getByRole("button", { name: /删除对话/ });
   await expect(remove).toHaveCSS("opacity", "0");
+  const rowBackground = await row.evaluate(element => getComputedStyle(element).backgroundColor);
   await row.hover();
+  await expect(row).toHaveCSS("background-color", rowBackground);
+  await expect(row).toHaveCSS("border-color", "rgb(98, 173, 255)");
+  await expect(row).not.toHaveCSS("box-shadow", "none");
   await expect(remove).toHaveCSS("opacity", "1");
+  await expect(remove).toHaveCSS("color", "rgb(255, 177, 181)");
+  await remove.hover();
+  await expect(remove).toHaveCSS("color", "rgb(255, 97, 117)");
+  await expect(row).toHaveCSS("border-color", "rgb(98, 173, 255)");
   await remove.click();
   await other.getByRole("button", { name: "取消" }).click();
   expect(deleted).toBe(false);

@@ -203,7 +203,12 @@
   .deleteChat { opacity: 0; pointer-events: none; }
   .otherRow:hover .deleteChat, .otherRow:focus-within .deleteChat { opacity: 1; pointer-events: auto; }
 }
-.deleteChat:hover, .deleteChat:focus-visible, .deletePrompt button:last-child { background: #522833; color: #ffd7d9; }
+.deleteChat:hover, .deleteChat:focus-visible {
+  background: #522833;
+  color: #ff6175;
+}
+.deleteChat:hover svg, .deleteChat:focus-visible svg { filter: drop-shadow(0 0 4px #ff617577); }
+.deletePrompt button:last-child { background: #522833; color: #ffd7d9; }
 .deletePrompt { display: grid; gap: .65rem; border: 1px solid #44536a; border-radius: .55rem; padding: .85rem; }
 .deletePrompt div { display: flex; justify-content: flex-end; gap: .55rem; }
 .deletePrompt button { border-radius: .4rem; padding: .4rem .7rem; background: #26364b; }
@@ -226,9 +231,11 @@
   text-align: left;
 }
 
-.row:hover, .row:focus-visible, .taskToggle:hover {
-  background: #22364d;
+.row:hover, .row:focus-visible, .otherRow:hover .row, .otherRow:has(.deleteChat:focus-visible) .row {
+  border-color: #62adff;
+  box-shadow: 0 0 12px #389bff47, inset 0 0 8px #389bff24;
 }
+.taskToggle:hover { background: #22364d; }
 
 .row strong, .row small { display: block; overflow-wrap: anywhere; }
 .row strong { font-size: .91rem; font-weight: 600; }

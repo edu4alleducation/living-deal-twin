@@ -55,6 +55,10 @@ test("company catalogue opens a drawer with product evidence and restores the fi
 
   const productLink = page.getByRole("link", { name: /打开 P100 .*产品详情/ });
   await expect(productLink).toBeVisible();
+  const profileName = page.getByRole("complementary", { name: "公司档案" })
+    .getByRole("heading", { level: 3 });
+  const profileSize = await profileName.evaluate(element => getComputedStyle(element).fontSize);
+  await expect(productLink.getByRole("heading")).toHaveCSS("font-size", profileSize);
   await productLink.click();
 
   const drawer = page.getByRole("dialog", { name: /P100 .*工业离心泵/ });

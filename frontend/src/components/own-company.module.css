@@ -232,7 +232,7 @@
 .productCopy h3 {
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: clamp(1rem, 1.3vw, 1.3rem);
+  font-size: 0.98rem;
   font-weight: 650;
   line-height: 1.35;
 }
