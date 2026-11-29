@@ -769,7 +769,21 @@
   white-space: nowrap;
 }
 
-.monthContext { color: var(--muted); }
+.monthTitle {
+  min-width: 6.5rem;
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.outsideMonth, .outsideMonth:hover {
+  background: color-mix(in srgb, var(--field) 42%, transparent);
+  color: var(--muted);
+  opacity: .65;
+  cursor: default;
+}
 
 .cellNote {
   color: var(--muted);
@@ -800,7 +814,7 @@
 }
 
 .scheduleWorkspace .dayGrid {
-  grid-template-rows: auto repeat(4, minmax(90px, clamp(90px, calc((100dvh - 300px) / 4), 180px)));
+  grid-template-rows: auto repeat(var(--calendar-weeks), minmax(78px, clamp(78px, calc((100dvh - 300px) / var(--calendar-weeks)), 180px)));
 }
 
 .appointmentChip {

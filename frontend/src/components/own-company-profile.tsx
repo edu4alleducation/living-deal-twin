@@ -13,14 +13,9 @@ import type { WorkspaceRecord } from "@/lib/product-api/workspace-records";
 import styles from "./own-company.module.css";
 
 const industries = ["消防设备", "电气设备", "工业机械", "纺织品"];
-const details = {
-  registration: "注册编号",
-  market: "主要市场",
-  language: "业务语言",
-} as const;
-const profileFields = ["industry", "website", "phone", "email", "address", "registration", "market", "language"] as const;
+const profileFields = ["industry", "website", "phone", "email", "address", "registration"] as const;
 type ProfileField = (typeof profileFields)[number];
-type Draft = Record<ProfileField | "name" | "jurisdiction" | "description", string>;
+type Draft = Record<ProfileField | "name" | "jurisdiction", string>;
 
 const countryCodes = Array.from({ length: 26 * 26 }, (_, index) => String.fromCharCode(
   65 + Math.floor(index / 26), 65 + index % 26,
@@ -40,7 +35,6 @@ function profileValues(manufacturer: CompanySummary, record?: WorkspaceRecord): 
     ...fields,
     name: record?.name ?? manufacturer.legal_name,
     jurisdiction: record ? record.jurisdiction ?? "" : manufacturer.jurisdiction ?? "",
-    description: record ? record.description ?? "" : manufacturer.description ?? "",
   };
 }
 
@@ -95,7 +89,6 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
         revision: record.revision,
         name: draft.name.trim(),
         jurisdiction: draft.jurisdiction || null,
-        ...(draft.description !== initial.description ? { description: draft.description.trim() || null } : {}),
         fields,
         clear_fields: clearFields,
         file_ids: [],
@@ -172,17 +165,10 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
           <label htmlFor={edit ? "company-address" : undefined}>公司地址</label>
           {textField("address", "公司地址")}
         </div> : null}
-        {edit || values.description ? <div className={styles.field}>
-          <label htmlFor={edit ? "company-description" : undefined}>公司简介</label>
-          {edit ? <textarea id="company-description" rows={3} maxLength={500} value={values.description}
-            onChange={event => change("description", event.target.value)} /> : <span>{values.description}</span>}
+        {edit || values.registration ? <div className={styles.field}>
+          <label htmlFor={edit ? "company-registration" : undefined}>注册编号</label>
+          {textField("registration", "注册编号")}
         </div> : null}
-        {(Object.entries(details) as [keyof typeof details, string][]).filter(([field]) => edit || values[field]).map(([field, label]) =>
-          <div key={field} className={styles.field}>
-            <label htmlFor={edit ? `company-${field}` : undefined}>{label}</label>
-            {textField(field, label)}
-          </div>,
-        )}
       </fieldset>
       {error ? <p role="alert" className={styles.formError}>{error}</p> : null}
       {edit ? <div className={styles.formActions}>

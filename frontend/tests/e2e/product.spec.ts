@@ -438,7 +438,7 @@ test('workspace pages share the root gradient and icon rail while retaining read
     ['/settings', '工作区设置', 'settings'],
     ['/settings/team', '平台访问角色', 'team'],
     ['/settings/responsibilities', '核心流程负责人', 'responsibilities'],
-    ['/schedule', '今天', 'schedule'],
+    ['/schedule', '年', 'schedule'],
   ]) {
     await page.goto(path);
     await expect(page.locator('main')).toContainText(text);
@@ -827,10 +827,10 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(history.locator('time', { hasText: '11/21 16:52' })).toHaveAttribute('datetime', restorationReceipt.at);
 
   await page.goto('/schedule');
-  const fourWeeks = page.getByRole('group', { name: '四周验收日历' });
-  await expect(fourWeeks.getByRole('button')).toHaveCount(28);
-  await expect(fourWeeks.getByText('周日', { exact: true })).toBeVisible();
-  await fourWeeks.getByRole('button', { name: /11\/25周三，1 项验收/ }).click();
+  const monthGrid = page.getByRole('group', { name: '月度验收日历' });
+  await expect(monthGrid.getByRole('button')).toHaveCount(30);
+  await expect(monthGrid.getByText('周日', { exact: true })).toBeVisible();
+  await monthGrid.getByRole('button', { name: /11\/25周三，1 项验收/ }).click();
   const dayDetails = page.getByRole('dialog', { name: /11\/25周三/ });
   await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toHaveAttribute('href', `/twins/${dealId}?view=delivery`);
   await expect(dayDetails.getByText(/13:00\s*–\s*14:00/)).toBeVisible();
@@ -840,7 +840,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(dayDetails).toHaveCount(0);
   infeasible = true;
   await page.clock.fastForward(30_000);
-  await fourWeeks.getByRole('button', { name: /11\/25周三，1 个暂留时段/ }).click();
+  await monthGrid.getByRole('button', { name: /11\/25周三，1 个暂留时段/ }).click();
   await expect(dayDetails.getByText('原时段暂留 · 待改期')).toBeVisible();
   await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toBeVisible();
   await page.keyboard.press('Escape');
@@ -849,9 +849,13 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await page.getByRole('button', { name: '查看共享验收排程', exact: true }).click();
   await expect(calendar.getByRole('link', { name: '13:00 · 原时段暂留' })).toBeVisible();
   await page.goto('/schedule');
-  await page.getByRole('button', { name: '后四周' }).click();
-  await expect(fourWeeks).toHaveAccessibleDescription('2026-12-14 至 2027-01-10');
-  await page.getByRole('button', { name: '今天', exact: true }).click();
-  await fourWeeks.getByRole('button', { name: /11\/23周一，无排程/ }).click();
+  await page.getByRole('button', { name: '下个月' }).click();
+  await expect(monthGrid).toHaveAccessibleDescription('2026年12月');
+  await page.getByRole('button', { name: '下个月', exact: true }).click();
+  await expect(monthGrid).toHaveAccessibleDescription('2027年1月');
+  await page.getByRole('button', { name: '上个月', exact: true }).click();
+  await page.getByRole('button', { name: '上个月', exact: true }).click();
+  await expect(monthGrid).toHaveAccessibleDescription('2026年11月');
+  await monthGrid.getByRole('button', { name: /11\/23周一，无排程/ }).click();
   await expect(page.getByRole('dialog').getByText('当天没有验收时段。')).toBeVisible();
 });

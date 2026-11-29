@@ -116,3 +116,39 @@ test("product detail supports direct URLs and reports unknown product IDs", asyn
   await expect(page).toHaveURL(/\/knowledge$/);
   await expect(page.getByRole("heading", { name: "公司档案", exact: true })).toBeVisible();
 });
+
+test("the company profile omits background fields without clearing them when saving", async ({ page }) => {
+  await page.route("**/api/v1/session", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
+  });
+  await page.route("**/api/v1/knowledge", async route => {
+    const response = await route.fetch();
+    const data = await response.json();
+    Object.assign(data.manufacturer, {
+      description: "生产工业泵与消防供水设备",
+      profile_details: { market: { value: "荷兰" }, language: { value: "中文、英语" } },
+    });
+    await route.fulfill({ response, json: data });
+  });
+  await page.route("**/api/v1/workspace/records/company/*", route => route.fulfill({ json: {
+    id: route.request().url().split("/").at(-1), revision: 1, name: "华润消防设备",
+    jurisdiction: "CN", description: "生产工业泵与消防供水设备",
+    fields: { industry: "消防设备", market: "荷兰", language: "中文、英语" },
+  } }));
+  await page.route("**/api/v1/workspace/records/company", route => {
+    const body = route.request().postDataJSON();
+    expect(body).not.toHaveProperty("description");
+    expect(body.fields).toEqual({ website: "https://example.test" });
+    expect(body.clear_fields).toEqual([]);
+    return route.fulfill({ json: { ...body, revision: 2 } });
+  });
+  await page.goto("/knowledge");
+  const profile = page.getByRole("complementary", { name: "公司档案" });
+  await expect(profile.getByText(/公司简介|主要市场|业务语言/)).toHaveCount(0);
+  await profile.getByRole("button", { name: "编辑", exact: true }).click();
+  await expect(profile.getByText(/公司简介|主要市场|业务语言/)).toHaveCount(0);
+  await profile.getByRole("textbox", { name: "官网" }).fill("https://example.test");
+  await profile.getByRole("button", { name: "保存", exact: true }).click();
+  await expect(profile.getByRole("button", { name: "编辑", exact: true })).toBeVisible();
+});

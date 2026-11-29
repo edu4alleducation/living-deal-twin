@@ -21,7 +21,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 
       ['connections', '/settings/connections', '海外业务协作群'],
       ['rules', '/settings/rules', '核验升级时限'],
       ['workspace', '/settings/workspace', '资料范围'],
-      ['schedule', '/schedule', '今天'],
+      ['schedule', '/schedule', '年'],
       ['compliance', '/compliance', '官方资料'],
     ]) {
       await page.goto(path);

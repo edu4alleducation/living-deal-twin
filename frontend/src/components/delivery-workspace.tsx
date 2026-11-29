@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 
 import workspaceStyles from "@/app/compliance/workspace.module.css";
 import { Dropdown } from "@/components/dropdown";
@@ -1085,7 +1085,13 @@ export function PlanEditor({ order, close, refresh }: { order: Pick<Order, "deal
 }
 
 const workweekLabels = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
-const calendarDayCount = 28;
+const monthName = new Intl.DateTimeFormat("zh-CN", { timeZone: "UTC", year: "numeric", month: "long" });
+
+function shiftMonth(firstDay: string, step: number) {
+  const date = new Date(`${firstDay}T00:00:00Z`);
+  date.setUTCMonth(date.getUTCMonth() + step);
+  return date.toISOString().slice(0, 10);
+}
 
 function shiftDay(day: string, step: number) {
   const date = new Date(`${day}T00:00:00Z`);
@@ -1119,7 +1125,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
   updateCalendar: (slots: Slot[], previousSlots: Slot[]) => Promise<void>;
 }) {
   const [today] = useState(() => benchDay.format(new Date()));
-  const [rangeStart, setRangeStart] = useState(() => weekOf(today));
+  const [monthStart, setMonthStart] = useState(() => `${today.slice(0, 7)}-01`);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editingOrder, setEditingOrder] = useState<string | null>(null);
   const [calendarDraft, setCalendarDraft] = useState<Slot[] | null>(null);
@@ -1129,8 +1135,12 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
   const manageButtonId = useId();
   const titleId = useId();
   const rangeId = useId();
-  const days = Array.from({ length: calendarDayCount }, (_, index) => shiftDay(rangeStart, index));
-  const rangeEnd = days[days.length - 1];
+  const nextMonth = shiftMonth(monthStart, 1);
+  const gridStart = weekOf(monthStart);
+  const lastDay = shiftDay(nextMonth, -1);
+  const gridEnd = shiftDay(weekOf(lastDay), 6);
+  const dayCount = (Date.parse(gridEnd) - Date.parse(gridStart)) / (24 * hourMs) + 1;
+  const days = Array.from({ length: dayCount }, (_, index) => shiftDay(gridStart, index));
   const ordersByStart = reservedOrdersByStart(schedule);
   const slotsByDay = new Map<string, Slot[]>();
   for (const slot of schedule.slots) {
@@ -1166,18 +1176,22 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
   }
 
   return <div className={styles.calendar}>
-    <p id={rangeId} className="sr-only" role="status">{rangeStart} 至 {rangeEnd}</p>
     <div className={styles.rangeHeader}>
-      <Button type="button" tone="quiet" aria-label="前四周" onClick={() => setRangeStart(day => shiftDay(day, -calendarDayCount))}>←</Button>
-      <Button type="button" tone="quiet" onClick={() => setRangeStart(weekOf(benchDay.format(new Date())))}>今天</Button>
-      <Button type="button" tone="quiet" aria-label="后四周" onClick={() => setRangeStart(day => shiftDay(day, calendarDayCount))}>→</Button>
+      <Button type="button" tone="quiet" aria-label="上个月" onClick={() => setMonthStart(day => shiftMonth(day, -1))}>←</Button>
+      <p id={rangeId} className={styles.monthTitle} role="status">{monthName.format(new Date(monthStart))}</p>
+      <Button type="button" tone="quiet" aria-label="下个月" onClick={() => setMonthStart(day => shiftMonth(day, 1))}>→</Button>
     </div>
     <div className={styles.calendarGrid}>
-      <div className={styles.dayGrid} role="group" aria-label="四周验收日历" aria-describedby={rangeId}>
+      <div className={styles.dayGrid} role="group" aria-label="月度验收日历" aria-describedby={rangeId}
+        style={{ "--calendar-weeks": dayCount / 7 } as CSSProperties}>
         {workweekLabels.map(label => <div key={label} className={styles.weekdayHeading}>
           {label}
         </div>)}
         {days.map(day => {
+          const date = Number(day.slice(-2));
+          if (day < monthStart || day >= nextMonth) return <div key={day} aria-hidden="true" className={`${styles.dayCell} ${styles.outsideMonth}`}>
+            <span className={styles.dayDate}>{date}</span>
+          </div>;
           const slots = slotsByDay.get(day) ?? [];
           const bookings = slots.flatMap(slot => {
             const order = ordersByStart.get(Date.parse(slot.start));
@@ -1187,14 +1201,12 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
           const held = bookings.filter(({ order }) => order.infeasible_slot).length;
           const confirmed = bookings.length - held;
           const dateLabel = dayName.format(new Date(`${day}T00:00:00Z`));
-          const date = Number(day.slice(-2));
-          const showMonth = day === rangeStart || date === 1;
           const summary = [confirmed ? `${confirmed} 项验收` : "", held ? `${held} 个暂留时段` : "", available ? `${available} 个可用时段` : ""].filter(Boolean).join("，");
           return <button key={day} type="button" aria-current={day === today ? "date" : undefined}
             aria-haspopup="dialog" aria-label={summary ? `${dateLabel}，${summary}` : `${dateLabel}，无排程`} onClick={() => openDay(day)}
             className={styles.dayCell}>
             <time dateTime={day} className={styles.dayDate}>
-              {showMonth ? <span className={styles.monthContext}>{Number(day.slice(5, 7))}/</span> : null}{date}
+              {date}
             </time>
             {bookings.slice(0, 2).map(({ slot, order }) => {
               const status = scheduleStatus(order);
