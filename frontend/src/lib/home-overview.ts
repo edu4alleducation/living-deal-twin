@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useSession } from "@/components/app-shell";
 import { ApiError, getApiSource, invalidateApiRead, productApi } from "@/lib/product-api/client";
 import type { DealDetail, DealListItem } from "@/lib/product-api/types";
-import { buildHomeAttention, buildHomeCalendar, selectHomeAttention,
+import { buildHomeAttention, buildHomeDeliveries, selectHomeAttention,
   type HomeAttention, type HomeCommercial, type HomeDelivery, type HomeSchedule } from "./home-overview-data";
 
 type TaskErrors = Partial<Record<"deals" | "attention" | "schedule", string>>;
@@ -96,7 +96,7 @@ export function useHomeTasks(refreshVersion: number) {
         dealSearchTerms: new Map(deals.map(deal => [
           deal.id, [deal.counterparty_name, deal.home_context?.buyer_name, deal.home_context?.model].filter(Boolean).join(" "),
         ])),
-        deliveries: buildHomeCalendar(new Date(), schedule, new Map(), deals).deliveries,
+        deliveries: buildHomeDeliveries(schedule, new Map(), deals),
       });
     }
     void read();

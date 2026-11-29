@@ -76,7 +76,7 @@
   border-radius: .35rem .9rem .9rem;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-  font-size: .975rem;
+  font-size: .875rem;
   line-height: 1.65;
 }
 .mine {
@@ -121,9 +121,17 @@
   border-radius: .55rem;
   padding: .45rem .6rem;
 }
-.composer { border-top: 1px solid #314359; flex-wrap: wrap; }
-.composer textarea { flex: 1; min-width: 6rem; min-height: 2.2rem; max-height: 6rem; resize: vertical; }
+.composer { border-top: 1px solid #314359; flex-wrap: wrap; font-size: .875rem; }
+.composer textarea { flex: 1; min-width: 6rem; min-height: 2.2rem; max-height: 6rem; resize: vertical; font-size: inherit; }
 .composer button { min-width: 2.2rem; min-height: 2.2rem; }
+.composer .addAttachment {
+  display: grid;
+  place-items: center;
+  padding: 0;
+  background: transparent;
+  color: #bccee4;
+}
+.composer .addAttachment:hover:enabled { color: #edf4ff; }
 .attachment { flex-basis: 100%; display: flex; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
 .error, .notice { padding: .5rem 1rem; font-size: .875rem; }
 .error { color: #ffb3ad; }
@@ -181,6 +189,18 @@
 .homeConversation[data-empty="true"] { padding-bottom: clamp(1.6rem, 12vh, 7rem); }
 .homeConversation .scope { padding-inline: 0; }
 .homeConversation .scope a { color: #a9d2ff; }
+.newChat {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+  padding: .5rem .8rem;
+  border: 1px solid #334357;
+  border-radius: .55rem;
+  color: #eaf2fc;
+  font-size: .875rem;
+}
+.newChat:hover:enabled { background: #22364d; }
+.newChat:disabled { opacity: .5; }
 .homeConversation .history { padding-inline: 0; overscroll-behavior: contain; }
 .history[data-home-empty="true"] { flex: 0 0 auto; padding: 0; }
 .shortcuts {
@@ -197,7 +217,6 @@
   font-size: .875rem;
 }
 .shortcuts button:hover, .homeConversation .scope button:hover { background: #26415d; }
-.homeConversation .actions { max-height: min(30vh, 17rem); }
 
 .enquiry { margin-top: .6rem; white-space: normal; }
 .enquiry form, .enquiry label { display: grid; gap: .4rem; }
@@ -227,7 +246,6 @@
   border: 0;
   padding: .2rem .25rem;
   background: transparent;
-  font-size: 1rem;
 }
 
 .homeConversation .composer textarea:focus { outline: none; }

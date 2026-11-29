@@ -4021,6 +4021,11 @@ export interface components {
              * @default false
              */
             closed: boolean;
+            /**
+             * Completed
+             * @default false
+             */
+            completed: boolean;
             /** Deal Id */
             deal_id?: string | null;
             /**

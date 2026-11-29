@@ -46,7 +46,6 @@ export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: n
     case "plus": return <svg {...common}><path d="M12 5v14M5 12h14" /></svg>;
     case "edit": return <svg {...common}><path d="m4 16-.8 4.8L8 20l11.2-11.2a2.1 2.1 0 0 0-3-3L5 17Z" /><path d="m14 7 3 3" /></svg>;
     case "refresh": return <svg {...common}><path d="M20 11a8 8 0 0 0-14.7-4.2L3 9" /><path d="M3 4v5h5M4 13a8 8 0 0 0 14.7 4.2L21 15" /><path d="M21 20v-5h-5" /></svg>;
-    case "width": return <svg {...common}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M15 5v14m-3-7H6m0 0 2-2m-2 2 2 2" /></svg>;
     case "trash": return <svg {...common}><path d="M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7" /></svg>;
     case "close": return <svg {...common}><path d="m6 6 12 12M18 6 6 18" /></svg>;
     case "quote": return <svg {...common}><path d="M6 11h5v6H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2ZM13 11h5v6h-5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2ZM6 11a5 5 0 0 1 5-5M13 11a5 5 0 0 1 5-5" /></svg>;

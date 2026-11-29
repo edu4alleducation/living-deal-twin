@@ -37,4 +37,4 @@ export function companyFilesHref(companyId: string, category?: CompanyFileCatego
   return `/files?${params}`;
 }
 
-export type SavedChat = { id: string; title: string; active: boolean; deal_id?: string | null; mascot_slot?: number | null; closed?: boolean };
+export type SavedChat = { id: string; title: string; active: boolean; deal_id?: string | null; mascot_slot?: number | null; closed?: boolean; completed?: boolean };

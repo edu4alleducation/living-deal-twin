@@ -52,6 +52,7 @@ class SavedConversation(StrictModel):
     deal_id: UUID | None = None
     mascot_slot: int | None = None
     closed: bool = False
+    completed: bool = False
 
 
 def feed(db, row, actor, before=None):
@@ -234,6 +235,7 @@ def saved_conversations(
             active=deal.lifecycle_state == "active",
             deal_id=deal.id,
             mascot_slot=slots.get(str(deal.id)),
+            completed=bool((deal.delivery or {}).get("completion")),
             closed=(deal.lifecycle_state != "active" or deal.commercial_stage == "lost"
                     or bool((deal.delivery or {}).get("completion"))),
         )

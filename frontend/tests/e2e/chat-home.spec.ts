@@ -19,7 +19,7 @@ test("homepage chat, actionable drawer and all saved chats share the same worksp
   await expect(page.getByRole("button", { name: "安排验收", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "待办" }).click();
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
-  await expect(drawer.getByRole("heading", { name: /需要你处理/ })).toBeVisible();
+  await expect(drawer.getByRole("heading", { name: /^需处理/ })).toBeVisible();
   await drawer.getByRole("tab", { name: "其他对话" }).click();
   await expect(drawer.getByRole("tabpanel", { name: "其他对话" }).getByRole("button", { name: "询盘整理", exact: true })).toBeVisible();
   await drawer.getByRole("tab", { name: "商机对话" }).click();
@@ -27,7 +27,7 @@ test("homepage chat, actionable drawer and all saved chats share the same worksp
   await expect(drawer).not.toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}`));
   await expect(page.getByRole("link", { name: "查看商机" })).toHaveAttribute("href", `/twins/${dealId}`);
-  await expect(page.getByText("商机操作")).toBeVisible();
+  await expect(page.getByText("商机操作", { exact: true })).toHaveCount(0);
 });
 
 test("a PDF assessment can be reviewed and approved without leaving the chat", async ({ page }) => {
@@ -121,6 +121,7 @@ test("replying uses an assistant label and dots, and the brand resets an open ch
   } finally { release(); }
   const reply = page.getByRole("article").filter({ hasText: "请核对采购资料。" });
   await expect(reply.getByText("知球", { exact: true })).toBeVisible();
+  await expect(reply.getByText("请核对采购资料。")).toHaveCSS("font-size", "14px");
   await page.getByRole("link", { name: "知球", exact: true }).click();
   await expect(page).toHaveURL("/");
   await expect(page.getByRole("heading", { name: "今天想推进什么？" })).toBeVisible();
@@ -175,6 +176,7 @@ test("only other chats reveal a delete control and deal mascot colors stay stabl
   await expect(remove).toHaveCSS("color", "rgb(255, 177, 181)");
   await remove.hover();
   await expect(remove).toHaveCSS("color", "rgb(255, 97, 117)");
+  await expect(remove).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(row).toHaveCSS("border-color", "rgb(98, 173, 255)");
   await remove.click();
   await other.getByRole("button", { name: "取消" }).click();

@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
@@ -77,12 +78,13 @@ function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: n
   </div>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRestart, onMutation, welcome }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRestart, onMutation, welcome, newChatControl }: {
   dealId: string | null;
   savedId?: string;
   onOpenDeal: (id: string) => void;
   onCompliance?: (file?: File) => void;
   onRestart?: () => void;
+  newChatControl?: HTMLElement | null;
   onMutation?: () => void;
   welcome?: ReactNode;
 }) {
@@ -270,14 +272,19 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const home = Boolean(welcome);
   const empty = !dealId && !replying && (fresh || feed !== null) && !feed?.items.length;
   return <div className={home ? styles.homeConversation : styles.conversation} data-empty={empty}>
+    {!empty && newChatControl && createPortal(
+      <button className={styles.newChat} type="button" onClick={restart} disabled={busy || recording}>
+        <Icon name="plus" size={16} />开启新对话
+      </button>,
+      newChatControl,
+    )}
     {(!empty || dealId) && <div className={styles.scope}>
       <span className={styles.scopeName}><Icon name={dealId ? "briefcase" : "quote"} size={16} />
         {dealId ? <><small>商机对话</small>{title || "当前商机"}</> : feed?.title || "新对话"}</span>
       {dealId && home && <a href={`/twins/${dealId}`}>查看商机</a>}
-      {home && <button type="button" onClick={restart} disabled={busy || recording}>开启新对话</button>}
     </div>}
     {home && empty && welcome}
-    {dealId && <DealChatActions dealId={dealId} onMutation={onMutation} />}
+    {dealId && !home && <DealChatActions dealId={dealId} onMutation={onMutation} />}
     <div className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}>
       {feed?.next_cursor && <button type="button" onClick={() => void earlier()}>查看较早消息</button>}
       {feed?.items.map(item => {
@@ -347,7 +354,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
         setFile(selected);
         setError("");
       }} />
-      <button type="button" onClick={() => upload.current?.click()} disabled={busy || reportDelay} aria-label="添加 PDF">{home ? "＋ 附件" : "＋"}</button>
+      <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
+        disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
       <textarea ref={messageInput} placeholder={dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
         onChange={event => { request.current = null; setDraft(event.target.value); }}
         onKeyDown={event => {

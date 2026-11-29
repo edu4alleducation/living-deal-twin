@@ -6914,6 +6914,11 @@
             "title": "Closed",
             "type": "boolean"
           },
+          "completed": {
+            "default": false,
+            "title": "Completed",
+            "type": "boolean"
+          },
           "deal_id": {
             "anyOf": [
               {

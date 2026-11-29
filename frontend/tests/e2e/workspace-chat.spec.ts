@@ -4,6 +4,10 @@ test("the homepage composer toggles the voice and send actions", async ({ page }
   await page.goto("/");
   const draft = page.getByRole("textbox", { name: "输入消息" });
   await expect(page.getByRole("button", { name: "麦克风" })).toBeVisible();
+  await expect(draft).toHaveCSS("font-size", "14px");
+  const attachment = page.getByRole("button", { name: "添加 PDF" });
+  await expect(attachment).toHaveText("");
+  await expect(attachment).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await draft.fill("哪单最急？");
   await expect(page.getByRole("button", { name: "发送", exact: true })).toBeVisible();
   await draft.clear();
@@ -38,7 +42,7 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
   await expect(page.getByRole("link", { name: "查看商机" })).toBeVisible();
   await expect(page.getByRole("link", { name: "返回首页" })).toHaveCount(0);
-  await page.getByRole("button", { name: "开启新对话", exact: true }).click();
+  await page.locator('header[aria-label="首页对话工具栏"]').getByRole("button", { name: "开启新对话", exact: true }).click();
   await expect(page).toHaveURL("/");
   await expect(page.getByRole("heading", { name: "今天想推进什么？" })).toBeVisible();
 });
@@ -60,6 +64,7 @@ test("returning to a linked deal refreshes Feishu messages immediately", async (
   await page.getByRole("button", { name: "问这笔商机" }).click();
   const panel = page.getByRole("dialog", { name: "商机分身聊天" });
   await expect(panel.getByText("正在加载…")).toHaveCount(0);
+  await expect(panel.getByText("商机操作", { exact: true })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(panel.getByText("来自飞书")).toHaveCount(2, { timeout: 1_500 });
   await expect(panel.getByText("The signed report is still missing.")).toBeVisible();

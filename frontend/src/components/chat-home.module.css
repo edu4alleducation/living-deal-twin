@@ -10,12 +10,11 @@
   background-repeat: no-repeat;
 }
 
-.page[data-expanded="true"] { --drawer-width: min(46vw, 36rem); }
 
 .toolbar {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 1rem;
 }
 
@@ -163,7 +162,6 @@
   background: #19283a;
 }
 
-.drawerActions { display: flex; gap: .4rem; }
 .drawerTabs { display: flex; gap: 1.2rem; border-bottom: 1px solid #34465e; }
 .drawerTabs button { padding: .4rem .1rem .6rem; border-bottom: 2px solid transparent; color: #afc0d5; font-size: .9rem; }
 .drawerTabs button[aria-selected="true"] { border-color: #60afff; color: #edf4ff; font-weight: 600; }
@@ -204,10 +202,8 @@
   .otherRow:hover .deleteChat, .otherRow:focus-within .deleteChat { opacity: 1; pointer-events: auto; }
 }
 .deleteChat:hover, .deleteChat:focus-visible {
-  background: #522833;
   color: #ff6175;
 }
-.deleteChat:hover svg, .deleteChat:focus-visible svg { filter: drop-shadow(0 0 4px #ff617577); }
 .deletePrompt button:last-child { background: #522833; color: #ffd7d9; }
 .deletePrompt { display: grid; gap: .65rem; border: 1px solid #44536a; border-radius: .55rem; padding: .85rem; }
 .deletePrompt div { display: flex; justify-content: flex-end; gap: .55rem; }
@@ -240,22 +236,23 @@
 .row strong, .row small { display: block; overflow-wrap: anywhere; }
 .row strong { font-size: .91rem; font-weight: 600; }
 .row small { margin-top: .2rem; color: #aabdd5; font-size: .82rem; line-height: 1.45; }
-.tag { color: #b9d8ff; white-space: nowrap; font-size: .78rem; }
+.tag { white-space: nowrap; font-size: .78rem; }
+.drawerSection h3[data-tone] span { color: inherit; }
+.drawerSection h3[data-tone="attention"], .tag[data-tone="attention"] { color: #f7ce78; }
+.drawerSection h3[data-tone="execution"], .tag[data-tone="execution"] { color: #8bdfa9; }
 
 @media (max-width: 640px) {
   .page { min-height: calc(100dvh - 2rem); }
   .drawerFrame { padding: 1rem; }
-  .drawerActions .resizeDrawer { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .drawer[open] { animation: none; }
 }
 
-.drawer[data-expanded="true"] { width: min(100%, 36rem); }
 
 @media (min-width: 1040px) {
   .page[data-drawer-open="true"] { --drawer-space: var(--drawer-width); padding-inline-end: var(--drawer-space); }
   .page[data-drawer-open="true"] .taskToggle { visibility: hidden; }
-  .drawer, .drawer[data-expanded="true"] { width: var(--drawer-width); }
+  .drawer { width: var(--drawer-width); }
 }

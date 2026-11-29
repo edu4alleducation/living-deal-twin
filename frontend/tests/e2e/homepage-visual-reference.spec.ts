@@ -23,7 +23,7 @@ for (const viewport of [{ width: 1280, height: 646 }, { width: 1468, height: 829
     const drawer = page.getByRole("dialog", { name: "待办与对话" });
     await expect(drawer).toBeInViewport({ ratio: 1 });
     await expect(drawer).toHaveCSS("animation-name", "none");
-    await expect(drawer.getByRole("heading", { name: /需要你处理/ })).toBeVisible();
+    await expect(drawer.getByRole("heading", { name: /^需处理/ })).toBeVisible();
     if (viewport.width >= 1040) {
       const [resized, panel] = await Promise.all([composer.boundingBox(), drawer.boundingBox()]);
       expect(resized!.x).toBeLessThan(originalComposer.x);

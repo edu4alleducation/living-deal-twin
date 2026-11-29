@@ -39,7 +39,7 @@ test('closing the task drawer with Escape restores focus', async ({ page }) => {
   await expect(toggle).toBeFocused();
 });
 
-test('calendar shows acceptance and planned freight on the selected Shanghai date', async ({ page }) => {
+test('confirmed acceptance enters green execution until receipt confirms completion', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-11-27T04:00:00Z') });
   await page.route('**/api/v1/delivery/schedule', async route => {
     const response = await route.fetch();
@@ -47,15 +47,25 @@ test('calendar shows acceptance and planned freight on the selected Shanghai dat
     const order = schedule.orders.find((item: { assignment?: unknown }) => item.assignment);
     expect(order).toBeTruthy();
     order.assignment.mode = 'onsite';
-    order.assignment.slot.start = '2026-12-02T05:00:00Z';
-    order.assignment.slot.end = '2026-12-02T07:00:00Z';
-    order.assignment.freight.departure = '2026-12-02T09:00:00Z';
+    order.assignment.slot.start = '2026-12-16T05:00:00Z';
+    order.assignment.slot.end = '2026-12-16T07:00:00Z';
+    order.assignment.lateness_seconds = 0;
+    order.assignment.freight.departure = '2026-12-16T09:00:00Z';
     order.assignment.freight.label = '优先空运';
     order.record.completion = null;
     order.record.rejected = null;
     order.infeasible_slot = null;
     schedule.orders = [order];
     await route.fulfill({ response, json: schedule });
+  });
+  await page.route('**/api/v1/chat/conversations', async route => {
+    const response = await route.fetch();
+    const chats = await response.json();
+    await route.fulfill({ response, json: [...chats, {
+      id: '10000000-0000-4000-8000-000000000237',
+      deal_id: '10000000-0000-4000-8000-000000000237',
+      title: '已签收的测试商机', active: true, closed: true, completed: true, mascot_slot: 4,
+    }] });
   });
   await page.goto('/');
   await page.getByRole('button', { name: '待办', exact: true }).click();
@@ -64,7 +74,13 @@ test('calendar shows acceptance and planned freight on the selected Shanghai dat
   await expect(calendar).toContainText('17:00');
   await expect(calendar).toContainText('验收');
   await expect(calendar).toContainText('计划发运');
-  await expect(calendar.getByRole('button', { name: /现场验收.*已排程.*优先空运.*计划发运/ })).toHaveCount(1);
+  const execution = calendar.getByRole('heading', { name: /^待执行/ });
+  await expect(execution).toHaveCSS('color', 'rgb(139, 223, 169)');
+  await expect(execution.locator('..').getByRole('button', { name: /现场验收.*已排程.*优先空运.*计划发运/ })).toHaveCount(1);
+  await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveCSS('color', 'rgb(247, 206, 120)');
+  await expect(calendar.getByRole('button', { name: /展开对话栏|缩小对话栏/ })).toHaveCount(0);
+  await calendar.getByText(/^已处理/).click();
+  await expect(calendar.getByRole('button', { name: '已签收的测试商机' })).toBeVisible();
 });
 
 test('a failed schedule read stays visible while the Twin queue remains usable', async ({ page }) => {

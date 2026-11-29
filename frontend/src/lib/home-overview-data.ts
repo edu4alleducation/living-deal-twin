@@ -8,7 +8,7 @@ type Schemas = components["schemas"];
 export type HomeSchedule = Schemas["SharedSchedule"];
 export type HomeCommercial = Schemas["DeliveryCase"] | Schemas["HomeAttentionState"];
 type Order = Schemas["ScheduledOrder"];
-export type HomeAttention = { id: string; title: string; company: string; model: string; action: string; label: string };
+export type HomeAttention = { id: string; title: string; company: string; model: string; action: string; label: string; blocksExecution: boolean };
 export type HomeDay = { key: string; weekday: string; day: string; dateLabel: string; today: boolean; hasDelivery: boolean };
 export type HomeDelivery = { id: string; dealId: string; dealTitle: string; buyer: string; title: string; model: string; dateKey: string; status: string;
   kind: "acceptance" | "freight"; timeLabel: string; sortAt: string };
@@ -43,9 +43,12 @@ function needsReplan(order?: Order) {
 
 export function selectHomeAttention(deals: DealListItem[], schedule: HomeSchedule | null) {
   const orders = new Map(schedule?.orders.map(order => [order.deal_id, order]) ?? []);
-  const priority = (deal: DealListItem) => needsReplan(orders.get(deal.id)) ? 0
-    : orders.get(deal.id)?.assignment?.mode === "remote_pending" ? 1
-    : deal.active_jobs.some(job => job.status === "needs_review") ? 2 : 3;
+  const priority = (deal: DealListItem) => {
+    const order = orders.get(deal.id);
+    return needsReplan(order) ? 0
+      : order?.assignment?.mode === "remote_pending" ? 1
+      : order?.assignment?.lateness_seconds || deal.active_jobs.some(job => job.status === "needs_review") ? 2 : 3;
+  };
   return activeHomeDeals(deals).filter(deal => !finished(deal) && (Boolean(deal.next_action)
     || deal.recommendation_state === "clarify_and_prepare" || priority(deal) < 3))
     .sort((a, b) => priority(a) - priority(b) || Date.parse(b.updated_at) - Date.parse(a.updated_at));
@@ -70,13 +73,15 @@ export function buildHomeAttention(deal: DealListItem, detail: DealDetail | unde
   const action = replan
     ? disruption?.buyer_video_declined ? "确认新的现场验收时段" : "选择新的验收安排"
     : explanation || getListNextStep(deal);
-  const label = replan ? "待重排" : order?.assignment?.mode === "remote_pending" ? "待确认"
+  const blockingLabel = replan ? "待重排" : order?.assignment?.mode === "remote_pending" ? "待确认"
+    : order?.assignment?.lateness_seconds ? "交期风险"
     : deal.active_jobs.some(job => job.status === "needs_review") ? "待复核"
-    : commercial?.phase === "awaiting_buyer" ? "待买方确认"
-    : commercial && ("record" in commercial ? commercial.record.order : commercial.has_order) ? "待处理" : "待核验";
+    : commercial?.phase === "awaiting_buyer" ? "待买方确认" : null;
+  const hasOrder = commercial && ("record" in commercial ? commercial.record.order : commercial.has_order);
+  const label = blockingLabel ?? (hasOrder ? "待处理" : "待核验");
   return { id: deal.id, title: deal.title, company: deal.home_context?.buyer_name || buyer(deal, detail),
     model: deal.home_context?.model ?? homeModel(detail), label,
-    action };
+    action, blocksExecution: Boolean(blockingLabel) };
 }
 
 export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, details: Map<string, DealDetail>, deals: DealListItem[] = []) {
@@ -87,6 +92,13 @@ export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, deta
       day: String(Number(homeDayKey(date).slice(-2))), dateLabel: compactDate.format(date).split("/").reverse().join("/"),
       today: index === 0, hasDelivery: false };
   });
+  const deliveries = buildHomeDeliveries(schedule, details, deals)
+    .filter(event => event.dateKey >= days[0].key && event.dateKey <= days[6].key);
+  for (const day of days) day.hasDelivery = deliveries.some(event => event.dateKey === day.key);
+  return { days, deliveries };
+}
+
+export function buildHomeDeliveries(schedule: HomeSchedule | null, details: Map<string, DealDetail>, deals: DealListItem[]) {
   const deliveries: HomeDelivery[] = [];
   const contexts = new Map(deals.map(deal => [deal.id, deal.home_context]));
   for (const order of schedule?.orders ?? []) {
@@ -99,7 +111,6 @@ export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, deta
     const add = (kind: HomeDelivery["kind"], at: string, title: string, status: string, end?: string) => {
       if (!validDate(at)) return;
       const key = homeDayKey(at);
-      if (key < days[0].key || key > days[6].key) return;
       deliveries.push({ id: `${order.deal_id}:${kind}`, dealId: order.deal_id, dealTitle: order.title, buyer: company,
         kind, title, model: context?.model ?? homeModel(detail), dateKey: key, timeLabel: `${timeFormat.format(new Date(at))}${end && validDate(end) ? `—${timeFormat.format(new Date(end))}` : ""}`,
         sortAt: at, status });
@@ -113,8 +124,7 @@ export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, deta
     if (freight) add("freight", freight.departure, freight.label || "发运计划", replan ? "待重排" : "计划发运");
   }
   deliveries.sort((a, b) => Date.parse(a.sortAt) - Date.parse(b.sortAt));
-  for (const day of days) day.hasDelivery = deliveries.some(event => event.dateKey === day.key);
-  return { days, deliveries };
+  return deliveries;
 }
 
 export function buildHomeMarkets(deals: DealListItem[], details: Map<string, DealDetail>) {

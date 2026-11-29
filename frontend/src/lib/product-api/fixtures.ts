@@ -757,6 +757,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             return finish([state.deal, state.deliveryDeal].map((deal, mascot_slot) => ({
                 id: deal.id, title: deal.title, deal_id: deal.id, mascot_slot,
                 active: deal.status === 'active',
+                completed: deal.delivery_completed,
                 closed: deal.status !== 'active' || deal.commercial_stage === 'lost' || deal.delivery_completed,
             })));
         if (key === 'compliance/official-pdfs' && method === 'GET')
