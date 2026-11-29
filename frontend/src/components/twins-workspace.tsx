@@ -8,12 +8,14 @@ import { Dropdown } from "@/components/dropdown";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { CountedPage, DealListItem, Lifecycle, Stage } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
-import { EmptyState, ErrorState, Icon, LoadingBlock, recommendationLabel, stageLabel } from "@/components/ui";
+import { EmptyState, ErrorState, Icon, LoadingBlock, stageLabel } from "@/components/ui";
 import { getListNextStep } from "@/lib/deal-presentation";
 
 import { CollectionPagination } from "@/components/collection-pagination";
 import { PageEntrance } from "@/components/page-entrance";
 import { CountrySelector } from "@/app/compliance/filter-selector";
+import workspaceStyles from "@/app/compliance/workspace.module.css";
+import libraryStyles from "@/app/compliance/library.module.css";
 import styles from "./twins-workspace.module.css";
 
 const PAGE_SIZE = 10;
@@ -59,10 +61,6 @@ function visibleCounterparty(deal: DealListItem) {
   const name = deal.counterparty_name?.trim();
   if (!name) return "交易对手待确认";
   return deal.title.toLocaleLowerCase().includes(name.toLocaleLowerCase()) ? null : name;
-}
-
-function recommendationDisplay(value: DealListItem["recommendation_state"]) {
-  return recommendationLabel(value);
 }
 
 function apiMessage(error: unknown, fallback: string) {
@@ -245,20 +243,20 @@ export function TwinsWorkspace() {
   const canPrevious = pageIndex > 0;
   const canNext = pageIndex < pageCount - 1 && Boolean(nextCursor);
 
-  return <PageEntrance ready={!loading}><div className={styles.page} data-collection-index>
-    <section className={`signal-page-heading ${styles.toolbar}`} aria-label="商机工作区">
-      <div><h1>商机分身</h1><p>为每一个商机，构建专属的 Deal Twin</p></div>
-    </section>
-    <section className={`signal-panel ${styles.indexPanel}`}>
+  return <PageEntrance ready={!loading}><div className={`${workspaceStyles.workspace} ${styles.page}`} data-collection-index>
+    <header className={workspaceStyles.heading}>
+      <div><h1>商机分身</h1><p>查看商机阶段与下一步。</p></div>
+    </header>
+    <section className={styles.indexPanel} aria-label="商机工作区">
       <div className={styles.filters}>
-        <label className={styles.search}><span className="sr-only">搜索机会</span><Icon name="search" size={18} /><input value={query} onChange={event => { resetPagination(); setQuery(event.target.value); }} placeholder="搜索买方、产品或机会" /></label>
+        <label className={`${libraryStyles.search} ${styles.search}`}><span className="sr-only">搜索机会</span><Icon name="search" size={16} /><input value={query} onChange={event => { resetPagination(); setQuery(event.target.value); }} placeholder="搜索买方、产品或机会" /></label>
         <CountrySelector label="按国家或地区筛选" value={country} onChange={changeCountry} />
         <Dropdown label="按商业阶段筛选" value={stage} onChange={value => { resetPagination(); setStage(value as Stage | ""); }} options={stageOptions} />
         <Dropdown label="按状态筛选" value={status} onChange={value => { resetPagination(); setStatus(value as Lifecycle); }}
           options={[{ value: "active", label: "未归档" }, { value: "archived", label: "已归档" }]} />
       </div>
       <div ref={listRef} className={styles.listScroll} role="region" aria-label="商机列表" aria-busy={loading} tabIndex={0} data-twin-list-scroll>
-        <div className={styles.tableHeader} aria-hidden="true"><span>商机</span><span>评估建议</span><span>商业阶段</span><span>下一步</span><span>最近更新</span><span /></div>
+        <div className={styles.tableHeader} aria-hidden="true"><span>商机</span><span>商业阶段</span><span>下一步</span><span>最近更新</span><span /></div>
         <div className={styles.rows}>{loading ? <LoadingBlock lines={5} /> : error ? <ErrorState message={error} onRetry={retryLastRequest} /> : !items.length ? <EmptyState icon="grid" title="还没有匹配的机会" description="换一个搜索词或筛选条件。" /> : items.map(item => <DealCard key={item.id} deal={item} />)}</div>
       </div>
       {total !== null || (loading && !error) ? <div className={styles.paginationFooter}>
@@ -286,18 +284,16 @@ function DealCard({ deal }: { deal: DealListItem }) {
   const counterparty = visibleCounterparty(deal);
   const nextStep = getListNextStep(deal);
   const stage = deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage);
-  const recommendation = deal.delivery_completed ? "已签收" : recommendationDisplay(deal.recommendation_state);
   const trailingModel = deal.title.match(/\s·\s([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)$/);
   const model = trailingModel?.[1] ?? deal.title.match(/^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)\s·\s/)?.[1];
   const title = trailingModel ? deal.title.slice(0, trailingModel.index) : deal.title;
   const context = [model, counterparty ?? (model ? deal.counterparty_name : null)].filter(Boolean).join(" · ");
-  return <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, lifecycleLabel(deal.status), `评估建议：${recommendation}`, `商业阶段：${stage}`, `下一步：${nextStep}`, `最近更新：${relativeDate(deal.updated_at)}`].filter(Boolean).join(" · ")} className={`signal-card ${styles.deal}`}>
+  return <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, lifecycleLabel(deal.status), `商业阶段：${stage}`, `下一步：${nextStep}`, `最近更新：${relativeDate(deal.updated_at)}`].filter(Boolean).join(" · ")} className={`signal-card ${styles.deal}`}>
     <div className={styles.dealPrimary}>
       <h3 title={deal.title}>{title}</h3>
       {context ? <p className={styles.counterparty}>{context}</p> : null}
       {activeJob ? <div className={styles.primaryMeta}><span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span></div> : null}
     </div>
-    <div className={styles.dealMeta}><span className={styles.mobileLabel}>评估建议</span><span className={styles.recommendation} data-state={deal.recommendation_state}>{!deal.delivery_completed && deal.recommendation_state === "investigate" ? <span className={styles.recommendationDot} aria-hidden="true" /> : null}{recommendation}</span></div>
     <div className={styles.dealMeta}><span className={styles.mobileLabel}>商业阶段</span><span className={styles.stage}>{stage}</span></div>
     <div className={styles.next}><span className={styles.mobileLabel}>下一步</span><span className={styles.nextText}>{nextStep}</span></div>
     <div className={styles.date}><span className={styles.mobileLabel}>最近更新</span>{relativeDate(deal.updated_at)}</div>

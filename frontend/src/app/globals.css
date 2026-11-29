@@ -143,11 +143,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   background: #0783ff12;
   border-color: #2785d345;
 }
-.rail-brand-name {
-  color: #f1f2f5;
-  font-size: 19px;
-  font-weight: 600;
+.rail-brand .rail-brand-name {
+  color: #c9e7ff;
+  font-size: 23px;
+  font-weight: 700;
   letter-spacing: .06em;
+  text-shadow: 0 0 8px #64b6ff85, 0 0 17px #2387f552;
 }
 .rail-navigation {
   display: flex;

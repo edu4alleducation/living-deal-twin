@@ -75,7 +75,7 @@ for (const width of [1366, 390]) {
       await expect.poll(() => scroll.evaluate(element => element.scrollHeight - element.clientHeight - element.scrollTop)).toBeLessThan(2);
       expect(await page.evaluate(() => scrollY)).toBe(before.y);
       await footer.getByRole("button", { name: "下一页", exact: true }).click();
-      await expect(page.getByText("第 2 页，共 2 页", { exact: true })).toBeVisible();
+      await expect(page.getByText("2 / 2", { exact: true })).toBeVisible();
       await expect.poll(() => scroll.evaluate(element => element.scrollTop)).toBeLessThanOrEqual(2);
       await search.fill("筛选");
       await expect(page.getByText("显示 1–3 条，共 3 条", { exact: true })).toBeVisible();

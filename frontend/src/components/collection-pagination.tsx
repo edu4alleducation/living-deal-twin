@@ -54,7 +54,7 @@ export function CollectionPagination({
           {onRetry ? <button type="button" onClick={onRetry}>重试</button> : null}
         </div>
       ) : null}
-      <div className={styles.controls}>
+      {safePageCount > 1 ? <div className={styles.controls}>
         <button
           type="button"
           className={styles.button}
@@ -67,7 +67,10 @@ export function CollectionPagination({
             <Icon name="chevron" size={18} />
           </span>
         </button>
-        <span className={styles.pageLabel} aria-live="polite">第 {currentPage} 页，共 {safePageCount} 页</span>
+        <span className={styles.pageLabel} aria-live="polite">
+          <span aria-hidden="true">{currentPage} / {safePageCount}</span>
+          <span className="sr-only">第 {currentPage} 页，共 {safePageCount} 页</span>
+        </span>
         <button
           type="button"
           className={styles.button}
@@ -78,7 +81,7 @@ export function CollectionPagination({
         >
           <Icon name="chevron" size={18} />
         </button>
-      </div>
+      </div> : null}
     </nav>
   );
 }

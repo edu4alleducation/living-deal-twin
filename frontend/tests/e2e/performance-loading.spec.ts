@@ -54,12 +54,12 @@ test("twin pages replace cursor pages, expose counts, and reset on filters", asy
   await page.goto("/twins");
   const dealLinks = page.locator('a[href^="/twins/"]');
   await expect(page.getByText("显示 1–10 条，共 17 条", { exact: true })).toBeVisible();
-  await expect(page.getByText("第 1 页，共 2 页", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 / 2", { exact: true })).toBeVisible();
   await expect(dealLinks).toHaveCount(10);
   await expect(page.getByRole("button", { name: "上一页", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "下一页", exact: true }).click();
   await expect(page.getByText("显示 11–17 条，共 17 条", { exact: true })).toBeVisible();
-  await expect(page.getByText("第 2 页，共 2 页", { exact: true })).toBeVisible();
+  await expect(page.getByText("2 / 2", { exact: true })).toBeVisible();
   await expect(dealLinks).toHaveCount(7);
   await expect(page.getByRole("link", { name: /第二页商机 1/ })).toBeVisible();
   await expect(page.getByRole("link", { name: /第一页商机 1/ })).toHaveCount(0);
@@ -72,7 +72,8 @@ test("twin pages replace cursor pages, expose counts, and reset on filters", asy
   await expect(page.getByText("显示 11–17 条，共 17 条", { exact: true })).toBeVisible();
   await page.getByPlaceholder("搜索买方、产品或机会").fill("筛选");
   await expect(page.getByText("显示 1–3 条，共 3 条", { exact: true })).toBeVisible();
-  await expect(page.getByText("第 1 页，共 1 页", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "上一页", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "下一页", exact: true })).toHaveCount(0);
   await expect(dealLinks).toHaveCount(3);
 });
 
@@ -136,7 +137,8 @@ test("company pages use replacement navigation and counted filter results", asyn
 
   await page.getByPlaceholder("搜索公司名称").fill("筛选");
   await expect(page.getByText("显示 1–3 条，共 3 条", { exact: true })).toBeVisible();
-  await expect(page.getByText("第 1 页，共 1 页", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "上一页", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "下一页", exact: true })).toHaveCount(0);
   await expect(companyRows).toHaveCount(3);
 });
 
