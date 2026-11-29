@@ -81,6 +81,14 @@ MISSING_REQUIREMENT = re.compile(
     r"还(?:差|缺|要补)什么|还(?:差|缺)哪些|what.{0,12}(?:missing|outstanding)", re.I,
 )
 DEAL_SUMMARY = re.compile(r"总结|捋一下|摘要|简报|summari[sz]e|give me (?:a|the) rundown", re.I)
+TECHNICAL_CONDITION = re.compile(
+    r"流量|净压|扬程|测试压力|电压|转速|工况|\b(?:flow|pressure|head|voltage|rpm|duty point)\b",
+    re.I,
+)
+SCHEDULE_QUESTION = re.compile(
+    r"验收|排程|排期|何时|哪天|几时|几点|什么时候|\b(?:schedule|scheduled|appointment|when)\b",
+    re.I,
+)
 
 
 class ManualLeadIntent(StrictModel):
@@ -155,6 +163,9 @@ Use deals for specific or multiple opportunities, blockers, statuses, owners and
 If a single deal question asks only for the existing inspection time or quote readiness,
 set current_fact to inspection or quote. Use none for alternatives, comparisons, explanations
 or speculative requests. Set refers_to_thread for a request about the current discussion.
+For technical conditions or performance thresholds in a deal's buyer requirements,
+use sources=["deals"] and current_fact=none. Testing pressure, flow, and similar
+parameters do not refer to an inspection appointment.
 For a concise single-deal recap or a request for its recorded next actions set
 current_fact=summary, including a recap that also asks what is missing. For a question
 only about missing or blocking evidence use missing.
@@ -1531,6 +1542,12 @@ def answer_workspace(
     )
     if plan is None:
         return WorkspaceAnswer("工作区问答暂时不可用，请稍后重试。")
+    if (plan.current_fact == "inspection" and TECHNICAL_CONDITION.search(question)
+            and not SCHEDULE_QUESTION.search(question)):
+        plan = plan.model_copy(update={
+            "current_fact": "none", "date_order": "updated",
+            "sources": list(dict.fromkeys(["deals", *plan.sources])),
+        })
     if not plan.sources and not plan.public_topic:
         return WorkspaceAnswer(
             "我暂时无法根据工作区资料回答。可以提供商机名称、产品型号或想核对的事项。"

@@ -3325,6 +3325,16 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
     })
     (source,) = request["sources"]
     assert "Water flow ≥ 212 gpm (97 psi net pressure) [pending review]" in source["excerpt"]
+    request = ask(
+        "workspace_requirement_misrouted",
+        "请说明 North Pier 询盘中的最低流量和对应测试压力，只用一句话。",
+        {**plan, "terms": ["North Pier"], "portfolio": False,
+         "current_fact": "inspection", "date_order": "schedule"},
+        in_thread=True,
+    )
+    (source,) = request["sources"]
+    assert "Water flow ≥ 212 gpm (97 psi net pressure) [pending review]" in source["excerpt"]
+    assert "暂无验收排程" not in deliveries[-1]["content"]
     ask("workspace_urgency", "Which deal is most urgent and why?", {
         **plan, "priority": True,
     }, in_thread=True)
