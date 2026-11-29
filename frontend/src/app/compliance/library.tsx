@@ -105,7 +105,10 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
 
   return <>
     <header className={workspaceStyles.heading}>
-      <h1>全球合规</h1>
+      <div>
+        <h1>全球合规</h1>
+        <p>按市场查看官方合规资料、工作区凭证及关联商机。</p>
+      </div>
       {canEdit ? <div className={styles.addMenu} onBlur={event => {
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setAddMenu(false);
       }} onKeyDown={event => {

@@ -139,7 +139,7 @@ button.rowTitle:hover { color: #8bc5ff; }
 .addOptions button { width: 100%; border-radius: .25rem; background: transparent; }
 .addOptions button:hover { background: #1688ff27; }
 .notice { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .35rem .5rem; color: #a4e0bc; }
-.state { color: var(--muted); }
+.state { margin-top: .85rem; color: var(--muted); }
 .pagination { display: flex; align-items: center; justify-content: flex-end; gap: .5rem; margin-top: .6rem; color: var(--muted); }
 .pagination button { width: 2rem; height: 2rem; border: 0; border-radius: .3rem; background: transparent; color: var(--text); cursor: pointer; font-size: 1.15rem; }
 .pagination button:disabled { opacity: .35; cursor: default; }

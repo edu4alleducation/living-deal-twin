@@ -136,6 +136,7 @@ const COUNTRY_ALIASES: Record<string, string> = {
   GERMANY: "DE", DEUTSCHLAND: "DE", 德国: "DE",
   "UNITED STATES": "US", "UNITED STATES OF AMERICA": "US", AMERICA: "US", 美国: "US",
   CANADA: "CA", 加拿大: "CA",
+  SINGAPORE: "SG", 新加坡: "SG",
 };
 
 const EXPLICIT_COMPLIANCE_KEYS = new Set([
@@ -155,7 +156,7 @@ const EXPLICIT_COMPLIANCE_KINDS = new Set([
   "certification",
 ]);
 
-const NON_COMPLIANCE_KEYS = new Set(["market_export", "market_import"]);
+const TRADE_CHECK_KEYS = new Set(["market_export", "market_import"]);
 const NON_COMPLIANCE_KINDS = new Set(["context", "screening", "screening.checked", "research.evidence_added"]);
 const GENERIC_TRADE_KINDS = new Set(["export", "import", "seller_import_clearance", "trade", "trade_check", "trade_review"]);
 const API_RESPONSE_LOCATOR = "provider_api_response";
@@ -208,7 +209,7 @@ export function isComplianceFinding(finding: Pick<ComplianceFindingInput, "check
   const kind = finding.kind.trim().toLowerCase();
   const explicitKey = EXPLICIT_COMPLIANCE_KEYS.has(checkKey);
   const explicit = explicitKey || EXPLICIT_COMPLIANCE_KINDS.has(kind) || /compliance|certif/.test(checkKey);
-  if (!explicit || NON_COMPLIANCE_KEYS.has(checkKey) || NON_COMPLIANCE_KINDS.has(kind)) return false;
+  if (!explicit || TRADE_CHECK_KEYS.has(checkKey) || NON_COMPLIANCE_KINDS.has(kind)) return false;
   return explicitKey || !GENERIC_TRADE_KINDS.has(kind);
 }
 
@@ -331,6 +332,7 @@ function sourcesForFinding(
     const evidence = resolveEvidence?.(evidenceId, deal);
     if (!evidence || evidence.id !== evidenceId || isExcludedEvidence(evidence)) continue;
     const document = evidence.document_version_id ? documentsByVersion.get(evidence.document_version_id) : undefined;
+    if (TRADE_CHECK_KEYS.has(finding.check_key) && document?.review_state !== "accepted") continue;
     sources.push({
       evidence,
       source: sourceFor(evidence, document?.id ?? null, deal.id),
@@ -478,7 +480,8 @@ function collectCandidates(input: ComplianceFixtureSearchInput): CandidateCollec
     const documentsByVersion = new Map((deal.documents ?? []).map(document => [document.latest_version.id, document]));
     collection.knownTwins.set(deal.id, dealContext(deal));
     for (const finding of deal.findings ?? []) {
-      if (!isComplianceFinding(finding)) continue;
+      const acceptedTrade = TRADE_CHECK_KEYS.has(finding.check_key) && finding.status === "met" && finding.is_current !== false;
+      if (!acceptedTrade && !isComplianceFinding(finding)) continue;
       const requirement = finding.requirement_id ? requirementsById.get(finding.requirement_id) : undefined;
       const context = dealContext(deal, requirement);
       for (const related of sourcesForFinding(finding, deal, documentsByVersion, input.resolveEvidence)) addSource(collection, related, context);

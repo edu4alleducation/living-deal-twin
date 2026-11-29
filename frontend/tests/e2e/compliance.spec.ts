@@ -42,6 +42,7 @@ test("market selection synchronizes the globe, flag and document tabs", async ({
   await page.goto("/compliance");
   await expect(page.getByRole("link", { name: "全球合规" }).first()).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("heading", { name: "全球合规", exact: true })).toBeVisible();
+  await expect(page.getByText("按市场查看官方合规资料、工作区凭证及关联商机。", { exact: true })).toBeVisible();
   const selector = page.getByRole("combobox", { name: "搜索国家或地区" });
   await expect(selector).toHaveValue("全部市场");
   await expect(page.getByRole("img", { name: /旗帜/ })).toHaveCount(0);

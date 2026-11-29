@@ -56,7 +56,7 @@ _NON_COMPLIANCE_KINDS = {
     "screening.checked",
     "research.evidence_added",
 }
-_NON_COMPLIANCE_CHECK_KEYS = {"market_import", "market_export"}
+_TRADE_CHECK_KEYS = {"market_import", "market_export"}
 _MARKET_ALIASES = {
     "AUS": "AU",
     "CAN": "CA",
@@ -153,7 +153,7 @@ def _finding_is_compliance() -> Any:
     )
     excluded = or_(
         Finding.kind.in_(_NON_COMPLIANCE_KINDS),
-        Finding.check_key.in_(_NON_COMPLIANCE_CHECK_KEYS),
+        Finding.check_key.in_(_TRADE_CHECK_KEYS),
     )
     return and_(explicit, not_(excluded))
 
@@ -512,13 +512,18 @@ def _evidence_rows(
     *,
     q: str | None = None,
 ) -> list[_EvidenceRow]:
-    direct_link = exists(
-        select(FindingEvidence.id).where(
-            FindingEvidence.workspace_id == workspace_id,
-            FindingEvidence.deal_id == Evidence.deal_id,
-            FindingEvidence.finding_id == Finding.id,
-            FindingEvidence.evidence_id == Evidence.id,
-        )
+    finding_link = select(FindingEvidence.id).where(
+        FindingEvidence.workspace_id == workspace_id,
+        FindingEvidence.deal_id == Evidence.deal_id,
+        FindingEvidence.finding_id == Finding.id,
+        FindingEvidence.evidence_id == Evidence.id,
+    )
+    accepted_trade_document = and_(
+        Finding.check_key.in_(_TRADE_CHECK_KEYS),
+        Finding.is_current.is_(True),
+        Finding.status == "met",
+        EvidenceDocument.review_state == "accepted",
+        finding_link.where(FindingEvidence.relation == "supports").exists(),
     )
     q_match = None
     if q:
@@ -607,8 +612,13 @@ def _evidence_rows(
         )
         .where(
             Evidence.workspace_id == workspace_id,
-            _finding_is_compliance(),
-            or_(direct_link, Requirement.clause_evidence_id == Evidence.id),
+            or_(
+                and_(
+                    _finding_is_compliance(),
+                    or_(finding_link.exists(), Requirement.clause_evidence_id == Evidence.id),
+                ),
+                accepted_trade_document,
+            ),
             or_(Evidence.locator.is_(None), Evidence.locator != API_RESPONSE_LOCATOR),
         )
     )

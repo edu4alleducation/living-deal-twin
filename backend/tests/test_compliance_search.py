@@ -765,3 +765,33 @@ def test_historical_compliance_evidence_remains_collected_after_finding_is_super
     response = client.get("/api/v1/compliance/library/search", params={"page_size": 50})
     assert response.status_code == 200, response.text
     assert PDF_DIGEST in " ".join(item["id"] for item in response.json()["items"])
+
+
+def test_workspace_shows_accepted_trade_pdfs_linked_to_the_market(compliance_api):
+    client, _engine, factory, _app = compliance_api
+    digest = "c" * 64
+    with factory.begin() as db:
+        finding = db.get(Finding, FINDING_ID)
+        finding.check_key = "market_import"
+        finding.kind = "import"
+        finding.status = "met"
+        db.get(Requirement, finding.requirement_id).jurisdiction = "SG"
+        doc = db.get(EvidenceDocument, PDF_EVIDENCE_ID)
+        doc.digest = digest
+        doc.filename = "singapore-import.pdf"
+    path = "/api/v1/compliance/library/search"
+    params = {"country": "SG", "page_size": 50}
+    response = client.get(path, params=params)
+    assert response.status_code == 200, response.text
+    matches = response.json()["items"]
+    assert [item["id"] for item in matches] == [f"pdf:{digest}"]
+    assert matches[0]["title"] == "singapore-import.pdf"
+    assert [item["id"] for item in matches[0]["twins"]] == [str(DEAL_ID)]
+
+    with factory.begin() as db:
+        db.get(EvidenceDocument, PDF_EVIDENCE_ID).review_state = "rejected"
+    assert client.get(path, params=params).json()["items"] == []
+    with factory.begin() as db:
+        db.get(EvidenceDocument, PDF_EVIDENCE_ID).review_state = "accepted"
+        db.get(Finding, FINDING_ID).is_current = False
+    assert client.get(path, params=params).json()["items"] == []
