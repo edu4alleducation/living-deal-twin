@@ -4,11 +4,10 @@ import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
-import type { DealListItem } from "@/lib/product-api/types";
 import type { components } from "@/lib/generated/api";
 import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
-import { Icon, stageLabel } from "./ui";
+import { Icon } from "./ui";
 import { DealChatActions } from "./deal-chat-actions";
 import styles from "./workspace-chat.module.css";
 
@@ -71,41 +70,16 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   </Chat.Provider>;
 }
 
-export function DealChooser({ onChoose }: { onChoose: (id: string) => void }) {
-  const [query, setQuery] = useState("");
-  const [matches, setMatches] = useState<DealListItem[] | null>(null);
-  const [error, setError] = useState("");
-  useEffect(() => {
-    let current = true;
-    const timer = window.setTimeout(() => {
-      void productApi.listDeals({ q: query.trim() || undefined, status: "active", limit: 25 })
-        .then(result => { if (current) { setMatches(result.items); setError(""); } })
-        .catch(reason => { if (current) setError(actionText(reason)); });
-    }, 175);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [query]);
-  return <div className={styles.chooser}>
-    <input aria-label="搜索商机" value={query} onChange={e => setQuery(e.target.value)} placeholder="搜索买方或商机" autoFocus />
-    {error && <p role="alert">{error}</p>}
-    {!error && !matches && <p role="status">正在加载商机…</p>}
-    {!error && matches?.length === 0 && <p>没有匹配的商机。</p>}
-    <ul>{matches?.map(deal => <li key={deal.id}><button type="button" onClick={() => onChoose(deal.id)}>
-      <strong>{deal.title}</strong><small>{[deal.counterparty_name, stageLabel(deal.commercial_stage)].filter(Boolean).join(" · ")}</small>
-    </button></li>)}</ul>
-  </div>;
-}
-
-function MessageAuthor({ assistant, slot }: { assistant: boolean; slot?: number | null }) {
+function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: number | null; deal: boolean }) {
   return <div className={styles.messageAuthor}>
-    {assistant && <ChatMascot slot={slot} size={26} />}
+    {assistant && (!deal || slot != null) && <ChatMascot slot={slot} size={26} />}
     {assistant ? "知球" : "你"}
   </div>;
 }
 
-export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onCompliance, onRestart, onMutation, welcome }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRestart, onMutation, welcome }: {
   dealId: string | null;
   savedId?: string;
-  onChoose?: () => void;
   onOpenDeal: (id: string) => void;
   onCompliance?: (file?: File) => void;
   onRestart?: () => void;
@@ -300,50 +274,53 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
       <span className={styles.scopeName}><Icon name={dealId ? "briefcase" : "quote"} size={16} />
         {dealId ? <><small>商机对话</small>{title || "当前商机"}</> : feed?.title || "新对话"}</span>
       {dealId && home && <a href={`/twins/${dealId}`}>查看商机</a>}
-      {!dealId && onChoose && <button type="button" onClick={onChoose}>选择商机</button>}
-      {!dealId && <button type="button" onClick={restart} disabled={busy || recording}>开启新对话</button>}
+      {home && <button type="button" onClick={restart} disabled={busy || recording}>开启新对话</button>}
     </div>}
     {home && empty && welcome}
     {dealId && <DealChatActions dealId={dealId} onMutation={onMutation} />}
     <div className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}>
       {feed?.next_cursor && <button type="button" onClick={() => void earlier()}>查看较早消息</button>}
-      {feed?.items.map(item => <article key={item.position} className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
-        <MessageAuthor assistant={item.role === "assistant"} slot={feed.mascot_slot} />
-        <div className={item.role === "user" ? styles.mine : styles.reply}>
-          {item.channel === "feishu" && <small>来自飞书</small>}
-          {typeof item.details?.filename === "string" && <strong>{item.details?.filename}</strong>}
-          {item.content && <p>{item.content}</p>}
-          {Array.isArray(item.details?.sources) && item.details?.sources.map((source, index) => {
-            if (source === null || typeof source !== "object") return null;
-            const link = safeLink(source.url);
-            return link && typeof source.label === "string" ? <a key={index} href={link} target="_blank" rel="noreferrer">{source.label}</a> : null;
-          })}
-          {!dealId && threadId && item.details?.intake_confirmation === true &&
-            typeof item.details.attachment_position === "number" && (() => {
-              const position = item.details.attachment_position;
-              return <button type="button" onClick={() => {
-                void productApi.confirmChatEnquiry(threadId, position).then(setFeed)
-                  .catch(reason => setError(actionText(reason)));
-              }}>按询盘重新评估</button>;
-            })()}
-          {typeof item.details?.assessment_file_id === "string" &&
-            <ChatEnquiryReview fileId={item.details.assessment_file_id} onSaved={onMutation} />}
-          {!dealId && threadId && item.role === "assistant" && Boolean(item.details?.manual_lead) &&
-            <button type="button" disabled={busy} onClick={() => void confirm(item.position, "lead")}>确认创建商机</button>}
-          {threadId && item.role === "assistant" && item.details?.workspace_action === true &&
-            <button type="button" disabled={busy} onClick={() => void confirm(item.position, "workspace")}>确认变更</button>}
-          {!dealId && typeof item.details?.deal_id === "string" && /^[0-9a-f-]{36}$/i.test(item.details.deal_id) &&
-            <button type="button" onClick={() => onOpenDeal(String(item.details?.deal_id))}>打开商机</button>}
-          {threadId && linked && item.channel === "web" && item.role === "assistant" &&
-            <button type="button" onClick={() => {
-              if (!window.confirm("将这条回复发送到已关联的飞书讨论？")) return;
-              void productApi.shareChatMessage(threadId, item.position).catch(reason => setError(actionText(reason)));
-            }}>发送到飞书</button>}
-        </div>
-      </article>)}
+      {feed?.items.map(item => {
+        const target = item.details?.deal_id;
+        const linkedDeal = !dealId && typeof target === "string" && /^[0-9a-f-]{36}$/i.test(target) ? target : null;
+        return <article key={item.position} className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
+          <MessageAuthor assistant={item.role === "assistant"} slot={feed.mascot_slot} deal={Boolean(dealId)} />
+          <div className={item.role === "user" ? styles.mine : styles.reply}>
+            {item.channel === "feishu" && <small>来自飞书</small>}
+            {typeof item.details?.filename === "string" && <strong>{item.details?.filename}</strong>}
+            {item.content && <p>{item.content}</p>}
+            {Array.isArray(item.details?.sources) && item.details?.sources.map((source, index) => {
+              if (source === null || typeof source !== "object") return null;
+              const link = safeLink(source.url);
+              if (linkedDeal && link === `/twins/${linkedDeal}`) return null;
+              return link && typeof source.label === "string" ? <a key={index} href={link} target="_blank" rel="noreferrer">{source.label}</a> : null;
+            })}
+            {!dealId && threadId && item.details?.intake_confirmation === true &&
+              typeof item.details.attachment_position === "number" && (() => {
+                const position = item.details.attachment_position;
+                return <button type="button" onClick={() => {
+                  void productApi.confirmChatEnquiry(threadId, position).then(setFeed)
+                    .catch(reason => setError(actionText(reason)));
+                }}>按询盘重新评估</button>;
+              })()}
+            {typeof item.details?.assessment_file_id === "string" &&
+              <ChatEnquiryReview fileId={item.details.assessment_file_id} onSaved={onMutation} />}
+            {!dealId && threadId && item.role === "assistant" && Boolean(item.details?.manual_lead) &&
+              <button type="button" disabled={busy} onClick={() => void confirm(item.position, "lead")}>确认创建商机</button>}
+            {threadId && item.role === "assistant" && item.details?.workspace_action === true &&
+              <button type="button" disabled={busy} onClick={() => void confirm(item.position, "workspace")}>确认变更</button>}
+            {linkedDeal && <button type="button" onClick={() => onOpenDeal(linkedDeal)}>打开商机</button>}
+            {threadId && linked && item.channel === "web" && item.role === "assistant" &&
+              <button type="button" onClick={() => {
+                if (!window.confirm("将这条回复发送到已关联的飞书讨论？")) return;
+                void productApi.shareChatMessage(threadId, item.position).catch(reason => setError(actionText(reason)));
+              }}>发送到飞书</button>}
+          </div>
+        </article>;
+      })}
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
-        <MessageAuthor assistant slot={feed?.mascot_slot} />
+        <MessageAuthor assistant slot={feed?.mascot_slot} deal={Boolean(dealId)} />
         <div className={`${styles.reply} ${styles.typing}`} aria-hidden="true"><i /><i /><i /></div>
       </div>}
       <div ref={bottom} />
@@ -387,13 +364,12 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
         </button>
         : <button type="submit" aria-label="发送" disabled={busy || (!threadId && !fresh)}>↑</button>}
     </form>
-    {home && !dealId && <div className={styles.shortcuts}>
+    {home && empty && !savedId && <div className={styles.shortcuts}>
       <button type="button" disabled={busy} onClick={() => {
         request.current = null;
         setDraft("新建商机：");
         messageInput.current?.focus();
       }}>新建商机</button>
-      <button type="button" disabled={busy} onClick={onChoose}>更新商机</button>
       <button type="button" disabled={busy} onClick={() => onCompliance?.()}>上传合规资料</button>
     </div>}
   </div>;

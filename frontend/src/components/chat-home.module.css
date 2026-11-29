@@ -15,11 +15,11 @@
 .toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 1rem;
 }
 
-.toolbar a, .taskToggle {
+.taskToggle {
   display: inline-flex;
   align-items: center;
   gap: .55rem;
@@ -97,38 +97,6 @@
   letter-spacing: -.025em;
 }
 
-.picker {
-  width: min(34rem, calc(100% - 2rem));
-  max-height: min(36rem, calc(100dvh - 2rem));
-  overflow: auto;
-  margin: auto;
-  padding: 0;
-  border: 1px solid #3b516b;
-  border-radius: 1rem;
-  background: #151f2f;
-  color: #edf4ff;
-  box-shadow: 0 1.5rem 4rem #050a13a8;
-}
-
-.picker::backdrop { background: #050911ad; }
-.pickerFrame header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .75rem;
-  padding: .9rem 1rem;
-  border-bottom: 1px solid #34465e;
-}
-.pickerFrame h2 { font-size: 1.1rem; font-weight: 650; }
-.pickerFrame input, .pickerFrame button {
-  padding: .55rem .75rem;
-  border: 1px solid #344459;
-  border-radius: .5rem;
-  background: #19283a;
-  color: #edf4ff;
-}
-.pickerFrame button:hover { background: #263a53; }
-
 .chatIcon {
   display: grid;
   place-items: center;
@@ -199,6 +167,19 @@
 .drawerTabs { display: flex; gap: 1.2rem; border-bottom: 1px solid #34465e; }
 .drawerTabs button { padding: .4rem .1rem .6rem; border-bottom: 2px solid transparent; color: #afc0d5; font-size: .9rem; }
 .drawerTabs button[aria-selected="true"] { border-color: #60afff; color: #edf4ff; font-weight: 600; }
+.dealSearch {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  padding: .1rem .65rem;
+  border: 1px solid #34465e;
+  border-radius: .5rem;
+  background: #131e2e;
+  color: #afc0d5;
+}
+.dealSearch input { min-width: 0; flex: 1; padding: .5rem 0; background: transparent; color: #edf4ff; font-size: .9rem; }
+.dealSearch:focus-within { border-color: #60afff; }
+.dealSearch input:focus-visible { outline: none; }
 .drawerPanel { display: grid; gap: 1rem; }
 .drawerFrame [hidden] { display: none; }
 .drawerSection h3 span, .drawerSection summary span { margin-inline-start: .35rem; color: #afc0d5; font-size: .8rem; }
@@ -245,7 +226,7 @@
   text-align: left;
 }
 
-.row:hover, .row:focus-visible, .taskToggle:hover, .toolbar a:hover {
+.row:hover, .row:focus-visible, .taskToggle:hover {
   background: #22364d;
 }
 

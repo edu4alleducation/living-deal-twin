@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useHomeTasks } from "@/lib/home-overview";
@@ -12,7 +11,7 @@ import { useNavigationState } from "./navigation-state";
 import { useSession } from "./app-shell";
 import { TemporaryComplianceChat } from "./temporary-compliance-chat";
 import { TwinDog } from "./twin-dog";
-import { Conversation, DealChooser } from "./workspace-chat";
+import { Conversation } from "./workspace-chat";
 import { Icon } from "./ui";
 import styles from "./chat-home.module.css";
 
@@ -28,7 +27,7 @@ function DealChatRows({ rows, selected, onOpen }: {
   return <ul>{rows.map(row => <li key={row.id}>
     <button type="button" className={styles.row} aria-current={row.id === selected || undefined}
       onClick={() => onOpen(row.id)}>
-      <span className={styles.chatIcon}><ChatMascot slot={row.slot} /></span>
+      <span className={styles.chatIcon} aria-hidden="true">{row.slot != null && <ChatMascot slot={row.slot} />}</span>
       <span>
         <strong>{row.title}</strong>
         {row.attention && <small>{row.attention.action}</small>}
@@ -57,7 +56,6 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   const errors = tasks?.errors ?? {};
   const attention = tasks?.attention ?? [];
   const scheduled = tasks?.deliveries.filter(event => event.status === "已排程" || event.status === "计划发运") ?? [];
-  const picker = useRef<HTMLDialogElement>(null);
   const drawer = useRef<HTMLDialogElement>(null);
   const taskToggle = useRef<HTMLButtonElement>(null);
   const composer = useRef<HTMLDivElement>(null);
@@ -72,7 +70,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   const [chats, setChats] = useState<SavedChat[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [listAttempt, setListAttempt] = useState(0);
-  const [choosing, setChoosing] = useState(false);
+  const [dealQuery, setDealQuery] = useState("");
   const [intake, setIntake] = useState<{ file?: File }>();
 
   useEffect(() => {
@@ -102,12 +100,18 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
     (row.schedule ??= []).push(event);
     dealRows.set(row.id, row);
   }
+  const search = dealQuery.trim().toLocaleLowerCase();
+  const matches = (row: DealRow) => !search || [
+    row.title, tasks?.dealSearchTerms.get(row.id),
+  ].filter(Boolean).join(" ").toLocaleLowerCase().includes(search);
   const actionable = attention.flatMap(item => {
     const row = dealRows.get(item.id);
     return row && !row.closed ? [row] : [];
   });
-  const waiting = [...dealRows.values()].filter(row => !row.closed && !row.attention);
-  const closed = [...dealRows.values()].filter(row => row.closed);
+  const matchingActions = actionable.filter(matches);
+  const waiting = [...dealRows.values()].filter(row => !row.closed && !row.attention && matches(row));
+  const closed = [...dealRows.values()].filter(row => row.closed && matches(row));
+  const noMatches = search && chats && tasks && !matchingActions.length && !waiting.length && !closed.length;
   const otherChats = chats?.filter(chat => !chat.deal_id);
 
   function openDrawer() {
@@ -154,27 +158,14 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
     }
   }
 
-  function openPicker() {
-    drawer.current?.close();
-    setChoosing(true);
-    picker.current?.showModal();
-  }
-
   function openDeal(id: string) {
-    picker.current?.close();
     drawer.current?.close();
-    setChoosing(false);
     setIntake(undefined);
     router.push(`/?deal=${encodeURIComponent(id)}`, { scroll: false });
   }
 
   function openSaved(chat: SavedChat) {
-    if (chat.deal_id) {
-      openDeal(chat.deal_id);
-      return;
-    }
     drawer.current?.close();
-    setChoosing(false);
     setIntake(undefined);
     router.push(`/?chat=${encodeURIComponent(chat.id)}`, { scroll: false });
   }
@@ -189,7 +180,6 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
       }
     }}>
     <header className={styles.toolbar}>
-      <div>{dealId && <Link href="/" scroll={false}>返回首页</Link>}</div>
       <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="待办"
         aria-expanded={drawerOpen} aria-controls="home-task-drawer">
         <Icon name="activity" size={17} />待办
@@ -203,9 +193,9 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
       }} />}
       <div className={styles.chat} ref={composer} hidden={Boolean(intake)} aria-label="知球对话">
         <Conversation key={dealId ?? savedId ?? "home"} dealId={dealId} savedId={savedId}
-          onRestart={savedId ? () => router.replace("/", { scroll: false }) : undefined}
+          onRestart={dealId || savedId ? () => router.replace("/", { scroll: false }) : undefined}
           onMutation={retry}
-          onChoose={openPicker} onOpenDeal={id => router.push(`/twins/${id}`)}
+          onOpenDeal={id => router.push(`/twins/${id}`)}
           onCompliance={file => setIntake({ file })}
           welcome={<div className={styles.welcome}>
             <div className={styles.mascot}>
@@ -217,21 +207,11 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
           </div>} />
       </div>
     </div>
-    <dialog ref={picker} className={styles.picker} aria-labelledby="deal-picker-title"
-      onClose={() => setChoosing(false)}
-      onClick={event => { if (event.target === event.currentTarget) picker.current?.close(); }}>
-      <div className={styles.pickerFrame}>
-        <header>
-          <h2 id="deal-picker-title">选择商机对话</h2>
-          <button type="button" aria-label="关闭商机选择" onClick={() => picker.current?.close()}><Icon name="close" /></button>
-        </header>
-        {choosing && <DealChooser onChoose={openDeal} />}
-      </div>
-    </dialog>
     <dialog ref={drawer} id="home-task-drawer" aria-labelledby="home-task-title" className={styles.drawer} data-expanded={expanded}
       onClose={() => {
         setDrawerOpen(false);
         setTab("deals");
+        setDealQuery("");
         setExpanded(false);
         setDeleteTarget(null);
         setDeleteError("");
@@ -265,19 +245,25 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
           setLoadError(""); setListAttempt(value => value + 1);
         }}>重试</button></p>}
         <div className={styles.drawerPanel} id="home-chat-deals-panel" role="tabpanel" aria-labelledby="home-chat-deals-tab" hidden={tab !== "deals"}>
-          <section className={styles.drawerSection}>
-            <h3>需要你处理 {actionable.length > 0 && <span>{actionable.length}</span>}</h3>
+          <div className={styles.dealSearch}>
+            <Icon name="search" size={17} />
+            <input type="search" aria-label="搜索商机对话" placeholder="搜索商机对话"
+              value={dealQuery} onChange={event => setDealQuery(event.target.value)} />
+          </div>
+          {(!search || matchingActions.length > 0 || !tasks || errors.deals || errors.attention) && <section className={styles.drawerSection}>
+            <h3>需要你处理 {matchingActions.length > 0 && <span>{matchingActions.length}</span>}</h3>
             {(errors.deals || errors.attention) && <p role="alert">{errors.deals ?? errors.attention} <button type="button" onClick={retry}>重试</button></p>}
             {!tasks && <p role="status">正在读取待办…</p>}
-            {tasks && !actionable.length && !errors.deals && !errors.attention && <p>目前没有待办。</p>}
-            <DealChatRows rows={actionable} selected={dealId} onOpen={openDeal} />
-          </section>
+            {tasks && !search && !actionable.length && !errors.deals && !errors.attention && <p>目前没有待办。</p>}
+            <DealChatRows rows={matchingActions} selected={dealId} onOpen={openDeal} />
+          </section>}
           {errors.schedule && <p className={styles.listState} role="alert">{errors.schedule} <button type="button" onClick={retry}>重试</button></p>}
           {waiting.length > 0 && <section className={styles.drawerSection}>
             <h3>等待后续</h3>
             <DealChatRows rows={waiting} selected={dealId} onOpen={openDeal} />
           </section>}
-          {closed.length > 0 && <details className={styles.drawerSection}>
+          {noMatches && <p className={styles.listState} role="status">没有匹配的商机对话。</p>}
+          {closed.length > 0 && <details className={styles.drawerSection} open={search ? true : undefined}>
             <summary>已结束 <span>{closed.length}</span></summary>
             <DealChatRows rows={closed} selected={dealId} onOpen={openDeal} />
           </details>}

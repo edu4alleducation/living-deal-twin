@@ -8,7 +8,7 @@ import { buildHomeAttention, buildHomeCalendar, selectHomeAttention,
   type HomeAttention, type HomeCommercial, type HomeDelivery, type HomeSchedule } from "./home-overview-data";
 
 type TaskErrors = Partial<Record<"deals" | "attention" | "schedule", string>>;
-type Tasks = { scope: string; attention: HomeAttention[]; deliveries: HomeDelivery[]; errors: TaskErrors; activeIds: string[] };
+type Tasks = { scope: string; attention: HomeAttention[]; deliveries: HomeDelivery[]; errors: TaskErrors; activeIds: string[]; dealSearchTerms: Map<string, string> };
 const filters = () => ({
   status: "active" as const,
   limit: 100,
@@ -93,6 +93,9 @@ export function useHomeTasks(refreshVersion: number) {
       if (failed) errors.attention = "部分商机流程暂时无法读取";
       setState({
         scope, errors, attention: items, activeIds: deals.map(deal => deal.id),
+        dealSearchTerms: new Map(deals.map(deal => [
+          deal.id, [deal.counterparty_name, deal.home_context?.buyer_name, deal.home_context?.model].filter(Boolean).join(" "),
+        ])),
         deliveries: buildHomeCalendar(new Date(), schedule, new Map(), deals).deliveries,
       });
     }

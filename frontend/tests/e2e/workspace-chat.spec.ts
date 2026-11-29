@@ -10,30 +10,37 @@ test("the homepage composer toggles the voice and send actions", async ({ page }
   await expect(page.getByRole("button", { name: "麦克风" })).toBeVisible();
 });
 
-test("the chooser keeps chat open with the selected deal context", async ({ page }) => {
+test("the task drawer is the homepage entry point for existing deals", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
-  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: {
-    id: "00000000-0000-4000-8000-000000000321",
-    deal_id: route.request().postDataJSON().deal_id ?? null,
-    items: [],
-    next_cursor: null,
-  } }));
+  await page.route("**/api/v1/chat/conversations", route => {
+    if (route.request().method() === "GET") return route.continue();
+    return route.fulfill({ json: {
+      id: "00000000-0000-4000-8000-000000000321",
+      deal_id: route.request().postDataJSON().deal_id,
+      items: [],
+      next_cursor: null,
+      mascot_slot: 0,
+    } });
+  });
   await page.goto("/");
-  await page.getByRole("button", { name: "更新商机" }).click();
-  const picker = page.getByRole("dialog", { name: "选择商机对话" });
-  await picker.getByRole("textbox", { name: "搜索商机" }).fill("P100");
+  await expect(page.getByRole("button", { name: "新建商机", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "更新商机", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "待办", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "待办与对话" });
+  await drawer.getByRole("searchbox", { name: "搜索商机对话" }).fill("P100");
   const scopedRequest = page.waitForRequest(request =>
     request.url().endsWith("/api/v1/chat/conversations") &&
     request.method() === "POST" && request.postDataJSON().deal_id === dealId
   );
-  await picker.getByRole("button", { name: /P100 工业泵 · 德国供货合作/ }).click();
-  await expect(picker).not.toBeVisible();
+  await drawer.getByRole("button", { name: /P100 工业泵 · 德国供货合作/ }).click();
+  await expect(drawer).not.toBeVisible();
   await scopedRequest;
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
   await expect(page.getByRole("link", { name: "查看商机" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "开启新对话" })).toHaveCount(0);
-  await page.goBack();
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "返回首页" })).toHaveCount(0);
+  await page.getByRole("button", { name: "开启新对话", exact: true }).click();
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("heading", { name: "今天想推进什么？" })).toBeVisible();
 });
 
 test("returning to a linked deal refreshes Feishu messages immediately", async ({ page }) => {
@@ -86,7 +93,11 @@ test("a homepage chat proposal requires confirmation before opening the new deal
       ...feed,
       items: [
         { ...proposal, details: {} },
-        { ...proposal, position: 3, content: "已创建商机：廊桥传感器供货。", details: { deal_id: dealId } },
+        { ...proposal, position: 3, content: "已创建商机：廊桥传感器供货。", details: {
+          deal_id: dealId,
+          sources: [{ label: "查看更新后的记录", url: `/twins/${dealId}` },
+            { label: "查看公司资料", url: "/knowledge" }],
+        } },
       ],
     } });
   });
@@ -106,6 +117,8 @@ test("a homepage chat proposal requires confirmation before opening the new deal
   await expect(panel.getByText("已创建商机：廊桥传感器供货。", { exact: true })).toBeVisible();
   await expect(confirm).toHaveCount(0);
   expect(confirmations).toBe(1);
+  await expect(panel.getByRole("link", { name: "查看更新后的记录" })).toHaveCount(0);
+  await expect(panel.getByRole("link", { name: "查看公司资料" })).toBeVisible();
   await panel.getByRole("button", { name: "打开商机" }).click();
   await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
 });

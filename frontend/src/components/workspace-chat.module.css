@@ -127,10 +127,6 @@
 .attachment { flex-basis: 100%; display: flex; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
 .error, .notice { padding: .5rem 1rem; font-size: .875rem; }
 .error { color: #ffb3ad; }
-.chooser { overflow: auto; display: grid; gap: .75rem; padding: 1rem; }
-.chooser ul { display: grid; gap: .5rem; }
-.chooser li button { width: 100%; text-align: left; }
-.chooser small { display: block; color: #bccee4; }
 .mascotButton { cursor: pointer; touch-action: manipulation; }
 @media (max-width: 640px) {
   .panel { inset: 0; width: 100%; height: 100dvh; border-radius: 0; }

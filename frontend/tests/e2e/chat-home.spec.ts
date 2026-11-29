@@ -88,6 +88,9 @@ test("the homepage stays blank until a new message or an explicitly selected cha
   await drawer.getByRole("button", { name: "上次的采购讨论", exact: true }).click();
   await expect(page).toHaveURL(`/?chat=${personalId}`);
   await expect(page.getByText("上次的采购讨论", { exact: true })).toBeVisible();
+  for (const name of ["选择商机", "更新商机", "新建商机", "上传合规资料"]) {
+    await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  }
 
   await page.getByRole("button", { name: "开启新对话" }).click();
   await expect(page).toHaveURL("/");
@@ -179,4 +182,27 @@ test("only other chats reveal a delete control and deal mascot colors stay stabl
   await toggle.click();
   await drawer.getByText(/已结束/).click();
   await expect(deals.getByRole("button", { name: "颜色商机 0", exact: true }).locator("svg path").first()).toHaveAttribute("fill", fills[0]!);
+});
+
+
+test("a deal avatar appears only once its saved color is known", async ({ page }) => {
+  const id = "10000000-0000-4000-8000-000000000001";
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/v1/chat/conversations", async route => {
+    await wait;
+    return route.fulfill({ json: [{
+      id, deal_id: id, title: "P100 工业泵 · 德国供货合作", active: true, mascot_slot: 0,
+    }] });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "待办", exact: true }).click();
+  const row = page.getByRole("dialog").getByRole("button", { name: /P100 工业泵 · 德国供货合作/ });
+  try {
+    await expect(row).toBeVisible();
+    await expect(row.locator("svg")).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(row.locator("svg path").first()).toHaveAttribute("fill", "hsl(0 72% 66%)");
 });
