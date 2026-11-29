@@ -1,0 +1,77 @@
+import { NextResponse } from "next/server";
+import type { NextRequest } from "next/server";
+
+const sessionTimeoutMs = 5_000;
+const publicComplianceFiles = new Set([
+  "/compliance/blue-marble.jpg",
+  "/compliance/countries.json",
+  "/compliance/world-atlas-license.txt",
+]);
+
+function next() {
+  return NextResponse.next();
+}
+
+function redirectToSignIn(request: NextRequest) {
+  const signInUrl = request.nextUrl.clone();
+  signInUrl.pathname = "/sign-in";
+  signInUrl.search = "";
+  signInUrl.searchParams.set("return_to", `${request.nextUrl.pathname}${request.nextUrl.search}`);
+
+  const response = NextResponse.redirect(signInUrl);
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+async function hasValidSession(request: NextRequest): Promise<boolean> {
+  const cookie = request.headers.get("cookie");
+  if (!request.cookies.get("ldt_session")?.value || !cookie) return false;
+
+  const apiBaseUrl = (process.env.API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
+  try {
+    const response = await fetch(`${apiBaseUrl}/api/v1/session`, {
+      headers: { Accept: "application/json", Cookie: cookie },
+      cache: "no-store",
+      redirect: "manual",
+      signal: AbortSignal.timeout(sessionTimeoutMs),
+    });
+    if (response.status !== 200) return false;
+
+    const payload: unknown = await response.json().catch(() => null);
+    if (!payload || typeof payload !== "object") return false;
+    const session = payload as { user?: unknown; workspace?: unknown };
+    return Boolean(session.user && typeof session.user === "object" && session.workspace && typeof session.workspace === "object");
+  } catch {
+    return false;
+  }
+}
+
+export async function proxy(request: NextRequest) {
+  const { pathname } = request.nextUrl;
+
+  // These request classes are intentionally handled by their own route/static
+  // handlers and must not be redirected by page authentication.
+  if (
+    pathname === "/api" || pathname.startsWith("/api/")
+    || pathname === "/_next" || pathname.startsWith("/_next/")
+    || pathname.startsWith("/artwork/") || pathname.startsWith("/images/")
+    || publicComplianceFiles.has(pathname)
+    || pathname === "/sign-in" || pathname === "/sign-in/recover"
+  ) return next();
+
+  // Fixture mode is an explicit local-only development bypass. Vercel must
+  // still validate the session even if an unsafe fixture flag is present.
+  if (process.env.PRODUCT_API_MODE === "fixtures" && !process.env.VERCEL) return next();
+
+  if (!await hasValidSession(request)) return redirectToSignIn(request);
+
+  const response = next();
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+export const config = {
+  matcher: [
+    "/((?!api(?:/|$)|_next(?:/|$)|artwork(?:/|$)|images(?:/|$)|compliance/(?:blue-marble\\.jpg|countries\\.json|world-atlas-license\\.txt)$).*)",
+  ],
+};

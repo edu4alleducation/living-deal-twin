@@ -241,6 +241,26 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
     }
   }
 
+  const publicAuthRoute = pathname === "/sign-in" || pathname === "/sign-in/recover";
+  if (publicAuthRoute || !state.session || identityLost) {
+    const message = identityLost || publicAuthRoute
+      ? "登录状态已失效，请重新登录。"
+      : state.error ?? "暂时无法确认登录状态，请重试。";
+    return (
+      <SessionContext.Provider value={context}>
+        <main className="app-noise grid min-h-screen place-items-center px-5 py-12" aria-busy={state.loading}>
+          <section className="signal-inset w-full max-w-md rounded-2xl p-6 text-center">
+            {state.loading
+              ? <p role="status" aria-live="polite">正在确认登录状态…</p>
+              : <p role="alert" aria-live="assertive">{message}</p>}
+            {!state.loading && !identityLost && !publicAuthRoute ? <Button tone="quiet" className="mt-4" onClick={context.retry}>重试</Button> : null}
+            {!state.loading || identityLost || publicAuthRoute ? <Link href="/sign-in" className="mt-4 inline-block">进入登录</Link> : null}
+          </section>
+        </main>
+      </SessionContext.Provider>
+    );
+  }
+
   return (
     <SessionContext.Provider value={context}>
       <div data-page={activeHref} data-navigation={navigationMode} className={`product-theme signal-app ${compactTwin ? "twin-detail-shell" : ""}`}>
