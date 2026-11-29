@@ -9,7 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 from uuid import UUID
 
-from sqlalchemy import exists, select
+from sqlalchemy import String, case, cast, exists, func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import Company, DealParty, Evidence, Workspace
@@ -17,6 +17,30 @@ from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 
 COMPANY_KNOWLEDGE_KEY = "company_knowledge"
+HIDDEN_PARTNER_COMPANY_IDS = "hidden_partner_company_ids"
+
+
+def visible_partner(db: Session):
+    archived = Workspace.setup[HIDDEN_PARTNER_COMPANY_IDS]
+    if db.get_bind().dialect.name == "sqlite":
+        values = func.json_each(
+            case((func.json_type(archived) == "array", archived), else_="[]")
+        )
+    else:
+        values = func.json_array_elements_text(
+            case((func.json_typeof(archived) == "array", archived), else_=func.json_build_array())
+        )
+    identifiers = values.table_valued("value", joins_implicitly=True)
+    return ~exists(
+        select(1)
+        .select_from(Workspace, identifiers)
+        .where(
+            Workspace.id == Company.workspace_id,
+            func.replace(identifiers.c.value, "-", "")
+            == func.replace(cast(Company.id, String), "-", ""),
+        )
+        .correlate(Company)
+    )
 
 
 def company_profile(db: Session, workspace_id: UUID, company_id: UUID) -> dict:

@@ -1,18 +1,3 @@
-.catalogue {
-  display: grid;
-  grid-template-columns: minmax(15.5rem, 0.31fr) minmax(0, 0.69fr);
-  gap: clamp(0.75rem, 1.2vw, 1.25rem);
-  align-items: stretch;
-}
-
-.panel {
-  min-width: 0;
-  padding: clamp(1rem, 1.65vw, 1.5rem);
-  border: 1px solid var(--line, #30435c);
-  border-radius: 0.75rem;
-  background: linear-gradient(156deg, rgb(37 66 101 / 0.16), transparent 45%), #101c2f;
-}
-
 .sectionHead {
   display: flex;
   min-height: 2.25rem;
@@ -25,29 +10,35 @@
 
 .sectionHead h2 {
   margin: 0;
-  color: var(--text, #eef5ff);
-  font-size: clamp(1.25rem, 1.7vw, 1.6rem);
+  font-size: 1.125rem;
   font-weight: 650;
   line-height: 1.3;
 }
 
-.quietButton,
-.primaryButton {
+.quietButton:global(.product-button)[data-tone="quiet"],
+.primaryButton:global(.product-button)[data-tone="default"] {
   min-height: 2.25rem;
-  padding: 0.375rem 0.75rem;
-  border: 1px solid var(--line, #38516c);
-  border-radius: 0.5rem;
-  font-size: 0.875rem;
+  padding: .375rem .75rem;
+  border-color: var(--line);
+  border-radius: .4rem;
+  font-size: .875rem;
 }
 
-.primaryButton[data-tone="default"] {
-  border-color: #258afe;
-  background: #0874ef;
+.quietButton:global(.product-button)[data-tone="quiet"] {
+  background: var(--field);
+  box-shadow: none;
+  color: var(--text);
+}
+
+.primaryButton:global(.product-button)[data-tone="default"] {
+  border-color: #096dd7;
+  background: #096dd7;
+  box-shadow: none;
   color: white;
 }
 
-.primaryButton[data-tone="default"]:hover:enabled {
-  background: #1669cc;
+.primaryButton:global(.product-button)[data-tone="default"]:hover:enabled {
+  background: #1277e4;
 }
 
 .profileForm,
@@ -84,16 +75,14 @@
 }
 
 .field > input,
-.field > select,
-.field > textarea,
-.search {
+.field > textarea {
   min-width: 0;
   min-height: 2.125rem;
   padding: 0.25rem 0.6rem;
-  border: 1px solid var(--line-strong, #48617e);
-  border-radius: 0.45rem;
-  background: #101c2d;
-  color: var(--text, #eef5ff);
+  border: 1px solid var(--line);
+  border-radius: .375rem;
+  background: var(--field);
+  color: var(--text);
   font: inherit;
 }
 
@@ -106,9 +95,7 @@
 }
 
 .field > input:focus-visible,
-.field > select:focus-visible,
-.field > textarea:focus-visible,
-.search:focus-within {
+.field > textarea:focus-visible {
   outline: 2px solid #58aaff;
   outline-offset: 2px;
 }
@@ -158,25 +145,31 @@
   font-size: 0.875rem;
 }
 
-.files {
-  margin-block: 1rem 0.625rem;
-  padding-top: 0.875rem;
-  border-top: 1px solid var(--line-strong, #48617e);
+.tabs[role="tablist"] {
+  margin-top: 0;
 }
 
-.files .sectionHead {
-  margin-bottom: 0.5rem;
+.tabPanel {
+  padding-top: .8rem;
 }
 
-.files .sectionHead h2 {
-  font-size: 1.2rem;
+.productToolbar {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  margin-bottom: .8rem;
+}
+
+.productToolbar > label {
+  flex: 1;
 }
 
 .allFiles {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  color: var(--blue-bright, #78baff);
+  margin-top: .8rem;
+  color: #7dbdff;
   font-size: 0.875rem;
 }
 
@@ -186,7 +179,8 @@
 
 .folderList {
   display: grid;
-  gap: 0.15rem;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .6rem;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -194,22 +188,26 @@
 
 .folderList a {
   display: flex;
-  min-height: 2.15rem;
+  min-height: 3.25rem;
   align-items: center;
-  gap: 0.8rem;
-  padding: 0.25rem 0.35rem;
-  border-radius: 0.375rem;
+  gap: .65rem;
+  padding: .5rem .7rem;
+  border: 1px solid var(--line);
+  border-radius: .375rem;
+  background: var(--field);
 }
 
 .folderList a:hover,
 .folderList a:focus-visible {
-  background: rgb(99 159 233 / 0.1);
-  color: #a8d3ff;
+  border-color: var(--blue);
+  background: #1688ff22;
+  color: #bedfff;
 }
 
 .folderIcon {
   position: relative;
   display: inline-block;
+  flex: none;
   width: 1.45rem;
   height: 0.95rem;
   margin-top: 0.125rem;
@@ -238,28 +236,6 @@
   font-size: 0.875rem;
 }
 
-.search {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  margin-bottom: 1rem;
-  color: var(--muted, #a9c1de);
-}
-
-.search input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--text, #eef5ff);
-  font: inherit;
-}
-
-.search input::placeholder {
-  color: var(--muted, #a9c1de);
-}
-
 .productGrid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -273,9 +249,9 @@
   position: relative;
   min-width: 0;
   overflow: hidden;
-  border: 1px solid var(--line, #30435c);
-  border-radius: 0.7rem;
-  background: #101c2d;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  background: var(--field);
 }
 
 .productCard:hover,
@@ -310,10 +286,6 @@
   padding: 0.675rem 0.875rem;
 }
 
-.productCard:has(.editProduct) .productCopy {
-  padding-right: 3rem;
-}
-
 .productCopy h3 {
   margin: 0;
   overflow-wrap: anywhere;
@@ -330,31 +302,29 @@
   font-size: 0.875rem;
 }
 
-.editProduct {
+.editProduct:global(.product-button)[data-tone="quiet"] {
   position: absolute;
-  inset: auto 0.625rem 0.675rem auto;
+  inset: .5rem .5rem auto auto;
   display: grid;
   place-items: center;
-  width: 2rem;
-  min-height: 2rem;
+  inline-size: 2.125rem;
+  block-size: 2.125rem;
+  min-height: 0;
   padding: 0;
-  border: 1px solid var(--line, #30435c);
-  border-radius: 0.45rem;
+  border-color: #708aa6;
+  border-radius: .375rem;
+  background: #111e2f;
+  box-shadow: none;
+  color: #e6f2ff;
 }
 
-:global(.signal-main):has(.catalogue) > :global(.signal-page-heading) h1 {
-  font-size: clamp(1.625rem, 1.35rem + 0.5vw, 2rem);
-  line-height: 1.3;
+.editProduct:global(.product-button)[data-tone="quiet"]:hover {
+  border-color: var(--blue);
+  background: #1d3c60;
 }
 
-:global(.signal-main):has(.catalogue) > :global(.signal-page-heading) p {
-  font-size: 1rem;
-}
-
-@media (min-width: 64.01rem) {
-  :global(.signal-main):has(.catalogue) {
-    padding-block: clamp(1.25rem, 2.5vh, 2rem);
-  }
+.editProduct:global(.product-button):focus-visible {
+  outline-offset: -3px;
 }
 
 @media (max-width: 67rem) {
@@ -363,24 +333,21 @@
   }
 }
 
-@media (max-width: 57rem) {
-  .catalogue {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
+@media (36rem < width <= 60rem) {
   .productGrid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 35rem) {
+@media (max-width: 36rem) {
   .productGrid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
 @media (max-width: 23rem) {
-  .productGrid {
+  .productGrid,
+  .folderList {
     grid-template-columns: minmax(0, 1fr);
   }
 }

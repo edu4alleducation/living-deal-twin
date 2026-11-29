@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { Button, fieldClass } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Member } from "@/lib/product-api/types";
@@ -102,6 +103,11 @@ export function WorkflowSettings({
     });
   }
 
+  const ownerOptions = [
+    { value: "", label: "暂不指派" },
+    ...members.filter(member => member.status === "active").map(member => ({ value: member.user_id, label: member.display_name })),
+  ];
+
   return <section className={`glass-panel ${styles.workflow}`}>
     <div className={styles.workflowHeading}>
       <div>
@@ -120,10 +126,8 @@ export function WorkflowSettings({
               <label htmlFor={`owner-label-${key}`}>{coreResponsibilities[key]}职责名称</label>
               <input id={`owner-label-${key}`} className={fieldClass()} value={settings.owner_labels?.[key] ?? defaultResponsibilityLabels[key]} maxLength={100} onChange={(event) => updateOwnerLabel(key, event.target.value)} />
               <label htmlFor={`owner-${key}`}>{coreResponsibilities[key]}负责人</label>
-              <select id={`owner-${key}`} className={fieldClass()} value={settings.owners?.[key] ?? ""} onChange={(event) => updateOwner(key, event.target.value)}>
-                <option value="">暂不指派</option>
-                {members.filter((member) => member.status === "active").map((member) => <option value={member.user_id} key={member.user_id}>{member.display_name}</option>)}
-              </select>
+              <Dropdown id={`owner-${key}`} label={`${coreResponsibilities[key]}负责人`} value={settings.owners?.[key] ?? ""}
+                onChange={value => updateOwner(key, value)} options={ownerOptions} />
             </div>)}
           </div>
         </fieldset>
@@ -135,10 +139,8 @@ export function WorkflowSettings({
             {(settings.additional_responsibilities ?? []).map((item, index) => <div className={styles.additionalResponsibility} key={item.key}>
               <label>显示名称<input className={fieldClass()} maxLength={100} value={item.label} aria-label={`额外职责名称-${index + 1}`} onChange={(event) => updateAdditional(index, { label: event.target.value })} /></label>
               <label>说明<textarea className={fieldClass()} maxLength={255} value={item.description} aria-label={`额外职责说明-${index + 1}`} onChange={(event) => updateAdditional(index, { description: event.target.value })} /></label>
-              <label>协作成员<select className={fieldClass()} value={item.owner_id ?? ""} aria-label={`额外职责负责人-${index + 1}`} onChange={(event) => updateAdditional(index, { owner_id: event.target.value || null })}>
-                <option value="">暂不指派</option>
-                {members.filter((member) => member.status === "active").map((member) => <option value={member.user_id} key={member.user_id}>{member.display_name}</option>)}
-              </select></label>
+              <label>协作成员<Dropdown label={`额外职责负责人-${index + 1}`} value={item.owner_id ?? ""}
+                onChange={value => updateAdditional(index, { owner_id: value || null })} options={ownerOptions} /></label>
               <Button type="button" tone="quiet" className={styles.removeResponsibility} onClick={() => removeAdditional(index)}>移除</Button>
             </div>)}
           </div>

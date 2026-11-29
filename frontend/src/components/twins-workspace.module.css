@@ -85,8 +85,7 @@
 .page .filters .search > svg {
   z-index: 1;
 }
-.search input,
-.filters select {
+.search input {
   width: 100%;
   min-height: 2.75rem;
   border: 1px solid var(--line, rgb(170 181 199 / 0.52));
@@ -106,16 +105,10 @@
 .search input::placeholder {
   color: var(--muted, #b6becb);
 }
-.search input:focus,
-.filters select:focus {
+.search input:focus {
   border-color: var(--blue, #2f80ed);
   background: var(--surface, rgb(40 47 62 / 0.88));
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--blue, #2f80ed) 20%, transparent);
-}
-.filters select {
-  width: 100%;
-  min-width: 0;
-  padding: 0.5rem 2.25rem 0.5rem 0.75rem;
 }
 .tableHeader,
 .deal {
@@ -318,8 +311,7 @@
   }
 }
 @media (max-width: 780px) {
-  .search input,
-  .filters select {
+  .search input {
     min-height: 2.75rem;
   }
   .filters {
@@ -327,10 +319,6 @@
   }
   .search {
     grid-column: 1 / -1;
-  }
-  .filters select {
-    width: 100%;
-    min-width: 0;
   }
   .tableHeader {
     display: none;
@@ -385,7 +373,6 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .search input,
-  .filters select,
   .deal,
   .arrow {
     transition: none;

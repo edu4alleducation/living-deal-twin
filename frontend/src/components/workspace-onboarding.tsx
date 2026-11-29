@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { Button, ErrorState, fieldClass, LoadingBlock } from "@/components/ui";
 import type { components } from "@/lib/generated/api";
 import { ApiError, productApi } from "@/lib/product-api/client";
@@ -206,11 +207,12 @@ export function WorkspaceOnboarding({ onPublished }: { onPublished: () => void }
         {view.workflows.filter((item) => draft.workflows.includes(item.key)).map((item) =>
           <span key={item.key} className="rounded-full border border-teal-200/30 px-3 py-1 text-sm">{item.label}</span>)}
       </div>
-      {draft.workflows.length > 1 ? <label>飞书询盘默认流程<select className={fieldClass()} value={draft.default_workflow ?? ""}
-        onChange={(event) => setDraft({ ...draft, default_workflow: (event.target.value || null) as Workflow | null })}>
-        <option value="">收到询盘时再选择</option>
-        {view.workflows.filter((item) => draft.workflows.includes(item.key)).map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}
-      </select></label> : null}
+      {draft.workflows.length > 1 ? <label>飞书询盘默认流程<Dropdown label="飞书询盘默认流程" value={draft.default_workflow ?? ""}
+        onChange={value => setDraft({ ...draft, default_workflow: (value || null) as Workflow | null })}
+        options={[
+          { value: "", label: "收到询盘时再选择" },
+          ...view.workflows.filter(item => draft.workflows.includes(item.key)).map(item => ({ value: item.key, label: item.label })),
+        ]} /></label> : null}
       <Button type="submit" disabled={!!busy || !ready}>启用公司资料</Button>
     </section> : null}
     {busy ? <p role="status">{busy}</p> : null}

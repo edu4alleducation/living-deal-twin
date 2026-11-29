@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { useSession } from "@/components/app-shell";
 import { RegionLabel } from "@/components/region-label";
 import { Icon } from "@/components/ui";
@@ -224,23 +225,19 @@ export function FilesWorkspace({ companyId, companyCategory }: {
           await productApi.linkWorkspaceFile(selected.id, { kind: targetKind, id: linkedDeal }),
         ));
       }}>
-        <select className={inputStyle} aria-label="关联记录" value={linkedDeal} onChange={event => {
-          const value = event.target.value;
+        <Dropdown label="关联记录" value={linkedDeal} onChange={value => {
           setLinkedDeal(value);
           setTargetDeal(null);
           setTargetRequirement("");
           if (targetKind === "deal" && value) void run(async () => setTargetDeal(await productApi.getDeal(value)));
-        }}>
-          <option value="">请选择记录</option>
-          {targets.map(deal => <option key={deal.id} value={deal.id}>{deal.title}</option>)}
-        </select>
+        }} options={[{ value: "", label: "请选择记录" }, ...targets.map(deal => ({ value: deal.id, label: deal.title }))]} />
         <button className={inputStyle} disabled={!linkedDeal || busy}>关联</button>
       </form>}
       {targetDeal && targetDeal.requirements.length > 0 && <div className="flex flex-wrap gap-2">
-        <select className={inputStyle} aria-label="核验要求" value={targetRequirement} onChange={event => setTargetRequirement(event.target.value)}>
-          <option value="">选择要核验的要求</option>
-          {targetDeal.requirements.map(requirement => <option key={requirement.id} value={requirement.id}>{requirement.label}</option>)}
-        </select>
+        <Dropdown label="核验要求" value={targetRequirement} onChange={setTargetRequirement} options={[
+          { value: "", label: "选择要核验的要求" },
+          ...targetDeal.requirements.map(requirement => ({ value: requirement.id, label: requirement.label })),
+        ]} />
         <button className={inputStyle} type="button" disabled={busy || !targetRequirement} onClick={() => void run(async () => {
           selectFile(await productApi.applyWorkspaceFile(selected.id, targetDeal.id, targetRequirement, targetDeal.revision));
           setTargetDeal(await productApi.getDeal(targetDeal.id));

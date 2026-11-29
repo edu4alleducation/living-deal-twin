@@ -400,6 +400,27 @@ def test_company_country_filter_and_linked_deal_counts(read_api) -> None:
     assert archived["linked_deal_count"] == 1
 
 
+def test_hidden_partner_is_excluded_from_directory_and_compliance_markets(read_api) -> None:
+    client, engine, _first_deal_id, _deal_ids = read_api
+    company_id = uuid.uuid4()
+    with Session(engine) as db:
+        db.add(Company(
+            id=company_id, workspace_id=WORKSPACE_A, legal_name="Old partner", jurisdiction="SE",
+        ))
+        workspace = db.get(Workspace, WORKSPACE_A)
+        workspace.setup = {
+            **(workspace.setup or {}), "hidden_partner_company_ids": [str(company_id)],
+        }
+        db.commit()
+
+    directory = client.get("/api/v1/companies?country=SE&include_countries=true").json()
+    assert directory["total"] == 0
+    assert directory["items"] == []
+    assert "SE" not in directory["countries"]
+    relationships = client.get("/api/v1/compliance/relationships").json()
+    assert not any(row["company"]["id"] == str(company_id) for row in relationships["items"])
+
+
 def test_deals_apply_filters_before_each_page(read_api) -> None:
     client, _engine, _first_deal_id, _deal_ids = read_api
     response = client.get(

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { RegionLabel } from "@/components/region-label";
 import { ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
@@ -16,6 +17,9 @@ export function CounterpartyPanel({ deal, onEvidence }: {
   onEvidence: (companyId: string, evidenceId: string) => void;
 }) {
   const parties = getCounterparties(deal);
+  const partyOptions = parties
+    .filter((item, index) => parties.findIndex(party => party.company_id === item.company_id) === index)
+    .map(item => ({ value: item.company_id, label: item.company_name }));
   const [companyId, setCompanyId] = useState(parties[0]?.company_id ?? "");
   const party = parties.find((item) => item.company_id === companyId) ?? parties[0];
   const selectedId = party?.company_id ?? "";
@@ -49,10 +53,9 @@ export function CounterpartyPanel({ deal, onEvidence }: {
   return (
     <div>
       <p className={styles.panelLabel}><Icon name="building" size={18} />交易方资料</p>
-      {parties.length > 1 ? (
-        <select className={styles.partyPicker} aria-label="选择交易方" value={selectedId} onChange={(event) => setCompanyId(event.target.value)}>
-          {parties.map((item) => <option key={item.id} value={item.company_id}>{item.company_name}</option>)}
-        </select>
+      {partyOptions.length > 1 ? (
+        <Dropdown className={styles.partyPicker} label="选择交易方" value={selectedId} onChange={setCompanyId}
+          options={partyOptions} />
       ) : null}
       <h2 className={styles.contextTitle}>{company?.legal_name ?? party?.company_name ?? deal.opportunity?.buyer_label ?? "交易方待确认"}</h2>
       {!selectedId ? <p className={styles.contextDescription}>此商机尚未关联公司档案。</p> : null}

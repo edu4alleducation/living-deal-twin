@@ -52,7 +52,6 @@
 }
 
 .field input,
-.field select,
 .field textarea {
   min-width: 0;
 }

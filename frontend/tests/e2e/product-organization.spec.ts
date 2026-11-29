@@ -2,15 +2,36 @@ import { expect, test } from "@playwright/test";
 
 const productId = "00000000-0000-4000-8000-000000000012";
 
+test("company files open in their own tab beside the company profile", async ({ page }) => {
+  await page.goto("/knowledge");
+  const profile = page.getByRole("complementary", { name: "公司档案" });
+  const products = page.getByRole("tab", { name: "产品", exact: true });
+  const files = page.getByRole("tab", { name: "公司文件", exact: true });
+
+  await expect(profile).toBeVisible();
+  await expect(products).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("link", { name: "风险资料", exact: true })).toHaveCount(0);
+
+  await products.focus();
+  await products.press("ArrowRight");
+  await expect(files).toBeFocused();
+  await expect(files).toHaveAttribute("aria-selected", "true");
+  const folder = page.getByRole("tabpanel", { name: "公司文件" }).getByRole("link", { name: "风险资料" });
+  await expect(folder).toHaveAttribute("href", "/files?company=00000000-0000-4000-8000-000000000010&category=risk");
+  await expect(profile).toBeVisible();
+  await expect(page.getByRole("searchbox", { name: "搜索产品" })).toHaveCount(0);
+
+  await files.press("Home");
+  await expect(products).toBeFocused();
+  await expect(page.getByRole("searchbox", { name: "搜索产品" })).toBeVisible();
+});
+
 test("company overview links to a product detail with organized facts, documents, and review tabs", async ({ page }) => {
   await page.goto("/knowledge");
   await expect(page.getByRole("heading", { name: "公司档案", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "产品目录", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "产品", exact: true })).toBeVisible();
 
   await expect(page.getByRole("searchbox", { name: "搜索产品" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "风险资料", exact: true })).toHaveAttribute(
-    "href", "/files?company=00000000-0000-4000-8000-000000000010&category=risk",
-  );
   await page.getByRole("searchbox", { name: "搜索产品" }).fill("zz-no-product");
   await expect(page.getByRole("link", { name: /打开 P100 .*产品详情/ })).toHaveCount(0);
   await page.getByRole("searchbox", { name: "搜索产品" }).fill("P100");

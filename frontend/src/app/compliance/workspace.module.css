@@ -22,7 +22,7 @@
   align-items: start;
   gap: clamp(1rem, 2.2vw, 2rem);
 }
-.layout > section {
+.layout > :is(section, aside) {
   min-width: 0;
   padding: clamp(.85rem, 1.6vw, 1.5rem);
   border: 1px solid var(--line, #abbfd034);
@@ -42,40 +42,6 @@
 .surface canvas.dragging { cursor: grabbing !important; }
 .fallback { display: grid; place-items: center; color: var(--muted); pointer-events: none; opacity: 0; text-align: center; }
 .fallback[data-loading="true"] { opacity: 1; }
-.search {
-  position: relative;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  min-width: 0;
-  min-height: 2.625rem;
-  border: 1px solid var(--line, #abbfd034);
-  border-radius: .375rem;
-  background: var(--field, #111e2f);
-}
-.search:focus-within { border-color: var(--blue, #1688ff); box-shadow: 0 0 .65rem #1688ff45; }
-.search:has(input[aria-expanded="true"]) { z-index: 12; }
-.search input:focus-visible { outline: none; }
-.search input { min-width: 0; width: 100%; min-height: 2.5rem; padding-inline: .62rem 1.75rem; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
-.search:has(.flag) input { padding-left: 2rem; }
-.flag, .marketChevron { position: absolute; top: 50%; pointer-events: none; }
-.flag { left: .62rem; transform: translateY(-50%); font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; font-size: .92rem; line-height: 1; }
-.marketChevron { right: .62rem; color: var(--muted); transform: translateY(-50%) rotate(90deg); line-height: 0; }
-.options {
-  position: absolute;
-  inset: calc(100% + .36rem) auto auto 0;
-  width: max(100%, 10rem);
-  max-height: min(19rem, 55dvh);
-  overflow-y: auto;
-  border: 1px solid var(--line, #abbfd034);
-  border-radius: .5rem;
-  padding: .25rem;
-  background: #152235;
-  box-shadow: 0 .65rem 1.5rem #0007;
-}
-.options [role="option"] { display: flex; gap: .5rem; align-items: center; padding: .5rem; border-radius: .25rem; cursor: pointer; }
-.options :is([role="option"]:hover, [data-active="true"], [aria-selected="true"]) { background: #1688ff25; }
-.empty { padding: .55rem; color: var(--muted); }
 .globeFooter { position: absolute; right: 0; bottom: .25rem; }
 .controls { display: flex; gap: .2rem; }
 .controls button {

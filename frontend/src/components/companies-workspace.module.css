@@ -86,8 +86,7 @@
   pointer-events: none;
 }
 
-.searchInput,
-.countryControl select {
+.searchInput {
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
@@ -103,27 +102,11 @@
   padding-inline-start: 42px;
 }
 
-.countryControl select {
-  appearance: none;
-  padding-inline-end: 28px;
-}
-
-.selectArrow {
-  position: absolute;
-  inset-inline-end: 9px;
-  top: 50%;
-  display: flex;
-  color: var(--muted);
-  transform: translateY(-50%) rotate(90deg);
-  pointer-events: none;
-}
-
 .searchInput::placeholder {
   color: var(--muted);
 }
 
 .searchInput:focus-visible,
-.countryControl select:focus-visible,
 .content:focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: -2px;
@@ -278,7 +261,7 @@
   }
 
   .countryControl {
-    flex-basis: 8.5rem;
+    flex-basis: 9rem;
   }
 
   .tableHeader,

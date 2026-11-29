@@ -289,13 +289,8 @@
   gap: 8px;
 }
 
-.memberAccessControls select {
+.memberAccessControls [data-dropdown] {
   min-width: 7rem;
-  padding: 8px 10px;
-  border: 1px solid rgb(174 191 218 / 0.24);
-  border-radius: 6px;
-  background: rgb(174 191 218 / 0.08);
-  color: #f3f6fb;
   font-size: 12px;
 }
 

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { ConnectionsWorkspace } from "@/components/connections-workspace";
 import { WorkflowSettings } from "@/components/workflow-settings";
@@ -71,6 +72,13 @@ function AdminAccessHint() {
 export function TeamSettingsWorkspace() {
   return subpageShell("团队与成员", "区分平台访问角色与团队对业务事项的职责说明。", <TeamSettingsContent />);
 }
+
+const roleOptions = [
+  { value: "owner", label: "管理员" },
+  { value: "editor", label: "编辑者" },
+  { value: "viewer", label: "查看者" },
+];
+const newMemberRoleOptions = [...roleOptions].reverse();
 
 function TeamSettingsContent() {
   const sessionState = useSession();
@@ -177,11 +185,12 @@ function TeamSettingsContent() {
       <div className={styles.memberList}>
         {members.map((member) => <article className={styles.teamMember} key={member.user_id}>
           <div className={styles.memberIdentity}><span className={styles.memberAvatar}>{member.display_name.slice(0, 1)}</span><div><h3>{member.display_name}</h3><p>{member.status === "active" ? "已启用" : "已停用"}</p></div></div>
-          <div className={styles.memberAccessControls}><StatusPill tone={member.role === "owner" ? "good" : "muted"}>{member.role === "owner" ? "管理员" : member.role === "editor" ? "编辑者" : "查看者"}</StatusPill>{canManageMembers ? <><select value={member.role} disabled={busyMember === member.id} onChange={(event) => void updateMember(member, { role: event.target.value as Role })} aria-label={`${member.display_name} 角色`}><option value="owner">管理员</option><option value="editor">编辑者</option><option value="viewer">查看者</option></select><Button type="button" tone="quiet" className="min-h-8 px-3 py-1.5 text-[11px]" disabled={busyMember === member.id} onClick={() => void updateMember(member, { status: member.status === "active" ? "disabled" : "active" })}>{member.status === "active" ? "停用" : "启用"}</Button></> : null}</div>
+          <div className={styles.memberAccessControls}><StatusPill tone={member.role === "owner" ? "good" : "muted"}>{member.role === "owner" ? "管理员" : member.role === "editor" ? "编辑者" : "查看者"}</StatusPill>{canManageMembers ? <><Dropdown label={`${member.display_name} 角色`} value={member.role} disabled={busyMember === member.id}
+            onChange={value => void updateMember(member, { role: value as Role })} options={roleOptions} /><Button type="button" tone="quiet" className="min-h-8 px-3 py-1.5 text-[11px]" disabled={busyMember === member.id} onClick={() => void updateMember(member, { status: member.status === "active" ? "disabled" : "active" })}>{member.status === "active" ? "停用" : "启用"}</Button></> : null}</div>
           <label className={styles.memberDescription}>业务职责说明<textarea maxLength={255} value={descriptions[member.user_id] ?? ""} aria-label={`${member.display_name} 的业务职责说明`} onChange={(event) => setDescriptions((current) => ({ ...current, [member.user_id]: event.target.value }))} placeholder="例如：负责德国客户询盘与报价协调" /></label>
         </article>)}
       </div>
-      {canManageMembers ? <details open className={styles.teamAddMember}><summary><span><Icon name="user" size={16} />授权新成员</span><small>管理员</small></summary><div><p>输入已验证的 Feishu Open ID。</p><div><input value={memberOpenId} onChange={(event) => setMemberOpenId(event.target.value)} placeholder="例如 ou_xxx" aria-label="Feishu Open ID" /><select value={memberRole} onChange={(event) => setMemberRole(event.target.value as Role)} aria-label="新成员平台角色"><option value="viewer">查看者</option><option value="editor">编辑者</option><option value="owner">管理员</option></select><Button type="button" onClick={() => void addMember()} disabled={!memberOpenId.trim() || busyMember === "add-member"}>{busyMember === "add-member" ? "授权中…" : "授权成员"}</Button></div></div></details> : null}
+      {canManageMembers ? <details open className={styles.teamAddMember}><summary><span><Icon name="user" size={16} />授权新成员</span><small>管理员</small></summary><div><p>输入已验证的 Feishu Open ID。</p><div><input value={memberOpenId} onChange={(event) => setMemberOpenId(event.target.value)} placeholder="例如 ou_xxx" aria-label="Feishu Open ID" /><Dropdown label="新成员平台角色" value={memberRole} onChange={value => setMemberRole(value as Role)} options={newMemberRoleOptions} /><Button type="button" onClick={() => void addMember()} disabled={!memberOpenId.trim() || busyMember === "add-member"}>{busyMember === "add-member" ? "授权中…" : "授权成员"}</Button></div></div></details> : null}
       {memberError ? <p role="alert" className={styles.memberError}>{memberError}</p> : null}
       <div className={styles.formActions}><Button onClick={() => void saveDescriptions()} disabled={busy}>{busy ? "保存中…" : "保存成员说明"}</Button>{status ? <p role="status">{status}</p> : null}</div>
     </section>

@@ -72,7 +72,6 @@
 }
 
 .workspace :global(input:not([type="checkbox"]):not([type="radio"]):not([type="file"])),
-.workspace :global(select),
 .workspace :global(textarea) {
   box-sizing: border-box;
   min-width: 0;
@@ -85,7 +84,6 @@
 }
 
 .workspace :global(input:not([type="checkbox"]):not([type="radio"]):not([type="file"])):focus,
-.workspace :global(select):focus,
 .workspace :global(textarea):focus {
   border-color: rgb(57 139 255 / 0.8);
   background: rgb(174 191 218 / 0.12);
@@ -104,7 +102,6 @@
 }
 
 .workspace :global(label > input),
-.workspace :global(label > select),
 .workspace :global(label > textarea) {
   margin-top: 0 !important;
 }

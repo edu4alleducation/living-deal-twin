@@ -360,8 +360,7 @@
   gap: 0.5rem;
 }
 
-.addResourceControls :global(input),
-.addResourceControls :global(select) {
+.addResourceControls :global(input) {
   min-height: 2.75rem;
   border-color: var(--line);
   border-radius: 6px;

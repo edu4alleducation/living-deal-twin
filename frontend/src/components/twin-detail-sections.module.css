@@ -205,13 +205,8 @@
   text-decoration: underline;
 }
 .partyPicker {
+  width: fit-content;
   margin-bottom: 12px;
-  padding: 6px;
-  border: 1px solid #59687b;
-  border-radius: 6px;
-  background: #1b222e;
-  color: #f0f2f6;
-  max-width: 100%;
 }
 .headingAction,
 .openButton,
@@ -373,9 +368,6 @@
   align-items: center;
   gap: 0.5rem;
   margin: 0.65rem 0;
-}
-.emailControls select {
-  width: auto;
 }
 .emailPreview {
   padding: 0.75rem;

@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import Link from "next/link";
+import { Dropdown } from "@/components/dropdown";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealListItem } from "@/lib/product-api/types";
 import type { components } from "@/lib/generated/api";
@@ -85,10 +86,8 @@ export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) 
         <label>关联商机<input aria-label="搜索要关联的商机" value={search} onChange={event => {
           setSearch(event.target.value); setSelected("");
         }} placeholder="搜索商机" /></label>
-        <select aria-label="选择要关联的商机" value={selected} onChange={event => setSelected(event.target.value)}>
-          <option value="">选择商机</option>
-          {deals.map(deal => <option key={deal.id} value={deal.id}>{deal.title}</option>)}
-        </select>
+        <Dropdown label="选择要关联的商机" value={selected} onChange={setSelected}
+          options={[{ value: "", label: "选择商机" }, ...deals.map(deal => ({ value: deal.id, label: deal.title }))]} />
         <details><summary>关联已有讨论</summary>
           <input aria-label="飞书消息 ID" placeholder="飞书消息 ID" maxLength={160}
             value={message} onChange={event => setMessage(event.target.value)} />

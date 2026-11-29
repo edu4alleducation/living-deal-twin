@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { Connection, Resource } from "@/lib/product-api/types";
@@ -131,7 +132,8 @@ function ConnectionsContent() {
         <div className={styles.resourceHeader} role="row"><span role="columnheader">资源</span><span role="columnheader">类型</span><span role="columnheader">访问状态</span><span role="columnheader">启用状态</span><span role="columnheader">维护权限</span></div>
         {connection.resources.map((resource) => <ResourceRow key={resource.id} resource={resource} busy={busyAction === resource.id} canManage={canManageConnections} onToggle={() => toggleResource(resource)} />)}
       </div> : <EmptyState icon="link" title="还没有选择资源" description="添加团队聊天或共享文档后，这里会显示访问状态。" />}
-      {canManageConnections ? <details open className={styles.disclosure}><summary className={styles.disclosureSummary}><span><Icon name="plus" size={16} />添加资源</span><small>管理员</small></summary><div className={styles.disclosureBody}><p>输入已授权的 Feishu 资源 ID。</p><div className={styles.addResourceControls}><select value={resourceType} onChange={(event) => setResourceType(event.target.value as "chat" | "document")} className={fieldClass()} aria-label="资源类型"><option value="chat">团队聊天</option><option value="document">共享文档</option></select><input value={externalId} onChange={(event) => setExternalId(event.target.value)} className={fieldClass()} placeholder="例如 oc_xxx 或 doc_xxx" aria-label="资源 ID" /><Button onClick={addResource} disabled={!externalId.trim() || busyAction === "add-resource"}>{busyAction === "add-resource" ? "添加中…" : "添加资源"}</Button></div></div></details> : null}
+      {canManageConnections ? <details open className={styles.disclosure}><summary className={styles.disclosureSummary}><span><Icon name="plus" size={16} />添加资源</span><small>管理员</small></summary><div className={styles.disclosureBody}><p>输入已授权的 Feishu 资源 ID。</p><div className={styles.addResourceControls}><Dropdown label="资源类型" value={resourceType} onChange={value => setResourceType(value as "chat" | "document")}
+        options={[{ value: "chat", label: "团队聊天" }, { value: "document", label: "共享文档" }]} /><input value={externalId} onChange={(event) => setExternalId(event.target.value)} className={fieldClass()} placeholder="例如 oc_xxx 或 doc_xxx" aria-label="资源 ID" /><Button onClick={addResource} disabled={!externalId.trim() || busyAction === "add-resource"}>{busyAction === "add-resource" ? "添加中…" : "添加资源"}</Button></div></div></details> : null}
     </section> : <section className={styles.resourceSection} aria-labelledby="shared-resources-heading"><div className={styles.subsectionHeading}><div><h2 id="shared-resources-heading">共享资源</h2><p>{resourceCount} 项 · {enabledResourceCount} 项已启用</p></div></div><EmptyState icon="link" title="还没有可用连接" description="请让管理员先配置 Feishu 连接。" /></section>}
   </div>;
 }

@@ -49,6 +49,7 @@ from app.services.company_knowledge import (
     COMPANY_KNOWLEDGE_KEY,
     company_profile_from_registry,
     company_records,
+    visible_partner,
 )
 from app.services.deal_reset import calendar_cleanup_status, cleanup_deal_files, reset_deals
 from app.services.demo_reset import BASELINE, reset_demo
@@ -354,6 +355,7 @@ def companies(
     workspace_companies = (
         Company.workspace_id == identity.workspace_id,
         Company.is_our_company.is_(False),
+        visible_partner(db),
     )
     jurisdiction = func.upper(func.trim(Company.jurisdiction))
     statement = select(Company).where(*workspace_companies)
@@ -556,6 +558,7 @@ def open_deal(
         counterparty = db.scalar(select(Company).where(
             Company.workspace_id == workspace_id, Company.id == body.counterparty_company_id,
             Company.id != company.id, Company.is_our_company.is_(False),
+            visible_partner(db),
         ))
         if counterparty is None:
             raise APIError(404, "not_found", "The partner is not available in this workspace.", {})

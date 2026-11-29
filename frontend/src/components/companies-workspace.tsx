@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { PageEntrance } from "@/components/page-entrance";
 import { RecordIntakeButton } from "@/components/workspace-record-intake";
 import { useSession, WorkspaceShell } from "@/components/app-shell";
@@ -233,17 +234,12 @@ function CompaniesContent() {
               placeholder="搜索公司名称"
             />
           </label>
-          <label className={styles.countryControl}>
-            <span className="sr-only">国家/地区</span>
-            <select value={country} onChange={(event) => { resetPagination(); setCountry(event.target.value); }}>
-              <option value="">全部国家/地区</option>
-              {countryOptions.map(({ code, name }) => {
-                const flag = regionFlag(code);
-                return <option key={code} value={code}>{flag ? `${flag} ${name}` : name}</option>;
-              })}
-            </select>
-            <span className={styles.selectArrow} aria-hidden="true"><Icon name="chevron" size={15} /></span>
-          </label>
+          <Dropdown className={styles.countryControl} label="国家/地区" value={country}
+            onChange={value => { resetPagination(); setCountry(value); }}
+            options={[
+              { value: "", label: "全部国家/地区" },
+              ...countryOptions.map(({ code, name }) => ({ value: code, label: name, flag: regionFlag(code) })),
+            ]} />
         </div>
         <div
           ref={listRef}

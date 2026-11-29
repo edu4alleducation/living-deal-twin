@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useEffect, useState } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { RegionLabel } from "@/components/region-label";
 import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate, fieldClass } from "@/components/ui";
 import { actionSection, displayActionText, displayBusinessText } from "@/lib/deal-presentation";
@@ -554,7 +555,8 @@ function RequirementReviewForm({ requirement, busy, onReview }: { requirement: R
       const change = (value: string) => setFields((current) => ({ ...current, [key]: value }));
       return <label key={key}>{label}
         {key === "conditions" ? <textarea className={fieldClass()} defaultValue={(Array.isArray(value) ? value : []).join("\n")} onChange={(event) => change(event.target.value)} />
-          : key === "kind" ? <select className={fieldClass()} defaultValue={String(value ?? "")} onChange={(event) => change(event.target.value)}><option value="manual">手册</option><option value="certificate">证书</option></select>
+          : key === "kind" ? <Dropdown label={label} value={fields[key] ?? String(value ?? "")} onChange={change}
+            options={[{ value: "manual", label: "手册" }, { value: "certificate", label: "证书" }]} />
           : <input className={fieldClass()} type={key === "value" ? "number" : "text"} step={key === "value" ? "any" : undefined} defaultValue={String(value ?? "")} onChange={(event) => change(event.target.value)} />}
       </label>;
     }) : null}

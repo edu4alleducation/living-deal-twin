@@ -56,6 +56,7 @@ from app.db.session import get_db
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations.providers import API_RESPONSE_LOCATOR
+from app.services.company_knowledge import visible_partner
 from app.services.purchase_schedule import purchase_schedule_payload
 
 router = APIRouter(prefix="/api/v1", tags=["deals"])
@@ -168,6 +169,7 @@ def compliance_relationships(
         .where(
             Company.workspace_id == identity.workspace_id,
             Company.is_our_company.is_(False),
+            visible_partner(db),
         )
         .order_by(Company.legal_name, Company.id, Deal.updated_at.desc(), Deal.id)
     ).all()

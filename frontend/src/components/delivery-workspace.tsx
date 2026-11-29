@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
 import { displayBusinessText } from "@/lib/deal-presentation";
@@ -782,12 +783,12 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
     {focus?.infeasible_slot ? <div className="mb-5 grid gap-3 rounded-xl border border-amber-200/25 p-4">
       <h3 className="font-semibold text-amber-100">原验收时段已不可行 · {shortDate(focus.infeasible_slot.start)}</h3>
       {defaultWindow ? <label>选择新的现场验收时段
-        <select className={fieldClass()} disabled={!canWrite} value={selectedOnsite?.slot.start ?? defaultWindow.slot.start}
-          onChange={(event) => setTargetStarts({ ...targetStarts, onsite: event.target.value })}>
-          {windows.filter((window) => window.assignment).map((window) => <option key={window.slot.start} value={window.slot.start}>
-            {shortDate(window.slot.start)}{focus.record.inputs?.buyer_timezone ? ` · 买方当地 ${buyerTime(window.slot.start, focus.record.inputs.buyer_timezone)}` : ""} · 预计到货 {shortDate(window.assignment?.freight.arrival)}
-          </option>)}
-        </select>
+        <Dropdown label="选择新的现场验收时段" disabled={!canWrite} value={selectedOnsite?.slot.start ?? defaultWindow.slot.start}
+          onChange={value => setTargetStarts({ ...targetStarts, onsite: value })}
+          options={windows.filter(window => window.assignment).map(window => ({
+            value: window.slot.start,
+            label: `${shortDate(window.slot.start)}${focus.record.inputs?.buyer_timezone ? ` · 买方当地 ${buyerTime(window.slot.start, focus.record.inputs.buyer_timezone)}` : ""} · 预计到货 ${shortDate(window.assignment?.freight.arrival)}`,
+          }))} />
       </label> : <p>当前没有符合交付条件的时段。请检查共享排程或运输条件。</p>}
       {canWrite && defaultWindow ? <Button disabled={busy} onClick={() => void recordDecision("reschedule")}>买方及质检已同意，确认改期</Button> : null}
     </div> : null}
@@ -850,13 +851,12 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         {moving && options.length ? <div className="flex flex-wrap items-end gap-3">
           <label className="grid gap-1 text-xs text-slate-300">
             预览验收时段
-            <select className={fieldClass()} disabled={!canWrite} value={target?.slot.start ?? ""}
-              onChange={event => { setTargetStarts({ ...targetStarts, [activeView]: event.target.value }); setError(""); }}>
-              {options.map(window => <option key={window.slot.start} value={window.slot.start}>
-                {shortDate(window.slot.start)}{window.occupied_by ? " · 已占用" :
-                  window.slot.start === assignment.slot.start ? " · 原时段" : ""}
-              </option>)}
-            </select>
+            <Dropdown label="预览验收时段" disabled={!canWrite} value={target?.slot.start ?? ""}
+              onChange={value => { setTargetStarts({ ...targetStarts, [activeView]: value }); setError(""); }}
+              options={options.map(window => ({
+                value: window.slot.start,
+                label: shortDate(window.slot.start) + (window.occupied_by ? " · 已占用" : window.slot.start === assignment.slot.start ? " · 原时段" : ""),
+              }))} />
           </label>
           {activeView === "onsite" && canWrite ? <Button disabled={busy || !preview} onClick={() => void recordDecision("reschedule")}>
             双方已同意，确认改期

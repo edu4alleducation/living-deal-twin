@@ -259,9 +259,10 @@ test('pending buyer clearance offers a localized copyable email', async ({ page,
   const buyer = page.getByRole('region', { name: '买方合规', exact: true });
   await buyer.getByText('起草邮件向买方索取', { exact: true }).click();
   const language = buyer.getByLabel('邮件语言');
-  await expect(language).toHaveValue('de');
+  await expect(language).toHaveText('Deutsch');
   await expect(buyer.getByText(/EORI-Nummer, die für diese Einfuhranmeldung/)).toBeVisible();
-  await language.selectOption('en');
+  await language.click();
+  await buyer.getByRole('option', { name: 'English', exact: true }).click();
   await expect(buyer.getByText(/full legal name of the company acting as the customs declarant/)).toBeVisible();
   await buyer.getByRole('button', { name: '复制邮件', exact: true }).click();
   await expect(buyer.getByRole('status')).toHaveText('已复制邮件');
@@ -407,7 +408,7 @@ test('workspace pages share the root gradient and icon rail while retaining read
   await expect(page.locator('main')).toContainText('DEMO-DE-001');
   await page.screenshot({ animations: 'disabled', path: 'test-results/workspace-company-profile.png', fullPage: true });
   await page.locator('a[href="/knowledge"]:visible').first().click();
-  await expect(page.getByRole('heading', { name: '产品目录', exact: true })).toBeVisible();
+  await expect(page.getByRole('tab', { name: '产品', exact: true })).toBeVisible();
   await expect(page.locator('.product-theme')).toHaveCount(1);
   await page.screenshot({ animations: 'disabled', path: 'test-results/workspace-our-company.png', fullPage: true });
   await page.getByRole('link', { name: /打开 P100 .*产品详情/ }).click();
@@ -423,7 +424,7 @@ test('workspace pages share the root gradient and icon rail while retaining read
     ['/twins', 'P100 工业泵 · 德国供货合作', 'twins-list'],
     ['/companies', 'Nordic Flow Partners', 'companies'],
     [profilePath, 'DEMO-DE-001', 'company-profile'],
-    ['/knowledge', '产品目录', 'our-company'],
+    ['/knowledge', '公司档案', 'our-company'],
     ['/knowledge/products/00000000-0000-4000-8000-000000000012', '产品规格', 'product-detail'],
     ['/settings', '工作区设置', 'settings'],
     ['/settings/team', '平台访问角色', 'team'],
@@ -776,13 +777,16 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await calendar.getByRole('button', { name: '委托现场代表' }).click();
   await expect(calendar.getByText(/拟委托现场代表 · 待核实/)).toBeVisible();
   const picker = calendar.getByLabel('预览验收时段');
-  await picker.selectOption(oldSlot.start);
+  const occupiedSlotOption = calendar.getByRole('option', { name: '11/24 09:00 · 已占用', exact: true });
+  await picker.click();
+  await occupiedSlotOption.click();
   await expect(calendar.getByText('09:00 · 时段冲突', { exact: true })).toBeVisible();
   await calendar.getByRole('button', { name: /改期现场验收/ }).click();
   await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
   await expect(calendar.getByText('13:00 · 拟改期', { exact: true })).toBeVisible();
   await expect(calendar.getByText('11/29 05:00 到货 · 预计晚到 12 小时')).toBeVisible();
-  await picker.selectOption(oldSlot.start);
+  await picker.click();
+  await occupiedSlotOption.click();
   await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
   await expect(page.getByText('原时段暂留 · 11/25 13:00', { exact: true })).toBeVisible();
   videoDeclined = true;
@@ -790,11 +794,13 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(calendar.getByRole('heading', { name: '买方已拒绝视频验收' })).toBeVisible();
   await expect(calendar.getByRole('button', { name: '视频验收', exact: true })).toHaveCount(0);
   await expect(calendar.getByRole('button', { name: /改期现场验收 推荐/ })).toHaveAttribute('aria-pressed', 'true');
-  await picker.selectOption(alternativeSlot.start);
+  await picker.click();
+  await calendar.getByRole('option', { name: '11/26 13:00', exact: true }).click();
   await expect(calendar.getByText('11/29 05:00 到货 · 预计晚到 12 小时')).toBeVisible();
   await expect(calendar.getByRole('link', { name: '委托现场代表 · 知乎调研' })).toBeVisible();
   await expect(calendar.getByText('原时段暂留', { exact: false })).toBeVisible();
-  await picker.selectOption(oldSlot.start);
+  await picker.click();
+  await occupiedSlotOption.click();
   await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
   videoDeclined = false;
   disrupted = false;

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { Dropdown } from "@/components/dropdown";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealDetail } from "@/lib/product-api/types";
 import type { components } from "@/lib/generated/api";
@@ -75,11 +76,8 @@ export function EvidenceInvestigations({ deal, editable, onChanged }: {
     <h3 className="font-semibold">证据核查</h3>
     {enabled && editable && pending.length > 0 && <div className="flex flex-wrap items-end gap-2">
       <label className="grid gap-1 text-sm">选择待核验要求
-        <select value={requirement} onChange={event => setRequirement(event.target.value)}
-          className="rounded-md border border-white/20 bg-slate-900 p-2">
-          <option value="">请选择</option>
-          {pending.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
+        <Dropdown label="选择待核验要求" value={requirement} onChange={setRequirement}
+          options={[{ value: "", label: "请选择" }, ...pending.map(item => ({ value: item.id, label: item.label }))]} />
       </label>
       <Button disabled={busy || !requirement}
         onClick={() => void submit(() => productApi.startInvestigation(deal.id, requirement))}>开始核查</Button>

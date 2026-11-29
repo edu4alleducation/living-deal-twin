@@ -456,7 +456,8 @@ test("owner clears company data and publishes a new workflow from a PDF", async 
   await setup.getByText("业务流程（可多选）").click();
   await setup.getByRole("checkbox", { name: /完整设备出口/ }).check();
   await setup.getByRole("checkbox", { name: /买方验收交付/ }).check();
-  await setup.getByLabel("飞书询盘默认流程").selectOption("buyer_inspection");
+  await setup.getByRole("combobox", { name: "飞书询盘默认流程" }).click();
+  await setup.getByRole("option", { name: "买方验收交付", exact: true }).click();
   const publishing = page.waitForResponse(response =>
     response.url().endsWith("/workspace/onboarding") && response.request().method() === "POST"
   );

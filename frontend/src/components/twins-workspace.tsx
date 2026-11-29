@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { CountedPage, DealListItem, Lifecycle, Stage } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
@@ -252,8 +253,9 @@ export function TwinsWorkspace() {
       <div className={styles.filters}>
         <label className={styles.search}><span className="sr-only">搜索机会</span><Icon name="search" size={18} /><input value={query} onChange={event => { resetPagination(); setQuery(event.target.value); }} placeholder="搜索买方、产品或机会" /></label>
         <CountrySelector label="按国家或地区筛选" value={country} onChange={changeCountry} />
-        <select value={stage} onChange={event => { resetPagination(); setStage(event.target.value as Stage | ""); }} aria-label="按商业阶段筛选">{stageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
-        <select value={status} onChange={event => { resetPagination(); setStatus(event.target.value as Lifecycle); }} aria-label="按状态筛选"><option value="active">未归档</option><option value="archived">已归档</option></select>
+        <Dropdown label="按商业阶段筛选" value={stage} onChange={value => { resetPagination(); setStage(value as Stage | ""); }} options={stageOptions} />
+        <Dropdown label="按状态筛选" value={status} onChange={value => { resetPagination(); setStatus(value as Lifecycle); }}
+          options={[{ value: "active", label: "未归档" }, { value: "archived", label: "已归档" }]} />
       </div>
       <div ref={listRef} className={styles.listScroll} role="region" aria-label="商机列表" aria-busy={loading} tabIndex={0} data-twin-list-scroll>
         <div className={styles.tableHeader} aria-hidden="true"><span>商机</span><span>评估建议</span><span>商业阶段</span><span>下一步</span><span>最近更新</span><span /></div>

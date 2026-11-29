@@ -1,15 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { Button, Icon } from "@/components/ui";
 import { RegionLabel } from "@/components/region-label";
-import { RecordSources } from "@/components/workspace-record-intake";
 import { regionCode, regionFlag, regionLabel } from "@/lib/display-format";
 import { ApiError, workspaceRecordApi } from "@/lib/product-api/client";
 import type { CompanyDetail, CompanySummary } from "@/lib/product-api/types";
-import { companyFileCategories, companyFilesHref, type CompanyFileCategory } from "@/lib/product-api/workspace-files";
 import type { WorkspaceRecord } from "@/lib/product-api/workspace-records";
 
 import styles from "./own-company.module.css";
@@ -28,11 +26,11 @@ const countryCodes = Array.from({ length: 26 * 26 }, (_, index) => String.fromCh
   65 + Math.floor(index / 26), 65 + index % 26,
 )).filter(code => regionCode(code) === code).sort((left, right) => regionLabel(left).localeCompare(regionLabel(right), "zh-CN"));
 
-function countryText(code: string) {
-  if (!code) return "未提供";
-  const flag = regionFlag(code);
-  return flag ? `${flag} ${regionLabel(code)}` : regionLabel(code);
+function countryOption(code: string) {
+  return { value: code, label: regionLabel(code), flag: regionFlag(code) };
 }
+
+const countryOptions = countryCodes.map(countryOption);
 
 function profileValues(manufacturer: CompanySummary, record?: WorkspaceRecord): Draft {
   const fields = Object.fromEntries(profileFields.map(field => [
@@ -50,11 +48,10 @@ function industryValues(value: string) {
   return [...new Set(value.split(/[\n、,，]+/).map(item => item.trim()).filter(Boolean))];
 }
 
-export function OwnCompanyProfile({ manufacturer, company, canEdit, canReadSources, onSaved }: {
+export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
   manufacturer: CompanySummary;
   company: CompanyDetail | null;
   canEdit: boolean;
-  canReadSources: boolean;
   onSaved: () => Promise<void>;
 }) {
   const [edit, setEdit] = useState<{ record: WorkspaceRecord; initial: Draft; draft: Draft } | null>(null);
@@ -123,7 +120,7 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, canReadSourc
       : <span>{values[field] || "—"}</span>;
   }
 
-  return <aside className={styles.panel} aria-labelledby="company-profile-title">
+  return <aside aria-labelledby="company-profile-title">
     <div className={styles.sectionHead}>
       <h2 id="company-profile-title">公司档案</h2>
       {canEdit && !edit ? <Button type="button" tone="quiet" className={styles.quietButton} disabled={busy} onClick={() => void startEdit()}>
@@ -138,11 +135,13 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, canReadSourc
         </div>
         <div className={styles.field}>
           <label htmlFor={edit ? "company-jurisdiction" : undefined}>国家/地区</label>
-          {edit ? <select id="company-jurisdiction" value={values.jurisdiction} onChange={event => change("jurisdiction", event.target.value)}>
-            <option value="">未提供</option>
-            {values.jurisdiction && !countryCodes.includes(values.jurisdiction) ? <option value={values.jurisdiction}>{countryText(values.jurisdiction)}</option> : null}
-            {countryCodes.map(code => <option key={code} value={code}>{countryText(code)}</option>)}
-          </select> : <span><RegionLabel value={values.jurisdiction} /></span>}
+          {edit ? <Dropdown id="company-jurisdiction" label="国家/地区" value={values.jurisdiction}
+            onChange={value => change("jurisdiction", value)}
+            options={[
+              { value: "", label: "未提供" },
+              ...(values.jurisdiction && !countryCodes.includes(values.jurisdiction) ? [countryOption(values.jurisdiction)] : []),
+              ...countryOptions,
+            ]} /> : <span><RegionLabel value={values.jurisdiction} /></span>}
         </div>
         <fieldset className={styles.field}>
           <legend>行业</legend>
@@ -155,11 +154,11 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, canReadSourc
             </label>)}
           </div> : <span>{selectedIndustries.join("、") || "—"}</span>}
         </fieldset>
-        <div className={styles.field}>
+        {edit || values.website ? <div className={styles.field}>
           <label htmlFor={edit ? "company-website" : undefined}>官网</label>
           {textField("website", "官网")}
-        </div>
-        <fieldset className={styles.field}>
+        </div> : null}
+        {edit || values.phone || values.email ? <fieldset className={styles.field}>
           <legend>联系方式</legend>
           {edit ? <>
             {textField("phone", "电话", "tel")}
@@ -167,29 +166,23 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, canReadSourc
           </> : <>
             {values.phone ? <span>{values.phone}</span> : null}
             {values.email ? <span>{values.email}</span> : null}
-            {!values.phone && !values.email ? <span>—</span> : null}
           </>}
-        </fieldset>
-        <div className={styles.field}>
+        </fieldset> : null}
+        {edit || values.address ? <div className={styles.field}>
           <label htmlFor={edit ? "company-address" : undefined}>公司地址</label>
           {textField("address", "公司地址")}
-        </div>
-        <details className={styles.additionalFields}>
-          <summary>其他公司信息</summary>
-          <div className={styles.fields}>
-            <div className={styles.field}>
-              <label htmlFor={edit ? "company-description" : undefined}>公司简介</label>
-              {edit ? <textarea id="company-description" rows={3} maxLength={500} value={values.description}
-                onChange={event => change("description", event.target.value)} /> : <span>{values.description || "—"}</span>}
-            </div>
-            {(Object.entries(details) as [keyof typeof details, string][]).map(([field, label]) =>
-              <div key={field} className={styles.field}>
-                <label htmlFor={edit ? `company-${field}` : undefined}>{label}</label>
-                {textField(field, label)}
-              </div>,
-            )}
-          </div>
-        </details>
+        </div> : null}
+        {edit || values.description ? <div className={styles.field}>
+          <label htmlFor={edit ? "company-description" : undefined}>公司简介</label>
+          {edit ? <textarea id="company-description" rows={3} maxLength={500} value={values.description}
+            onChange={event => change("description", event.target.value)} /> : <span>{values.description}</span>}
+        </div> : null}
+        {(Object.entries(details) as [keyof typeof details, string][]).filter(([field]) => edit || values[field]).map(([field, label]) =>
+          <div key={field} className={styles.field}>
+            <label htmlFor={edit ? `company-${field}` : undefined}>{label}</label>
+            {textField(field, label)}
+          </div>,
+        )}
       </fieldset>
       {error ? <p role="alert" className={styles.formError}>{error}</p> : null}
       {edit ? <div className={styles.formActions}>
@@ -198,30 +191,8 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, canReadSourc
       </div> : null}
     </form>
 
-    <section className={styles.files} aria-labelledby="company-files-title">
-      <div className={styles.sectionHead}>
-        <h2 id="company-files-title">公司文件</h2>
-        <Link className={styles.allFiles} href={companyFilesHref(manufacturer.id)}>查看全部 <Icon name="arrow" size={16} /></Link>
-      </div>
-      <ul className={styles.folderList}>
-        {(Object.entries(companyFileCategories) as [CompanyFileCategory, string][]).map(([category, name]) => <li key={category}>
-          <Link href={companyFilesHref(manufacturer.id, category)}>
-            <span className={styles.folderIcon} aria-hidden="true" />{name}
-          </Link>
-        </li>)}
-      </ul>
-    </section>
     {company?.identifiers.length ? <ul className={styles.identifiers}>
       {company.identifiers.map(identifier => <li key={`${identifier.scheme}:${identifier.value}`}>{identifier.scheme} · {identifier.value}</li>)}
     </ul> : null}
-    {canReadSources ? <RecordSources kind="company" recordId={manufacturer.id} /> : null}
-    {Object.values(manufacturer.profile_details ?? {}).some(detail => detail.sources.length > 0) ? <details className={styles.additionalFields}>
-      <summary>公司资料来源</summary>
-      <ul className={styles.identifiers}>
-        {Object.entries(manufacturer.profile_details ?? {}).flatMap(([field, detail]) => detail.sources.map(source =>
-          <li key={`${field}:${source.document_id}:${source.page}`}>{source.filename} · 第 {source.page} 页 · {source.quote}</li>,
-        ))}
-      </ul>
-    </details> : null}
   </aside>;
 }

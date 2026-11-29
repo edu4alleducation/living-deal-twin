@@ -1,0 +1,86 @@
+.root {
+  position: relative;
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  color: #f1f6ff;
+}
+
+.root > .control {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 2.625rem;
+  padding: .35rem 1.75rem .35rem .62rem;
+  border: 1px solid #abbfd034;
+  border-radius: .375rem;
+  background: #111e2f;
+  color: inherit;
+  box-shadow: none;
+  font: inherit;
+  text-align: start;
+}
+
+.root > .control:focus {
+  border-color: #1688ff;
+  outline: none;
+  box-shadow: 0 0 .65rem #1688ff45;
+}
+
+.root > button.control { cursor: pointer; }
+.root:has(> .flag) > .control { padding-inline-start: 2rem; }
+.root[data-disabled="true"] { opacity: .55; }
+.root > .control:disabled { cursor: not-allowed; }
+
+.value {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.flag, .chevron {
+  position: absolute;
+  top: 50%;
+  pointer-events: none;
+}
+
+.flag, .optionFlag {
+  font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
+  font-size: .92rem;
+  line-height: 1;
+}
+
+.flag { inset-inline-start: .62rem; transform: translateY(-50%); }
+.chevron { inset-inline-end: .62rem; color: #aabbd1; transform: translateY(-50%) rotate(90deg); line-height: 0; }
+
+.options {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #abbfd034;
+  border-radius: .5rem;
+  padding: .25rem;
+  background: #152235;
+  color: #f1f6ff;
+  font: inherit;
+  box-shadow: 0 .65rem 1.5rem #0007;
+}
+
+.options [role="option"] {
+  display: flex;
+  gap: .5rem;
+  align-items: center;
+  padding: .5rem;
+  border-radius: .25rem;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.options [aria-selected="true"] { background: #1688ff25; }
+.options [role="option"]:not([aria-disabled="true"]):hover,
+.options [data-active="true"] { background: #1688ff40; }
+.options [aria-disabled="true"] { opacity: .55; cursor: not-allowed; }
+.empty { display: block; padding: .55rem; color: #aabbd1; }

@@ -2,7 +2,8 @@
 
 import { useId, useState } from "react";
 
-import { Button, fieldClass } from "@/components/ui";
+import { Dropdown } from "@/components/dropdown";
+import { Button } from "@/components/ui";
 import type { DealDetail } from "@/lib/product-api/types";
 
 import styles from "./twin-detail-sections.module.css";
@@ -80,12 +81,10 @@ export function BuyerClearanceEmail({ deal }: { deal: DealDetail }) {
     <summary>起草邮件向买方索取</summary>
     <div className={styles.emailControls}>
       <label htmlFor={languageId}>邮件语言</label>
-      <select id={languageId} className={fieldClass()} value={language} onChange={(event) => {
-        setLanguage(event.target.value as DraftLanguage);
+      <Dropdown id={languageId} label="邮件语言" value={language} onChange={value => {
+        setLanguage(value as DraftLanguage);
         setStatus("");
-      }}>
-        {Object.entries(languages).map(([code, label]) => <option key={code} value={code} lang={code}>{label}</option>)}
-      </select>
+      }} options={Object.entries(languages).map(([code, label]) => ({ value: code, label, lang: code }))} />
       <Button type="button" tone="quiet" onClick={() => void copyEmail()}>复制邮件</Button>
       {status ? <span role="status">{status}</span> : null}
     </div>

@@ -63,7 +63,6 @@
   background: rgb(174 191 218 / 0.15);
 }
 .workspace :global(input:not([type="checkbox"]):not([type="radio"]):not([type="file"])),
-.workspace :global(select),
 .workspace :global(textarea) {
   border-color: var(--line);
   border-radius: 6px;
@@ -71,7 +70,6 @@
   color: var(--text);
 }
 .workspace :global(input:not([type="checkbox"]):not([type="radio"]):not([type="file"])):focus,
-.workspace :global(select):focus,
 .workspace :global(textarea):focus {
   border-color: rgb(57 139 255 / 0.8);
   background: rgb(174 191 218 / 0.12);
@@ -352,9 +350,6 @@
   color: var(--text);
   font-size: 14px;
 }
-.ownerField :global(select) {
-  width: 100%;
-}
 .workflowOptions {
   display: flex;
   flex-wrap: wrap;
@@ -579,7 +574,7 @@
     font-size: 14px;
     line-height: 22px;
   }
-  .disclosure :global(.product-field),.disclosure :global(input),.disclosure :global(select) {
+  .disclosure :global(.product-field),.disclosure :global(input) {
     min-height: 38px;
     padding-block: 5px;
   }
@@ -616,10 +611,6 @@
     align-items: center;
     font-size: 18px;
     gap: 0;
-  }
-  .ownerField :global(select) {
-    min-height: 39px;
-    font-size: 18px;
   }
   .workflowOptions {
     gap: 20px 60px;

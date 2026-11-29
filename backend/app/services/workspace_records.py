@@ -14,6 +14,7 @@ from app.api.schemas import StrictModel
 from app.auth import Identity
 from app.db.models import Company, Product, Workspace
 from app.errors import APIError
+from app.services.company_knowledge import visible_partner
 from app.services.delivery import lock_workspace
 
 Kind = Literal["company", "product"]
@@ -165,7 +166,10 @@ def company_matches(db: Session, workspace_id: UUID, name: str) -> list[Company]
     return [
         row
         for row in db.scalars(
-            select(Company).where(Company.workspace_id == workspace_id).order_by(Company.id)
+            select(Company).where(
+                Company.workspace_id == workspace_id,
+                visible_partner(db),
+            ).order_by(Company.id)
         )
         if normalize(row.legal_name) == key
     ]

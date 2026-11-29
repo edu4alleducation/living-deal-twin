@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { Button, fieldClass, Icon } from "@/components/ui";
 import { IntakeDialog } from "@/components/workspace-record-intake";
 import { ApiError, productApi, workspaceRecordApi } from "@/lib/product-api/client";
@@ -26,6 +27,7 @@ const workflows: Record<string, string> = {
 
 function PartnerDealDialog({ company, close }: { company: CompanyDetail; close: () => void }) {
   const router = useRouter();
+  const workflowId = useId();
   const [title, setTitle] = useState("");
   const [market, setMarket] = useState(company.jurisdiction ?? "");
   const [role, setRole] = useState<"buyer" | "distributor" | "partner">("partner");
@@ -50,6 +52,11 @@ function PartnerDealDialog({ company, close }: { company: CompanyDetail; close: 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy || !knowledge?.manufacturer || !title.trim() || !market.trim()) return;
+    if (workflowOptions.length && !workflow) {
+      setError("请选择业务流程。");
+      document.getElementById(workflowId)?.focus();
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -77,18 +84,27 @@ function PartnerDealDialog({ company, close }: { company: CompanyDetail; close: 
       <div className={styles.grid}>
         <label className={styles.field}><span>商机名称</span><input className={fieldClass()} value={title} onChange={(event) => setTitle(event.target.value)} required maxLength={500} disabled={busy} /></label>
         <label className={styles.field}><span>目标市场</span><input className={fieldClass()} value={market} onChange={(event) => setMarket(event.target.value)} required maxLength={120} disabled={busy} /></label>
-        <label className={styles.field}><span>交易角色</span><select className={fieldClass()} value={role} onChange={(event) => setRole(event.target.value as typeof role)} disabled={busy}>
-          <option value="partner">合作伙伴</option><option value="buyer">买方</option><option value="distributor">经销商</option>
-        </select></label>
-        <label className={styles.field}><span>产品</span><select className={fieldClass()} value={product} onChange={(event) => setProduct(event.target.value)} disabled={busy}>
-          <option value="">暂未确定</option>
-          {knowledge?.products.map((item) => <option key={item.id} value={item.id}>{item.sku} · {item.name}</option>)}
-        </select></label>
-        {workflowOptions.length ? <label className={styles.field}><span>业务流程</span>
-          <select className={fieldClass()} value={workflow} onChange={(event) => setWorkflow(event.target.value)} disabled={busy} required>
-            <option value="">请选择流程</option>
-            {workflowOptions.map((key) => <option key={key} value={key}>{workflows[key] ?? key}</option>)}
-          </select>
+        <label className={styles.field}><span>交易角色</span>
+          <Dropdown label="交易角色" value={role} onChange={value => setRole(value as typeof role)} disabled={busy}
+            options={[
+              { value: "partner", label: "合作伙伴" },
+              { value: "buyer", label: "买方" },
+              { value: "distributor", label: "经销商" },
+            ]} />
+        </label>
+        <label className={styles.field}><span>产品</span>
+          <Dropdown label="产品" value={product} onChange={setProduct} disabled={busy}
+            options={[
+              { value: "", label: "暂未确定" },
+              ...(knowledge?.products ?? []).map(item => ({ value: item.id, label: `${item.sku} · ${item.name}` })),
+            ]} />
+        </label>
+        {workflowOptions.length ? <label className={styles.field} htmlFor={workflowId}><span>业务流程</span>
+          <Dropdown id={workflowId} label="业务流程" value={workflow} onChange={setWorkflow} disabled={busy} required
+            options={[
+              { value: "", label: "请选择流程" },
+              ...workflowOptions.map(key => ({ value: key, label: workflows[key] ?? key })),
+            ]} />
         </label> : null}
       </div>
       {knowledge && !knowledge.manufacturer ? <p role="status">请先在「我们公司」添加制造商档案。</p> : null}

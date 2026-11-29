@@ -2,23 +2,29 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type RefObject } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type RefObject } from "react";
 
+import { Dropdown } from "@/components/dropdown";
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { RecordIntakeButton, RecordSources } from "@/components/workspace-record-intake";
 import { WorkspaceOnboarding } from "@/components/workspace-onboarding";
 import { PageEntrance } from "@/components/page-entrance";
 import { ApiError, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
+import { companyFileCategories, companyFilesHref, type CompanyFileCategory } from "@/lib/product-api/workspace-files";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { Button, EmptyState, ErrorState, fieldClass, formatDate, Icon, LoadingBlock, StatusPill } from "@/components/ui";
 import { OwnCompanyProfile } from "@/components/own-company-profile";
 
 import styles from "./knowledge-workspace.module.css";
 import companyStyles from "./own-company.module.css";
+import workspaceStyles from "@/app/compliance/workspace.module.css";
+import libraryStyles from "@/app/compliance/library.module.css";
 
 const MAX_UPLOAD_BYTES = 6_000_000;
 type ProductTab = "overview" | "specifications" | "documents" | "pending";
+const companyTabs = { products: "产品", files: "公司文件" } as const;
+type CompanyTab = keyof typeof companyTabs;
 
 function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
@@ -141,7 +147,17 @@ function evidenceLabel(evidence: Evidence | undefined, index: number) {
 }
 
 export function KnowledgeWorkspace() {
-  return <WorkspaceShell active="/knowledge" title="我们公司" description="管理公司资料与产品目录"><CompanyOverview /></WorkspaceShell>;
+  return <WorkspaceShell active="/knowledge">
+    <div className={workspaceStyles.workspace}>
+      <header className={workspaceStyles.heading}>
+        <div>
+          <h1>我们公司</h1>
+          <p>管理公司资料与产品目录</p>
+        </div>
+      </header>
+      <CompanyOverview />
+    </div>
+  </WorkspaceShell>;
 }
 
 export function ProductKnowledgeWorkspace({ productId }: { productId: string }) {
@@ -159,6 +175,8 @@ function ProductContextHeader() {
 function CompanyOverview() {
   const sessionState = useSession();
   const initialKnowledge = peekApiRead("getKnowledge");
+  const tabId = useId();
+  const [tab, setTab] = useState<CompanyTab>("products");
   const [query, setQuery] = useState("");
   const [knowledge, setKnowledge] = useState<Knowledge | null>(() => initialKnowledge ?? null);
   const [company, setCompany] = useState<CompanyDetail | null>(null);
@@ -235,24 +253,57 @@ function CompanyOverview() {
         {error ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={retryKnowledge}><Icon name="refresh" size={13} />刷新</Button></div> : null}
       </div> : null}
 
-      <section className={companyStyles.catalogue} aria-label="公司档案与产品目录">
+      <div className={workspaceStyles.layout}>
         <OwnCompanyProfile key={manufacturer.id} manufacturer={manufacturer} company={companyDetails}
-          canEdit={canEditCompany} canReadSources={sessionState.source === "backend"} onSaved={loadKnowledge} />
-        <section className={companyStyles.panel} aria-labelledby="products-title">
-          <div className={companyStyles.sectionHead}>
-            <h2 id="products-title">产品目录</h2>
-            {canEditProducts ? <RecordIntakeButton kind="product" manufacturerId={manufacturer.id} label="添加产品"
-              primary triggerClassName={companyStyles.primaryButton} onSaved={() => { void loadKnowledge(); }} /> : null}
+          canEdit={canEditCompany} onSaved={loadKnowledge} />
+        <section className={libraryStyles.library} aria-label="公司产品与文件">
+          <div className={`${libraryStyles.tabs} ${companyStyles.tabs}`} role="tablist" aria-label="公司资料">
+            {(Object.entries(companyTabs) as [CompanyTab, string][]).map(([value, label]) => (
+              <button key={value} type="button" role="tab" id={`${tabId}-${value}`}
+                aria-selected={tab === value} aria-controls={`${tabId}-panel`} tabIndex={tab === value ? 0 : -1}
+                onClick={() => setTab(value)} onKeyDown={event => {
+                  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+                  event.preventDefault();
+                  const next = event.key === "Home" ? "products" : event.key === "End" ? "files"
+                    : value === "products" ? "files" : "products";
+                  setTab(next);
+                  document.getElementById(`${tabId}-${next}`)?.focus();
+                }}>{label}</button>
+            ))}
           </div>
-          <div className={companyStyles.search}>
-            <Icon name="search" size={19} />
-            <input type="search" aria-label="搜索产品" placeholder="搜索产品" value={query} onChange={event => setQuery(event.target.value)} />
+          <div className={companyStyles.tabPanel} role="tabpanel" id={`${tabId}-panel`} aria-labelledby={`${tabId}-${tab}`} tabIndex={0}>
+            {tab === "products" ? <>
+              <div className={companyStyles.productToolbar}>
+                <label className={libraryStyles.search}>
+                  <Icon name="search" size={16} />
+                  <input type="search" aria-label="搜索产品" placeholder="搜索产品" value={query} onChange={event => setQuery(event.target.value)} />
+                </label>
+                {canEditProducts ? <RecordIntakeButton kind="product" manufacturerId={manufacturer.id} label="添加产品"
+                  primary triggerClassName={companyStyles.primaryButton} onSaved={() => { void loadKnowledge(); }} /> : null}
+              </div>
+              <ProductCatalogue products={knowledge.products} query={query} canEdit={canEditProducts} onSaved={loadKnowledge} />
+            </> : <CompanyFolders companyId={manufacturer.id} />}
           </div>
-          <ProductCatalogue products={knowledge.products} query={query} canEdit={canEditProducts} onSaved={loadKnowledge} />
         </section>
-      </section>
+      </div>
     </div>
   </PageEntrance>;
+}
+
+function CompanyFolders({ companyId }: { companyId: string }) {
+  return <>
+    <ul className={companyStyles.folderList}>
+      {(Object.entries(companyFileCategories) as [CompanyFileCategory, string][]).map(([category, name]) => (
+        <li key={category}>
+          <Link href={companyFilesHref(companyId, category)}>
+            <span className={companyStyles.folderIcon} aria-hidden="true" />
+            {name}
+          </Link>
+        </li>
+      ))}
+    </ul>
+    <Link className={companyStyles.allFiles} href={companyFilesHref(companyId)}>查看全部 <Icon name="arrow" size={16} /></Link>
+  </>;
 }
 
 const productPhotos: Record<string, string> = {
@@ -725,7 +776,10 @@ function AcceptedFactRow({ claim, canReview, busy, correctionOpen, correctionDra
 }
 
 function CorrectionForm({ claim, busy, draft, evidenceById, onDraft, onSubmit, onClose }: { claim: Claim; busy: boolean; draft: CorrectionDraft; evidenceById: Record<string, Evidence>; onDraft: (draft: CorrectionDraft) => void; onSubmit: () => void; onClose: () => void }) {
-  return <><div className={styles.formGrid}><label className={styles.formLabel}>规格名称<input value={draft.attribute} onChange={(event) => onDraft({ ...draft, attribute: event.target.value })} className={`${fieldClass()} mt-2`} /></label><label className={styles.formLabel}>新数值<input value={draft.value} onChange={(event) => onDraft({ ...draft, value: event.target.value })} className={`${fieldClass()} mt-2`} /></label><label className={styles.formLabel}>单位<input value={draft.unit} onChange={(event) => onDraft({ ...draft, unit: event.target.value })} className={`${fieldClass()} mt-2`} /></label></div><label className={styles.formLabel}>依据来源<select value={draft.evidenceId} onChange={(event) => onDraft({ ...draft, evidenceId: event.target.value })} className={`${fieldClass()} mt-2`} aria-label="更正依据来源">{claim.evidence_ids.length ? claim.evidence_ids.map((evidenceId, index) => <option key={evidenceId} value={evidenceId}>{evidenceLabel(evidenceById[evidenceId], index)}</option>) : <option value="">没有可选来源</option>}</select></label><label className={styles.formLabel}>更正理由<textarea value={draft.reason} onChange={(event) => onDraft({ ...draft, reason: event.target.value })} className={`${fieldClass()} mt-2 min-h-16 resize-y`} /></label><Button className="signal-button" disabled={busy || !claim.evidence_ids.length} onClick={onSubmit}><Icon name="check" size={13} />提交更正候选</Button><Button tone="quiet" className="signal-button" disabled={busy} onClick={onClose}>取消</Button></>;
+  return <><div className={styles.formGrid}><label className={styles.formLabel}>规格名称<input value={draft.attribute} onChange={(event) => onDraft({ ...draft, attribute: event.target.value })} className={`${fieldClass()} mt-2`} /></label><label className={styles.formLabel}>新数值<input value={draft.value} onChange={(event) => onDraft({ ...draft, value: event.target.value })} className={`${fieldClass()} mt-2`} /></label><label className={styles.formLabel}>单位<input value={draft.unit} onChange={(event) => onDraft({ ...draft, unit: event.target.value })} className={`${fieldClass()} mt-2`} /></label></div><label className={styles.formLabel}>依据来源<Dropdown label="更正依据来源" value={draft.evidenceId} onChange={value => onDraft({ ...draft, evidenceId: value })} className="mt-2"
+      options={claim.evidence_ids.length
+        ? claim.evidence_ids.map((evidenceId, index) => ({ value: evidenceId, label: evidenceLabel(evidenceById[evidenceId], index) }))
+        : [{ value: "", label: "没有可选来源" }]} /></label><label className={styles.formLabel}>更正理由<textarea value={draft.reason} onChange={(event) => onDraft({ ...draft, reason: event.target.value })} className={`${fieldClass()} mt-2 min-h-16 resize-y`} /></label><Button className="signal-button" disabled={busy || !claim.evidence_ids.length} onClick={onSubmit}><Icon name="check" size={13} />提交更正候选</Button><Button tone="quiet" className="signal-button" disabled={busy} onClick={onClose}>取消</Button></>;
 }
 
 function DocumentsPanel({ documents, detailsLoading, detailsError, canUpload, busyAction, fileInputRef, onFileSelected, onOpen, onRetry }: { documents: DocumentSummary[]; detailsLoading: boolean; detailsError: string | null; canUpload: boolean; busyAction: string | null; fileInputRef: RefObject<HTMLInputElement | null>; onFileSelected: (event: ChangeEvent<HTMLInputElement>) => void; onOpen: (document: DocumentSummary) => void; onRetry: () => void }) {
@@ -772,7 +826,10 @@ function ClaimCard({ claim, canReview, busy, reviewOpen, correctionOpen, reviewR
     {claim.evidence_ids.length ? <div className={styles.evidenceButtons}>{claim.evidence_ids.map((evidenceId, index) => <button key={evidenceId} type="button" onClick={() => onEvidence(evidenceId)} disabled={evidenceLoadingId === evidenceId} className={`${styles.evidenceButton} signal-button`}><Icon name="quote" size={12} />{evidenceLoadingId === evidenceId ? "读取中…" : evidenceLabel(evidenceById[evidenceId], index)}</button>)}</div> : null}
     {claim.reviewed_at ? <p className={styles.claimReviewed}>最近处理：{formatDate(claim.reviewed_at, true)}</p> : null}
     {proposed && canReview ? <div className={styles.claimControls}>{reviewOpen ? <><label className={styles.formLabel}>复核理由<textarea value={reviewReason} onChange={(event) => onReviewReason(event.target.value)} className={`${fieldClass()} mt-2 min-h-20 resize-y`} /></label><Button className="signal-button" disabled={busy} onClick={() => onReview("accept")}><Icon name="check" size={13} />接受</Button><Button tone="danger" className="signal-button" disabled={busy} onClick={() => onReview("reject")}>拒绝</Button><Button tone="quiet" className="signal-button" disabled={busy} onClick={onClose}>取消</Button></> : <Button tone="quiet" className="signal-button min-h-8 px-3 py-1.5 text-[11px]" onClick={onReviewStart}><Icon name="shield" size={13} />打开复核</Button>}</div> : null}
-    {!proposed && claim.status === "accepted" && canReview ? <div className={styles.claimControls}>{correctionOpen ? <><div className={styles.formGrid}><label className={styles.formLabel}>规格名称<input value={correctionDraft.attribute} onChange={(event) => onCorrectionDraft({ ...correctionDraft, attribute: event.target.value })} className={`${fieldClass()} mt-2`} /></label><label className={styles.formLabel}>新数值<input value={correctionDraft.value} onChange={(event) => onCorrectionDraft({ ...correctionDraft, value: event.target.value })} className={`${fieldClass()} mt-2`} /></label><label className={styles.formLabel}>单位<input value={correctionDraft.unit} onChange={(event) => onCorrectionDraft({ ...correctionDraft, unit: event.target.value })} className={`${fieldClass()} mt-2`} /></label></div><label className={styles.formLabel}>依据来源<select value={correctionDraft.evidenceId} onChange={(event) => onCorrectionDraft({ ...correctionDraft, evidenceId: event.target.value })} className={`${fieldClass()} mt-2`} aria-label="更正依据来源">{claim.evidence_ids.length ? claim.evidence_ids.map((evidenceId, index) => <option key={evidenceId} value={evidenceId}>{evidenceLabel(evidenceById[evidenceId], index)}</option>) : <option value="">没有可选来源</option>}</select></label><label className={styles.formLabel}>更正理由<textarea value={correctionDraft.reason} onChange={(event) => onCorrectionDraft({ ...correctionDraft, reason: event.target.value })} className={`${fieldClass()} mt-2 min-h-16 resize-y`} /></label><Button className="signal-button" disabled={busy || !claim.evidence_ids.length} onClick={onSubmitCorrection}><Icon name="check" size={13} />提交更正候选</Button><Button tone="quiet" className="signal-button" disabled={busy} onClick={onClose}>取消</Button></> : <Button tone="quiet" className="signal-button min-h-8 px-3 py-1.5 text-[11px]" onClick={onCorrectionStart}><Icon name="edit" size={13} />提交更正</Button>}</div> : null}
+    {!proposed && claim.status === "accepted" && canReview ? <div className={styles.claimControls}>{correctionOpen ? <><div className={styles.formGrid}><label className={styles.formLabel}>规格名称<input value={correctionDraft.attribute} onChange={(event) => onCorrectionDraft({ ...correctionDraft, attribute: event.target.value })} className={`${fieldClass()} mt-2`} /></label><label className={styles.formLabel}>新数值<input value={correctionDraft.value} onChange={(event) => onCorrectionDraft({ ...correctionDraft, value: event.target.value })} className={`${fieldClass()} mt-2`} /></label><label className={styles.formLabel}>单位<input value={correctionDraft.unit} onChange={(event) => onCorrectionDraft({ ...correctionDraft, unit: event.target.value })} className={`${fieldClass()} mt-2`} /></label></div><label className={styles.formLabel}>依据来源<Dropdown label="更正依据来源" value={correctionDraft.evidenceId} onChange={value => onCorrectionDraft({ ...correctionDraft, evidenceId: value })} className="mt-2"
+      options={claim.evidence_ids.length
+        ? claim.evidence_ids.map((evidenceId, index) => ({ value: evidenceId, label: evidenceLabel(evidenceById[evidenceId], index) }))
+        : [{ value: "", label: "没有可选来源" }]} /></label><label className={styles.formLabel}>更正理由<textarea value={correctionDraft.reason} onChange={(event) => onCorrectionDraft({ ...correctionDraft, reason: event.target.value })} className={`${fieldClass()} mt-2 min-h-16 resize-y`} /></label><Button className="signal-button" disabled={busy || !claim.evidence_ids.length} onClick={onSubmitCorrection}><Icon name="check" size={13} />提交更正候选</Button><Button tone="quiet" className="signal-button" disabled={busy} onClick={onClose}>取消</Button></> : <Button tone="quiet" className="signal-button min-h-8 px-3 py-1.5 text-[11px]" onClick={onCorrectionStart}><Icon name="edit" size={13} />提交更正</Button>}</div> : null}
     {!canReview ? <p className={styles.claimPermission}>当前角色没有事实复核权限。</p> : null}
   </article>;
 }
