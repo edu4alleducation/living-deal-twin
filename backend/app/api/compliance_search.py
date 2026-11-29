@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import replace
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import Field
@@ -279,6 +280,21 @@ def compliance_filters(
     )
 
 
+def _library_reference(reference: dict[str, Any]) -> bool:
+    if reference.get("kind") == "pdf":
+        return True
+    title = str(reference.get("title") or "").casefold()
+    source = reference.get("source", [])
+    path = urlsplit(source[1]).path.casefold() if (
+        isinstance(source, (list, tuple)) and len(source) > 1 and isinstance(source[1], str)
+    ) else ""
+    return (
+        not title.endswith("准入查询") and "常见问题" not in title
+        and "/access-to-markets/" not in path
+        and not any(part.startswith("faq") for part in path.split("/"))
+    )
+
+
 def search_reference_documents(
     db: Session,
     identity: Identity,
@@ -305,6 +321,7 @@ def search_reference_documents(
                 for (scope, kind), reference in record.official_variants.items()
                 if (sector is None or kind in (None, sector))
                 and (market is None or scope == market or (scope == "EU" and market in EU))
+                and _library_reference(reference)
             ]
             if variants:
                 _, primary = min(variants, key=lambda item: item[0])

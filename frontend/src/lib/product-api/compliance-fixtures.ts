@@ -611,6 +611,13 @@ export function searchComplianceFixtures(input: ComplianceFixtureSearchInput): C
   return paged(items, params);
 }
 
+function libraryReference(entry: Entry) {
+  if (entry.kind === "pdf") return true;
+  const pathname = entry.source[1]?.split(/[?#]/, 1)[0].toLowerCase() ?? "";
+  return !entry.title.endsWith("准入查询") && !entry.title.includes("常见问题")
+    && !pathname.includes("/access-to-markets/") && !pathname.split("/").some(part => part.startsWith("faq"));
+}
+
 export function searchComplianceReferences(input: ComplianceReferenceSearchInput): ComplianceSearchResult {
   const params = input.params ?? {};
   if (!params.official && !text(params.q) && !text(params.country) && !params.industry) return paged([], params);
@@ -620,7 +627,7 @@ export function searchComplianceReferences(input: ComplianceReferenceSearchInput
     const country = normalizeComplianceCountry(params.country);
     const items = [...collection.candidates.values()].flatMap(candidate => {
       const variants = candidate.officialVariants?.filter(item =>
-        (!industry || item.industry === industry) && (!country || item.country === country ||
+        libraryReference(item.entry) && (!industry || item.industry === industry) && (!country || item.country === country ||
           (item.country === "EU" && euMarkets.has(country)))) ?? [];
       const selected = variants.find(item => item.country === country) ?? variants[0];
       if (!selected) return [];

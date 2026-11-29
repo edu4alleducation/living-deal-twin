@@ -47,6 +47,8 @@ void main() {
   float neutral = dot(base, vec3(.2126,.7152,.0722));
   vec3 color = mix(base, vec3(neutral), .03) * vec3(.94,.98,1.01);
   color = color * (.50 + .72 * light) + vec3(.009,.026,.042);
+  float water = smoothstep(.012,.073,base.b-base.r) * (1.0-smoothstep(.18,.52,neutral));
+  color = mix(color, color * vec3(.60,1.05,1.42) + vec3(0.0,.012,.045), water * .68);
   color = mix(color, vec3(.35,.55,.78), line.a * (.10 + .13 * light));
   color = mix(color, vec3(.025,.40,1.0), selected.a * .85);
   float highlight = pow(max(0.0, dot(n, normalize(vec3(-.36,.41,.86)))), 12.0);
@@ -58,9 +60,13 @@ const atmosphere = `
 varying vec3 worldNormal;
 void main() {
   vec3 n = normalize(worldNormal);
-  float ring = pow(max(0.0, 1.0 + n.z), 7.0);
-  float light = .58 + .42 * smoothstep(-.7,.75, dot(n, vec3(-.7,.55,.3)));
-  gl_FragColor = vec4(.22,.76,1., ring * light * .80);
+  float radius = length(n.xy);
+  float distanceToRim = abs(radius - .93);
+  float rim = exp(-pow(distanceToRim / .018, 2.0));
+  float haze = exp(-pow(distanceToRim / .048, 2.0));
+  float falloff = 1.0 - smoothstep(.976, 1.0, radius);
+  float light = .65 + .35 * smoothstep(-.8,.8, dot(n, vec3(-.7,.55,.3)));
+  gl_FragColor = vec4(.18,.72,1., (rim * .45 + haze * .25) * falloff * light);
 }`;
 
 function vector([lon, lat]: readonly [number, number]) {
@@ -156,10 +162,11 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
     scene.add(globe);
     const glowMaterial = new THREE.ShaderMaterial({
       vertexShader: vertex, fragmentShader: atmosphere,
-      side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending,
     });
     const glow = new THREE.Mesh(geometry, glowMaterial);
-    glow.scale.setScalar(1.047);
+    glow.scale.setScalar(1.075);
+    glow.renderOrder = 1;
     scene.add(glow);
 
     const ray = new THREE.Raycaster();
@@ -262,7 +269,7 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
       if (!host) return;
       width = host.clientWidth;
       height = host.clientHeight;
-      const scale = Math.min(width, height) / 2.20;
+      const scale = Math.min(width, height) / 2.48;
       if (!scale) return;
       camera.left = -width / (2 * scale);
       camera.right = -camera.left;

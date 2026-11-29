@@ -72,12 +72,12 @@ test("Norway exposes authoritative country sources and sector-specific guidance"
   const references = page.getByRole("region", { name: "合规资料结果" });
   await expect(references.locator('a[href="https://www.toll.no/en/corporate/import/import-guide-for-beginners"]')).toBeVisible();
   await expect(references.locator('a[href="https://www.efta.int/eea/policy-areas/goods"]')).toBeVisible();
-  await expect(references.getByText("机械与泵准入查询", { exact: true }).first()).toBeVisible();
+  await expect(references.getByText(/准入查询|Access2Markets/)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("norway-official-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("combobox", { name: "行业" }).selectOption("electrical");
-  await expect(references.getByText("电气设备准入查询", { exact: true }).first()).toBeVisible();
-  await expect(references.getByText("机械与泵准入查询", { exact: true })).toHaveCount(0);
+  await expect(references.getByRole("link", { name: /查看 PDF · Digitoll/ })).toBeVisible();
+  await expect(references.getByRole("link", { name: /查看 PDF · 适用清水泵/ })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
   await page.getByRole("region", { name: "合规资料结果" }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("norway-official-mobile.png") });
@@ -115,7 +115,7 @@ test("drag, zoom and country selection work on the rendered globe", async ({ pag
   await expect(marker).toBeVisible();
   const initial = await markerPosition();
   const box = (await canvas.boundingBox())!;
-  const radius = Math.min(box.width, box.height) / 2.2;
+  const radius = Math.min(box.width, box.height) / 2.48;
   // Use an exposed point in France beside the nearby company markers.
   await canvas.click({ position: { x: box.width / 2 - .13 * radius, y: box.height / 2 } });
   await expect(page.getByRole("combobox", { name: "搜索国家或地区" })).toHaveValue("法国");
@@ -228,4 +228,16 @@ test("document count previews linked deals and opens the selected Twin", async (
   await expect(dealLink).toHaveCount(1);
   await dealLink.click();
   await expect(page).toHaveURL(new RegExp("/twins/" + twin.id));
+});
+
+test("official lists hold back FAQ and lookup portals while keeping publisher PDFs", async ({ page }) => {
+  const request = async (country: string, industry: string) => {
+    const response = await page.request.get(`/api/v1/compliance/library/references?official=true&country=${country}&industry=${industry}&page_size=50`);
+    expect(response.ok()).toBeTruthy();
+    return response.json() as Promise<{items: Array<{reference: Entry}>}>;
+  };
+  const [nl, mo] = await Promise.all([request("NL", "machinery"), request("MO", "electrical")]);
+  expect(nl.items.filter(item => item.reference.kind === "pdf")).toHaveLength(5);
+  expect(nl.items.some(item => item.reference.title.endsWith("准入查询"))).toBe(false);
+  expect(mo.items.some(item => /\/faq(?:[/?]|$)/i.test(item.reference.source[1]))).toBe(false);
 });

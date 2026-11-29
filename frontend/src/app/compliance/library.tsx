@@ -186,7 +186,7 @@ function DocumentRow({ item, canEdit, onManage }: {
   const localPdf = item.document_type === "uploaded_pdf" && item.sources.map(documentFile).find(Boolean);
   const primary = safeSourceUrl(reference?.source?.[1])
     ?? (localPdf || item.sources.map(source => safeSourceUrl(source.url)).find(Boolean));
-  const publisher = reference?.source?.[0];
+  const publisher = reference?.source?.[0]?.replace(/\s*[·—–-]+\s*Access2Markets\s*$/i, "");
   const twins = Array.from(new Map(item.twins.map(twin => [twin.id, twin])).values());
   const publisherPage = safeSourceUrl(reference?.alternate?.[1]);
   const management = canEdit && item.in_workspace;
