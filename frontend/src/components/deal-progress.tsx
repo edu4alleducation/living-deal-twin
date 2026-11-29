@@ -146,7 +146,7 @@ function decisionText(node: Milestone) {
 }
 
 export function DealProgress({
-  deal, items, loading, error, hasMore, nextStep, delivery, order, onRetry, onLoadMore, onEvidence, onOpenContext, children, compact = false,
+  deal, items, loading, error, hasMore, nextStep, delivery, order, onRetry, onLoadMore, onEvidence, onOpenContext, children,
 }: {
   deal: DealDetail;
   items: Activity[];
@@ -156,9 +156,8 @@ export function DealProgress({
   nextStep: DealNextStep;
   delivery: Schemas["DeliveryCase"] | null;
   order?: Schemas["ScheduledOrder"];
-  onRetry?: () => void;
-  onLoadMore?: () => void;
-  compact?: boolean;
+  onRetry: () => void;
+  onLoadMore: () => void;
   onEvidence: (id: string) => void;
   onOpenContext: (context: NonNullable<DealNextStep["context"]>) => void;
   children?: React.ReactNode;
@@ -176,7 +175,7 @@ export function DealProgress({
     setSelectedId(current => current === id ? null : id);
   };
 
-  return <section aria-label={compact ? "商机分支流程图" : "商机进展"} className={styles.progress}>
+  return <section aria-label="商机进展" className={styles.progress}>
     <ul className={styles.legend} aria-label="路径图例">
       <li><i className={styles.solid} />已走路径</li>
       <li><i className={styles.dashed} />备选行动</li>
@@ -196,7 +195,7 @@ export function DealProgress({
               <span className={styles.marker} data-progress-dot aria-hidden="true" />
               <span className={styles.nodeLabel}>{node.title}</span>
             </button>
-            {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} detailId={detailId} onSelect={select} showProbability={compact} /> : null}
+            {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} detailId={detailId} onSelect={select} /> : null}
             {selectedInRow ? <NodeDetails
               node={selected} deal={deal} id={detailId} onEvidence={onEvidence} onOpenContext={onOpenContext}
               onClose={() => { setSelectedId(null); selectedButton.current?.focus(); }}
@@ -205,7 +204,7 @@ export function DealProgress({
         })}
       </ol> : <p className={styles.empty}>暂时没有进展记录。</p>}
     </div>}
-    {!compact && <details className={styles.log}>
+    <details className={styles.log}>
       <summary>完整时间日志</summary>
       {hasMore ? <Button tone="quiet" disabled={loading} onClick={onLoadMore}>{loading ? "正在读取…" : "加载更早记录"}</Button> : null}
       {log.length > 0 ? <ol className={styles.logList} aria-label="时间日志" role="list">
@@ -217,7 +216,7 @@ export function DealProgress({
           </li>;
         })}
       </ol> : <p className={styles.empty}>暂时没有时间日志。</p>}
-    </details>}
+    </details>
     {children}
   </section>;
 }
@@ -258,24 +257,23 @@ function NodeDetails({ node, deal, id, onEvidence, onOpenContext, onClose }: {
   </section>;
 }
 
-function Branches({ options, selectedId, detailId, onSelect, nested = false, showProbability = false }: {
+function Branches({ options, selectedId, detailId, onSelect, nested = false }: {
   options: ProgressNode[];
   selectedId: string | null;
   detailId: string;
   onSelect: (id: string, button: HTMLButtonElement) => void;
   nested?: boolean;
-  showProbability?: boolean;
 }) {
   const renderNode = (node: ProgressNode) => <li key={node.id} className={styles.option}>
     <button type="button" data-path={node.recorded ? "observed" : node.historical ? "historical" : "possible"} data-tone={node.tone}
-      data-progress-id={node.id} aria-label={showProbability && !node.recorded && !node.historical ? `${node.title}，概率未估算` : node.title}
+      data-progress-id={node.id} aria-label={node.title}
       aria-expanded={node.id === selectedId} aria-controls={node.id === selectedId ? detailId : undefined}
       onClick={event => onSelect(node.id, event.currentTarget)}>
       <i className={styles.marker} data-progress-dot aria-hidden="true" />
-      <span className={styles.nodeLabel}>{node.title}{showProbability && !node.recorded && !node.historical ? <small className={styles.probability}>概率未估算</small> : null}</span>
+      <span className={styles.nodeLabel}>{node.title}</span>
     </button>
     {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} detailId={detailId}
-      onSelect={onSelect} showProbability={showProbability} nested /> : null}
+      onSelect={onSelect} nested /> : null}
   </li>;
 
   if (nested) return <ul className={styles.subbranches} aria-label="下级分支" role="list">

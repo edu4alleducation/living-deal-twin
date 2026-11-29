@@ -286,7 +286,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       <span className={styles.scopeName}><Icon name={dealId ? "briefcase" : "quote"} size={16} />
         {dealId ? <><small>商机对话</small>{title || "当前商机"}</> : chatTitle}
         {!dealId && threadId && feed?.items.length && onRename ? <button type="button" className={styles.renameTitle}
-          aria-label="编辑对话名称" onClick={() => onRename({ id: threadId, title: chatTitle })}><Icon name="edit" size={15} /></button> : null}
+          aria-label="编辑对话名称" onClick={() => onRename({ id: threadId, title: chatTitle })}><Icon name="pencil" size={15} /></button> : null}
       </span>
       {dealId && onViewDeal && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={onViewDeal}>查看商机</button>}
     </div>}

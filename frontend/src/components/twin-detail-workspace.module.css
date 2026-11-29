@@ -72,6 +72,7 @@
   display: block;
 }
 .detailNav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
+.embedded .detailNav { padding-inline-end: 3rem; }
 .detailNav button { padding: 8px 0 10px; color: #aeb8c8; border-bottom: 2px solid transparent; font-size: 15px; }
 .detailNav button[aria-current="page"] { color: #edf3ff; border-color: #078aff; }
 .detailNav button:focus-visible { outline: 2px solid #078aff; outline-offset: 3px; }

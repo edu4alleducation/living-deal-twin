@@ -62,7 +62,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery }: TwinDetailProps) {
+export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery, embedded = false }: TwinDetailProps & { embedded?: boolean }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -511,19 +511,21 @@ function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvi
   const actionProps = { deal, busyAction, capabilities: sessionState.session?.capabilities ?? [], nativeEvidence, onUpload: beginUpload, onResolve: resolveAction };
 
 
-  return <div className={styles.page}>
-    <div className={styles.toolbar}>
-      <Link href={companyBack ?? "/twins"} className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>{companyBack ? "返回公司资料" : "全部商机"}</Link>
-      <div className={styles.tools}>
-        {currentTab !== "overview" && <button type="button" className={styles.tool} onClick={openChat}>问这笔商机</button>}
-        <button type="button" className={styles.tool} disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} title="检查来源更新与证据有效期；不会重新运行全部风险调查" aria-label="刷新" onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />刷新</button>
-        <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("edit") || !sessionState.session?.capabilities.includes("deal_write")} onClick={() => { setDraftTitle(deal.title); setDraftStage(deal.commercial_stage); setEditing(true); }}><Icon name="edit" size={14} />编辑</button>
+  return <div className={embedded ? `${styles.page} ${styles.embedded}` : styles.page}>
+    {!embedded && <>
+      <div className={styles.toolbar}>
+        <Link href={companyBack ?? "/twins"} className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>{companyBack ? "返回公司资料" : "全部商机"}</Link>
+        <div className={styles.tools}>
+          {currentTab !== "overview" && <button type="button" className={styles.tool} onClick={openChat}>问这笔商机</button>}
+          <button type="button" className={styles.tool} disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} title="检查来源更新与证据有效期；不会重新运行全部风险调查" aria-label="刷新" onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />刷新</button>
+          <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("edit") || !sessionState.session?.capabilities.includes("deal_write")} onClick={() => { setDraftTitle(deal.title); setDraftStage(deal.commercial_stage); setEditing(true); }}><Icon name="edit" size={14} />编辑</button>
+        </div>
       </div>
-    </div>
-    <header className={styles.heading}>
-      <h1>{deal.title}</h1>
-      <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
-    </header>
+      <header className={styles.heading}>
+        <h1>{deal.title}</h1>
+        <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+      </header>
+    </>}
     <nav className={styles.detailNav} aria-label="商机详情">
       <button type="button" aria-current={currentTab === "overview" ? "page" : undefined} onClick={() => setActiveTab("overview")}>概览</button>
       <button type="button" aria-current={currentTab === "commercial" ? "page" : undefined} onClick={() => setActiveTab("commercial")}>报价与交付</button>
@@ -638,7 +640,10 @@ function EvidenceDrawer({ evidence, loading, error, onClose, onDocument }: { evi
   const versionId = evidence?.document_version_id;
   useEffect(() => {
     function dismiss(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape" && !event.defaultPrevented) {
+        event.preventDefault();
+        onClose();
+      }
     }
     window.addEventListener("keydown", dismiss);
     return () => window.removeEventListener("keydown", dismiss);

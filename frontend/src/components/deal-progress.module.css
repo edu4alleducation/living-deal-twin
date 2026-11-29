@@ -128,11 +128,3 @@
   .branches { gap: 15px 5px; }
   .option button { font-size: 11px; }
 }
-
-.probability {
-  display: block;
-  margin-top: .2rem;
-  color: var(--muted);
-  font-size: .72rem;
-  font-weight: 400;
-}

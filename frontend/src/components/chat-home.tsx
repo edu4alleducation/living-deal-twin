@@ -73,6 +73,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   const [loadError, setLoadError] = useState("");
   const [listAttempt, setListAttempt] = useState(0);
   const [dealQuery, setDealQuery] = useState("");
+  const [otherQuery, setOtherQuery] = useState("");
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
   const [renamed, setRenamed] = useState<{ id: string; title: string } | null>(null);
   const [overviewOpen, setOverviewOpen] = useState(false);
@@ -121,6 +122,8 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
   const closed = visibleDeals.filter(row => row.closed);
   const noMatches = search && chats && tasks && !visibleDeals.length;
   const otherChats = chats?.filter(chat => !chat.deal_id);
+  const otherSearch = otherQuery.trim().toLocaleLowerCase();
+  const visibleOtherChats = otherChats?.filter(chat => chat.title.toLocaleLowerCase().includes(otherSearch));
 
   function openDrawer() {
     if (window.matchMedia("(min-width: 1040px)").matches) drawer.current?.show();
@@ -223,6 +226,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
         setDrawerOpen(false);
         setTab("deals");
         setDealQuery("");
+        setOtherQuery("");
         setDeleteTarget(null);
         setDeleteError("");
         resetList();
@@ -251,7 +255,7 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
           setLoadError(""); setListAttempt(value => value + 1);
         }}>重试</button></p>}
         <div className={styles.drawerPanel} id="home-chat-deals-panel" role="tabpanel" aria-labelledby="home-chat-deals-tab" hidden={tab !== "deals"}>
-          <div className={styles.dealSearch}>
+          <div className={styles.chatSearch}>
             <Icon name="search" size={17} />
             <input type="search" aria-label="搜索商机对话" placeholder="搜索商机对话"
               value={dealQuery} onChange={event => setDealQuery(event.target.value)} />
@@ -279,15 +283,20 @@ function ChatWorkspace({ dealId, savedId }: { dealId: string | null; savedId?: s
           </details>}
         </div>
         <div className={styles.drawerSection} id="home-chat-other-panel" role="tabpanel" aria-labelledby="home-chat-other-tab" hidden={tab !== "other"}>
+          <div className={styles.chatSearch}>
+            <Icon name="search" size={17} />
+            <input type="search" aria-label="搜索其他对话" placeholder="搜索其他对话"
+              value={otherQuery} onChange={event => setOtherQuery(event.target.value)} />
+          </div>
           {!otherChats && !loadError && <p role="status">正在加载对话…</p>}
-          {otherChats?.length === 0 && <p>暂无其他对话。</p>}
-          {otherChats && <ul>{otherChats.map(chat => <li className={styles.otherRow} key={chat.id}>
+          {visibleOtherChats?.length === 0 && <p role="status">{otherSearch ? "没有匹配的其他对话。" : "暂无其他对话。"}</p>}
+          {visibleOtherChats && visibleOtherChats.length > 0 && <ul>{visibleOtherChats.map(chat => <li className={styles.otherRow} key={chat.id}>
             <button type="button" className={styles.row} disabled={deleting} aria-current={chat.id === savedId || undefined}
               onClick={() => openSaved(chat)}>
               <span className={styles.chatIcon}><ChatMascot /></span><strong>{chat.title}</strong>
             </button>
             <button type="button" className={styles.renameChat} aria-label={`编辑对话名称「${chat.title}」`}
-              disabled={deleting} onClick={() => setRenameTarget(chat)}><Icon name="edit" size={16} /></button>
+              disabled={deleting} onClick={() => setRenameTarget(chat)}><Icon name="pencil" size={17} /></button>
             <button type="button" className={styles.deleteChat} aria-label={`删除对话「${chat.title}」`}
               disabled={deleting} onClick={event => {
                 deleteTrigger.current = event.currentTarget;

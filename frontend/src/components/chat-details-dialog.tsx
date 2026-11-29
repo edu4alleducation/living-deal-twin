@@ -1,19 +1,15 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import Link from "next/link";
-import { DealProgress } from "@/components/deal-progress";
+import dynamic from "next/dynamic";
 import { Icon, LoadingBlock } from "@/components/ui";
-import { getDetailNextStep } from "@/lib/deal-presentation";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import styles from "./chat-home.module.css";
 
 type TitleTarget = { id: string; title: string };
-type DealOverview = {
-  deal: Awaited<ReturnType<typeof productApi.getDeal>>;
-  delivery: Awaited<ReturnType<typeof productApi.getDelivery>> | null;
-  schedule: Awaited<ReturnType<typeof productApi.getSchedule>> | null;
-};
+const DealDetail = dynamic(() => import("./twin-detail-workspace").then(module => module.TwinDetailContent), {
+  loading: () => <LoadingBlock lines={8} />,
+});
 
 export function ChatTitleDialog({ target, onClose, onSave }: {
   target: TitleTarget; onClose: () => void; onSave: (value: TitleTarget) => void;
@@ -59,52 +55,16 @@ export function ChatTitleDialog({ target, onClose, onSave }: {
 
 export function DealOverviewDialog({ id, onClose }: { id: string; onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useId();
-  const [overview, setOverview] = useState<DealOverview>();
-  const [error, setError] = useState("");
-  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
-  useEffect(() => {
-    let current = true;
-    void Promise.all([
-      productApi.getDeal(id),
-      productApi.getDelivery(id).catch(() => null),
-      productApi.getSchedule().catch(() => null),
-    ]).then(([deal, delivery, schedule]) => {
-      if (current) setOverview({ deal, delivery, schedule });
-    }).catch(reason => {
-      if (current) setError(reason instanceof ApiError ? reason.message : "暂时无法读取商机。");
-    });
-    return () => { current = false; };
-  }, [id, attempt]);
 
-  const url = `/twins/${id}`;
-  const order = overview?.schedule?.orders.find(item => item.deal_id === id);
-  const next = overview && getDetailNextStep(overview.deal, overview.delivery, order);
-  function detail(view: string) {
-    window.open(`${url}?view=${view}`, "_blank", "noopener,noreferrer");
-  }
-
-  return <dialog ref={dialog} className={styles.dealOverview} aria-labelledby={heading} onClose={onClose}
+  return <dialog ref={dialog} className={styles.dealOverview} aria-label="商机详情"
+    onClose={event => { if (event.target === event.currentTarget) onClose(); }}
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <div className={styles.dealOverviewFrame}>
-      <header className={styles.dialogHeader}>
-        <h2 id={heading}>{overview?.deal.title ?? "商机概览"}</h2>
-        <button type="button" aria-label="关闭商机概览" onClick={() => dialog.current?.close()}><Icon name="close" /></button>
-      </header>
-      {error ? <p role="alert">{error} <button type="button" onClick={() => { setError(""); setAttempt(value => value + 1); }}>重试</button></p>
-        : !overview || !next ? <LoadingBlock lines={4} /> : <>
-          <dl className={styles.overviewFacts}>
-            <div><dt>商业阶段</dt><dd>{next.stage}</dd></div>
-            <div><dt>下一步</dt><dd>{next.text}</dd></div>
-          </dl>
-          <DealProgress deal={overview.deal} items={overview.deal.activity} loading={false} error={null}
-            hasMore={false} nextStep={next} delivery={overview.delivery} order={order} compact
-            onEvidence={() => detail("evidence")}
-            onOpenContext={context => detail(context === "commercial" ? "delivery" : context === "requirements" ? "requirements" : "evidence")} />
-        </>}
-      <Link className={styles.overviewLink} href={url}>打开完整商机</Link>
+      <button type="button" className={styles.closeOverview} aria-label="关闭商机概览" autoFocus
+        onClick={() => dialog.current?.close()}><Icon name="close" size={19} /></button>
+      <DealDetail key={id} dealId={id} embedded />
     </div>
   </dialog>;
 }

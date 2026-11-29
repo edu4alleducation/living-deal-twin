@@ -21,7 +21,14 @@ test("homepage chat, actionable drawer and all saved chats share the same worksp
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
   await expect(drawer.getByRole("heading", { name: /^需处理/ })).toBeVisible();
   await drawer.getByRole("tab", { name: "其他对话" }).click();
-  await expect(drawer.getByRole("tabpanel", { name: "其他对话" }).getByRole("button", { name: "询盘整理", exact: true })).toBeVisible();
+  const other = drawer.getByRole("tabpanel", { name: "其他对话" });
+  const personalSearch = other.getByRole("searchbox", { name: "搜索其他对话" });
+  const personal = other.getByRole("button", { name: "询盘整理", exact: true });
+  await personalSearch.fill("出口");
+  await expect(personal).toHaveCount(0);
+  await expect(other.getByText("没有匹配的其他对话。")).toBeVisible();
+  await personalSearch.fill("  询盘  ");
+  await expect(personal).toBeVisible();
   await drawer.getByRole("tab", { name: "商机对话" }).click();
   await drawer.getByRole("tabpanel", { name: "商机对话" }).getByRole("button", { name: "鹿特丹项目" }).click();
   await expect(drawer).not.toBeVisible();

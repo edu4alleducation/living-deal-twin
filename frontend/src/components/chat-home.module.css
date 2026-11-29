@@ -165,7 +165,7 @@
 .drawerTabs { display: flex; gap: 1.2rem; border-bottom: 1px solid #34465e; }
 .drawerTabs button { padding: .4rem .1rem .6rem; border-bottom: 2px solid transparent; color: #afc0d5; font-size: .9rem; }
 .drawerTabs button[aria-selected="true"] { border-color: #60afff; color: #edf4ff; font-weight: 600; }
-.dealSearch {
+.chatSearch {
   display: flex;
   align-items: center;
   gap: .55rem;
@@ -175,9 +175,9 @@
   background: #131e2e;
   color: #afc0d5;
 }
-.dealSearch input { min-width: 0; flex: 1; padding: .5rem 0; appearance: none; border: 0; box-shadow: none; background: transparent; color: #edf4ff; font-size: .9rem; }
-.dealSearch:focus-within { border-color: #60afff; }
-.dealSearch input:focus { outline: none; border: 0; box-shadow: none; }
+.chatSearch input { min-width: 0; flex: 1; padding: .5rem 0; appearance: none; border: 0; box-shadow: none; background: transparent; color: #edf4ff; font-size: .9rem; }
+.chatSearch:focus-within { border-color: #60afff; }
+.chatSearch input:focus { outline: none; border: 0; box-shadow: none; }
 .drawerPanel { display: grid; gap: 1rem; }
 .drawerFrame [hidden] { display: none; }
 .drawerSection h3 span, .drawerSection summary span { margin-inline-start: .35rem; color: #afc0d5; font-size: .8rem; }
@@ -185,18 +185,18 @@
 .drawerSection details[open], .drawerSection[open] summary { margin-bottom: .5rem; }
 .listState { color: #afc0d5; font-size: .88rem; }
 .otherRow { position: relative; }
-.otherRow .row { padding-inline-end: 5.6rem; }
+.otherRow .row { padding-inline-end: 4.9rem; }
 .renameChat, .deleteChat {
   position: absolute;
   inset: 50% .5rem auto auto;
   translate: 0 -50%;
   display: grid;
   place-items: center;
-  width: 2.75rem;
+  width: 2.15rem;
   height: 2.75rem;
   border-radius: .4rem;
 }
-.renameChat { inset-inline-end: 3rem; color: #b9d8ff; }
+.renameChat { inset-inline-end: 2.65rem; color: #b9d8ff; }
 .renameChat:hover, .renameChat:focus-visible { color: #77bbff; }
 .deleteChat { color: #ffb1b5; }
 @media (hover: hover) and (pointer: fine) {
@@ -258,7 +258,7 @@
   .drawer { width: var(--drawer-width); }
 }
 
-.titleDialog, .dealOverview {
+.titleDialog {
   max-height: calc(100dvh - 2rem);
   margin: auto;
   padding: 0;
@@ -270,13 +270,55 @@
 }
 .titleDialog::backdrop, .dealOverview::backdrop { background: #050911b8; }
 .titleDialog { width: min(29rem, calc(100% - 2rem)); }
-.dealOverview { width: min(54rem, calc(100% - 2rem)); }
-.dealOverviewFrame { display: grid; gap: 1rem; padding: 1rem; }
+.page .dealOverview {
+  --overview-padding: clamp(.9rem, 2vw, 1.75rem);
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(92vw, 104rem);
+  max-width: 100%;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  overflow: auto;
+  overscroll-behavior: contain;
+  color: var(--text);
+  background: var(--page-gradient);
+  box-shadow: -1rem 0 4rem #080b12a8;
+}
+.dealOverview[open] { animation: drawer-in 220ms ease-out; }
+.dealOverviewFrame {
+  position: relative;
+  min-height: 100%;
+  padding: var(--overview-padding);
+}
+.closeOverview {
+  position: absolute;
+  z-index: 1;
+  inset-block-start: var(--overview-padding);
+  inset-inline-end: var(--overview-padding);
+  display: grid;
+  place-items: center;
+  width: 2.5rem;
+  height: 2.5rem;
+  border: 1px solid var(--line);
+  border-radius: .45rem;
+  color: #edf4ff;
+}
+.closeOverview:hover { background: #22364d; }
+@media (max-width: 700px) {
+  .page .dealOverview { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dealOverview[open] { animation: none; }
+}
 .dialogHeader { display: flex; align-items: center; justify-content: space-between; gap: .8rem; }
 .titleDialog .dialogHeader, .titleForm { padding: 1rem; }
 .titleDialog .dialogHeader { padding-bottom: 0; }
 .dialogHeader h2 { font-size: 1.05rem; font-weight: 650; }
-.dialogHeader button, .dialogActions button, .overviewLink {
+.dialogHeader button, .dialogActions button {
   padding: .4rem .65rem;
   border: 1px solid #3b516b;
   border-radius: .45rem;
@@ -284,7 +326,3 @@
 }
 .titleForm { display: grid; gap: .8rem; }
 .dialogActions { display: flex; gap: .55rem; justify-content: flex-end; }
-.overviewFacts { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; font-size: .875rem; }
-.overviewFacts dt { color: #afc0d5; }
-.overviewFacts dd { margin-top: .15rem; }
-.overviewLink { justify-self: start; }

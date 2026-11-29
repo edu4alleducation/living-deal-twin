@@ -44,10 +44,24 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(drawer).not.toBeVisible();
   await scopedRequest;
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
+  const composer = page.locator('textarea[aria-label="输入消息"]');
+  const chatBounds = await composer.boundingBox();
   await page.getByRole("button", { name: "查看商机", exact: true }).click();
-  const preview = page.getByRole("dialog", { name: /P100 工业泵/ });
-  await expect(preview.getByRole("region", { name: "商机分支流程图" })).toBeVisible();
-  await expect(preview.getByRole("link", { name: "打开完整商机" })).toHaveAttribute("href", `/twins/${dealId}`);
+  const preview = page.getByRole("dialog", { name: "商机详情" });
+  await expect(preview.getByRole("heading", { name: "产品适配" })).toBeVisible();
+  await expect(preview.getByRole("button", { name: "查看产品适配判断" })).toBeVisible();
+  await expect.poll(() => preview.evaluate(element => {
+    const bounds = element.getBoundingClientRect();
+    return bounds.width > window.innerWidth * .8 && Math.abs(bounds.right - window.innerWidth) < 1;
+  })).toBe(true);
+  expect(await composer.boundingBox()).toEqual(chatBounds);
+  const tabs = preview.getByRole("navigation", { name: "商机详情" });
+  await tabs.getByRole("button", { name: "报价与交付" }).click();
+  await expect(preview.getByRole("region", { name: "报价与交付" }).first()).toBeVisible();
+  await tabs.getByRole("button", { name: "商机进展" }).click();
+  await expect(preview.getByRole("region", { name: "商机进展" })).toBeVisible();
+  await expect(preview.getByRole("list", { name: "左侧分支" })).toBeVisible();
+  await expect(preview.locator('[data-progress-edge][data-branch="true"]').first()).toHaveAttribute("d", /^M /);
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
   await preview.getByRole("button", { name: "关闭商机概览" }).click();
   await expect(page.getByRole("link", { name: "返回首页" })).toHaveCount(0);
