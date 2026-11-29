@@ -8,14 +8,14 @@ import type { GeometryCollection, Topology } from "topojson-specification";
 import * as THREE from "three";
 
 import { Icon } from "@/components/ui";
-import { homeMarket, markets, type Market } from "./markets";
+import { markets, type Market } from "./markets";
 import styles from "./workspace.module.css";
 
 type Country = Feature<Geometry, { name: string }>;
 type Atlas = Topology<{ countries: GeometryCollection<{ name: string }> }>;
 type Command = "in" | "out" | "reset";
 type GlobeController = {
-  focus: (market: Market) => void;
+  focus: (market?: Market) => void;
   command: (command: Command) => void;
   refresh: () => void;
   setVisible: (visible: boolean) => void;
@@ -46,10 +46,11 @@ void main() {
   float rim = pow(1.0 - max(n.z, 0.0), 3.2);
   float neutral = dot(base, vec3(.2126,.7152,.0722));
   vec3 color = mix(base, vec3(neutral), .03) * vec3(.94,.98,1.01);
-  color = color * (.48 + .65 * light) + vec3(.009,.026,.042);
-  color = mix(color, vec3(.35,.55,.78), line.a * (.18 + .24 * light));
+  color = color * (.50 + .72 * light) + vec3(.009,.026,.042);
+  color = mix(color, vec3(.35,.55,.78), line.a * (.10 + .13 * light));
   color = mix(color, vec3(.025,.40,1.0), selected.a * .85);
-  color += vec3(.09,.44,.76) * rim * (.26 + .37 * light);
+  float highlight = pow(max(0.0, dot(n, normalize(vec3(-.36,.41,.86)))), 12.0);
+  color += vec3(.09,.49,.85) * rim * (.55 + .42 * light) + vec3(.08,.12,.15) * highlight;
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`;
@@ -58,8 +59,8 @@ varying vec3 worldNormal;
 void main() {
   vec3 n = normalize(worldNormal);
   float ring = pow(max(0.0, 1.0 + n.z), 7.0);
-  float light = .36 + .64 * smoothstep(-.7,.75, dot(n, vec3(-.7,.55,.3)));
-  gl_FragColor = vec4(.25,.73,1., ring * light * .52);
+  float light = .58 + .42 * smoothstep(-.7,.75, dot(n, vec3(-.7,.55,.3)));
+  gl_FragColor = vec4(.22,.76,1., ring * light * .80);
 }`;
 
 function vector([lon, lat]: readonly [number, number]) {
@@ -86,7 +87,7 @@ function findMarket(country: Country) {
   return markets.find(({ english }) => english === country.properties.name);
 }
 
-export function ComplianceGlobe({ selected, onSelect, relationships = [], visible = true }: { selected: Market; onSelect: (market: Market) => void; relationships?: RelationshipMarker[]; visible?: boolean }) {
+export function ComplianceGlobe({ selected, onSelect, relationships = [], visible = true }: { selected?: Market; onSelect: (market: Market) => void; relationships?: RelationshipMarker[]; visible?: boolean }) {
   const surface = useRef<HTMLDivElement>(null);
   const pin = useRef<HTMLDivElement>(null);
   const markerNodes = useRef(new Map<string, HTMLButtonElement>());
@@ -158,7 +159,7 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
       side: THREE.BackSide, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
     });
     const glow = new THREE.Mesh(geometry, glowMaterial);
-    glow.scale.setScalar(1.038);
+    glow.scale.setScalar(1.047);
     scene.add(glow);
 
     const ray = new THREE.Raycaster();
@@ -228,14 +229,15 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
         });
       }
 
-      const center = centers.get(active.code);
+      const center = active && centers.get(active.code);
+      if (label) label.hidden = true;
       if (center && label) {
         cameraFacing.copy(vector(center)).applyQuaternion(globe.quaternion);
         const visible = cameraFacing.z > .24;
         cameraFacing.project(camera);
         const x = (cameraFacing.x / 2 + .5) * width;
         const y = (.5 - cameraFacing.y / 2) * height;
-        label.hidden = relationshipData.current.some(item => item.market.code === active.code) || !visible || x < 22 || x > width - 22 || y < 34 || y > height - 15;
+        label.hidden = relationshipData.current.some(item => item.market.code === active?.code) || !visible || x < 22 || x > width - 22 || y < 34 || y > height - 15;
         label.style.left = `${x}px`;
         label.style.top = `${y}px`;
         label.dataset.side = x > width - 125 ? "left" : "right";
@@ -269,10 +271,10 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
       renderer.setSize(width, height);
       requestRender();
     }
-    function focus(market: Market) {
+    function focus(market?: Market) {
       active = market;
       highlight.context.clearRect(0, 0, 4096, 2048);
-      const shape = byCode.get(market.code);
+      const shape = market && byCode.get(market.code);
       if (shape) {
         highlight.context.beginPath();
         highlight.path(shape);
@@ -283,7 +285,7 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
         highlight.context.stroke();
       }
       highlight.texture.needsUpdate = true;
-      const center = centers.get(market.code);
+      const center = market ? centers.get(market.code) : [10.4, 45 / .85] as const;
       if (center) {
         const [lon, lat] = center;
         const delta = THREE.MathUtils.euclideanModulo(lon - longitude + 180, 360) - 180;
@@ -449,25 +451,21 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
   }, []);
 
   return <>
-    <div className={styles.orbit} aria-hidden="true"><i /><i /></div>
-    <div className={styles.surface} ref={surface} data-ready={state === "ready"} hidden={state === "unavailable"}>
-      <div className={styles.pin} ref={pin} hidden aria-hidden="true"><span>{selected.name}</span></div>
+    <div className={styles.surface} ref={surface} data-ready={state === "ready"} data-market={selected?.code} hidden={state === "unavailable"}>
+      <div className={styles.pin} ref={pin} hidden aria-hidden="true" />
       {relationships.map(item => <button type="button" key={item.market.code} hidden={state !== "ready"}
         ref={node => { if (node) markerNodes.current.set(item.market.code, node); else markerNodes.current.delete(item.market.code); }}
-        className={styles.companyPin} data-active={item.activeDeals > 0} data-incomplete={item.incomplete} aria-pressed={selected.code === item.market.code}
+        className={styles.companyPin} aria-pressed={selected?.code === item.market.code}
         aria-label={`${item.market.name}公司标记：${item.companyCount} 家公司，${item.incomplete ? "至少 " : ""}${item.activeDeals} 个未归档商机${item.incomplete ? "，部分关联待确认" : ""}`}
         title={`${item.market.name} · ${item.companyCount} 家公司 · ${item.incomplete ? "至少 " : ""}${item.activeDeals} 个未归档商机${item.incomplete ? "，部分关联待确认" : ""}`}
-        onClick={() => select.current(item.market)}>{item.activeDeals || "·"}</button>)}
+        onClick={() => select.current(item.market)} />)}
     </div>
     <div className={styles.fallback} data-loading={state === "loading"} role="status" aria-hidden={state !== "loading"}>正在加载地球…</div>
-    <div className={styles.globeFooter}>
-      <span>{state === "unavailable" ? "使用搜索或市场列表选择国家或地区" : "拖动旋转 · 滚动缩放"}</span>
-      {state === "ready" ? <div className={styles.controls}>
+    {state === "unavailable" ? <p className={styles.fallback} data-loading="true" role="status">地球暂不可用，可通过国家选择器筛选。</p> : null}
+    {state === "ready" ? <div className={styles.globeFooter}><div className={styles.controls}>
         <button type="button" title="重置视角" aria-label="重置视角" onClick={() => controller.current?.command("reset")}><Icon name="refresh" size={16} /></button>
         <button type="button" aria-label="缩小" onClick={() => controller.current?.command("out")}>−</button>
         <button type="button" aria-label="放大" onClick={() => controller.current?.command("in")}>+</button>
-      </div> : null}
-    </div>
-    <span className={styles.srOnly}>默认视角为{homeMarket.name}。可使用上方市场选择控件操作。</span>
+    </div></div> : null}
   </>;
 }

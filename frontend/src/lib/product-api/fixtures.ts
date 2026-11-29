@@ -24,6 +24,19 @@ const complianceBaseline = complianceBaselineData as unknown as {
     reviewedOn: string;
     entries: Record<string, Entry[]>;
 };
+const officialPdfs = [
+    ...officialCompliancePdfs,
+    ...industryCompliancePdfs.flatMap(({ markets, ...pdf }) =>
+        markets.map(market => ({ ...pdf, id: `${pdf.id}:${market}`, market }))),
+];
+const officialEntries = { ...complianceBaseline.entries };
+for (const pdf of officialPdfs) for (const industry of pdf.industries) {
+    const key = `${pdf.market}:${industry}`;
+    officialEntries[key] = [...(officialEntries[key] ?? []), {
+        title: pdf.title, kind: 'pdf', scope: '', responsibility: '', detail: '', documents: [],
+        source: [pdf.publisher, pdf.pdfUrl], alternate: [pdf.publisher, pdf.sourceUrl],
+    }];
+}
 type FixtureJob = {
     value: Job;
     polls: number;
@@ -587,6 +600,7 @@ function complianceSearchParams(url: URL): ComplianceFixtureParams {
         country: rawCountry ? normalizeComplianceCountry(rawCountry) ?? undefined : undefined,
         document_type: documentType ?? undefined,
         industry: (industry || undefined) as ComplianceFixtureParams['industry'],
+        official: url.searchParams.get('official') === 'true',
         page: integer('page', 1),
         page_size: integer('page_size', 10),
     };
@@ -610,7 +624,7 @@ function complianceFixtureInput(state: State): {
     };
     return {
         deals: complianceDeals(state),
-        baselineEntries: complianceBaseline.entries,
+        baselineEntries: officialEntries,
         resolveEvidence,
         savedReferenceIds: state.savedComplianceReferences,
         documentLinks: state.complianceDocumentLinks,
@@ -722,11 +736,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
         const finish = (payload: unknown, status = 200) => { if (receiptKey)
             state!.receipts.set(receiptKey, { body: bodyText, status, payload: clone(payload) }); return result(payload, status, setCookie); };
         if (key === 'compliance/official-pdfs' && method === 'GET')
-            return finish({ items: [
-                ...officialCompliancePdfs,
-                ...industryCompliancePdfs.flatMap(({ markets, ...pdf }) =>
-                    markets.map(market => ({ ...pdf, id: `${pdf.id}:${market}`, market }))),
-            ] });
+            return finish({ items: officialPdfs });
         if (key === 'compliance/relationships' && method === 'GET')
             return finish({ items: externalCompanies(state).map(company => ({ company, deals: [state.deal, state.deliveryDeal].filter(deal => deal.status === 'active' && (deal.manufacturer.id === company.id || deal.parties.some(party => party.company_id === company.id))).map(deal => ({ id: deal.id, title: deal.title })) })) });
         if (key === 'compliance/library/search' && method === 'GET') {

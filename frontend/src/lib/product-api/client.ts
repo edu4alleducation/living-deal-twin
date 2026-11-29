@@ -175,7 +175,9 @@ const uncachedProductApi = {
         request<ComplianceSearchResult>("/compliance/library/search" + query(params)).then(complianceResult),
     getComplianceFilters: () => request<ComplianceFilters>("/compliance/library/filters"),
     searchComplianceReferences: (params: ComplianceReferenceSearchParams = {}) =>
-        request<ComplianceSearchResult>("/compliance/library/references" + query(params)).then(complianceResult),
+        request<ComplianceSearchResult>("/compliance/library/references" + query({
+            ...params, official: params.official ? "true" : undefined,
+        })).then(complianceResult),
     addComplianceReference: (referenceId: string, twinIds: string[] = []) =>
         request<ComplianceReferenceSaveResult>("/compliance/library/references", json("POST", { reference_id: referenceId, twin_ids: twinIds })).then(result => {
             complianceResult({ items: [result.item], total: 1, page: 1, page_size: 1 });

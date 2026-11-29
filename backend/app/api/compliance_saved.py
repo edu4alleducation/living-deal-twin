@@ -96,6 +96,7 @@ def compliance_references(
     q: str | None = Query(default=None, max_length=200),
     country: str | None = Query(default=None, max_length=120),
     industry: str | None = Query(default=None, max_length=120),
+    official: bool = Query(default=False),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
@@ -104,7 +105,7 @@ def compliance_references(
     normalized_q = q.strip() if q and q.strip() else None
     normalized_country = country.strip() if country and country.strip() else None
     normalized_industry = industry.strip() if industry and industry.strip() else None
-    if normalized_q is None and normalized_country is None and normalized_industry is None:
+    if not official and normalized_q is None and normalized_country is None and normalized_industry is None:
         return ComplianceSearchResponse(items=[], total=0, page=page, page_size=page_size)
     return search_reference_documents(
         db,
@@ -112,6 +113,7 @@ def compliance_references(
         q=normalized_q,
         country=normalized_country,
         industry=normalized_industry,
+        official=official,
         page=page,
         page_size=page_size,
     )

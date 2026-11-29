@@ -97,6 +97,7 @@ class ComplianceDocument:
     companies: dict[str, str] = field(default_factory=dict)
     sources: list[DocumentSource] = field(default_factory=list)
     reference: dict[str, Any] | None = None
+    official_variants: dict[tuple[str | None, str | None], dict[str, Any]] = field(default_factory=dict)
     aliases: set[str] = field(default_factory=set)
     industries: set[str] = field(default_factory=set)
     base_in_workspace: bool = False
@@ -281,6 +282,8 @@ def _reference_record(
     )
     if country:
         record.countries.add(country)
+    if origin in {"baseline", "authority"}:
+        record.official_variants[country, industry] = public
     return record
 
 
@@ -299,6 +302,8 @@ def _merge_reference(record: ComplianceDocument, incoming: ComplianceDocument) -
     record.aliases.update(incoming.aliases)
     record.countries.update(incoming.countries)
     record.industries.update(incoming.industries)
+    for key, reference in incoming.official_variants.items():
+        record.official_variants.setdefault(key, reference)
     record.base_in_workspace = record.base_in_workspace or incoming.base_in_workspace
     record.origins.update(incoming.origins)
     record.sources.extend(
@@ -317,6 +322,28 @@ def _catalogue_records(rows: list[ComplianceLibrary]) -> list[ComplianceDocument
     result: list[ComplianceDocument] = []
     for row in rows:
         payload = row.payload if isinstance(row.payload, dict) else {}
+        if row.id.startswith("baseline:official-pdfs:"):
+            for pdf in payload.get("items", []):
+                pdf_id = pdf["id"]
+                countries = pdf.get("markets") or [pdf["market"]]
+                reference = {
+                    "title": pdf["title"],
+                    "kind": "pdf",
+                    "source": [pdf["publisher"], pdf["pdfUrl"]],
+                    "alternate": [pdf["publisher"], pdf["sourceUrl"]],
+                }
+                record = _reference_record(
+                    item_id=pdf_id, payload=reference, country=None, industry=None,
+                    alias=f"{row.id}:{pdf_id}", origin="baseline",
+                )
+                record.countries.update(countries)
+                record.industries.update(pdf["industries"])
+                record.official_variants = {
+                    (country, industry): reference
+                    for country in countries for industry in pdf["industries"]
+                }
+                result.append(record)
+            continue
         if row.kind == "baseline":
             entries = payload.get("entries")
             if not isinstance(entries, dict):

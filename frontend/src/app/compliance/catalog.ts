@@ -17,7 +17,7 @@ export type Entry = {
   source: Source;
   alternate?: Source;
   discoveredBy?: Source;
-  kind?: "guide" | "customs";
+  kind?: "guide" | "customs" | "pdf";
 };
 export type MarketCatalog = { reviewedOn: string; entries: Entry[] };
 

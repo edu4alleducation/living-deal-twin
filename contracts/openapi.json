@@ -9896,6 +9896,16 @@
           },
           {
             "in": "query",
+            "name": "official",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Official",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "page",
             "required": false,
             "schema": {

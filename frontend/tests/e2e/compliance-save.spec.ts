@@ -6,7 +6,7 @@ async function openFixtureLibrary(page: Page) {
   const session = await page.request.get("/api/v1/session");
   expect(session.headers()["x-data-source"], "Save tests must only use isolated fixtures").toBe("fixtures");
   await page.goto("/compliance");
-  await expect(page.getByRole("button", { name: "添加合规资料", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "添加资料", exact: true })).toBeEnabled();
 }
 
 for (const width of [1366, 390]) {
@@ -22,10 +22,11 @@ for (const width of [1366, 390]) {
       (await page.request.get(`/api/v1/deals/${deal.id}`)).json()));
     let corpusRequests = 0;
     page.on("request", request => {
-      if (request.method() === "GET" && new URL(request.url()).pathname.endsWith("/compliance/library/references")) corpusRequests++;
+      if (request.method() === "GET" && new URL(request.url()).pathname.endsWith("/compliance/library/references") && !new URL(request.url()).searchParams.has("official")) corpusRequests++;
     });
-    const add = page.getByRole("button", { name: "添加合规资料", exact: true });
+    const add = page.getByRole("button", { name: "添加资料", exact: true });
     await add.click();
+    await page.getByRole("button", { name: "添加参考资料", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "添加合规资料", exact: true });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: "添加到工作区", exact: true })).toHaveCount(0);
@@ -51,9 +52,9 @@ for (const width of [1366, 390]) {
     const mainSearch = page.getByRole("searchbox", { name: "搜索合规资料", exact: true });
     await mainSearch.fill(title);
     const results = page.getByRole("region", { name: "合规资料结果" });
-    await expect(results.getByRole("heading", { name: title, exact: true })).toHaveCount(1);
-    await results.getByRole("heading", { name: title, exact: true }).click();
-    await expect(results.getByText("团队参考", { exact: true })).toBeVisible();
+    await expect(results.getByRole("button", { name: title, exact: true })).toHaveCount(1);
+    await results.getByRole("button", { name: title, exact: true }).click();
+    await expect(results.getByRole("button", { name: /笔关联商机/ })).toHaveCount(0);
     await results.getByRole("button", { name: "管理关联Twin", exact: true }).click();
     const links = page.getByRole("dialog", { name: "管理关联Twin", exact: true });
     for (const deal of deals.slice(0, 2)) await links.getByRole("checkbox", { name: `选择 Twin ${deal.title}`, exact: true }).check();
@@ -62,17 +63,19 @@ for (const width of [1366, 390]) {
     expect((await linking).status()).toBe(200);
     await expect(links).toHaveCount(0);
     await page.reload();
+    await page.getByRole("tab", { name: "工作区资料" }).click();
     await expect(mainSearch).toBeVisible();
     await mainSearch.fill(title);
-    await expect(results.getByRole("heading", { name: title, exact: true })).toHaveCount(1);
+    await expect(results.getByRole("button", { name: title, exact: true })).toHaveCount(1);
+    await expect(results.getByRole("button", { name: `2 笔关联商机 · ${title}`, exact: true })).toBeVisible();
     const linked = await (await page.request.get(`/api/v1/compliance/library/search?q=${encodeURIComponent(title)}`)).json();
     expect(linked.items.find((item: { id: string }) => item.id === saved.id).twins.map((twin: { id: string }) => twin.id).sort()).toEqual(deals.slice(0, 2).map((deal: { id: string }) => deal.id).sort());
-    await results.getByRole("heading", { name: title, exact: true }).click();
+    await results.getByRole("button", { name: title, exact: true }).click();
     await results.getByRole("button", { name: "管理关联Twin", exact: true }).click();
     for (const deal of deals.slice(0, 2)) await links.getByRole("checkbox", { name: `选择 Twin ${deal.title}`, exact: true }).uncheck();
     await links.getByRole("button", { name: "保存关联", exact: true }).click();
     await expect(links).toHaveCount(0);
-    await expect(results.locator("article > details > summary").first()).toContainText("团队参考");
+    await expect(results.getByRole("button", { name: /笔关联商机/ })).toHaveCount(0);
     const after = await (await page.request.get("/api/v1/compliance/library/search")).json();
     expect(after.total).toBe(initial.total + 1);
     const final = await (await page.request.get(`/api/v1/compliance/library/search?q=${encodeURIComponent(title)}`)).json();
@@ -85,8 +88,7 @@ for (const width of [1366, 390]) {
     }
     await expect(page.getByRole("tab", { name: /全部探索|合规要求|证据文档/ })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-    const cardDetails = results.locator("article > details").first();
-    if (await cardDetails.getAttribute("open") === null) await cardDetails.locator(":scope > summary").click();
+
     await page.screenshot({ path: `/tmp/compliance-team-documents-${width}.png` });
   });
 }
@@ -95,8 +97,9 @@ test("picker uses the globe country but waits for explicit search, handles empty
   await openFixtureLibrary(page);
   await page.getByRole("combobox", { name: "搜索国家或地区" }).fill("德国");
   await page.getByRole("option").filter({ hasText: "德国" }).click();
-  const add = page.getByRole("button", { name: "添加合规资料", exact: true });
+  const add = page.getByRole("button", { name: "添加资料", exact: true });
   await add.click();
+  await page.getByRole("button", { name: "添加参考资料", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "添加合规资料", exact: true });
   await expect(dialog.getByRole("combobox", { name: "参考国家或地区" })).toHaveValue("DE");
   await dialog.getByRole("searchbox", { name: "搜索合规参考" }).fill("no-such-reference-987654");
@@ -116,7 +119,8 @@ test("an outdated catalogue response stays inside the picker and can be retried"
     else await route.continue();
   });
   await openFixtureLibrary(page);
-  await page.getByRole("button", { name: "添加合规资料", exact: true }).click();
+  await page.getByRole("button", { name: "添加资料", exact: true }).click();
+  await page.getByRole("button", { name: "添加参考资料", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "添加合规资料", exact: true });
   await dialog.getByRole("combobox", { name: "参考国家或地区" }).selectOption("DE");
   await dialog.getByRole("button", { name: "搜索资料", exact: true }).click();
@@ -132,7 +136,8 @@ test("an outdated catalogue response stays inside the picker and can be retried"
 test("a corpus search result can be added directly with multiple selected Twins", async ({ page }) => {
   await openFixtureLibrary(page);
   const deals = (await (await page.request.get("/api/v1/deals?limit=10")).json()).items.slice(0, 2);
-  await page.getByRole("button", { name: "添加合规资料", exact: true }).click();
+  await page.getByRole("button", { name: "添加资料", exact: true }).click();
+  await page.getByRole("button", { name: "添加参考资料", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "添加合规资料", exact: true });
   await dialog.getByRole("combobox", { name: "参考国家或地区" }).selectOption("DE");
   await dialog.getByRole("searchbox", { name: "搜索合规参考" }).fill("电磁兼容");

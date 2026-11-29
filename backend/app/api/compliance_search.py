@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import replace
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Query
@@ -171,8 +172,12 @@ def _page(
     *,
     page: int,
     page_size: int,
+    pdf_first: bool = False,
 ) -> ComplianceSearchResponse:
-    records.sort(key=lambda record: (record.title.casefold(), record.id))
+    records.sort(key=lambda record: (
+        pdf_first and (record.reference or {}).get("kind") != "pdf",
+        record.title.casefold(), record.id,
+    ))
     total = len(records)
     offset = (page - 1) * page_size
     selected = records[offset : offset + page_size]
@@ -283,15 +288,33 @@ def search_reference_documents(
     industry: str | None,
     page: int,
     page_size: int,
+    official: bool = False,
 ) -> ComplianceSearchResponse:
     records = collect_documents(
         db,
         identity.workspace_id,
         q=q,
     )
-    records = [
-        record
-        for record in records
-        if _matches(record, q=q, country=country, industry=industry)
-    ]
-    return _page(db, identity, records, page=page, page_size=page_size)
+    if official:
+        market = country_key(country)
+        sector = industry.casefold() if industry else None
+        projected = []
+        for record in records:
+            variants = [
+                (scope != market, reference)
+                for (scope, kind), reference in record.official_variants.items()
+                if (sector is None or kind in (None, sector))
+                and (market is None or scope == market or (scope == "EU" and market in EU))
+            ]
+            if variants:
+                _, primary = min(variants, key=lambda item: item[0])
+                projected.append(replace(
+                    record, reference=primary, title=str(primary.get("title") or record.title),
+                    description=str(primary.get("detail") or primary.get("scope") or ""),
+                ))
+        records = [record for record in projected if _matches(record, q=q)]
+    else:
+        records = [
+            record for record in records if _matches(record, q=q, country=country, industry=industry)
+        ]
+    return _page(db, identity, records, page=page, page_size=page_size, pdf_first=official)

@@ -2,35 +2,19 @@
 
 import { useState } from "react";
 
-import { Button, fieldClass, Icon } from "@/components/ui";
+import { Button, fieldClass } from "@/components/ui";
 import { IntakeDialog, IntakePdf, ReviewExcerpt } from "@/components/workspace-record-intake";
 import { ApiError, productApi, workspaceRecordApi } from "@/lib/product-api/client";
 import type { ComplianceLibraryItem, ComplianceOption } from "@/lib/product-api/compliance-types";
 import type { RecordReview } from "@/lib/product-api/workspace-records";
 import { TwinSelector } from "./twin-selector";
 import styles from "@/components/workspace-record-intake.module.css";
-import libraryStyles from "./library.module.css";
-
-export function CompliancePdfIntakeButton({ country, onAdded }: {
-  country?: string; onAdded: (value: ComplianceLibraryItem) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <button type="button" className={libraryStyles.addReference} onClick={() => setOpen(true)}>
-      <Icon name="upload" size={16} />上传合规 PDF
-    </button>
-    {open ? <PdfIntake country={country} close={() => setOpen(false)} onAdded={(item) => {
-      setOpen(false);
-      onAdded(item);
-    }} /> : null}
-  </>;
-}
 
 function message(error: unknown) {
   return error instanceof ApiError ? error.message : "合规资料操作未完成，请重试。";
 }
 
-function PdfIntake({ country, close, onAdded }: {
+export function PdfIntake({ country, close, onAdded }: {
   country?: string; close: () => void; onAdded: (value: ComplianceLibraryItem) => void;
 }) {
   const [review, setReview] = useState<RecordReview | null>(null);

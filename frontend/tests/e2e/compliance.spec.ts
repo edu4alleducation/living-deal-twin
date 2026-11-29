@@ -38,26 +38,28 @@ test("the fixture compliance endpoint serves the reviewed baseline", async ({ pa
   await expect(unknown.json()).resolves.toEqual({ entries: [], reviewedOn: baseline.reviewedOn });
 });
 
-test("globe market choices show official references separately from team documents", async ({ page }) => {
+test("market selection synchronizes the globe, flag and document tabs", async ({ page }) => {
   await page.goto("/compliance");
   await expect(page.getByRole("link", { name: "全球合规" }).first()).toHaveAttribute("aria-current", "page");
-  await expect(page.getByRole("heading", { name: "合规资料库", exact: true })).toBeVisible();
-  await expect(page.getByRole("tab", { name: /全部探索|合规要求|证据文档/ })).toHaveCount(0);
-  const search = page.getByRole("combobox", { name: "搜索国家或地区" });
-  await search.fill("Macau");
-  await search.press("ArrowDown");
-  await search.press("Enter");
-  await expect(page.getByText("中国澳门 · 筛选中", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "合规资料结果" })).toContainText("没有匹配的团队资料");
-  const library = await (await page.request.get("/api/v1/compliance/library/search?country=MO")).json();
-  expect(library.total).toBe(0);
-  const corpus = await (await page.request.get("/api/v1/compliance/library/references?country=MO")).json();
-  expect(corpus.total).toBeGreaterThan(0);
-  await expect(page.getByRole("region", { name: "中国澳门官方合规参考" })).toBeVisible();
-  await expect(page.getByRole("region", { name: "合规资料结果" }).getByText(corpus.items[0].title, { exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "清除国家筛选", exact: true }).click();
-  await expect(page.getByText("全部市场", { exact: true })).toBeVisible();
-  await expect(page.getByRole("region", { name: "中国澳门官方合规参考" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "全球合规", exact: true })).toBeVisible();
+  const selector = page.getByRole("combobox", { name: "搜索国家或地区" });
+  await expect(selector).toHaveValue("全部市场");
+  await expect(page.getByRole("img", { name: /旗帜/ })).toHaveCount(0);
+  await selector.fill("Macau");
+  await selector.press("ArrowDown");
+  await selector.press("Enter");
+  await expect(selector).toHaveValue("中国澳门");
+  await expect(page.getByRole("img", { name: "中国澳门旗帜" })).toBeVisible();
+  await expect(page.locator("[data-market=MO]")).toHaveCount(1);
+  const results = page.getByRole("region", { name: "合规资料结果" });
+  await expect(results.getByRole("listitem").first()).toBeVisible();
+  await page.getByRole("tab", { name: "工作区资料" }).click();
+  await expect(results).toContainText("没有匹配的工作区资料");
+  await selector.click();
+  await page.getByRole("option", { name: "全部市场" }).click();
+  await expect(selector).toHaveValue("全部市场");
+  await expect(page.locator("[data-market=MO]")).toHaveCount(0);
+  await expect(page.getByText(/NASA Blue Marble|Natural Earth|拖动旋转/)).toHaveCount(0);
   await page.getByRole("link", { name: "商机分身", exact: true }).first().click();
   await expect(page).toHaveURL(/\/twins$/);
 });
@@ -67,22 +69,17 @@ test("Norway exposes authoritative country sources and sector-specific guidance"
   const search = page.getByRole("combobox", { name: "搜索国家或地区" });
   await search.fill("挪威");
   await page.getByRole("option").filter({ hasText: "挪威" }).click();
-  const references = page.getByRole("region", { name: "挪威官方合规参考" });
-  await expect(references.getByRole("link", { name: "挪威海关 · 企业进口指南", exact: true })).toHaveAttribute(
-    "href", "https://www.toll.no/en/corporate/import/import-guide-for-beginners",
-  );
-  await expect(references.getByRole("link", { name: "欧洲自由贸易联盟 · 商品规则", exact: true })).toHaveAttribute(
-    "href", "https://www.efta.int/eea/policy-areas/goods",
-  );
-  await expect(references.getByText("机械与泵准入查询", { exact: true })).toBeVisible();
+  const references = page.getByRole("region", { name: "合规资料结果" });
+  await expect(references.locator('a[href="https://www.toll.no/en/corporate/import/import-guide-for-beginners"]')).toBeVisible();
+  await expect(references.locator('a[href="https://www.efta.int/eea/policy-areas/goods"]')).toBeVisible();
+  await expect(references.getByText("机械与泵准入查询", { exact: true }).first()).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("norway-official-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
-  await references.getByRole("combobox", { name: "行业" }).selectOption("electrical");
-  await expect(references.getByText("电气设备准入查询", { exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: "行业" }).selectOption("electrical");
+  await expect(references.getByText("电气设备准入查询", { exact: true }).first()).toBeVisible();
   await expect(references.getByText("机械与泵准入查询", { exact: true })).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "合规资料结果" })).toContainText("没有匹配的团队资料");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
-  await page.getByRole("region", { name: "挪威官方合规参考" }).scrollIntoViewIfNeeded();
+  await page.getByRole("region", { name: "合规资料结果" }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("norway-official-mobile.png") });
 });
 
@@ -98,11 +95,12 @@ test("each seeded deal market opens its own source-published PDF", async ({ page
     const [pdf] = documents;
     await search.fill(market.name);
     await page.getByRole("option").filter({ hasText: market.name }).first().click();
-    const panel = page.getByRole("region", { name: `${market.name}官方合规参考`, exact: true });
+    const panel = page.getByRole("region", { name: "合规资料结果", exact: true });
     const link = panel.getByRole("link", { name: `查看 PDF · ${pdf.title}`, exact: true });
     await expect(link).toHaveAttribute("href", pdf.pdfUrl);
     await expect(link).toHaveAttribute("target", "_blank");
-    await expect(panel.getByRole("link", { name: "发布页面" }).first()).toHaveAttribute("href", pdf.sourceUrl);
+    await panel.getByRole("button", { name: pdf.title, exact: true }).click();
+    await expect(panel.getByRole("link", { name: "发布页面" })).toHaveAttribute("href", pdf.sourceUrl);
   }
 });
 
@@ -119,8 +117,8 @@ test("drag, zoom and country selection work on the rendered globe", async ({ pag
   const box = (await canvas.boundingBox())!;
   const radius = Math.min(box.width, box.height) / 2.2;
   // Use an exposed point in France beside the nearby company markers.
-  await canvas.click({ position: { x: box.width / 2 - .14 * radius, y: box.height / 2 - .10 * radius } });
-  await expect(page.getByText("法国 · 筛选中", { exact: true })).toBeVisible();
+  await canvas.click({ position: { x: box.width / 2 - .13 * radius, y: box.height / 2 } });
+  await expect(page.getByRole("combobox", { name: "搜索国家或地区" })).toHaveValue("法国");
   await expect.poll(markerPosition).toBeGreaterThan(initial);
   const selected = await markerPosition();
   await zoomIn.click();
@@ -133,7 +131,7 @@ test("drag, zoom and country selection work on the rendered globe", async ({ pag
   await expect.poll(markerPosition).not.toBe(zoomed);
   await page.getByRole("button", { name: "重置视角" }).click();
   await expect.poll(markerPosition).toBe(selected);
-  await expect(page.getByText("法国 · 筛选中", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "搜索国家或地区" })).toHaveValue("法国");
 });
 
 for (const first of ["texture", "geography"] as const) {
@@ -204,9 +202,30 @@ test("the globe reveals after the tab is hidden between painting and reveal", as
 test("a globe asset failure keeps market search available", async ({ page }) => {
   await page.route("**/compliance/blue-marble.jpg", route => route.fulfill({ status: 503, body: "" }));
   await page.goto("/compliance", { waitUntil: "domcontentloaded" });
-  await expect(page.getByText("使用搜索或市场列表选择国家或地区")).toBeVisible();
+  await expect(page.getByText("地球暂不可用，可通过国家选择器筛选。")).toBeVisible();
   await page.getByRole("combobox", { name: "搜索国家或地区" }).fill("法国");
   await page.getByRole("option").filter({ hasText: "法国" }).click();
-  await expect(page.getByText("法国 · 筛选中", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "搜索国家或地区" })).toHaveValue("法国");
   await expect(page.getByRole("button", { name: "放大", exact: true })).toHaveCount(0);
+});
+
+test("document count previews linked deals and opens the selected Twin", async ({ page }) => {
+  const twin = { id: "10000000-0000-4000-8000-000000000001", label: "关联商机 A" };
+  await page.route("**/api/v1/compliance/library/references?*", async route => {
+    const response = await route.fetch();
+    const payload = await response.json();
+    if (payload.items.length) payload.items[0].twins = [twin, twin];
+    await route.fulfill({ response, json: payload });
+  });
+  await page.goto("/compliance");
+  await expect(page.getByRole("tab", { name: "官方资料", exact: true })).toHaveAttribute("aria-selected", "true");
+  const count = page.getByRole("button", { name: /1 笔关联商机/ }).first();
+  await count.hover();
+  await expect(page.getByRole("tooltip")).toContainText(twin.label);
+  await count.click();
+  const dialog = page.getByRole("dialog", { name: "关联商机" });
+  const dealLink = dialog.getByRole("link", { name: twin.label });
+  await expect(dealLink).toHaveCount(1);
+  await dealLink.click();
+  await expect(page).toHaveURL(new RegExp("/twins/" + twin.id));
 });

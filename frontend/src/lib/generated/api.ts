@@ -5203,6 +5203,7 @@ export interface operations {
                 q?: string | null;
                 country?: string | null;
                 industry?: string | null;
+                official?: boolean;
                 page?: number;
                 page_size?: number;
             };

@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.auth import Identity, get_current_identity
-from app.db.models import Evidence, FindingEvidence, Workspace
+from app.db.models import ComplianceLibrary, Evidence, FindingEvidence, Workspace
 from app.services.compliance_selections import (
     add_saved_reference,
     saved_reference_ids,
@@ -293,3 +293,36 @@ def test_selection_update_preserves_unrelated_workspace_setup(saved_api):
             ],
         }
         assert db.get(Workspace, WORKSPACE_B).setup is None
+
+
+def test_official_pdf_links_are_exact_and_workspace_scoped(saved_api):
+    client, _engine, factory, app = saved_api
+    source = "https://publisher.example.test/rules"
+    with factory.begin() as db:
+        db.add(ComplianceLibrary(
+            id="baseline:official-pdfs:test", kind="baseline",
+            payload={"items": [
+                {"id": key, "markets": ["DE", "NL"], "industries": ["machinery"],
+                 "title": key, "publisher": "Publisher", "sourceUrl": source,
+                 "pdfUrl": f"{source}/{key}.pdf"}
+                for key in ("pdf-one", "pdf-two")
+            ]},
+        ))
+    url = "/api/v1/compliance/library/references"
+    params = {"official": True, "industry": "machinery", "country": "DE", "q": "pdf-one"}
+    result = client.get(url, params=params)
+    assert result.status_code == 200, result.text
+    [first] = result.json()["items"]
+    assert first["reference"]["kind"] == "pdf"
+    assert first["twins"] == []
+    linked = client.post(url, json={
+        "reference_id": first["id"], "twin_ids": [str(DEAL_ID), str(DEAL_ID)],
+    })
+    assert linked.status_code == 200, linked.text
+    assert [item["id"] for item in client.get(url, params=params).json()["items"][0]["twins"]] == [str(DEAL_ID)]
+    assert client.get(url, params={**params, "q": "pdf-two"}).json()["items"][0]["twins"] == []
+    assert client.get(url, params={**params, "country": "NL"}).json()["items"][0]["id"] == first["id"]
+    app.dependency_overrides[get_current_identity] = lambda: Identity(
+        USER_ID, WORKSPACE_B, "viewer", "compliance-search-user"
+    )
+    assert client.get(url, params=params).json()["items"][0]["twins"] == []

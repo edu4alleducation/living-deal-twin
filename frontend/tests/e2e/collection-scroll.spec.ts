@@ -26,20 +26,7 @@ async function mockCollections(page: Page) {
       await route.fulfill({ response, json: { ...body, items, total: filtered ? 3 : 17, next_cursor: filtered || second ? null : "scroll-page-two" } });
     });
   }
-  await page.route("**/api/v1/compliance/library/search?*", async route => {
-    const url = new URL(route.request().url());
-    const pageIndex = Number(url.searchParams.get("page") ?? 1);
-    const filtered = url.searchParams.has("q");
-    const count = filtered ? 3 : pageIndex === 1 ? 10 : 7;
-    await route.fulfill({ json: { total: filtered ? 3 : 17, page: pageIndex, page_size: 10,
-      items: Array.from({ length: count }, (_, i) => ({
-        id: `scroll-doc-${pageIndex}-${i}`,
-        title: `合规文件 ${pageIndex}-${i + 1} · 产品合规要求与供应商证据`, description: "需要核对的产品资料。",
-        countries: ["DE"], document_type: "uploaded_pdf",
-        twins: [], products: [], companies: [], sources: [], reference: null, in_workspace: true,
-      })),
-    } });
-  });
+
 }
 
 for (const width of [1366, 390]) {
@@ -51,7 +38,6 @@ for (const width of [1366, 390]) {
     for (const collection of [
       { name: "twins", path: "/twins", title: "商机分身", search: "搜索机会", marker: "data-twin-list-scroll" },
       { name: "companies", path: "/companies", title: "业务伙伴", search: "搜索公司", marker: "data-company-list-scroll" },
-      { name: "compliance", path: "/compliance", title: "合规资料库", search: "搜索合规资料", marker: "data-compliance-list-scroll" },
     ]) {
       await page.goto(collection.path, { waitUntil: "domcontentloaded" });
       const heading = page.getByRole("heading", { name: collection.title, exact: true });
@@ -63,15 +49,10 @@ for (const width of [1366, 390]) {
         await chat.getByRole("button", { name: "关闭聊天" }).click();
         await expect(launcher).toBeFocused();
       }
-      const search = page.getByRole(collection.name === "compliance" ? "searchbox" : "textbox", { name: collection.search, exact: true });
-      if (collection.name !== "compliance") {
-        await expect(page.getByRole("heading", { name: "我的商机分身", exact: true })).toHaveCount(0);
-      }
+      const search = page.getByRole("textbox", { name: collection.search, exact: true });
+      await expect(page.getByRole("heading", { name: "我的商机分身", exact: true })).toHaveCount(0);
       await expect(page.getByText("显示 1–10 条，共 17 条", { exact: true })).toBeVisible();
-      if (collection.name === "compliance") {
-        await page.locator('section[aria-label="合规资料库"]').scrollIntoViewIfNeeded();
-      }
-      const footerName = collection.name === "twins" ? "商机列表分页" : collection.name === "companies" ? "公司列表分页" : "合规资料分页";
+      const footerName = collection.name === "twins" ? "商机列表分页" : "公司列表分页";
       const footer = page.getByRole("navigation", { name: footerName, exact: true });
       await expect(footer).toBeInViewport({ ratio: 1 });
       const scroll = page.locator(`[${collection.marker}]`);

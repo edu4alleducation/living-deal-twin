@@ -13,6 +13,7 @@ export type ComplianceSearchParams = {
   page_size?: number;
 };
 export type ComplianceReferenceSearchParams = {
+  official?: boolean;
   q?: string;
   country?: string;
   industry?: Industry;

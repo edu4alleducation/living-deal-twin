@@ -104,7 +104,7 @@ export type ComplianceLearnedReference = {
 
 export type ComplianceDocumentLinks = Readonly<Record<string, readonly string[]>> | ReadonlyMap<string, readonly string[]>;
 
-export type ComplianceFixtureParams = ComplianceSearchParams & Pick<ComplianceReferenceSearchParams, "industry">;
+export type ComplianceFixtureParams = ComplianceSearchParams & Pick<ComplianceReferenceSearchParams, "industry" | "official">;
 
 export type ComplianceFixtureSearchInput = {
   deals: readonly ComplianceDealInput[];
@@ -186,6 +186,7 @@ type Candidate = {
   twins: Map<string, TwinContext>;
   sources: ComplianceSource[];
   reference: Entry | null;
+  officialVariants?: Array<{ country: string; industry: Industry; entry: Entry }>;
   inWorkspace: boolean;
   richness: number;
 };
@@ -427,6 +428,7 @@ function addReference(
     if (!candidate.sources.some(existing => existing.id === source.id)) candidate.sources.push(source);
   }
   candidate.industries.add(industry);
+  if (alias.startsWith("baseline:")) (candidate.officialVariants ??= []).push({ country, industry, entry });
   const richness = text(entry.detail).length + text(entry.scope).length + entry.documents.length * 8 + 32;
   if (!candidate.reference || richness > candidate.richness) {
     candidate.reference = { ...entry };
@@ -611,9 +613,27 @@ export function searchComplianceFixtures(input: ComplianceFixtureSearchInput): C
 
 export function searchComplianceReferences(input: ComplianceReferenceSearchInput): ComplianceSearchResult {
   const params = input.params ?? {};
-  if (!text(params.q) && !text(params.country) && !params.industry) return paged([], params);
+  if (!params.official && !text(params.q) && !text(params.country) && !params.industry) return paged([], params);
   const collection = collectCandidates(input);
   const industry = params.industry?.toLowerCase() as Industry | undefined;
+  if (params.official) {
+    const country = normalizeComplianceCountry(params.country);
+    const items = [...collection.candidates.values()].flatMap(candidate => {
+      const variants = candidate.officialVariants?.filter(item =>
+        (!industry || item.industry === industry) && (!country || item.country === country ||
+          (item.country === "EU" && euMarkets.has(country)))) ?? [];
+      const selected = variants.find(item => item.country === country) ?? variants[0];
+      if (!selected) return [];
+      const item = projectCandidate(candidate, input.documentLinks, collection.knownTwins);
+      item.reference = selected.entry;
+      item.title = selected.entry.title;
+      item.description = selected.entry.detail || selected.entry.scope;
+      return matches(item, { q: params.q }) ? [item] : [];
+    });
+    items.sort((left, right) =>
+      Number(right.reference?.kind === "pdf") - Number(left.reference?.kind === "pdf") || stableItemOrder(left, right));
+    return paged(items, params);
+  }
   const items = itemList(collection, input, (candidate, item) => {
     if (industry && !candidate.industries.has(industry)) return false;
     return matches(item, { ...params, company_id: undefined, product_id: undefined, twin_id: undefined, document_type: undefined });
