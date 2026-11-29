@@ -31,7 +31,8 @@ for (const width of [1366, 390]) {
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", { name: "添加到工作区", exact: true })).toHaveCount(0);
     expect(corpusRequests).toBe(0);
-    await dialog.getByRole("combobox", { name: "参考国家或地区" }).selectOption("DE");
+    await dialog.getByRole("combobox", { name: "参考国家或地区" }).fill("德国");
+    await dialog.getByRole("option", { name: "德国", exact: true }).click();
     await dialog.getByRole("searchbox", { name: "搜索合规参考" }).fill("电磁兼容");
     expect(corpusRequests).toBe(0);
     await dialog.getByRole("button", { name: "搜索资料", exact: true }).click();
@@ -101,7 +102,8 @@ test("picker uses the globe country but waits for explicit search, handles empty
   await add.click();
   await page.getByRole("button", { name: "添加参考资料", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "添加合规资料", exact: true });
-  await expect(dialog.getByRole("combobox", { name: "参考国家或地区" })).toHaveValue("DE");
+  await expect(dialog.getByRole("combobox", { name: "参考国家或地区" })).toHaveValue("德国");
+  await expect(dialog.getByRole("img", { name: "德国旗帜" })).toBeVisible();
   await dialog.getByRole("searchbox", { name: "搜索合规参考" }).fill("no-such-reference-987654");
   await dialog.getByRole("button", { name: "搜索资料", exact: true }).click();
   await expect(dialog.getByText(/没有.*参考|没有.*资料|未找到/)).toBeVisible();
@@ -122,7 +124,8 @@ test("an outdated catalogue response stays inside the picker and can be retried"
   await page.getByRole("button", { name: "添加资料", exact: true }).click();
   await page.getByRole("button", { name: "添加参考资料", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "添加合规资料", exact: true });
-  await dialog.getByRole("combobox", { name: "参考国家或地区" }).selectOption("DE");
+  await dialog.getByRole("combobox", { name: "参考国家或地区" }).fill("德国");
+  await dialog.getByRole("option", { name: "德国", exact: true }).click();
   await dialog.getByRole("button", { name: "搜索资料", exact: true }).click();
   await expect(dialog.getByRole("alert")).toContainText("合规资料服务返回的数据格式不正确");
   expect(errors).toEqual([]);
@@ -139,7 +142,8 @@ test("a corpus search result can be added directly with multiple selected Twins"
   await page.getByRole("button", { name: "添加资料", exact: true }).click();
   await page.getByRole("button", { name: "添加参考资料", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "添加合规资料", exact: true });
-  await dialog.getByRole("combobox", { name: "参考国家或地区" }).selectOption("DE");
+  await dialog.getByRole("combobox", { name: "参考国家或地区" }).fill("德国");
+  await dialog.getByRole("option", { name: "德国", exact: true }).click();
   await dialog.getByRole("searchbox", { name: "搜索合规参考" }).fill("电磁兼容");
   await dialog.getByRole("button", { name: "搜索资料", exact: true }).click();
   await expect(dialog.getByRole("heading", { name: /电磁兼容/ }).first()).toBeVisible();

@@ -5321,6 +5321,7 @@ export interface operations {
                 twin_id?: string | null;
                 country?: string | null;
                 document_type?: ("uploaded_pdf" | "external_reference" | "source_excerpt") | null;
+                industry?: ("machinery" | "electrical" | "textiles" | "unclassified") | null;
                 page?: number;
                 page_size?: number;
             };
@@ -5525,6 +5526,7 @@ export interface operations {
                 status?: components["schemas"]["DealStatus"] | null;
                 commercial_stage?: components["schemas"]["CommercialStage"] | null;
                 company_id?: string | null;
+                country?: string | null;
                 q?: string | null;
                 limit?: number;
                 include_home?: boolean;

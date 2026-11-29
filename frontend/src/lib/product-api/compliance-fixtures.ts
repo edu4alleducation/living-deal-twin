@@ -104,7 +104,7 @@ export type ComplianceLearnedReference = {
 
 export type ComplianceDocumentLinks = Readonly<Record<string, readonly string[]>> | ReadonlyMap<string, readonly string[]>;
 
-export type ComplianceFixtureParams = ComplianceSearchParams & Pick<ComplianceReferenceSearchParams, "industry" | "official">;
+export type ComplianceFixtureParams = ComplianceSearchParams & Pick<ComplianceReferenceSearchParams, "official">;
 
 export type ComplianceFixtureSearchInput = {
   deals: readonly ComplianceDealInput[];
@@ -607,7 +607,10 @@ function paged(items: ComplianceLibraryItem[], params: ComplianceSearchParams): 
 export function searchComplianceFixtures(input: ComplianceFixtureSearchInput): ComplianceSearchResult {
   const params = input.params ?? {};
   const collection = collectCandidates(input);
-  const items = itemList(collection, input, (_candidate, item) => item.in_workspace && matches(item, params));
+  const items = itemList(collection, input, (candidate, item) => item.in_workspace
+    && (params.industry === "unclassified" ? candidate.industries.size === 0
+      : !params.industry || candidate.industries.has(params.industry))
+    && matches(item, params));
   return paged(items, params);
 }
 

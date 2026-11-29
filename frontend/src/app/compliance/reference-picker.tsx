@@ -11,7 +11,8 @@ import type {
   ComplianceSearchResult,
 } from "@/lib/product-api/compliance-types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
-import { industries, type Industry, type Entry } from "./catalog";
+import type { Industry, Entry } from "./catalog";
+import { CountrySelector, IndustrySelector } from "./filter-selector";
 import { markets } from "./markets";
 import { TwinSelector } from "./twin-selector";
 
@@ -161,7 +162,6 @@ export function ComplianceReferencePicker({
   const requestIdRef = useRef(0);
   const pendingIdsRef = useRef<Set<string>>(new Set());
   const titleId = useId();
-  const descriptionId = useId();
 
   const initialCountry = country?.trim().toUpperCase() ?? "";
   const [query, setQuery] = useState("");
@@ -213,11 +213,6 @@ export function ComplianceReferencePicker({
   const currentError = requestKey && errorKey === requestKey ? error : null;
   const retainedResult = currentResult ?? initialResult ?? null;
   const pageCount = Math.max(Math.ceil((retainedResult?.total ?? 0) / PAGE_SIZE), 1);
-  const countries = useMemo(() => {
-    if (!selectedCountry || countryOptions.some((option) => option.code === selectedCountry)) return countryOptions;
-    return [{ code: selectedCountry, name: selectedCountry }, ...countryOptions];
-  }, [selectedCountry]);
-
   useEffect(() => {
     if (!searchArgs || !requestKey) return;
     let active = true;
@@ -326,10 +321,9 @@ export function ComplianceReferencePicker({
     ref={dialogRef}
     className={styles.dialog}
     aria-labelledby={titleId}
-    aria-describedby={descriptionId}
     onCancel={handleCancel}
     onKeyDown={(event) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();
         event.stopPropagation();
         closePicker();
@@ -340,11 +334,7 @@ export function ComplianceReferencePicker({
   >
     <div className={styles.frame}>
       <header className={styles.header}>
-        <div>
-          <p className={styles.eyebrow}>内部资料库</p>
-          <h2 id={titleId}>添加合规资料</h2>
-          <p id={descriptionId} className={styles.subtitle}>搜索可加入当前工作区的资料，并可选择关联多个 Twin。</p>
-        </div>
+        <h2 id={titleId}>添加合规资料</h2>
         <button type="button" className={styles.closeButton} onClick={closePicker} aria-label="关闭添加合规资料"><Icon name="close" size={19} /></button>
       </header>
 
@@ -354,24 +344,13 @@ export function ComplianceReferencePicker({
           <Icon name="search" size={17} />
           <input ref={searchRef} type="search" aria-label="搜索合规参考" maxLength={200} value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索标题、范围或来源" />
         </label>
-        <label className={styles.selectField}>
-          <span>国家/地区</span>
-          <select aria-label="参考国家或地区" value={selectedCountry} onChange={(event) => setSelectedCountry(event.target.value)}>
-            <option value="">全部市场</option>
-            {countries.map((option) => <option key={option.code} value={option.code}>{option.name} · {option.code}</option>)}
-          </select>
-        </label>
-        <label className={styles.selectField}>
-          <span>行业（可选）</span>
-          <select aria-label="按行业筛选" value={selectedIndustry} onChange={(event) => setSelectedIndustry(event.target.value as Industry | "")}>
-            <option value="">全部行业</option>
-            {Object.entries(industries).map(([id, item]) => <option key={id} value={id}>{item.label}</option>)}
-          </select>
-        </label>
+        <CountrySelector includeEu value={selectedCountry} label="参考国家或地区" onChange={setSelectedCountry} />
+        <IndustrySelector value={selectedIndustry} label="按行业筛选" onChange={next => {
+          if (next !== "unclassified") setSelectedIndustry(next);
+        }} />
         <button type="submit" className={styles.searchSubmit}>搜索资料</button>
       </form>
-      <p className={styles.note}><Icon name="info" size={14} />不关联 Twin 时，资料将保存为团队参考。</p>
-      {searchError ? <p className={styles.formError} role="alert">{searchError}</p> : <span className={styles.formErrorPlaceholder} aria-hidden="true" />}
+      {searchError ? <p className={styles.formError} role="alert">{searchError}</p> : null}
 
       <div className={styles.searchBody}>
         <details className={styles.twinDetails}>
@@ -407,7 +386,6 @@ export function ComplianceReferencePicker({
         <CollectionPagination pageIndex={page} pageCount={pageCount} total={retainedResult?.total ?? null} itemCount={retainedResult?.items.length ?? 0} loading={loading} canPrevious={page > 0} canNext={page < pageCount - 1} error={null} onPrevious={() => navigatePage(-1)} onNext={() => navigatePage(1)} onRetry={retrySearch} label="资料搜索分页" />
       </div> : null}
 
-      <footer className={styles.footer}><button type="button" className={styles.cancelButton} onClick={closePicker}>取消</button></footer>
     </div>
   </dialog>;
 }

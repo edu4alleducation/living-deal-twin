@@ -8,6 +8,7 @@ export type ComplianceSearchParams = {
   product_id?: string;
   twin_id?: string;
   country?: string;
+  industry?: Industry | "unclassified";
   document_type?: ComplianceDocumentType;
   page?: number;
   page_size?: number;

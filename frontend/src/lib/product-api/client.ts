@@ -242,6 +242,7 @@ const uncachedProductApi = {
         status?: Lifecycle;
         commercial_stage?: Stage;
         company_id?: string;
+        country?: string;
         cursor?: string;
         limit?: number;
         include_home?: "true";

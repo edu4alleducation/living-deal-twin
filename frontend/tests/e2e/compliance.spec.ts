@@ -75,7 +75,8 @@ test("Norway exposes authoritative country sources and sector-specific guidance"
   await expect(references.getByText(/准入查询|Access2Markets/)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath("norway-official-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByRole("combobox", { name: "行业" }).selectOption("electrical");
+  await page.getByRole("combobox", { name: "行业" }).click();
+  await page.getByRole("option", { name: "电气设备", exact: true }).click();
   await expect(references.getByRole("link", { name: /查看 PDF · Digitoll/ })).toBeVisible();
   await expect(references.getByRole("link", { name: /查看 PDF · 适用清水泵/ })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
@@ -260,4 +261,30 @@ test("the globe and library use a 35–65 desktop panel split and stack on mobil
   expect(lower.y).toBeGreaterThan(upper.y + upper.height);
   await expect.poll(async () => Math.abs((await globe.boundingBox())!.width - (await library.boundingBox())!.width)).toBeLessThan(1);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+});
+
+
+test("workspace materials keep the industry selector and support unclassified files", async ({ page }) => {
+  await page.goto("/compliance");
+  await page.getByRole("tab", { name: "工作区资料" }).click();
+  const industry = page.getByRole("combobox", { name: "行业" });
+  await expect(industry).toHaveValue("全部行业");
+  await industry.click();
+  const requested = page.waitForRequest(request => request.url().includes("/compliance/library/search?")
+    && new URL(request.url()).searchParams.get("industry") === "unclassified");
+  await page.getByRole("option", { name: "未分类" }).click();
+  await requested;
+  await expect(industry).toHaveValue("未分类");
+  const input = page.getByRole("searchbox", { name: "搜索合规资料" });
+  await input.fill("泵");
+  await expect(input).toHaveCSS("outline-style", "none");
+});
+
+test("thin official markets show a general customs authority source", async ({ page }) => {
+  for (const country of ["AL", "KH", "SM", "VA"]) {
+    const response = await page.request.get(`/api/v1/compliance/library/references?official=true&country=${country}&industry=textiles`);
+    expect(response.ok()).toBeTruthy();
+    const { items } = await response.json();
+    expect(items.some((item: { reference: Entry }) => item.reference.scope === "通用贸易手续")).toBe(true);
+  }
 });

@@ -786,3 +786,22 @@ def test_next_action_prioritises_blockers_and_missing_evidence_over_uuid_order(r
     assert response.status_code == 200, response.text
     assert len(statements) == 1
     assert response.json()["items"][0]["next_action"]["id"] == str(blocked_action)
+
+
+def test_deal_country_uses_distinct_external_counterparties_and_scoped_cursors(read_api):
+    client, _engine, first_deal_id, _deals = read_api
+    params = {"country": "de", "status": "active", "limit": 1}
+    response = client.get("/api/v1/deals", params=params)
+    assert response.status_code == 200, response.text
+    page = response.json()
+    assert page["items"][0]["id"] == str(first_deal_id)
+    assert page["total"] == 15  # Archived deals are excluded and the duplicate buyer role counts once.
+    assert client.get("/api/v1/deals", params={
+        **params, "country": "CN",
+    }).json()["total"] == 0  # The workspace's own manufacturer is excluded.
+    assert client.get("/api/v1/deals", params={
+        **params, "country": "US",
+    }).json()["total"] == 0  # A foreign workspace's US buyer is excluded.
+    assert client.get("/api/v1/deals", params={
+        **params, "country": "CN", "cursor": page["next_cursor"],
+    }).status_code == 400

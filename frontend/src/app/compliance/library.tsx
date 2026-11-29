@@ -9,7 +9,8 @@ import { ApiError, apiReadKey, invalidateApiRead, productApi } from "@/lib/produ
 import type { ComplianceLibraryItem, ComplianceOption, ComplianceSearchResult, ComplianceSource } from "@/lib/product-api/compliance-types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { displayBusinessText } from "@/lib/deal-presentation";
-import { industries, type Entry, type Industry } from "./catalog";
+import type { Entry, Industry } from "./catalog";
+import { IndustrySelector, type LibraryIndustry } from "./filter-selector";
 import { TwinLinkDialog } from "./twin-selector";
 import { ComplianceReferencePicker } from "./reference-picker";
 import { PdfIntake } from "./pdf-intake";
@@ -40,7 +41,8 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
   const { session, source } = useSession();
   const canEdit = session?.role === "owner" || session?.role === "editor";
   const [scope, setScope] = useState<Scope>("official");
-  const [industry, setIndustry] = useState<Industry>("machinery");
+  const [officialIndustry, setOfficialIndustry] = useState<Industry | "">("machinery");
+  const [workspaceIndustry, setWorkspaceIndustry] = useState<LibraryIndustry>("");
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [pageState, setPageState] = useState({ key: "", index: 1 });
@@ -53,14 +55,16 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
   const tabId = useId();
   const official = scope === "official";
   const method = official ? "searchComplianceReferences" : "searchCompliance";
-  const pageKey = JSON.stringify([scope, country, official ? industry : undefined, search]);
+  const pageKey = JSON.stringify([scope, country, official ? officialIndustry : workspaceIndustry, search]);
   const page = pageState.key === pageKey ? pageState.index : 1;
   const args = useMemo(() => ({
     q: search || undefined, country, page, page_size: PAGE_SIZE,
-    ...(official ? { official: true, industry } : {}),
-  }), [country, industry, official, page, search]);
-  const version = useApiReadVersion(method, [args]);
-  const key = `${apiReadKey(method, [args])}:${version}`;
+    ...(official ? { official: true, industry: officialIndustry || undefined } : {}),
+  }), [country, officialIndustry, official, page, search]);
+  const workspaceArgs = useMemo(() => ({ ...args, industry: workspaceIndustry || undefined }), [args, workspaceIndustry]);
+  const readArgs = official ? args : workspaceArgs;
+  const version = useApiReadVersion(method, [readArgs]);
+  const key = `${apiReadKey(method, [readArgs])}:${version}`;
   const current = result?.key === key && query.trim() === search ? result : undefined;
   const data = current?.value;
 
@@ -72,7 +76,8 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
   useEffect(() => {
     if (!visible) return;
     let active = true;
-    productApi[method](args).then(value => {
+    const request = official ? productApi.searchComplianceReferences(args) : productApi.searchCompliance(workspaceArgs);
+    request.then(value => {
       if (!active) return;
       const lastPage = Math.max(1, Math.ceil(value.total / PAGE_SIZE));
       if (page > lastPage) setPageState({ key: pageKey, index: lastPage });
@@ -81,7 +86,7 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
       if (active) setResult({ key, error: error instanceof ApiError ? error.message : "暂时无法读取资料。" });
     });
     return () => { active = false; };
-  }, [args, key, method, page, pageKey, visible]);
+  }, [args, key, official, page, pageKey, visible, workspaceArgs]);
 
   const totalPages = data ? Math.max(1, Math.ceil(data.total / PAGE_SIZE)) : 1;
 
@@ -121,12 +126,13 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
     <div className={workspaceStyles.layout}>
       {globe}
       <section className={styles.library} aria-label="合规资料库">
-        <div className={styles.toolbar} data-official={official}>
+        <div className={styles.toolbar}>
           {marketSelector}
-          {official ? <select className={styles.industry} aria-label="行业" value={industry}
-            onChange={event => setIndustry(event.target.value as Industry)}>
-            {Object.entries(industries).map(([key, item]) => <option key={key} value={key}>{item.label}</option>)}
-          </select> : null}
+          <IndustrySelector workspace={!official} value={official ? officialIndustry : workspaceIndustry}
+            onChange={next => {
+              if (official && next !== "unclassified") setOfficialIndustry(next);
+              if (!official) setWorkspaceIndustry(next);
+            }} />
           <label className={styles.search}>
             <Icon name="search" size={16} />
             <input type="search" aria-label="搜索合规资料" placeholder="搜索资料" value={query} maxLength={200}
@@ -154,7 +160,7 @@ export function ComplianceLibrary({ visible, country, marketSelector, globe }: {
           </p> : null}
           <div role="region" aria-label="合规资料结果" aria-busy={!current}>
             {!current ? <p className={styles.state} role="status">正在读取资料…</p>
-              : current.error ? <p className={styles.state} role="alert">{current.error} <button type="button" onClick={() => invalidateApiRead(method, args)}>重试</button></p>
+              : current.error ? <p className={styles.state} role="alert">{current.error} <button type="button" onClick={() => invalidateApiRead(method, readArgs)}>重试</button></p>
               : data?.items.length ? <ul className={styles.list}>
                 {data.items.map(item => <DocumentRow key={item.id} item={item} canEdit={canEdit} onManage={setLinkItem} />)}
               </ul> : <p className={styles.state}>没有匹配的{scopes[scope]}。</p>}

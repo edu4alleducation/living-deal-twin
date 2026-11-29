@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
@@ -11,6 +12,7 @@ import { getListNextStep } from "@/lib/deal-presentation";
 
 import { CollectionPagination } from "@/components/collection-pagination";
 import { PageEntrance } from "@/components/page-entrance";
+import { CountrySelector } from "@/app/compliance/filter-selector";
 import styles from "./twins-workspace.module.css";
 
 const PAGE_SIZE = 10;
@@ -19,6 +21,7 @@ type DealFilters = {
   q?: string;
   commercial_stage?: Stage;
   status?: Lifecycle;
+  country?: string;
 };
 
 type DealPageRequest = {
@@ -70,7 +73,9 @@ function dealReadArgs(filters: DealFilters, cursor?: string) {
 }
 
 export function TwinsWorkspace() {
-  const initialRead = peekApiRead("listDeals", { status: "active", cursor: undefined, limit: PAGE_SIZE });
+  const rawCountry = useSearchParams().get("country") ?? "";
+  const country = /^[A-Za-z]{2}$/.test(rawCountry) ? rawCountry.toUpperCase() : undefined;
+  const initialRead = peekApiRead("listDeals", { status: "active", country, cursor: undefined, limit: PAGE_SIZE });
   const [items, setItems] = useState<DealListItem[]>(() => initialRead?.items ?? []);
   const [query, setQuery] = useState("");
   const [stage, setStage] = useState<Stage | "">("");
@@ -90,7 +95,8 @@ export function TwinsWorkspace() {
     q: query.trim() || undefined,
     commercial_stage: stage || undefined,
     status: status || undefined,
-  }), [query, stage, status]);
+    country,
+  }), [country, query, stage, status]);
 
   const currentReadArgs = useMemo(() => dealReadArgs(currentFilters, pageCursors[pageIndex]), [currentFilters, pageCursors, pageIndex]);
   const readVersion = useApiReadVersion("listDeals", [currentReadArgs]);
@@ -166,11 +172,7 @@ export function TwinsWorkspace() {
       void loadPage({
         pageIndex: 0,
         cursor: undefined,
-        filters: {
-          q: query.trim() || undefined,
-          commercial_stage: stage || undefined,
-          status: status || undefined,
-        },
+        filters: currentFilters,
         reset: true,
       });
     }, 140);
@@ -179,7 +181,7 @@ export function TwinsWorkspace() {
       requestIdRef.current += 1;
       window.clearTimeout(timer);
     };
-  }, [loadPage, query, stage, status]);
+  }, [currentFilters, loadPage]);
 
   const didMountVersionRef = useRef(false);
   const previousReadRef = useRef({ key: currentReadKey, version: readVersion });
@@ -196,7 +198,16 @@ export function TwinsWorkspace() {
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
-  }, [pageIndex, query, stage, status]);
+  }, [country, pageIndex, query, stage, status]);
+
+  function changeCountry(value: string) {
+    if (value === (country ?? "")) return;
+    resetPagination();
+    const url = new URL(window.location.href);
+    if (value) url.searchParams.set("country", value);
+    else url.searchParams.delete("country");
+    window.history.replaceState(null, "", url);
+  }
 
   function resetPagination() {
     requestIdRef.current += 1;
@@ -240,6 +251,7 @@ export function TwinsWorkspace() {
     <section className={`signal-panel ${styles.indexPanel}`}>
       <div className={styles.filters}>
         <label className={styles.search}><span className="sr-only">搜索机会</span><Icon name="search" size={18} /><input value={query} onChange={event => { resetPagination(); setQuery(event.target.value); }} placeholder="搜索买方、产品或机会" /></label>
+        <CountrySelector label="按国家或地区筛选" value={country} onChange={changeCountry} />
         <select value={stage} onChange={event => { resetPagination(); setStage(event.target.value as Stage | ""); }} aria-label="按商业阶段筛选">{stageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</select>
         <select value={status} onChange={event => { resetPagination(); setStatus(event.target.value as Lifecycle); }} aria-label="按状态筛选"><option value="active">未归档</option><option value="archived">已归档</option></select>
       </div>

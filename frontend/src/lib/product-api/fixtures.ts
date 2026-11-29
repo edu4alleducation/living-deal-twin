@@ -19,6 +19,7 @@ import e204 from '../../../../docs/api-examples/evidence-204.json';
 import industryCompliancePdfs from '../../../../backend/app/data/compliance-official-pdfs-industry.json';
 import officialCompliancePdfs from '../../../../backend/app/data/compliance-official-pdfs.json';
 import complianceBaselineData from '../../../../backend/app/data/compliance-baseline.json';
+import marketAuthorities from '../../../../backend/app/data/compliance-market-authorities.json';
 
 const complianceBaseline = complianceBaselineData as unknown as {
     reviewedOn: string;
@@ -30,6 +31,14 @@ const officialPdfs = [
         markets.map(market => ({ ...pdf, id: `${pdf.id}:${market}`, market }))),
 ];
 const officialEntries = { ...complianceBaseline.entries };
+for (const [market, reference] of Object.entries(marketAuthorities)) {
+    const [publisher, url] = reference.source;
+    const entry: Entry = { ...reference, source: [publisher, url], kind: 'customs' };
+    for (const industry of ['machinery', 'electrical', 'textiles']) {
+        const key = `${market}:${industry}`;
+        officialEntries[key] = [...(officialEntries[key] ?? []), entry];
+    }
+}
 for (const pdf of officialPdfs) for (const industry of pdf.industries) {
     const key = `${pdf.market}:${industry}`;
     officialEntries[key] = [...(officialEntries[key] ?? []), {
@@ -578,7 +587,7 @@ function complianceSearchParams(url: URL): ComplianceFixtureParams {
     const rawCountry = url.searchParams.get('country');
     if (rawCountry !== null && rawCountry.length > 120) fail(422, 'validation_error', '合规资料国家筛选过长。');
     const industry = url.searchParams.get('industry');
-    if (industry !== null && !['machinery', 'electrical', 'textiles'].includes(industry))
+    if (industry !== null && !['machinery', 'electrical', 'textiles', 'unclassified'].includes(industry))
         fail(422, 'validation_error', '合规资料行业筛选不正确。');
     for (const name of ['company_id', 'product_id', 'twin_id']) {
         const value = url.searchParams.get(name);
@@ -819,6 +828,14 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
         }
         if (key === 'deals' && method === 'GET') {
             let items = [state.deal, state.deliveryDeal];
+            const country = url.searchParams.get('country');
+            if (country !== null) {
+                if (!/^[A-Za-z]{2}$/.test(country)) fail(422, 'validation_error', '国家或地区代码不正确。');
+                const companies = new Set(externalCompanies(state)
+                    .filter(company => company.jurisdiction?.trim().toUpperCase() === country.toUpperCase())
+                    .map(company => company.id));
+                items = items.filter(deal => deal.parties.some(party => companies.has(party.company_id)));
+            }
             const companyId = url.searchParams.get('company_id');
             if (url.searchParams.has('company_id')) {
                 if (!companyId || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(companyId)) fail(422, 'validation_error', '公司编号格式不正确。');

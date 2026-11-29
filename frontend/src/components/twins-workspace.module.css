@@ -61,7 +61,7 @@
 }
 .filters {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(10rem, 0.92fr) minmax(10rem, 0.92fr);
+  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(9rem, .92fr));
   align-items: center;
   gap: 1rem;
   flex: 0 0 auto;
@@ -309,7 +309,7 @@
     align-items: start;
   }
   .filters {
-    grid-template-columns: minmax(0, 1.7fr) minmax(8rem, 1fr) minmax(8rem, 1fr);
+    grid-template-columns: minmax(0, 1.7fr) repeat(3, minmax(8rem, 1fr));
   }
   .tableHeader,
   .deal {

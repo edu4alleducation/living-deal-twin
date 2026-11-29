@@ -24,7 +24,7 @@
 .layout > section {
   min-width: 0;
   padding: clamp(.85rem, 1.6vw, 1.5rem);
-  border: 1px solid var(--line);
+  border: 1px solid var(--line, #abbfd034);
   border-radius: .65rem;
   background: #121b29a6;
 }
@@ -48,11 +48,13 @@
   align-items: center;
   min-width: 0;
   min-height: 2.625rem;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line, #abbfd034);
   border-radius: .375rem;
-  background: var(--field);
+  background: var(--field, #111e2f);
 }
-.search:focus-within { border-color: var(--blue); }
+.search:focus-within { border-color: var(--blue, #1688ff); box-shadow: 0 0 .65rem #1688ff45; }
+.search:has(input[aria-expanded="true"]) { z-index: 12; }
+.search input:focus-visible { outline: none; }
 .search input { min-width: 0; width: 100%; min-height: 2.5rem; padding-inline: .62rem 1.75rem; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; }
 .search:has(.flag) input { padding-left: 2rem; }
 .flag, .marketChevron { position: absolute; top: 50%; pointer-events: none; }
@@ -64,7 +66,7 @@
   width: max(100%, 10rem);
   max-height: min(19rem, 55dvh);
   overflow-y: auto;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line, #abbfd034);
   border-radius: .5rem;
   padding: .25rem;
   background: #152235;
@@ -109,10 +111,12 @@
   width: .74rem;
   height: .74rem;
   border: 2px solid #eff8ff;
-  background: var(--blue);
+  background: var(--blue, #1688ff);
   box-shadow: 0 0 0 .28rem #1688ff88, 0 0 1.1rem #1688ffcc;
 }
 .countryTwinsButton {
+  display: grid;
+  align-content: center;
   position: absolute;
   bottom: .25rem;
   left: 0;

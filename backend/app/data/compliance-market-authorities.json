@@ -1,0 +1,266 @@
+{
+  "AD": {
+    "title": "安道尔海关商品分类",
+    "kind": "customs",
+    "source": [
+      "安道尔政府 · 海关分类",
+      "https://www.govern.ad/en/tematiques/impostos-taxes-i-duana/duana/nomenclatura/informacio-d-interes"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "AL": {
+    "title": "阿尔巴尼亚贸易规则与海关手续",
+    "kind": "customs",
+    "source": [
+      "CEFTA · 阿尔巴尼亚",
+      "https://transparency.cefta.int/TradePortal?lid=5&pid=2"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "AZ": {
+    "title": "阿塞拜疆海关税费",
+    "kind": "customs",
+    "source": [
+      "阿塞拜疆国家海关委员会",
+      "https://customs.gov.az/en/sahibkarlar-ucun/gomruk-odenisleri"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "BA": {
+    "title": "波斯尼亚和黑塞哥维那贸易规则与海关手续",
+    "kind": "customs",
+    "source": [
+      "CEFTA · 波斯尼亚和黑塞哥维那",
+      "https://transparency.cefta.int/TradePortal?lid=3&pid=3"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "BN": {
+    "title": "文莱海关进口手续",
+    "kind": "customs",
+    "source": [
+      "文莱皇家关税与消费税局",
+      "https://www.customs.gov.bn/import/"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "GE": {
+    "title": "格鲁吉亚海关商品编码",
+    "kind": "customs",
+    "source": [
+      "格鲁吉亚税务局 · 商品编码",
+      "https://www.rs.ge/CommodityCodes-en"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "ID": {
+    "title": "印度尼西亚进口申报及货物放行",
+    "kind": "customs",
+    "source": [
+      "印度尼西亚海关总署",
+      "https://www.beacukai.go.id/impor-untuk-dipakai"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "KH": {
+    "title": "柬埔寨商业货物进口清关",
+    "kind": "customs",
+    "source": [
+      "柬埔寨海关总署",
+      "https://customs.gov.kh/en/customs-procedures/691-import"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "LA": {
+    "title": "老挝商业货物进口手续",
+    "kind": "customs",
+    "source": [
+      "老挝工贸部",
+      "https://www.laotradeportal.gov.la/en-gb/site/display/10"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "MC": {
+    "title": "摩纳哥海关与税收地域范围",
+    "kind": "customs",
+    "source": [
+      "欧盟委员会 · 海关及税收地域范围",
+      "https://taxation-customs.ec.europa.eu/taxation/vat/vat-directive/how-does-vat-work/territorial-scope_en"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "MD": {
+    "title": "摩尔多瓦贸易规则与海关手续",
+    "kind": "customs",
+    "source": [
+      "CEFTA · 摩尔多瓦",
+      "https://transparency.cefta.int/TradePortal?lid=7&pid=5"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "ME": {
+    "title": "黑山海关与贸易规则",
+    "kind": "customs",
+    "source": [
+      "CEFTA 贸易门户",
+      "https://transparency.cefta.int/TradePortal"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "MK": {
+    "title": "北马其顿贸易规则与海关手续",
+    "kind": "customs",
+    "source": [
+      "CEFTA · 北马其顿",
+      "https://transparency.cefta.int/TradePortal?lid=2&pid=4"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "MM": {
+    "title": "缅甸进出口规则",
+    "kind": "customs",
+    "source": [
+      "缅甸国家贸易门户",
+      "https://www.myanmartradeportal.gov.mm/"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "PH": {
+    "title": "菲律宾货物进口指南",
+    "kind": "customs",
+    "source": [
+      "菲律宾海关局",
+      "https://customs.gov.ph/guidelines-on-importation/"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "RS": {
+    "title": "塞尔维亚贸易规则与海关手续",
+    "kind": "customs",
+    "source": [
+      "CEFTA · 塞尔维亚",
+      "https://transparency.cefta.int/TradePortal?lid=6&pid=7"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "SM": {
+    "title": "圣马力诺关税同盟",
+    "kind": "customs",
+    "source": [
+      "欧盟委员会",
+      "https://taxation-customs.ec.europa.eu/san-marino-customs-unions-and-preferential-arrangements_en"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "TH": {
+    "title": "泰国货物进口与贸易规则",
+    "kind": "customs",
+    "source": [
+      "泰国国家贸易资料库",
+      "https://www.thailandntr.com/"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "UA": {
+    "title": "乌克兰进出口海关税费",
+    "kind": "customs",
+    "source": [
+      "乌克兰国家海关署",
+      "https://customs.gov.ua/en/mitni-platezhi"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "VA": {
+    "title": "梵蒂冈货物海关程序",
+    "kind": "customs",
+    "source": [
+      "梵蒂冈城国政府",
+      "https://www.vaticanstate.va/en/news/2983-interview-with-gianni-lasaracina-head-of-the-customs-services-of-the-governorate.html"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "VN": {
+    "title": "越南进出口手续",
+    "kind": "customs",
+    "source": [
+      "越南工贸部 · 贸易资料库",
+      "https://vntr.moit.gov.vn/guide-to-trade"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  },
+  "XK": {
+    "title": "科索沃贸易规则与海关手续",
+    "kind": "customs",
+    "source": [
+      "CEFTA · 科索沃",
+      "https://transparency.cefta.int/TradePortal?lid=5&pid=8"
+    ],
+    "scope": "通用贸易手续",
+    "detail": "",
+    "documents": [],
+    "responsibility": ""
+  }
+}

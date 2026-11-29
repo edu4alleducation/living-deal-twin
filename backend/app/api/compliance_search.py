@@ -200,6 +200,7 @@ def search_compliance(
     twin_id: uuid.UUID | None = Query(default=None),
     country: str | None = Query(default=None, max_length=120),
     document_type: DocumentType | None = Query(default=None),
+    industry: Literal["machinery", "electrical", "textiles", "unclassified"] | None = Query(default=None),
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=10, ge=1, le=50),
     db: Session = Depends(get_db),
@@ -225,6 +226,7 @@ def search_compliance(
         record
         for record in records
         if record.in_workspace
+        and (industry != "unclassified" or not record.industries)
         and _matches(
             record,
             q=normalized_q,
@@ -233,6 +235,7 @@ def search_compliance(
             twin_id=twin_id,
             country=normalized_country,
             document_type=document_type,
+            industry=industry if industry != "unclassified" else None,
         )
     ]
     return _page(db, identity, records, page=page, page_size=page_size)

@@ -3,7 +3,7 @@
   height: auto;
   max-height: calc(100dvh - 2rem);
   margin: auto;
-  overflow: hidden;
+  overflow: auto;
   border: 1px solid rgb(142 181 235 / 0.28);
   border-radius: 8px;
   padding: 0;
@@ -19,9 +19,7 @@
 
 .frame {
   display: grid;
-  grid-template-rows: auto auto auto auto minmax(0, auto) auto auto;
-  height: auto;
-  max-height: calc(100dvh - 2rem);
+  grid-template-rows: auto auto auto minmax(0, auto) auto;
   align-content: start;
   min-height: 0;
 }
@@ -31,16 +29,9 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: 20px;
-  padding: 26px 30px 22px;
+  padding: 18px 24px;
   border-bottom: 1px solid rgb(174 196 230 / 0.18);
   background: linear-gradient(135deg, rgb(42 97 164 / 0.17), transparent 55%);
-}
-
-.eyebrow {
-  margin: 0 0 6px;
-  color: #8fbfff;
-  font-size: 12px;
-  letter-spacing: 0.08em;
 }
 
 .header h2 {
@@ -50,14 +41,6 @@
   font-weight: 500;
   letter-spacing: -0.025em;
   line-height: 1.3;
-}
-
-.subtitle {
-  max-width: 620px;
-  margin: 8px 0 0;
-  color: #afbed4;
-  font-size: 13px;
-  line-height: 1.6;
 }
 
 .closeButton {
@@ -88,10 +71,6 @@
 }
 
 .search,
-.selectField {
-  min-width: 0;
-}
-
 .search {
   display: flex;
   align-items: center;
@@ -104,8 +83,7 @@
   color: #9fb5d5;
 }
 
-.search:focus-within,
-.selectField select:focus {
+.search:focus-within {
   border-color: #4c9dff;
   box-shadow: 0 0 0 3px rgb(57 139 255 / 0.13);
   outline: 0;
@@ -121,48 +99,10 @@
   font-size: 14px;
 }
 
+.search input:focus-visible { outline: none; }
+
 .search input::placeholder {
   color: #8296b6;
-}
-
-.selectField {
-  display: grid;
-  gap: 5px;
-  color: #95aaca;
-  font-size: 11px;
-}
-
-.selectField select {
-  width: 100%;
-  min-height: 40px;
-  border: 1px solid rgb(174 196 230 / 0.27);
-  border-radius: 8px;
-  background: rgb(3 11 25 / 0.3);
-  color: #f4f7ff;
-  padding: 0 9px;
-  font-size: 13px;
-}
-
-.selectField option {
-  background: #142440;
-  color: #f4f7ff;
-}
-
-.note {
-  display: flex;
-  align-items: flex-start;
-  gap: 7px;
-  margin: 0;
-  padding: 0 30px 14px;
-  color: #9eb2cf;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.note svg {
-  flex: 0 0 auto;
-  margin-top: 2px;
-  color: #73b2ff;
 }
 
 .resultsHeader {
@@ -420,13 +360,6 @@
   margin-top: 0;
 }
 
-.footer {
-  display: flex;
-  justify-content: flex-end;
-  padding: 13px 30px 18px;
-  border-top: 1px solid rgb(174 196 230 / 0.15);
-}
-
 .closeButton:focus-visible,
 .addButton:focus-visible,
 .details > summary:focus-visible,
@@ -447,10 +380,6 @@
   .controls,
   .results,
   .paginationFooter,
-  .footer {
-    padding-inline: 18px;
-  }
-
   .header {
     padding-top: 21px;
     padding-bottom: 18px;
@@ -464,10 +393,6 @@
     grid-template-columns: 1fr;
     gap: 9px;
     padding-top: 14px;
-  }
-
-  .note {
-    padding-inline: 18px;
   }
 
   .resultsHeader {
@@ -495,10 +420,6 @@
     gap: 10px;
   }
 
-  .subtitle {
-    font-size: 12px;
-  }
-
   .scope {
     grid-template-columns: 1fr;
     gap: 1px;
@@ -520,26 +441,10 @@
 }
 
 .searchSubmit,
-.cancelButton {
-  min-height: 40px;
-  border-radius: 7px;
-  padding: 7px 12px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
 .searchSubmit {
   border: 1px solid #398bff;
   background: linear-gradient(180deg, #168bff, #0064ef);
   color: #fff;
-}
-
-.cancelButton {
-  border: 1px solid rgb(174 196 230 / 0.25);
-  background: transparent;
-  color: #c3d0e4;
 }
 
 .formError {
@@ -547,11 +452,6 @@
   padding: 0 30px 12px;
   color: #ffc4ca;
   font-size: 12px;
-}
-
-.formErrorPlaceholder {
-  display: block;
-  min-height: 0;
 }
 
 .searchBody {
@@ -599,7 +499,6 @@
 }
 
 .searchSubmit:focus-visible,
-.cancelButton:focus-visible,
 .twinDetails :global(input:focus-visible),
 .twinDetails :global(button:focus-visible) {
   outline: 2px solid #77b7ff;

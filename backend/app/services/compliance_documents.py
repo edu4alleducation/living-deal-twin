@@ -7,6 +7,7 @@ import json
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
@@ -71,6 +72,10 @@ _MARKET_ALIASES = {
 COMPLIANCE_UPLOADS = "compliance_uploads"
 
 _REFERENCE_PRIORITIES = {"baseline": 0, "authority": 1, "learned": 2, "evidence": 3}
+_MARKET_AUTHORITY_REFERENCES = json.loads(
+    (Path(__file__).resolve().parents[1] / "data" / "compliance-market-authorities.json")
+    .read_text(encoding="utf-8")
+)
 
 
 @dataclass
@@ -915,6 +920,14 @@ def collect_documents(
     records: dict[str, ComplianceDocument] = {}
     global_rows, learned_rows = _load_reference_rows(db, workspace_id)
     for item in _catalogue_records(global_rows):
+        _merge_records(records, item)
+    for country, reference in _MARKET_AUTHORITY_REFERENCES.items():
+        alias = f"baseline:market-authority:{country}"
+        item = _reference_record(
+            item_id=alias, payload=reference, country=country, industry=None,
+            alias=alias, origin="baseline",
+        )
+        item.industries.update(("machinery", "electrical", "textiles"))
         _merge_records(records, item)
     for item in [*_learned_records(learned_rows), *_uploaded_records(db, workspace_id)]:
         _merge_records(records, item)

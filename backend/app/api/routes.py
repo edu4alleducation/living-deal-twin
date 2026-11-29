@@ -644,6 +644,7 @@ def list_deals(
     status: DealStatus | None = Query(default=None),
     commercial_stage: CommercialStage | None = Query(default=None),
     company_id: uuid.UUID | None = Query(default=None),
+    country: str | None = Query(default=None, pattern=r"^[A-Za-z]{2}$"),
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=25, ge=1, le=100),
     include_home: bool = Query(default=False),
@@ -655,6 +656,9 @@ def list_deals(
         "company_id": str(company_id) if company_id else None,
         "q": term,
     }
+    country_code = country.upper() if country else None
+    if country_code:
+        filters["country"] = country_code
     statement = (
         select(Deal)
         .where(Deal.workspace_id == identity.workspace_id)
@@ -671,6 +675,18 @@ def list_deals(
                 DealParty.deal_id == Deal.id,
                 DealParty.workspace_id == Deal.workspace_id,
                 DealParty.company_id == company_id,
+            )
+            .exists()
+        )
+    if country_code:
+        statement = statement.where(
+            select(DealParty.id)
+            .join(Company, and_(Company.id == DealParty.company_id, Company.workspace_id == DealParty.workspace_id))
+            .where(
+                DealParty.deal_id == Deal.id,
+                DealParty.workspace_id == Deal.workspace_id,
+                Company.is_our_company.is_(False),
+                func.upper(func.trim(Company.jurisdiction)) == country_code,
             )
             .exists()
         )

@@ -39,16 +39,20 @@ test('company markets connect compliance to related companies and deals', async 
   const selector = page.getByRole('combobox', { name: '搜索国家或地区' });
   await selector.fill('德国');
   await page.getByRole('option', { name: '德国', exact: true }).click();
-  await page.getByRole('button', { name: '查看商机（2）' }).click();
-  const germany = page.getByRole('dialog', { name: '德国的商机' });
-  await expect(germany.locator('article')).toHaveCount(2);
-  await expect(germany.getByRole('link', { name: 'Müller Industrial GmbH' }).first()).toHaveAttribute('href', `/companies/${company}`);
-  await expect(germany.getByRole('link', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toHaveAttribute('href', `/twins/${deal}?from_company=${company}`);
-  await germany.getByRole('button', { name: '关闭国家商机列表' }).click();
-
+  await page.getByRole('link', { name: '查看商机（2）' }).click();
+  await expect(page).toHaveURL(/\/twins\?country=DE$/);
+  const country = page.getByRole('combobox', { name: '按国家或地区筛选' });
+  await expect(country).toHaveValue('德国');
+  await expect(page.getByText('显示 1–2 条，共 2 条')).toBeVisible();
+  await country.fill('瑞典');
+  await page.getByRole('option', { name: '瑞典', exact: true }).click();
+  await expect(page).toHaveURL(/\/twins\?country=SE$/);
+  await expect(page.getByText('还没有匹配的机会')).toBeVisible();
+  await page.goto('/compliance');
   await selector.fill('瑞典');
   await page.getByRole('option', { name: '瑞典', exact: true }).click();
-  await expect(page.getByRole('button', { name: /^查看商机/ })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: '查看商机（0）' })).toHaveAttribute('href', '/twins?country=SE');
+
 });
 
 test('an archived Twin does not count as an active country relationship', async ({ page }) => {
@@ -64,10 +68,10 @@ test('an archived Twin does not count as an active country relationship', async 
   await page.goto('/compliance');
   await page.getByRole('combobox', { name: '搜索国家或地区' }).fill('德国');
   await page.getByRole('option', { name: '德国', exact: true }).click();
-  await page.getByRole('button', { name: '查看商机（1）' }).click();
-  const germany = page.getByRole('dialog', { name: '德国的商机' });
-  await expect(germany.locator('article')).toHaveCount(1);
-  await expect(germany.locator(`a[href^="/twins/${deal}?"]`)).toHaveCount(0);
+  await page.getByRole('link', { name: '查看商机（1）' }).click();
+  await expect(page.getByText('显示 1–1 条，共 1 条')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'P100 工业泵 · 德国供货合作', exact: false })).toHaveCount(0);
+
 });
 
 test('a relationship read failure is not presented as no active deals', async ({ page }) => {
@@ -75,8 +79,9 @@ test('a relationship read failure is not presented as no active deals', async ({
   await page.goto('/compliance');
   await page.getByRole('combobox', { name: '搜索国家或地区' }).fill('法国');
   await page.getByRole('option').filter({ hasText: '法国' }).click();
-  await page.getByRole('button', { name: '查看商机' }).click();
-  const france = page.getByRole('dialog', { name: '法国的商机' });
-  await expect(france.getByRole('alert')).toContainText('暂时无法读取公司与商机关联。');
-  await expect(france.getByText('此市场暂无关联的未归档商机。')).toHaveCount(0);
+  const link = page.getByRole('link', { name: '查看商机（数量暂不可用）' });
+  await expect(link).toHaveAttribute('href', '/twins?country=FR');
+  await link.click();
+  await expect(page.getByRole('combobox', { name: '按国家或地区筛选' })).toHaveValue('法国');
+
 });

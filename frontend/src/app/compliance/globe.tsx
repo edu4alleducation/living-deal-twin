@@ -52,7 +52,7 @@ void main() {
   color = mix(color, vec3(.35,.55,.78), line.a * (.10 + .13 * light));
   color = mix(color, vec3(.025,.40,1.0), selected.a * .85);
   float highlight = pow(max(0.0, dot(n, normalize(vec3(-.36,.41,.86)))), 12.0);
-  color += vec3(.09,.49,.85) * rim * (.55 + .42 * light) + vec3(.08,.12,.15) * highlight;
+  color += vec3(.055,.25,.92) * rim * (.55 + .42 * light) + vec3(.08,.12,.15) * highlight;
   gl_FragColor = vec4(color, 1.0);
   #include <colorspace_fragment>
 }`;
@@ -66,7 +66,8 @@ void main() {
   float haze = exp(-pow(distanceToRim / .048, 2.0));
   float falloff = 1.0 - smoothstep(.976, 1.0, radius);
   float light = .65 + .35 * smoothstep(-.8,.8, dot(n, vec3(-.7,.55,.3)));
-  gl_FragColor = vec4(.18,.72,1., (rim * .45 + haze * .25) * falloff * light);
+  vec3 blue = mix(vec3(.05,.22,.96), vec3(.32,.58,1.), rim);
+  gl_FragColor = vec4(blue, (rim * .45 + haze * .25) * falloff * light);
 }`;
 
 function vector([lon, lat]: readonly [number, number]) {
