@@ -24,7 +24,16 @@ test("workspace and official folders share a grid and keep official PDFs read-on
     },
   }));
 
+  let allowSession!: () => void;
+  const sessionGate = new Promise<void>(resolve => { allowSession = resolve; });
+  await page.route(url => url.pathname === "/api/v1/session", async route => {
+    await sessionGate;
+    await route.continue();
+  });
   await page.goto("/files");
+  await expect(page.getByRole("status").filter({ hasText: "正在确认工作区" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "合规资料", exact: true })).toHaveCount(0);
+  allowSession();
   const breadcrumbs = page.getByRole("navigation", { name: "文件夹路径" });
   const folders = page.getByRole("region", { name: "文件夹", exact: true });
   await folders.getByRole("button", { name: "采购", exact: true }).click();

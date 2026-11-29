@@ -166,7 +166,12 @@ export function buildProgressTree(
   }
   if (record?.disruption) {
     const disruption = disruptionNode("disruption", record.disruption);
-    const windows = order?.recovery_windows ?? [];
+    const earliestRecovery = Math.max(
+      Date.parse(record.disruption.reported.at),
+      record.inputs ? Date.parse(record.inputs.ready_at) : 0,
+    );
+    const windows = (order?.recovery_windows ?? [])
+      .filter(window => Date.parse(window.slot.start) >= earliestRecovery);
     if (!terminal) {
       disruption.branches = [
         ...disruption.branches ?? [],

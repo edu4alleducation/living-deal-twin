@@ -107,6 +107,8 @@ export function FilesWorkspace() {
     });
   }
 
+  if (!session) return <p role="status">正在确认工作区…</p>;
+
   const [industry, market] = officialPath ?? [];
   const crumbs = officialPath ? [
     { key: "compliance", label: "合规资料", open: () => openOfficial([]) },
