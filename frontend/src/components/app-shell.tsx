@@ -274,8 +274,8 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
               return <Link key={item.href} href={item.href} className="rail-link" aria-label={item.label} title={item.label} aria-current={selected ? "page" : undefined} onClick={navigate}><Icon name={item.icon} size={23} stroke={1.4} /><span className="rail-label">{item.label}</span></Link>;
             })}
           </nav>
-          {state.session && state.source === "backend" && <FeishuNavbar role={state.session.role} />}
           <div className="rail-account" ref={menuRef}>
+            {state.session && state.source === "backend" && <FeishuNavbar role={state.session.role} />}
             {state.session ? <>
               <button ref={menuButtonRef} type="button" className="rail-avatar" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen(open => !open)}>{state.session.user.display_name.slice(0,1)}</button>
               <div id="workspace-user-menu" role="menu" aria-label="用户菜单" data-open={menuOpen} aria-hidden={!menuOpen} inert={!menuOpen} className="motion-menu workspace-account-menu">

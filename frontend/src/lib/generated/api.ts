@@ -4491,6 +4491,7 @@ export interface operations {
         parameters: {
             query?: {
                 return_to?: string;
+                connect_workspace?: boolean;
             };
             header?: never;
             path?: never;

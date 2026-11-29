@@ -1,9 +1,13 @@
 import type { components } from "@/lib/generated/api";
-import { displayActionText, findingContext, type DealNextStep } from "@/lib/deal-presentation";
-import type { Activity, DealDetail, Finding } from "@/lib/product-api/types";
+import { displayActionText, type DealNextStep } from "@/lib/deal-presentation";
+import type { Activity, DealDetail } from "@/lib/product-api/types";
 
 type Schemas = components["schemas"];
 type Context = NonNullable<DealNextStep["context"]>;
+type Disruption = Schemas["Disruption"];
+type Order = Schemas["ScheduledOrder"];
+type Receipt = { at: string; text?: string | null; document_id?: string };
+
 export type ProgressTone = "recorded" | "issue" | "success" | "lost";
 export type ProgressNode = {
   id: string;
@@ -17,251 +21,142 @@ export type ProgressNode = {
   recorded?: boolean;
   historical?: boolean;
   branches?: ProgressNode[];
-  checks?: ProgressCheck[];
+  continuation?: string;
 };
 
-export type ProgressCheck = { id: string; title: string; status: string; explanation: string | null; evidenceIds: string[] };
+const slotDate = new Intl.DateTimeFormat("zh-CN", {
+  month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+  hourCycle: "h23", timeZone: "Asia/Shanghai",
+});
+const slotTime = (value: string) => slotDate.format(new Date(value));
 
-const statusLabels: Record<Finding["status"], string> = {
-  met: "已有证据支持", unresolved: "待核验", not_met: "未通过", stale: "待重新核验", not_applicable: "不适用",
-};
-
-type Category = "requirements" | "risks" | "compliance";
-
-function category(finding: Finding): Category {
-  return findingContext(finding) === "risks" ? "risks"
-    : /compliance|clearance/.test(finding.kind) || (/^market_|^trade_/.test(finding.check_key) && !finding.requirement_id)
-      ? "compliance"
-      : findingContext(finding) === "requirements" ? "requirements" : "compliance";
-}
-
-const checkTitles: Record<string, string> = {
-  counterparty_screening: "企业名单筛查",
-  counterparty_person_screening: "买方联系人名单筛查",
-  counterparty_identity: "企业身份核验",
-  adverse_news: "企业负面信息",
-  people_adverse_news: "买方联系人负面信息",
-  market_import: "目的地进口资料",
-  market_export: "出口资料",
-  market_import_clearance: "申报主体与进口登记",
-  market_import_research: "目的地进口补充调研",
-  market_product_compliance: "目的地产品合规",
-  market_research_context: "公开市场参考",
-};
-
-const option = (id: string, title: string, context?: Context, decision?: string, branches?: ProgressNode[]): ProgressNode =>
-  ({ id, title, context, decision, branches, tone: "recorded" });
-
-function historicalOptions(nodes: ProgressNode[]): ProgressNode[] {
-  return nodes.map(node => ({ ...node, context: undefined, historical: true }));
-}
-
-function receiptNode(
-  id: string, title: string, receipt: { at: string; text?: string | null; document_id?: string },
-  tone: ProgressTone = "recorded",
-): ProgressNode {
+function receiptNode(id: string, title: string, receipt: Receipt, tone: ProgressTone = "recorded"): ProgressNode {
   return {
     id, title, at: receipt.at, decision: displayActionText(receipt.text) ?? undefined,
     evidenceIds: receipt.document_id ? [receipt.document_id] : undefined, tone, recorded: true,
   };
 }
 
-function checkDetail(deal: DealDetail, finding: Finding): ProgressCheck {
-  const requirement = deal.requirements.find(item => item.id === finding.requirement_id);
-  const title = requirement?.label ?? checkTitles[finding.check_key] ??
-    (finding.kind === "supplier_compliance_evidence" ? "供应方合规凭证" : "补充核验");
-  return { id: finding.id, title, status: statusLabels[finding.status],
-    explanation: displayActionText(finding.explanation), evidenceIds: finding.evidence_ids ?? [] };
+function inspectionDecision(
+  id: string, disruption: Disruption, order: Order | undefined, historical: boolean, chosen?: ProgressNode,
+): ProgressNode {
+  const windows = (order?.recovery_windows ?? [])
+    .filter(window => Date.parse(window.slot.start) >= Date.parse(disruption.reported.at));
+  const slots: ProgressNode[] = windows.map(window => {
+    const lateness = window.assignment?.lateness_seconds ?? 0;
+    const reason = window.occupied_by ? "验收台已占用。"
+      : !window.assignment ? "这个时段没有可行的运输安排。"
+      : lateness > 0 ? `预计晚到 ${Math.ceil(lateness / 3600)} 小时。` : "符合当前交付条件，仍需双方确认。";
+    return {
+      id: `${id}:slot:${window.slot.start}`, title: slotTime(window.slot.start), decision: reason,
+      tone: window.occupied_by || !window.assignment || lateness > 0 ? "issue" : "recorded",
+      context: "commercial",
+    };
+  });
+  const onsite: ProgressNode = chosen ?? {
+    id: `${id}:onsite`, title: "改期现场验收",
+    decision: historical ? "当时可评估其他现场验收时段。"
+      : slots.length === 0 ? "暂无可比较的时段，请在共享排程中核对。"
+      : slots.every(slot => slot.tone === "issue") ? "现有时段均有占用、运输或到货期限问题。"
+      : "比较验收台、买方到场时间和预计到货时间。",
+    tone: !historical && (slots.length === 0 || slots.every(slot => slot.tone === "issue")) ? "issue" : "recorded",
+    branches: slots.length ? slots : undefined,
+    historical, context: historical ? undefined : "commercial",
+  };
+  const { buyer_video_declined: declined, buyer } = disruption;
+  const qaBlock = Object.values(disruption.qa_blocked ?? {})[0];
+  const confirmed = !declined && !qaBlock && Boolean(buyer) &&
+    (order?.assignment?.mode === "remote" || Boolean(disruption.qa || (disruption.qa_time && disruption.qa_video)));
+  const videoReceipt = declined ?? qaBlock ?? (confirmed ? buyer : null);
+  const video: ProgressNode = videoReceipt ? {
+    ...receiptNode(`${id}:video`, declined ? "买方拒绝视频验收" : qaBlock ? "质检无法配合视频验收" : "已确认视频验收",
+      videoReceipt, confirmed ? "success" : "issue"),
+    decision: displayActionText(videoReceipt.text) ?? (confirmed ? "买方和质检已确认。" : "视频验收暂不可行。"),
+  } : {
+    id: `${id}:video`, title: "视频验收", tone: "recorded", historical,
+    decision: buyer ? "买方已同意，仍需质检确认。" : "需买方同意并确认质检档期和视频见证条件。",
+    context: historical ? undefined : "commercial",
+  };
+  const delegate = disruption.leads?.find(lead => lead.technique === "local_representative");
+  return {
+    ...receiptNode(id, "验收安排受阻", disruption.reported, "issue"),
+    branches: [onsite, video, ...(!historical && delegate ? [{
+      id: `${id}:delegate`, title: "委托现场代表", decision: delegate.action,
+      tone: "recorded" as const, context: "commercial" as const,
+    }] : [])],
+    continuation: chosen?.id ?? (confirmed ? video.id : undefined),
+  };
 }
 
-const verificationActions = {
-  requirements: ["补交产品证据", "澄清买方要求", "requirements"],
-  risks: ["补充交易方身份资料", "复核筛查结果", "risks"],
-  compliance: ["补齐合规文件", "确认买卖双方的申报责任", "commercial"],
-} as const;
-
-const receiptActivity = new Set([
-  "delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inspector_unavailable",
-  "delivery.remote_buyer_declined", "delivery.test_rescheduled", "delivery.remote_buyer_confirmed",
-  "delivery.remote_qa_confirmed", "delivery.onsite_restored", "delivery.completed",
-  "delivery.delivery_completed", "delivery.deal_rejected",
-]);
-
 export function buildProgressTree(
-  deal: DealDetail,
-  milestones: ProgressNode[],
-  delivery: Schemas["DeliveryCase"] | null,
-  order: Schemas["ScheduledOrder"] | undefined,
-  nextStep: DealNextStep,
+  deal: DealDetail, milestones: ProgressNode[], delivery: Schemas["DeliveryCase"] | null,
+  order: Order | undefined, nextStep: DealNextStep,
 ): ProgressNode[] {
   const record = order?.record ?? delivery?.record;
   const terminal = deal.delivery_completed || deal.commercial_stage === "lost"
     || deal.status === "archived" || delivery?.phase === "rejected" || delivery?.phase === "completed";
-  const reviewPast = terminal || Boolean(record?.order);
-  const path: ProgressNode[] = [];
-  if (deal.opportunity || deal.purchase_schedule?.length) {
+  const covered = new Set<string>();
+  const receipts: ProgressNode[] = [];
+  if (record?.quote) {
+    covered.add("delivery.quote_approved");
+    receipts.push(receiptNode("quote", "报价已批准", record.quote));
+  }
+  if (record?.order) {
+    covered.add("delivery.buyer_confirmed");
+    receipts.push(receiptNode("order", "买方确认订单", record.order));
+  }
+
+  const disruptions = (record?.reschedules ?? []).filter(change => change.disruption);
+  if (record?.disruption || disruptions.length || record?.onsite_restorations?.length) {
+    for (const kind of ["delivery.inspector_unavailable", "delivery.remote_buyer_declined",
+      "delivery.remote_buyer_confirmed", "delivery.remote_qa_confirmed"]) covered.add(kind);
+  }
+  if (record?.reschedules?.length) covered.add("delivery.test_rescheduled");
+  for (const [index, change] of (record?.reschedules ?? []).entries()) {
+    const chosen = {
+      ...receiptNode(`reschedule:${index}`, "已重新安排验收", change.receipt),
+      decision: `${slotTime(change.previous.start)} → ${slotTime(change.confirmed.start)}。`,
+    };
+    receipts.push(change.disruption ? inspectionDecision(`prior-disruption:${index}`, change.disruption, undefined, true, chosen) : chosen);
+  }
+  if (record?.onsite_restorations?.length) covered.add("delivery.onsite_restored");
+  for (const [index, change] of (record?.onsite_restorations ?? []).entries()) {
+    const chosen = receiptNode(`onsite-restored:${index}`, "恢复原时段现场验收", change.receipt);
+    receipts.push(inspectionDecision(`restored-disruption:${index}`, change.disruption, undefined, true, chosen));
+  }
+  if (record?.disruption) receipts.push(inspectionDecision("disruption", record.disruption, terminal ? undefined : order, terminal));
+  if (record?.completion) {
+    covered.add("delivery.completed");
+    covered.add("delivery.delivery_completed");
+    receipts.push(receiptNode("completed", "已交付", record.completion, "success"));
+  }
+  if (record?.rejected) {
+    covered.add("delivery.deal_rejected");
+    receipts.push(receiptNode("rejected", "商机已结束", record.rejected, "lost"));
+  }
+  const path = [...milestones.filter(node => !covered.has(node.activity?.kind ?? "")), ...receipts]
+    .sort((a, b) => Date.parse(a.activity?.occurred_at ?? a.at ?? deal.updated_at) - Date.parse(b.activity?.occurred_at ?? b.at ?? deal.updated_at));
+
+  if (!path.length && (deal.opportunity || deal.purchase_schedule?.length)) {
     path.push({
-      id: "intake", title: "采购询盘已记录", tone: "recorded",
+      id: "intake", title: "采购询盘已记录", tone: "recorded", recorded: true,
       decision: deal.purchase_schedule?.map(item => `${item.model} × ${item.quantity} ${item.unit}`).join(" · "),
       evidenceIds: deal.purchase_schedule?.map(item => item.evidence_id),
     });
   }
-  const proposed = deal.requirements.filter(item => item.review_status === "proposed" &&
-    !deal.requirements.some(newer => newer.supersedes_id === item.id));
-  if (proposed.length) {
-    const reviewOptions = [
-      option("requirements-accept", "核对原文后接受", "requirements"),
-      option("requirements-correct", "修改提取内容", "requirements"),
-      option("requirements-reject", "拒绝不适用的要求", "requirements"),
-    ];
-    path.push({
-      id: "requirements-review", title: "买方要求待复核", tone: "issue",
-      decision: proposed.map(item => item.label).join(" · "),
-      evidenceIds: proposed.flatMap(item => item.clause_evidence_id ? [item.clause_evidence_id] : []),
-      branches: reviewPast ? historicalOptions(reviewOptions) : reviewOptions,
-    });
-  }
-  const findings = deal.findings.filter(item => item.is_current);
-  const checks = findings.map(item => checkDetail(deal, item));
-  const issues = findings.filter(item => item.status !== "met" && item.status !== "not_applicable");
-  const issueCategories = new Set(issues.map(category));
-  const verificationOptions = [...issueCategories].flatMap(key => {
-    const [evidenceAction, reviewAction, context] = verificationActions[key];
-    return [
-      option(`checks:${key}:evidence`, evidenceAction, context),
-      option(`checks:${key}:review`, reviewAction, context),
-    ];
-  });
-
-  // Keep actual evidence and requirement decisions visible. Delivery receipts are
-  // inserted at their workflow position once their corresponding records exist.
-  const covered = new Set<string>();
-  if (record?.quote) covered.add("delivery.quote_approved");
-  if (record?.order) covered.add("delivery.buyer_confirmed");
-  if (record?.rejected) covered.add("delivery.deal_rejected");
-  if (record?.completion) {
-    covered.add("delivery.completed");
-    covered.add("delivery.delivery_completed");
-  }
-  if (record?.disruption || record?.reschedules?.some(item => item.disruption)) {
-    covered.add("delivery.inspector_unavailable");
-    covered.add("delivery.remote_buyer_declined");
-    covered.add("delivery.remote_buyer_confirmed");
-    covered.add("delivery.remote_qa_confirmed");
-  }
-  if (record?.reschedules?.length) covered.add("delivery.test_rescheduled");
-  const events = milestones.filter(node => !covered.has(node.activity?.kind ?? ""));
-  path.push(...events.filter(node => !receiptActivity.has(node.activity?.kind ?? "")));
-  if ((reviewPast || record?.quote) && verificationOptions.length) {
-    path.push({
-      id: "review-decision", title: "如何处理核验问题？", tone: "issue",
-      decision: `当前记录中有 ${issues.length} 项待核验或未通过。以下处理方式供回顾。`,
-      checks, branches: historicalOptions(verificationOptions),
-    });
-  }
-  if (record?.quote) {
-    path.push({
-      id: "quote-decision", title: "是否批准报价？", tone: "recorded",
-      decision: "当时已批准报价，进入买方确认。",
-      checks: issues.length ? undefined : checks,
-      branches: historicalOptions([
-        option("quote-defer", "暂缓报价，补齐资料", undefined, "补齐资料后可重新提交审批。"),
-      ]),
-    }, receiptNode("quote", "报价已批准", record.quote));
-  }
-  if (record?.order) {
-    path.push({
-      id: "buyer-decision", title: "买方是否确认订单？", tone: "recorded",
-      decision: "已记录买方确认订单。",
-      branches: historicalOptions([
-        option("buyer-follow-up", "等待买方回复"),
-        option("buyer-revise", "按买方反馈修订报价"),
-      ]),
-    }, receiptNode("order", "买方确认已记录", record.order));
-  }
-  if (order?.assignment || record?.inputs) {
-    const slot = order?.assignment?.slot ?? record?.disruption?.slot;
-    path.push({
-      id: "delivery-plan", title: slot ? "验收排程已记录" : "已填写交付条件",
-      tone: "recorded", context: "commercial",
-      at: slot?.start, decision: slot?.label ?? "查看交付计划与运输选择。",
-    });
-  }
-  for (const [index, change] of (record?.reschedules ?? []).entries()) {
-    if (change.disruption) path.push(disruptionNode(`prior-disruption:${index}`, change.disruption));
-    path.push(receiptNode(`reschedule:${index}`, "已重新安排验收", change.receipt));
-  }
-  if (record?.disruption) {
-    const disruption = disruptionNode("disruption", record.disruption);
-    const earliestRecovery = Math.max(
-      Date.parse(record.disruption.reported.at),
-      record.inputs ? Date.parse(record.inputs.ready_at) : 0,
-    );
-    const windows = (order?.recovery_windows ?? [])
-      .filter(window => Date.parse(window.slot.start) >= earliestRecovery);
-    if (!terminal) {
-      disruption.branches = [
-        ...disruption.branches ?? [],
-        option("onsite", "改期现场验收", "commercial", "核对买方、质检和验收台的可用时段。",
-          windows.map(window => option(
-            `window:${window.slot.start}`,
-            new Intl.DateTimeFormat("zh-CN", {
-              month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
-              hourCycle: "h23", timeZone: "Asia/Shanghai",
-            }).format(new Date(window.slot.start)),
-            "commercial",
-            window.occupied_by ? "验收台已占用。" : window.assignment ? "当前排程可用，仍需确认。" : "尚无可行的运输安排。",
-          ))),
-        ...(!record.disruption.buyer_video_declined && !record.disruption.buyer
-          ? [option("video", "评估视频验收", "commercial", "需买方与质检确认。")] : []),
-        option("delegate", "征询买方现场代表", "commercial", "需买方确认代表有权见证和签署验收。"),
-      ];
-    }
-    path.push(disruption);
-  } else if (!terminal && (deal.commercial_stage === "won" || delivery?.phase === "awaiting_buyer")) {
-    const awaitingBuyer = delivery?.phase === "awaiting_buyer";
-    path.push({
-      id: "pending", title: awaitingBuyer ? "如何跟进买方确认？" : "如何完成验收与交付？",
-      tone: "recorded", context: "commercial", decision: nextStep.text,
-      branches: awaitingBuyer
-        ? [option("confirm-order", "记录买方确认", "commercial"), option("follow-up", "跟进报价反馈", "commercial")]
-        : [option("onsite", "按排程验收并交接", "commercial"), option("disruption", "报告验收变更", "commercial")],
-    });
-  } else if (!terminal && !record?.order) {
-    const blocker = delivery ? delivery.blockers.length > 0 || delivery.screening_hold
-      : issues.length > 0 || path.some(node => node.tone === "issue");
-    const next = nextStep.context && nextStep.text !== "批准报价"
-      ? [option("next", nextStep.text, nextStep.context)] : [];
-    path.push({
-      id: "quote-readiness", title: "是否批准报价？", tone: blocker ? "issue" : "recorded",
-      decision: delivery?.blockers.length ? delivery.blockers.join(" · ") : nextStep.text,
-      checks,
-      branches: [
-        ...next,
-        ...(blocker ? verificationOptions : []),
-        ...(!blocker && delivery?.phase === "review" ? [option("quote-review", "批准报价", "commercial")] : []),
-        ...(blocker ? [option("quote-defer", "暂缓报价并复核阻碍项", "commercial")] : []),
-        ...(delivery?.screening_hold ? [option("quote-reject", "拒绝商机", "commercial")] : []),
-      ],
-    });
-  }
-  path.push(...events.filter(node => receiptActivity.has(node.activity?.kind ?? "")));
-  if (record?.completion) path.push(receiptNode("completed", "已交付", record.completion, "success"));
-  else if (record?.rejected) path.push(receiptNode("rejected", "商机已结束", record.rejected, "lost"));
-  else if (deal.delivery_completed && !path.some(node => node.tone === "success")) {
-    path.push({ id: "completed", title: "已交付", tone: "success" });
+  if (deal.delivery_completed && !path.some(node => node.id === "completed" || node.tone === "success" && node.title === "已交付")) {
+    path.push({ id: "completed", title: "已交付", tone: "success", recorded: true });
   } else if (deal.commercial_stage === "lost" && !path.some(node => node.tone === "lost")) {
-    path.push({ id: "rejected", title: "商机已结束", tone: "lost" });
+    path.push({ id: "rejected", title: "商机已结束", tone: "lost", recorded: true });
+  } else if (deal.status === "archived" && !path.some(node => node.title === "商机已结束")) {
+    path.push({ id: "archived", title: "商机已结束", tone: "lost", recorded: true });
   }
-  if (deal.status === "archived") path.push({ id: "archived", title: "已归档", tone: "recorded" });
+  if (!terminal && nextStep.context && !record?.disruption && !nextStep.text.startsWith("查看") && path.at(-1)?.title !== nextStep.text) {
+    path.push({
+      id: "next", title: nextStep.text, context: nextStep.context,
+      tone: delivery?.screening_hold || delivery?.blockers.length ? "issue" : "recorded",
+      decision: delivery?.blockers.length ? delivery.blockers.join(" · ") : "当前待办",
+    });
+  }
   return path;
-}
-
-function disruptionNode(id: string, disruption: Schemas["Disruption"]): ProgressNode {
-  const { buyer_video_declined: declined, buyer, qa } = disruption;
-  const branches = [];
-  if (declined) branches.push(receiptNode(`${id}:declined`, "买方拒绝视频验收", declined, "issue"));
-  if (buyer) branches.push(receiptNode(`${id}:buyer`, "买方接受视频验收", buyer));
-  if (qa) branches.push(receiptNode(`${id}:qa`, "质检已确认", qa));
-  return { ...receiptNode(id, "验收安排受阻", disruption.reported, "issue"), branches };
 }

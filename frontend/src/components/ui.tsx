@@ -50,6 +50,7 @@ export function Icon({ name, size = 18, stroke = 1.7 }: { name: string; size?: n
     case "trash": return <svg {...common}><path d="M4 6h16M9 6V3h6v3m3 0-1 15H7L6 6m4 4v7m4-7v7" /></svg>;
     case "close": return <svg {...common}><path d="m6 6 12 12M18 6 6 18" /></svg>;
     case "quote": return <svg {...common}><path d="M6 11h5v6H6a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2ZM13 11h5v6h-5a2 2 0 0 1-2-2v-2a2 2 0 0 1 2-2ZM6 11a5 5 0 0 1 5-5M13 11a5 5 0 0 1 5-5" /></svg>;
+    case "message": return <svg {...common}><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H5l1.3-3.4A7.5 7.5 0 1 1 20 11.5Z" /><path d="M9 10h6m-6 3h4" /></svg>;
     default: return <svg {...common}><circle cx="12" cy="12" r="8" /><path d="M12 8v4M12 16h.01" /></svg>;
   }
 }

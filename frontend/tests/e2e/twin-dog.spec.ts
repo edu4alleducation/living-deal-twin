@@ -5,6 +5,16 @@ test.setTimeout(120_000);
 
 const twin = "/twins/10000000-0000-4000-8000-000000000002?view=overview";
 
+test("the homepage mascot faces lower when the pointer is centered", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await page.goto("/");
+  const dog = page.locator("[data-twin-dog]");
+  await expect(dog).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+  const box = (await dog.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await expect.poll(async () => Number(await dog.getAttribute("data-pitch"))).toBeCloseTo(.18, 1);
+});
+
 test("live dog rotates on input, stays idle, and leaves with the overview", async ({ page }) => {
   await page.addInitScript(() => {
     const original = window.createImageBitmap;
@@ -50,7 +60,7 @@ test("live dog rotates on input, stays idle, and leaves with the overview", asyn
   await expect.poll(() => page.evaluate(() =>
     (window as unknown as { __dogBitmaps: ImageBitmap[] }).__dogBitmaps.every(image => image.width === 0)
   )).toBe(true);
-  await expect(page.locator('img[src*="clipboard"]')).toBeVisible();
+  await expect(page.locator('img[src*="clipboard"]')).toHaveCount(0);
   await page.getByRole("button", { name: "概览", exact: true }).click();
   await expect(dog).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
 });

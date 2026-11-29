@@ -8,7 +8,7 @@ import { Dropdown } from "@/components/dropdown";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { CountedPage, DealListItem, DealPhase } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
-import { EmptyState, ErrorState, Icon, LoadingBlock, stageLabel } from "@/components/ui";
+import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { dealPhase, getListNextStep } from "@/lib/deal-presentation";
 
 import { CollectionPagination } from "@/components/collection-pagination";
@@ -278,9 +278,7 @@ function DealCard({ deal }: { deal: DealListItem }) {
   const nextStep = getListNextStep(deal);
   const phase = dealPhase(deal);
   const tone = phase === "ended" ? "muted" : phase === "fulfillment" ? "good" : "warn";
-  const stage = deal.delivery_completed ? "已交付"
-    : deal.commercial_stage === "lost" ? "已失单"
-    : deal.status === "archived" ? "已结束" : stageLabel(deal.commercial_stage);
+  const stage = stageOptions.find(option => option.value === phase)!.label;
   const trailingModel = deal.title.match(/\s·\s([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)$/);
   const model = trailingModel?.[1] ?? deal.title.match(/^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)\s·\s/)?.[1];
   const title = trailingModel ? deal.title.slice(0, trailingModel.index) : deal.title;

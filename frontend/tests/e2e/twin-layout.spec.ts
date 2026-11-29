@@ -5,12 +5,12 @@ test("a delivery case opens on overview and retains separate commercial and prog
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toBeVisible();
   await expect(page.getByRole("button", { name: "概览", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("navigation", { name: "商机详情" }).getByRole("button")).toHaveCount(3);
-  await expect(page.getByRole("button", { name: "待办", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "对话", exact: true })).toHaveCount(0);
   await expect(page.locator("[data-twin-dog]")).toBeVisible();
   await expect(page.locator('img[src*="clipboard"]')).toHaveCount(0);
   await page.getByRole("button", { name: "报价与交付", exact: true }).click();
   await expect(page.getByRole("heading", { name: "交付时间线" })).toBeVisible();
-  await expect(page.locator('img[src*="clipboard"]')).toBeVisible();
+  await expect(page.locator('img[src*="clipboard"]')).toHaveCount(0);
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toHaveCount(0);
   await page.getByRole("button", { name: "商机进展", exact: true }).click();
   await expect(page.getByRole("heading", { name: "交付时间线" })).toHaveCount(0);

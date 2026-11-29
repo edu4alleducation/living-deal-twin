@@ -30,7 +30,7 @@ test('the compact navigation still opens the calendar and compliance directly', 
 
 test('closing the task drawer with Escape restores focus', async ({ page }) => {
   await page.goto('/');
-  const toggle = page.getByRole('button', { name: '待办', exact: true });
+  const toggle = page.getByRole('button', { name: '对话', exact: true });
   await toggle.click();
   const drawer = page.getByRole('dialog', { name: '待办与对话' });
   await expect(drawer).toBeVisible();
@@ -68,7 +68,7 @@ test('confirmed acceptance enters green execution until receipt confirms complet
     }] });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: '待办', exact: true }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
   const calendar = page.getByRole('dialog', { name: '待办与对话' });
   await expect(calendar).toContainText('13:00—15:00');
   await expect(calendar).toContainText('17:00');
@@ -88,7 +88,7 @@ test('a failed schedule read stays visible while the Twin queue remains usable',
   await page.route('**/api/v1/delivery/schedule', route => route.fulfill({ status: 503,
     json: { error: { code: 'provider_unavailable', message: 'Schedule unavailable' } } }));
   await page.goto('/');
-  await page.getByRole('button', { name: '待办', exact: true }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(page.getByText('排程暂时无法读取', { exact: false })).toBeVisible();
   await expect(page.getByRole('dialog').getByRole('listitem').first()).toBeVisible();
 });
@@ -106,7 +106,7 @@ test('attention includes a priority Twin returned on a later API page', async ({
       next_cursor: secondPage ? null : 'home-next', total: source.items.length + 1 } });
   });
   await page.goto('/');
-  await page.getByRole('button', { name: '待办', exact: true }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
   const attention = page.getByRole('dialog', { name: '待办与对话' });
   await expect(attention.getByText('分页后的优先商机', { exact: true })).toBeVisible();
   await attention.getByRole('button', { name: /分页后的优先商机/ }).click();
@@ -117,7 +117,7 @@ test('unavailable workflow details show a warning while the Twin links remain us
   await page.route('**/api/v1/deals/*/delivery', route => route.fulfill({ status: 503,
     json: { error: { code: 'provider_unavailable', message: 'Delivery unavailable' } } }));
   await page.goto('/');
-  await page.getByRole('button', { name: '待办', exact: true }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
   const attention = page.getByRole('dialog', { name: '待办与对话' });
   await expect(attention.getByText('部分商机流程暂时无法读取')).toBeVisible();
   await expect(attention.getByRole('listitem').first()).toBeVisible();

@@ -354,6 +354,8 @@ def _feishu_web_origin(request: Request, settings: Settings) -> str:
 def feishu_start(
     request: Request,
     return_to: str = "/",
+    connect_workspace: bool = False,
+    db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
     require_web_origin(request, settings, navigation=True)
@@ -361,12 +363,23 @@ def feishu_start(
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
     key = _oauth_key(settings)
+    connection = None
+    if connect_workspace:
+        from app.services.feishu_deal_links import configured
+
+        context = read_browser_session_context(db, request, settings)
+        if context.membership.role != "owner":
+            raise APIError(403, "owner_required", "只有工作区所有者可以连接飞书。")
+        if not configured(settings, context.membership.workspace_id):
+            raise APIError(409, "feishu_not_configured", "此工作区尚未配置飞书团队群。")
+        connection = context.session.token_digest
     cookie = jwt.encode(
         {
             "state": state,
             "verifier": verifier,
             "origin": origin,
             "return_to": _return_path(return_to),
+            "connect_session": connection,
             "exp": utc_now() + STATE_TTL,
         },
         key,
@@ -478,5 +491,22 @@ def feishu_callback(
         secure=origin.startswith("https:"),
         samesite="lax",
     )
+    if oauth.get("connect_session"):
+        from app.services.feishu_deal_links import configured
+
+        context = read_browser_session_context(db, request, settings)
+        if (
+            not hmac.compare_digest(context.session.token_digest, oauth["connect_session"])
+            or context.membership.workspace_id != membership.workspace_id
+            or context.membership.user_id != membership.user_id
+            or membership.role != "owner"
+        ):
+            raise APIError(403, "feishu_connection_identity_mismatch", "请使用当前工作区所有者的飞书账号授权。")
+        if not configured(settings, membership.workspace_id):
+            raise APIError(409, "feishu_not_configured", "此工作区尚未配置飞书团队群。")
+        workspace = db.get(Workspace, membership.workspace_id, with_for_update=True)
+        workspace.setup = {**(workspace.setup or {}), "feishu_connection_enabled": True}
+        db.commit()
+        return response
     start_browser_session(db, request, response, membership, settings)
     return response

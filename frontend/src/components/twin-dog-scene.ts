@@ -22,7 +22,7 @@ const MODEL_URL = "/artwork/twin-dog/blue-earth-dog.glb";
 const MODEL_PATH = "/artwork/twin-dog/";
 const CAMERA_TARGET = new THREE.Vector3(0, 0.35, 0.55);
 const REST_PITCH = 0.30;
-const HOME_REST_PITCH = -0.05;
+const HOME_REST_PITCH = 0.18;
 const FALLBACK_FIT_RADIUS = 1.515;
 const MAX_HALO_OFFSET = 0.075;
 

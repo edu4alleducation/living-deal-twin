@@ -7,8 +7,8 @@ import { Dropdown } from "@/components/dropdown";
 import { RegionLabel } from "@/components/region-label";
 import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate, fieldClass } from "@/components/ui";
 import { actionSection, displayActionText, displayBusinessText } from "@/lib/deal-presentation";
-import { productApi } from "@/lib/product-api/client";
-import type { Action, Capability, DealDetail, Evidence, Finding, Requirement, RequirementReview } from "@/lib/product-api/types";
+import { peekApiRead, productApi } from "@/lib/product-api/client";
+import type { Action, Capability, DealDetail, Evidence, Finding, ProductSummary, Requirement, RequirementReview } from "@/lib/product-api/types";
 
 import { BuyerClearanceEmail } from "@/components/buyer-clearance-email";
 import { TwinDocumentReview } from "@/components/twin-document-review";
@@ -324,6 +324,29 @@ export function ContextualActions({ deal, busyAction, capabilities, nativeEviden
   </div>;
 }
 
+function PurchaseSchedule({ deal, onEvidence }: Pick<TwinSectionProps, "deal" | "onEvidence">) {
+  const [products, setProducts] = useState<ProductSummary[]>(() => peekApiRead("getKnowledge")?.products ?? []);
+  useEffect(() => {
+    let current = true;
+    void productApi.getKnowledge().then(result => { if (current) setProducts(result.products); }).catch(() => {});
+    return () => { current = false; };
+  }, []);
+  const skuKey = (sku: string) => sku.trim().replace(/[‐‑–—]/g, "-").toUpperCase();
+  const names = new Map(products.filter(product => product.manufacturer_company_id === deal.manufacturer.id)
+    .map(product => [skuKey(product.sku), product.name]));
+  if (deal.product && !names.has(skuKey(deal.product.sku))) names.set(skuKey(deal.product.sku), deal.product.name);
+  return <section className={styles.activityBody} aria-label="采购明细">
+    <h3 className="font-semibold">采购明细</h3>
+    <ul className="my-2 space-y-1">
+      {deal.purchase_schedule?.map((item, index) => <li key={`${item.evidence_id}:${index}`} className="flex flex-wrap items-center gap-x-3">
+        <span>{item.model} × {item.quantity} {/^units?$/i.test(item.unit) ? "件" : item.unit}</span>
+        {names.get(skuKey(item.model)) && <span className="text-sm opacity-75">{names.get(skuKey(item.model))}</span>}
+        <button className="text-sm underline" onClick={() => void onEvidence(item.evidence_id)}>查看来源</button>
+      </li>)}
+    </ul>
+  </section>;
+}
+
 export function TwinSection({
   section, deal, busyAction, capabilities, onEvidence, onDocument, onUpload, onResolve,
   onReviewRequirement, onEvaluateRequirement, onShowReviews, nativeEvidence, reviewDocumentId,
@@ -346,16 +369,8 @@ export function TwinSection({
       {section === "evidence" && claimsReady && canReview ? <button type="button" className={styles.headingAction} onClick={onShowReviews}><Icon name="shield" size={14} />打开事实复核</button> : null}
     </div>
     <div className={styles.content}>
-      {section === "requirements" && !!deal.purchase_schedule?.length && <section className={styles.activityBody} aria-label="采购明细">
-        <h3 className="font-semibold">采购明细</h3>
-        <ul className="my-2 space-y-1">
-          {deal.purchase_schedule.map(item => <li key={item.evidence_id} className="flex flex-wrap items-center gap-x-3">
-            <span>{item.model} × {item.quantity} {item.unit}</span>
-            {item.description && <span className="text-sm opacity-75">{item.description}</span>}
-            <button className="text-sm underline" onClick={() => void onEvidence(item.evidence_id)}>查看来源</button>
-          </li>)}
-        </ul>
-      </section>}
+      {section === "requirements" && Boolean(deal.purchase_schedule?.length) &&
+        <PurchaseSchedule deal={deal} onEvidence={onEvidence} />}
       {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} onEvaluate={onEvaluateRequirement} nativeEvidence={nativeEvidence} canUpload={canUpload} initialFinding={initialFinding} /> : null}
       {section === "requirements" || section === "risks" || section === "compliance" ? (
         <FindingCards deal={deal} onEvidence={onEvidence} initialFinding={initialFinding} section={section} />
@@ -868,7 +883,7 @@ function EvidenceSection({
         const reviewOpen = pending && canReview && reviewDocumentId === document.id;
         const documentMeta = [
           version.file_name !== document.title ? version.file_name : null,
-          `版本 ${version.version_no}`,
+          version.version_no > 1 ? `版本 ${version.version_no}` : null,
           reviewState ? null : parseStateLabels[version.parse_state] ?? version.parse_state,
         ].filter(Boolean).join(" · ");
         return <article key={document.id} className={styles.documentRow}>
@@ -877,7 +892,7 @@ function EvidenceSection({
             <div className={styles.rowHeader}>
               <div className={styles.rowTitleGroup}>
                 <h4 className={styles.rowTitle}>{document.title}</h4>
-                <p className={styles.fileMeta}>{documentMeta}</p>
+                {documentMeta ? <p className={styles.fileMeta}>{documentMeta}</p> : null}
               </div>
               {reviewState ? <StatusPill tone={pending ? "warn" : reviewState === "accepted" ? "good" : "muted"}>
                 {pending ? "待人工复核" : reviewState === "accepted" ? "已采纳" : "已拒绝"}

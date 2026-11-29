@@ -189,7 +189,7 @@ export function FilesWorkspace({ companyId, companyCategory, embedded = false, i
           setReload(value => value + 1);
         });
       }} />
-      <form className={styles.createFolder} onSubmit={event => {
+      {!companyId && <form className={styles.createFolder} onSubmit={event => {
         event.preventDefault();
         if (busy || !folderName.trim()) return;
         void run(async () => {
@@ -201,7 +201,7 @@ export function FilesWorkspace({ companyId, companyCategory, embedded = false, i
         <input className={inputStyle} aria-label="文件夹名称" placeholder="文件夹名称" value={folderName} maxLength={120}
           onChange={event => setFolderName(event.target.value)} />
         <button className={inputStyle} disabled={busy || !folderName.trim()}>新建文件夹</button>
-      </form>
+      </form>}
     </div>}
     {error && <p role="alert" className="text-amber-200">{error} {embedded && !listing && (
       <button className={styles.retry} type="button" onClick={() => {

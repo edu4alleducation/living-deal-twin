@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 async function openHomepage(page: import("@playwright/test").Page) {
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "待办", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "对话", exact: true })).toBeEnabled();
 }
 
 test("temporary compliance chat proposes a sourced market and publishes only after confirmation", async ({ page }) => {

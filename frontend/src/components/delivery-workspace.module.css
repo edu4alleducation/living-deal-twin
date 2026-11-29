@@ -136,7 +136,7 @@
 
 .quoteWorkflow {
   display: grid;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
 }
 
@@ -149,27 +149,15 @@
   gap: 10px 14px;
 }
 
-.quoteRevision,
-.stageHint {
-  color: var(--muted);
-  font-size: 12px;
-}
+.quoteSummary { display: grid; gap: .5rem; }
+.quoteSummary:empty { display: none; }
 
 .quoteStage {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
-  padding: 18px 0;
+  padding: 12px 0;
   border-bottom: 1px solid var(--line);
-}
-
-.stageEyebrow {
-  margin: 0 0 3px;
-  color: #8abaff;
-  font-size: 11px;
-  font-weight: 650;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .stageTitle {
@@ -419,14 +407,6 @@
 .timelineHeading :global(h2) {
   font-size: 22px;
   line-height: 1.3;
-}
-
-.deliveryMascot {
-  display: block;
-  flex: 0 0 auto;
-  width: 64px;
-  height: auto;
-  object-fit: contain;
 }
 
 .timeline {
@@ -1026,10 +1006,6 @@
   .timelineHeader {
     align-items: center;
     padding: 10px 16px;
-  }
-
-  .deliveryMascot {
-    width: 56px;
   }
 
   .timelineBody {

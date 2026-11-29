@@ -23,10 +23,16 @@ function branchEdges(node: ProgressNode): Edge[] {
 
 function ProgressConnections({ path }: { path: ProgressNode[] }) {
   const svg = useRef<SVGSVGElement>(null);
-  const edges = path.flatMap<Edge>((node, index) => [
-    ...(index > 0 ? [{ from: path[index - 1].id, to: node.id, branch: false }] : []),
-    ...branchEdges(node),
-  ]);
+  const edges = path.flatMap<Edge>((node, index) => {
+    const prev = path[index - 1];
+    const chosen = prev?.continuation ? prev.branches?.find(child => child.id === prev.continuation) : undefined;
+    const nextAt = node.activity?.occurred_at ?? node.at;
+    const continuesChoice = chosen && (!nextAt || !chosen.at || Date.parse(chosen.at) <= Date.parse(nextAt));
+    return [
+      ...(prev ? [{ from: continuesChoice ? chosen.id : prev.id, to: node.id, branch: Boolean(continuesChoice), recorded: node.recorded }] : []),
+      ...branchEdges(node),
+    ];
+  });
 
   useLayoutEffect(() => {
     const layer = svg.current;
@@ -65,7 +71,7 @@ function ProgressConnections({ path }: { path: ProgressNode[] }) {
 
   return <svg ref={svg} className={styles.connections} aria-hidden="true">
     {edges.map(({ from, to, branch, recorded }) => <path key={JSON.stringify([from, to])}
-      className={branch && !recorded ? styles.forkLine : styles.trunkLine} data-progress-edge
+      className={!recorded && (branch || to === "next") ? styles.forkLine : styles.trunkLine} data-progress-edge
       data-from={from} data-to={to} data-branch={branch} data-recorded={recorded || undefined} />)}
   </svg>;
 }
@@ -74,7 +80,8 @@ const milestones: Record<string, [string, ProgressTone]> = {
   "deal.opened": ["创建商机", "recorded"],
   "deal.enquiry_assessed": ["记录询盘评估", "recorded"],
   "fixture.case_created": ["创建商机", "recorded"],
-  "evidence.uploaded": ["上传证据", "recorded"],
+  "enquiry.purchase_schedule": ["采购明细已记录", "recorded"],
+  "evidence.uploaded": ["已添加资料", "recorded"],
   "evidence.needs_review": ["证据待复核", "issue"],
   "evidence.accepted": ["采纳证据", "recorded"],
   "evidence.rejected": ["拒绝证据", "issue"],
@@ -103,8 +110,7 @@ const milestones: Record<string, [string, ProgressTone]> = {
   "delivery.delivery_completed": ["已交付", "success"],
 };
 
-const logOnly = new Set(["deal.opened", "fixture.case_created", "deal.enquiry_assessed",
-  "evidence.uploaded", "requirement.proposed", "delivery.inputs_updated"]);
+const logOnly = new Set(["deal.enquiry_assessed"]);
 
 const actorLabels = { human: "工作区成员", agent: "商机助手", system: "系统" };
 
@@ -115,9 +121,12 @@ function chronological(left: Activity, right: Activity) {
 
 function fromActivity(activity: Activity, deal: DealDetail): Milestone {
   const [title, tone] = milestones[activity.kind] ?? [activityDisplayTitle(activity), "recorded"];
-  const status = activity.payload?.finding_status ?? activity.payload?.status ??
-    deal.findings.find(row => row.id === activity.payload?.finding_id)?.status;
-  return { id: activity.id, title, recorded: true, tone: ["unresolved", "not_met", "stale"].includes(String(status)) ? "issue" : tone, activity };
+  const status = activity.payload?.finding_status ?? activity.payload?.status;
+  const file = deal.documents.find(document => document.id === activity.payload?.evidence_id || document.id === activity.payload?.document_id);
+  const label = typeof activity.payload?.filename === "string" ? activity.payload.filename : file?.title;
+  const documentStep = label && ["evidence.uploaded", "evidence.needs_review", "evidence.accepted", "evidence.rejected", "trade.accepted", "trade.rejected"].includes(activity.kind);
+  return { id: activity.id, title: documentStep ? `${title} · ${label}` : title, recorded: true,
+    tone: ["unresolved", "not_met", "stale"].includes(String(status)) ? "issue" : tone, activity };
 }
 
 function evidenceIds(node: Milestone, deal: DealDetail) {
@@ -189,11 +198,12 @@ export function DealProgress({
           const expanded = node.id === selectedId;
           const selectedInRow = selected && flatten(node).includes(selected);
           return <li key={node.id} className={styles.step}>
-            <button type="button" data-path="actual" data-tone={node.tone} data-progress-id={node.id}
+            <button type="button" data-path={node.recorded ? "actual" : "possible"} data-tone={node.tone} data-progress-id={node.id}
+              aria-label={node.title} aria-describedby={`${detailId}-hint-${node.id}`}
               aria-expanded={expanded} aria-controls={expanded ? detailId : undefined}
               className={styles.node} onClick={event => select(node.id, event.currentTarget)}>
               <span className={styles.marker} data-progress-dot aria-hidden="true" />
-              <span className={styles.nodeLabel}>{node.title}</span>
+              <NodeLabel node={node} hintId={`${detailId}-hint-${node.id}`} />
             </button>
             {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} detailId={detailId} onSelect={select} /> : null}
             {selectedInRow ? <NodeDetails
@@ -204,9 +214,9 @@ export function DealProgress({
         })}
       </ol> : <p className={styles.empty}>暂时没有进展记录。</p>}
     </div>}
+    {hasMore ? <div className={styles.loadMore}><Button tone="quiet" disabled={loading} onClick={onLoadMore}>{loading ? "正在读取…" : "加载更早记录"}</Button></div> : null}
     <details className={styles.log}>
       <summary>完整时间日志</summary>
-      {hasMore ? <Button tone="quiet" disabled={loading} onClick={onLoadMore}>{loading ? "正在读取…" : "加载更早记录"}</Button> : null}
       {log.length > 0 ? <ol className={styles.logList} aria-label="时间日志" role="list">
         {log.map(activity => {
           const node = fromActivity(activity, deal);
@@ -241,20 +251,19 @@ function NodeDetails({ node, deal, id, onEvidence, onOpenContext, onClose }: {
         ? <time dateTime={node.activity.occurred_at}>{formatDate(node.activity.occurred_at, true)}</time>
         : node.at ? <time dateTime={node.at}>{formatDate(node.at, true)}</time> : "当前状态"}</dd></div>}
       <div><dt>决策与说明</dt><dd>{decisionText(node) ?? node.title}</dd></div>
-      {!node.checks?.length ? <div><dt>关联证据</dt><dd>{refs.length > 0 ? refs.map((evidenceId, index) =>
-        <button key={evidenceId} type="button" className={styles.evidence} onClick={() => onEvidence(evidenceId)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)
-        : "暂无关联证据"}</dd></div> : null}
+      {refs.length > 0 ? <div><dt>关联证据</dt><dd>{refs.map((evidenceId, index) =>
+        <button key={evidenceId} type="button" className={styles.evidence} onClick={() => onEvidence(evidenceId)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)}</dd></div> : null}
     </dl>
-    {node.checks?.length ? <ul className={styles.checks} aria-label="核验结果">
-      {node.checks.map(check => <li key={check.id}>
-        <strong>{check.title} · {check.status}</strong>
-        {check.explanation ? <p>{check.explanation}</p> : null}
-        {check.evidenceIds.map((id, index) => <button key={id} type="button" className={styles.evidence}
-          onClick={() => onEvidence(id)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)}
-      </li>)}
-    </ul> : null}
     {node.context ? <Button tone="quiet" onClick={() => { if (node.context) onOpenContext(node.context); }}>打开相关页面</Button> : null}
   </section>;
+}
+
+function NodeLabel({ node, hintId }: { node: Milestone; hintId: string }) {
+  const detail = decisionText(node) ?? (node.recorded ? "已记录。" : "等待确认。");
+  return <>
+    <span className={styles.nodeLabel}>{node.title}</span>
+    <span id={hintId} role="tooltip" className={styles.nodeHint}>{detail === node.title && node.recorded ? "已记录。" : detail}</span>
+  </>;
 }
 
 function Branches({ options, selectedId, detailId, onSelect, nested = false }: {
@@ -267,10 +276,10 @@ function Branches({ options, selectedId, detailId, onSelect, nested = false }: {
   const renderNode = (node: ProgressNode) => <li key={node.id} className={styles.option}>
     <button type="button" data-path={node.recorded ? "observed" : node.historical ? "historical" : "possible"} data-tone={node.tone}
       data-progress-id={node.id} aria-label={node.title}
-      aria-expanded={node.id === selectedId} aria-controls={node.id === selectedId ? detailId : undefined}
+      aria-describedby={`${detailId}-hint-${node.id}`} aria-expanded={node.id === selectedId} aria-controls={node.id === selectedId ? detailId : undefined}
       onClick={event => onSelect(node.id, event.currentTarget)}>
       <i className={styles.marker} data-progress-dot aria-hidden="true" />
-      <span className={styles.nodeLabel}>{node.title}</span>
+      <NodeLabel node={node} hintId={`${detailId}-hint-${node.id}`} />
     </button>
     {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} detailId={detailId}
       onSelect={onSelect} nested /> : null}

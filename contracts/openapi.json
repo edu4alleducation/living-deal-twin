@@ -8082,6 +8082,16 @@
               "title": "Return To",
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "connect_workspace",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Connect Workspace",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {

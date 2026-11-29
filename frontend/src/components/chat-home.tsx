@@ -192,10 +192,10 @@ function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string |
     }}>
     <header className={styles.toolbar} aria-label="首页对话工具栏">
       <div ref={setNewChatControl} />
-      <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="待办"
-        aria-expanded={drawerOpen} aria-controls="home-task-drawer">
-        <Icon name="activity" size={17} />待办
-        {actionable.length > 0 && <span aria-hidden="true">{actionable.length}</span>}
+      <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
+        aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-pending-count">
+        <Icon name="message" size={17} />对话
+        <span id="home-pending-count" data-pending={actionable.length > 0} aria-label={`${actionable.length} 项需处理`}>{actionable.length}</span>
       </button>
     </header>
     <div className={styles.stage}>

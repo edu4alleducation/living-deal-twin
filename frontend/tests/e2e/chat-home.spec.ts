@@ -17,7 +17,7 @@ test("homepage chat, actionable drawer and all saved chats share the same worksp
   await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   await expect(page.getByRole("button", { name: "问商机分身", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "安排验收", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "待办" }).click();
+  await page.getByRole("button", { name: "对话" }).click();
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
   await expect(drawer.getByRole("heading", { name: /^需处理/ })).toBeVisible();
   await drawer.getByRole("tab", { name: "其他对话" }).click();
@@ -84,12 +84,12 @@ test("the homepage stays blank until a new message or an explicitly selected cha
   await page.route(`**/api/v1/chat/conversations/${personalId}/reopen`, route => route.fulfill({ json: previous }));
 
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "待办", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "对话", exact: true })).toBeEnabled();
   await expect(page.getByRole("heading", { name: "今天想推进什么？" })).toBeVisible();
   await expect(page.getByText("上次的采购讨论", { exact: true })).toHaveCount(0);
   expect(automaticOpens).toBe(0);
 
-  await page.getByRole("button", { name: "待办", exact: true }).click();
+  await page.getByRole("button", { name: "对话", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
   await drawer.getByRole("tab", { name: "其他对话" }).click();
   await drawer.getByRole("button", { name: "上次的采购讨论", exact: true }).click();
@@ -118,7 +118,7 @@ test("replying uses an assistant label and dots, and the brand resets an open ch
     ] } });
   });
   await page.goto("/");
-  await expect(page.getByRole("button", { name: "待办", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "对话", exact: true })).toBeEnabled();
   await page.getByRole("textbox", { name: "输入消息" }).fill("有哪些待办？");
   try {
     await page.getByRole("button", { name: "发送", exact: true }).click();
@@ -158,7 +158,7 @@ test("only other chats reveal a delete control and deal mascot colors stay stabl
     return route.fulfill({ status: 204 });
   });
   await page.goto("/");
-  const toggle = page.getByRole("button", { name: "待办", exact: true });
+  const toggle = page.getByRole("button", { name: "对话", exact: true });
   await toggle.click();
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
   const deals = drawer.getByRole("tabpanel", { name: "商机对话" });
@@ -226,7 +226,7 @@ test("a deal avatar appears only once its saved color is known", async ({ page }
     }] });
   });
   await page.goto("/");
-  await page.getByRole("button", { name: "待办", exact: true }).click();
+  await page.getByRole("button", { name: "对话", exact: true }).click();
   const row = page.getByRole("dialog").getByRole("button", { name: /P100 工业泵 · 德国供货合作/ });
   try {
     await expect(row).toBeVisible();

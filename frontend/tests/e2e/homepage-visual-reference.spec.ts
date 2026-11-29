@@ -19,7 +19,7 @@ for (const viewport of [{ width: 1280, height: 646 }, { width: 1468, height: 829
     await expect(page.locator('img[src="/artwork/chat-home-dog.webp"]')).toHaveJSProperty("naturalHeight", 250);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBeTruthy();
     await page.screenshot({ path: testInfo.outputPath("chat-home.png") });
-    await page.getByRole("button", { name: "待办", exact: true }).click();
+    await page.getByRole("button", { name: "对话", exact: true }).click();
     const drawer = page.getByRole("dialog", { name: "待办与对话" });
     await expect(drawer).toBeInViewport({ ratio: 1 });
     await expect(drawer).toHaveCSS("animation-name", "none");

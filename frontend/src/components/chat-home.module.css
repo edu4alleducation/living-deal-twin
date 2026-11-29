@@ -38,10 +38,11 @@
   min-width: 1.4rem;
   padding-inline: .2rem;
   border-radius: 999px;
-  background: #1f4775;
-  color: #e7f3ff;
+  background: #b2bac71a;
+  color: #b2bac7;
   font-variant-numeric: tabular-nums;
 }
+.taskToggle span[data-pending="true"] { background: #f7ce7822; color: #f7ce78; }
 
 .stage {
   display: flex;

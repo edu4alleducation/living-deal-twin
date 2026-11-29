@@ -28,6 +28,9 @@
   --rose: #eaa2a9;
   --line: rgba(196,204,217,.29);
   --surface: rgba(255,255,255,.045);
+  --collection-surface: #121b29a6;
+  --collection-heading: #151e2c;
+  --collection-hover: #1688ff14;
   --page-gradient: radial-gradient(ellipse at 48% 0%,#292d391f,transparent 65%),linear-gradient(145deg,#151922 0%,#181d29 54%,#1c2230 100%);
   font-synthesis: none;
   text-rendering: optimizeLegibility;
@@ -97,6 +100,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   display: none;
 }
 .workspace-rail {
+  --rail-padding: 10px;
+  --rail-avatar-size: 33px;
   position: fixed;
   inset: 0 auto 0 0;
   z-index: 35;
@@ -106,7 +111,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   flex-direction: column;
   background: linear-gradient(180deg,#10151c,#11151d);
   border-right: 1px solid #242a34;
-  padding: 19px 10px 27px;
+  padding: 19px var(--rail-padding) 27px;
   gap: 17px;
   transition: width 260ms cubic-bezier(.2,.8,.2,1);
 }
@@ -186,7 +191,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 }
 .rail-account {
   margin-top: auto;
+  align-self: flex-start;
+  margin-inline-start: calc((var(--rail-collapsed-width) - 1px - var(--rail-avatar-size)) / 2 - var(--rail-padding));
   position: relative;
+  display: grid;
+  gap: .55rem;
+  justify-items: start;
 }
 .rail-avatar {
   display: grid;
@@ -194,8 +204,8 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   border: 0;
   background: linear-gradient(140deg,#747a83,#525861);
   color: #fff;
-  width: 33px;
-  height: 33px;
+  width: var(--rail-avatar-size);
+  height: var(--rail-avatar-size);
   border-radius: 50%;
   font-size: 18px;
   padding: 0;
@@ -268,10 +278,6 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 }
 .rail-expanded .rail-brand {
   width: 100%;
-}
-.rail-expanded .rail-account {
-  align-self: flex-start;
-  margin-left: 6px;
 }
 .signal-main {
   position: relative;
@@ -492,9 +498,9 @@ a.signal-card:hover {
     --content-offset: var(--rail-collapsed-width);
   }
   .workspace-rail {
+    --rail-padding: 4px;
     --rail-link-width: 44px;
     width: var(--rail-collapsed-width);
-    padding-inline: 4px;
   }
   .rail-link {
     width: var(--rail-link-width);

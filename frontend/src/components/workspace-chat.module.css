@@ -124,6 +124,7 @@
 .composer { border-top: 1px solid #314359; flex-wrap: wrap; font-size: .875rem; }
 .composer textarea { flex: 1; min-width: 6rem; min-height: 2.2rem; max-height: 6rem; resize: vertical; font-size: inherit; }
 .composer button { min-width: 2.2rem; min-height: 2.2rem; }
+.composer > button[type="submit"] { display: grid; place-items: center; min-width: 2.6rem; }
 .composer .addAttachment {
   display: grid;
   place-items: center;
@@ -140,10 +141,11 @@
   .panel { inset: 0; width: 100%; height: 100dvh; border-radius: 0; }
   .composer { padding-bottom: max(.8rem, env(safe-area-inset-bottom)); }
 }
-.feishu { position: relative; margin: .5rem auto; }
-.feishuIcon { display: grid; place-items: center; min-height: 2.5rem; min-width: 2.5rem; border-radius: .7rem; color: #b0b8c5; background: #202939; }
-.feishuIcon[data-connected="true"] { color: #79b9ff; background: #193859; }
-.feishuIcon[data-unavailable="true"] { color: #ffcf8a; }
+.feishu { position: relative; }
+.feishuIcon { display: grid; place-items: center; width: var(--rail-avatar-size); height: var(--rail-avatar-size); border-radius: .6rem; }
+.feishuIcon:not([data-connected="true"]) img { filter: grayscale(1); opacity: .7; }
+.feishuIcon:hover, .feishuIcon:focus-visible { background: #202939; }
+.feishuIcon:disabled { opacity: .6; }
 .feishuPopup {
   position: absolute;
   z-index: 70;

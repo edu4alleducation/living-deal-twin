@@ -57,9 +57,8 @@ export function sortOpenActions(deal: DealDetail): Action[] {
 }
 
 export function getListNextStep(deal: DealListItem): string {
-  if (deal.status === "archived") return "已归档";
   if (deal.delivery_completed) return "查看签收记录";
-  if (deal.commercial_stage === "lost") return "商机已结束";
+  if (deal.status === "archived" || deal.commercial_stage === "lost") return "—";
   const title = displayActionText(deal.next_action?.title);
   if (title) return title;
   if (deal.active_jobs.some(job => job.status === "needs_review")) return "复核新提取的事实";

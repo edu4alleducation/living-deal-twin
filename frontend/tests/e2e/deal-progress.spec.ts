@@ -39,15 +39,12 @@ test("deal progress is the third tab and opens node evidence on demand", async (
   for (const category of ["产品适配核验", "交易方与风险筛查", "进口、出口与市场合规"]) {
     await expect(path.getByRole("button", { name: category, exact: true })).toHaveCount(0);
   }
-  await expect(path.getByRole("button", { name: "上传证据", exact: true })).toHaveCount(0);
+  await expect(path.getByRole("button", { name: "已添加资料", exact: true })).toBeVisible();
   await expect(path.getByRole("button", { name: "采纳贸易合规凭证", exact: true })).toBeVisible();
-  const checkStage = path.getByRole("button", { name: "是否批准报价？", exact: true });
-  await checkStage.click();
-  await expect(details.getByRole("list", { name: "核验结果" })).toBeVisible();
-  await details.getByRole("button", { name: "关闭节点详情" }).click();
-  const branch = await path.getByRole("button", { name: "暂缓报价并复核阻碍项", exact: true }).boundingBox();
-  const marker = await issue.locator('[aria-hidden="true"]').boundingBox();
-  expect(Math.abs(branch!.x + branch!.width / 2 - marker!.x - marker!.width / 2)).toBeGreaterThan(15);
+  await expect(path.getByRole("button", { name: /如何处理|是否批准/ })).toHaveCount(0);
+  await expect(path.locator("..").locator("path[data-branch='true']")).toHaveCount(0);
+  await issue.hover();
+  await expect(issue.getByRole("tooltip")).toHaveText("报告缺少测试条件");
   await page.screenshot({ path: testInfo.outputPath("center-line-progress.png") });
   await issue.click();
   await expect(details).toContainText("报告缺少测试条件");
@@ -64,27 +61,7 @@ test("deal progress is the third tab and opens node evidence on demand", async (
   const log = page.getByRole("list", { name: "时间日志", exact: true });
   await expect(log.locator("time").first()).toHaveAttribute("datetime", origin);
   await expect(log.locator("time").last()).toHaveAttribute("datetime", "2026-11-20T08:00:00Z");
-  const checkConnections = () => path.locator("..").evaluate(graph => {
-    const dots = new Map(Array.from(graph.querySelectorAll<HTMLElement>("[data-progress-id]"), node => [
-      node.dataset.progressId, node.querySelector("[data-progress-dot]")!.getBoundingClientRect(),
-    ]));
-    const edges = Array.from(graph.querySelectorAll<SVGPathElement>("path[data-branch='true']"));
-    return edges.length > 0 && edges.every(edge => {
-      const from = dots.get(edge.dataset.from);
-      const to = dots.get(edge.dataset.to);
-      const coords = edge.getAttribute("d")?.match(/[+-]?[0-9.]+/g)?.map(Number);
-      const layer = edge.ownerSVGElement!.getBoundingClientRect();
-      if (!from || !to || !coords || coords.length !== 8) return false;
-      const [x1, y1, , , , , x2, y2] = coords;
-      return Math.abs(layer.x + x1 - from.x - from.width / 2) < 1 &&
-        Math.abs(layer.y + y1 - from.y - from.height / 2) < 1 &&
-        Math.abs(layer.x + x2 - to.x - to.width / 2) < 1 &&
-        Math.abs(layer.y + y2 - to.y - to.height / 2) < 1;
-    });
-  });
-  await expect.poll(checkConnections).toBe(true);
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(checkConnections).toBe(true);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -136,7 +113,7 @@ test("a requirement row submits its own PDF for evaluation in the web workspace"
   await expect(row).toContainText("已有证据支持");
 });
 
-test("closed deals retain earlier decision branches and remove future actions", async ({ page }) => {
+test("closed deals show their actual outcome and remove future actions", async ({ page }) => {
   const dealResponse = await page.request.get(`/api/v1/deals/${dealId}`);
   const deal = await dealResponse.json() as import("../../src/lib/product-api/types").DealDetail;
   const exampleFinding = deal.findings[0];
@@ -164,14 +141,65 @@ test("closed deals retain earlier decision branches and remove future actions", 
     const path = page.getByRole("list", { name: "进展路径", exact: true });
     await expect(path.getByRole("button", { name: outcome.label, exact: true })).toHaveAttribute("data-tone", outcome.tone);
     await expect(path.locator('[data-path="possible"]')).toHaveCount(0);
-    const branch = path.getByRole("button", { name: "补齐合规文件", exact: true });
-    await expect(branch).toHaveAttribute("data-path", "historical");
-    await expect(path.locator("..").locator('path[data-from="review-decision"][data-to="checks:compliance:evidence"]'))
-      .toHaveAttribute("d", /^M .* C /);
-    await branch.click();
-    const details = page.getByRole("region", { name: "节点详情" });
-    await expect(details).toContainText("备选行动，仅供回顾");
-    await expect(details.getByRole("button", { name: "打开相关页面" })).toHaveCount(0);
+    await expect(path.getByRole("button", { name: "补齐合规文件", exact: true })).toHaveCount(0);
     await page.unrouteAll({ behavior: "wait" });
   }
+});
+
+
+test("inspection alternatives branch, expose a late slot, and keep the chosen reschedule", async ({ page }) => {
+  const original = { label: "原时段", start: "2026-11-22T01:00:00Z", end: "2026-11-22T03:00:00Z" };
+  const replacement = { label: "新时段", start: "2026-11-25T01:00:00Z", end: "2026-11-25T03:00:00Z" };
+  const disruption = { slot: original, reported: { at: "2026-11-21T01:00:00Z", text: "买方验收员不能到场。" } };
+  const choice = { previous: original, confirmed: replacement, receipt: { at: "2026-11-22T01:00:00Z" }, disruption };
+  const response = await page.request.get(`/api/v1/deals/${dealId}`);
+  const deal = await response.json();
+  let decided = false;
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}`, route =>
+    route.fulfill({ json: { ...deal, commercial_stage: "won" } }));
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}/delivery`, route =>
+    route.fulfill({ json: { phase: "ongoing", blockers: [], record: {} } }));
+  await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: { orders: [{
+    deal_id: dealId,
+    record: decided ? { reschedules: [choice] } : { disruption },
+    recovery_windows: [{ slot: replacement, assignment: { lateness_seconds: 7200 } }],
+  }] } }));
+  await page.goto(`/twins/${dealId}`);
+  const openProgress = () => page.getByRole("button", { name: "商机进展", exact: true }).click();
+  await openProgress();
+  const path = page.getByRole("list", { name: "进展路径" });
+  const onsite = path.getByRole("button", { name: "改期现场验收", exact: true });
+  const slot = path.getByRole("button", { name: /11\/25.*09:00/ });
+  await expect(onsite).toHaveAttribute("data-tone", "issue");
+  await expect(slot).toHaveAttribute("data-tone", "issue");
+  await slot.hover();
+  await expect(slot.getByRole("tooltip")).toHaveText("预计晚到 2 小时。");
+  await expect(path.getByRole("button", { name: "视频验收", exact: true })).toHaveAttribute("data-path", "possible");
+  const checkConnections = () => path.locator("..").evaluate(graph => {
+    const dots = new Map(Array.from(graph.querySelectorAll<HTMLElement>("[data-progress-id]"), node => [
+      node.dataset.progressId, node.querySelector("[data-progress-dot]")!.getBoundingClientRect(),
+    ]));
+    const edges = Array.from(graph.querySelectorAll<SVGPathElement>("path[data-branch='true']"));
+    return edges.length > 0 && edges.every(edge => {
+      const from = dots.get(edge.dataset.from);
+      const to = dots.get(edge.dataset.to);
+      const coords = edge.getAttribute("d")?.match(/[+-]?[0-9.]+/g)?.map(Number);
+      const layer = edge.ownerSVGElement!.getBoundingClientRect();
+      if (!from || !to || !coords || coords.length !== 8) return false;
+      const [x1, y1, , , , , x2, y2] = coords;
+      return Math.abs(layer.x + x1 - from.x - from.width / 2) < 1 &&
+        Math.abs(layer.y + y1 - from.y - from.height / 2) < 1 &&
+        Math.abs(layer.x + x2 - to.x - to.width / 2) < 1 &&
+        Math.abs(layer.y + y2 - to.y - to.height / 2) < 1;
+    });
+  });
+  await expect.poll(checkConnections).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(checkConnections).toBe(true);
+  decided = true;
+  await page.reload();
+  await openProgress();
+  await expect(path.getByRole("button", { name: "已重新安排验收" })).toHaveAttribute("data-path", "observed");
+  await expect(path.getByRole("button", { name: "视频验收", exact: true })).toHaveAttribute("data-path", "historical");
+  await expect(path.locator("..").locator('path[data-from="prior-disruption:0"][data-to="reschedule:0"]')).toHaveAttribute("data-recorded", "true");
 });

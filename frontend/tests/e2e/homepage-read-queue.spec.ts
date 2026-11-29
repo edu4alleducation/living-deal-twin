@@ -17,7 +17,7 @@ test('homepage task reads stay bounded and skip dashboard activity', async ({ pa
     } finally { active--; }
   });
   await page.goto('/');
-  await page.getByRole('button', { name: '待办', exact: true }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
   await expect(page.getByRole('dialog').getByRole('listitem').first()).toBeVisible();
   expect(reads).toBeGreaterThanOrEqual(2);
   expect(activity).toBe(0);
@@ -33,7 +33,7 @@ test('a transient workflow read failure is retried before displaying a warning',
     } else await route.continue();
   });
   await page.goto('/');
-  await page.getByRole('button', { name: '待办', exact: true }).click();
+  await page.getByRole('button', { name: '对话', exact: true }).click();
   const attention = page.getByRole('dialog', { name: '待办与对话' });
   await expect(attention.getByRole('listitem').first()).toBeVisible();
   expect(failed).toBeTruthy();

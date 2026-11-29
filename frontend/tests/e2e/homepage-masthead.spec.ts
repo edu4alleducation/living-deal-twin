@@ -10,4 +10,38 @@ test('the compact sidebar retains the 知球 brand and Home navigation', async (
   await expect(mascot).toHaveAttribute('src', '/artwork/navbar-dog-front-144.webp');
   await expect(mascot).toHaveJSProperty('naturalWidth', 144);
   await expect(home).toHaveAttribute('aria-current', 'page');
+  const account = page.getByRole("button", { name: "用户菜单" });
+  const x = (await account.boundingBox())!.x;
+  await home.hover();
+  await expect(home.locator(".rail-label")).toHaveCSS("opacity", "1");
+  expect((await account.boundingBox())!.x).toBe(x);
+  await page.mouse.move(800, 200);
+  await expect(home.locator(".rail-label")).toHaveCSS("opacity", "0");
+  expect((await account.boundingBox())!.x).toBe(x);
+});
+
+test("the disconnected Feishu logo sits above the profile and starts authorization", async ({ page }) => {
+  const session = await (await page.request.get("/api/v1/session")).json();
+  await page.route("**/api/v1/session", route => route.fulfill({
+    json: { ...session, role: "owner" }, headers: { "x-data-source": "backend" },
+  }));
+  await page.route("**/api/v1/chat/feishu", route => route.fulfill({
+    json: { configured: true, connected: false },
+  }));
+  await page.route("**/api/v1/auth/feishu/start?**", route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get("connect_workspace")).toBe("true");
+    expect(params.get("return_to")).toBe("/");
+    return route.fulfill({ status: 200, body: "OAuth start" });
+  });
+  await page.goto("/");
+  const feishu = page.getByRole("link", { name: "飞书 · 授权连接" });
+  await expect(feishu.locator("img")).toHaveAttribute("src", "/artwork/feishu-logo.png");
+  await expect(feishu.locator("img")).toHaveCSS("filter", "grayscale(1)");
+  const profile = await page.getByRole("button", { name: "用户菜单" }).boundingBox();
+  const logo = await feishu.boundingBox();
+  expect(profile!.x).toBe(logo!.x);
+  expect(logo!.y).toBeLessThan(profile!.y);
+  await feishu.click();
+  await expect(page).toHaveURL(/\/api\/v1\/auth\/feishu\/start\?connect_workspace=true/);
 });

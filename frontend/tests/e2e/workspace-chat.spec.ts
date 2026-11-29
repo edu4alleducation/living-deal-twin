@@ -33,7 +33,7 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await page.goto("/");
   await expect(page.getByRole("button", { name: "新建商机", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "更新商机", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "待办", exact: true }).click();
+  await page.getByRole("button", { name: "对话", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "待办与对话" });
   await drawer.getByRole("searchbox", { name: "搜索商机对话" }).fill("P100");
   const scopedRequest = page.waitForRequest(request =>
@@ -61,8 +61,7 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(preview.getByRole("region", { name: "报价与交付" }).first()).toBeVisible();
   await tabs.getByRole("button", { name: "商机进展" }).click();
   await expect(preview.getByRole("region", { name: "商机进展" })).toBeVisible();
-  await expect(preview.getByRole("list", { name: "左侧分支" })).toBeVisible();
-  await expect(preview.locator('[data-progress-edge][data-branch="true"]').first()).toHaveAttribute("d", /^M /);
+  await expect(preview.getByRole("list", { name: "进展路径" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
   await preview.getByRole("button", { name: "关闭商机概览" }).click();
   await expect(page.getByRole("link", { name: "返回首页" })).toHaveCount(0);
@@ -133,7 +132,7 @@ test("a homepage chat proposal requires confirmation before opening the new deal
 
   await page.goto("/");
   const panel = page.locator("main");
-  await expect(page.getByRole("button", { name: "待办", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "对话", exact: true })).toBeEnabled();
   await panel.getByRole("textbox", { name: "输入消息" }).fill(question);
   expect(created).toBe(0);
   await panel.getByRole("button", { name: "发送", exact: true }).click();

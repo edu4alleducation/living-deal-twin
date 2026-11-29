@@ -3,6 +3,14 @@ import { expect, test } from "@playwright/test";
 const productId = "00000000-0000-4000-8000-000000000012";
 
 test("company folders stay in their own tab beside the company profile", async ({ page }) => {
+  const session = await (await page.request.get("/api/v1/session")).json();
+  await page.route("**/api/v1/knowledge", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
+  });
+  await page.route("**/api/v1/session", route => route.fulfill({
+    json: { ...session, role: "owner" }, headers: { "x-data-source": "backend" },
+  }));
   await page.route("**/api/v1/files/company/*", route => route.fulfill({ json: { files: [], folders: [] } }));
   await page.route("**/api/v1/files/company/*/risk", route => route.fulfill({
     json: { files: [], folders: [{ id: "internal-risk", name: "内部材料", parent_id: null }] },
@@ -22,6 +30,9 @@ test("company folders stay in their own tab beside the company profile", async (
   await expect(files).toBeFocused();
   await expect(files).toHaveAttribute("aria-selected", "true");
   const panel = page.getByRole("tabpanel", { name: "公司文件" });
+  await expect(panel.getByRole("button", { name: "上传 PDF" })).toBeVisible();
+  await expect(panel.getByRole("button", { name: "新建文件夹" })).toHaveCount(0);
+  await expect(panel.getByRole("textbox", { name: "文件夹名称" })).toHaveCount(0);
   await panel.getByRole("button", { name: "风险资料", exact: true }).click();
   await panel.getByRole("button", { name: "内部材料", exact: true }).click();
   const breadcrumbs = panel.getByRole("navigation", { name: "文件夹路径" });

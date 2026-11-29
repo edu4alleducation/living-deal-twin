@@ -2,12 +2,11 @@
 
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
-import Link from "next/link";
+import Image from "next/image";
 import { Dropdown } from "@/components/dropdown";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealListItem } from "@/lib/product-api/types";
 import type { components } from "@/lib/generated/api";
-import { Icon } from "./ui";
 import styles from "./workspace-chat.module.css";
 
 type Connection = components["schemas"]["FeishuChatConnection"];
@@ -46,11 +45,12 @@ export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) 
     return () => { active = false; window.clearTimeout(timer); };
   }, [open, connection?.connected, currentDeal, role, search]);
 
-  const label = unavailable ? "连接异常" : connection?.connected ? "已连接" : "未连接";
-  async function toggleConnection() {
+  const label = unavailable ? "连接异常" : !connection ? "正在检查连接" : connection.connected ? "已连接" : "未连接";
+  const authorize = connection?.configured && !connection.connected && role === "owner";
+  async function disconnect() {
     setBusy(true);
     setNotice("");
-    try { setConnection(await productApi.setChatFeishu(!connection?.connected)); }
+    try { setConnection(await productApi.setChatFeishu(false)); setOpen(false); }
     catch (error) { setNotice(error instanceof ApiError ? error.message : "暂时无法更新连接。"); }
     finally { setBusy(false); }
   }
@@ -67,21 +67,28 @@ export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) 
     } finally { setBusy(false); }
   }
 
+  const logo = <Image src="/artwork/feishu-logo.png" width={23} height={23} alt="" unoptimized />;
   return <div className={styles.feishu}>
-    <button type="button" className={styles.feishuIcon} data-connected={connection?.connected || undefined}
+    {authorize ? <a className={styles.feishuIcon} aria-label="飞书 · 授权连接" title="授权连接飞书"
+      href={`/api/v1/auth/feishu/start?connect_workspace=true&return_to=${encodeURIComponent(pathname)}`}
+      onClick={event => { event.currentTarget.search = new URLSearchParams({
+        connect_workspace: "true", return_to: window.location.pathname + window.location.search,
+      }).toString(); }}>{logo}</a>
+    : <button type="button" className={styles.feishuIcon} data-connected={connection?.connected || undefined}
+      disabled={!connection && !unavailable}
       data-unavailable={unavailable || undefined} aria-label={`飞书 · ${label}`} title={`飞书 · ${label}`}
       aria-expanded={open} onClick={() => {
         setOpen(value => !value); setNotice(""); setSearch(""); setSelected(currentDeal); setMessage("");
-      }}><Icon name="link" size={20} /></button>
+      }}>{logo}</button>}
     {open && <div className={styles.feishuPopup} aria-label="飞书集成" onKeyDown={event => {
       if (event.key === "Escape") setOpen(false);
     }}>
       <strong>飞书 · {label}</strong>
       {connection?.connected && <small>{connection.group}</small>}
-      {!connection?.configured && <Link href="/settings/connections">查看飞书连接设置</Link>}
-      {connection?.configured && role === "owner" && <button type="button" disabled={busy} onClick={() => void toggleConnection()}>
-        {connection.connected ? "断开连接" : "连接飞书"}
-      </button>}
+      {unavailable ? <small>暂时无法读取飞书连接状态。</small>
+        : connection && !connection.configured ? <small>此工作区尚未配置飞书团队群。</small>
+        : connection && !connection.connected && role !== "owner" ? <small>请由工作区所有者完成授权。</small> : null}
+      {connection?.connected && role === "owner" && <button type="button" disabled={busy} onClick={() => void disconnect()}>断开连接</button>}
       {connection?.connected && role !== "viewer" && <div className={styles.linkDeal}>
         <label>关联商机<input aria-label="搜索要关联的商机" value={search} onChange={event => {
           setSearch(event.target.value); setSelected("");

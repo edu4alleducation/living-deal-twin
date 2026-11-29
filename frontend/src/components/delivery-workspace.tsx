@@ -199,28 +199,21 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
           {readinessLabel}
         </StatusPill>
       </div>
-      <span className={styles.quoteRevision}>版本 {data.revision}</span>
     </header>
 
     {ongoing ? <>
-      <section className={styles.quoteStage} aria-labelledby="delivery-quote-history-heading">
-        <div className={styles.stageHeader}>
-          <div>
-            <p className={styles.stageEyebrow}>报价结论</p>
-            <h3 id="delivery-quote-history-heading" className={styles.stageTitle}>当前交付已按批准报价推进</h3>
-          </div>
-          <StatusPill tone={data.exceptions?.length ? "warn" : "good"}>{data.exceptions?.length ? "需要核对" : "已批准"}</StatusPill>
-        </div>
+      <div className={styles.quoteSummary}>
+
         {orderText ? <p className={styles.stageText}>{orderText}</p> : null}
         {data.qa_owner && !data.record.inputs ? <p className={styles.stageText}>验收交接 · {data.qa_owner} 请确认可用时段，再填写交付条件。</p> : null}
         {data.exceptions?.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
           {data.exceptions.map(item => <li key={item}>{item}</li>)}
         </ul> : null}
-      </section>
+      </div>
       {(data.packet || historicalPackets.length) ? <details className={styles.quoteHistory}>
         <summary className={styles.quoteHistorySummary}>
-          <span>历史报价核对</span>
-          <span className={styles.quoteHistoryCount}>{historicalPackets.length + (data.packet ? 1 : 0)} 个版本</span>
+          <span>查看报价核对记录</span>
+          {historicalPackets.length > 0 ? <span className={styles.quoteHistoryCount}>{historicalPackets.length + (data.packet ? 1 : 0)} 份记录</span> : null}
         </summary>
         <div className={styles.quoteHistoryBody}>
           {data.packet ? <QuotePacket packet={data.packet} historical onEvidence={onEvidence} /> : null}
@@ -228,11 +221,10 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
         </div>
       </details> : null}
     </> : <>
-      <section className={styles.quoteStage} aria-labelledby="delivery-readiness-heading">
+      {data.phase !== "awaiting_buyer" || data.blockers.length > 0 || data.screening_hold || data.exceptions?.length ? <section className={styles.quoteStage} aria-labelledby="delivery-readiness-heading">
         <div className={styles.stageHeader}>
           <div>
-            <p className={styles.stageEyebrow}>第一步 · 准备度</p>
-            <h3 id="delivery-readiness-heading" className={styles.stageTitle}>确认报价所需资料与风险</h3>
+            <h3 id="delivery-readiness-heading" className={styles.stageTitle}>报价条件</h3>
           </div>
           <StatusPill tone={data.blockers.length || data.screening_hold ? "warn" : "good"}>
             {data.blockers.length ? `${data.blockers.length} 项待核验` : data.screening_hold ? "风险待处理" : data.phase === "awaiting_buyer" ? "报价核验已通过" : "可以进入报价审批"}
@@ -245,15 +237,13 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
         {data.exceptions?.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
           {data.exceptions.map(item => <li key={item}>{item}</li>)}
         </ul> : null}
-      </section>
+      </section> : null}
 
       {tradeReviews.length ? <section className={styles.quoteStage} aria-labelledby="delivery-documents-heading">
         <div className={styles.stageHeader}>
           <div>
-            <p className={styles.stageEyebrow}>第二步 · 资料</p>
             <h3 id="delivery-documents-heading" className={styles.stageTitle}>贸易资料核对</h3>
           </div>
-          <span className={styles.stageHint}>按名称逐项补齐或查看状态</span>
         </div>
         <div className={styles.tradeReviewList}>
           {tradeReviews.map(item => <TradeEvidenceForm key={item.key} item={item} dealId={dealId} revision={data.revision}
@@ -266,10 +256,8 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
       {approvalVisible ? <section className={styles.quoteStage} aria-labelledby="delivery-approval-heading">
         <div className={styles.stageHeader}>
           <div>
-            <p className={styles.stageEyebrow}>第三步 · 审批</p>
             <h3 id="delivery-approval-heading" className={styles.stageTitle}>报价审批</h3>
           </div>
-          {data.phase === "review" ? <StatusPill tone={data.blockers.length ? "warn" : "good"}>{data.blockers.length ? "待核验" : "待审批"}</StatusPill> : null}
         </div>
         {data.packet ? <QuotePacket packet={data.packet} onEvidence={onEvidence} /> : <p className={styles.stageText}>报价核对记录正在准备。</p>}
         {canWrite && data.phase === "review" ? <div className={styles.stageActions}>
@@ -292,10 +280,8 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
       {data.phase === "awaiting_buyer" ? <section className={styles.quoteStage} aria-labelledby="delivery-confirmation-heading">
         <div className={styles.stageHeader}>
           <div>
-            <p className={styles.stageEyebrow}>第四步 · 买方</p>
             <h3 id="delivery-confirmation-heading" className={styles.stageTitle}>等待买方确认</h3>
           </div>
-          <StatusPill tone="warn">待买方确认</StatusPill>
         </div>
         {canWrite ? <label className="block text-sm">
           买方回复或沟通记录（选填）
@@ -435,7 +421,7 @@ function QuotePacket({ packet, historical = false, onEvidence }: {
     }
   }
   return <details className={`${styles.quotePacket} rounded-xl border border-white/15 p-3`}>
-    <summary className="cursor-pointer font-medium">{historical ? "已批准的历史核对记录" : "报价前核对"} · 第 {packet.revision} 版</summary>
+    <summary className="cursor-pointer font-medium">{historical ? "已批准的核对记录" : "报价前核对"}{packet.revision > 1 ? ` · 第 ${packet.revision} 版` : ""}</summary>
     <ul className={styles.quoteItems}>
       {packet.items.map((item, index) => {
         const status = quoteItemStatus(item.status);
@@ -593,12 +579,9 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar, onInsp
           <h2 id="delivery-timeline-heading" className="text-xl font-semibold text-white">交付时间线</h2>
           {!record.inputs ? <StatusPill tone="warn">待填写交付条件</StatusPill> : null}
           {!awaitingReplacement && assignment?.lateness_seconds ? <StatusPill tone="warn">{latenessLabel(assignment.lateness_seconds)}</StatusPill> : null}
-          {awaitingReplacement ? <StatusPill tone="warn">验收待重新确认</StatusPill> : null}
           {order.infeasible_slot ? <StatusPill tone="warn">原时段已不满足交付条件</StatusPill> : null}
         </div>
       </div>
-      <Image src="/artwork/liu-kanshan-clipboard.webp" width={140} height={140} sizes="(max-width: 640px) 72px, 110px"
-        alt="" className={styles.deliveryMascot} />
     </header>
     <div className={styles.timelineBody}>
       <ol className={styles.timeline}>
@@ -606,7 +589,7 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar, onInsp
           <TimelineEntry completed current>
             <div className={styles.currentBlock}>
               <div className={styles.currentHeader}>
-                <span className={styles.currentLabel}>当前安排</span>
+                <span className={styles.currentLabel}>验收安排</span>
                 <StatusPill tone={currentStatus === "已确认" ? "good" : "warn"}>{currentStatus}</StatusPill>
               </div>
               <p className={styles.currentValue}>{currentLabel} · {shortDate(currentSlot?.start)}</p>
@@ -626,10 +609,6 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar, onInsp
         </> : null}
         {!record.inputs ? <TimelineEntry current>
           <div className={styles.currentBlock}>
-            <div className={styles.currentHeader}>
-              <span className={styles.currentLabel}>交付准备</span>
-              <StatusPill tone="warn">待填写</StatusPill>
-            </div>
             <p className={styles.currentValue}>尚未安排验收</p>
             <div className={styles.nextAction}><span>下一步</span><strong>{nextAction}</strong></div>
           </div>

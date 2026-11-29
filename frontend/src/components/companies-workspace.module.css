@@ -68,13 +68,13 @@
   pointer-events: none;
 }
 
-.searchInput {
+.searchControl .searchInput {
   width: 100%;
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
+  border: 1px solid #abbfd034;
+  border-radius: .375rem;
+  background: #111e2f;
   color: var(--text);
   color-scheme: dark;
   font-size: .9375rem;
@@ -101,7 +101,8 @@
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: var(--surface);
+  background: var(--collection-surface);
+  scrollbar-gutter: stable;
   overscroll-behavior: contain;
   scroll-padding-top: 44px;
 }
@@ -121,7 +122,7 @@
   top: 0;
   min-height: 44px;
   border-bottom: 1px solid var(--line);
-  background: var(--ink-900);
+  background: var(--collection-heading);
   color: var(--muted);
   font-size: .875rem;
 }
@@ -141,7 +142,7 @@
 
 .card:hover,
 .card:has(.rowTrigger:focus-visible) {
-  background: rgb(47 128 237 / .08);
+  background: var(--collection-hover);
 }
 
 .rowTrigger {

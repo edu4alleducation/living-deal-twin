@@ -386,7 +386,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
             {recording ? <rect x="6" y="6" width="12" height="12" rx="2" /> : <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8" /></>}
           </svg>
         </button>
-        : <button type="submit" aria-label="发送" disabled={busy || (!threadId && !fresh)}>↑</button>}
+        : <button type="submit" aria-label="发送" disabled={busy || (!threadId && !fresh)}>
+          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M12 20V4m-6.2 6.2L12 4l6.2 6.2" />
+          </svg>
+        </button>}
     </form>
     {home && empty && !savedId && <div className={styles.shortcuts}>
       <button type="button" disabled={busy} onClick={() => {

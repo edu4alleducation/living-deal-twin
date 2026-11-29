@@ -492,6 +492,8 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
         web_additional_origins=("https://workspace.example.test",),
         feishu_app_id="cli_test",
         feishu_app_secret="test-only-secret",
+        feishu_tenant_key="test-tenant",
+        feishu_test_chat_id="oc_test",
         feishu_workspace_id=DEMO_WORKSPACE_ID,
         feishu_user_bindings={"ou_allowed": DEMO_USER_ID},
     )
@@ -564,6 +566,33 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
         session = browser.get("/api/v1/session").json()
         assert session["user"]["id"] == str(DEMO_USER_ID)
         assert session["workspace"]["id"] == str(DEMO_WORKSPACE_ID)
+        with test_database.factory.begin() as db:
+            workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
+            original_setup = workspace.setup
+            workspace.setup = {**(original_setup or {}), "feishu_connection_enabled": False}
+        try:
+            settings = {"return_to": upload_path, "connect_workspace": "true"}
+            assert browser.get("/api/v1/chat/feishu").json()["connected"] is False
+            start = browser.get("/api/v1/auth/feishu/start", params=settings, headers=headers)
+            assert start.status_code == 303
+            query = parse_qs(urlsplit(start.headers["Location"]).query)
+            callback = {"state": query["state"][0], "code": "ou_allowed"}
+            with TestClient(app, base_url=public_origin, follow_redirects=False) as other_browser:
+                assert other_browser.get(
+                    "/api/v1/auth/feishu/start", params=settings, headers=headers,
+                ).status_code == 401
+                other_browser.cookies.update(browser.cookies)
+                other_browser.cookies.delete(web_sessions.COOKIE)
+                assert other_browser.get(path, params=callback, headers=headers).status_code == 401
+            assert browser.get("/api/v1/chat/feishu").json()["connected"] is False
+            finished = browser.get(path, params=callback, headers=headers)
+            assert finished.status_code == 303
+            assert finished.headers["Location"] == upload_path
+            assert browser.get("/api/v1/chat/feishu").json()["connected"] is True
+            assert browser.get("/api/v1/session").json()["csrf_token"] == session["csrf_token"]
+        finally:
+            with test_database.factory.begin() as db:
+                db.get(Workspace, DEMO_WORKSPACE_ID).setup = original_setup
 
 
 def test_action_resolution_does_not_change_findings(
