@@ -1,9 +1,6 @@
 import { expect, test } from "@playwright/test";
 
 test("the homepage composer toggles the voice and send actions", async ({ page }) => {
-  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: {
-    id: "00000000-0000-4000-8000-000000000321", deal_id: null, items: [], next_cursor: null,
-  } }));
   await page.goto("/");
   const draft = page.getByRole("textbox", { name: "输入消息" });
   await expect(page.getByRole("button", { name: "麦克风" })).toBeVisible();
@@ -71,7 +68,11 @@ test("a homepage chat proposal requires confirmation before opening the new deal
   };
   const feed = { id: conversationId, deal_id: null, items: [], next_cursor: null };
   let confirmations = 0;
-  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  let created = 0;
+  await page.route("**/api/v1/chat/conversations/new-home", route => {
+    created += 1;
+    return route.fulfill({ json: feed });
+  });
   await page.route(`**${base}/messages`, route => {
     expect(route.request().postData()).toContain(question);
     return route.fulfill({ status: 202, json: { ...feed, items: [proposal] } });
@@ -90,9 +91,12 @@ test("a homepage chat proposal requires confirmation before opening the new deal
 
   await page.goto("/");
   const panel = page.locator("main");
+  await expect(page.getByRole("button", { name: "待办", exact: true })).toBeEnabled();
   await panel.getByRole("textbox", { name: "输入消息" }).fill(question);
+  expect(created).toBe(0);
   await panel.getByRole("button", { name: "发送", exact: true }).click();
   await expect(panel.getByText(proposal.content)).toBeVisible();
+  expect(created).toBe(1);
   await expect(panel.getByRole("button", { name: "打开商机" })).toHaveCount(0);
   expect(confirmations).toBe(0);
   const confirm = panel.getByRole("button", { name: "确认创建商机" });

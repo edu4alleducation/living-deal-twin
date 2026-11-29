@@ -121,11 +121,15 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
   const latest = useRef(0);
   const sendable = Boolean(draft.trim() || file);
   const threadId = feed?.id;
+  const fresh = !dealId && !savedId;
 
   useEffect(() => {
     let current = true;
-    void (savedId ? productApi.reopenChat(savedId) : productApi.openConversation(dealId)).then(result => { if (current) { setFeed(result); setError(""); } })
-      .catch(reason => { if (current) setError(actionText(reason)); });
+    if (dealId || savedId) {
+      void (savedId ? productApi.reopenChat(savedId) : productApi.openConversation(dealId))
+        .then(result => { if (current) { setFeed(result); setError(""); } })
+        .catch(reason => { if (current) setError(actionText(reason)); });
+    }
     if (dealId) void productApi.getChatFeishuDeal(dealId).then(result => {
       if (current) setLinked(result.linked);
     }).catch(() => undefined);
@@ -176,7 +180,7 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
   }, [feed]);
 
   async function send() {
-    if (!threadId || busy || recording || !sendable) return;
+    if ((!threadId && !fresh) || busy || recording || !sendable) return;
     const generalComplianceUpload = /(?:上传|添加|录入|存入).{0,12}合规|合规.{0,12}(?:上传|添加|入库)|\b(?:upload|add|save)\b.{0,50}\bcompliance\b/i.test(draft)
       && !/(?:商机|关联|绑定|\b(?:deal|link|associate)\b)/i.test(draft);
     if (!dealId && onCompliance && generalComplianceUpload) {
@@ -191,7 +195,13 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
     const id = request.current ?? crypto.randomUUID();
     request.current = id;
     try {
-      const result = await productApi.sendConversationMessage(threadId, id, draft, file, reportDelay ? "report_delay" : "message");
+      let target = threadId;
+      if (!target) {
+        const created = await productApi.restartHomeConversation();
+        setFeed(created);
+        target = created.id;
+      }
+      const result = await productApi.sendConversationMessage(target, id, draft, file, reportDelay ? "report_delay" : "message");
       setFeed(result);
       setDraft("");
       setReportDelay(false);
@@ -230,19 +240,15 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
     } catch (reason) { setError(actionText(reason)); }
   }
 
-  async function restart() {
+  function restart() {
     if (busy) return;
-    setBusy(true);
-    try {
-      setFeed(await productApi.restartHomeConversation());
-      onRestart?.();
-      setDraft("");
-      setReportDelay(false);
-      setFile(null);
-      request.current = null;
-      setError("");
-    } catch (reason) { setError(actionText(reason)); }
-    finally { setBusy(false); }
+    setFeed(null);
+    setDraft("");
+    setReportDelay(false);
+    setFile(null);
+    request.current = null;
+    setError("");
+    onRestart?.();
   }
 
   function dictate() {
@@ -276,13 +282,13 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
   }
 
   const home = Boolean(welcome);
-  const empty = !dealId && !feed?.items.length;
+  const empty = !dealId && (fresh || feed !== null) && !feed?.items.length;
   return <div className={home ? styles.homeConversation : styles.conversation} data-empty={empty}>
     {(!empty || dealId) && <div className={styles.scope}>
       <span>{dealId ? title || "当前商机" : "工作区对话"}</span>
       {dealId && home && <a href={`/twins/${dealId}`}>查看商机</a>}
       {!dealId && onChoose && <button type="button" onClick={onChoose}>选择商机</button>}
-      {!dealId && <button type="button" onClick={() => void restart()} disabled={busy}>开启新对话</button>}
+      {!dealId && <button type="button" onClick={restart} disabled={busy || recording}>开启新对话</button>}
     </div>}
     {home && empty && welcome}
     {dealId && <DealChatActions dealId={dealId} onMutation={onMutation} />}
@@ -319,11 +325,11 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
             void productApi.shareChatMessage(threadId, item.position).catch(reason => setError(actionText(reason)));
           }}>发送到飞书</button>}
       </article>)}
-      {!feed && !error && <p role="status">正在加载…</p>}
+      {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {(busy || feed?.items.some(item => item.pending)) && <p role="status">正在处理…</p>}
       <div ref={bottom} />
     </div>
-    {error && <div className={styles.error} role="alert">{error}{!feed &&
+    {error && <div className={styles.error} role="alert">{error}{!fresh && !feed &&
       <button type="button" onClick={() => setOpeningAttempt(value => value + 1)}>重试</button>}</div>}
     {dealId && <div className={styles.scope}><button type="button" aria-pressed={reportDelay}
       disabled={!!file || busy} onClick={() => { request.current = null; setReportDelay(value => !value); }}>
@@ -360,7 +366,7 @@ export function Conversation({ dealId, savedId, onChoose, onOpenDeal, onComplian
             {recording ? <rect x="6" y="6" width="12" height="12" rx="2" /> : <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8" /></>}
           </svg>
         </button>
-        : <button type="submit" aria-label="发送" disabled={busy || !threadId}>↑</button>}
+        : <button type="submit" aria-label="发送" disabled={busy || (!threadId && !fresh)}>↑</button>}
     </form>
     {home && !dealId && <div className={styles.shortcuts}>
       <button type="button" disabled={busy} onClick={() => {

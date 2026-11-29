@@ -9,11 +9,14 @@ import type { TwinDogScene } from "./twin-dog-scene";
 
 type TwinDogState = "loading" | "ready" | "unavailable";
 
-export function TwinDog({ trackingAreaRef, trackingMode = "local" }: {
+export function TwinDog({ trackingAreaRef, trackingMode = "local", onActivate, fallbackSrc }: {
   trackingAreaRef?: RefObject<HTMLElement | null>; trackingMode?: "local" | "page";
+  onActivate?: () => void;
+  fallbackSrc?: string;
 }) {
   const root = useRef<HTMLSpanElement>(null);
   const launchChat = useWorkspaceChat();
+  const activate = onActivate ?? launchChat;
   const tap = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const scene = useRef<TwinDogScene | null>(null);
   const [state, setState] = useState<TwinDogState>("loading");
@@ -84,20 +87,20 @@ export function TwinDog({ trackingAreaRef, trackingMode = "local" }: {
       data-state={state}
       data-render-count="0"
       role="button"
-      aria-label={trackingMode === "page" ? "问商机分身" : "问这笔商机"}
-      title={trackingMode === "page" ? "问商机分身" : "点击打开聊天，拖动或用方向键旋转"}
+      aria-label={onActivate ? "聚焦消息输入" : "问这笔商机"}
+      title={onActivate ? "点击开始输入" : "点击打开聊天，拖动或用方向键旋转"}
       aria-busy={state === "loading" ? "true" : undefined}
       tabIndex={0}
       onKeyDown={(event) => {
         root.current?.removeAttribute("data-pointer-focus");
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          if (!event.repeat) launchChat();
+          if (!event.repeat) activate();
         } else onKeyDown(event);
       }}
       onBlur={() => root.current?.removeAttribute("data-pointer-focus")}
       onClick={event => {
-        if (event.detail === 0 || (tap.current && !tap.current.moved)) launchChat();
+        if (event.detail === 0 || (tap.current && !tap.current.moved)) activate();
         tap.current = null;
       }}
       onPointerMove={event => {
@@ -117,7 +120,7 @@ export function TwinDog({ trackingAreaRef, trackingMode = "local" }: {
     >
       <Image
         className={styles.still}
-        src="/artwork/liu-kanshan-blue-earth-still.png"
+        src={fallbackSrc ?? "/artwork/liu-kanshan-blue-earth-still.png"}
         alt=""
         aria-hidden="true"
         fill

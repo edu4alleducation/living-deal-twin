@@ -1,16 +1,8 @@
 import { expect, test } from "@playwright/test";
 
-const conversationId = "00000000-0000-4000-8000-000000000010";
-
 async function openHomepage(page: import("@playwright/test").Page) {
-  await page.route("**/api/v1/chat/conversations", route => route.fulfill({
-    json: { id: conversationId, deal_id: null, next_cursor: null, items: [] },
-  }));
-  const opened = page.waitForResponse(response => response.url().endsWith("/chat/conversations")
-    && response.request().method() === "POST" && response.ok());
   await page.goto("/");
-  await opened;
-  await expect(page.getByRole("button", { name: "用户菜单", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "待办", exact: true })).toBeEnabled();
 }
 
 test("temporary compliance chat proposes a sourced market and publishes only after confirmation", async ({ page }) => {
@@ -69,8 +61,8 @@ test("temporary compliance chat asks when the market is unclear and lets the use
 
 test("typing an upload request with an attachment starts a temporary preview", async ({ page }) => {
   let historyWrites = 0;
-  await page.route(`**/api/v1/chat/conversations/${conversationId}/messages`, route => {
-    historyWrites++;
+  await page.route("**/api/v1/chat/conversations/**", route => {
+    if (route.request().method() === "POST") historyWrites++;
     return route.abort();
   });
   await page.route("**/api/v1/workspace/records/compliance/preview", route => route.fulfill({

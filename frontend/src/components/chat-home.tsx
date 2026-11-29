@@ -9,6 +9,7 @@ import { ApiError, productApi } from "@/lib/product-api/client";
 import type { SavedChat } from "@/lib/product-api/workspace-files";
 import { useSession } from "./app-shell";
 import { TemporaryComplianceChat } from "./temporary-compliance-chat";
+import { TwinDog } from "./twin-dog";
 import { Conversation, DealChooser } from "./workspace-chat";
 import { Icon } from "./ui";
 import styles from "./chat-home.module.css";
@@ -82,7 +83,7 @@ export function ChatHome() {
     drawer.current?.close();
     setChoosing(false);
     setIntake(undefined);
-    router.push(chat.active ? "/" : `/?chat=${encodeURIComponent(chat.id)}`, { scroll: false });
+    router.push(`/?chat=${encodeURIComponent(chat.id)}`, { scroll: false });
   }
 
   return <div className={styles.page} data-drawer-open={drawerOpen} data-expanded={allChats}
@@ -116,7 +117,10 @@ export function ChatHome() {
           onCompliance={file => setIntake({ file })}
           welcome={<div className={styles.welcome}>
             <div className={styles.mascot}>
-              <Image src="/artwork/chat-home-dog.webp" alt="" width={210} height={250} loading="eager" unoptimized />
+              <div className={styles.mascotModel}>
+                <TwinDog trackingMode="page" fallbackSrc="/artwork/chat-home-dog.webp"
+                  onActivate={() => composer.current?.querySelector("textarea")?.focus()} />
+              </div>
             </div>
             <h1>今天想推进什么？</h1>
           </div>} />
