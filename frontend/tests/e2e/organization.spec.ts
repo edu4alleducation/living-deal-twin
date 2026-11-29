@@ -30,6 +30,7 @@ test('Twin has a concise header and explicit risk-check context', async ({ page 
 test('Schedule is discoverable in fixture navigation', async ({ page }) => {
   await page.goto('/twins');
   await page.getByRole('link', { name: '交付排程', exact: true }).click();
+  await expect(page.getByText('查看验收安排与可用时段。', { exact: true })).toBeVisible();
   await expect(page.getByRole('region', { name: '共享验收台' })).toBeVisible();
   await expect(page.getByText('请连接业务服务后查看交付排程。', { exact: true })).toHaveCount(0);
 });

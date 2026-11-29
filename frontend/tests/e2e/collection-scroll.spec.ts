@@ -42,8 +42,10 @@ for (const width of [1366, 390]) {
       await page.goto(collection.path, { waitUntil: "domcontentloaded" });
       const heading = page.getByRole("heading", { name: collection.title, exact: true });
       await expect(heading).toBeVisible();
-      if (width === 390 && collection.name === "twins") {
+      if (collection.name === "twins") {
         const launcher = page.getByRole("complementary", { name: "工作区导航" }).getByRole("button", { name: "问商机分身" });
+        await expect(launcher).toBeVisible();
+        await expect(page.getByRole("button", { name: "问商机分身" })).toHaveCount(1);
         await launcher.click();
         const chat = page.getByRole("dialog", { name: "商机分身聊天" });
         await chat.getByRole("button", { name: "关闭聊天" }).click();

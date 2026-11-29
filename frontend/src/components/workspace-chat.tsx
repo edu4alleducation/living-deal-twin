@@ -25,11 +25,13 @@ type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkit
 const Chat = createContext({ launch: () => {}, canLaunch: false, open: false });
 export function useWorkspaceChat() { return useContext(Chat).launch; }
 
-export function WorkspaceChatLauncher({ inRail = false }: { inRail?: boolean }) {
+export function WorkspaceChatLauncher() {
   const { launch, canLaunch, open } = useContext(Chat);
   if (!canLaunch) return null;
-  return <button type="button" className={`${styles.launcher} ${inRail ? styles.railLauncher : styles.floatingLauncher}`}
-    onClick={launch} hidden={open} aria-label="问商机分身">问</button>;
+  return <button type="button" className={`rail-link ${styles.railLauncher}`} onClick={launch}
+    hidden={open} aria-label="问商机分身" title="问商机分身">
+    <span className={styles.railIcon} aria-hidden="true">问</span><span className="rail-label">问商机分身</span>
+  </button>;
 }
 
 function actionText(error: unknown) {
@@ -81,7 +83,6 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   const canLaunch = available && active && !dealId && pathname !== "/";
   return <Chat.Provider value={{ launch, canLaunch, open }}>
     {children}
-    <WorkspaceChatLauncher />
     {open && active && <aside role="dialog" aria-label="商机分身聊天" className={styles.panel}
       onKeyDown={event => { if (event.key === "Escape") close(); }}>
       <header className={styles.header}>

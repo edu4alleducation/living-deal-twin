@@ -1272,7 +1272,10 @@ export function DeliverySchedule() {
   const refresh = async () => setSchedule(await productApi.getSchedule());
   return <div className={styles.workspace}>
     <div className={workspaceStyles.workspace}>
-      <header className={workspaceStyles.heading}><h1>交付排程</h1></header>
+      <header className={workspaceStyles.heading}><div>
+        <h1>交付排程</h1>
+        <p>查看验收安排与可用时段。</p>
+      </div></header>
       {schedule ? <div className={styles.scheduleWorkspace}>
         <section className={workspaceStyles.panel} aria-label="共享验收台">
           <DeliveryCalendar schedule={schedule} canWrite={canWrite} refresh={refresh}

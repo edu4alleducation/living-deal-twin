@@ -537,10 +537,6 @@ a.signal-card:hover {
   place-items: center;
   color: #087bff;
 }
-.signal-app[data-page="/companies"]>.signal-main>.signal-page-heading {
-  padding-top: 20px;
-  padding-bottom: 10px;
-}
 @media(min-width:701px) {
   .signal-app[data-page="/settings"]>.signal-main {
     padding-top: 24px;

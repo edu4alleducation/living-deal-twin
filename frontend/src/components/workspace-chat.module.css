@@ -1,31 +1,13 @@
-.floatingLauncher, .panel {
+.panel {
   position: fixed;
   z-index: 75;
   right: 1.25rem;
   bottom: 1.25rem;
 }
-.launcher {
-  width: 3rem;
-  height: 3rem;
-  border-radius: 50%;
-  border: 1px solid #84beff;
-  background: #204877;
-  color: white;
-}
-.railLauncher { display: none; }
-@media (max-width: 720px) {
-  .floatingLauncher { display: none; }
-  .railLauncher:not([hidden]) {
-    display: grid;
-    place-items: center;
-    flex: 0 0 auto;
-    width: 2.75rem;
-    height: 2.75rem;
-    margin-top: auto;
-    align-self: flex-start;
-  }
-  .railLauncher:not([hidden]) + :global(.rail-account) { margin-top: 0; }
-}
+.railLauncher { flex: 0 0 auto; margin-top: auto; }
+.railLauncher[hidden] { display: none; }
+.railLauncher:not([hidden]) + :global(.rail-account) { margin-top: 0; }
+.railIcon { justify-self: center; font-size: 1.05rem; font-weight: 600; }
 .panel {
   display: flex;
   flex-direction: column;

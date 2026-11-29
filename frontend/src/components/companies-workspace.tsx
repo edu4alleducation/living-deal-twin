@@ -15,6 +15,7 @@ import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { regionFlag, regionLabel, shortRecordId } from "@/lib/display-format";
 
 import { CollectionPagination } from "@/components/collection-pagination";
+import workspaceStyles from "@/app/compliance/workspace.module.css";
 import styles from "./companies-workspace.module.css";
 
 const PAGE_SIZE = 10;
@@ -232,7 +233,7 @@ function CompaniesContent() {
 
   return (
     <PageEntrance ready={!loading}><div className={styles.page} data-company-index data-collection-index>
-      <header className={`signal-page-heading ${styles.header}`}>
+      <header className={`${workspaceStyles.workspace} ${workspaceStyles.heading} ${styles.header}`}>
         <div className={styles.identity}>
           <h1>业务伙伴</h1>
           <p>查找合作公司及其关联商机。</p>
