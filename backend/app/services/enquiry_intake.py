@@ -17,6 +17,7 @@ from app.integrations.feishu_documents import Enquiry, review_catalog_documents
 from app.integrations.import_clearance import assess_clearance
 from app.integrations.providers import ProviderClient
 from app.services.documents import ParsedEvidence
+from app.services.news_evidence import NEWS_TRANSLATION_CACHE
 
 
 def prepare_enquiry(
@@ -153,6 +154,8 @@ def prepare_enquiry(
             buyer_lei=next(iter(buyer_leis)).upper() if len(buyer_leis) == 1 else None,
             simulated=simulated,
             buyer_contact=enquiry.buyer_contact,
+            translation_cache=(workspace.setup or {}).get(NEWS_TRANSLATION_CACHE)
+            if workspace else None,
         )
         if clearance := assess_clearance(
             provider, origin, enquiry.country, product_description or "", parsed.passage or ""

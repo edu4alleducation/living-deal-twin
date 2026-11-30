@@ -3428,6 +3428,8 @@ def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents
         assert db.scalar(select(FeishuSelection)).deal_id == SYNTHETIC_DEAL_ID
 
 def test_feishu_workspace_pdf_upload_lookup_and_private_fallback(webhooks):
+    from datetime import UTC, timedelta
+
     client, settings, deliveries, _, sessions = webhooks
     settings.zhihu_access_secret = SecretStr("stub-secret")
     settings.zhihu_knowledge_base_id = "123"
@@ -3487,6 +3489,16 @@ def test_feishu_workspace_pdf_upload_lookup_and_private_fallback(webhooks):
     wrong = _message("wrong_catalog_model", {"text": "@_user_1 " + wrong_model})
     wrong["event"]["message"]["mentions"] = [{"key": "@_user_1", "name": "商机分身"}]
     assert client.post(f"{ROOT}/events", json=wrong).status_code == 200
+    before_retry = utc_now()
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["retrying"] == 1
+    with sessions.begin() as db:
+        job = db.scalar(select(FeishuInbox).where(
+            FeishuInbox.parameters["message_id"].as_string() == "om_wrong_catalog_model",
+        ))
+        assert job.attempts == 1
+        assert job.available_at.replace(tzinfo=UTC) >= before_retry + timedelta(seconds=10)
+        job.available_at = utc_now() - timedelta(seconds=1)
+    settings.workspace_document_matches[wrong_model] = []
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert source_name not in deliveries[-1]["content"]
     wrong_pressure = ask("wrong_pressure", "发我 BX-66 那份 140 kPa 的测试报告", [])

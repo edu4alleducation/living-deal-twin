@@ -32,19 +32,19 @@ from app.db.workspace_files import WorkspaceFile
 from app.errors import APIError
 from app.integrations import due_diligence, feishu_workspace_answers
 from app.integrations.feishu_documents import (
+    Enquiry,
     _new_finding,
     _persist_trade_check,
     apply_report,
     classify_upload,
     classify_website_rfq,
-    extract_enquiry,
     propose_revision,
 )
 from app.integrations.providers import ZHIDA_FAST, ProviderClient
 from app.services import evidence_investigation, workspace_chat_actions
 from app.services.delivery import DeliveryCase
 from app.services.documents import parse_enquiry_pdf
-from app.services.enquiry_drafts import assess_file
+from app.services.enquiry_drafts import approved_enquiry_deal, assess_file
 from app.services.mutations import require_editor
 from app.services.onboarding import WORKFLOWS, WorkflowKey
 from app.services.purchase_scope_revision import propose_scope_revision
@@ -659,12 +659,17 @@ def upload(
     confirmed_enquiry: bool,
     attachment_note: str = "",
     workflow_key: WorkflowKey | None = None,
+    validated_enquiry: Enquiry | None = None,
 ) -> AssistantReply:
     filename, data = attachment
+    digest = hashlib.sha256(data).hexdigest()
+    if deal is None and (existing := approved_enquiry_deal(db, actor.workspace_id, digest)):
+        return AssistantReply(
+            "已找到与这份 PDF 对应的商机。", attachment_result(db, existing, digest)
+        )
     parsed = parse_enquiry_pdf(data)
     if not parsed.passage:
         return AssistantReply("这份 PDF 没有可读取的文字，请上传文字版或提供相关页面。")
-    digest = hashlib.sha256(data).hexdigest()
     if deal:
         if deal.lifecycle_state != "active":
             raise APIError(409, "deal_closed", "此商机当前无法提交文件。")
@@ -682,9 +687,16 @@ def upload(
                 view = case_view(db, deal)
                 if section in (view.exceptions if view.phase == "ongoing" else view.blockers):
                     return _reply_to_task(db, actor, provider, deal, section, "", attachment)
-        if re.fullmatch(r"(?:买方)?修订询盘[。！.!]?", attachment_note.strip()):
-            purpose, enquiry = "enquiry", extract_enquiry(provider, parsed)
-        elif re.fullmatch(r"(?:实测|测试)报告[。！.!]?", attachment_note.strip()):
+        if re.fullmatch(
+            r"(?:买方)?修订询盘[。！.!]?|(?:buyer )?revised (?:RFQ|enquiry)[.!]?"
+            r"|this replaces (?:their|the) earlier schedule[.!]?",
+            attachment_note.strip(), re.I,
+        ):
+            purpose, enquiry = classify_website_rfq(provider, parsed, revision=True)
+        elif re.match(
+            r"^(?:(?:实测|测试)报告|支持资料|核验资料)(?:[：:。！.!]|$)",
+            attachment_note.strip(),
+        ):
             purpose, enquiry = "evidence", None
         else:
             purpose, enquiry = classify_upload(provider, parsed, existing_deal=True)
@@ -722,8 +734,9 @@ def upload(
         return AssistantReply(
             finding.explanation, attachment_result(db, updated, digest, finding.status)
         )
-    purpose, enquiry = classify_website_rfq(
-        provider, parsed, confirmed_enquiry=confirmed_enquiry,
+    purpose, enquiry = (
+        ("enquiry", validated_enquiry) if validated_enquiry is not None
+        else classify_website_rfq(provider, parsed, confirmed_enquiry=confirmed_enquiry)
     )
     if purpose == "evidence":
         file = WorkspaceFile(
@@ -774,6 +787,7 @@ def upload(
             "已读取买方询盘。请选择业务流程，再查看评估。",
             {
                 "enquiry_workflow_options": list(enabled),
+                "enquiry_extraction": enquiry.model_dump(mode="json"),
                 "choices": [
                     {
                         "label": WORKFLOWS[key]["label"],
@@ -791,7 +805,7 @@ def upload(
     db.flush()
     draft = assess_file(
         db, settings, actor, provider, file, workspace, enquiry=enquiry,
-        workflow_key=workflow_key,
+        workflow_key=workflow_key, parsed=parsed,
     )
     summary = f"已按「{WORKFLOWS[workflow_key]['label']}」评估询盘。" if workflow_key else "询盘已评估。"
     return AssistantReply(

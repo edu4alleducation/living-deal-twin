@@ -1,9 +1,11 @@
 # ruff: noqa: F811
+from datetime import timedelta
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity
 from app.config import Settings
+from app.db.models import Deal, Opportunity, utc_now
 from app.integrations import feishu_workspace_answers as answers
 from app.services.conversation_worker import process_one
 from tests.test_api_postgres import client, test_database  # noqa: F401
@@ -53,6 +55,32 @@ def test_website_recorded_query_asks_for_deal_then_keeps_choice(client, test_dat
     selected = ask(titles[0])
     assert titles[0] in selected["content"]
     assert [source["url"] for source in selected["details"]["sources"]] == [targets[titles[0]]]
+
+
+def test_website_priority_request_ranks_three_recorded_deadlines(client, test_database):
+    group = f"Priority {uuid4().hex[:8]}"
+    names = [f"{group} {index}" for index in range(3)]
+    for days, name in zip((3, 1, 2), names, strict=True):
+        created = client.post("/api/v1/deals", json={"lead": {
+            "submission_id": str(uuid4()), "title": name, "market": "Germany",
+            "counterparty_name": f"{name} purchaser", "counterparty_role": "buyer",
+        }})
+        assert created.status_code == 201
+        with test_database.factory.begin() as db:
+            deal = db.get(Deal, UUID(created.json()["id"]))
+            db.get(Opportunity, deal.opportunity_id).deadline_at = utc_now() + timedelta(days=days)
+
+    question = f"{group} 这组商机，我今天只有半小时，先处理哪三件事？各说一句原因。"
+    provider = SimpleNamespace(analysis_ready=lambda: False)
+    plan = answers.plan_workspace_question(provider, question, False, allow_workspace_action=True)
+    assert plan.lookup == "priority"
+    plan = plan.model_copy(update={"deal_subjects": [group]})
+    actor = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "local-demo-user")
+    with test_database.factory() as db:
+        reply = answers.answer_workspace(db, actor, provider, question, plan=plan)
+
+    assert [source.label for source in reply.sources] == [names[1], names[2], names[0]]
+    assert reply.text.count("报价截止") == 3
 
 
 def test_explicit_public_packing_lookup_uses_real_eligible_citations_only(test_database):

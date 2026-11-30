@@ -1,3 +1,4 @@
+# ruff: noqa: F811
 import uuid
 
 from app.auth import DEMO_WORKSPACE_ID, Identity, get_current_identity
@@ -415,21 +416,18 @@ def test_home_history_lists_and_reopens_private_conversations(client):
 def test_other_chat_is_named_from_first_turn_and_only_its_owner_can_delete(
     client, test_database, monkeypatch
 ):
-    import json
     from types import SimpleNamespace
 
-    from app.config import Settings
+    from app.config import Settings, get_settings
+    from app.services import conversation_worker
     from app.services.conversation_worker import process_one
     from app.services.deal_assistant import AssistantReply
 
     monkeypatch.setattr(
         "app.services.deal_assistant.reply", lambda *args, **kwargs: AssistantReply("已整理。")
     )
-    prompts = []
-
-    def completion(model, instructions, prompt, *, schema):
-        prompts.append(json.loads(prompt))
-        return '{"title":"荷兰清关资料清单"}'
+    def completion(*_, **kwargs):
+        raise AssertionError("Naming a chat must not call Zhida")
 
     provider = SimpleNamespace(analysis_ready=lambda: True, analysis_completion=completion)
     origin = "/api/v1/chat/conversations"
@@ -443,9 +441,11 @@ def test_other_chat_is_named_from_first_turn_and_only_its_owner_can_delete(
             position = submitted.json()["items"][-1]["position"]
             assert process_one(db, Settings(), provider, position=position)
 
-    saved = {item["id"]: item for item in client.get(origin).json()}
-    assert saved[other]["title"] == "荷兰清关资料清单"
-    assert prompts == [{"first_message": "帮我整理出口工业泵到荷兰的清关资料"}]
+    with monkeypatch.context() as hosted:
+        hosted.setattr(conversation_worker, "name_existing_chat", completion, raising=False)
+        hosted.setitem(app.dependency_overrides, get_settings, lambda: Settings(vercel_env="production"))
+        saved = {item["id"]: item for item in client.get(origin).json()}
+    assert saved[other]["title"] == "帮我整理出口工业泵到荷兰的清关资料"
     assert saved[twin["id"]]["mascot_slot"] == twin["mascot_slot"] == 0
     assert client.patch(f"{origin}/{twin['id']}", json={"title": "不可改"}).status_code == 409
     assert client.delete(f"{origin}/{twin['id']}").status_code == 409

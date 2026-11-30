@@ -16,6 +16,7 @@ from app.integrations.due_diligence import (
     eu_fire_pump_conformity,
 )
 from app.integrations.providers import ProviderClient, ProviderItem, ProviderResult
+from app.services.news_evidence import news_translation_key
 
 DOCKET = "https://www.justice.gov/criminal/criminal-fraud/fcpa/cases/airbus-se"
 DOCKET_TITLE = "United States v. Airbus SE: Docket No. 20-CR-00021"
@@ -101,6 +102,43 @@ def test_zhihu_risk_search_records_search_without_attributing_results(status, ti
         assert f"标题同名 {match_count} 条" in receipt.summary
         assert "政治关联" in receipt.summary
         assert len(finding.source.items) == 1 + match_count
+
+
+@pytest.mark.parametrize("cached_excerpt", [None, "有待人工核对的报道。"])
+def test_zhihu_risk_search_reuses_translated_fields_without_skipping_search(cached_excerpt):
+    title = "Enforcement action involving Example Buyer"
+    excerpt = "The report discusses an enforcement action involving Example Buyer."
+    key = news_translation_key(title, excerpt)
+    searches = []
+    translations = []
+
+    class Search:
+        def analysis_ready(self):
+            return True
+
+        def zhihu(self, query, limit, *, global_search):
+            searches.append(query)
+            return ProviderResult("zhihu_global", "ok", "", datetime.now(UTC), [
+                ProviderItem("1", title, "digest", DOCKET, quote=excerpt),
+            ])
+
+        def analysis_completion(self, _, instructions, content, **kwargs):
+            article, = json.loads(content)["articles"]
+            translations.append(article)
+            return json.dumps({"items": [{"source_key": key, "excerpt_zh": "有待人工核对的报道。"}]})
+
+    finding = zhihu_risk_search(Search(), "Example Buyer", translation_cache={
+        key: {"title_zh": "涉及买方的执法行动", "excerpt_zh": cached_excerpt},
+    })
+    assert searches
+    assert finding.status == "unresolved"
+    assert finding.source.items[1].title == title
+    if cached_excerpt:
+        assert not translations
+        assert not finding.news_translations
+    else:
+        assert translations == [{"source_key": key, "title": None, "excerpt": excerpt}]
+        assert finding.news_translations[0].excerpt_zh == "有待人工核对的报道。"
 
 
 def test_market_and_screening_results_remain_independent():

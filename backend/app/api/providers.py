@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.api.routes import ERROR_RESPONSES, _get_deal, _provenance, _utc
 from app.api.schemas import EvidenceDetail, OpportunitySummary, StrictModel
-from app.auth import DEMO_WORKSPACE_ID, Identity, get_current_identity
+from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
 from app.db.models import (
     Company,
@@ -295,7 +295,6 @@ def _check_case(deal: Deal, expected_revision: int | None) -> None:
 
 def _research_results(
     provider_client: ProviderClient,
-    identity: Identity,
     body: ResearchRequest,
     title: str,
     counterparty: str | None,
@@ -311,15 +310,9 @@ def _research_results(
         if provider == "eping":
             return provider_client.eping(search, limit)
         if provider == "zhihu_rag":
-            settings = provider_client.settings
-            configured_workspace = settings.zhihu_knowledge_base_workspace_id
-            if configured_workspace is None and settings.local_fixture_access:
-                configured_workspace = DEMO_WORKSPACE_ID
-            if identity.workspace_id != configured_workspace:
-                return provider_client.unconfigured(
-                    provider, "This workspace has no assigned Zhihu knowledge base."
-                )
-            return provider_client.zhihu_rag(search, limit)
+            return provider_client.unconfigured(
+                provider, "Private library lookup is available through verified document answers.",
+            )
         return provider_client.zhihu(search, limit, global_search=provider == "zhihu_global")
 
     selected = list(dict.fromkeys(body.providers))
@@ -515,12 +508,10 @@ def research_deal(
     title, revision = deal.title[:250], deal.revision
     counterparty, _ = _counterparty(db, deal)
     db.rollback()
-    results = _research_results(providers, identity, body, title, counterparty)
+    results = _research_results(providers, body, title, counterparty)
     response = _persist_results(db, identity, deal_id, revision, results)
     if body.synthesize:
         eligible = {"gleif", "zhihu", "zhihu_global"}
-        if body.analysis_mode != "agent":
-            eligible.add("zhihu_rag")
         evidence = {
             item.id: AnalysisEvidence(item.id, item.title, item.quote or item.summary)
             for section in response.providers

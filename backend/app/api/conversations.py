@@ -113,6 +113,7 @@ def feed(db, row, actor, before=None):
                         if key not in {
                             "action_proposal", "action_question", "chat_title",
                             "attachment_preview_only", "attachment_file_id",
+                            "enquiry_extraction",
                         }
                         and (key != "workspace_action" or item.author_id == actor.user_id)
                     },
@@ -341,10 +342,8 @@ def restart_chat(actor: Identity = Depends(get_current_identity), db: Session = 
 
 @router.get("/conversations", response_model=list[SavedConversation])
 def saved_conversations(
-    background: BackgroundTasks,
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
-    settings: Settings = Depends(get_settings),
 ):
     first_position = (
         select(ConversationMessage.position)
@@ -375,13 +374,6 @@ def saved_conversations(
         .order_by(Deal.updated_at.desc(), Deal.id)
     ).all()
     slots = conversations.mascot_slots(db, actor.workspace_id, [deal.id for deal, _ in deals])
-    if hosted_chat(settings):
-        untitled = next((first for _, first in personal
-                         if first.pending_at is None and not first.details.get("chat_title")), None)
-        if untitled is not None:
-            from app.services.conversation_worker import name_existing_chat
-
-            background.add_task(name_existing_chat, settings, untitled.position)
     return [
         SavedConversation(
             id=row.id, title=conversations.chat_title(first) or "新对话",

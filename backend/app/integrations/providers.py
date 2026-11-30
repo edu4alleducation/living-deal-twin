@@ -612,7 +612,7 @@ class ProviderClient:
         raise ProviderQuotaExceeded(None)
 
     def analysis_ready(self) -> bool:
-        return bool(self._zhihu_keys())
+        return getattr(self.settings, "zhida_enabled", True) and bool(self._zhihu_keys())
 
     def analysis_completion(
         self, model: str, instructions: str, content: str, *, schema: JsonObject
@@ -623,6 +623,8 @@ class ProviderClient:
         )
 
     def zhida_completion(self, model: str, instructions: str, content: str) -> str:
+        if not self.analysis_ready():
+            raise UpstreamError("Zhihu Zhida analysis is disabled or unconfigured.")
         prompt = f"{instructions}\n\n<input_json>\n{content}\n</input_json>"
         read_timeout = {ZHIDA_FAST: 20.0, ZHIDA_THINKING: 35.0, ZHIDA_AGENT: 45.0}[model]
         payload = self._zhihu_request(
@@ -666,7 +668,7 @@ class ProviderClient:
         defer_rate_limit: bool = False,
     ) -> ProviderResult[ProviderItem]:
         provider = "zhihu_global" if global_search else "zhihu"
-        if not self.analysis_ready():
+        if not self._zhihu_keys():
             return self.unconfigured(provider, "Zhihu search is unconfigured.")
         endpoint = "global_search" if global_search else "zhihu_search"
         try:
@@ -715,6 +717,35 @@ class ProviderClient:
                 "author": author or None,
                 "provider_timestamp": record.get("EditTime"),
             },
+        )
+
+    def zhihu_questions(self, query: str, limit: int) -> ProviderResult[ProviderItem]:
+        if not self._zhihu_keys():
+            return self.unconfigured("zhihu", "Zhihu question recommendations are unconfigured.")
+        count = min(20, max(1, limit))
+        try:
+            data = self.zhihu_data(
+                "GET", "/api/v1/user/question_recommendations",
+                params={"Query": query, "Count": count},
+            )
+        except (ProviderQuotaExceeded, UpstreamError) as exc:
+            return self.unavailable("zhihu", exc)
+        questions = []
+        for record in _array(data.get("Items"))[:count]:
+            item = _object(record)
+            title = _plain(item.get("Title"))
+            link = _web_url(item.get("Url"))
+            if not title or not link:
+                continue
+            url = urlsplit(link)
+            if url.scheme != "https" or url.netloc not in {"www.zhihu.com", "zhihu.com"}:
+                continue
+            if not re.fullmatch(r"/question/\d+/?", url.path):
+                continue
+            canonical = f"https://www.zhihu.com{url.path.rstrip('/')}"
+            questions.append(self._zhihu_result({"Title": title, "Url": canonical}, False))
+        return self._success(
+            "zhihu", questions, "Zhihu returned related questions.", "Zhihu returned no related questions.",
         )
 
     def zhihu_rag(self, query: str, limit: int) -> ProviderResult[ProviderItem]:

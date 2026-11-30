@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -16,6 +16,7 @@ from app.integrations.providers import API_RESPONSE_LOCATOR, ZHIDA_FAST, Provide
 from app.integrations.zhida import _bare_json
 
 NEWS_TRANSLATION_CACHE = "news_translations_zh"
+TranslationCache = Mapping[str, Mapping[str, str | None]]
 
 
 class NewsLead(StrictModel):
@@ -53,16 +54,25 @@ def needs_chinese_translation(value: str | None) -> bool:
                 and not re.search(r"[\u3400-\u9fff]", value))
 
 
-def translate_news(provider, items: list[ProviderItem], subject: str) -> dict[str, TranslatedNews]:
+def translate_news(
+    provider, items: list[ProviderItem], subject: str, *, cache: TranslationCache | None = None,
+) -> dict[str, TranslatedNews]:
     if not items or not getattr(provider, "analysis_ready", lambda: False)():
         return {}
     articles = {}
     for item in items:
         title = item.title[:300]
         excerpt = _excerpt(item.quote, subject)
-        if needs_chinese_translation(title) or needs_chinese_translation(excerpt):
-            key = news_translation_key(title, excerpt)
-            articles[key] = {"source_key": key, "title": title, "excerpt": excerpt}
+        key = news_translation_key(title, excerpt)
+        saved = (cache or {}).get(key, {})
+        title_to_translate = title if needs_chinese_translation(title) and not saved.get("title_zh") else None
+        excerpt_to_translate = (
+            excerpt if needs_chinese_translation(excerpt) and not saved.get("excerpt_zh") else None
+        )
+        if title_to_translate or excerpt_to_translate:
+            articles[key] = {
+                "source_key": key, "title": title_to_translate, "excerpt": excerpt_to_translate,
+            }
     if not articles:
         return {}
     try:
@@ -78,11 +88,16 @@ def translate_news(provider, items: list[ProviderItem], subject: str) -> dict[st
         translations = NewsTranslations.model_validate_json(_bare_json(answer.strip()))
     except (UpstreamError, ValidationError):
         return {}
-    return {
-        entry.source_key: entry for entry in translations.items if entry.source_key in articles
-        and (re.search(r"[\u3400-\u9fff]", entry.title_zh or "")
-             or re.search(r"[\u3400-\u9fff]", entry.excerpt_zh or ""))
-    }
+    results = {}
+    for entry in translations.items:
+        if article := articles.get(entry.source_key):
+            title = entry.title_zh if article["title"] and re.search(r"[\u3400-\u9fff]", entry.title_zh or "") else None
+            excerpt = entry.excerpt_zh if article["excerpt"] and re.search(r"[\u3400-\u9fff]", entry.excerpt_zh or "") else None
+            if title or excerpt:
+                results[entry.source_key] = TranslatedNews(
+                    source_key=entry.source_key, title_zh=title, excerpt_zh=excerpt,
+                )
+    return results
 
 
 def save_news_translations(db: Session, workspace_id: UUID, translations: Sequence[TranslatedNews]) -> None:

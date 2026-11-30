@@ -2,10 +2,11 @@ import json
 from datetime import UTC, datetime
 
 import httpx
+import pytest
 from pydantic import SecretStr
 
 from app.config import Settings
-from app.integrations.providers import ProviderClient
+from app.integrations.providers import ProviderClient, UpstreamError
 
 
 def providers(handler, **settings):
@@ -13,6 +14,23 @@ def providers(handler, **settings):
         httpx.Client(transport=httpx.MockTransport(handler)),
         Settings(_env_file=None, **settings),
     )
+
+
+def test_disabling_zhida_preserves_zhihu_search_and_question_discovery():
+    requests = []
+
+    def respond(request):
+        requests.append(request.url.path)
+        return httpx.Response(200, json={"Code": 0, "Data": {"Items": []}})
+
+    client = providers(respond, zhida_enabled=False, zhihu_access_secret=SecretStr("search-key"))
+
+    assert not client.analysis_ready()
+    with pytest.raises(UpstreamError, match="analysis is disabled or unconfigured"):
+        client.zhida_completion("zhida-fast-1p5", "Answer", "Hello")
+    client.zhihu("木质包装", 3)
+    client.zhihu_questions("木质包装", 3)
+    assert requests == ["/api/v1/content/zhihu_search", "/api/v1/user/question_recommendations"]
 
 
 def test_ted_preserves_notice_provenance_and_explicit_deadline():
@@ -262,7 +280,8 @@ def test_zhihu_rag_search_is_confined_to_the_configured_knowledge_base():
         )
 
     result = providers(
-        respond, zhihu_access_secret=SecretStr("test-placeholder"), zhihu_knowledge_base_id="123456"
+        respond, zhida_enabled=False, zhihu_access_secret=SecretStr("test-placeholder"),
+        zhihu_knowledge_base_id="123456",
     ).zhihu_rag("Tender references", 3)
     assert result.status == "ok"
     assert result.items[0].quote == "First excerpt."

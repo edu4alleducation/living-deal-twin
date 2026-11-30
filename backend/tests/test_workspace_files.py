@@ -41,13 +41,19 @@ def test_pdf_assessment_requires_approval_and_retries_create_one_twin(client, mo
     buyer = f"Enquiry buyer {uuid.uuid4().hex[:8]}"
     passage = f"Buyer: {buyer}\nDestination: Germany"
     enquiry = Enquiry(buyer=buyer, country="Germany", market_quote="Destination: Germany")
-    monkeypatch.setattr(
-        "app.services.enquiry_drafts.classify_upload", lambda *_: ("enquiry", enquiry),
-    )
-    monkeypatch.setattr(
-        "app.services.enquiry_drafts.prepare_enquiry",
-        lambda *_: (ProviderResult("zhihu", "ok", "", utc_now(), []), {}),
-    )
+    extraction = []
+    checks = []
+
+    def classify(*_):
+        extraction.append(True)
+        return "enquiry", enquiry
+
+    def prepare(*_):
+        checks.append(True)
+        return ProviderResult("zhihu", "ok", "", utc_now(), []), {}
+
+    monkeypatch.setattr("app.services.enquiry_drafts.classify_website_rfq", classify)
+    monkeypatch.setattr("app.services.enquiry_drafts.prepare_enquiry", prepare)
     base = "/api/v1/files"
     file = client.post(base, files={
         "file": ("rfq.pdf", _text_pdf(passage.splitlines()), "application/pdf"),
@@ -56,6 +62,10 @@ def test_pdf_assessment_requires_approval_and_retries_create_one_twin(client, mo
     result = client.post(f"{base}/{file['id']}/assess-enquiry")
     assert result.status_code == 200
     assert result.json()["assessment"]["buyer"] == buyer
+    refreshed = client.post(f"{base}/{file['id']}/assess-enquiry")
+    assert refreshed.json()["assessment"] == result.json()["assessment"]
+    assert len(extraction) == 1
+    assert len(checks) == 2
     assert client.get("/api/v1/deals", params={"q": buyer}).json()["items"] == []
     duplicate = client.post(base, files={
         "file": ("same-rfq.pdf", _text_pdf(passage.splitlines()), "application/pdf"),
@@ -68,6 +78,39 @@ def test_pdf_assessment_requires_approval_and_retries_create_one_twin(client, mo
     different_upload = client.post(f"{base}/{duplicate['id']}/approve-enquiry", json={})
     assert different_upload.status_code == 200
     assert different_upload.json()["assessment"]["deal_id"] == one.json()["assessment"]["deal_id"]
+
+
+def test_workspace_pdf_can_be_assessed_and_approved_with_zhida_disabled(client, monkeypatch):
+    from app.config import Settings, get_settings
+    from app.db.models import utc_now
+    from app.integrations.providers import ProviderResult
+
+    monkeypatch.setitem(
+        app.dependency_overrides, get_settings, lambda: Settings(zhida_enabled=False),
+    )
+    monkeypatch.setattr(
+        "app.services.enquiry_drafts.prepare_enquiry",
+        lambda *_: (ProviderResult("zhihu", "no_results", "", utc_now(), []), {}),
+    )
+    buyer = f"Delta Auxiliaries {uuid.uuid4().hex[:8]}"
+    pdf = _text_pdf([
+        "Request for quotation",
+        f"Buyer legal name: {buyer} | Delivery country: Ireland",
+        "Please submit a signed quotation with delivery lead time.",
+        "Equipment schedule",
+        "1 | ZT-42 | 5 units | auxiliary pump",
+        "ZT-42 must deliver water flow of at least 65 m3/h at 12 m head.",
+    ])
+    file = client.post("/api/v1/files", files={"file": ("rfq.pdf", pdf, "application/pdf")})
+    resource = f"/api/v1/files/{file.json()['id']}"
+    draft = client.post(f"{resource}/assess-enquiry")
+    assert draft.status_code == 200, draft.text
+    assert draft.json()["assessment"]["requirements"] == ["ZT-42 · water flow ≥ 65 m3/h"]
+    assert client.get("/api/v1/deals", params={"q": buyer}).json()["items"] == []
+    approved = client.post(f"{resource}/approve-enquiry", json={})
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["assessment"]["deal_id"]
+    assert client.get(f"{resource}/download").content == pdf
 
 
 def test_company_folders_keep_company_files_scoped_and_allow_existing_upload_flow(client):

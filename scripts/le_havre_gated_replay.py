@@ -117,7 +117,7 @@ def run(replay, folder, chat, deal):
                else {"commodity_code": "841370"}),
         })
 
-    state = replay.request("GET", delivery)
+    state = replay.review_news(deal)
     if state["blockers"] or state["record"]["order"]:
         raise RuntimeError(f"Checks must clear before quote approval: {state['blockers']}")
     replay.verify_question(chat, "手册、买方登记和进出口资料都核对完了。现在能报价吗？", ("提交报价审批",))

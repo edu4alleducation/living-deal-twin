@@ -248,6 +248,7 @@ def _signatures(rows):
 def _build_procurement_brief(folder, project):
     ref = project.reference
     trade, hs, application, packing, terms, requirement = SCOPE[ref]
+    manual_model = {"LP-26-063": "HL-F160D", "RA-26-204": "HL-F160"}.get(ref)
     record = _record(ref)
     issue_date = {
         "MW-26041": "2026-11-23",
@@ -375,6 +376,8 @@ def _build_procurement_brief(folder, project):
                         (1.05, 2.3, 1.25),
                     ),
                     f"Critical buyer requirement: {requirement}",
+                    *((f"Please provide the English installation and operating manual for {manual_model}.",)
+                      if manual_model else ()),
                     "Supplier response must identify the serial-specific performance record, operating manual revision, packing list and any declaration document that will accompany a later order.",
                 ),
             ),

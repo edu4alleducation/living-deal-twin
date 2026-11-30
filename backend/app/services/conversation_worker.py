@@ -8,6 +8,7 @@ from datetime import timedelta
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.api.routes import _get_deal
@@ -15,9 +16,9 @@ from app.auth import Identity
 from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import Deal, Membership, User, utc_now
 from app.errors import APIError
+from app.integrations.feishu_documents import Enquiry
 from app.integrations.feishu_workspace_answers import short_requirements_question
 from app.integrations.providers import ProviderRateLimit, UpstreamError
-from app.integrations.zhida import name_chat
 from app.services import conversations, deal_assistant
 from app.services.mutations import require_editor
 from app.services.onboarding import WORKFLOWS
@@ -160,10 +161,6 @@ def process_one(db, settings, provider, *, position=None):
                 if failure.code == "invalid_pdf" and job.details.get("task") else failure.message
             )
             result = deal_assistant.AssistantReply(message)
-    if row is not None and row.owner_id is not None:
-        first = conversations.first_user_message(db, row.id)
-        if first is not None and not first.details.get("chat_title"):
-            _set_chat_title(db, provider, first.position)
     if result:
         if deal is not None and job.channel == "web":
             selected_task = job.details.get("task")
@@ -249,41 +246,22 @@ def _choose_enquiry_workflow(db, settings, actor, provider, workspace, conversat
     ):
         return stale
     require_editor(actor)
+    enquiry = None
+    if "enquiry_extraction" in prompt.details:
+        try:
+            enquiry = Enquiry.model_validate(prompt.details["enquiry_extraction"])
+        except ValidationError:
+            pass
     result = deal_assistant.upload(
         db, settings, actor, provider, None, UUID(job.request_key.rsplit(":", 1)[-1]),
         (filename, source.payload), workspace, confirmed_enquiry=True, workflow_key=key,
+        validated_enquiry=enquiry,
     )
     if not result.details.get("intake_confirmation"):
         conversations.consume_attachment(source, saved_file=result.details.get("assessment_file_id"))
     return deal_assistant.AssistantReply(result.text, {
         **result.details, "attachment_position": source.position,
     })
-
-
-def _set_chat_title(db, provider, position):
-    first = db.scalar(
-        select(ConversationMessage)
-        .where(ConversationMessage.position == position)
-        .execution_options(populate_existing=True)
-        .with_for_update(skip_locked=True)
-    )
-    if first is None or first.details.get("chat_title"):
-        return
-    title = name_chat(provider, conversations.first_message_text(first))
-    first.details = {**first.details, "chat_title": title}
-
-
-def name_existing_chat(settings, position):
-    """Upgrade a saved personal chat when its owner next views the list."""
-    from app.db.session import SessionLocal
-    from app.integrations.feishu_http import open_feishu_http
-    from app.integrations.providers import ProviderClient
-
-    try:
-        with SessionLocal.begin() as db, open_feishu_http() as client:
-            _set_chat_title(db, ProviderClient(client, settings), position)
-    except Exception:
-        logger.exception("Website assistant could not name a saved chat")
 
 
 def process_submitted_message(settings, position):

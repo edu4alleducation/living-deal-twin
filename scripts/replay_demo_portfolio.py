@@ -34,6 +34,8 @@ EXPECTED = {
     "VW-26040": "rejected",
     "VK-26105": "review",
 }
+
+
 SUPPLEMENTARY_PROJECTS = (
     SimpleNamespace(reference="VW-26040", title="赫尔循环水泵更新", items=(("P100", 2),)),
     SimpleNamespace(reference="VK-26105", title="喀山消防泵询盘", items=(("HL-F160", 2),)),
@@ -53,7 +55,7 @@ FOLLOW_UPS = {
     "TC-26-087": "柜子分两批到货。买方要求的共用报警接点，在我们哪份资料里能看到？",
     "RA-26-204": "主泵和稳压泵都要一起发。现在有哪些资料还会影响报价？",
     "LP-26-063": "这单柴油泵的验收记录里，买方还要求我们提供哪些内容？",
-    "VW-26040": "采购说预算要重新审批了。现有选型和报价先帮我保留。",
+    "VW-26040": "采购说预算要重新审批了。现在还能报价吗？",
     "VK-26105": "联系人筛查返回了什么？需要我们人工确认哪几项？",
 }
 CHAT_RECORDS = {
@@ -93,7 +95,7 @@ PROVIDERS = (
 )
 
 
-def configure(env_file):
+def configure(env_file, *, without_zhida=False):
     url = make_url(os.environ.get("DATABASE_URL", "sqlite://"))
     if (
         url.get_backend_name() != "postgresql"
@@ -113,6 +115,8 @@ def configure(env_file):
     if not all(os.environ.get(key) for key in ("OPENSANCTIONS_API_KEY", "ZHIHU_ACCESS_SECRET")):
         raise SystemExit("Set the Zhihu and OpenSanctions credentials or supply --provider-env.")
     os.environ.update(APP_ENV="local", LOCAL_FIXTURE_ACCESS="true", FEISHU_DUE_DILIGENCE="true")
+    if without_zhida:
+        os.environ["ZHIDA_ENABLED"] = "false"
     os.chdir(Path("/tmp"))
 
 
@@ -208,6 +212,7 @@ class Replay:
         self.client = client
         self.provider = provider
         self.documents = documents
+        self.catalog = DEFAULT_CATALOG
         self.retry_seconds = retry_seconds
 
     def request(self, method, route, **kwargs):
@@ -228,7 +233,7 @@ class Replay:
 
     def document_path(self, filename):
         return next(
-            (directory / filename for directory in (self.documents, SUPPLEMENTARY, PROJECT_RECORDS, DEFAULT_CATALOG)
+            (directory / filename for directory in (self.documents, SUPPLEMENTARY, PROJECT_RECORDS, self.catalog)
              if (directory / filename).is_file()),
             self.documents / filename,
         )
@@ -412,7 +417,7 @@ class Replay:
         entries = self.request("GET", route)["items"]
         if document := next((item for item in entries if item["filename"] == filename), None):
             return document
-        answer = self.message(chat, filename=filename, text=text)
+        answer = self.message(chat, filename=filename, text=f"支持资料：{text}" if text else "支持资料")
         entries = self.request("GET", route)["items"]
         if document := next((item for item in entries if item["filename"] == filename), None):
             return document
@@ -482,6 +487,18 @@ class Replay:
                 **({"confirmation_document_id": confirmation_document_id} if confirmation_document_id else {}),
             },
         )
+
+    def review_news(self, deal_id):
+        route = f"{PREFIX}/deals/{deal_id}/delivery"
+        state = self.request("GET", route)
+        for finding_id in state["waivable_risks"]:
+            state = self.request(
+                "POST", f"{route}/risk", json={
+                    "base_revision": state["revision"], "finding_id": finding_id,
+                    "reason": "复核人已查看此项新闻检索的来源和覆盖范围，记录接受剩余不确定性。",
+                },
+            )
+        return state
 
     def review_singapore_receipt(self, folder, deal_id):
         route = f"{PREFIX}/deals/{deal_id}"
@@ -594,20 +611,15 @@ class Replay:
             self.approve_requirements(deal)
         if reference == "RA-26-204":
             detail = self.read_deal(deal)
-            manual = next(item for item in detail["requirements"] if item["rule_type"] == "buyer_document")
             filename = "HL-F160-electric-manual-rev-b.pdf"
             self.store(folder, filename, deal)
             if not any(row["is_current"] and row["check_key"] == "buyer_document_1"
                        and row["status"] == "met" for row in detail["findings"]):
-                evaluated = self.client.post(
-                    f"{route}/requirements/{manual['id']}/evaluate-document",
-                    data={"base_revision": detail["revision"]}, files=self.file(filename),
-                )
-                if evaluated.status_code == 503 and evaluated.json().get("error", {}).get("code") == "feishu_analysis_retry":
-                    print(f"{reference} manual saved. Provider unavailable; manual verification remains open.", flush=True)
-                    return
-                evaluated.raise_for_status()
-                detail = evaluated.json()
+                delivery = self.request("GET", f"{route}/delivery")
+                task = next(label for label in delivery["blockers"] if label.startswith("安装或操作手册"))
+                self.message(self.chat(deal), task=task, filename=filename,
+                             text="这份英文手册对应主泵 HL-F160，请核对。")
+                detail = self.read_deal(deal)
             if not any(row["is_current"] and row["check_key"] == "buyer_document_1"
                        and row["status"] == "met" for row in detail["findings"]):
                 raise RuntimeError("The HL-F160 installation manual did not clear its requirement.")
@@ -626,7 +638,7 @@ class Replay:
                 ("96", "29"), document=name)
             self.settle_open_requirements(reference, deal, folder)
             self.question_once(chat, "帮我写个简短邮件，请买方确认 EORI 和进口申报主体。")
-            ask("工况已审核。这单现在是什么状态，能发报价了吗？", ("进口合规", "实测"))
+            ask("工况已审核。这单现在是什么状态，能发报价了吗？", ("进口合规", "96 m3/h"))
             ask("实测报告需要写明哪些工况？", ("29 米扬程", "三台工作泵并联", "96 m³/h"))
         elif reference == "NK-26118":
             ask("帮我对比 DT-96 的两条实测记录，30 米扬程下到底是哪两台机？",
@@ -667,7 +679,7 @@ class Replay:
         elif reference == "VK-26105":
             self.settle_open_requirements(reference, deal, folder)
             ask("联系人筛查结果具体匹配到了谁？接下来要人工确认哪几项？",
-                ("Vladimir Putin", "暂停报价", "OpenSanctions"))
+                ("Vladimir Putin", "批准继续", "OpenSanctions"))
             ask("水泵工况审核过了。这单现在是什么状态？", ("OpenSanctions",))
 
     def run(self, project):
@@ -698,7 +710,9 @@ class Replay:
             self.store(folder, "LP-26-063-crate-initial.pdf", deal)
             self.research_once(chat, "请用知乎查一下出口木箱是胶合板、底脚材质不清楚时，ISPM 15 应该怎么核对。")
             self.store(folder, "LP-26-063-crate-follow-up.pdf", deal)
-            self.question_once(chat, "包装厂补发了底脚近照，确认是模塑塑料。把这份记录和柴油泵的主机底座分开看。")
+            self.question_once(
+                chat, "包装厂补发了底脚近照。请对照 LP-26-063-crate-follow-up.pdf 核对附件箱和主机底座。",
+            )
         if current["phase"] not in {"completed", "rejected"}:
             self.store(folder, f"{ref}-buyer-verification.pdf", deal)
             if ref != "LP-26-063":
@@ -826,6 +840,17 @@ class Replay:
         }
 
 
+def snapshot_without_current_revision(snapshot, current_revision):
+    """The current checklist gets a new revision token after a reset."""
+    messages = []
+    for message in snapshot["messages"]:
+        details = dict(message["details"])
+        if details.get("checklist_revision") == current_revision:
+            del details["checklist_revision"]
+        messages.append({**message, "details": details})
+    return {**snapshot, "messages": messages}
+
+
 def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--documents", type=Path, default=DEFAULT_PDFS)
@@ -835,12 +860,13 @@ def main():
     parser.add_argument("--continue-existing", action="store_true",
                         help="Extend the existing seven cases without replaying intake.")
     parser.add_argument("--retry-seconds", default=60, type=int)
+    parser.add_argument("--without-zhida", action="store_true")
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
     documents, catalog, report = (
         path.resolve() for path in (args.documents, args.catalog, args.report)
     )
-    configure(args.provider_env)
+    configure(args.provider_env, without_zhida=args.without_zhida)
     from app.auth import DEMO_WORKSPACE_ID
     from app.config import get_settings
     from app.db.models import Deal, Workspace
@@ -859,6 +885,7 @@ def main():
         TestClient(create_app(), headers={"X-Demo-User": "demo"}) as client,
     ):
         replay = Replay(client, ProviderClient(http, get_settings()), documents, args.retry_seconds)
+        replay.catalog = catalog
         projects = (*PROJECTS, *SUPPLEMENTARY_PROJECTS)
         failures = []
         for project in projects:
@@ -903,8 +930,12 @@ def main():
             ]
             report.write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
             before = {row["reference"]: row for row in results}
+            before_revisions = {
+                ref: replay.read_deal(row["deal_id"])["revision"]
+                for ref, row in before.items()
+            }
             first = results[0]["deal_id"]
-            revision = replay.read_deal(first)["revision"]
+            revision = before_revisions[results[0]["reference"]]
             replay.request(
                 "PATCH",
                 f"{PREFIX}/deals/{first}",
@@ -920,7 +951,11 @@ def main():
             if client.get(f"{FILES}/{saved_file['id']}/download").status_code != 404:
                 raise RuntimeError("Reset retained a rehearsal-only upload.")
             for ref, original in before.items():
-                if replay.snapshot(ref, original["deal_id"], original["chat_id"]) != original:
+                restored = replay.snapshot(ref, original["deal_id"], original["chat_id"])
+                restored_revision = replay.read_deal(original["deal_id"])["revision"]
+                if snapshot_without_current_revision(restored, restored_revision) != (
+                    snapshot_without_current_revision(original, before_revisions[ref])
+                ):
                     raise RuntimeError(f"Reset changed the saved {ref} baseline.")
                 for item in original["messages"]:
                     if item["role"] != "user" or "请保存到公司文件。" not in item["content"]:

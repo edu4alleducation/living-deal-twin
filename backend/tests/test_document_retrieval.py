@@ -15,8 +15,23 @@ from app.db.base import Base
 from app.db.models import Company, Product, Workspace
 from app.errors import APIError
 from app.integrations import feishu_workspace_answers as answers
-from app.integrations.providers import ProviderClient
+from app.integrations.providers import ProviderClient, ProviderRateLimit
 from app.services.product_documents import ingest_product_document
+
+
+def test_document_selection_defers_on_provider_backoff():
+    calls = []
+
+    class Provider:
+        def analysis_completion(self, model, *_args, **_kwargs):
+            calls.append(model)
+            raise ProviderRateLimit("60")
+
+    with pytest.raises(ProviderRateLimit) as error:
+        answers._select_documents(Provider(), {}, {}, {})
+
+    assert error.value.retry_after == 60
+    assert calls == [answers.ZHIDA_THINKING]
 
 
 def _pdf(*pages):
@@ -223,6 +238,82 @@ def test_exact_conditions_and_similar_product_scope(library):
     assert answers._named_products(db, identity, "AX-1600 or AX-180?") == (products["AX-180"].id,)
 
 
+def test_private_flow_lookup_rejects_a_missing_test_and_buyer_threshold(library):
+    db, identity, products, add, _ = library
+    pages = {
+        "missing-test.pdf": (
+            "AX-160 measured 270 gpm at 80 psi. The report does not contain a run at 100 psi."
+        ),
+        "other-pressure.pdf": "AX-160 measured 270 gpm at 80 psi, below the requested 100 psi.",
+        "buyer-threshold.pdf": "AX-160 buyer requires at least 250 gpm at 100 psi net pressure.",
+        "retest.pdf": "AX-160 measured water flow of 258 gpm at 100 psi net pressure.",
+    }
+    for filename, excerpt in pages.items():
+        add(filename, filename, [excerpt])
+
+    def respond(_request):
+        return httpx.Response(200, json={"Code": 0, "Data": {"Items": [
+            {"KnowledgeBaseID": "123", "DocName": name, "Content": [excerpt]}
+            for name, excerpt in pages.items()
+        ]}})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        provider = ProviderClient(http, Settings(
+            zhihu_access_secret="test", zhihu_knowledge_base_id="123",
+            zhihu_knowledge_base_workspace_id=identity.workspace_id,
+        ))
+        results = answers._private_knowledge_sources(
+            db, identity, provider, "AX-160 在 100 psi 下的实测流量",
+            ["AX-160", "measured water flow"], (products["AX-160"].id,),
+            conditions=["100 psi"],
+        )
+    assert [source.label for source in results] == ["retest.pdf"]
+
+
+def test_general_question_discovery_filters_off_topic_and_uses_public_search(library):
+    db, identity, _, _, _ = library
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        assert request.url.params["Query"] == "出口报关"
+        items = ([{"Title": "怎么选实木家具？", "Url": "https://www.zhihu.com/question/123"}]
+                 if request.url.path.endswith("question_recommendations") else [{
+                     "Title": "出口报关需要哪些单据",
+                     "Url": "https://www.zhihu.com/question/456",
+                     "ContentText": "出口报关单据清单。",
+                 }])
+        return httpx.Response(200, json={"Code": 0, "Data": {"Items": items}})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        provider = ProviderClient(http, Settings(zhihu_access_secret="test"))
+        question = "出口报关这块，有什么问题值得先了解？"
+        plan = answers.plan_workspace_question(provider, question, False, allow_workspace_action=True)
+        answer = answers.answer_workspace(db, identity, provider, question, plan=plan)
+        assert [source.path for source in answer.sources] == ["https://www.zhihu.com/question/456"]
+    assert calls == ["/api/v1/user/question_recommendations", "/api/v1/content/zhihu_search"]
+
+
+def test_norway_import_question_returns_official_guidance_without_zhida(library):
+    db, identity, _, _, _ = library
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        return httpx.Response(200, json={"Code": 0, "Data": {"Items": []}})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        provider = ProviderClient(http, Settings(zhihu_access_secret="test"))
+        question = "请用知乎查一下挪威进口工业泵，应让当地报关行确认哪些申报资料？"
+        plan = answers.plan_workspace_question(
+            provider, question, True, allow_workspace_action=True,
+        )
+        answer = answers.answer_workspace(db, identity, provider, question, plan=plan)
+    assert calls == ["/api/v1/content/zhihu_search"]
+    assert "TVINN" in answer.text
+    assert answer.sources[0].path.startswith("https://www.toll.no/en/corporate/import/")
+
+
 def test_latest_version_and_scan_only(library):
     db, identity, products, add, old = library
     current = add(
@@ -355,7 +446,8 @@ def test_long_page_surfaces_the_required_result(library):
     assert "242 gpm" in sources[0].evidence.excerpt
 
 
-def test_file_question_can_recover_a_local_page_through_private_search(library, monkeypatch):
+@pytest.mark.parametrize("website", [False, True])
+def test_file_question_can_recover_a_local_page_through_private_search(library, monkeypatch, website):
     db, identity, _, _, current = library
     plans = []
 
@@ -365,7 +457,9 @@ def test_file_question_can_recover_a_local_page_through_private_search(library, 
 
     monkeypatch.setattr(answers, "_select_documents", choose_document)
 
-    def transport(_request):
+    def transport(request):
+        if website:
+            assert json.loads(request.content)["Query"] == "witnessed endurance report"
         return httpx.Response(
             200,
             json={
@@ -400,9 +494,14 @@ def test_file_question_can_recover_a_local_page_through_private_search(library, 
                 zhihu_knowledge_base_workspace_id=identity.workspace_id,
             ),
         )
-        result = answers.answer_workspace(db, identity, provider, "耐久测试记录发一下", plan=plan)
+        result = answers.answer_workspace(
+            db, identity, provider, "耐久测试记录发一下", plan=plan, structured_progress=website,
+        )
     assert "找到这份文件" in result.text
-    assert len(plans) == 1 and len(plans[0]["candidates"]) == 1
+    if website:
+        assert not plans
+    else:
+        assert len(plans) == 1 and len(plans[0]["candidates"]) == 1
     assert result.sources[0].evidence.id == current.id
     assert result.sources[0].path.endswith("?preview=true#page=4")
 

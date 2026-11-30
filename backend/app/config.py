@@ -32,6 +32,7 @@ class Settings(BaseSettings):
     supabase_publishable_key: str | None = None
     supabase_secret_key: SecretStr | None = None
     evidence_bucket: str = "deal-evidence"
+    zhida_enabled: bool = True
     zhihu_access_secret: SecretStr | None = None
     zhihu_backup_access_secret: SecretStr | None = None
     zhihu_second_backup_access_secret: SecretStr | None = None

@@ -56,7 +56,7 @@ class ProfileProvider:
         )
 
 
-def test_reset_reopens_onboarding_and_keeps_group_and_baseline(webhooks):
+def test_reset_reopens_onboarding_and_keeps_group_and_baseline(webhooks, monkeypatch):
     client, settings, deliveries, _, sessions = webhooks
     settings.feishu_document_agent = True
     client.app.dependency_overrides[get_provider_client] = ProfileProvider
@@ -116,6 +116,11 @@ def test_reset_reopens_onboarding_and_keeps_group_and_baseline(webhooks):
         "product_name",
     }
     assert {field["page"] for field in draft["fields"]} == {1}
+
+    def redundant_extraction(*_, **kwargs):
+        raise AssertionError("A complete onboarding extraction should be reused")
+
+    monkeypatch.setattr(ProfileProvider, "analysis_completion", redundant_extraction)
     duplicate = client.post(
         f"{PATH}/documents", files={"file": ("copy.pdf", file, "application/pdf")}
     )

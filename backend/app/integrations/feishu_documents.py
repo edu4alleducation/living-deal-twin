@@ -36,6 +36,7 @@ from app.db.models import (
     Product,
     Requirement,
     SourceSnapshot,
+    Workspace,
     utc_now,
 )
 from app.db.workflows import EvidenceDocument
@@ -234,7 +235,9 @@ def _model_result(
     if not parsed.passage:
         raise _as_text_error("请发送有可选文字的 PDF，并标明型号、测试条件和指标。")
     if not client.analysis_ready():
-        raise _as_text_error("文档提取服务尚未配置。请联系管理员后重试。")
+        raise _as_text_error("请指定要核对的要求，或补充可核验的文件。") from UpstreamError(
+            "Document analysis is unavailable."
+        )
     instructions = (PURPOSE_INSTRUCTIONS if kind == "purpose" else INSTRUCTIONS) + correction
     content = json.dumps({"kind": kind, "excerpt": parsed.passage}, ensure_ascii=False)
     schema = {"purpose": UploadPurpose, "enquiry": EnquiryResult, "report": ReportResult}[
@@ -480,9 +483,15 @@ def classify_upload(
 
 def classify_website_rfq(
     client: ProviderClient, parsed: ParsedEvidence, *, confirmed_enquiry: bool = False,
+    revision: bool = False,
 ) -> tuple[str, Enquiry | None]:
+    if revision and (enquiry := _structured_website_enquiry(parsed)) is not None:
+        return "enquiry", enquiry
+    if not client.analysis_ready():
+        enquiry = _structured_website_enquiry(parsed)
+        return ("enquiry", enquiry) if enquiry is not None else ("other", None)
     try:
-        if confirmed_enquiry:
+        if confirmed_enquiry or revision:
             return "enquiry", extract_enquiry(client, parsed)
         return classify_upload(client, parsed)
     except APIError as error:
@@ -505,6 +514,7 @@ _RFQ_REPORT_HEADING = re.compile(
 _RFQ_REQUEST = re.compile(
     r"^(?:(?:please\s+)?(?:return|submit|send|provide)\s+(?:a\s+|your\s+)?"
     r"(?:signed\s+)?(?:quotation|quote|offer)\b|please quote\b|"
+    r"(?:please\s+)?return\s+the completed line schedule\b.{0,120}\bwith the quotation\b|"
     r"bitte\b.*\b(?:aufführen|anbieten|einreichen|angeben)\b|"
     r"[请請](?:[报報][价價]|.*(?:[价價]格|[报報][价價]|交[货貨]期)))", re.I,
 )
@@ -521,7 +531,7 @@ _RFQ_MARKET = re.compile(
     rf"(?P<label>{_RFQ_DESTINATION})\s*[:：]\s*(?P<destination>.+)$", re.I,
 )
 _RFQ_CONTACT = re.compile(
-    r"(?:^|·\s*)(?:purchasing contact|buyer contact|ansprechpartner(?:in)?|"
+    r"(?:^|·\s*)(?:purchasing contact|buyer contact|response contact|ansprechpartner(?:in)?|"
     r"[买買]方[联聯][络絡]人|[采採][购購][联聯][络絡]人)\s*[:：]?\s*(?P<name>.*)$", re.I,
 )
 _RFQ_UNIT = r"(?P<unit>m[³3]/h|l/min|gpm|kw|w|bar|psi|mpa|rpm)"
@@ -633,7 +643,7 @@ def _rfq_contact(parsed: ParsedEvidence) -> tuple[str | None, str | None]:
                 quote = "\n".join(lines[index:index + 2])
             else:
                 continue
-            name = re.split(r"\s+/\s+|[,，。；]", raw, maxsplit=1)[0].strip()
+            name = re.split(r"\s+[/–-]\s+|[,，。；]", raw, maxsplit=1)[0].strip()
             if re.fullmatch(r"[^\W\d_][^\W\d_\n]*(?:[ .’'-][^\W\d_]+)*", name):
                 candidates.setdefault(_normalized(name), (name, quote))
     return next(iter(candidates.values())) if len(candidates) == 1 else (None, None)
@@ -644,7 +654,12 @@ def _rfq_requirements(
 ) -> tuple[list[Measurement], list[DocumentClause]]:
     criteria = []
     documents = []
-    for quote in lines:
+    for index, line in enumerate(lines):
+        quote = line
+        if index + 1 < len(lines) and re.fullmatch(r"(?:net )?pressure[.。]?", lines[index + 1], re.I):
+            joined = f"{line} {lines[index + 1]}"
+            if _quoted(parsed, joined):
+                quote = joined
         if len(quote) > 650 or _RFQ_QUALIFIED.search(quote):
             continue
         explicit_models = [
@@ -661,7 +676,10 @@ def _rfq_requirements(
                 )
             except ValidationError:
                 continue
-            if not _measurement_issue(parsed, candidate, minimum=True):
+            if not _measurement_issue(parsed, candidate, minimum=True) and not any(
+                _same_test(existing, candidate) and existing.value == candidate.value
+                for existing in criteria
+            ):
                 criteria.append(candidate)
         clauses = re.split(r"(?<=[.!?])\s+|[。！？；;]", quote)
         for clause in clauses:
@@ -677,7 +695,11 @@ def _rfq_requirements(
                     kind=kind, model=explicit_models[0] if len(explicit_models) == 1 else None,
                     language=language[0] if language else None, quote=clause.strip(),
                 )
-                if _supports_document(parsed, candidate, requested=True):
+                if _supports_document(parsed, candidate, requested=True) and not any(
+                    (item.kind, item.model, item.language) == (
+                        candidate.kind, candidate.model, candidate.language,
+                    ) for item in documents
+                ):
                     documents.append(candidate)
     return criteria, documents
 
@@ -1629,6 +1651,8 @@ def retry_risk_searches(
     db: Session, actor: Identity, twin: Deal, provider: ProviderClient,
     buyer_contact: str | None,
 ) -> None:
+    from app.services.news_evidence import NEWS_TRANSLATION_CACHE
+
     def retryable(current: Finding | None) -> bool:
         return bool(current and (
             current.explanation.startswith("知乎检索未完成")
@@ -1643,9 +1667,13 @@ def retry_risk_searches(
             ("people_adverse_news", buyer_contact, True),
         ) if name and retryable(findings.get(key))
     ]
+    workspace = db.get(Workspace, twin.workspace_id) if searches else None
+    translation_cache = (workspace.setup or {}).get(NEWS_TRANSLATION_CACHE) if workspace else None
     results = [
         result for name, person in searches
-        if (result := zhihu_risk_search(provider, name, person=person)).source
+        if (result := zhihu_risk_search(
+            provider, name, person=person, translation_cache=translation_cache,
+        )).source
         and "部分查询未完成" not in result.text
     ]
     if not results:

@@ -27,7 +27,7 @@ from app.integrations.providers import (
     payload_hash,
 )
 from app.integrations.zhida import _bare_json
-from app.services.news_evidence import TranslatedNews, translate_news
+from app.services.news_evidence import TranslatedNews, TranslationCache, translate_news
 
 OFFICIAL_DOMAINS = (
     "justice.gov",
@@ -213,7 +213,10 @@ def _authority_excerpt(provider: ProviderClient, url: str, subject: str) -> tupl
     return None
 
 
-def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = False) -> Check:
+def zhihu_risk_search(
+    provider: ProviderClient, name: str, *, person: bool = False,
+    translation_cache: TranslationCache | None = None,
+) -> Check:
     key = "people_adverse_news" if person else "adverse_news"
     role = "买方联系人" if person else "买方企业"
     legal_terms = (
@@ -283,7 +286,7 @@ def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = Fal
         ),
         *(replace(item, summary=item.title) for item in retained),
     ])
-    translations = translate_news(provider, retained, name)
+    translations = translate_news(provider, retained, name, cache=translation_cache)
     return Check(
         key, key, "unresolved" if partial or leads else "met", message, source,
         news_translations=tuple(translations.values()),
@@ -754,6 +757,7 @@ def assess(
     buyer_lei: str | None = None,
     simulated: bool = False,
     buyer_contact: str | None = None,
+    translation_cache: TranslationCache | None = None,
 ) -> list[Check]:
     with ThreadPoolExecutor(max_workers=4) as pool:
         incoming = pool.submit(_market_check, provider, market, product, False)
@@ -769,9 +773,12 @@ def assess(
             pool.submit(_screen_subject, provider, buyer_contact, person=True)
             if buyer_contact else None
         )
-        company_news = pool.submit(zhihu_risk_search, provider, name)
+        company_news = pool.submit(zhihu_risk_search, provider, name, translation_cache=translation_cache)
         people_news = (
-            pool.submit(zhihu_risk_search, provider, buyer_contact, person=True)
+            pool.submit(
+                zhihu_risk_search, provider, buyer_contact, person=True,
+                translation_cache=translation_cache,
+            )
             if buyer_contact else None
         )
         company = company_news.result()

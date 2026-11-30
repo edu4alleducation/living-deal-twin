@@ -16,7 +16,7 @@ from tests.test_feishu import _text_pdf
 CHAT = "/api/v1/chat/conversations"
 
 
-@pytest.mark.parametrize("selection", ["button", "typed", "disabled", "replaced"])
+@pytest.mark.parametrize("selection", ["button", "typed", "disabled", "replaced", "legacy"])
 def test_enquiry_workflow_uses_the_current_chat_attachment(
     client, test_database, monkeypatch, selection,  # noqa: F811
 ):
@@ -26,14 +26,17 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
         buyer=buyer, country="Netherlands", market_quote="for the Netherlands",
     )
     assessed = []
+    classified = []
 
     def assess(*args):
         assessed.append(True)
         return ProviderResult("zhihu", "ok", "", utc_now(), []), {}
 
-    monkeypatch.setattr(
-        deal_assistant, "classify_website_rfq", lambda *args, **kwargs: ("enquiry", enquiry)
-    )
+    def classify(*args, **kwargs):
+        classified.append(True)
+        return "enquiry", enquiry
+
+    monkeypatch.setattr(deal_assistant, "classify_website_rfq", classify)
     monkeypatch.setattr(enquiry_drafts, "prepare_enquiry", assess)
 
     with test_database.factory.begin() as db:
@@ -62,6 +65,7 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
         thread = client.post(f"{CHAT}/new-home").json()["id"]
         upload, prompt = send(thread, "新建商机：这份买家询盘需要跟进。", file=attachment)
         choices = prompt["details"]["choices"]
+        assert "enquiry_extraction" not in prompt["details"]
         assert [item["label"] for item in choices] == ["完整设备出口", "零部件与备件出口"]
         assert not assessed
 
@@ -81,6 +85,13 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
         if selection == "replaced":
             _, newer = send(thread, "新建商机：第二份询盘。", file=attachment)
             assert newer["details"]["choices"][1]["value"] != choices[1]["value"]
+        if selection == "legacy":
+            with test_database.factory.begin() as db:
+                message = db.get(ConversationMessage, prompt["position"])
+                message.details = {
+                    key: value for key, value in message.details.items()
+                    if key != "enquiry_extraction"
+                }
 
         selected, answer = send(thread, choices[1]["label" if selection == "typed" else "value"])
         if selection in {"disabled", "replaced"}:
@@ -89,6 +100,8 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
             return
 
         assert assessed == [True]
+        expected_extractions = 2 if selection == "legacy" else 1
+        assert len(classified) == expected_extractions
         file_url = f"/api/v1/files/{answer['details']['assessment_file_id']}"
         assert client.get(f"{file_url}/download").content == attachment
         assert answer["details"]["attachment_position"] == upload
@@ -105,6 +118,12 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
 
         _, stale = send(thread, choices[1]["value"])
         assert "流程选项已失效" in stale["content"]
+        assert len(assessed) == 1
+
+        fresh_thread = client.post(f"{CHAT}/new-home").json()["id"]
+        _, duplicate = send(fresh_thread, "这份买家询盘已经跟进了吗？", file=attachment)
+        assert duplicate["details"]["deal_id"] == deal_id
+        assert len(classified) == expected_extractions
         assert len(assessed) == 1
     finally:
         with test_database.factory.begin() as db:

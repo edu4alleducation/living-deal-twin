@@ -80,7 +80,7 @@ Opening “刚收到这份询盘，帮我建个商机，看看能不能报。”
 1. Attach the buyer RFQ. Read the product lines, delivery destination and **250 gpm minimum at 100 psi** requirement back from the deal. Check the separate technical and trade items.
 2. Upload the 80 psi report and ask whether it clears the test. It should stay open. Upload the report showing **258 gpm at 100 psi** for the required configuration and open the relevant page. The technical finding changes, while unrelated items remain open.
 3. Open **合规** and inspect the actual 知乎 lead. Corroborate the EORI question and draft a request for the import declarant and identifier. Attach the simulated broker nomination. This letter leaves the buyer identity and export/import checks open. Stop this branch at the gate while those checks remain unresolved.
-4. **Continue once quote approval and buyer acceptance are recorded.** Assign Elbe to **1 December, 09:00–11:00 Beijing time**, with the arrival deadline **4 December, 12:00**. Say “买方验收员无法按原时段到场，到货期限不变。” or “The buyer's inspector cannot attend the original slot. The delivery deadline is unchanged.” The **2 December, 13:00–15:00** alternative is occupied by Le Havre. The **3 December, 09:00–11:00** option arrives after the deadline with the walkthrough’s freight inputs. Use the original slot by video if buyer and QA consent.
+4. Submit and review `EL-26018-buyer-registration.pdf`, `EL-26018-export-review.pdf`, and `EL-26018-import-review.pdf` under their respective checklist items. Review any pending news finding using its recorded source. Approve the quote and record buyer acceptance once the required checks are clear. Assign Elbe to **1 December, 09:00–11:00 Beijing time**, with the arrival deadline **4 December, 12:00**. Say “买方验收员无法按原时段到场，到货期限不变。” or “The buyer's inspector cannot attend the original slot. The delivery deadline is unchanged.” The **2 December, 13:00–15:00** alternative is occupied by Le Havre. The **3 December, 09:00–11:00** option arrives after the deadline with the walkthrough’s freight inputs. Use the original slot by video if buyer and QA consent.
    Freight inputs for the collision use Beijing time. Set readiness to 1 December 09:00, testing to 60 minutes, and release preparation to 30 minutes.
 
    | Freight option | Cutoff | Departure | Arrival |
@@ -115,7 +115,7 @@ Opening “新加坡这单先帮我登记，控制柜分两批，每批三台，
 1. Attach the RFQ and later show the wiring excerpt that supports the common alarm requirement. Keep the relay kits as a separately priced line.
 2. Open the accepted-scope PDF for six cabinets and check the note excluding the optional kits. The original RFQ schedule retains the optional price line.
 3. Ask 知乎 what the team still needs for Singapore import clearance. Corroborate the TradeNet route and record who handles the permit. If buyer identity or trade checks remain open, leave the case in review. [Singapore Customs](https://www.customs.gov.sg/doing-business/import-operations/import-procedures/obtain-a-customs-import-permit/)
-4. **After clearing the gate and confirming the buyer's order**, upload the two receipts separately. Ask the chat to reconcile **3/6** after the first and **6/6** after the second. Review `PP-26073-receipt-consolidated.pdf` before marking delivery complete.
+4. Submit and review `PP-26073-buyer-registration.pdf`, `PP-26073-export-review.pdf`, and `PP-26073-import-review.pdf`. Review any pending news finding using its recorded source. After clearing the gate and confirming the buyer's order, upload the two receipts separately. Ask the chat to reconcile **3/6** after the first and **6/6** after the second. Review `PP-26073-receipt-consolidated.pdf` before marking delivery complete.
 5. For a later Feishu rehearsal, put the same opening in a private Feishu test thread and use the bot's deal thread for follow-ups. The website is the validation surface for this run.
 
 ### 5. AK-26178 · Bergen resolves two conflicting tests
@@ -143,6 +143,8 @@ Opening “Bitte legen Sie für diese Anfrage ein neues Projekt an. Zunächst be
 3. Check that the revised offer reflects the new assembly and the checklist assigns documents to the responsible party. Keep an unverified declaration open. [EUR-Lex German text](https://eur-lex.europa.eu/eli/reg/2023/1230/2026-07-27/deu/pdf) · [Access2Markets](https://trade.ec.europa.eu/access-to-markets/en/my-trade-assistant)
 
 ## Validation and cleanup
+
+The local website replay scripts accept `--without-zhida`, which sets `ZHIDA_ENABLED=false`. Zhihu Search, Question Discovery and the workspace-scoped Knowledge Base retain their own configuration. OpenSanctions screening still requires available API credits.
 
 For each run, record the deal ID, intake reference, expected and observed stage, one representative source link, the last conversation position, and any observed control or reply issue. For a 知乎 step, also record the actual available result, corroboration and the question or decision added to the deal. An official source reached directly verifies the factual point, while the live 知乎 checkpoint remains open.
 

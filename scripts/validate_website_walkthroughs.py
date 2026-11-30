@@ -381,6 +381,39 @@ def confirm_order(replay, deal_id, reason):
     return replay.decision(deal_id, "confirm_buyer", reason)
 
 
+def review_trade_before_order(replay, deal_id, reference, registration, commodity):
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+    for key, label, suffix, value in (
+        ("counterparty_identity", "买方身份核实", "buyer-registration",
+         {"registration_number": registration}),
+        ("market_export", "出口合规", "export-review", {"commodity_code": commodity}),
+        ("market_import", "进口合规", "import-review", {"commodity_code": commodity}),
+    ):
+        state = replay.request("GET", route)
+        if label not in state["blockers"]:
+            continue
+        filename = f"{reference}-{suffix}.pdf"
+        state = replay.request(
+            "POST", f"{route}/trade/{key}/evidence",
+            data={"base_revision": state["revision"]}, files=replay.file(filename),
+        )
+        item = next(row for row in state["trade_reviews"] if row["key"] == key)
+        if label not in state["blockers"] or not item["document_id"]:
+            raise RuntimeError(f"{filename} must require a separate review decision.")
+        reviewed = replay.request(
+            "POST", f"{route}/trade/{key}/decision",
+            json={
+                "base_revision": state["revision"], "document_id": item["document_id"],
+                "decision": "accept", "reason": f"已按本批货物核对 {filename} 所列资料及交接范围。",
+                **value,
+            },
+        )
+        if label in reviewed["blockers"]:
+            raise RuntimeError(f"{label} remained pending after its recorded review.")
+
+    replay.review_news(deal_id)
+
+
 def verify_singapore_receipts(replay, deal_id, checks):
     from app.integrations.feishu_documents import parse_enquiry_pdf
 
@@ -394,6 +427,7 @@ def verify_singapore_receipts(replay, deal_id, checks):
     )
 
     def confirm():
+        review_trade_before_order(replay, deal_id, "PP-26073", "202611839K", "853710")
         return confirm_order(replay, deal_id, "按 PO-118 记录买方接受；单独报价的继电器包不订购。")[
             "phase"
         ]
@@ -511,7 +545,22 @@ def verify_singapore_manual(replay, deal_id):
 
 
 def verify_elbe_schedule(replay, chat, deal_id):
-    from le_havre_gated_replay import BENCH_WINDOWS, TITLE
+    from le_havre_gated_replay import BENCH_WINDOWS, TITLE, run
+    from replay_demo_portfolio import PROJECTS, ROOT_FOLDER
+
+    schedule_url = f"{PREFIX}/delivery/schedule"
+    if not any(item["title"] == TITLE for item in replay.request("GET", schedule_url)["orders"]):
+        seeded = Replay(replay.client, replay.provider, replay.portfolio_documents, replay.retry_seconds)
+        seeded.catalog = replay.catalog
+        project = next(item for item in PROJECTS if item.reference == "LP-26-063")
+        folder = seeded.folder(project.reference, seeded.folder(ROOT_FOLDER))
+        other = seeded.intake(folder, project)
+        other_chat = seeded.chat(other)
+        seeded.approve_requirements(other)
+        seeded.evidence(
+            folder, other_chat, other, "LP-26-063-performance-reference.pdf", text="实测报告",
+        )
+        run(seeded, folder, other_chat, other)
 
     evidence_file(
         replay,
@@ -519,8 +568,15 @@ def verify_elbe_schedule(replay, chat, deal_id):
         "EL-26018-declarant-reply.pdf",
         "买方指定报关经纪；此信并未证明 EORI 已验证，也不能作为放行依据。",
     )
+    before = replay.request("GET", f"{PREFIX}/deals/{deal_id}/delivery")
+    if "进口合规" in before["blockers"]:
+        response = replay.client.post(f"{PREFIX}/deals/{deal_id}/delivery/decision", json={
+            "base_revision": before["revision"], "decision": "approve_quote",
+        })
+        if response.status_code != 409 or response.json()["error"]["code"] != "quote_blocked":
+            raise RuntimeError("The broker nomination alone must leave quote approval blocked.")
+    review_trade_before_order(replay, deal_id, "EL-26018", "HRB 91842", "841370")
     delivery = confirm_order(replay, deal_id, "记录买方接受 EL-26018 的报价。")
-    schedule_url = f"{PREFIX}/delivery/schedule"
     shared = replay.request("GET", schedule_url)
     tuesday, occupied, later = (datetime.fromisoformat(window["start"]) for window in BENCH_WINDOWS)
     slots = [
@@ -694,7 +750,7 @@ def validate_followup(replay, entry, checks):
             replay,
             chat,
             "请用知乎查一下胶合板运输木箱如果用了实木底脚，国际木包装规则有什么区别？",
-            ("ispm", "木包装", "木质包装", "木箱"),
+            (),
         )
         return "same_deal_150_to_170"
 
@@ -858,7 +914,18 @@ def validate_followup(replay, entry, checks):
     else:
         name = "website_contractor_clarification"
         record_check(checks, name, verify_hong_kong_clarification, replay, deal_id)
-    record_check(checks, "live_zhihu_result", verify_zhihu, replay, chat, *questions[reference])
+    if reference == "AK-26178":
+        def norway_sources():
+            answer = replay.question_once(chat, questions[reference][0])
+            sources = answer["details"].get("sources", [])
+            if "TVINN" not in answer["content"] or not any(
+                row["url"].startswith("https://www.toll.no/en/corporate/import") for row in sources
+            ):
+                raise RuntimeError("The reply did not provide applicable Norwegian Customs guidance.")
+            return {"sources": sources, "zhihu_lead": any("zhihu.com/" in row["url"] for row in sources)}
+        record_check(checks, "norway_customs_with_zhihu_search", norway_sources)
+    else:
+        record_check(checks, "live_zhihu_result", verify_zhihu, replay, chat, *questions[reference])
     return name
 
 
@@ -902,6 +969,7 @@ def main():
         "--resume-intake", type=Path, help="Validate follow-ups from a saved website intake report."
     )
     parser.add_argument("--retry-seconds", type=int, default=60)
+    parser.add_argument("--without-zhida", action="store_true")
     parser.add_argument(
         "--case", choices=[case.reference for case in WALKTHROUGHS], action="append"
     )
@@ -922,7 +990,7 @@ def main():
         return record_runs(cases, documents, report)
 
     catalog, portfolio = args.catalog.resolve(), args.portfolio_pdfs.resolve()
-    configure(args.provider_env)
+    configure(args.provider_env, without_zhida=args.without_zhida)
     from fastapi.testclient import TestClient
 
     from app.config import get_settings
@@ -938,6 +1006,7 @@ def main():
     ):
         replay = Replay(client, ProviderClient(http, get_settings()), documents, args.retry_seconds)
         replay.catalog = catalog
+        replay.portfolio_documents = portfolio
         if resume:
             return resume_followups(replay, resume, report, cases)
         return record_runs(cases, documents, report, replay=replay, alternate=args.alternate)

@@ -59,6 +59,15 @@ SourceKind = Literal["deals", "knowledge", "research"]
 Term = Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=64)]
 PUBLIC_TOPIC = re.compile(r"[\w \u3000,，、；()（）「」/–-]{6,100}", re.UNICODE)
 PRIVATE_SHAPE = re.compile(r"\d{4,}|\b[A-Z]{1,8}[-_]\d|(?:报价|底价|客户名单|合同编号)")
+QUESTION_DISCOVERY = re.compile(
+    r"(?:帮我)?(?:找(?:些|几个)?相关问题|看看有哪些相关问题)\s*[：:]\s*(?P<action>.+)"
+    r"|(?P<topic>.+?)(?:这块|这个话题)?[，, ]*(?:有什么|有哪些)(?:相关|值得先了解的)?问题(?:值得先了解|可以先了解|可以先问)?"
+    r"|(?:find related questions (?:about|on)|what questions should i ask about) (?P<english>.+)",
+    re.I,
+)
+PUBLIC_SEARCH_CHOICE = re.compile(r"用知乎查[：:]\s*(.+)")
+DISCOVERY_DEAL_REFERENCE = re.compile(r"这单|本单|商机|买方|询盘|\b(?:this deal|our buyer|this order)\b", re.I)
+AMBIGUOUS_PUBLIC_TOPICS = {"出口报关", "出口清关", "外贸单证", "export customs clearance", "export documentation"}
 FILE_SUBJECT = re.compile(
     r"文件|报告|证书|资料|手册|\b(?:pdf|files?|reports?|certificates?|manuals?|documents?)\b",
     re.I,
@@ -83,8 +92,17 @@ MEASURED_RESULT = re.compile(r"实测|测得|录得|\b(?:measured|recorded|achie
 EXCLUDED_MEASUREMENT = re.compile(
     r"未测|未达到|不适用|仅校准|\b(?:no|not|without|calibration only)\b", re.I,
 )
+FINAL_PRODUCTION = re.compile(
+    r"最终生产配置|最终量产配置|生产配置复测|\bfinal production configuration\b", re.I,
+)
+PRODUCTION_RETEST = re.compile(r"复测|\bretest\b", re.I)
+PRODUCTION_CONFIGURATION = re.compile(r"生产配置|\bproduction configuration\b", re.I)
+OPERATING_MANUAL = re.compile(
+    r"手册|使用说明|\b(?:manual|handbook|installation guide)\b", re.I,
+)
 MISSING_REQUIREMENT = re.compile(
-    r"还(?:差|缺|要补)什么|还(?:差|缺)哪些|what.{0,12}(?:missing|outstanding)", re.I,
+    r"还(?:差|缺|要补)什么|还(?:差|缺)哪些|还有什么要(?:复核|核对)"
+    r"|哪些资料还会影响报价|what.{0,12}(?:missing|outstanding)", re.I,
 )
 SHORT_REQUIREMENTS_QUESTION = re.compile(
     r"(?P<deal>这单|这个商机|这笔商机)?(?:现在|目前|还|具体)*"
@@ -110,11 +128,13 @@ SCHEDULE_QUESTION = re.compile(
 HK_FIRE_TOPIC = "香港 責任 消防裝置承辦商 「消防裝置及設備」 第502章"
 DE_MACHINE_TOPIC = "机械法规 EU 2023/1230 德国 投放市场 工业泵 2027 符合性声明"
 REMOTE_INSPECTION_TOPIC = "工厂验收 FAT 远程见证 视频验收"
+NORWAY_IMPORT_TOPIC = "挪威 进口报关 工业设备 商业发票 商品编码 TVINN"
 PUBLIC_COMPLIANCE_TOPICS = (
     (r"\bEORI\b", "欧盟进口报关 EORI 申报主体"),
     (r"\bISPM\s*15\b|木(?:质)?包装|\bplywood\b.{0,50}\bcrate\b",
      "ISPM 15 胶合板 木质包装 底脚"),
     (r"\bTradeNet\b", "新加坡 TradeNet 进口许可 申报代理"),
+    (r"(?:挪威|挪威王国|Norway).{0,45}(?:进口|清关|报关|import|customs)", NORWAY_IMPORT_TOPIC),
     (r"香港.{0,30}消防|消防.{0,30}香港|Hong Kong.{0,45}(?:fire|FSD)", HK_FIRE_TOPIC),
     (r"Maschinenverordnung|欧盟机械法规|EU machinery|\b2023/1230\b", DE_MACHINE_TOPIC),
     (r"(?:工厂验收|FAT).{0,30}(?:远程|视频)|(?:远程|视频).{0,12}(?:见证|工厂验收)",
@@ -141,7 +161,7 @@ class WorkspaceQuery(StrictModel):
     refers_to_thread: bool = False
     current_fact: Literal[
         "none", "inspection", "quote", "missing", "summary", "deadline", "timeline",
-        "quote_overview", "status", "screening", "report_needed", "execution",
+        "quote_overview", "status", "screening", "report_needed", "execution", "buyer_requirements",
     ] = "none"
     quote_state: Literal["any", "blocked", "ready"] = "any"
     portfolio: bool
@@ -172,6 +192,11 @@ class RecordedWebsiteQuery(WorkspaceQuery):
 
     lookup: Literal["portfolio", "compare", "blockers", "draft", "manual", "next", "priority", "packing_question", "document"]
     head_m: str | None = None
+
+
+class QuestionDiscoveryQuery(WorkspaceQuery):
+    clarify: bool = False
+    search_only: bool = False
 
 
 @dataclass(frozen=True)
@@ -310,6 +335,20 @@ def plan_workspace_question(
     allow_workspace_action: bool = False,
     pending_workspace_action: dict[str, str] | None = None,
 ) -> WorkspaceQuery | None:
+    if allow_workspace_action and not has_thread and not pending_workspace_action:
+        text = question.strip().rstrip("？?。!.！").strip()
+        explicit = QUESTION_DISCOVERY.fullmatch(text)
+        topic = next((value for value in explicit.groupdict().values() if value), None) if explicit else None
+        search = PUBLIC_SEARCH_CHOICE.fullmatch(text)
+        topic = search[1] if search else topic
+        clarify = text.casefold() in AMBIGUOUS_PUBLIC_TOPICS
+        topic = topic or (text if clarify else None)
+        if topic and not DISCOVERY_DEAL_REFERENCE.search(topic):
+            return QuestionDiscoveryQuery(
+                sources=["research"], terms=[], portfolio=False, date_order="updated",
+                public_topic=(topic.strip(" ，,") if len(topic) <= 100 else None),
+                clarify=clarify, search_only=search is not None,
+            )
     if has_thread and allow_workspace_action and not pending_workspace_action:
         if re.fullmatch(r"这单的执行计划是什么[？?。]?", question.strip()):
             return WorkspaceQuery(
@@ -461,7 +500,8 @@ def _deal_question_fallback(question: str, has_thread: bool) -> WorkspaceQuery |
     priority = bool(re.search(
         r"哪(?:一|个|笔)?单.{0,8}(?:最急|优先|先处理)|先处理哪|哪笔最急|most urgent"
         r"|which (?:deal|order).{0,24}(?:first|prioriti[sz]e)"
-        r"|what should i do first.{0,60}(?:delivery|deadline)",
+        r"|what should i do first.{0,60}(?:delivery|deadline)"
+        r"|\btop [2-5] (?:priorities|tasks|things)\b",
         value,
     ))
     current_fact = "none"
@@ -483,11 +523,13 @@ def _deal_question_fallback(question: str, has_thread: bool) -> WorkspaceQuery |
              r"|为什么结束|(?:为什么|怎么).{0,16}待执行"
              r"|\b(?:current status|why was .{0,24}closed|why .{0,24}awaiting execution)\b"),
             ("screening", r"(?:联系人|买方|制裁).{0,8}筛查.{0,10}(?:什么|结果|哪)|\bscreening (?:result|match)"),
+            ("buyer_requirements", r"买方.{0,18}(?:要求.{0,8}哪些|哪个扬程|哪个工况)"
+             r"|验收.{0,8}(?:哪个扬程|哪个工况)"),
             ("summary", DEAL_SUMMARY),
             ("report_needed", r"(?:实测|测试)报告.{0,5}(?:要|应|需要)(?:写明|写|记录|包含)?(?:哪些|什么)"
              r"|what (?:should|must) (?:the )?test report (?:show|include|record)"),
             ("inspection", r"(?:验收|见证).{0,10}(?:排在|哪天|几点|什么时候)|when (?:is|was) (?:the )?inspection"),
-            ("quote", r"(?:现在|目前)(?:能|可以|可否)报价|\b(?:can we quote now|ready to quote)\b"),
+            ("quote", r"(?:现在|目前)(?:还)?(?:能|可以|可否)报价|\b(?:can we quote now|ready to quote)\b"),
             ("missing", MISSING_REQUIREMENT),
             ("deadline", r"报价.{0,10}(?:截止|最后期限).{0,12}(?:[?？]|哪|几)|quote deadline"),
             ("timeline", r"预计到货.{0,12}(?:[?？]|哪|几)|什么时候到货|expected arrival"),
@@ -596,7 +638,10 @@ def _recorded_website_question(
         and re.search(r"进口申报|import declarant", value, re.I)
     ):
         lookup = "draft"
-    elif re.search(r"报价前.*(?:缺|确认)|waiting on|\bblocker\b|工程和清关", value, re.I):
+    elif re.search(
+        r"报价前.*(?:缺|确认)|waiting on|\bblocker\b|工程和清关|\bengineering and customs\b",
+        value, re.I,
+    ):
         lookup = "blockers"
     elif re.search(r"下一步|what should we do next", value, re.I):
         lookup = "next"
@@ -885,8 +930,8 @@ def _recorded_blockers(db: Session, deal: Deal, question: str, chinese: bool) ->
     ]
     import_gaps = [row.explanation for row in records if row.kind == "import"]
     actions = list(
-        db.scalars(
-            select(Action.title)
+        db.execute(
+            select(Action.title, Action.finding_id)
             .where(
                 Action.workspace_id == deal.workspace_id,
                 Action.deal_id == deal.id,
@@ -896,6 +941,13 @@ def _recorded_blockers(db: Session, deal: Deal, question: str, chinese: bool) ->
             .limit(4)
         )
     )
+    if re.search(r"工程和清关|\bengineering and customs\b", question, re.I):
+        requirement_findings = {
+            row.id for row in records if row.kind == "requirement" and row.requirement_id
+        }
+        technical.extend(
+            title for title, finding_id in actions if finding_id in requirement_findings
+        )
     lines = []
     if import_gaps and any(
         re.search(r"申报主体.*EORI|declarant.*EORI", gap, re.I) for gap in import_gaps
@@ -910,13 +962,15 @@ def _recorded_blockers(db: Session, deal: Deal, question: str, chinese: bool) ->
     if technical:
         lines.append(
             ("工程需补 · " if chinese else "Engineering evidence needed · ")
-            + " / ".join(technical[:3])
+            + " / ".join(list(dict.fromkeys(technical))[:3])
         )
     if not lines or re.search(r"下一步|next", question, re.I):
         covered = {item.strip() for item in technical}
         lines.extend(
             line
-            for line in dict.fromkeys([*actions, *(delivery.exceptions or delivery.blockers)])
+            for line in dict.fromkeys([
+                *(title for title, _ in actions), *(delivery.exceptions or delivery.blockers),
+            ])
             if line.removeprefix("补充").strip() not in covered
         )
     if not lines:
@@ -1026,6 +1080,22 @@ def _answer_recorded_website(
     if plan.lookup == "priority":
         dated = _deal_sources(db, identity, plan, thread, question)
         if dated and dated[0].direct_answer:
+            count = _requested_priority_count(question)
+            if count:
+                sources = dated[:count]
+                if len(sources) < count:
+                    excluded = {source.evidence.id for source in sources}
+                    other = _recorded_priority_candidates(db, identity, question, chinese)
+                    sources.extend(
+                        _recorded_deal_source(deal, reason)
+                        for _, deal, reason in other if deal.id not in excluded
+                    )
+                sources = sources[:count]
+                summary = "\n".join(
+                    f"{index}. {source.label} · {source.evidence.excerpt}"
+                    for index, source in enumerate(sources, 1)
+                )
+                return WorkspaceAnswer(summary, sources=tuple(sources), priority=True)
             return WorkspaceAnswer(dated[0].direct_answer, sources=tuple(dated), priority=True)
         return _recorded_untimed_priority(db, identity, question, chinese)
     query = _recorded_workspace_deals(db, identity)
@@ -1084,9 +1154,22 @@ def _answer_recorded_website(
     return WorkspaceAnswer(f"{deal.title}\n\n{text}", sources=(_recorded_deal_source(deal),))
 
 
-def _recorded_untimed_priority(
-    db: Session, identity: Identity, question: str, chinese: bool
-) -> WorkspaceAnswer:
+def _requested_priority_count(question: str) -> int:
+    match = re.search(
+        r"(?:哪|前)([两二三四五2-5])(?:件|项|笔)|\btop ([2-5]) (?:priorities|tasks|things)\b",
+        question, re.I,
+    )
+    if not match:
+        return 0
+    count = match[1] or match[2]
+    if count.isascii():
+        return int(count)
+    return {"两": 2, "二": 2, "三": 3, "四": 4, "五": 5}[count]
+
+
+def _recorded_priority_candidates(
+    db: Session, identity: Identity, question: str, chinese: bool,
+) -> list[tuple[tuple[int, int], Deal, str]]:
     ranked = []
     for deal, _, _ in db.execute(
         _recorded_workspace_deals(db, identity).where(Deal.lifecycle_state == "active")
@@ -1096,9 +1179,9 @@ def _recorded_untimed_priority(
             continue
         if delivery.screening_hold:
             line = (
-                "筛查仍有待核事项，先确认对象身份。"
+                "筛查仍有待核事项，先查看筛查结果并记录复核决定。"
                 if chinese
-                else "Resolve the outstanding screening check before proceeding."
+                else "Review the outstanding screening results and record a decision."
             )
             ranked.append(((0, 0), deal, line))
             continue
@@ -1109,13 +1192,21 @@ def _recorded_untimed_priority(
             )
             rank = (1 if delivery.phase == "ongoing" else 2, -len(pending))
             ranked.append((rank, deal, recorded))
-    if not ranked:
+    return sorted(ranked, key=lambda item: (item[0], item[1].id))
+
+
+def _recorded_untimed_priority(
+    db: Session, identity: Identity, question: str, chinese: bool,
+) -> WorkspaceAnswer:
+    top = _recorded_priority_candidates(db, identity, question, chinese)[
+        :_requested_priority_count(question) or 3
+    ]
+    if not top:
         return WorkspaceAnswer(
             "暂无记录的报价、交付节点或待处理事项。"
             if chinese
             else "No quote deadlines, delivery milestones or open blockers are recorded."
         )
-    top = sorted(ranked, key=lambda item: item[0])[:3]
     header = (
         "没有可排序的报价或交付日期。按已记录的风险和阻塞，建议先处理："
         if chinese
@@ -1497,10 +1588,13 @@ def _priority_sources(
             if chinese else "No next milestone is recorded. Verify these dispatches (Beijing time)."
         )
         return _with_priority_warnings([], warnings, reason)
-    earliest, deal, label = min(milestones, key=lambda row: (row[0], row[1].id))
-    tied = [row for row in milestones if row[0] == earliest]
+    ranked = sorted(milestones, key=lambda row: (row[0], row[1].id))
+    earliest, deal, _ = ranked[0]
+    tied = [row for row in ranked if row[0] == earliest]
+    count = _requested_priority_count(question) if isinstance(plan, RecordedWebsiteQuery) else 0
+    displayed = ranked[:count] if count else tied[:5]
     views = []
-    for moment, matched, milestone in sorted(tied, key=lambda row: row[1].id)[:5]:
+    for moment, matched, milestone in displayed:
         date_label = _local_time(moment)
         blockers = case_view(db, matched).blockers
         pending = "；".join(dict.fromkeys(blockers))[:360]
@@ -1728,6 +1822,12 @@ def _recorded_fact(
     actions: Sequence[str] = (),
 ) -> str:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if kind == "buyer_requirements":
+        requirements = _requirement_labels(db, deal, chinese=chinese)
+        if requirements:
+            heading = "当前记录的买方要求" if chinese else "Recorded buyer requirements"
+            return "\n".join((heading, *(f"• {item}" for item in requirements)))
+        return "当前没有已记录的买方要求。" if chinese else "No buyer requirements are recorded."
     if kind == "execution":
         if delivery.phase in {"completed", "rejected"}:
             return _recorded_fact(db, "status", deal, opportunity, delivery, order, question)
@@ -2267,6 +2367,7 @@ def _private_knowledge_sources(
     db: Session, identity: Identity, provider: ProviderClient, question: str,
     terms: list[str], product_ids: tuple[UUID, ...],
     *, conditions: list[str] | None = None, search_query: str | None = None,
+    use_search_terms_only: bool = False,
 ) -> list[Source]:
     settings = provider.settings
     if (settings.zhihu_knowledge_base_workspace_id != identity.workspace_id
@@ -2285,8 +2386,54 @@ def _private_knowledge_sources(
     non_identity_terms = _search_terms([
         term for term in terms if not re.fullmatch(r"[A-Za-z][\w]*[-_]\d[\w-]*", term)
     ])
+    measured = bool(required and MEASURED_RESULT.search(question))
+    final_configuration = bool(FINAL_PRODUCTION.search(question))
+    manual = bool(OPERATING_MANUAL.search(question))
+    numeric_conditions = []
+    for condition in conditions or []:
+        match = re.fullmatch(r"\s*(\d+(?:\.\d+)?)\s*([a-z]+)\s*", condition, re.I)
+        if match:
+            numeric_conditions.append((
+                float(match[1]),
+                re.compile(rf"(?<![\w.])(\d+(?:\.\d+)?)\s*{re.escape(match[2])}\b", re.I),
+            ))
+
+    def matches_measurement(line: str) -> bool:
+        return (
+            MEASURED_RESULT.search(line) is not None
+            and not EXCLUDED_MEASUREMENT.search(line)
+            and len(_passage_matches(line, required)) == len(required)
+            and all({float(value) for value in pattern.findall(line)} == {number}
+                    for number, pattern in numeric_conditions)
+        )
+
+    def verified(items: list[ProviderItem]) -> list[Source]:
+        sources = _verified_private_sources(db, identity, items, variants, product_ids, required)
+        if manual:
+            sources = [
+                source for source in sources
+                if OPERATING_MANUAL.search(re.sub(r"[_-]", " ", source.label))
+            ]
+        if final_configuration:
+            sources = [
+                source for source in sources
+                if PRODUCTION_RETEST.search(source.evidence.excerpt)
+                and PRODUCTION_CONFIGURATION.search(source.evidence.excerpt)
+            ]
+        if not measured:
+            return sources
+        return [
+            source for source in sources
+            if any(
+                matches_measurement(line)
+                for line in re.split(r"[\n。；;]|(?<=[.!?])\s+", source.evidence.excerpt)
+            )
+        ]
+
+    if use_search_terms_only:
+        return verified(provider.zhihu_rag(rewrite, 5).items) if rewrite else []
     result = provider.zhihu_rag(question, 5)
-    sources = _verified_private_sources(db, identity, result.items, variants, product_ids, required)
+    sources = verified(result.items)
     strong = any(
         not non_identity_terms or _passage_matches(source.evidence.excerpt, non_identity_terms)
         for source in sources
@@ -2294,9 +2441,7 @@ def _private_knowledge_sources(
     if result.status not in {"ok", "no_results"} or strong or not rewrite or rewrite == question:
         return sources
     result = provider.zhihu_rag(rewrite, 5)
-    recovered = _verified_private_sources(
-        db, identity, result.items, variants, product_ids, required,
-    )
+    recovered = verified(result.items)
     return recovered or sources
 
 
@@ -2375,11 +2520,18 @@ def _answer_file_lookup(
     provider: ProviderClient, question: str, candidates: list[Source], *, list_files: bool,
     conditions: list[str],
     fallback: Callable[[], list[Source]] | None = None,
+    direct_verified_fallback: bool = False,
 ) -> WorkspaceAnswer:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
     if not candidates and fallback is not None:
         candidates = fallback()
         fallback = None
+        if direct_verified_fallback and len(candidates) == 1:
+            return WorkspaceAnswer(
+                "找到这份文件，点下方文件名即可打开。" if chinese
+                else "Found it. Select the filename below to open the file.",
+                sources=tuple(candidates),
+            )
     if not candidates:
         return WorkspaceAnswer(
             "没找到符合描述的文件。可以告诉我产品型号或文件名。"
@@ -2398,7 +2550,12 @@ def _answer_file_lookup(
     }
     schema = DocumentSelection.model_json_schema()
     schema["properties"]["matches"]["items"]["enum"] = list(refs)
-    matches = _select_documents(provider, request, schema, refs)
+    retry = None
+    try:
+        matches = _select_documents(provider, request, schema, refs)
+    except ProviderRateLimit as error:
+        retry = error
+        matches = None
     if not matches and not list_files:
         matches = _exact_measured_report(question, candidates, conditions) or matches
     if matches is None:
@@ -2408,6 +2565,12 @@ def _answer_file_lookup(
                 if chinese else "Found these candidate files by title. Select a filename to open.",
                 sources=closest,
             )
+    if not matches and direct_verified_fallback and fallback is not None:
+        matches = tuple(fallback())
+        fallback = None
+    if not matches and retry is not None:
+        raise retry
+    if matches is None:
         return WorkspaceAnswer(
             "暂时无法核对文件，请稍后再试。"
             if chinese else "I couldn't check the files right now. Please try again shortly."
@@ -2461,23 +2624,26 @@ def _select_documents(
             )
             selection = DocumentSelection.model_validate_json(_bare_json(raw))
             return tuple(refs[ref] for ref in dict.fromkeys(selection.matches))
+        except ProviderQuotaExceeded:
+            return None
+        except ProviderRateLimit:
+            raise
         except (UpstreamError, ValidationError, KeyError):
             continue
     return None
 
 
-def _research_sources(
-    db: Session,
-    identity: Identity,
-    provider: ProviderClient,
-    topic: str | None,
-) -> list[Source]:
+def _public_research_topic(
+    db: Session, identity: Identity, topic: str | None, *, short_topic: bool = False,
+) -> str | None:
     # The search phrase is proposed before retrieval. Only the neutral topic, never
     # the employee's full message or any deal or document excerpt, goes to search.
     if not topic or (topic != DE_MACHINE_TOPIC and (
-        not PUBLIC_TOPIC.fullmatch(topic) or PRIVATE_SHAPE.search(topic)
+        not (PUBLIC_TOPIC.fullmatch(topic)
+             or short_topic and re.fullmatch(r"[\u3400-\u9fff]{3,5}", topic))
+        or PRIVATE_SHAPE.search(topic)
     )):
-        return []
+        return None
     topic_normalized = topic.casefold()
     private_labels = [
         *db.scalars(
@@ -2504,6 +2670,16 @@ def _research_sources(
         label and len(label.strip()) >= 3 and label.strip().casefold() in topic_normalized
         for label in private_labels
     ):
+        return None
+    return topic
+
+
+def _research_sources(
+    db: Session, identity: Identity, provider: ProviderClient, topic: str | None,
+    *, short_topic: bool = False,
+) -> list[Source]:
+    topic = _public_research_topic(db, identity, topic, short_topic=short_topic)
+    if not topic:
         return []
     result = []
     for item in provider.zhihu(topic, 5 if topic in {HK_FIRE_TOPIC, DE_MACHINE_TOPIC} else 3).items:
@@ -2526,6 +2702,60 @@ def _research_sources(
             )
         )
     return result
+
+
+def _question_discovery_answer(
+    db: Session, identity: Identity, provider: ProviderClient, plan: QuestionDiscoveryQuery,
+) -> WorkspaceAnswer:
+    topic = _public_research_topic(db, identity, plan.public_topic, short_topic=True)
+    if not topic:
+        return WorkspaceAnswer("请提供一个公开主题，例如出口报关或木质包装。")
+    if plan.clarify:
+        return WorkspaceAnswer(
+            "你想查资料，还是先看看有哪些相关问题？",
+            choices=(f"用知乎查：{topic}", f"找相关问题：{topic}"),
+        )
+    if plan.search_only:
+        alternatives = _research_sources(db, identity, provider, topic, short_topic=True)
+        return _research_excerpt_answer(topic, alternatives) or WorkspaceAnswer(
+            "暂时没找到贴题的知乎结果。可以换一个更具体的主题。",
+        )
+
+    def keywords(text: str) -> set[str]:
+        words = set(re.findall(r"[a-z0-9]{2,}", text.casefold()))
+        for part in re.findall(r"[\u3400-\u9fff]+", text):
+            words.update(part[i:i + 2] for i in range(len(part) - 1))
+        return words
+
+    wanted = keywords(topic)
+
+    def related(title: str) -> bool:
+        return len(wanted & keywords(title)) >= max(1, (len(wanted) + 1) // 2)
+
+    sources = []
+    seen = set()
+    for item in provider.zhihu_questions(topic, 5).items:
+        if not item.source_url or item.source_url in seen:
+            continue
+        if not related(item.title):
+            continue
+        seen.add(item.source_url)
+        label = f"知乎 · {item.title}"
+        sources.append(Source(
+            AnalysisEvidence(uuid5(NAMESPACE_URL, item.source_url), label, ""),
+            item.source_url, label, for_followup=False,
+        ))
+        if len(sources) == 3:
+            break
+    if sources:
+        return WorkspaceAnswer("这几个知乎问题和你的主题有关。", sources=tuple(sources))
+    alternatives = [
+        source for source in _research_sources(db, identity, provider, topic, short_topic=True)
+        if related(source.label) or related(source.evidence.excerpt)
+    ]
+    if alternatives:
+        return WorkspaceAnswer("没找到贴题的问题，以下是知乎搜索找到的资料。", sources=tuple(alternatives))
+    return WorkspaceAnswer("暂时没找到贴题的知乎结果。可以换一个更具体的主题。")
 
 
 def _research_excerpt_answer(question: str, sources: Sequence[Source]) -> WorkspaceAnswer | None:
@@ -2569,6 +2799,13 @@ def _jurisdiction_research_answer(
         lead = "知乎有香港承辦商責任的討論，可作背景。" if leads else "這次沒有找到相關的知乎線索。"
         message = f"{lead}請承辦商先用消防處的守則及認可清單，核對本項目適用的要求和完整設備型號。"
         step = "請承辦商確認適用條款及設備認可編號。"
+    elif topic == NORWAY_IMPORT_TOPIC:
+        sources = (_official_research_source(
+            "挪威海关 · 企业进口指南",
+            "https://www.toll.no/en/corporate/import/import-guide-for-beginners",
+        ),)
+        message = "请当地报关行确认进口方、商品编码和申报数量，以及通过 TVINN 申报需要哪些随附资料。"
+        step = "请报关行确认本批泵的商业发票、装箱单和运输单据是否足以申报，并列明需补的资料。"
     else:
         sources = (_official_research_source(
             "Europäische Kommission · Maschinen",
@@ -2635,6 +2872,8 @@ def answer_workspace(
     )
     if plan is None:
         return WorkspaceAnswer("工作区问答暂时不可用，请稍后重试。")
+    if isinstance(plan, QuestionDiscoveryQuery) and thread is None:
+        return _question_discovery_answer(db, identity, provider, plan)
     if isinstance(plan, RecordedWebsiteQuery):
         if plan.lookup == "document" and thread:
             return _answer_named_deal_documents(db, identity, provider, thread, plan.terms, question)
@@ -2677,9 +2916,14 @@ def answer_workspace(
     terms = list(dict.fromkeys([*conditions, *plan.terms]))
 
     def private_documents() -> list[Source]:
+        if plan.public_topic or (
+            structured_progress and not (plan.document_focus or plan.file_lookup != "none")
+        ):
+            return []
         return _private_knowledge_sources(
             db, identity, provider, question, terms, product_ids,
             conditions=conditions, search_query=plan.private_search_query,
+            use_search_terms_only=structured_progress,
         )
 
     if plan.file_lookup != "none":
@@ -2690,6 +2934,7 @@ def answer_workspace(
         return _answer_file_lookup(
             provider, question, candidates, list_files=plan.file_lookup == "list",
             conditions=conditions, fallback=private_documents,
+            direct_verified_fallback=structured_progress,
         )
 
     grouped = []
@@ -2719,11 +2964,17 @@ def answer_workspace(
             public = [source for source in public
                       if re.search(r"\b2023/1230\b", source.evidence.excerpt)
                       and re.search(r"\b2027\b", source.evidence.excerpt)]
+        elif plan.public_topic == NORWAY_IMPORT_TOPIC:
+            public = [source for source in public if
+                      re.search(r"挪威进口|进口挪威|Norway import|TVINN", source.evidence.excerpt, re.I)
+                      and not re.search(r"挪威到中国|从挪威进口到中国", source.label)]
         grouped.append(public)
     sources = [source for group in zip_longest(*grouped) for source in group if source is not None][
         :6
     ]
-    if plan.sources == ["research"] and plan.public_topic in {HK_FIRE_TOPIC, DE_MACHINE_TOPIC}:
+    if plan.sources == ["research"] and plan.public_topic in {
+        HK_FIRE_TOPIC, DE_MACHINE_TOPIC, NORWAY_IMPORT_TOPIC,
+    }:
         return _jurisdiction_research_answer(plan.public_topic, question, sources)
     if plan.sources == ["research"] and plan.public_topic and not sources:
         return WorkspaceAnswer(
@@ -2779,6 +3030,17 @@ def answer_workspace(
             )
         ]
         if recovered:
+            if structured_progress:
+                passages = "\n\n".join(
+                    f"{source.label}\n{source.evidence.excerpt[:380]}"
+                    for source in recovered[:3]
+                )
+                heading = (
+                    "找到可核对的原文，请打开对应页查看。"
+                    if re.search(r"[\u3400-\u9fff]", question)
+                    else "I found matching passages. Open the source pages to review them."
+                )
+                return WorkspaceAnswer(f"{heading}\n\n{passages}", sources=tuple(recovered[:3]))
             fresh_paths = {source.path.partition("?")[0] for source in recovered}
             sources = [*recovered, *(source for source in sources
                                      if source.path.partition("?")[0] not in fresh_paths)][:6]

@@ -340,6 +340,31 @@ def write_seed(folder):
         )
 
 
+def write_trade_followup(folder, reference, buyer, registration, market, commodity, goods, importer):
+    letter(
+        folder, f"{reference}-buyer-registration", f"{reference} / KYB-02",
+        "Buyer account verification", buyer, "Registered party",
+        (f"Legal name: {buyer}", f"Registration number: {registration}",
+         f"Jurisdiction: {market}",
+         f"The registered purchasing entity named above is the buyer for {reference}."),
+    )
+    letter(
+        folder, f"{reference}-export-review", f"{reference} / EX-02",
+        "Shipment classification review", SUPPLIER, "Export handover",
+        (f"Shipment: {goods}", f"Commodity code: {commodity}",
+         f"Exporter: {SUPPLIER}", f"Consignee: {buyer} — {market}.",
+         "Forwarding desk checks the classification and export filing against the final invoice and packing list.",
+         "Reviewed by HPS Trade Operations. Scope is limited to this shipment."),
+    )
+    letter(
+        folder, f"{reference}-import-review", f"{reference} / IM-02",
+        "Importer and declaring-agent instructions", buyer, "Customs handover",
+        (f"Importer: {buyer}", f"Buyer registration number: {registration}",
+         f"Commodity code: {commodity}", f"Shipment: {goods}",
+         importer, "Purchasing has confirmed responsibility for the import filing and the underlying invoice and packing list."),
+    )
+
+
 def write_elbe(folder):
     ref = "EL-26018"
     rfq(
@@ -398,6 +423,11 @@ def write_elbe(folder):
             "Do not issue dispatch clearance from this letter alone. File the verified customs identifier with the broker's release record.",
             "Frieda Altmann | Purchasing",
         ),
+    )
+    write_trade_followup(
+        folder, ref, ELBE_BUYER, "HRB 91842", "Germany", "841370",
+        "Two HL-F160 main pumps and two HL-J25 pressure-maintenance pumps",
+        "Hamburg forwarding desk confirmed the importer identifier and accepted the declaration handover for Germany. EORI on the broker record: DE980260180000041.",
     )
 
 
@@ -496,6 +526,11 @@ def write_singapore(folder):
             "Pandan Plant Controls will appoint the TradeNet declaring agent. Include the release reference on the commercial invoice and packing list.",
             "Lee Jia Wen | Purchasing",
         ),
+    )
+    write_trade_followup(
+        folder, ref, SINGAPORE_BUYER, "202611839K", "Singapore", "853710",
+        "Six HL-C90 control cabinets, delivered in two releases under PO-118",
+        "The nominated declaring agent confirmed the above importer UEN for the two TradeNet permit applications. Optional relay kits are excluded.",
     )
     for release, date, serials in (
         ("A", "2026-12-10", "PPC90-001 to PPC90-003"),

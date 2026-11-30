@@ -3,7 +3,7 @@
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,10 +15,10 @@ from app.errors import APIError
 from app.integrations.compliance_library import Scan
 from app.integrations.due_diligence import Check
 from app.integrations.feishu_documents import (
-    DocumentClause, Enquiry, Measurement, classify_upload, create_enquiry,
+    DocumentClause, Enquiry, Measurement, classify_website_rfq, create_enquiry,
 )
 from app.integrations.providers import ProviderClient, ProviderItem, ProviderResult
-from app.services.documents import parse_enquiry_pdf
+from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.enquiry_intake import prepare_enquiry
 from app.services.product_documents import current_documents
 
@@ -46,14 +46,17 @@ def _documents(db: Session, actor: Identity, product_ids: list[UUID]) -> list[UU
     })
 
 
-def _create(db: Session, actor: Identity, file: WorkspaceFile, inputs: EnquiryInputs) -> Deal:
+def _create(
+    db: Session, actor: Identity, file: WorkspaceFile, inputs: EnquiryInputs,
+    *, parsed: ParsedEvidence | None = None,
+) -> Deal:
     products = [db.get(Product, product_id) for product_id in inputs.product_ids]
     if any(product is None or product.workspace_id != actor.workspace_id for product in products):
         raise APIError(409, "assessment_stale", "产品资料已变更，请重新评估。")
     if _documents(db, actor, inputs.product_ids) != inputs.document_ids:
         raise APIError(409, "assessment_stale", "产品资料已变更，请重新评估。")
     return create_enquiry(
-        db, actor, file.id, file.filename, file.data, parse_enquiry_pdf(file.data),
+        db, actor, file.id, file.filename, file.data, parsed or parse_enquiry_pdf(file.data),
         inputs.enquiry, inputs.research, checks=inputs.checks,
         catalog_product=products[0] if products else None,
         other_catalog_products=tuple(products[1:]), catalog_reports=inputs.catalog_reports,
@@ -62,16 +65,16 @@ def _create(db: Session, actor: Identity, file: WorkspaceFile, inputs: EnquiryIn
     )
 
 
-def _approved_twin(db: Session, file: WorkspaceFile) -> Deal | None:
+def approved_enquiry_deal(db: Session, workspace_id: UUID, digest: str) -> Deal | None:
     previous = db.scalars(select(WorkspaceFile).where(
-        WorkspaceFile.workspace_id == file.workspace_id,
-        WorkspaceFile.digest == file.digest,
+        WorkspaceFile.workspace_id == workspace_id,
+        WorkspaceFile.digest == digest,
         WorkspaceFile.assessment["status"].as_string() == "approved",
         WorkspaceFile.private_to.is_(None),
     ).order_by(WorkspaceFile.created_at)).all()
     for document in previous:
         deal = db.get(Deal, UUID(document.assessment["deal_id"]))
-        if deal and deal.workspace_id == file.workspace_id and deal.lifecycle_state == "active":
+        if deal and deal.workspace_id == workspace_id and deal.lifecycle_state == "active":
             return deal
     return None
 
@@ -89,13 +92,24 @@ def _mark_approved(file: WorkspaceFile, twin: Deal) -> None:
 def assess_file(
     db: Session, settings: Settings, actor: Identity, provider: ProviderClient,
     file: WorkspaceFile, workspace: Workspace, *, enquiry: Enquiry | None = None,
-    workflow_key: str | None = None,
+    workflow_key: str | None = None, parsed: ParsedEvidence | None = None,
 ) -> dict:
-    if file.assessment and file.assessment.get("deal_id"):
-        return file.assessment
-    parsed = parse_enquiry_pdf(file.data)
+    previous = file.assessment or {}
+    if previous.get("deal_id"):
+        return previous
+    if enquiry is None and previous.get("status") == "ready":
+        try:
+            inputs = inputs_adapter.validate_python(previous.get("inputs"))
+        except ValidationError:
+            pass
+        else:
+            enquiry = inputs.enquiry
+            workflow_key = workflow_key or inputs.workflow_key
+    parsed = parsed or parse_enquiry_pdf(file.data)
     if enquiry is None:
-        purpose, enquiry = classify_upload(provider, parsed) if parsed.passage else ("other", None)
+        purpose, enquiry = (
+            classify_website_rfq(provider, parsed) if parsed.passage else ("other", None)
+        )
         if purpose != "enquiry" or enquiry is None:
             file.assessment = {"status": "needs_input", "purpose": purpose}
             return file.assessment
@@ -109,7 +123,7 @@ def assess_file(
         workflow_key=workflow_key,
     )
     with db.begin_nested() as preview:
-        twin = _create(db, actor, file, inputs)
+        twin = _create(db, actor, file, inputs, parsed=parsed)
         db.flush()
         requirements = list(db.scalars(select(Requirement.label).where(Requirement.deal_id == twin.id)))
         findings = [
@@ -142,7 +156,7 @@ def approve_file(db: Session, actor: Identity, file: WorkspaceFile, title: str |
         return twin
     if draft.get("status") != "ready":
         raise APIError(409, "enquiry_assessment_required", "请先评估询盘。")
-    twin = _approved_twin(db, file)
+    twin = approved_enquiry_deal(db, file.workspace_id, file.digest)
     if twin is None:
         twin = _create(db, actor, file, inputs_adapter.validate_python(draft["inputs"]))
         if title:

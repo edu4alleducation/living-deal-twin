@@ -123,3 +123,21 @@ def test_healthy_classifier_still_decides_pdf_purpose():
         analysis_ready=lambda: True, analysis_completion=lambda *args, **kwargs: reply,
     )
     assert classify_website_rfq(provider, parsed(HEADER + MINIMUM)) == ("evidence", None)
+
+
+def test_explicit_rfq_revision_uses_grounded_text_without_zhida():
+    provider = SimpleNamespace(
+        analysis_completion=lambda *args, **kwargs: pytest.fail("Zhida should not be called"),
+    )
+    text = HEADER.replace(
+        "Please submit a signed quotation with delivery lead time.",
+        "Please return the completed line schedule, technical exceptions and document list with the quotation.",
+    )
+    revised = MINIMUM.replace("65", "70")
+    purpose, enquiry = classify_website_rfq(
+        provider, parsed(text + revised + "\nRev 2 supersedes the earlier requirement."),
+        revision=True,
+    )
+    assert purpose == "enquiry"
+    assert enquiry.criterion.value == 70
+    assert enquiry.criterion.quote == revised

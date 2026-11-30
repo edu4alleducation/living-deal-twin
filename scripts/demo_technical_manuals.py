@@ -1684,6 +1684,7 @@ def _hlf160_pages():
                     "Installation and handover manual",
                     "HL-F160 electric vertical turbine fire pump",
                 ),
+                "HL-F160 English installation and operating manual",
                 "This manual describes the HL-F160 electric vertical turbine assembly used for a dedicated fire-water installation. It covers the pump bowl, column and line shaft, discharge head, electric driver, controller interface, and field records. The approved project hydraulic calculation, foundation drawing, motor data, controller schedule, local fire-system requirements, and the supplied nameplate govern the final installation.",
                 _contents(
                     (

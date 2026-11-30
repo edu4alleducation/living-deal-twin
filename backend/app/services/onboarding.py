@@ -237,16 +237,27 @@ def upload(
     digest = hashlib.sha256(data).hexdigest()
     initial = db.get(Workspace, actor.workspace_id)
     setup = initial.setup
-    review = _extract(data, provider)
-    workspace = lock_workspace(db, actor)
-    if (setup or {}).get("generation") != (workspace.setup or {}).get("generation"):
-        raise APIError(409, "workspace_reset", "工作区已清空，请重新上传公司文件。")
-    existing = db.scalar(
-        select(OnboardingDocument).where(
+    query = (
+        select(OnboardingDocument)
+        .where(
             OnboardingDocument.workspace_id == actor.workspace_id,
             OnboardingDocument.digest == digest,
         )
+        .execution_options(populate_existing=True)
     )
+    existing = db.scalar(query)
+    review = None
+    if existing is None or existing.review.get("needs_review") or not existing.review.get("fields"):
+        review = _extract(data, provider)
+    workspace = lock_workspace(db, actor)
+    if (setup or {}).get("generation") != (workspace.setup or {}).get("generation"):
+        raise APIError(409, "workspace_reset", "工作区已清空，请重新上传公司文件。")
+    existing = db.scalar(query)
+    if review is None and existing is not None and existing.review.get("fields") and not existing.review.get("needs_review"):
+        db.commit()
+        return _draft_view(existing)
+    if review is None:
+        review = _extract(data, provider)
     if existing is not None:
         if existing.review.get("needs_review") and review["fields"]:
             existing.review = review
