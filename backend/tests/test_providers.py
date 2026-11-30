@@ -359,12 +359,15 @@ def test_zhida_uses_backup_until_next_beijing_quota_day(monkeypatch):
         requests.append(secret)
         if secret == "Bearer chat-primary" and today.day == 21:
             return httpx.Response(429, json={"error": {"code": "insufficient_quota"}})
+        if secret == "Bearer chat-backup":
+            return httpx.Response(200, json={"Code": 30002})
         return httpx.Response(200, json={"choices": [
             {"finish_reason": "stop", "message": {"content": "你好"}}
         ]})
 
     client = providers(respond, zhihu_access_secret=SecretStr("chat-primary"),
-                       zhihu_backup_access_secret=SecretStr("chat-backup"))
+                       zhihu_backup_access_secret=SecretStr("chat-backup"),
+                       zhihu_second_backup_access_secret=SecretStr("chat-second-backup"))
     assert client.zhida_completion("zhida-fast-1p5", "Greet", "hello") == "你好"
     # Separate provider instances in the same worker reuse the quota result.
     assert ProviderClient(client.client, client.settings).zhida_completion(
@@ -372,7 +375,10 @@ def test_zhida_uses_backup_until_next_beijing_quota_day(monkeypatch):
     ) == "你好"
     today = date(2026, 11, 22)
     assert client.zhida_completion("zhida-fast-1p5", "Greet", "hello") == "你好"
-    assert requests == ["Bearer chat-primary", "Bearer chat-backup", "Bearer chat-backup", "Bearer chat-primary"]
+    assert requests == [
+        "Bearer chat-primary", "Bearer chat-backup", "Bearer chat-second-backup",
+        "Bearer chat-second-backup", "Bearer chat-primary",
+    ]
 
 
 def test_zhihu_quota_failover_is_scoped_to_the_exhausted_capability(monkeypatch):
@@ -432,6 +438,7 @@ def test_private_knowledge_never_uses_the_reply_backup(monkeypatch):
     backup_only = providers(
         respond,
         zhihu_backup_access_secret=SecretStr("reply-backup"),
+        zhihu_second_backup_access_secret=SecretStr("reply-second-backup"),
         zhihu_knowledge_base_id="123456",
     )
     assert backup_only.zhihu_rag("test", 1).status == "not_configured"

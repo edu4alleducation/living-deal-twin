@@ -569,11 +569,14 @@ class ProviderClient:
 
     def _zhihu_keys(self, *, allow_backup: bool = True) -> list[str]:
         primary = _secret(self.settings.zhihu_access_secret)
-        backup = (
-            _secret(getattr(self.settings, "zhihu_backup_access_secret", None))
-            if allow_backup else None
+        if not allow_backup:
+            return [primary] if primary else []
+        keys = (
+            primary,
+            _secret(getattr(self.settings, "zhihu_backup_access_secret", None)),
+            _secret(getattr(self.settings, "zhihu_second_backup_access_secret", None)),
         )
-        return list(dict.fromkeys(key for key in (primary, backup) if key))
+        return list(dict.fromkeys(key for key in keys if key))
 
     def _zhihu_headers(self, secret: str | None = None) -> dict[str, str]:
         if secret is None:
