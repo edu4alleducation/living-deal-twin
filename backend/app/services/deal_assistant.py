@@ -238,7 +238,9 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     view = delivery.case_view(db, deal)
     if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
         return AssistantReply("这项待处理事项已更新，请按当前商机清单继续。")
-    if not attachment and text.strip():
+    if not attachment and text.strip() and not feishu_workspace_answers.SHORT_REQUIREMENTS_QUESTION.fullmatch(
+        text.strip().rstrip("？?。.!！").strip(),
+    ):
         return None
     source = {"label": "查看核验事项", "url": f"/twins/{deal.id}?view=requirements"}
     if task.startswith("买方要求待审核："):
@@ -270,7 +272,7 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     if len(matches) > 1:
         return AssistantReply("有多项要求符合，请选中具体型号或工况对应的待处理事项再提交。")
     if not matches:
-        return None
+        return None if attachment else AssistantReply(task, {"sources": [source]})
     requirement = matches[0]
     if not attachment:
         if requirement.rule_type == RULE:

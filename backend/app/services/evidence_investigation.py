@@ -518,10 +518,10 @@ def evidence_question(criterion: Measurement, *, chinese: bool = True) -> str:
     )
     unit = "m³/h" if criterion.unit.casefold() == "m3/h" else criterion.unit
     return (
-        f"请上传 {criterion.model} 的实测报告。\n"
+        f"需要一份 {criterion.model} 的实测报告。\n"
         f"• 工况：{conditions}。\n"
-        f"• 报告需列出实测{metric}，以核对买方最低要求 {criterion.value:g} {unit}。\n"
-        "如果报告已上传，请回复文件名。"
+        f"• 报告须写明实测{metric}。买方要求至少 {criterion.value:g} {unit}。\n"
+        "有报告就直接上传。已上传的话，告诉我文件名。"
     )
 
 

@@ -213,3 +213,46 @@ def test_imported_order_status_cites_its_record_and_keeps_open_checks(client, te
     assert "原有采购确认" in dict(result.sections)["状态依据"]
     assert "待处理" in dict(result.sections)
     assert any(f"/documents/{document_id}/file" in source.path for source in result.sources)
+
+
+def test_short_deal_followups_use_the_report_context_or_current_status():
+    provider = SimpleNamespace()
+    report = {"role": "assistant", "content": "请上传 P100 的实测报告。\n• 工况：29 米扬程。"}
+    for question, history, expected in (
+        ("需要什么", [report], "report_needed"),
+        ("需要什么", [report, {"role": "assistant", "content": "工作区问答暂时不可用，请稍后重试。"}],
+         "report_needed"),
+        ("具体要什么？", [report], "report_needed"),
+        ("需要什么？", [], "status"),
+        ("这单还需要什么？", [report], "status"),
+        ("what do we still need?", [], "status"),
+    ):
+        plan = answers.plan_workspace_question(
+            provider, question, True, allow_workspace_action=True, history=history,
+            waiting_investigations=[{"id": str(uuid4()), "question": "请提供报告"}],
+        )
+        assert plan.current_fact == expected
+        assert plan.sources == ["deals"] and plan.refers_to_thread
+
+
+def test_short_deal_followup_renders_open_checks_through_website_worker(client, test_database):
+    created = client.post("/api/v1/deals", json={"lead": {
+        "submission_id": str(uuid4()), "title": "Short follow-up regression",
+        "market": "France", "counterparty_name": "Test buyer", "counterparty_role": "buyer",
+    }})
+    assert created.status_code == 201
+    deal = created.json()["id"]
+    route = "/api/v1/chat/conversations"
+    chat = client.post(route, json={"deal_id": deal}).json()["id"]
+    accepted = client.post(f"{route}/{chat}/messages", data={
+        "request_id": str(uuid4()), "text": "这单还需要什么？",
+    })
+    assert accepted.status_code == 202
+    with test_database.factory() as db:
+        assert process_one(db, Settings(), SimpleNamespace(), position=accepted.json()["items"][-1]["position"])
+    answer = client.get(f"{route}/{chat}").json()["items"][-1]
+    sections = {section["label"]: section["text"] for section in answer["details"]["sections"]}
+    assert "已核对" in sections
+    blockers = client.get(f"/api/v1/deals/{deal}/delivery").json()["blockers"]
+    assert blockers
+    assert sections["待处理"].splitlines() == [f"• {blocker}" for blocker in blockers]

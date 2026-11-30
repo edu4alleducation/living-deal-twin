@@ -17,6 +17,8 @@ All commercial documents are for fictional transactions. The screening cases use
 
 These are the seven starting points after **清空新增数据**. Open the existing chats to review the recorded intake, evidence and decisions. The supplemental packet includes additional documents for trying branches in a fresh live deal.
 
+Ask “这单还需要什么？” to see the current checklist or closure reason. Select a pending item to attach it to your next message. In Rotterdam, “需要什么？” immediately after the test-report answer keeps the discussion on the P100 test. It asks for the measured total at the common outlet with three pumps running together at 29 m head, against the buyer’s 96 m³/h minimum.
+
 | Reference | Saved stage | What to inspect |
 |---|---|---|
 | MW-26041 | 评估中 | Four P100 units, the 96 m³/h flow-basis clarification, EORI research and open engineering and import checks. |

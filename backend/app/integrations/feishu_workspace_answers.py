@@ -86,6 +86,11 @@ EXCLUDED_MEASUREMENT = re.compile(
 MISSING_REQUIREMENT = re.compile(
     r"还(?:差|缺|要补)什么|还(?:差|缺)哪些|what.{0,12}(?:missing|outstanding)", re.I,
 )
+SHORT_REQUIREMENTS_QUESTION = re.compile(
+    r"(?P<deal>这单|这个商机|这笔商机)?(?:现在|还|具体)*(?:需要什么|要什么|要补什么|缺什么)"
+    r"|what (?:do (?:we|you) (?:still )?need|(?:is|else is) needed)",
+    re.I,
+)
 DEAL_SUMMARY = re.compile(r"总结|捋一下|摘要|简报|summari[sz]e|give me (?:a|the) rundown", re.I)
 TECHNICAL_CONDITION = re.compile(
     r"流量|净压|扬程|测试压力|电压|转速|工况|\b(?:flow|pressure|head|voltage|rpm|duty point)\b",
@@ -298,6 +303,22 @@ def plan_workspace_question(
     allow_workspace_action: bool = False,
     pending_workspace_action: dict[str, str] | None = None,
 ) -> WorkspaceQuery | None:
+    if has_thread and allow_workspace_action and not pending_workspace_action:
+        short = SHORT_REQUIREMENTS_QUESTION.fullmatch(question.strip().rstrip("？?。.!！").strip())
+        if short:
+            previous = next(
+                (turn["content"] for turn in reversed(history or []) if turn["role"] == "assistant"
+                 and not turn["content"].startswith(("工作区问答暂时不可用", "智能回复暂时不可用"))),
+                "",
+            )
+            asks_for_report = not short["deal"] and re.match(
+                r"(?:请上传|需要一份).{0,80}实测报告|Upload the .{0,80} test report",
+                previous, re.I,
+            )
+            return WorkspaceQuery(
+                sources=["deals"], terms=[], refers_to_thread=True, portfolio=False,
+                date_order="updated", current_fact="report_needed" if asks_for_report else "status",
+            )
     fallback = _deal_question_fallback(question, has_thread)
     if re.search(r"知乎|\bZhihu\b", question, re.I):
         public_topic = next((
@@ -1327,6 +1348,10 @@ def _deal_sources(
                 db, plan.current_fact, deal, opportunity, delivery, order, question,
                 actions=actions,
             )
+            if structured_progress and plan.current_fact == "status" and delivery.phase in {"rejected", "completed"}:
+                chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+                sections = (("待处理", "商机已结束，无待处理事项。") if chinese else
+                            ("Still open", "This deal is closed. There is no outstanding action."),)
             if (
                 structured_progress and plan.current_fact in {"status", "quote", "missing"}
                 and delivery.phase in {"review", "ongoing", "awaiting_buyer"}
@@ -1343,6 +1368,16 @@ def _deal_sources(
                 if delivery.phase == "ongoing" and delivery.record.order:
                     basis, supporting_sources = _order_progress_basis(db, deal, delivery, chinese)
                     sections = ((("状态依据" if chinese else "Status basis"), basis), *sections)
+                    if not delivery.exceptions:
+                        steps = (
+                            ("按已确认的排程执行验收，完成后登记验收结果。" if chinese
+                             else "Carry out the scheduled inspection and record its result.")
+                            if order and order.assignment else
+                            ("请安排验收与交付时间。" if chinese else "Schedule inspection and delivery."),
+                        )
+                elif delivery.phase == "awaiting_buyer":
+                    steps = ("收到买方书面同意后，登记订单确认。" if chinese
+                             else "Record the buyer’s confirmation once written acceptance arrives.",)
         sources.append(
             Source(
                 AnalysisEvidence(deal.id, deal.title, "\n".join(facts)),
