@@ -17,7 +17,7 @@ All commercial documents are for fictional transactions. The screening cases use
 
 These are the seven starting points after **清空新增数据**. Open the existing chats to review the recorded intake, evidence and decisions. The supplemental packet includes additional documents for trying branches in a fresh live deal.
 
-Ask “这单还需要什么？” to see the current checklist or closure reason. Select a pending item to attach it to your next message. In Rotterdam, “需要什么？” immediately after the test-report answer keeps the discussion on the P100 test. It asks for the measured total at the common outlet with three pumps running together at 29 m head, against the buyer’s 96 m³/h minimum.
+Ask “这单还需要什么？” to see the current checklist or closure reason. **查看待处理** below the composer fills in that question for you to send. Select a pending item to attach it to your next message. In Rotterdam, “需要什么？” immediately after the test-report answer keeps the discussion on the P100 test. It asks for the measured total at the common outlet with three pumps running together at 29 m head, against the buyer’s 96 m³/h minimum.
 
 | Reference | Saved stage | What to inspect |
 |---|---|---|
@@ -71,7 +71,7 @@ Ask “这单还需要什么？” to see the current checklist or closure reaso
 
 ## Live website runs
 
-Select a **待处理** item in the chat to carry it into your next message or PDF upload. You can also describe the task and attach evidence in plain language. Work through the required checks, approve the quote, and record the buyer’s acceptance before arranging delivery. Keep branches with unresolved checks at the stage they actually reached.
+Select a **待处理** item in the chat to carry it into your next message or PDF upload. You can also describe the task and attach evidence in plain language. Read the upload result above the refreshed **已核对** and **待处理** sections. An unreadable PDF, a mismatched report or evidence pending human review leaves the item open. Work through the required checks, approve the quote, and record the buyer’s acceptance before arranging delivery.
 
 ### 1. EL-26018 · Elbe flagship from intake to inspection recovery
 

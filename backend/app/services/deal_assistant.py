@@ -54,6 +54,25 @@ class AssistantReply:
     details: dict = field(default_factory=dict)
 
 
+def evidence_checklist_reply(
+    db: Session, deal: Deal, result: AssistantReply, *, uploaded: bool,
+) -> AssistantReply:
+    from app.services.delivery import case_view
+
+    heading = ""
+    if uploaded:
+        heading = {
+            "met": "核验通过。",
+            "not_met": "未达到买方要求。",
+            "pending_review": "",
+        }.get(result.details.get("finding_status"), "未能核验。")
+    checks = feishu_workspace_answers.progress_checklist(case_view(db, deal))
+    return AssistantReply(f"{heading} {result.text}".strip(), {
+        **result.details,
+        "sections": [{"label": label, "text": text} for label, text in checks],
+    })
+
+
 def reply(
     db: Session,
     settings: Settings,
@@ -238,9 +257,7 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     view = delivery.case_view(db, deal)
     if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
         return AssistantReply("这项待处理事项已更新，请按当前商机清单继续。")
-    if not attachment and text.strip() and not feishu_workspace_answers.SHORT_REQUIREMENTS_QUESTION.fullmatch(
-        text.strip().rstrip("？?。.!！").strip(),
-    ):
+    if not attachment and text.strip() and not feishu_workspace_answers.short_requirements_question(text):
         return None
     source = {"label": "查看核验事项", "url": f"/twins/{deal.id}?view=requirements"}
     if task.startswith("买方要求待审核："):
@@ -260,6 +277,7 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
         item = next(row for row in updated.trade_reviews if row.key == key)
         return AssistantReply(f"已提交{task}资料，等待人工复核。", {
             "deal_id": str(deal.id), "revision": updated.revision,
+            "finding_status": "pending_review",
             "sources": [{"label": filename, "url": f"/api/v1/deals/{deal.id}/documents/{item.document_id}/file"}],
         })
     matches = [

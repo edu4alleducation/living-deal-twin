@@ -291,13 +291,14 @@ a.messageFile {
   gap: .55rem;
   margin-top: .4rem;
 }
+.conversation > .shortcuts { margin: 0 1rem .7rem; }
 .shortcuts button {
   padding: .5rem .85rem;
   border: 1px solid #34485f;
   background: #162234;
   font-size: .875rem;
 }
-.shortcuts button:hover, .homeConversation .scope button:hover { background: #26415d; }
+.shortcuts button:hover:enabled, .homeConversation .scope button:hover { background: #26415d; }
 
 .enquiry { margin-top: .6rem; white-space: normal; }
 .enquiry a { display: block; margin-top: .3rem; color: #95caff; text-decoration: underline; }

@@ -626,6 +626,36 @@ def test_web_requirement_report_evaluates_without_a_feishu_thread(webhooks):
     assert current["status"] == "met"
 
 
+@pytest.mark.parametrize(
+    ("value", "expected", "cleared"),
+    [(108, "核验通过", True), (101, "未达到买方要求", False), (None, "未能核验", False)],
+)
+def test_task_upload_reports_outcome_and_refreshes_the_deal_checklist(webhooks, value, expected, cleared):
+    from app.services.conversation_worker import process_one
+
+    client, settings, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db)
+        deal_id = str(deal.id)
+        task = next(label for label in case_view(db, deal).blockers if label.startswith("P100 ·"))
+    route = "/api/v1/chat/conversations"
+    chat = client.post(route, json={"deal_id": deal_id}).json()["id"]
+    quote = f"P100 measured water flow {value} m3/h at 30 m."
+    data = _text_pdf([quote]) if value is not None else b"%PDF-broken"
+    provider = FixedProposal(measure(value, quote)) if value is not None else None
+    sent = client.post(f"{route}/{chat}/messages", data={
+        "request_id": str(uuid4()), "task": task,
+    }, files={"file": ("result.pdf", data, "application/pdf")})
+    assert sent.status_code == 202
+    with sessions() as db:
+        assert process_one(db, settings, provider, position=sent.json()["items"][-1]["position"])
+    reply = client.get(f"{route}/{chat}").json()["items"][-1]
+    assert reply["content"].startswith(expected)
+    checklist = {section["label"]: section["text"] for section in reply["details"]["sections"]}
+    assert (task in checklist["已核对"]) == cleared
+    assert (task in checklist["待处理"]) != cleared
+
+
 def test_buyer_identity_evidence_must_match_before_quote_can_proceed(webhooks):
     from app.db.models import Opportunity
     from app.services.trade_review import review, submit

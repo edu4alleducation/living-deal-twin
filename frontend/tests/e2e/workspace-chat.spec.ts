@@ -18,6 +18,34 @@ test("the homepage composer toggles the voice and send actions", async ({ page }
   await expect(page.getByRole("button", { name: "麦克风" })).toBeVisible();
 });
 
+test("the deal checklist shortcut only prefills a draft", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000321";
+  const feed = { id: chatId, deal_id: dealId, items: [], next_cursor: null };
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  let sent = 0;
+  await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, route => {
+    sent++;
+    expect(route.request().postData()).toContain("这单还需要什么？");
+    return route.fulfill({ status: 202, json: feed });
+  });
+  const shortcut = page.getByRole("button", { name: "查看待处理", exact: true });
+  await page.goto("/");
+  await expect(shortcut).toHaveCount(0);
+  await page.goto(`/?deal=${dealId}`);
+  await expect(shortcut).toBeVisible({timeout: 5000});
+  const draft = page.getByRole("textbox", { name: "输入消息" });
+  await draft.fill("正在编辑的消息");
+  await expect(shortcut).toBeDisabled();
+  await draft.clear();
+  await shortcut.click();
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("这单还需要什么？");
+  expect(sent).toBe(0);
+  await page.getByRole("button", { name: "发送", exact: true }).click();
+  await expect.poll(() => sent).toBe(1);
+});
+
 test("the task drawer is the homepage entry point for existing deals", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   await page.route("**/api/v1/chat/conversations", route => {

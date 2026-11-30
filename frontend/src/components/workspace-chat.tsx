@@ -26,6 +26,7 @@ type SpeechInput = {
 };
 type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkitSpeechRecognition?: new () => SpeechInput };
 const Chat = createContext({ launch: () => {} });
+const CHECKLIST_PROMPT = "这单还需要什么？";
 export function useWorkspaceChat() { return useContext(Chat).launch; }
 
 function actionText(error: unknown) {
@@ -448,6 +449,16 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
           </svg>
         </button>}
     </form>
+    {dealId && !reportDelay && <div className={styles.shortcuts}>
+      <button type="button" disabled={replying || recording || Boolean(file) ||
+        Boolean(draft.trim() && draft !== CHECKLIST_PROMPT)} onClick={() => {
+        request.current = null;
+        setError("");
+        setTask("");
+        setDraft(CHECKLIST_PROMPT);
+        messageInput.current?.focus();
+      }}>查看待处理</button>
+    </div>}
     {home && empty && !savedId && <div className={styles.shortcuts}>
       <button type="button" disabled={busy} onClick={() => {
         request.current = null;

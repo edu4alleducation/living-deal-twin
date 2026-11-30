@@ -15,6 +15,7 @@ from app.auth import Identity
 from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import Deal, Membership, User, utc_now
 from app.errors import APIError
+from app.integrations.feishu_workspace_answers import short_requirements_question
 from app.integrations.providers import ProviderRateLimit, UpstreamError
 from app.integrations.zhida import name_chat
 from app.services import conversations, deal_assistant
@@ -65,6 +66,7 @@ def process_one(db, settings, provider, *, position=None):
     row = db.get(Conversation, job.conversation_id, populate_existing=True)
     member = db.get(Membership, (workspace_id, job.author_id)) if job.author_id else None
     user = db.get(User, job.author_id) if member else None
+    deal = None
     result = None
     if row is not None and user:
         actor = Identity(user.id, workspace_id, member.role, user.auth_subject)
@@ -153,12 +155,22 @@ def process_one(db, settings, provider, *, position=None):
                 job.pending_at = utc_now() + timedelta(seconds=delay)
                 db.commit()
                 return True
-            result = deal_assistant.AssistantReply(failure.message)
+            message = (
+                "无法读取这份 PDF。请重新导出后上传。"
+                if failure.code == "invalid_pdf" and job.details.get("task") else failure.message
+            )
+            result = deal_assistant.AssistantReply(message)
     if row is not None and row.owner_id is not None:
         first = conversations.first_user_message(db, row.id)
         if first is not None and not first.details.get("chat_title"):
             _set_chat_title(db, provider, first.position)
     if result:
+        if deal is not None and job.channel == "web":
+            selected_task = job.details.get("task")
+            if (job.payload and (selected_task or result.details.get("finding_status"))) or (
+                selected_task and (not job.content or short_requirements_question(job.content))
+            ):
+                result = deal_assistant.evidence_checklist_reply(db, deal, result, uploaded=bool(job.payload))
         details = {
             **result.details,
             **({"attachment_position": job.position} if job.payload else {}),

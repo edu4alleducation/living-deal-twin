@@ -87,10 +87,17 @@ MISSING_REQUIREMENT = re.compile(
     r"还(?:差|缺|要补)什么|还(?:差|缺)哪些|what.{0,12}(?:missing|outstanding)", re.I,
 )
 SHORT_REQUIREMENTS_QUESTION = re.compile(
-    r"(?P<deal>这单|这个商机|这笔商机)?(?:现在|还|具体)*(?:需要什么|要什么|要补什么|缺什么)"
-    r"|what (?:do (?:we|you) (?:still )?need|(?:is|else is) needed)",
+    r"(?P<deal>这单|这个商机|这笔商机)?(?:现在|目前|还|具体)*"
+    r"(?:需要什么|要什么|要补什么|缺什么|有哪些待处理|该做什么|应该做什么|下一步(?:是什么|怎么做|做什么))"
+    r"|what (?:do (?:we|you) (?:still )?need|(?:is|else is) needed|should (?:we|I) do next)",
     re.I,
 )
+
+
+def short_requirements_question(question: str) -> re.Match[str] | None:
+    return SHORT_REQUIREMENTS_QUESTION.fullmatch(question.strip().rstrip("？?。.!！").strip())
+
+
 DEAL_SUMMARY = re.compile(r"总结|捋一下|摘要|简报|summari[sz]e|give me (?:a|the) rundown", re.I)
 TECHNICAL_CONDITION = re.compile(
     r"流量|净压|扬程|测试压力|电压|转速|工况|\b(?:flow|pressure|head|voltage|rpm|duty point)\b",
@@ -304,7 +311,7 @@ def plan_workspace_question(
     pending_workspace_action: dict[str, str] | None = None,
 ) -> WorkspaceQuery | None:
     if has_thread and allow_workspace_action and not pending_workspace_action:
-        short = SHORT_REQUIREMENTS_QUESTION.fullmatch(question.strip().rstrip("？?。.!！").strip())
+        short = short_requirements_question(question)
         if short:
             previous = next(
                 (turn["content"] for turn in reversed(history or []) if turn["role"] == "assistant"
@@ -1348,17 +1355,18 @@ def _deal_sources(
                 db, plan.current_fact, deal, opportunity, delivery, order, question,
                 actions=actions,
             )
+            chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+            trade_details = plan.current_fact == "missing" and trade_readiness(delivery, question, chinese)
+            if structured_progress and (plan.current_fact == "report_needed" or trade_details):
+                sections = progress_checklist(delivery, chinese=chinese)
             if structured_progress and plan.current_fact == "status" and delivery.phase in {"rejected", "completed"}:
-                chinese = bool(re.search(r"[\u3400-\u9fff]", question))
                 sections = (("待处理", "商机已结束，无待处理事项。") if chinese else
                             ("Still open", "This deal is closed. There is no outstanding action."),)
             if (
                 structured_progress and plan.current_fact in {"status", "quote", "missing"}
                 and delivery.phase in {"review", "ongoing", "awaiting_buyer"}
-                and (plan.current_fact == "quote"
-                     or not trade_readiness(delivery, question, bool(re.search(r"[\u3400-\u9fff]", question))))
+                and not trade_details
             ):
-                chinese = bool(re.search(r"[\u3400-\u9fff]", question))
                 direct, sections = _progress_sections(delivery, direct, chinese)
                 steps = _progress_next_steps(delivery, db.scalar(
                     select(Product.sku).where(
@@ -1661,15 +1669,6 @@ def _progress_sections(
     delivery: DeliveryCase, direct: str, chinese: bool,
 ) -> tuple[str, tuple[tuple[str, str], ...]]:
     pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
-    labels = {item.removeprefix("买方要求待审核：").removeprefix("补充") for item in pending}
-    approved = dict.fromkeys(
-        item.label for item in (delivery.packet.items if delivery.packet else [])
-        if item.status == "met" and not item.pending_evidence_review and item.label not in labels
-    )
-    pending = tuple(dict.fromkeys(
-        item for item in pending
-        if not (item.startswith("补充") and item.removeprefix("补充") in pending)
-    ))
     if delivery.phase == "review" and pending:
         if delivery.screening_hold:
             direct = "名单筛查待人工复核，报价已暂停。" if chinese else "Quotation is on hold for screening review."
@@ -1683,7 +1682,21 @@ def _progress_sections(
             direct = "订单已确认，待执行。" if chinese else "The order is confirmed and awaiting execution."
         elif direct.startswith(("订单已确认，但", "The order is confirmed. New issues")):
             direct = direct.splitlines()[0]
-    return direct, (
+    return direct, progress_checklist(delivery, chinese=chinese)
+
+
+def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple[tuple[str, str], ...]:
+    pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
+    labels = {item.removeprefix("买方要求待审核：").removeprefix("补充") for item in pending}
+    approved = dict.fromkeys(
+        item.label for item in (delivery.packet.items if delivery.packet else [])
+        if item.status == "met" and not item.pending_evidence_review and item.label not in labels
+    )
+    pending = tuple(dict.fromkeys(
+        item for item in pending
+        if not (item.startswith("补充") and item.removeprefix("补充") in pending)
+    ))
+    return (
         (
             "已核对" if chinese else "Verified",
             "\n".join(f"• {label}" for label in approved)
