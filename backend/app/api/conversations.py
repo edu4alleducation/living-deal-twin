@@ -11,11 +11,11 @@ from sqlalchemy import and_, delete, select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
-from app.api.schemas import StrictModel
+from app.api.schemas import FEISHU_REPORT_ACTION, StrictModel
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
 from app.db.conversations import Conversation, ConversationMessage
-from app.db.models import Deal, utc_now
+from app.db.models import Action, Deal, Finding, Requirement, utc_now
 from app.db.session import get_db
 from app.errors import APIError
 from app.services import conversations
@@ -70,6 +70,13 @@ def feed(db, row, actor, before=None):
     slots = conversations.mascot_slots(db, row.workspace_id, [row.deal_id] if row.deal_id else [])
     first = conversations.first_user_message(db, row.id) if row.owner_id else None
     rows, cursor = conversations.messages(db, row, before)
+    report_titles = {
+        line.removeprefix("• ") for item in rows for section in item.details.get("sections", [])
+        if section.get("label") in {"待处理", "Still open"}
+        for line in section["text"].splitlines()
+        if line == "• 补充匹配的实测报告" or line.startswith("• 核对证据：")
+    } if row.deal_id else set()
+    aliases = _report_aliases(db, row, report_titles) if report_titles else {}
     return ConversationFeed(
         id=row.id,
         deal_id=row.deal_id,
@@ -83,7 +90,7 @@ def feed(db, row, actor, before=None):
                 channel=item.channel,
                 content=item.content,
                 details={
-                    key: value for key, value in item.details.items()
+                    key: value for key, value in _merge_checklist_aliases(item.details, aliases).items()
                     if key not in {
                         "action_proposal", "action_question", "chat_title",
                         "attachment_preview_only", "attachment_file_id",
@@ -96,6 +103,40 @@ def feed(db, row, actor, before=None):
             for item in rows
         ],
     )
+
+
+def _report_aliases(db, row, titles):
+    aliases = {}
+    for title, kind, label in db.execute(
+        select(Action.title, Action.action_type, Requirement.label)
+        .outerjoin(Finding, and_(
+            Action.workspace_id == Finding.workspace_id, Action.deal_id == Finding.deal_id,
+            Action.finding_id == Finding.id,
+        ))
+        .outerjoin(Requirement, and_(
+            Finding.workspace_id == Requirement.workspace_id, Finding.deal_id == Requirement.deal_id,
+            Finding.requirement_id == Requirement.id,
+        ))
+        .where(Action.workspace_id == row.workspace_id, Action.deal_id == row.deal_id, Action.title.in_(titles))
+    ):
+        aliases.setdefault(title, set()).add(label if kind == FEISHU_REPORT_ACTION else None)
+    return aliases
+
+
+def _merge_checklist_aliases(details, aliases):
+    if not aliases or "sections" not in details:
+        return details
+    sections = []
+    for section in details["sections"]:
+        if section.get("label") in {"待处理", "Still open"}:
+            lines = section["text"].splitlines()
+            labels = {line.removeprefix("• ") for line in lines if line.startswith("• ")}
+            redundant = {f"• {title}" for title, targets in aliases.items()
+                         if targets.issubset(labels - {title})}
+            lines = [line for line in lines if line not in redundant]
+            section = {**section, "text": "\n".join(lines)}
+        sections.append(section)
+    return {**details, "sections": sections}
 
 
 def queued_feed(db, row, actor, background, settings, position):

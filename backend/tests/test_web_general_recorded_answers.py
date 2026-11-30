@@ -166,9 +166,6 @@ def test_progress_sections_keep_passed_and_open_checks_separate():
     )
     _, sections = answers._progress_sections(case, "旧的清单", True)
     assert dict(sections) == {"已核对": "• 出口合规", "待处理": "• 安装或操作手册"}
-    assert answers._progress_next_steps(case, "HL-F160D", True) == (
-        "上传 HL-F160D 的安装或操作手册，注明适用型号和版本。",
-    )
 
 
 def test_imported_order_status_cites_its_record_and_keeps_open_checks(client, test_database):

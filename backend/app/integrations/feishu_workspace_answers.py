@@ -1368,11 +1368,6 @@ def _deal_sources(
                 and not trade_details
             ):
                 direct, sections = _progress_sections(delivery, direct, chinese)
-                steps = _progress_next_steps(delivery, db.scalar(
-                    select(Product.sku).where(
-                        Product.workspace_id == deal.workspace_id, Product.id == deal.product_id,
-                    )
-                ) if deal.product_id else None, chinese)
                 if delivery.phase == "ongoing" and delivery.record.order:
                     basis, supporting_sources = _order_progress_basis(db, deal, delivery, chinese)
                     sections = ((("状态依据" if chinese else "Status basis"), basis), *sections)
@@ -1592,28 +1587,6 @@ def trade_readiness(delivery: DeliveryCase, question: str, chinese: bool) -> str
             continue
         answers.append(f"• {zh if chinese else en} · {next_step}")
     return "\n".join(answers)
-
-
-def _progress_next_steps(delivery: DeliveryCase, sku: str | None, chinese: bool) -> tuple[str, ...]:
-    pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
-    steps = []
-    if delivery.screening_hold:
-        steps.append(
-            "请合规负责人复核命中对象的身份和名单记录，完成复核后再决定是否报价。"
-            if chinese else "Ask the reviewer to verify the matched identity and list record before quoting."
-        )
-    if any(label.startswith(("安装或操作手册", "补充安装或操作手册")) for label in pending):
-        model = f" {sku} 的" if sku else "对应供货型号的"
-        steps.append(
-            f"上传{model}安装或操作手册，注明适用型号和版本。" if chinese else
-            f"Upload the installation or operating manual for {sku or 'the supplied model'} with its revision."
-        )
-    if "买方身份核实" in pending:
-        steps.append(
-            "向买方索取注册地和登记编号或 LEI，供主体核实。"
-            if chinese else "Request the buyer’s registration jurisdiction and registration number or LEI."
-        )
-    return tuple(steps[:2])
 
 
 def _order_progress_basis(

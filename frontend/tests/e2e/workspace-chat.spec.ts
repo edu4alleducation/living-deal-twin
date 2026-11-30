@@ -52,7 +52,10 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
   const guide = "上传买方或报关行的书面资料，列明进口申报方与商品编码。";
   const feed = { id: chatId, deal_id: dealId, next_cursor: null, items: [{
     role: "assistant", channel: "web", position: 1, content: "报价前还有核验事项。",
-    details: { sections: [{ label: "待处理", text: "• 进口合规" }] },
+    details: {
+      sections: [{ label: "待处理", text: "• 进口合规\n• 安装或操作手册" }],
+      steps: ["上传 P100 的安装或操作手册，注明适用型号和版本。", "收到买方书面同意后，登记订单确认。"],
+    },
   }] };
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
   await page.route(`**/api/v1/chat/conversations/${chatId}/task-guidance?*`, route => {
@@ -64,6 +67,8 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
     if (request.method() === "POST" && request.url().endsWith("/messages")) sends++;
   });
   await page.goto(`/?deal=${dealId}`);
+  await expect(page.getByText("上传 P100 的安装或操作手册，注明适用型号和版本。")).toHaveCount(0);
+  await expect(page.getByText("收到买方书面同意后，登记订单确认。")).toBeVisible();
   await page.getByRole("button", { name: "进口合规", exact: true }).click();
   const composer = page.locator("form").filter({ has: page.getByRole("textbox", { name: "输入消息" }) });
   await expect(composer.getByText(guide)).toBeVisible();

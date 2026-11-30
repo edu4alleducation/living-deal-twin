@@ -11,7 +11,7 @@ from pydantic import AwareDatetime, Field, HttpUrl, StringConstraints, field_val
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.schemas import StrictModel
+from app.api.schemas import FEISHU_REPORT_ACTION, StrictModel
 from app.auth import Identity
 from app.db.models import (
     Action, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
@@ -326,7 +326,6 @@ def quote_checks(
     *,
     requirements: list[Requirement] | None = None,
     current_findings: list[Finding] | None = None,
-    action_titles: list[str] | None = None,
 ) -> tuple[list[str], list[UUID]]:
     scope = (Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id)
     if requirements is None:
@@ -421,6 +420,7 @@ def quote_checks(
         if (finding and finding.status != "not_applicable") or (key in required and not finding):
             checks.append((label, "applicable", finding))
     blockers, approved = pending, []
+    blocked_requirements = set()
     now = utc_now()
     accepted_risks = {risk.finding_id for risk in record_for(deal).accepted_risks}
     for label, applicability, finding in checks:
@@ -430,15 +430,17 @@ def quote_checks(
         if (applicability != "applicable" or finding is None or finding.status != "met"
                 or (finding.valid_until and _utc(finding.valid_until) <= now)):
             blockers.append(label)
+            if finding and finding.requirement_id is not None:
+                blocked_requirements.add(finding.id)
         else:
             approved.append(finding.id)
-    if action_titles is None:
-        action_titles = list(db.scalars(select(Action.title).where(
-            Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
-            Action.state == "open",
-            Action.action_type.in_(("provide_reference", "provide_performance_report")),
-        )))
-    blockers.extend(action_titles)
+    actions = db.execute(select(Action.title, Action.action_type, Action.finding_id).where(
+        Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
+        Action.state == "open",
+        Action.action_type.in_(("provide_reference", FEISHU_REPORT_ACTION)),
+    ))
+    blockers.extend(title for title, kind, finding_id in actions
+                    if kind != FEISHU_REPORT_ACTION or finding_id not in blocked_requirements)
     if not checks and not pending:
         blockers.append("尚无已核验的报价要求")
     return list(dict.fromkeys(blockers)), sorted(approved)
@@ -654,12 +656,6 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
         Requirement.workspace_id == deal.workspace_id,
         Requirement.deal_id == deal.id,
     )))
-    action_titles = list(db.scalars(select(Action.title).where(
-        Action.workspace_id == deal.workspace_id,
-        Action.deal_id == deal.id,
-        Action.state == "open",
-        Action.action_type.in_(("provide_reference", "provide_performance_report")),
-    )))
     buyer_contact_exists = db.scalar(select(Evidence.id).where(
         Evidence.workspace_id == deal.workspace_id,
         Evidence.deal_id == deal.id,
@@ -670,7 +666,6 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
         deal,
         requirements=requirements,
         current_findings=current_findings,
-        action_titles=action_titles,
     )
     screening, screened = _screening_checks(
         db,

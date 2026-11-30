@@ -59,7 +59,15 @@ export function ReplyBody({ content, details, onTask }: { content: string; detai
   const sections = Array.isArray(details?.sections)
     ? details.sections.filter((entry): entry is ReplySection => record(entry) && text(entry.text))
     : [];
-  const steps = Array.isArray(details?.steps) ? details.steps.filter(text) : [];
+  const pending = sections.find(section => section.label === "待处理" || section.label === "Still open")?.text ?? "";
+  const steps = Array.isArray(details?.steps) ? details.steps.filter(text).filter(step =>
+    !(pending.includes("安装或操作手册") && (/^上传.*安装或操作手册，注明适用型号和版本。$/.test(step)
+      || /^Upload the installation or operating manual for .+ with its revision\.$/.test(step))) &&
+    !(pending.includes("买方身份核实") && (step === "向买方索取注册地和登记编号或 LEI，供主体核实。"
+      || step === "Request the buyer’s registration jurisdiction and registration number or LEI.")) &&
+    !(pending.includes("OpenSanctions 筛查") && (step === "请合规负责人复核命中对象的身份和名单记录，完成复核后再决定是否报价。"
+      || step === "Ask the reviewer to verify the matched identity and list record before quoting."))
+  ) : [];
   if (!content.trim() && !sections.length && !steps.length) return null;
   return <div className={styles.replyBody}>
     {content.trim() && <ReplyText content={content} />}

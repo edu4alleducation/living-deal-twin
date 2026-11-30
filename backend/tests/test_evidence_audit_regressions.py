@@ -649,6 +649,36 @@ def test_task_guidance_reads_current_evidence_requirements_without_sending_a_mes
     assert client.get(f"{route}/{thread}").json()["items"] == before
 
 
+def test_deal_checklists_merge_linked_report_actions_and_keep_standalone_evidence(webhooks):
+    from app.db.conversations import ConversationMessage
+
+    client, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db)
+        deal_id = str(deal.id)
+        pending = "P100 · water flow ≥ 105 m3/h"
+        db.add(Action(
+            id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id,
+            title="补充现场验收记录", action_type="provide_reference", state="open",
+            dedupe_key="independent-receipt",
+        ))
+    route = "/api/v1/chat/conversations"
+    from uuid import UUID
+    thread = UUID(client.post(route, json={"deal_id": deal_id}).json()["id"])
+    with sessions.begin() as db:
+        db.add(ConversationMessage(
+            conversation_id=thread, role="assistant", content="报价前还有核验事项。",
+            request_key="historical-checklist",
+            details={"sections": [{"label": "待处理", "text":
+                f"• {pending}\n• 补充匹配的实测报告\n• 补充现场验收记录"}]},
+        ))
+    actual = client.get(f"/api/v1/deals/{deal_id}/delivery").json()["blockers"]
+    assert pending in actual and "补充现场验收记录" in actual
+    assert "补充匹配的实测报告" not in actual
+    history = client.get(f"{route}/{thread}").json()["items"]
+    assert history[-1]["details"]["sections"][0]["text"] == f"• {pending}\n• 补充现场验收记录"
+
+
 @pytest.mark.parametrize(
     ("value", "expected", "cleared"),
     [(108, "核验通过", True), (101, "未达到买方要求", False), (None, "未能核验", False)],

@@ -520,7 +520,7 @@ def evidence_question(criterion: Measurement, *, chinese: bool = True, compact: 
     if compact:
         return (
             f"上传 {criterion.model} 的实测报告，工况为{conditions}。"
-            f"写明实测{metric}，以核对买方最低要求 {criterion.value:g} {unit}。"
+            f"报告须写明实测值，买方要求{metric}至少 {criterion.value:g} {unit}。"
             "已上传可填写文件名。"
         )
     return (
