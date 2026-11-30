@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
+from hashlib import sha256
 from typing import Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -528,6 +529,8 @@ def prepare_pdf(
     text: str,
     filename: str,
     data: bytes,
+    *,
+    deal: Deal | None = None,
 ) -> tuple[str, WorkspaceActionProposal] | None:
     if not SAVE_PDF.search(text):
         return None
@@ -541,10 +544,14 @@ def prepare_pdf(
     )
     body = WorkspacePdfDraft(filename=filename, folder_id=folder.id if folder else None)
     place = folder.name if folder else "公司文件根目录"
-    return _summary(f"保存文件「{filename}」", [f"位置：{place}"]), _proposal(
+    changes = [f"位置：{place}"]
+    if deal:
+        changes.append(f"关联商机：{deal.title}")
+    return _summary(f"保存文件「{filename}」", changes), _proposal(
         "save_workspace_pdf",
         filename,
         body,
+        target_id=deal.id if deal else None,
     )
 
 
@@ -618,7 +625,19 @@ def apply(
             if payload is None:
                 raise APIError(409, "action_pdf_unavailable", "PDF 已失效，请重新添加。")
             draft = WorkspacePdfDraft.model_validate(body)
-            file = save_workspace_pdf(db, actor, payload, draft.filename, draft.folder_id)
+            file = None
+            if target:
+                file = db.scalar(select(WorkspaceFile).where(
+                    WorkspaceFile.workspace_id == actor.workspace_id,
+                    WorkspaceFile.private_to.is_(None),
+                    WorkspaceFile.folder_id == draft.folder_id,
+                    WorkspaceFile.filename == draft.filename,
+                    WorkspaceFile.digest == sha256(payload).hexdigest(),
+                ).order_by(WorkspaceFile.created_at, WorkspaceFile.id).limit(1))
+            if file is None:
+                file = save_workspace_pdf(db, actor, payload, draft.filename, draft.folder_id)
+            if target:
+                link_workspace_file(file.id, WorkspaceFileLink(kind="deal", id=target), actor, db)
             return (
                 f"/files?folder={file.folder_id}&selected={file.id}"
                 if file.folder_id

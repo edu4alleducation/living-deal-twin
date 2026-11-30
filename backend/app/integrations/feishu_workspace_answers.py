@@ -36,6 +36,7 @@ from app.db.models import (
     utc_now,
 )
 from app.db.workflows import EvidenceDocument, ProductDocument
+from app.db.workspace_files import WorkspaceFile
 from app.errors import APIError
 from app.integrations.due_diligence import MARKETS, market_key
 from app.integrations.providers import (
@@ -127,7 +128,7 @@ class WorkspaceQuery(StrictModel):
     refers_to_thread: bool = False
     current_fact: Literal[
         "none", "inspection", "quote", "missing", "summary", "deadline", "timeline",
-        "quote_overview",
+        "quote_overview", "status", "screening",
     ] = "none"
     quote_state: Literal["any", "blocked", "ready"] = "any"
     portfolio: bool
@@ -156,7 +157,7 @@ class WebsiteWorkspaceQuery(HomeWorkspaceQuery):
 class RecordedWebsiteQuery(WorkspaceQuery):
     """A local read-only question recognized before the remote router runs."""
 
-    lookup: Literal["portfolio", "compare", "blockers", "draft", "manual", "next", "priority", "packing_question"]
+    lookup: Literal["portfolio", "compare", "blockers", "draft", "manual", "next", "priority", "packing_question", "document"]
     head_m: str | None = None
 
 
@@ -169,6 +170,7 @@ class Source:
     product_sku: str | None = None
     for_followup: bool = True
     page_index: int | None = None
+    sections: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -178,6 +180,7 @@ class WorkspaceAnswer:
     sources: tuple[Source, ...] = ()
     priority: bool = False
     choices: tuple[str, ...] = ()
+    sections: tuple[tuple[str, str], ...] = ()
 
 
 ROUTER = """
@@ -309,6 +312,10 @@ def plan_workspace_question(
                 return fallback
     if allow_workspace_action and not pending_workspace_action and not waiting_investigations:
         local = _recorded_website_question(question, has_thread, history=history)
+        if local and local.lookup == "document":
+            return local
+        if fallback and fallback.current_fact in {"status", "screening", "inspection", "quote"}:
+            return fallback
         if local:
             return local
         if fallback and fallback.priority:
@@ -429,7 +436,11 @@ def _deal_question_fallback(question: str, has_thread: bool) -> WorkspaceQuery |
                 date_order="updated", current_fact="quote_overview",
             )
         for kind, cue in (
+            ("status", r"现在(?:是)?什么状态|目前(?:是)?什么状态|(?:走|做到|停在)哪一步|为什么结束|\b(?:current status|why was .{0,24}closed)\b"),
+            ("screening", r"(?:联系人|买方|制裁).{0,8}筛查.{0,10}(?:什么|结果|哪)|\bscreening (?:result|match)"),
             ("summary", DEAL_SUMMARY),
+            ("inspection", r"(?:验收|见证).{0,10}(?:排在|哪天|几点|什么时候)|when (?:is|was) (?:the )?inspection"),
+            ("quote", r"(?:现在|目前)(?:能|可以|可否)报价|\b(?:can we quote now|ready to quote)\b"),
             ("missing", MISSING_REQUIREMENT),
             ("deadline", r"报价.{0,10}(?:截止|最后期限).{0,12}(?:[?？]|哪|几)|quote deadline"),
             ("timeline", r"预计到货.{0,12}(?:[?？]|哪|几)|什么时候到货|expected arrival"),
@@ -455,6 +466,14 @@ def _recorded_website_question(
     ):
         return None
     value = unicodedata.normalize("NFKC", question)
+    filenames = list(dict.fromkeys(re.findall(
+        r"(?<![A-Za-z0-9_.-])[A-Za-z0-9][A-Za-z0-9_.-]{0,59}\.pdf\b", value, re.I
+    )))[:4]
+    if filenames and has_thread and re.search(r"\?|？|核对|对照|compare|summari[sz]e", value, re.I):
+        return RecordedWebsiteQuery(
+            sources=[], terms=filenames, lookup="document", refers_to_thread=True,
+            portfolio=False, date_order="updated",
+        )
     if re.search(r"起草.{0,10}问包装|draft.{0,35}ask.{0,12}pack", value, re.I) and any(
         re.search(r"胶合板|木(?:质)?包装|\bplywood\b", item.get("content", ""), re.I)
         for item in (history or [])[-5:]
@@ -858,6 +877,95 @@ def _recorded_blockers(db: Session, deal: Deal, question: str, chinese: bool) ->
     return "\n".join(f"• {line}" for line in lines[:4])
 
 
+DOCUMENT_ANSWER_CUES = (
+    (r"总管|单台|备用|\bparallel\b", r"common discharge header|\bstandby\b|individual curve"),
+    (r"报警|端子|\balarm\b", r"volt-free common alarm|\bTB\d+\.\d+\b|common alarm (?:contact|relay)"),
+    (r"收货|几台|合计|\breceiv", r"count check:|shipment line \d+:|commissioning .*separate"),
+    (r"木箱|底座|底脚|材料|标识|\bcrate\b", r"^(?:Crate ID|Crate identity|Package)$|\bsteel transport frame\b|\bpolymer runners\b|\btreatment (?:label|mark)\b"),
+    (r"验收|数据|\binspection\b", r"^(?:required duty|record both|record start|record controller|record flow)|held appointment"),
+    (r"保留|发货|关闭|\b(?:retain|dispatch)\b", r"\bbudget\b|\bretain.+quote\b|\bclose.+without dispatch\b"),
+)
+
+
+def _document_answer_excerpt(passage: str, question: str) -> str:
+    lines = passage.splitlines()
+    cues = [pattern for cue, pattern in DOCUMENT_ANSWER_CUES if re.search(cue, question, re.I)]
+    selected = {}
+    for pattern in cues:
+        for index, line in enumerate(lines):
+            if not re.search(pattern, line, re.I):
+                continue
+            following = lines[index + 1] if index + 1 < len(lines) else ""
+            if re.fullmatch(r"Crate ID|Crate identity|Package|Held appointment", line, re.I):
+                line = f"{line} · {following}"
+            elif (
+                not re.search(r"[.!?。]$|^TB\d+\.\d+\b", line, re.I)
+                and following and following[0].islower()
+            ):
+                line = f"{line} {following}"
+            if not any(line in prior for prior in selected):
+                selected.setdefault(line, None)
+    return "\n".join(list(selected)[:6])
+
+
+def _answer_named_deal_documents(
+    db: Session, identity: Identity, provider: ProviderClient, deal: Deal,
+    filenames: Sequence[str], question: str,
+) -> WorkspaceAnswer:
+    chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    files = db.scalars(select(WorkspaceFile).where(
+        WorkspaceFile.workspace_id == identity.workspace_id,
+        or_(WorkspaceFile.private_to.is_(None), WorkspaceFile.private_to == identity.user_id),
+        func.lower(WorkspaceFile.filename).in_([name.casefold() for name in filenames]),
+    )).all()
+    names = {name.casefold() for name in filenames}
+    sources = []
+    excerpts = []
+    for file in files:
+        if {"kind": "deal", "id": str(deal.id)} not in file.links:
+            continue
+        parsed = parse_pdf(file.data)
+        passage = "\n".join(page for _, page in parsed.pages)
+        if passage:
+            names.discard(file.filename.casefold())
+            excerpt = _document_answer_excerpt(passage, question)
+            if excerpt:
+                excerpts.append((file.filename, excerpt))
+            sources.append(Source(
+                AnalysisEvidence(file.id, file.filename, excerpt or passage[:1200]),
+                f"/files?selected={file.id}", file.filename,
+            ))
+    if names or not sources:
+        message = "商机下没有找到全部指定文件或可读取正文。" if chinese else (
+            "The deal is missing one of the named documents or its readable text."
+        )
+        return WorkspaceAnswer(message, sources=tuple(sources))
+    result = synthesize(
+        provider, question, [source.evidence for source in sources],
+        compact=True, workspace_answer=True, requested_document=True,
+    )
+    if result.status == "ok" and result.summary and result.evidence_ids:
+        cited = {str(item) for item in result.evidence_ids}
+        matched = tuple(source for source in sources if str(source.evidence.id) in cited)
+        if matched:
+            return WorkspaceAnswer(
+                result.summary, steps=tuple(item.text for item in result.suggestions),
+                sources=matched,
+            )
+    if excerpts:
+        label = "文件中的相关原文" if chinese else "Relevant passages from the documents"
+        quotes = "\n\n".join(
+            f"{filename}\n" + "\n".join(f"• {line}" for line in excerpt.splitlines())
+            for filename, excerpt in excerpts
+        )
+        return WorkspaceAnswer(f"{label}\n\n{quotes}", sources=tuple(sources))
+    return WorkspaceAnswer(
+        "已找到原件。暂时无法可靠地归纳文件内容，请打开原件核对。"
+        if chinese else "I found the source files. Open them to verify the details directly.",
+        sources=tuple(sources),
+    )
+
+
 def _answer_recorded_website(
     db: Session, identity: Identity, question: str, thread: Deal | None, plan: RecordedWebsiteQuery
 ) -> WorkspaceAnswer | None:
@@ -1016,6 +1124,8 @@ def _deal_sources(
     plan: WorkspaceQuery,
     thread: Deal | None,
     question: str,
+    *,
+    structured_progress: bool = False,
 ) -> list[Source]:
     subjects = [
         term
@@ -1071,7 +1181,7 @@ def _deal_sources(
     )
     orders = {}
     if plan.priority or plan.date_order in {"schedule", "arrival"} or plan.current_fact in {
-        "inspection", "timeline", "summary",
+        "inspection", "timeline", "summary", "status",
     }:
         workspace = db.get(Workspace, identity.workspace_id)
         if workspace:
@@ -1195,17 +1305,26 @@ def _deal_sources(
             )
             facts.extend(f"{row.status}: {row.explanation[:180]}" for row in relevant[:3])
         direct = None
+        sections = ()
         if not plan.portfolio and plan.current_fact != "none":
             direct = _recorded_fact(
                 db, plan.current_fact, deal, opportunity, delivery, order, question,
                 actions=actions,
             )
+            if (
+                structured_progress and plan.current_fact in {"status", "quote", "missing"}
+                and delivery.phase in {"review", "ongoing", "awaiting_buyer"}
+                and not trade_readiness(delivery, question, bool(re.search(r"[\u3400-\u9fff]", question)))
+            ):
+                chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+                direct, sections = _progress_sections(delivery, direct, chinese)
         sources.append(
             Source(
                 AnalysisEvidence(deal.id, deal.title, "\n".join(facts)),
                 f"/twins/{deal.id}",
                 deal.title,
                 direct_answer=direct,
+                sections=sections,
             )
         )
     if plan.portfolio:
@@ -1405,6 +1524,46 @@ def trade_readiness(delivery: DeliveryCase, question: str, chinese: bool) -> str
     return "\n".join(answers)
 
 
+def _progress_sections(
+    delivery: DeliveryCase, direct: str, chinese: bool,
+) -> tuple[str, tuple[tuple[str, str], ...]]:
+    pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
+    labels = {item.removeprefix("买方要求待审核：").removeprefix("补充") for item in pending}
+    approved = dict.fromkeys(
+        item.label for item in (delivery.packet.items if delivery.packet else [])
+        if item.status == "met" and not item.pending_evidence_review and item.label not in labels
+    )
+    pending = tuple(dict.fromkeys(
+        item for item in pending
+        if not (item.startswith("补充") and item.removeprefix("补充") in pending)
+    ))
+    if delivery.phase == "review" and pending:
+        if delivery.screening_hold:
+            direct = "名单筛查待人工复核，报价已暂停。" if chinese else "Quotation is on hold for screening review."
+        else:
+            direct = "报价前还有核验事项。" if chinese else "Some checks remain before quote approval."
+    elif delivery.phase == "ongoing" and pending:
+        direct = direct.split("\n\n履约中需重新核对", 1)[0] if chinese else (
+            direct.split("\n\nOpen checks during fulfillment", 1)[0]
+        )
+        if direct.startswith(("履约中需重新核对", "Open checks during fulfillment")):
+            direct = "订单已确认，待执行。" if chinese else "The order is confirmed and awaiting execution."
+        elif direct.startswith(("订单已确认，但", "The order is confirmed. New issues")):
+            direct = direct.splitlines()[0]
+    return direct, (
+        (
+            "已核对" if chinese else "Verified",
+            "\n".join(f"• {label}" for label in approved)
+            or ("暂无已通过的核验项。" if chinese else "No checks are recorded as passed."),
+        ),
+        (
+            "待处理" if chinese else "Still open",
+            "\n".join(f"• {label}" for label in pending)
+            or ("当前没有待核验事项。" if chinese else "No checks remain open."),
+        ),
+    )
+
+
 def _recorded_fact(
     db: Session,
     kind: str,
@@ -1417,6 +1576,40 @@ def _recorded_fact(
     actions: Sequence[str] = (),
 ) -> str:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if kind == "screening":
+        screening = db.scalars(
+            select(Finding).where(
+                Finding.workspace_id == deal.workspace_id,
+                Finding.deal_id == deal.id,
+                Finding.is_current.is_(True),
+                Finding.check_key.in_(("counterparty_person_screening", "counterparty_screening")),
+            ).order_by(Finding.check_key.desc())
+        ).all()
+        if not screening:
+            return "这单暂无名单筛查记录。" if chinese else "No watchlist screening results are recorded."
+        lines = [f"• {finding.explanation}" for finding in screening]
+        if delivery.screening_hold:
+            lines.append(
+                "先暂停报价，核对联系人身份、代表的公司及授权，再交合规负责人复核。"
+                if chinese else
+                "Keep quotation on hold. Verify the contact’s identity, company and authority before compliance review."
+            )
+        return "\n".join(lines)
+    if kind == "status":
+        if delivery.phase == "rejected":
+            reason = delivery.record.rejected.text if delivery.record.rejected else None
+            return "\n\n".join(filter(None, ["已结束。" if chinese else "The deal was closed.", reason]))
+        if delivery.phase == "completed":
+            return _recorded_fact(db, "timeline", deal, opportunity, delivery, order, question)
+        if delivery.phase == "ongoing":
+            lines = ["订单已确认，待执行。" if chinese else "The order is confirmed and awaiting execution."]
+            lines.append(_recorded_fact(db, "timeline", deal, opportunity, delivery, order, question))
+            if delivery.exceptions:
+                lines.append(_recorded_fact(db, "missing", deal, opportunity, delivery, order, question))
+            return "\n\n".join(lines)
+        if delivery.phase == "awaiting_buyer":
+            return "报价已批准，等待买方确认订单。" if chinese else "The quote was approved and is awaiting buyer confirmation."
+        return _recorded_fact(db, "quote", deal, opportunity, delivery, order, question)
     if kind in {"missing", "quote"}:
         trade = trade_readiness(delivery, question, chinese)
         if trade:
@@ -1455,6 +1648,8 @@ def _recorded_fact(
             if chinese else "This deal has no recorded quote deadline."
         )
     if kind == "missing":
+        if delivery.phase == "rejected":
+            return _recorded_fact(db, "status", deal, opportunity, delivery, order, question)
         pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
         if pending:
             heading = (
@@ -1470,8 +1665,6 @@ def _recorded_fact(
                     "This order is in fulfillment. No quote verification items are open."
                 )
             )
-        if delivery.phase == "rejected":
-            return "该商机已拒绝。" if chinese else "This deal was rejected."
         return "当前没有待补的报价核验项。" if chinese else "No quote verification items are open."
     if kind == "summary":
         lines = [deal.title]
@@ -1518,13 +1711,15 @@ def _recorded_fact(
         return inspection + suffix
     if kind == "quote":
         if delivery.phase == "rejected":
-            return "该商机已拒绝。" if chinese else "This deal was rejected."
+            return _recorded_fact(db, "status", deal, opportunity, delivery, order, question)
         if delivery.phase == "ongoing" and delivery.exceptions:
             prefix = "订单已确认，但有新问题需复核。\n" if chinese else (
                 "The order is confirmed. New issues require review.\n"
             )
             return prefix + _recorded_fact(db, "missing", deal, opportunity, delivery, order, question)
-        if delivery.phase in {"ongoing", "awaiting_buyer"}:
+        if delivery.phase == "ongoing":
+            return "报价已批准，订单已确认。" if chinese else "The quote was approved and the order is confirmed."
+        if delivery.phase == "awaiting_buyer":
             return "报价已批准。" if chinese else "The quote was approved."
         if delivery.blockers:
             blockers = "；".join(dict.fromkeys(delivery.blockers))[:450]
@@ -2229,6 +2424,7 @@ def answer_workspace(
     *,
     thread: Deal | None = None,
     plan: WorkspaceQuery | None = None,
+    structured_progress: bool = False,
 ) -> WorkspaceAnswer:
     plan = plan or plan_workspace_question(
         provider, question, thread is not None, defer_rate_limit=True,
@@ -2236,6 +2432,8 @@ def answer_workspace(
     if plan is None:
         return WorkspaceAnswer("工作区问答暂时不可用，请稍后重试。")
     if isinstance(plan, RecordedWebsiteQuery):
+        if plan.lookup == "document" and thread:
+            return _answer_named_deal_documents(db, identity, provider, thread, plan.terms, question)
         local = _answer_recorded_website(db, identity, question, thread, plan)
         if local is not None:
             return local
@@ -2292,7 +2490,9 @@ def answer_workspace(
 
     grouped = []
     if "deals" in plan.sources:
-        grouped.append(_deal_sources(db, identity, plan, thread, question))
+        grouped.append(_deal_sources(
+            db, identity, plan, thread, question, structured_progress=structured_progress,
+        ))
     if "knowledge" in plan.sources:
         grouped.append(
             _knowledge_sources(
@@ -2340,7 +2540,9 @@ def answer_workspace(
             else "No matching deals have a recorded quote deadline or upcoming delivery milestone."
         )
     if len(sources) == 1 and sources[0].direct_answer and not plan.public_topic:
-        return WorkspaceAnswer(sources[0].direct_answer, sources=(sources[0],))
+        return WorkspaceAnswer(
+            sources[0].direct_answer, sources=(sources[0],), sections=sources[0].sections,
+        )
     if not plan.portfolio and len(sources) > 1 and all(source.direct_answer for source in sources):
         chinese = bool(re.search(r"[\u3400-\u9fff]", question))
         return WorkspaceAnswer(

@@ -73,8 +73,8 @@ def reply(
 ) -> AssistantReply:
     if attachment:
         require_editor(actor)
-        if allow_workspace_action and deal is None and not confirmed_enquiry:
-            draft = workspace_chat_actions.prepare_pdf(db, actor, text, *attachment)
+        if allow_workspace_action and not confirmed_enquiry:
+            draft = workspace_chat_actions.prepare_pdf(db, actor, text, *attachment, deal=deal)
             if draft:
                 summary, proposal = draft
                 return AssistantReply(summary, {
@@ -221,6 +221,7 @@ def reply(
             )
     return _workspace_reply(feishu_workspace_answers.answer_workspace(
         db, actor, provider, text, thread=deal, plan=plan,
+        structured_progress=allow_workspace_action,
     ))
 
 
@@ -238,6 +239,9 @@ def _workspace_reply(answer: feishu_workspace_answers.WorkspaceAnswer) -> Assist
         answer.text,
         {
             "steps": list(answer.steps),
+            **({"sections": [
+                {"label": label, "text": text} for label, text in answer.sections
+            ]} if answer.sections else {}),
             **({"choices": choices} if choices else {}),
             "sources": [
                 {

@@ -122,6 +122,9 @@ def build_source(db, promotion):
         deal_row = db.get(Deal, deal)
         if phase == "rejected":
             deal_row.commercial_stage = "lost"
+        if phase == "ongoing":
+            deal_row.commercial_stage = "won"
+            deal_row.delivery = {"order": {"actor": str(user), "at": utc_now().isoformat()}}
         if phase == "completed":
             deal_row.delivery = {
                 "completion": {

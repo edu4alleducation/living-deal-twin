@@ -104,6 +104,15 @@
 }
 .replySection h3 { margin: 0; color: #f3f8ff; font-size: .875rem; font-weight: 650; }
 .messageOrigin, .messageFile { display: block; }
+a.messageFile {
+  width: fit-content;
+  max-width: 100%;
+  color: inherit;
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: .16em;
+}
 .messageOrigin { color: #b8c8dc; }
 .messageOrigin + *, .messageFile + * { margin-top: .32rem; }
 .replySources, .replyChoices {

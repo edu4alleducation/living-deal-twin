@@ -119,3 +119,48 @@ def test_website_german_research_links_authority_and_relevant_zhihu_only(test_da
         "https://single-market-economy.ec.europa.eu/sectors/mechanical-engineering/machinery_en",
         "https://www.zhihu.com/answer/1",
     ]
+
+
+def test_explicit_deal_status_and_screening_use_live_records():
+    provider = SimpleNamespace(analysis_ready=lambda: False)
+    for question, expected in (
+        ("这单现在是什么状态？现场验收排在什么时候？", "status"),
+        ("这单停在哪一步，为什么结束？", "status"),
+        ("联系人筛查返回了什么？需要我们人工确认哪几项？", "screening"),
+        ("现场验收排在哪天？", "inspection"),
+        ("现在能报价吗？还缺什么？", "quote"),
+    ):
+        plan = answers.plan_workspace_question(
+            provider, question, True, allow_workspace_action=True,
+        )
+        assert plan and plan.current_fact == expected
+
+
+def test_exact_deal_document_question_is_routed_without_provider():
+    provider = SimpleNamespace()
+    plan = answers.plan_workspace_question(
+        provider, "对照 LP-26-063-inspection-plan.pdf，实际验收还差什么？", True,
+        allow_workspace_action=True,
+    )
+    assert plan.lookup == "document"
+    assert plan.terms == ["LP-26-063-inspection-plan.pdf"]
+
+
+def test_progress_sections_keep_passed_and_open_checks_separate():
+    from app.services.delivery import DeliveryCase, DeliveryRecord, QuotePacket, QuotePacketItem
+
+    pending = ["安装或操作手册", "补充安装或操作手册"]
+    case = DeliveryCase(
+        revision=1, phase="review", record=DeliveryRecord(), blockers=pending,
+        packet=QuotePacket(
+            revision=1, blockers=pending, items=[
+                QuotePacketItem(label="出口合规", status="met", explanation="", evidence_ids=[]),
+                QuotePacketItem(
+                    label="安装或操作手册", status="met", explanation="", evidence_ids=[],
+                    pending_evidence_review=True,
+                ),
+            ],
+        ),
+    )
+    _, sections = answers._progress_sections(case, "旧的清单", True)
+    assert dict(sections) == {"已核对": "• 出口合规", "待处理": "• 安装或操作手册"}

@@ -149,7 +149,13 @@ def capture_baseline(db: Session, workspace_id: UUID, deal_ids: list[UUID]) -> N
             "captured_at": utc_now().isoformat(),
             "test_slots": workspace.test_slots,
             "conversations": [_serialize(row) for row in conversations],
-            "messages": [_serialize({**row, "payload": None}) for row in messages],
+            "messages": [
+                _serialize({
+                    **row,
+                    "payload": row["payload"] if row["details"].get("attachment_preview_only") else None,
+                })
+                for row in messages
+            ],
             "files": {
                 table.name: [
                     _serialize(row)

@@ -11,6 +11,15 @@ from app.errors import APIError
 from app.integrations.zhida import fallback_chat_title
 
 
+def consume_attachment(message: ConversationMessage, *, saved_file: str | None = None) -> None:
+    if saved_file:
+        message.details = {**message.details, "attachment_file_id": saved_file}
+        message.payload = None
+        return
+    if message.payload is not None:
+        message.details = {**message.details, "attachment_preview_only": True}
+
+
 def lock_workspace(db: Session, workspace_id: UUID) -> Workspace:
     workspace = db.scalar(
         select(Workspace)

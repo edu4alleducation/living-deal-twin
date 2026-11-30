@@ -334,6 +334,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
         const target = item.details?.deal_id;
         const linkedDeal = !dealId && typeof target === "string" && /^[0-9a-f-]{36}$/i.test(target) ? target : null;
         const assistant = item.role === "assistant";
+        const filename = typeof item.details?.filename === "string" ? item.details.filename : null;
+        const attachmentUrl = !assistant && item.channel === "web" &&
+          `/api/v1/chat/conversations/${feed.id}/attachments/${item.position}/file`;
         const attachmentPosition = item.details?.attachment_position;
         const confirmEnquiry = !dealId && threadId && item.details?.intake_confirmation === true
           && typeof attachmentPosition === "number";
@@ -344,7 +347,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
           <MessageAuthor assistant={assistant} slot={feed.mascot_slot} deal={Boolean(dealId)} />
           <div className={item.role === "user" ? styles.mine : styles.reply}>
             {item.channel === "feishu" && <small className={styles.messageOrigin}>来自飞书</small>}
-            {typeof item.details?.filename === "string" && <strong className={styles.messageFile}>{item.details.filename}</strong>}
+            {filename && (attachmentUrl
+              ? <a className={styles.messageFile} href={attachmentUrl} target="_blank" rel="noopener noreferrer">{filename}</a>
+              : <strong className={styles.messageFile}>{filename}</strong>)}
             {assistant ? <ReplyBody content={item.content} details={item.details} /> : item.content && <p>{item.content}</p>}
             <ReplySources details={item.details} linkedDeal={linkedDeal} />
             {assistant && feed.items.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&

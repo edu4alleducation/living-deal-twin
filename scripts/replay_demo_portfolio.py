@@ -17,6 +17,7 @@ from sqlalchemy import delete, make_url, select
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PDFS = ROOT / "output" / "pdf" / "portfolio-replay"
 DEFAULT_CATALOG = ROOT / "output" / "pdf" / "catalog-demo" / "Company library"
+PROJECT_RECORDS = DEFAULT_CATALOG.parent / "Portfolio documents"
 SUPPLIER = "Hualan Pump Systems Ltd."
 ROOT_FOLDER = "采购项目"
 SUPPLEMENTARY = ROOT / "output" / "pdf" / "website-demo" / "seed"
@@ -54,6 +55,36 @@ FOLLOW_UPS = {
     "LP-26-063": "这单柴油泵的验收记录里，买方还要求我们提供哪些内容？",
     "VW-26040": "采购说预算要重新审批了。现有选型和报价先帮我保留。",
     "VK-26105": "联系人筛查返回了什么？需要我们人工确认哪几项？",
+}
+CHAT_RECORDS = {
+    "MW-26041": (
+        ("MW-26041-buyer-clarification.pdf", "采购补了书面工况，三台并联的总管流量总算写清楚了。"),
+        ("MW-26041-market_import.pdf", "报关行先发了核对表，进口申报主体这一栏还要追。"),
+    ),
+    "NK-26118": (
+        ("NK-26118-flow-verification-addendum.pdf", "工程把参考机和供货机分开标了。我想留好停止报价的依据。"),
+    ),
+    "TC-26-087": (
+        ("HL-C90-english-operating-manual.pdf", "说明书找到了，现场要看公共报警接点那一节。"),
+        ("TC-26-087-delivery-release-1.pdf", "买方转来首批三台的放行单。"),
+        ("TC-26-087-delivery-release-2.pdf", "后面三台有单独的放行单，和首批分开留。"),
+        ("TC-26-087-goods-receipt.pdf", "收货人给了两批的合并签收单，调试记录之后再补。"),
+    ),
+    "RA-26-204": (
+        ("HL-F160-electric-manual-rev-b.pdf", "这是主泵的安装手册，稳压泵的资料别和它混。"),
+        ("RA-26-204-packing-list.pdf", "装箱清单补到了。箱号能和照片对上，处理标识还得让包装厂补拍。"),
+        ("RA-26-204-inspection-correspondence.pdf", "买方回了验收邮件，留一份改期沟通记录。"),
+    ),
+    "LP-26-063": (
+        ("LP-26-063-crate-initial.pdf", "包装厂先发了整箱照，底脚还看不清。"),
+        ("LP-26-063-crate-follow-up.pdf", "近照来了，是辅控附件箱的底脚。柴油泵在另一副底架上。"),
+        ("LP-26-063-purchase-confirmation.pdf", "采购确认书到了，留作订单依据。"),
+        ("LP-26-063-inspection-plan.pdf", "QA 把 12 月 2 日的现场验收计划发过来了，实际测试到时候再填。"),
+    ),
+    "VW-26040": (
+        ("VW-26040-buyer-pause.pdf", "采购正式发了暂缓函，先把之前的选型报价留着。"),
+        ("VW-26040-quotation.pdf", "这是买方要求保留的那版报价。"),
+    ),
 }
 PROVIDERS = (
     "ZHIHU_ACCESS_SECRET",
@@ -197,8 +228,11 @@ class Replay:
         }
 
     def document_path(self, filename):
-        primary = self.documents / filename
-        return primary if primary.is_file() else SUPPLEMENTARY / filename
+        return next(
+            (directory / filename for directory in (self.documents, SUPPLEMENTARY, PROJECT_RECORDS, DEFAULT_CATALOG)
+             if (directory / filename).is_file()),
+            self.documents / filename,
+        )
 
     def folder(self, name, parent=None):
         listing = self.request("GET", FILES, params={"folder_id": parent} if parent else {})
@@ -321,7 +355,9 @@ class Replay:
             if prior
             else self.message(chat, text=text)
         )
-        if prior and (not answer["content"] or "暂时不可用" in answer["content"]):
+        if prior and (not answer["content"] or any(
+            phrase in answer["content"] for phrase in ("暂时不可用", "暂时无法可靠地归纳文件内容")
+        )):
             answer = self.message(chat, text=text)
         if not answer["content"] or "暂时不可用" in answer["content"]:
             raise RuntimeError(f"Conversation {chat} could not answer this question: {text}")
@@ -495,6 +531,143 @@ class Replay:
             actor = Identity(owner.id, DEMO_WORKSPACE_ID, "owner", owner.auth_subject)
             retry_scan(db, actor, deal, self.provider)
 
+    def verify_question(self, chat, question, expected=(), *, document=None):
+        answer = self.question_once(chat, question)
+        content = "\n".join([answer["content"], *(
+            section["text"] for section in answer["details"].get("sections", [])
+        )])
+        if not all(fragment.casefold() in content.casefold() for fragment in expected):
+            raise RuntimeError(f"Unexpected answer to {question}: {answer['content']}")
+        if document and not any(
+            source["label"] == document for source in answer["details"].get("sources", [])
+        ):
+            raise RuntimeError(f"The answer did not cite {document}: {answer['content']}")
+        print(f"{question}\n{answer['content']}", flush=True)
+        return answer
+
+    def archive_chat_records(self, reference, deal, chat, folder):
+        for filename, note in CHAT_RECORDS.get(reference, ()):
+            caption = f"{note} 请保存到公司文件。文件夹：{reference}"
+            feed = self.chat_feed(chat)["items"]
+            sent = next(
+                (row for row in feed if row["role"] == "user" and row["content"] == caption), None,
+            )
+            if sent is None:
+                draft = self.message(chat, filename=filename, text=caption)
+                sent = next(row for row in self.chat_feed(chat)["items"] if row["content"] == caption)
+            else:
+                draft = self.wait_for_reply(chat, sent["position"])
+            if draft["details"].get("workspace_action"):
+                self.request("POST", f"{CHAT}/{chat}/workspace-actions/{draft['position']}/confirm")
+            result = self.client.get(f"{CHAT}/{chat}/attachments/{sent['position']}/file")
+            if not result.is_success or result.content != self.document_path(filename).read_bytes():
+                raise RuntimeError(f"{filename} could not be reopened from the user message.")
+            attached = self.request("GET", FILES, params={"folder_id": folder})["files"]
+            if not any(
+                row["filename"] == filename and {"kind": "deal", "id": deal} in row["links"]
+                for row in attached
+            ):
+                raise RuntimeError(f"{filename} was not saved and linked by the chat.")
+            print(f"{reference} uploaded, confirmed and reopened {filename}", flush=True)
+
+    def settle_open_requirements(self, reference, deal, folder):
+        route = f"{PREFIX}/deals/{deal}"
+        if reference == "MW-26041":
+            detail = self.read_deal(deal)
+            performance = next(
+                item for item in detail["requirements"]
+                if item["rule_type"] == "documented_minimum_performance"
+                and item["review_status"] != "superseded"
+            )
+            condition = "29 m head; total at the common discharge header with three duty pumps in parallel"
+            if condition not in performance["test_conditions"]:
+                self.request(
+                    "POST", f"{route}/requirements/{performance['id']}/review",
+                    json={
+                        "base_revision": detail["revision"],
+                        "decision": "correct",
+                        "reason": "买方书面澄清 MW-26041 / TC-01：总管 96 m³/h，29 m 扬程，三台并联，第四台备用。",
+                        "correction": {"conditions": [condition]},
+                    },
+                )
+            self.approve_requirements(deal)
+        if reference == "RA-26-204":
+            detail = self.read_deal(deal)
+            manual = next(item for item in detail["requirements"] if item["rule_type"] == "buyer_document")
+            filename = "HL-F160-electric-manual-rev-b.pdf"
+            self.store(folder, filename, deal)
+            if not any(row["is_current"] and row["check_key"] == "buyer_document_1"
+                       and row["status"] == "met" for row in detail["findings"]):
+                evaluated = self.client.post(
+                    f"{route}/requirements/{manual['id']}/evaluate-document",
+                    data={"base_revision": detail["revision"]}, files=self.file(filename),
+                )
+                if evaluated.status_code == 503 and evaluated.json().get("error", {}).get("code") == "feishu_analysis_retry":
+                    print(f"{reference} manual saved. Provider unavailable; manual verification remains open.", flush=True)
+                    return
+                evaluated.raise_for_status()
+                detail = evaluated.json()
+            if not any(row["is_current"] and row["check_key"] == "buyer_document_1"
+                       and row["status"] == "met" for row in detail["findings"]):
+                raise RuntimeError("The HL-F160 installation manual did not clear its requirement.")
+        if reference == "VK-26105":
+            self.approve_requirements(deal)
+
+    def continue_chat(self, reference, deal, chat, folder):
+        """Replay evidence review and question turns against the saved project."""
+        self.archive_chat_records(reference, deal, chat, folder)
+        def ask(question, expected=(), **kwargs):
+            return self.verify_question(chat, question, expected, **kwargs)
+        if reference == "MW-26041":
+            name = "MW-26041-buyer-clarification.pdf"
+            self.store(folder, name, deal)
+            ask(f"按 {name}，96 方到底是单台还是总管的？备用泵算不算进去？",
+                ("96", "29"), document=name)
+            self.settle_open_requirements(reference, deal, folder)
+            self.question_once(chat, "帮我写个简短邮件，请买方确认 EORI 和进口申报主体。")
+            ask("工况已审核。这单现在是什么状态，能发报价了吗？", ("进口合规", "实测"))
+        elif reference == "NK-26118":
+            ask("帮我对比 DT-96 的两条实测记录，30 米扬程下到底是哪两台机？",
+                ("107", "101", "105"), document="NK-26118-flow-verification.pdf")
+            ask("这单停在哪一步，为什么结束？", ("已结束", "101", "105"))
+        elif reference == "TC-26-087":
+            manual = "HL-C90-english-operating-manual.pdf"
+            receipt = "TC-26-087-goods-receipt.pdf"
+            for name in (manual, receipt):
+                self.store(folder, name, deal)
+            ask(f"请对照 {manual}，公共报警接点在哪个端子？", ("TB4",), document=manual)
+            ask(f"请对照 {receipt}，两批分别收了几台，合计几台？", ("3", "6"), document=receipt)
+            ask("两批收货资料我核对过了。这单现在是什么状态？", ("买方身份核实",))
+        elif reference == "RA-26-204":
+            name = "RA-26-204-crate-inspection.pdf"
+            self.store(folder, name, deal)
+            ask(f"请对照 {name}，木箱编号是什么？现在能确认处理标识吗？",
+                ("RA204-CR07",), document=name)
+            self.settle_open_requirements(reference, deal, folder)
+            ask("主泵手册已经归档。现在能报价吗？还缺什么？", ("买方身份核实", "IPPC"))
+        elif reference == "LP-26-063":
+            crate = "LP-26-063-crate-follow-up.pdf"
+            plan = "LP-26-063-inspection-plan.pdf"
+            for name in (crate, plan, "LP-26-063-purchase-confirmation.pdf"):
+                self.store(folder, name, deal)
+            ask(f"请对照 {crate}，近照是控制附件箱还是泵组底座？分别是什么材料？",
+                ("LP26063-CR02",), document=crate)
+            ask(f"请按 {plan} 核对一下，验收当天要记哪些数据？",
+                ("265",), document=plan)
+            ask("订单确认书和验收计划都归好了。这单现在是什么状态？现场验收排在什么时候？",
+                ("订单已确认", "12-02 13:00"))
+        elif reference == "VW-26040":
+            name = "VW-26040-buyer-pause.pdf"
+            self.store(folder, name, deal)
+            ask(f"请核对 {name}，买方让我们保留什么、还有什么不能安排？",
+                document=name)
+            ask("这单停在哪一步，为什么结束？", ("已结束", "预算"))
+        elif reference == "VK-26105":
+            self.settle_open_requirements(reference, deal, folder)
+            ask("联系人筛查结果具体匹配到了谁？接下来要人工确认哪几项？",
+                ("Vladimir Putin", "暂停报价", "OpenSanctions"))
+            ask("水泵工况审核过了。这单现在是什么状态？", ("OpenSanctions",))
+
     def run(self, project):
         ref = project.reference
         folder = self.folder(ref, self.folder(ROOT_FOLDER))
@@ -506,6 +679,7 @@ class Replay:
                 self.store(folder, path.name, deal)
             if ref == "VW-26040" and self.request("GET", f"{PREFIX}/deals/{deal}/delivery")["phase"] != "rejected":
                 self.decision(deal, "reject_deal", "买方书面确认预算暂停，请关闭当前询盘并保留报价。")
+            self.continue_chat(ref, deal, chat, folder)
             result = self.snapshot(ref, deal, chat)
             if result["phase"] != EXPECTED[ref]:
                 raise RuntimeError(f"{ref} expected {EXPECTED[ref]} but persisted {result['phase']}")
@@ -589,6 +763,7 @@ class Replay:
         # without silently approving any open requirement.
         for path in sorted(self.documents.glob(f"{ref}-*.pdf")):
             self.store(folder, path.name, deal)
+        self.continue_chat(ref, deal, chat, folder)
         result = self.snapshot(ref, deal, chat)
         if result["phase"] != EXPECTED[ref]:
             raise RuntimeError(f"{ref} expected {EXPECTED[ref]} but persisted {result['phase']}")
@@ -659,6 +834,8 @@ def main():
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
     parser.add_argument("--provider-env", type=Path)
     parser.add_argument("--case", choices=EXPECTED, action="append")
+    parser.add_argument("--continue-existing", action="store_true",
+                        help="Extend the existing seven cases without replaying intake.")
     parser.add_argument("--retry-seconds", default=60, type=int)
     parser.add_argument("--report", type=Path, required=True)
     args = parser.parse_args()
@@ -675,7 +852,8 @@ def main():
     from app.main import create_app
     from app.services.demo_reset import BASELINE, capture_baseline
 
-    initialize_catalog(catalog, documents)
+    if not args.continue_existing:
+        initialize_catalog(catalog, documents)
     report.parent.mkdir(parents=True, exist_ok=True)
     results = []
     with (
@@ -689,7 +867,17 @@ def main():
             if args.case and project.reference not in args.case:
                 continue
             try:
-                results.append(replay.run(project))
+                if args.continue_existing:
+                    ref = project.reference
+                    listing = replay.request("GET", f"{PREFIX}/deals", params={"limit": 100})
+                    title = f"{project.title} · {project.items[0][0]}"
+                    deal, = (row["id"] for row in listing["items"] if row["title"] == title)
+                    chat = replay.chat(deal)
+                    folder = replay.folder(ref, replay.folder(ROOT_FOLDER))
+                    replay.continue_chat(ref, deal, chat, folder)
+                    results.append(replay.snapshot(ref, deal, chat))
+                else:
+                    results.append(replay.run(project))
             except (OSError, RuntimeError) as error:
                 failures.append({"reference": project.reference, "status": "failed", "error": str(error)})
                 print(f"{project.reference} failed: {error}", flush=True)
@@ -704,6 +892,7 @@ def main():
                     for key, value in workspace.setup.items()
                     if key not in {BASELINE, "demo_reset_revisions"}
                 }
+                db.flush()
                 seeds = [UUID(row["deal_id"]) for row in results]
                 db.execute(delete(Deal).where(
                     Deal.workspace_id == workspace.id, Deal.id.not_in(seeds),
@@ -735,6 +924,15 @@ def main():
             for ref, original in before.items():
                 if replay.snapshot(ref, original["deal_id"], original["chat_id"]) != original:
                     raise RuntimeError(f"Reset changed the saved {ref} baseline.")
+                for item in original["messages"]:
+                    if item["role"] != "user" or "请保存到公司文件。" not in item["content"]:
+                        continue
+                    filename = item["details"]["filename"]
+                    attachment = replay.client.get(
+                        f"{CHAT}/{original['chat_id']}/attachments/{item['position']}/file"
+                    )
+                    if not attachment.is_success or attachment.content != replay.document_path(filename).read_bytes():
+                        raise RuntimeError(f"Reset changed the chat attachment {filename}.")
             print(
                 "All seven seeded Twins restored with the same evidence, "
                 "conversations and workflow results."

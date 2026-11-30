@@ -183,7 +183,9 @@ def process_one(db, settings, provider, *, position=None):
         or (result.details.get("intake_confirmation") and job.attempts < 4)
     )
     if not keep_pending_pdf:
-        job.payload = None
+        conversations.consume_attachment(
+            job, saved_file=result.details.get("assessment_file_id") if result and job.payload else None,
+        )
     db.commit()
     return True
 
@@ -229,6 +231,7 @@ def _choose_enquiry_workflow(db, settings, actor, provider, workspace, conversat
         or source.role != "user" or source.author_id != actor.user_id or source.pending_at is not None
         or source.position >= prompt.position or prompt.request_key != f"{source.request_key}:answer"
         or not isinstance(filename, str) or not source.payload
+        or source.details.get("attachment_preview_only")
         or (marker and not source.request_key.endswith(f":{UUID(hex=marker['reference'])}"))
     ):
         return stale
@@ -238,7 +241,7 @@ def _choose_enquiry_workflow(db, settings, actor, provider, workspace, conversat
         (filename, source.payload), workspace, confirmed_enquiry=True, workflow_key=key,
     )
     if not result.details.get("intake_confirmation"):
-        source.payload = None
+        conversations.consume_attachment(source, saved_file=result.details.get("assessment_file_id"))
     return deal_assistant.AssistantReply(result.text, {
         **result.details, "attachment_position": source.position,
     })

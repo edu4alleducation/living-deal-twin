@@ -525,3 +525,34 @@ def test_home_chat_keeps_private_deal_and_opportunity_titles_out_of_public_searc
         assert client.get(url).json()["items"][-1]["role"] == "assistant"
 
     assert queries == [neutral]
+
+
+def test_sent_pdf_is_viewable_after_worker_finishes(client, test_database, monkeypatch):
+    from app.config import Settings
+    from app.services.conversation_worker import process_one
+    from app.services.deal_assistant import AssistantReply
+    from tests.test_feishu import _text_pdf
+
+    monkeypatch.setattr(
+        "app.services.deal_assistant.reply", lambda *args, **kwargs: AssistantReply("已读取"),
+    )
+    pdf = _text_pdf(["Signed shipping record"])
+    origin = "/api/v1/chat/conversations"
+    thread = client.post(f"{origin}/new-home").json()["id"]
+    sent = client.post(
+        f"{origin}/{thread}/messages", data={"request_id": str(uuid.uuid4())},
+        files={"file": ("验收记录.pdf", pdf, "application/pdf")},
+    )
+    assert sent.status_code == 202
+    position = sent.json()["items"][-1]["position"]
+    preview = f"{origin}/{thread}/attachments/{position}/file"
+    with test_database.factory() as db:
+        assert process_one(db, Settings(), None, position=position)
+    response = client.get(preview)
+    assert response.status_code == 200
+    assert response.content == pdf
+    assert response.headers["content-disposition"].startswith("inline;")
+    assert client.post(f"{origin}/{thread}/attachments/{position}/confirm-enquiry").status_code == 409
+    other = Identity(uuid.uuid4(), DEMO_WORKSPACE_ID, "viewer", "other")
+    app.dependency_overrides[get_current_identity] = lambda: other
+    assert client.get(preview).status_code == 404

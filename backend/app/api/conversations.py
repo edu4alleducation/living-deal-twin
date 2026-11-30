@@ -1,8 +1,11 @@
 from datetime import datetime
+import re
 from typing import Annotated, Literal
+from urllib.parse import quote
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, Query, UploadFile
+from fastapi.responses import Response
 from pydantic import Field, StringConstraints, ValidationError
 from sqlalchemy import and_, delete, select
 from sqlalchemy.orm import Session
@@ -77,7 +80,10 @@ def feed(db, row, actor, before=None):
                 content=item.content,
                 details={
                     key: value for key, value in item.details.items()
-                    if key not in {"action_proposal", "action_question", "chat_title"}
+                    if key not in {
+                        "action_proposal", "action_question", "chat_title",
+                        "attachment_preview_only", "attachment_file_id",
+                    }
                     and (key != "workspace_action" or item.author_id == actor.user_id)
                 },
                 created_at=item.created_at,
@@ -154,13 +160,14 @@ def confirm_workspace_action(
         if (
             not source or source.conversation_id != row.id or source.author_id != actor.user_id
             or f"{source.request_key}:answer" != message.request_key
+            or source.details.get("attachment_preview_only")
         ):
             raise APIError(409, "action_pdf_unavailable", "PDF 已失效，请重新添加。")
     path = workspace_chat_actions.apply(
         db, actor, settings, proposal, key, payload=source.payload if source else None,
     )
     if source:
-        source.payload = None
+        conversations.consume_attachment(source)
     message.details = {
         name: value for name, value in message.details.items()
         if name not in {"workspace_action", "action_proposal"}
@@ -541,6 +548,57 @@ def share_deal_message(
     return FeishuLinkReceipt(job_id=job_id)
 
 
+@router.get("/conversations/{conversation_id}/attachments/{position}/file", response_class=Response)
+def chat_attachment(
+    conversation_id: UUID,
+    position: int,
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    from app.api.workspace_files import download_file
+    from app.api.workflows import download_document
+
+    row = conversations.get_conversation(db, actor, conversation_id)
+    message = db.get(ConversationMessage, position)
+    filename = message.details.get("filename") if message else None
+    if (
+        message is None or message.conversation_id != row.id or message.role != "user"
+        or message.channel != "web" or not isinstance(filename, str)
+    ):
+        raise APIError(404, "attachment_not_found", "附件已失效。")
+    if data := message.payload:
+        return Response(data, media_type="application/pdf", headers={
+            "Content-Disposition": "inline; filename*=UTF-8''" + quote(filename, safe=""),
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'; sandbox",
+        })
+    if file_id := message.details.get("attachment_file_id"):
+        return download_file(UUID(file_id), inline=True, actor=actor, db=db)
+
+    # Older uploads retained their accepted evidence or enquiry file.
+    if row.deal_id and message.request_key.startswith("web:enquiry-intake:"):
+        file_id = UUID(message.request_key.removeprefix("web:enquiry-intake:"))
+        return download_file(file_id, inline=True, actor=actor, db=db)
+    reply = db.scalar(select(ConversationMessage).where(
+        ConversationMessage.conversation_id == row.id,
+        ConversationMessage.request_key == f"{message.request_key}:answer",
+        ConversationMessage.role == "assistant",
+    ))
+    if reply:
+        file_id = reply.details.get("assessment_file_id")
+        if isinstance(file_id, str):
+            return download_file(UUID(file_id), inline=True, actor=actor, db=db)
+        for source in reply.details.get("sources", []):
+            document = re.fullmatch(
+                rf"/api/v1/deals/{row.deal_id}/documents/([0-9a-f-]{{36}})/file",
+                source.get("url", ""),
+            )
+            if row.deal_id and document and source.get("label") == filename:
+                return download_document(row.deal_id, UUID(document[1]), identity=actor, db=db)
+    raise APIError(404, "attachment_not_found", "此附件的原件已不可用。")
+
+
 @router.post(
     "/conversations/{conversation_id}/attachments/{position}/confirm-enquiry",
     response_model=ConversationFeed,
@@ -575,7 +633,7 @@ def confirm_enquiry(
         )
     )
     if previous is None:
-        if not source.payload or source.pending_at is not None:
+        if not source.payload or source.pending_at is not None or source.details.get("attachment_preview_only"):
             raise APIError(409, "attachment_not_ready", "此附件当前无法确认。")
         message = ConversationMessage(
             conversation_id=row.id,
@@ -591,7 +649,7 @@ def confirm_enquiry(
             pending_at=utc_now(),
         )
         db.add(message)
-        source.payload = None
+        conversations.consume_attachment(source)
         db.flush()
         previous = message.position
     db.commit()
