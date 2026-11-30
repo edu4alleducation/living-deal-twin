@@ -626,13 +626,17 @@ def test_web_requirement_report_evaluates_without_a_feishu_thread(webhooks):
     assert current["status"] == "met"
 
 
-def test_task_guidance_reads_current_evidence_requirements_without_sending_a_message(webhooks):
+@pytest.mark.parametrize("includes_sanctions", [True, False])
+def test_task_guidance_reads_current_evidence_requirements_without_sending_a_message(webhooks, includes_sanctions):
     client, *_, sessions = webhooks
+    topics = "制裁名单、政治公众人物 PEP" if includes_sanctions else "政治公众人物 PEP"
     with sessions.begin() as db:
         deal, _ = setup_deal(db, checks=[
             Check("market_import", "import", "unresolved", "尚未确认进口申报方。"),
+            Check("counterparty_screening", "screening", "unresolved",
+                  "筛查服务未返回结果，待重试 · 查询对象 Example Company。"),
             Check("counterparty_person_screening", "screening", "unresolved",
-                  "发现候选匹配：Example Person（制裁名单、政治公众人物 PEP）。请核对身份和名单记录。"),
+                  f"发现候选匹配：Example Person（{topics}）。请核对身份和名单记录。"),
         ])
         deal_id = str(deal.id)
         task = next(label for label in case_view(db, deal).blockers if label.startswith("P100 ·"))
@@ -648,9 +652,12 @@ def test_task_guidance_reads_current_evidence_requirements_without_sending_a_mes
     assert all(term in guidance(task) for term in ("P100", "105 m³/h", "30 m", "实测"))
     assert all(term in guidance("进口合规") for term in ("进口申报方", "商品编码", "书面"))
     screening = guidance("OpenSanctions 筛查 · 买方联系人")
-    assert all(term in screening for term in ("Example Person", "政治公众人物 PEP", "制裁名单", "出生日期"))
-    assert "尚未确认" in screening
-    assert all(term in screening for term in ("请回复", "确认匹配", "排除匹配", "无法确认"))
+    assert all(term in screening for term in ("Example Person", "政治公众人物 PEP", "出生日期"))
+    assert all(term in screening for term in ("尚未确认", "额外核验", "请回复", "合规负责人"))
+    assert ("暂缓报价" in screening) == includes_sanctions
+    assert all(term not in screening for term in ("确认匹配", "排除匹配", "无法确认", "接受风险"))
+    retry = guidance("OpenSanctions 筛查 · 买方企业")
+    assert "重新运行筛查" in retry and "暂缓报价" not in retry
     assert "请回复文件名和实测数据所在页码" in guidance(task)
     assert "当前" in guidance("不存在的待处理事项")
     assert client.get(f"{route}/{thread}").json()["items"] == before

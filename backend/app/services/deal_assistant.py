@@ -307,10 +307,15 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
             if task == SCREENING_LABELS["counterparty_person_screening"]
             else "企业法定名称、注册地和登记编号或 LEI"
         )
-        return (
-            f"{result}。尚未确认是同一对象。请核对{identifiers}。\n"
-            "请回复「确认匹配」「排除匹配」或「无法确认」，并说明依据，交合规负责人复核。"
-        )
+        guidance = [f"{result}。尚未确认候选记录是否对应本商机的对象。"]
+        if "政治公众人物 PEP" in result or "政治人物" in result:
+            guidance.append("政治身份提示需要额外核验。仅凭此身份仍可在完成适用核验后继续交易。")
+        if "制裁名单" in result:
+            guidance.append("候选记录涉及制裁。请暂缓报价，由合规负责人核对身份及适用限制，决定是否可以继续。")
+        else:
+            guidance.append("请合规负责人复核候选记录和本次交易的适用要求，再决定是否可以继续。")
+        guidance.append(f"请回复已核实的{identifiers}，并附来源或文件名及页码。")
+        return "\n".join(guidance)
     matches = _task_requirements(db, deal, task)
     if len(matches) > 1:
         return "有多项要求符合。请选中具体型号或工况对应的待处理项。"
