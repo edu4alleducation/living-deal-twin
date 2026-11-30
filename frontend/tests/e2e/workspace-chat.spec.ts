@@ -171,6 +171,44 @@ test("checklist entries open their matching Twin findings", async ({ page }) => 
     .toHaveAttribute("aria-expanded", "true");
 });
 
+test("a Zhihu decision can be approved in the chat and shows the updated checklist", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000321";
+  const findingId = "00000000-0000-4000-8000-000000000343";
+  const label = "知乎负面新闻 · 买方联系人";
+  let approved = false;
+  const delivery = () => ({
+    revision: approved ? 2 : 1, phase: "review", record: {}, blockers: approved ? [] : [label],
+    waivable_risks: approved ? {} : { [findingId]: "people_adverse_news" },
+    packet: { items: [{ label, finding_id: findingId }] },
+  });
+  const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [{
+    role: "assistant", channel: "web", position: approved ? 2 : 1,
+    content: approved ? "已记录复核决定。" : "报价前还有核验事项。",
+    details: { sections: [{ label: approved ? "已批准继续" : "待处理", text: `• ${label}` }] },
+  }] });
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: delivery() }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery/risk`, route => {
+    expect(route.request().postDataJSON()).toMatchObject({ base_revision: 1, finding_id: findingId });
+    approved = true;
+    return route.fulfill({ json: delivery() });
+  });
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}`, route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}/task-guidance?*`, route => route.fulfill({
+    json: { text: "检索对象：Frieda Altmann。已完成的检索未发现同名线索。" },
+  }));
+  await page.goto(`/?deal=${dealId}`);
+  await page.getByRole("button", { name: label, exact: true }).click();
+  await expect(page.getByText(/检索对象：Frieda Altmann/)).toBeVisible();
+  await page.getByRole("button", { name: "暂不批准", exact: true }).click();
+  expect(approved).toBe(false);
+  await page.getByRole("button", { name: label, exact: true }).click();
+  await page.getByRole("button", { name: "批准继续", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "已批准继续", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "商机详情" })).toHaveCount(0);
+});
+
 test("the task drawer is the homepage entry point for existing deals", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   await page.route("**/api/v1/chat/conversations", route => {

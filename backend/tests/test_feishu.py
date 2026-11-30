@@ -2222,7 +2222,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
         assert all(action["state"] == "completed" for action in deal["actions"])
         ask("needed_after_clearance", 0)
         approved = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
-            "base_revision": initial_revision + 2, "decision": "approve_quote",
+            "base_revision": _accept_pending_news(client, twin)["revision"], "decision": "approve_quote",
         })
         assert approved.status_code == 200 and approved.json()["phase"] == "awaiting_buyer"
         return
@@ -2266,6 +2266,20 @@ def _release_queued_retry(sessions, *, minimum_wait):
         wait = job.available_at.replace(tzinfo=utc_now().tzinfo) - utc_now()
         assert wait.total_seconds() >= minimum_wait
         job.available_at = utc_now()
+
+
+def _accept_pending_news(client, deal_id):
+    path = f"/api/v1/deals/{deal_id}/delivery"
+    view = client.get(path).json()
+    for finding_id in view["waivable_risks"]:
+        response = client.post(path + "/risk", json={
+            "base_revision": view["revision"], "finding_id": finding_id,
+            "reason": "Reviewed the scope of the saved search.",
+        })
+        assert response.status_code == 200, response.json()
+        view = response.json()
+    client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
+    return view
 
 
 def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, deliveries):
@@ -2363,6 +2377,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
             ).order_by(FeishuInbox.finished_at.desc()).limit(1))
             assert sent.parameters["reply_to"] == thread
 
+    _accept_pending_news(client, twin)
     decision(twin, "confirm_buyer", "quote_approval_required", 409)
     def at(day, hour):
         return f"2026-11-{day:02d}T{hour:02d}:00:00+08:00"
@@ -3180,8 +3195,8 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
     ])
     ready = upload("confirmed_declarant", confirmation, thread)["content"]
     assert "进口清关资料已核对" in ready
-    assert "核验已完成，请在网页批准报价" in ready
-    approval = client.get(path + "/delivery").json()
+    assert "知乎负面新闻 · 买方企业" in ready
+    approval = _accept_pending_news(client, deal)
     assert not approval["blockers"], approval
 
     settings.packaging_lead = False

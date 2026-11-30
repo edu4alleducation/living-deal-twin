@@ -6,11 +6,13 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { components } from "@/lib/generated/api";
+import type { Requirement, RequirementReview } from "@/lib/product-api/types";
 import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { Icon } from "./ui";
 import { DealChatActions } from "./deal-chat-actions";
-import { useDeliveryCase } from "./delivery-workspace";
+import { TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
+import { RequirementReviewForm } from "./twin-detail-sections";
 import { useSession } from "./app-shell";
 import { ReplyBody, ReplyChoices, ReplySources, type ReplyChoice } from "./workspace-chat-reply";
 import styles from "./workspace-chat.module.css";
@@ -30,6 +32,7 @@ type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkit
 const Chat = createContext({ launch: () => {} });
 const CHECKLIST_PROMPT = "这单还需要什么？";
 const EXECUTION_PROMPT = "这单的执行计划是什么？";
+const tradeTaskKeys = { "买方身份核实": "counterparty_identity", "出口合规": "market_export", "进口合规": "market_import" } as const;
 const buyerRecordedTime = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",
@@ -84,11 +87,10 @@ function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: n
   </div>;
 }
 
-function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding, onReviewRisk }: {
+function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding }: {
   threadId: string; task: string; guidanceId: string; disabled: boolean; onRemove: () => void;
   onApprove?: () => void;
   onViewFinding?: () => void;
-  onReviewRisk?: () => void;
 }) {
   const [guidance, setGuidance] = useState("");
   useEffect(() => {
@@ -107,9 +109,6 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprov
         {guidance || "正在读取任务要求…"}
       </div>
       {onViewFinding && <button type="button" className={styles.findingLink} onClick={onViewFinding}>查看核验记录</button>}
-      {onReviewRisk && <div className={styles.taskDecision}>
-        <button type="button" disabled={disabled} onClick={onReviewRisk}>记录复核决定</button>
-      </div>}
       {guidance && onApprove && <div className={styles.taskDecision}>
         <button type="button" disabled={disabled} onClick={onApprove}>批准继续</button>
         <button type="button" disabled={disabled} onClick={onRemove}>暂不批准</button>
@@ -139,6 +138,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [draft, setDraft] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [task, setTask] = useState("");
+  const [requirements, setRequirements] = useState<Requirement[]>([]);
   const taskGuidanceId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -177,6 +177,14 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     const findingId = findingTargets.get(label);
     return findingId && onViewDeal ? () => onViewDeal(undefined, findingId) : undefined;
   }
+  const selectedFinding = findingTargets.get(task);
+  const newsReview = selectedFinding && delivery?.waivable_risks?.[selectedFinding] ? selectedFinding : null;
+  const requirementReview = requirements.find(item =>
+    item.review_status === "proposed" && task === `买方要求待审核：${item.label}`);
+  const tradeReview = delivery?.trade_reviews?.find(item => item.document_id &&
+    item.key === tradeTaskKeys[task as keyof typeof tradeTaskKeys]);
+  const canReviewTrade = session?.role === "owner" ||
+    (session?.role === "editor" && session.user.id === delivery?.trade_reviewer_id);
   const advance = !deliveryError && session?.role && session.role !== "viewer" && delivery
     ? delivery.phase === "review" && !delivery.screening_hold && !delivery.blockers.length ? "批准报价"
       : delivery.phase === "awaiting_buyer" ? "记录买方接受"
@@ -194,14 +202,18 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const replying = busy || Boolean(feed?.items.some(item => item.pending));
   const fresh = !dealId && !savedId;
 
-  async function approveScreening() {
-    if (!dealId || !delivery || !screeningCheck || !threadId || replying) return;
+  async function approveTask() {
+    if (!dealId || !delivery || !threadId || replying) return;
+    const approval = screeningCheck
+      ? () => productApi.approveScreening(dealId, { base_revision: delivery.revision, check: screeningCheck })
+      : newsReview ? () => productApi.acceptDeliveryRisk(dealId, {
+        base_revision: delivery.revision, finding_id: newsReview, reason: "在商机对话中批准继续。",
+      }) : null;
+    if (!approval) return;
     setBusy(true);
     setError("");
     try {
-      const updated = await productApi.approveScreening(dealId, {
-        base_revision: delivery.revision, check: screeningCheck,
-      });
+      const updated = await approval();
       setDelivery(updated);
       setTask("");
       request.current = null;
@@ -210,6 +222,38 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     } catch (reason) {
       setError(actionText(reason));
       retryDelivery();
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!dealId || !task.startsWith("买方要求待审核：")) return;
+    let current = true;
+    void productApi.getDeal(dealId).then(result => {
+      if (current) setRequirements(result.requirements);
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [dealId, task, delivery?.revision]);
+
+  async function reviewRequirement(requirement: Requirement, review: Omit<RequirementReview, "base_revision">) {
+    if (!dealId || !threadId || !delivery || replying) return false;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await productApi.reviewRequirement(dealId, requirement.id, {
+        ...review, base_revision: delivery.revision,
+      });
+      setRequirements(updated.requirements);
+      setTask("");
+      onMutation?.();
+      retryDelivery();
+      setFeed(await productApi.getConversation(threadId));
+      return true;
+    } catch (reason) {
+      setError(actionText(reason));
+      retryDelivery();
+      return false;
     } finally {
       setBusy(false);
     }
@@ -524,9 +568,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       {task && threadId && !reportDelay && <SelectedTask key={task} threadId={threadId} task={task}
         guidanceId={taskGuidanceId} disabled={replying}
         onViewFinding={openFinding(task)}
-        onReviewRisk={session?.role === "owner" && onViewDeal && delivery?.waivable_risks?.[findingTargets.get(task) ?? ""]
-          ? () => onViewDeal("delivery") : undefined}
-        onApprove={screeningCheck && session?.role === "owner" ? () => void approveScreening() : undefined}
+        onApprove={(screeningCheck || newsReview) && session?.role === "owner" ? () => void approveTask() : undefined}
         onRemove={() => { request.current = null; setTask(""); }} />}
       {file && <div className={styles.attachment}>{file.name}
         <button type="button" disabled={busy} onClick={() => { request.current = null; setFile(null); }} aria-label="移除附件">×</button>
@@ -566,6 +608,23 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </svg>
         </button>}
     </form>
+    {dealId && delivery && threadId && !reportDelay && requirementReview && session && session.role !== "viewer" &&
+      <div className={styles.taskReviewPanel}>
+        <RequirementReviewForm key={requirementReview.id} requirement={requirementReview}
+          busy={replying} onReview={reviewRequirement} />
+      </div>}
+    {dealId && delivery && threadId && !reportDelay && tradeReview && canReviewTrade &&
+      <div className={styles.taskReviewPanel}>
+        <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}
+          revision={delivery.revision} canUpload={false} canReview inline
+          onEvidence={id => window.open(`/api/v1/deals/${dealId}/documents/${id}/file`, "_blank", "noopener,noreferrer")}
+          onChange={updated => {
+            setDelivery(updated);
+            setTask("");
+            onMutation?.();
+            void productApi.getConversation(threadId).then(setFeed).catch(reason => setError(actionText(reason)));
+          }} />
+      </div>}
     {dealId && !reportDelay && (advance && onViewDeal || shortcut) && <div className={styles.shortcuts}>
       {advance && onViewDeal ? <button type="button" className={styles.advance}
         onClick={() => onViewDeal("delivery")}>{advance}</button>

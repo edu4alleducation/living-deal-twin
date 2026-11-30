@@ -553,7 +553,7 @@ function RequirementsSection({
   </>;
 }
 
-function RequirementReviewForm({ requirement, busy, onReview }: { requirement: Requirement; busy: boolean; onReview: ReviewRequirement }) {
+export function RequirementReviewForm({ requirement, busy, onReview }: { requirement: Requirement; busy: boolean; onReview: ReviewRequirement }) {
   const [decision, setDecision] = useState<ReviewInput["decision"] | null>(null);
   const [reason, setReason] = useState("");
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -779,13 +779,15 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
     const item = packetByFinding.get(finding.id);
     const badge = item?.checklist_status ? checklistBadges[item.checklist_status] : null;
     const checklistTitle = item && item.label !== "其他核验记录" ? item.label : title;
-    const showFindingBadge = !badge || (badge === checklistBadges.verified &&
-      (screeningKeys.has(finding.check_key) || newsKeys.has(finding.check_key)));
+    const noNewsLeads = newsKeys.has(finding.check_key) &&
+      finding.status === "met" && Boolean(finding.zhihu_search_evidence_id);
+    const showFindingBadge = !badge || noNewsLeads ||
+      (badge === checklistBadges.verified && screeningKeys.has(finding.check_key));
     const open = expandedIds.has(finding.check_key);
     const detailId = `risk-${finding.id}`;
     const evidenceIds = finding.evidence_ids ?? [];
     const newsLeadIds = new Set(item?.news_search?.leads.map(lead => lead.evidence_id));
-    const explanation = displayBusinessText(finding.explanation);
+    const explanation = displayBusinessText(item?.explanation ?? finding.explanation);
     const zhihuSummary = newsKeys.has(finding.check_key) && finding.zhihu_search_evidence_id &&
       explanation && !explanation.includes("知乎");
     return <article key={finding.check_key} id={`finding-${finding.id}`} className={styles.riskCard} data-open={open}>

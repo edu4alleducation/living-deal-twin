@@ -301,7 +301,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
         return "这项已不在当前待处理清单中。请查看最新清单。"
     if task.startswith("买方要求待审核："):
         return (
-            "对照买方询盘原文，在商机中确认或修正这项要求。\n"
+            "对照买方询盘原文，在对话里接受、修正或拒绝这项要求。\n"
             "请回复「同意原要求」或「需要更正」，并附原文页码和拟更正内容。"
         )
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
@@ -313,10 +313,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
             f"• {lead.title_zh or lead.title}" + (f"（{lead.publisher}）" if lead.publisher else "")
             for lead in search.leads[:2]
         ] if search else []
-        return (
-            "\n".join([item.explanation, *leads,
-                       "请打开核验记录核对来源及所涉对象。工作区所有者可在「报价与交付」记录复核决定。"])
-        )
+        return "\n".join([item.explanation, *leads, "请核对检索范围，再决定是否批准继续处理商机。"])
     trade_instructions = {
         "进口合规": ("买方或报关行的书面核对资料", "本批货物的进口申报方、商品编码和适用的进口限制或许可证"),
         "出口合规": ("本批货物的出口核对资料", "出口方、商品编码和适用的出口限制或许可证"),
@@ -327,7 +324,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
         for review in view.trade_reviews:
             if CHECK_LABELS[review.key] == task and review.filename:
                 return (f"已收到《{review.filename}》。请复核其中是否列明{fields}。\n"
-                        "请回复「建议采纳」或「需补资料」并说明依据，由负责人在商机中确认。")
+                        "有复核权限的成员可在对话里填写依据并记录结果。")
         guidance = f"上传{document}，列明{fields}。"
         reason = item.explanation if item else ""
         if len(reason) <= 160:
@@ -341,15 +338,18 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
         decision = "是否批准结束此项筛查待办，继续处理商机？"
         if not item or not item.explanation:
             return f"暂无已保存的筛查结果。建议先运行筛查。\n{decision}"
-        result = item.explanation.removeprefix("有效期已过。").split("。", 1)[0].split(" · 查询对象", 1)[0]
+        explanation = item.explanation.removeprefix("有效期已过。")
+        result = explanation.split("。", 1)[0].split(" · 查询对象", 1)[0]
+        subject = explanation.partition(" · 查询对象 ")[2].partition(" · ")[0]
+        subject_line = f"查询对象：{subject}。" if subject else ""
         if "待重试" in result:
-            return f"{result}。建议重新运行筛查。\n{decision}"
+            return "\n".join(filter(None, (subject_line, f"{result}。建议重新运行筛查。", decision)))
         identifiers = (
             "姓名、出生日期、国籍及其与买方的关系"
             if task == SCREENING_LABELS["counterparty_person_screening"]
             else "企业法定名称、注册地和登记编号或 LEI"
         )
-        guidance = [f"{result}。"]
+        guidance = [part for part in (subject_line, f"{result}。") if part]
         if item.status == "stale":
             guidance.append("该筛查记录已过期，建议重新筛查。")
         elif result.startswith("发现候选匹配"):

@@ -232,8 +232,9 @@ def zhihu_risk_search(
     queries = (f'"{name}" {legal_terms}', f'"{name}" {political_terms}')
     searches = [provider.zhihu(query, 6, global_search=True) for query in queries]
     completed = [result for result in searches if result.status in {"ok", "no_results"}]
+    subject_note = f"检索对象：{name}（买方联系人）。" if person else ""
     if not completed:
-        return Check(key, key, "unresolved", "知乎检索未完成，重新提交同一份询盘可重试。")
+        return Check(key, key, "unresolved", subject_note + "知乎检索未完成，重新提交同一份询盘可重试。")
 
     titles = {item.source_url or item.external_id: item for result in completed
               for item in result.items if _title_contains(item.title, name)}
@@ -258,6 +259,7 @@ def zhihu_risk_search(
     partial = len(completed) != len(queries)
     if partial:
         message += "部分查询未完成，重新提交同一份询盘可重试。"
+    message += subject_note
     latest = max(completed, key=lambda result: result.retrieved_at)
     receipt = (
         f"知乎全网检索：{name}。范围：黑名单、刑事与监管记录、负面新闻、政治关联。"

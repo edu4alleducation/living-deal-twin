@@ -92,6 +92,7 @@ def test_zhihu_risk_search_records_search_without_attributing_results(status, ti
 
     finding = zhihu_risk_search(Search(), "Example Buyer", person=True)
     assert finding.status == expected
+    assert "Example Buyer（买方联系人）" in finding.text
     if status == "unavailable":
         assert finding.source is None
     else:

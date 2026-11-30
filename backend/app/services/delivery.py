@@ -449,24 +449,32 @@ def quote_checks(
     require_news = bool((deal.workflow or {}).get("require_adverse_news"))
     if require_news:
         required.add("adverse_news")
+    record = record_for(deal)
+    accepted_risks = {risk.finding_id for risk in record.accepted_risks}
+    already_approved = set(record.approved_findings) if record.quote else set()
     now = utc_now()
     for key in compliance_keys:
         finding = compliance_findings.get(key)
-        if key in NEWS_CHECKS and not require_news and finding and finding.status == "met" and (
-            not finding.valid_until or _utc(finding.valid_until) > now
+        if (
+            key in NEWS_CHECKS and not require_news and record.quote and finding
+            and finding.status == "met" and finding.id not in already_approved
+            and finding.id not in accepted_risks
+            and (not finding.valid_until or _utc(finding.valid_until) > now)
         ):
-            # Existing quote approvals did not depend on successful optional searches.
+            # Preserve existing approvals that did not include optional completed searches.
             continue
         if (finding and finding.status != "not_applicable") or (key in required and not finding):
             checks.append((CHECK_LABELS[key], "applicable", finding))
     blockers, approved = pending, []
     blocked_requirements = set()
-    accepted_risks = {risk.finding_id for risk in record_for(deal).accepted_risks}
     for label, applicability, finding in checks:
         if finding and finding.check_key in NEWS_CHECKS and finding.id in accepted_risks:
             approved.append(finding.id)
             continue
-        if (applicability != "applicable" or finding is None or finding.status != "met"
+        needs_news_review = (
+            finding is not None and finding.check_key in NEWS_CHECKS and finding.id not in already_approved
+        )
+        if (needs_news_review or applicability != "applicable" or finding is None or finding.status != "met"
                 or (finding.valid_until and _utc(finding.valid_until) <= now)):
             blockers.append(label)
             if finding and finding.requirement_id is not None:
@@ -610,20 +618,24 @@ def quotation_packet(
         checklist_status = None
         if label in blocking_labels:
             checklist_status = "pending"
-        elif status != "met" and (
-            finding.id in exceptions or (screening_decision and screening_decision.finding_id == finding.id)
-        ):
+        elif finding.id in exceptions or (screening_decision and screening_decision.finding_id == finding.id):
             checklist_status = "approved_to_proceed"
         elif status == "met" and not review_pending:
             checklist_status = "verified"
+        news = (
+            summarize_news_evidence([news_evidence[id] for id in evidence_ids if id in news_evidence])
+            if finding.check_key in NEWS_CHECKS else None
+        )
+        explanation = f"有效期已过。{finding.explanation}" if status == "stale" else finding.explanation
+        if news and news.subject and news.subject not in explanation:
+            explanation = f"检索对象：{news.subject}。{explanation}"
         items.append(QuotePacketItem(
             label=label, status=status, finding_id=finding.id, checklist_status=checklist_status,
-            explanation=f"有效期已过。{finding.explanation}" if status == "stale" else finding.explanation,
+            explanation=explanation,
             evidence_ids=evidence_ids, assignee=assignee, assignee_name=assignee_name,
             exception=exceptions.get(finding.id),
             pending_evidence_review=review_pending,
-            news_search=summarize_news_evidence([news_evidence[id] for id in evidence_ids if id in news_evidence])
-            if finding.check_key in NEWS_CHECKS else None,
+            news_search=news,
         ))
         if (finding.check_key == "market_import" or
                 (finding.check_key == "market_import_clearance" and finding.kind == "buyer_import_clearance")
@@ -803,10 +815,6 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
 def approve_screening(
     db: Session, identity: Identity, deal_id: UUID, revision: int, check: ScreeningCheck,
 ) -> DeliveryCase:
-    from app.db.conversations import ConversationMessage
-    from app.integrations.feishu_workspace_answers import progress_checklist
-    from app.services.conversations import open_conversation
-
     if identity.role != "owner":
         raise APIError(403, "owner_required", "只有工作区所有者可以批准继续。")
     lock_workspace(db, identity)
@@ -828,8 +836,19 @@ def approve_screening(
     )
     save(db, deal, record, receipt, "delivery.screening_approved")
     view = case_view(db, deal)
+    _record_checklist_approval(db, identity, deal, view, label, "delivery.screening_approved")
+    return view
+
+
+def _record_checklist_approval(
+    db: Session, identity: Identity, deal: Deal, view: DeliveryCase, label: str, kind: str,
+) -> None:
+    from app.db.conversations import ConversationMessage
+    from app.integrations.feishu_workspace_answers import progress_checklist
+    from app.services.conversations import open_conversation
+
     thread = open_conversation(db, identity, deal.id)
-    key = f"web:delivery:{view.revision}:delivery.screening_approved"
+    key = f"web:delivery:{view.revision}:{kind}"
     db.add_all([
         ConversationMessage(
             conversation_id=thread.id, request_key=f"{key}:user", author_id=identity.user_id,
@@ -837,7 +856,7 @@ def approve_screening(
         ),
         ConversationMessage(
             conversation_id=thread.id, request_key=key, role="assistant",
-            content=f"{receipt.text}。原筛查结果仍可查看。",
+            content=f"已批准继续 · {label}。原核验记录仍可查看。",
             details={
                 "revision": view.revision,
                 "sections": [{"label": title, "text": text} for title, text in progress_checklist(view)],
@@ -845,7 +864,6 @@ def approve_screening(
             },
         ),
     ])
-    return view
 
 
 def accept_reviewed_risk(
@@ -867,7 +885,9 @@ def accept_reviewed_risk(
         finding_id=finding_id, check_key=check_key, receipt=receipt,
     ))
     save(db, deal, view.record, receipt, "delivery.risk_accepted")
-    return case_view(db, deal)
+    updated = case_view(db, deal)
+    _record_checklist_approval(db, identity, deal, updated, CHECK_LABELS[check_key], "delivery.risk_accepted")
+    return updated
 
 
 def decide_quote(

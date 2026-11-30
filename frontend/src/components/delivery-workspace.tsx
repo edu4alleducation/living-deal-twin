@@ -364,7 +364,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
   </section>;
 }
 
-function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvidence, onChange }: {
+export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvidence, onChange, inline = false }: {
   item: Schemas["TradeReviewItem"];
   dealId: string;
   revision: number;
@@ -372,6 +372,7 @@ function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvi
   canReview: boolean;
   onEvidence: (id: string) => void;
   onChange: (result: Case) => void;
+  inline?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -410,7 +411,7 @@ function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvi
     }));
   }
 
-  return <details className={`${styles.tradeReviewRow} rounded-xl border border-white/15 p-3 text-sm`}>
+  return <details open={inline || undefined} className={`${styles.tradeReviewRow} rounded-xl border border-white/15 p-3 text-sm`}>
     <summary className="cursor-pointer font-medium">{label} · {item.status === "met" ? "已核对" :
       item.status === "not_met" ? "未通过" : documentId ? "待复核" : "待补充"}</summary>
     <div className={styles.evidenceUploadRow}>

@@ -241,6 +241,7 @@ a.messageFile {
 .selectedTask > div { min-width: 0; }
 .selectedTask > button { flex: none; }
 .taskDecision { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .55rem; }
+.taskReviewPanel { padding: .65rem .9rem; background: #182739; border: 1px solid #3e5875; border-radius: .75rem; }
 .taskDecision button {
   width: auto;
   padding-inline: .7rem;
