@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import UUID
@@ -110,6 +111,27 @@ def handoff_reply(db: Session, settings: Settings, deal: Deal) -> dict:
     }
 
 
+def legacy_card_sections(content: str) -> tuple[str, list[dict[str, str]]]:
+    """Recover structured sections from flattened card headings in saved replies."""
+    introduction: list[str] = []
+    sections: list[dict[str, str]] = []
+    current = introduction
+    heading = None
+    for line in content.splitlines():
+        match = re.fullmatch(r"\*\*([^*]+)\*\*", line.strip())
+        if not match:
+            current.append(line)
+            continue
+        if heading is not None:
+            sections.append({"label": heading, "text": "\n".join(current).strip()})
+        heading = match[1]
+        current = []
+    if heading is None:
+        return content, []
+    sections.append({"label": heading, "text": "\n".join(current).strip()})
+    return "\n".join(introduction).strip(), sections
+
+
 def render_queued_message(db: Session, settings: Settings, deal: Deal, job: FeishuInbox) -> dict | None:
     from app.integrations.feishu import _text
 
@@ -132,7 +154,7 @@ def render_queued_message(db: Session, settings: Settings, deal: Deal, job: Feis
         }]
     if not message.content and not details:
         return _text("已从网站提交操作。")
-    return render_reply(settings, message.content, details, title="网站 · 用户")
+    return render_reply(settings, message.content, details, title="用户")
 
 
 def shared_thread_reply(db, settings, identity, deal, job, provider, *, plan=None) -> dict:
@@ -356,6 +378,7 @@ def mirror(db: Session, actor: Identity, job: FeishuInbox, deal_id: UUID | None)
                     )
         content = "\n".join(line for line in lines if line)
     if content:
+        content, sections = legacy_card_sections(content)
         db.add(
             ConversationMessage(
                 conversation_id=row.id,
@@ -363,6 +386,6 @@ def mirror(db: Session, actor: Identity, job: FeishuInbox, deal_id: UUID | None)
                 channel="feishu",
                 role="assistant",
                 content=content,
-                details={"sources": sources},
+                details={"sources": sources, **({"sections": sections} if sections else {})},
             )
         )

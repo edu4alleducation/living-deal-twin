@@ -67,9 +67,17 @@ class SavedConversation(StrictModel):
 
 
 def feed(db, row, actor, before=None):
+    from app.services.feishu_deal_links import legacy_card_sections
+
     slots = conversations.mascot_slots(db, row.workspace_id, [row.deal_id] if row.deal_id else [])
     first = conversations.first_user_message(db, row.id) if row.owner_id else None
     rows, cursor = conversations.messages(db, row, before)
+    legacy_cards = {
+        item.position: legacy_card_sections(item.content)
+        for item in rows
+        if item.channel == "feishu" and item.role == "assistant" and not item.details.get("sections")
+        and "**" in item.content
+    }
     refreshed = _current_checklist_details(db, row, actor, rows) if row.deal_id and before is None else {}
     labels = {
         label for item in rows for label in _pending_labels(item.details)
@@ -100,7 +108,7 @@ def feed(db, row, actor, before=None):
                 position=item.position,
                 role=item.role,
                 channel=item.channel,
-                content=item.content,
+                content=legacy_cards[item.position][0] if item.position in legacy_cards else item.content,
                 details={
                     **({"delivery_event": "buyer_confirmed"} if item.role == "assistant"
                        and item.request_key.startswith("web:delivery:")
@@ -108,6 +116,8 @@ def feed(db, row, actor, before=None):
                     **{
                         key: value for key, value in {
                             **_linked_checklist(item.details, row.deal_id, aliases, manuals, check_keys),
+                            **({"sections": legacy_cards[item.position][1]}
+                               if item.position in legacy_cards and legacy_cards[item.position][1] else {}),
                             **refreshed.get(item.position, {}),
                         }.items()
                         if key not in {

@@ -272,6 +272,7 @@ test("returning to a linked deal refreshes Feishu messages immediately", async (
     json: { ...feed, items: [
       { position: 1, channel: "feishu", role: "user", content: "Do we have a signed report?", details: {} },
       { position: 2, channel: "feishu", role: "assistant", content: "The signed report is still missing.", details: {} },
+      { position: 3, channel: "web", role: "assistant", content: "The checklist is up to date.", details: {} },
     ] },
   }));
   await page.goto(`/twins/${dealId}`);
@@ -280,8 +281,10 @@ test("returning to a linked deal refreshes Feishu messages immediately", async (
   await expect(panel.getByText("正在加载…")).toHaveCount(0);
   await expect(panel.getByText("商机操作", { exact: true })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-  await expect(panel.getByText("来自飞书")).toHaveCount(2, { timeout: 1_500 });
-  await expect(panel.getByText("The signed report is still missing.")).toBeVisible();
+  await expect(panel.getByText("The signed report is still missing.")).toBeVisible({ timeout: 1_500 });
+  await expect(panel.getByText("The checklist is up to date.")).toBeVisible();
+  await expect(panel.getByText("来自飞书")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "发送到飞书" })).toHaveCount(0);
 });
 
 test("a homepage chat proposal requires confirmation before opening the new deal", async ({ page }) => {

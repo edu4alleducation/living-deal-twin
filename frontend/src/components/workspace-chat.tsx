@@ -145,7 +145,6 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [recording, setRecording] = useState(false);
   const [resolvedChoice, setResolvedChoice] = useState<number | null>(null);
   const reportDelay = Boolean(dealId && onEndInspectionReport);
-  const [linked, setLinked] = useState(false);
   const messageInput = useRef<HTMLTextAreaElement>(null);
   const [openingAttempt, setOpeningAttempt] = useState(0);
   const speech = useRef<SpeechInput | null>(null);
@@ -266,9 +265,6 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         .then(result => { if (current) { setFeed(result); setError(""); } })
         .catch(reason => { if (current) setError(actionText(reason)); });
     }
-    if (dealId) void productApi.getChatFeishuDeal(dealId).then(result => {
-      if (current) setLinked(result.linked);
-    }).catch(() => undefined);
     if (dealId) void productApi.getDeal(dealId).then(result => {
       if (current) setTitle(result.title);
     }).catch(() => undefined);
@@ -498,11 +494,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           && typeof attachmentPosition === "number";
         const confirmLead = !dealId && threadId && assistant && Boolean(item.details?.manual_lead);
         const confirmWorkspace = threadId && assistant && item.details?.workspace_action === true;
-        const share = threadId && linked && item.channel === "web" && assistant;
         return <article key={item.position} className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
           <MessageAuthor assistant={assistant} slot={feed.mascot_slot} deal={Boolean(dealId)} />
           <div className={item.role === "user" ? styles.mine : styles.reply}>
-            {item.channel === "feishu" && <small className={styles.messageOrigin}>来自飞书</small>}
             {filename && (attachmentUrl
               ? <a className={styles.messageFile} href={attachmentUrl} target="_blank" rel="noopener noreferrer">{filename}</a>
               : <strong className={styles.messageFile}>{filename}</strong>)}
@@ -528,7 +522,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
                 onMutation?.();
                 (onOpenDealChat ?? onOpenDeal)(id);
               }} />}
-            {(confirmEnquiry || confirmLead || confirmWorkspace || linkedDeal || share) && <div className={styles.replyActions}>
+            {(confirmEnquiry || confirmLead || confirmWorkspace || linkedDeal) && <div className={styles.replyActions}>
               {confirmEnquiry && <button type="button" onClick={() => {
                 void productApi.confirmChatEnquiry(threadId, attachmentPosition).then(setFeed)
                   .catch(reason => setError(actionText(reason)));
@@ -538,10 +532,6 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               {confirmWorkspace && <button type="button" disabled={busy}
                 onClick={() => void confirm(item.position, "workspace")}>确认变更</button>}
               {linkedDeal && <button type="button" onClick={() => onOpenDeal(linkedDeal)}>打开商机</button>}
-              {share && <button type="button" onClick={() => {
-                if (!window.confirm("将这条回复发送到已关联的飞书讨论？")) return;
-                void productApi.shareChatMessage(threadId, item.position).catch(reason => setError(actionText(reason)));
-              }}>发送到飞书</button>}
             </div>}
           </div>
         </article>;

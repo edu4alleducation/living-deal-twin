@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import FEISHU_REPORT_ACTION, StrictModel
 from app.auth import Identity
+from app.config import Settings
 from app.db.models import (
     Action, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
     SourceSnapshot, User, Workspace, utc_now,
@@ -814,6 +815,7 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
 
 def approve_screening(
     db: Session, identity: Identity, deal_id: UUID, revision: int, check: ScreeningCheck,
+    *, settings: Settings | None = None,
 ) -> DeliveryCase:
     if identity.role != "owner":
         raise APIError(403, "owner_required", "只有工作区所有者可以批准继续。")
@@ -836,38 +838,41 @@ def approve_screening(
     )
     save(db, deal, record, receipt, "delivery.screening_approved")
     view = case_view(db, deal)
-    _record_checklist_approval(db, identity, deal, view, label, "delivery.screening_approved")
+    _record_checklist_approval(db, identity, deal, view, label, "delivery.screening_approved", settings)
     return view
 
 
 def _record_checklist_approval(
     db: Session, identity: Identity, deal: Deal, view: DeliveryCase, label: str, kind: str,
+    settings: Settings | None,
 ) -> None:
     from app.db.conversations import ConversationMessage
     from app.integrations.feishu_workspace_answers import progress_checklist
     from app.services.conversations import open_conversation
+    from app.services.feishu_deal_links import queue_web_turn
 
     thread = open_conversation(db, identity, deal.id)
     key = f"web:delivery:{view.revision}:{kind}"
-    db.add_all([
-        ConversationMessage(
-            conversation_id=thread.id, request_key=f"{key}:user", author_id=identity.user_id,
-            role="user", content=f"批准继续 · {label}",
-        ),
-        ConversationMessage(
-            conversation_id=thread.id, request_key=key, role="assistant",
-            content=f"已批准继续 · {label}。原核验记录仍可查看。",
-            details={
-                "revision": view.revision,
-                "sections": [{"label": title, "text": text} for title, text in progress_checklist(view)],
-                "sources": [{"label": "查看报价与交付", "url": f"/twins/{deal.id}?view=delivery"}],
-            },
-        ),
-    ])
+    request = ConversationMessage(
+        conversation_id=thread.id, request_key=f"{key}:user", author_id=identity.user_id,
+        role="user", content=f"批准继续 · {label}",
+    )
+    answer = ConversationMessage(
+        conversation_id=thread.id, request_key=key, role="assistant",
+        content=f"已批准继续 · {label}。原核验记录仍可查看。",
+        details={
+            "revision": view.revision,
+            "sections": [{"label": title, "text": text} for title, text in progress_checklist(view)],
+        },
+    )
+    db.add_all([request, answer])
+    if settings:
+        queue_web_turn(db, settings, identity, db.get(Workspace, deal.workspace_id), deal, request, answer)
 
 
 def accept_reviewed_risk(
     db: Session, identity: Identity, deal_id: UUID, revision: int, finding_id: UUID, reason: str,
+    *, settings: Settings | None = None,
 ) -> DeliveryCase:
     if identity.role != "owner":
         raise APIError(403, "owner_required", "只有工作区所有者可以记录接受该风险。")
@@ -886,7 +891,9 @@ def accept_reviewed_risk(
     ))
     save(db, deal, view.record, receipt, "delivery.risk_accepted")
     updated = case_view(db, deal)
-    _record_checklist_approval(db, identity, deal, updated, CHECK_LABELS[check_key], "delivery.risk_accepted")
+    _record_checklist_approval(
+        db, identity, deal, updated, CHECK_LABELS[check_key], "delivery.risk_accepted", settings,
+    )
     return updated
 
 

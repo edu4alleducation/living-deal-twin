@@ -808,6 +808,30 @@ def test_latest_legacy_checklist_shows_current_zhihu_findings_without_rewriting_
         assert newest_row.details["sections"] == original
 
 
+def test_saved_feishu_card_is_served_with_structured_headings(webhooks):
+    from uuid import UUID
+    from app.db.conversations import ConversationMessage
+
+    client, *_, sessions = webhooks
+    route = "/api/v1/chat/conversations"
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db)
+        deal_id = str(deal.id)
+    thread = UUID(client.post(route, json={"deal_id": deal_id}).json()["id"])
+    content = "报价核验待完成\n**核对结果**\n• 买方身份核实\n**采购明细**\n• HL-F160 × 2"
+    with sessions.begin() as db:
+        db.add(ConversationMessage(
+            conversation_id=thread, role="assistant", channel="feishu",
+            request_key="legacy-card", content=content, details={"sources": []},
+        ))
+    reply = client.get(f"{route}/{thread}").json()["items"][-1]
+    assert reply["content"] == "报价核验待完成"
+    assert reply["details"]["sections"] == [
+        {"label": "核对结果", "text": "• 买方身份核实"},
+        {"label": "采购明细", "text": "• HL-F160 × 2"},
+    ]
+
+
 def test_saved_zhihu_receipt_surfaces_the_actual_linked_news_leads(webhooks):
     from app.integrations.due_diligence import zhihu_risk_search
     from app.integrations.providers import ProviderItem

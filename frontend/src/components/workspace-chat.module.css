@@ -129,7 +129,7 @@
 .homeConversation .orderAcceptance { padding-inline: 0; }
 .orderMilestone { color: #bfd1e4; font-size: .8125rem; margin-top: .55rem; }
 .orderAcceptance a, .orderMilestone a { color: #a9d2ff; text-decoration: underline; }
-.messageOrigin, .messageFile { display: block; }
+.messageFile { display: block; }
 a.messageFile {
   width: fit-content;
   max-width: 100%;
@@ -139,8 +139,7 @@ a.messageFile {
   text-decoration: underline;
   text-underline-offset: .16em;
 }
-.messageOrigin { color: #b8c8dc; }
-.messageOrigin + *, .messageFile + * { margin-top: .32rem; }
+.messageFile + * { margin-top: .32rem; }
 .replySources, .replyChoices {
   display: flex;
   flex-wrap: wrap;
