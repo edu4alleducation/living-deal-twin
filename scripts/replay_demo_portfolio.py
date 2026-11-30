@@ -29,7 +29,7 @@ EXPECTED = {
     "NK-26118": "rejected",
     "TC-26-087": "review",
     "RA-26-204": "review",
-    "LP-26-063": "review",
+    "LP-26-063": "ongoing",
     "VW-26040": "rejected",
     "VK-26105": "review",
 }
@@ -575,6 +575,15 @@ class Replay:
                     folder, chat, deal, f"{ref}-crate-inspection.pdf",
                     text="包装厂刚发了这个木箱的检查记录。帮我核对箱号和底脚资料。",
                 )
+        if ref == "LP-26-063":
+            from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID
+            from app.db.models import Deal, Workspace
+            from app.db.session import SessionLocal
+            from seed_le_havre_booking import record_booking
+
+            with SessionLocal.begin() as db:
+                record_booking(db, db.get(Workspace, DEMO_WORKSPACE_ID),
+                               db.get(Deal, UUID(deal)), DEMO_USER_ID)
         # The evidence checks above deliberately use only the reviewed inputs.
         # Supplementary order/transport records remain available for inspection
         # without silently approving any open requirement.

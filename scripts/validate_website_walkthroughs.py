@@ -8,7 +8,6 @@ from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 from replay_demo_portfolio import (
     CHAT,
@@ -512,6 +511,8 @@ def verify_singapore_manual(replay, deal_id):
 
 
 def verify_elbe_schedule(replay, chat, deal_id):
+    from seed_le_havre_booking import BENCH_WINDOWS, TITLE
+
     evidence_file(
         replay,
         deal_id,
@@ -521,25 +522,20 @@ def verify_elbe_schedule(replay, chat, deal_id):
     delivery = confirm_order(replay, deal_id, "记录买方接受 EL-26018 的报价。")
     schedule_url = f"{PREFIX}/delivery/schedule"
     shared = replay.request("GET", schedule_url)
-    beijing = ZoneInfo("Asia/Shanghai")
-    now = datetime.now(beijing)
-    tuesday = (now + timedelta(days=(1 - now.weekday()) % 7 + 7)).replace(
-        hour=9,
-        minute=0,
-        second=0,
-        microsecond=0,
-    )
-    later = tuesday + timedelta(days=1)
+    tuesday, occupied, later = (window["start"] for window in BENCH_WINDOWS)
     slots = [
         {
             "label": label,
             "start": start.isoformat(),
             "end": (start + timedelta(hours=2)).isoformat(),
         }
-        for label, start in (("周二验收", tuesday), ("周三备选", later))
+        for label, start in (("周二验收", tuesday), ("周三验收", occupied), ("周四备选", later))
     ]
     new_slots = [
-        slot for slot in slots if not any(old["label"] == slot["label"] for old in shared["slots"])
+        slot for slot in slots if not any(
+            datetime.fromisoformat(old["start"]) == datetime.fromisoformat(slot["start"])
+            for old in shared["slots"]
+        )
     ]
     if new_slots:
         replay.request(
@@ -554,7 +550,7 @@ def verify_elbe_schedule(replay, chat, deal_id):
             "departure": (start + timedelta(hours=6)).isoformat(),
             "arrival": (start + timedelta(days=3)).isoformat(),
         }
-        for label, start in (("周二班次", tuesday), ("周三班次", later))
+        for label, start in (("周二班次", tuesday), ("周三班次", occupied), ("周四班次", later))
     ]
     delivery_url = f"{PREFIX}/deals/{deal_id}/delivery"
     replay.request(
@@ -586,6 +582,18 @@ def verify_elbe_schedule(replay, chat, deal_id):
     )
     if not order["record"]["disruption"] or not answer["details"].get("choices"):
         raise RuntimeError(f"The website did not offer recovery choices: {answer['content']}")
+    collision = next((row for row in order["recovery_windows"]
+                      if datetime.fromisoformat(row["slot"]["start"]) == occupied), None)
+    if not collision or collision["occupied_by"] != TITLE:
+        raise RuntimeError("Expected the alternative bench window to be occupied by Le Havre.")
+    denied = replay.client.post(f"{delivery_url}/recovery", json={
+        "base_revision": order["revision"],
+        "decision": "reschedule",
+        "current_start": order["assignment"]["slot"]["start"],
+        "new_start": occupied.isoformat(),
+    })
+    if denied.status_code != 409 or denied.json()["error"]["code"] != "feishu_delivery_window_taken":
+        raise RuntimeError("The app did not reject the occupied inspection window.")
     for decision in ("buyer", "qa_time", "qa_video"):
         choice = next(
             (
@@ -616,7 +624,10 @@ def verify_elbe_schedule(replay, chat, deal_id):
         raise RuntimeError("Buyer and QA confirmations did not produce the video assignment.")
     if any(item.get("kind") == "delivery" for item in answer["details"].get("choices", [])):
         raise RuntimeError("The confirmed chat still offered old recovery decisions.")
-    return {"mode": assignment["mode"], "slot": assignment["slot"]}
+    return {
+        "mode": assignment["mode"], "slot": assignment["slot"],
+        "occupied_window_rejected": collision["slot"], "occupied_by": TITLE,
+    }
 
 
 def validate_followup(replay, entry, checks):

@@ -22,7 +22,7 @@ These are the seven starting points after **清空新增数据**. Open the exist
 | MW-26041 | 评估中 | Four P100 units, the 96 m³/h flow-basis clarification, EORI research and open engineering and import checks. |
 | NK-26118 | 已结束 | Two conflicting tests at 30 m head and the recorded decision to stop quoting. |
 | RA-26-204 | 评估中 | Two main pumps and two jockey pumps. The pressure test is supported, while manual, buyer identity and packing review remain open. |
-| LP-26-063 | 评估中 | Diesel pump test and processed-wood research. The manual and buyer identity still block approval. |
+| LP-26-063 | 待执行 | Buyer acceptance is on file. The shared bench is held on 2 December, 13:00–15:00 Beijing time. |
 | TC-26-087 | 评估中 | Six cabinets, the accepted English manual and reviewed receiving record. Buyer identity still blocks approval. |
 | VW-26040 | 已结束 | Buyer budget pause with the reason recorded. |
 | VK-26105 | 人工复核 | OpenSanctions contact result and open identity and trade checks. |
@@ -43,11 +43,11 @@ These are the seven starting points after **清空新增数据**. Open the exist
 - Open the uploaded crate inspection record. The app could not uniquely confirm the packaging unit for this deal, and that finding is still pending. Use the fixture photos to inspect the evidence for crate **RA204-CR07**.
 - The manual, buyer identity and packing remain blockers. Use Elbe's live branch to try rescheduling after quote approval and buyer acceptance.
 
-### 4. LP-26-063 · Diesel pump and packing review
+### 4. LP-26-063 · Accepted diesel-pump order awaiting inspection
 
 - Open the diesel pump enquiry and the saved test result of **271 gpm** against **265 gpm**. Check the separate manual and buyer-identity requests.
 - Open the chat about the plywood side panels and unknown runner material, and the saved 知乎 source. The operator reports the arrival of a molded-plastic runner photo. The linked seed packet contains the before and after photos for auxiliary controller crate **LP26063-CR02**. The main pump is on a welded steel frame.
-- The saved deal is still in quotation review. Use the photos to compare the two observations, and leave unrelated checks open. [IPPC ISPM 15, §2.1](https://www.ippc.int/en/publications/regulation-wood-packaging-material-in-international-trade-0/)
+- Open the accepted quote, purchase confirmation and inspection plan. The bench is booked for **2 December 2026, 13:00–15:00 Beijing time**. The actual test, buyer/QA disposition and dispatch are still pending. Use the photos to compare the two packing observations and keep the other documentary checks open. [IPPC ISPM 15, §2.1](https://www.ippc.int/en/publications/regulation-wood-packaging-material-in-international-trade-0/)
 
 ### 5. TC-26-087 · Singapore controller review
 
@@ -74,7 +74,15 @@ Opening “刚收到这份询盘，帮我建个商机，看看能不能报。”
 1. Attach the buyer RFQ. Read the product lines, delivery destination and **250 gpm minimum at 100 psi** requirement back from the deal. Check the separate technical and trade items.
 2. Upload the 80 psi report and ask whether it clears the test. It should stay open. Upload the report showing **258 gpm at 100 psi** for the required configuration and open the relevant page. The technical finding changes, while unrelated items remain open.
 3. Open **合规** and inspect the actual 知乎 lead. Corroborate the EORI question and draft a request for the import declarant and identifier. Attach the simulated broker nomination. This letter leaves the buyer identity and export/import checks open. Stop this branch at the gate while those checks remain unresolved.
-4. **Continue only once quote approval and buyer acceptance are recorded.** Set an onsite calendar slot in the demo workspace. Use the website's inspection-change action if offered and say “买方验收员无法按原时段到场，到货期限不变。” For an English alternative, use “The buyer's inspector cannot attend the original slot. The delivery deadline is unchanged.” Compare available slots and delivery impact.
+4. **Continue once quote approval and buyer acceptance are recorded.** Assign Elbe to **1 December, 09:00–11:00 Beijing time**, with the arrival deadline **4 December, 12:00**. Say “买方验收员无法按原时段到场，到货期限不变。” or “The buyer's inspector cannot attend the original slot. The delivery deadline is unchanged.” The **2 December, 13:00–15:00** alternative is occupied by Le Havre. The **3 December, 09:00–11:00** option arrives after the deadline with the walkthrough’s freight inputs. Use the original slot by video if buyer and QA consent.
+   Freight inputs for the collision use Beijing time. Set readiness to 1 December 09:00, testing to 60 minutes, and release preparation to 30 minutes.
+
+   | Freight option | Cutoff | Departure | Arrival |
+   |---|---|---|---|
+   | Tuesday | 1 Dec 13:00 | 1 Dec 15:00 | 4 Dec 09:00 |
+   | Wednesday | 2 Dec 17:00 | 2 Dec 19:00 | 5 Dec 13:00 |
+   | Thursday | 3 Dec 13:00 | 3 Dec 15:00 | 6 Dec 09:00 |
+
 5. Inspect any relevant 知乎 scheduling lead. Confirm the video branch after recording buyer and QA agreement. Check the inspection mode, delivery estimate and decision history in the same deal.
 
 ### 2. MW-LIVE-26141 · Rotterdam PDF revision on the same deal
