@@ -83,8 +83,9 @@ function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: n
   </div>;
 }
 
-function SelectedTask({ threadId, task, guidanceId, disabled, onRemove }: {
+function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove }: {
   threadId: string; task: string; guidanceId: string; disabled: boolean; onRemove: () => void;
+  onApprove?: () => void;
 }) {
   const [guidance, setGuidance] = useState("");
   useEffect(() => {
@@ -92,7 +93,7 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove }: {
     void productApi.getConversationTaskGuidance(threadId, task, request.signal).then(result => {
       if (!request.signal.aborted) setGuidance(result.text);
     }).catch(() => {
-      if (!request.signal.aborted) setGuidance("暂时无法读取指引。可上传相关资料或说明情况。");
+      if (!request.signal.aborted) setGuidance("暂时无法读取指引，请重试。");
     });
     return () => request.abort();
   }, [threadId, task]);
@@ -102,6 +103,10 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove }: {
       <div id={guidanceId} className={styles.taskGuidance} role="status">
         {guidance || "正在读取任务要求…"}
       </div>
+      {guidance && onApprove && <div className={styles.taskDecision}>
+        <button type="button" disabled={disabled} onClick={onApprove}>批准继续</button>
+        <button type="button" disabled={disabled} onClick={onRemove}>暂不批准</button>
+      </div>}
     </div>
     <button type="button" disabled={disabled} aria-label="移除待处理事项" onClick={onRemove}>×</button>
   </div>;
@@ -146,8 +151,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const threadId = feed?.id;
   const lastAnswer = feed?.items.at(-1);
   const revision = typeof lastAnswer?.details?.revision === "number" ? lastAnswer.details.revision : undefined;
-  const { data: delivery, error: deliveryError } = useDeliveryCase(dealId ?? "", revision, Boolean(dealId && threadId));
+  const { data: delivery, setData: setDelivery, retry: retryDelivery, error: deliveryError } =
+    useDeliveryCase(dealId ?? "", revision, Boolean(dealId && threadId));
   const { session } = useSession();
+  const screeningCheck = delivery?.screening_tasks?.[task];
   const advance = !deliveryError && session?.role && session.role !== "viewer" && delivery
     ? delivery.phase === "review" && !delivery.screening_hold && !delivery.blockers.length ? "批准报价"
       : delivery.phase === "awaiting_buyer" ? "记录买方接受"
@@ -164,6 +171,27 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
   const replying = busy || Boolean(feed?.items.some(item => item.pending));
   const fresh = !dealId && !savedId;
+
+  async function approveScreening() {
+    if (!dealId || !delivery || !screeningCheck || !threadId || replying) return;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await productApi.approveScreening(dealId, {
+        base_revision: delivery.revision, check: screeningCheck,
+      });
+      setDelivery(updated);
+      setTask("");
+      request.current = null;
+      onMutation?.();
+      setFeed(await productApi.getConversation(threadId));
+    } catch (reason) {
+      setError(actionText(reason));
+      retryDelivery();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     let current = true;
@@ -468,7 +496,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     </div>}
     <form className={styles.composer} onSubmit={event => { event.preventDefault(); void send(); }}>
       {task && threadId && !reportDelay && <SelectedTask key={task} threadId={threadId} task={task}
-        guidanceId={taskGuidanceId} disabled={busy} onRemove={() => { request.current = null; setTask(""); }} />}
+        guidanceId={taskGuidanceId} disabled={replying}
+        onApprove={screeningCheck && session?.role === "owner" ? () => void approveScreening() : undefined}
+        onRemove={() => { request.current = null; setTask(""); }} />}
       {file && <div className={styles.attachment}>{file.name}
         <button type="button" disabled={busy} onClick={() => { request.current = null; setFile(null); }} aria-label="移除附件">×</button>
       </div>}

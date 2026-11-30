@@ -1681,7 +1681,7 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
         if item.status == "met" and not item.pending_evidence_review and item.label not in labels
     )
     pending = tuple(dict.fromkeys(pending))
-    return (
+    checklist = (
         (
             "已核对" if chinese else "Verified",
             "\n".join(f"• {label}" for label in approved)
@@ -1693,6 +1693,12 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
             or ("当前没有待核验事项。" if chinese else "No checks remain open."),
         ),
     )
+    if delivery.screening_reviewed:
+        return (*checklist, (
+            "已批准继续" if chinese else "Approved to proceed",
+            "\n".join(f"• {label}" for label in delivery.screening_reviewed),
+        ))
+    return checklist
 
 
 def _recorded_fact(
@@ -1765,15 +1771,18 @@ def _recorded_fact(
                 Finding.check_key.in_(("counterparty_person_screening", "counterparty_screening")),
             ).order_by(Finding.check_key.desc())
         ).all()
-        if not screening:
-            return "这单暂无名单筛查记录。" if chinese else "No watchlist screening results are recorded."
-        lines = [f"• {finding.explanation}" for finding in screening]
+        lines = [f"• {finding.explanation}" for finding in screening] or [
+            "这单暂无名单筛查记录。" if chinese else "No watchlist screening results are recorded."
+        ]
         if delivery.screening_hold:
             lines.append(
-                "先暂停报价，核对联系人身份、代表的公司及授权，再交合规负责人复核。"
+                "如需复核，可核对交易方身份及适用名单。是否批准继续处理这笔商机？"
                 if chinese else
-                "Keep quotation on hold. Verify the contact’s identity, company and authority before compliance review."
+                "You can review the party’s identity and the relevant lists. Do you approve proceeding with this deal?"
             )
+        if delivery.screening_reviewed:
+            label = "已批准继续" if chinese else "Approved to proceed"
+            lines.append(f"{label} · {'、'.join(delivery.screening_reviewed)}")
         return "\n".join(lines)
     if kind == "status":
         if delivery.phase == "rejected":

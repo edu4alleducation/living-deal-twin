@@ -96,6 +96,7 @@ const milestones: Record<string, [string, ProgressTone]> = {
   "trade.accepted": ["采纳贸易合规凭证", "recorded"],
   "trade.rejected": ["退回贸易合规凭证", "issue"],
   "delivery.risk_accepted": ["接受风险", "recorded"],
+  "delivery.screening_approved": ["批准继续处理", "recorded"],
   "delivery.quote_approved": ["批准报价", "recorded"],
   "delivery.buyer_confirmed": ["买方确认订单", "recorded"],
   "delivery.inputs_updated": ["确认交付条件", "recorded"],

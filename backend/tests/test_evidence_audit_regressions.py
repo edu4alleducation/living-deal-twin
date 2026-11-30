@@ -653,14 +653,75 @@ def test_task_guidance_reads_current_evidence_requirements_without_sending_a_mes
     assert all(term in guidance("进口合规") for term in ("进口申报方", "商品编码", "书面"))
     screening = guidance("OpenSanctions 筛查 · 买方联系人")
     assert all(term in screening for term in ("Example Person", "政治公众人物 PEP", "出生日期"))
-    assert all(term in screening for term in ("尚未确认", "额外核验", "请回复", "合规负责人"))
-    assert ("暂缓报价" in screening) == includes_sanctions
-    assert all(term not in screening for term in ("确认匹配", "排除匹配", "无法确认", "接受风险"))
+    assert all(term in screening for term in ("尚未确认", "额外核验", "是否批准结束此项"))
+    assert ("适用的制裁限制" in screening) == includes_sanctions
+    assert all(term not in screening for term in ("请回复", "上传", "确认匹配", "排除匹配"))
     retry = guidance("OpenSanctions 筛查 · 买方企业")
-    assert "重新运行筛查" in retry and "暂缓报价" not in retry
+    assert "重新运行筛查" in retry and "是否批准结束此项" in retry
     assert "请回复文件名和实测数据所在页码" in guidance(task)
     assert "当前" in guidance("不存在的待处理事项")
     assert client.get(f"{route}/{thread}").json()["items"] == before
+
+
+@pytest.mark.parametrize("screening_status", ["unresolved", "stale", "not_met", None])
+def test_owner_can_proceed_without_changing_screening_facts(webhooks, screening_status):
+    from app.integrations.feishu_workspace_answers import progress_checklist
+    from app.integrations.feishu_documents import _persist_trade_check
+    from app.services.delivery import approve_screening
+    from app.services.findings import replace_finding
+
+    client, *_, sessions = webhooks
+    key = "counterparty_screening"
+    label = "OpenSanctions 筛查 · 买方企业"
+    explanation = "候选名单记录需要进一步核对。"
+    with sessions.begin() as db:
+        checks = [Check(key, "screening", screening_status, explanation)] if screening_status else []
+        deal, _ = setup_deal(db, catalog=True, checks=checks)
+        editor = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "editor", "test")
+        with pytest.raises(APIError) as denied:
+            approve_screening(db, editor, deal.id, deal.revision, key)
+        assert denied.value.status_code == 403
+        deal_id, revision = deal.id, deal.revision
+    route = f"/api/v1/deals/{deal_id}/delivery/screening/approve"
+    result = client.post(route, json={"base_revision": revision, "check": key})
+    assert result.status_code == 200, result.text
+    assert label not in result.json()["blockers"]
+    assert not result.json()["screening_hold"]
+    with sessions.begin() as db:
+        deal = db.get(Deal, deal_id)
+        view = case_view(db, deal)
+        assert label in dict(progress_checklist(view))["已批准继续"]
+        assert label not in dict(progress_checklist(view))["已核对"]
+        if screening_status:
+            item = next(item for item in view.packet.items if item.label == label)
+            assert item.status == screening_status and item.explanation.endswith(explanation)
+        approved, _ = decide_quote(db, ACTOR, deal_id, deal.revision, "approve_quote")
+        assert approved.phase == "awaiting_buyer"
+        finding = db.scalar(select(Finding).where(Finding.deal_id == deal.id, Finding.check_key == key))
+        if finding:
+            replace_finding(db, deal, finding, status="unresolved", explanation="新的候选记录。")
+        else:
+            _persist_trade_check(db, deal, Check(key, "screening", "unresolved", "新的候选记录。"))
+        assert label in case_view(db, deal).blockers
+
+
+def test_screening_approval_leaves_other_checks_pending(webhooks):
+    client, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check("counterparty_screening", "screening", "unresolved", "Company needs review."),
+            Check("counterparty_person_screening", "screening", "unresolved", "Person needs review."),
+        ])
+        deal_id, revision = deal.id, deal.revision
+        pending = set(case_view(db, deal).blockers)
+    route = f"/api/v1/deals/{deal_id}/delivery/screening/approve"
+    response = client.post(route, json={"base_revision": revision, "check": "counterparty_person_screening"})
+    assert response.status_code == 200, response.text
+    view = response.json()
+    assert set(view["blockers"]) == pending - {"OpenSanctions 筛查 · 买方联系人"}
+    assert view["screening_hold"]
+    response = client.post(route, json={"base_revision": revision, "check": "counterparty_screening"})
+    assert response.status_code == 409
 
 
 def test_deal_checklists_merge_linked_report_actions_and_keep_standalone_evidence(webhooks):

@@ -297,24 +297,27 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
                 guidance = f"{reason} {guidance}"
         return f"{guidance}\n已上传请回复文件名和对应页码。"
     if task in SCREENING_LABELS.values():
+        decision = "是否批准结束此项筛查待办，继续处理商机？"
         if not item or not item.explanation:
-            return "暂无已保存的筛查结果。请回复筛查对象全名及已知身份标识，以便重试筛查。"
-        result = item.explanation.split("。", 1)[0].split(" · 查询对象", 1)[0]
-        if item.status == "stale" or "待重试" in result:
-            return f"{result}。请重新运行筛查。"
+            return f"暂无已保存的筛查结果。建议先运行筛查。\n{decision}"
+        result = item.explanation.removeprefix("有效期已过。").split("。", 1)[0].split(" · 查询对象", 1)[0]
+        if "待重试" in result:
+            return f"{result}。建议重新运行筛查。\n{decision}"
         identifiers = (
-            "姓名、出生日期、国籍或其他身份标识，以及其代表买方的授权"
+            "姓名、出生日期、国籍及其与买方的关系"
             if task == SCREENING_LABELS["counterparty_person_screening"]
             else "企业法定名称、注册地和登记编号或 LEI"
         )
-        guidance = [f"{result}。尚未确认候选记录是否对应本商机的对象。"]
+        guidance = [f"{result}。"]
+        if item.status == "stale":
+            guidance.append("该筛查记录已过期，建议重新筛查。")
+        elif result.startswith("发现候选匹配"):
+            guidance.append("尚未确认候选记录是否对应本商机的对象。")
         if "政治公众人物 PEP" in result or "政治人物" in result:
-            guidance.append("政治身份提示需要额外核验。仅凭此身份仍可在完成适用核验后继续交易。")
+            guidance.append("政治身份提示可能需要额外核验。")
         if "制裁名单" in result:
-            guidance.append("候选记录涉及制裁。请暂缓报价，由合规负责人核对身份及适用限制，决定是否可以继续。")
-        else:
-            guidance.append("请合规负责人复核候选记录和本次交易的适用要求，再决定是否可以继续。")
-        guidance.append(f"请回复已核实的{identifiers}，并附来源或文件名及页码。")
+            guidance.append("建议查看名单来源，核对本次交易适用的制裁限制。")
+        guidance.extend((f"如需进一步核对，可查验{identifiers}。", decision))
         return "\n".join(guidance)
     matches = _task_requirements(db, deal, task)
     if len(matches) > 1:

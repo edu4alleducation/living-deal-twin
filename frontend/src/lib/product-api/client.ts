@@ -294,6 +294,8 @@ const uncachedProductApi = {
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/decision`, json("POST", body)),
     acceptDeliveryRisk: (dealId: string, body: Schemas["RiskDecision"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/risk`, json("POST", body)),
+    approveScreening: (dealId: string, body: Schemas["ScreeningApproval"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/screening/approve`, json("POST", body)),
     submitTradeEvidence(dealId: string, check: Schemas["TradeReviewItem"]["key"], revision: number, file: File) {
         const body = new FormData();
         body.set("file", file);

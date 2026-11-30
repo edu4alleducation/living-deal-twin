@@ -2755,6 +2755,24 @@
             "title": "Screening Hold",
             "type": "boolean"
           },
+          "screening_reviewed": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ScreeningDecision"
+            },
+            "title": "Screening Reviewed",
+            "type": "object"
+          },
+          "screening_tasks": {
+            "additionalProperties": {
+              "enum": [
+                "counterparty_screening",
+                "counterparty_person_screening"
+              ],
+              "type": "string"
+            },
+            "title": "Screening Tasks",
+            "type": "object"
+          },
           "trade_reviewer_id": {
             "anyOf": [
               {
@@ -3008,6 +3026,19 @@
             },
             "title": "Reschedules",
             "type": "array"
+          },
+          "screening_decisions": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ScreeningDecision"
+            },
+            "propertyNames": {
+              "enum": [
+                "counterparty_screening",
+                "counterparty_person_screening"
+              ]
+            },
+            "title": "Screening Decisions",
+            "type": "object"
           }
         },
         "title": "DeliveryRecord",
@@ -7255,6 +7286,61 @@
           }
         },
         "title": "ScreenRequest",
+        "type": "object"
+      },
+      "ScreeningApproval": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "check": {
+            "enum": [
+              "counterparty_screening",
+              "counterparty_person_screening"
+            ],
+            "title": "Check",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_revision",
+          "check"
+        ],
+        "title": "ScreeningApproval",
+        "type": "object"
+      },
+      "ScreeningDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "explanation": {
+            "title": "Explanation",
+            "type": "string"
+          },
+          "finding_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finding Id"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          }
+        },
+        "required": [
+          "finding_id",
+          "explanation",
+          "receipt"
+        ],
+        "title": "ScreeningDecision",
         "type": "object"
       },
       "SessionUser": {
@@ -13225,6 +13311,107 @@
           }
         },
         "summary": "Accept Delivery Risk",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/screening/approve": {
+      "post": {
+        "operationId": "approve_screening_api_v1_deals__deal_id__delivery_screening_approve_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreeningApproval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Screening",
         "tags": [
           "delivery"
         ]

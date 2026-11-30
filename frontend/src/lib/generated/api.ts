@@ -713,6 +713,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/screening/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Screening */
+        post: operations["approve_screening_api_v1_deals__deal_id__delivery_screening_approve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/delivery/trade/{check}/decision": {
         parameters: {
             query?: never;
@@ -2685,6 +2702,14 @@ export interface components {
              * @default false
              */
             screening_hold: boolean;
+            /** Screening Reviewed */
+            screening_reviewed?: {
+                [key: string]: components["schemas"]["ScreeningDecision"];
+            };
+            /** Screening Tasks */
+            screening_tasks?: {
+                [key: string]: "counterparty_screening" | "counterparty_person_screening";
+            };
             /** Trade Reviewer Id */
             trade_reviewer_id?: string | null;
             /** Trade Reviews */
@@ -2753,6 +2778,10 @@ export interface components {
             rejected?: components["schemas"]["Receipt"] | null;
             /** Reschedules */
             reschedules?: components["schemas"]["Reschedule"][];
+            /** Screening Decisions */
+            screening_decisions?: {
+                [key: string]: components["schemas"]["ScreeningDecision"];
+            };
         };
         /** DemoResetRequest */
         DemoResetRequest: {
@@ -4161,6 +4190,24 @@ export interface components {
             limit: number;
             /** Query */
             query?: string | null;
+        };
+        /** ScreeningApproval */
+        ScreeningApproval: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Check
+             * @enum {string}
+             */
+            check: "counterparty_screening" | "counterparty_person_screening";
+        };
+        /** ScreeningDecision */
+        ScreeningDecision: {
+            /** Explanation */
+            explanation: string;
+            /** Finding Id */
+            finding_id: string | null;
+            receipt: components["schemas"]["Receipt"];
         };
         /** SessionUser */
         SessionUser: {
@@ -6547,6 +6594,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RiskDecision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_screening_api_v1_deals__deal_id__delivery_screening_approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScreeningApproval"];
             };
         };
         responses: {

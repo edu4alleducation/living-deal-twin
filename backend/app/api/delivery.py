@@ -74,6 +74,10 @@ class RiskDecision(RevisionRequest):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class ScreeningApproval(RevisionRequest):
+    check: delivery.ScreeningCheck
+
+
 class TradeDecision(RevisionRequest):
     document_id: UUID
     decision: Literal["accept", "reject"]
@@ -163,6 +167,16 @@ def accept_delivery_risk(
         db, identity, deal_id, body.base_revision, body.finding_id, body.reason,
     )
     enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "risk_accepted")
+    db.commit()
+    return result
+
+
+@router.post("/deals/{deal_id}/delivery/screening/approve", response_model=delivery.DeliveryCase)
+def approve_screening(
+    deal_id: UUID, body: ScreeningApproval, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> delivery.DeliveryCase:
+    result = delivery.approve_screening(db, identity, deal_id, body.base_revision, body.check)
     db.commit()
     return result
 

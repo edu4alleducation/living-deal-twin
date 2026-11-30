@@ -229,6 +229,8 @@ a.messageFile {
 .selectedTask { align-items: flex-start; gap: .75rem; }
 .selectedTask > div { min-width: 0; }
 .selectedTask > button { flex: none; }
+.taskDecision { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .55rem; }
+.taskDecision button { width: auto; padding-inline: .7rem; font-size: .85rem; }
 .taskGuidance { color: #eadca9; font-size: .8125rem; line-height: 1.5; white-space: pre-line; }
 .taskGuidance:not(:empty) { margin-top: .25rem; }
 .error, .notice { padding: .5rem 1rem; font-size: .875rem; }

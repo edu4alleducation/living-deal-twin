@@ -171,6 +171,22 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
     }
   }
 
+  async function approveScreening(check: Schemas["ScreeningApproval"]["check"]) {
+    if (!data || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await productApi.approveScreening(dealId, { base_revision: data.revision, check });
+      setData(result);
+      onTransition(result.phase);
+    } catch (reason) {
+      setError(errorText(reason));
+      retry();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (data.phase === "completed" && data.record.completion) {
     const receipt = data.record.completion;
     return <section ref={tradeSection} className={`${styles.workspace} ${styles.quoteWorkflow} glass-panel my-5 rounded-2xl p-4 sm:p-5`} aria-label="交付记录">
@@ -232,7 +248,6 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
             {data.blockers.length ? `${data.blockers.length} 项待核验` : data.screening_hold ? "风险待处理" : data.phase === "awaiting_buyer" ? "报价核验已通过" : "可以进入报价审批"}
           </StatusPill>
         </div>
-        {data.screening_hold ? <p className={styles.stageText}>请在「风险」中核对 OpenSanctions 筛查记录，再决定是否继续。</p> : null}
         {data.blockers.length ? <ul className="list-disc space-y-1 pl-5 text-sm text-amber-200/90">
           {data.blockers.map(item => <li key={item}>{item}</li>)}
         </ul> : <p className={styles.stageText}>{data.phase === "awaiting_buyer" ? "报价已批准，等待买方确认。" : "当前要求已具备可供审批的依据。"}</p>}
@@ -307,6 +322,22 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
       </section> : null}
     </>}
 
+    {Object.keys(data.screening_tasks ?? {}).length || Object.keys(data.screening_reviewed ?? {}).length ? <section className={styles.quoteStage}>
+      <h3 className={styles.stageTitle}>OpenSanctions 筛查决定</h3>
+      {Object.entries(data.screening_tasks ?? {}).map(([label, check]) => {
+        const item = data.packet?.items.find(row => row.label === label);
+        return <div key={label} className="space-y-2">
+          <strong>{label}</strong>
+          <p className={styles.stageText}>{displayBusinessText(item?.explanation) || "暂无已保存的筛查结果。"}</p>
+          {item?.evidence_ids.map((id, index) => <Button key={id} type="button" tone="quiet" onClick={() => onEvidence(id)}>来源 {index + 1}</Button>)}
+          {canWrite && session?.role === "owner" && <Button type="button" tone="quiet" disabled={busy} onClick={() => void approveScreening(check)}>批准继续</Button>}
+        </div>;
+      })}
+      {Object.entries(data.screening_reviewed ?? {}).map(([label, review]) => <div key={label}>
+        <strong>已批准继续 · {label}</strong>
+        <p className={styles.stageText}>{displayBusinessText(review.explanation)}</p>
+      </div>)}
+    </section> : null}
     {rejectionText ? <p className={styles.businessReceipt}>{rejectionText}</p> : null}
     {canWrite && session?.role === "owner" && data.waivable_risk ? <details className={styles.riskDetails}>
       <summary>记录已评估的负面新闻风险</summary>

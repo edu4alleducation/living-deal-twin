@@ -182,11 +182,21 @@ class RiskAcceptance(StrictModel):
     receipt: Receipt
 
 
+ScreeningCheck = Literal["counterparty_screening", "counterparty_person_screening"]
+
+
+class ScreeningDecision(StrictModel):
+    finding_id: UUID | None
+    explanation: str
+    receipt: Receipt
+
+
 class DeliveryRecord(StrictModel):
     quote: Receipt | None = None
     approved_findings: list[UUID] = Field(default_factory=list)
     quote_history: list[QuotePacket] = Field(default_factory=list)
     accepted_risks: list[RiskAcceptance] = Field(default_factory=list)
+    screening_decisions: dict[ScreeningCheck, ScreeningDecision] = Field(default_factory=dict)
     order: BuyerAcceptanceReceipt | None = None
     completion: CompletionReceipt | None = None
     rejected: Receipt | None = None
@@ -216,6 +226,8 @@ class DeliveryCase(StrictModel):
     phase: Literal["review", "awaiting_buyer", "ongoing", "completed", "rejected"]
     blockers: list[str]
     screening_hold: bool = False
+    screening_tasks: dict[str, ScreeningCheck] = Field(default_factory=dict)
+    screening_reviewed: dict[str, ScreeningDecision] = Field(default_factory=dict)
     record: DeliveryRecord
     packet: QuotePacket | None = None
     exceptions: list[str] = Field(default_factory=list)
@@ -270,7 +282,7 @@ def record_for(deal: Deal) -> DeliveryRecord:
     return DeliveryRecord.model_validate(deal.delivery or {})
 
 
-SCREENING_LABELS = {
+SCREENING_LABELS: dict[ScreeningCheck, str] = {
     "counterparty_screening": "OpenSanctions 筛查 · 买方企业",
     "counterparty_person_screening": "OpenSanctions 筛查 · 买方联系人",
 }
@@ -297,7 +309,7 @@ def _screening_checks(
     *,
     current_findings: list[Finding] | None = None,
     buyer_contact_exists: bool | None = None,
-) -> tuple[list[str], list[UUID]]:
+) -> tuple[dict[ScreeningCheck, Finding | None], list[UUID], dict[str, ScreeningDecision]]:
     if current_findings is None:
         findings = list(db.scalars(select(Finding).where(
             Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
@@ -311,25 +323,33 @@ def _screening_checks(
             and finding.check_key in SCREENING_LABELS
         )]
     now = utc_now()
-    missing = [] if any(
-        finding.check_key == "counterparty_screening" for finding in findings
-    ) else [SCREENING_LABELS["counterparty_screening"]]
+    by_check = {finding.check_key: finding for finding in findings}
     if buyer_contact_exists is None:
         buyer_contact_exists = db.scalar(select(Evidence.id).where(
             Evidence.workspace_id == deal.workspace_id, Evidence.deal_id == deal.id,
             Evidence.summary == "询盘中列出的买方联系人",
         ).limit(1)) is not None
-    if buyer_contact_exists and not any(
-        finding.check_key == "counterparty_person_screening" for finding in findings
-    ):
-        missing.append(SCREENING_LABELS["counterparty_person_screening"])
+    pending: dict[ScreeningCheck, Finding | None] = {}
+    reviewed = {}
     approved = []
-    for finding in findings:
-        if finding.status != "met" or (finding.valid_until and _utc(finding.valid_until) <= now):
-            missing.append(SCREENING_LABELS[finding.check_key])
-        else:
+    decisions = record_for(deal).screening_decisions
+    for check, label in SCREENING_LABELS.items():
+        finding = by_check.get(check)
+        if finding is None and check == "counterparty_person_screening" and not buyer_contact_exists:
+            continue
+        if finding and finding.status == "met" and not (
+            finding.valid_until and _utc(finding.valid_until) <= now
+        ):
             approved.append(finding.id)
-    return missing, approved
+            continue
+        decision = decisions.get(check)
+        if decision and decision.finding_id == (finding.id if finding else None):
+            reviewed[label] = decision
+            if finding:
+                approved.append(finding.id)
+        else:
+            pending[check] = finding
+    return pending, approved, reviewed
 
 
 def quote_checks(
@@ -629,7 +649,8 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
             **({"evidence_id": str(receipt.document_id)} if isinstance(receipt, CompletionReceipt) else {}),
         },
     ))
-    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated"}:
+    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated",
+                "delivery.screening_approved"}:
         from app.db.conversations import Conversation, ConversationMessage
 
         thread = db.scalar(select(Conversation.id).where(
@@ -637,9 +658,14 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
         ))
         if thread:
             message = {
-                "delivery.quote_approved": "报价核验已通过，报价已批准。下一步请记录买方是否接受。",
+                "delivery.quote_approved": (
+                    "报价已批准。下一步请记录买方是否接受。"
+                    if record.screening_decisions
+                    else "报价核验已通过，报价已批准。下一步请记录买方是否接受。"
+                ),
                 "delivery.buyer_confirmed": "已登记买方接受，订单进入待执行。",
                 "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
+                "delivery.screening_approved": f"{receipt.text}。原筛查结果仍可查看。",
             }[kind]
             if kind == "delivery.buyer_confirmed" and receipt.text:
                 message = f"{message}\n{receipt.text}"
@@ -679,13 +705,14 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
         requirements=requirements,
         current_findings=current_findings,
     )
-    screening, screened = _screening_checks(
+    screening, screened, screening_reviewed = _screening_checks(
         db,
         deal,
         current_findings=current_findings,
         buyer_contact_exists=buyer_contact_exists,
     )
-    blockers = [*screening, *blockers]
+    screening_tasks = {SCREENING_LABELS[check]: check for check in screening}
+    blockers = [*screening_tasks, *blockers]
     approved = bool(record.quote and not blockers and sorted([*checks, *screened]) == record.approved_findings)
     phase = "ongoing" if record.order else "awaiting_buyer" if approved else "review"
     if deal.lifecycle_state != "active":
@@ -717,6 +744,8 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
     return DeliveryCase(
         revision=deal.revision, phase=phase, blockers=[] if record.order else blockers,
         screening_hold=bool(screening) and not record.order, record=record,
+        screening_tasks=screening_tasks if deal.lifecycle_state == "active" else {},
+        screening_reviewed=screening_reviewed,
         exceptions=blockers if record.order else [],
         packet=quotation_packet(
             db,
@@ -733,6 +762,31 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
         qa_owner=owners.get("qa", (None, None))[1]
         if (deal.workflow or {}).get("key") == "buyer_inspection" else None,
     )
+
+
+def approve_screening(
+    db: Session, identity: Identity, deal_id: UUID, revision: int, check: ScreeningCheck,
+) -> DeliveryCase:
+    if identity.role != "owner":
+        raise APIError(403, "owner_required", "只有工作区所有者可以批准继续。")
+    lock_workspace(db, identity)
+    deal = lock_deal(db, identity, deal_id)
+    require_revision(deal, revision)
+    record = record_for(deal)
+    if deal.lifecycle_state != "active" or deal.commercial_stage == "lost" or record.rejected or record.completion:
+        raise APIError(409, "screening_decision_unavailable", "当前商机无法记录筛查决定。")
+    pending, _, _ = _screening_checks(db, deal)
+    if check not in pending:
+        raise APIError(409, "screening_already_addressed", "此项已不在待处理清单中。")
+    finding = pending[check]
+    receipt = Receipt(actor=identity.user_id, at=utc_now(), text=f"已批准继续 · {SCREENING_LABELS[check]}")
+    record.screening_decisions[check] = ScreeningDecision(
+        finding_id=finding.id if finding else None,
+        explanation=finding.explanation if finding else "暂无已保存的筛查结果。",
+        receipt=receipt,
+    )
+    save(db, deal, record, receipt, "delivery.screening_approved")
+    return case_view(db, deal)
 
 
 def accept_reviewed_risk(

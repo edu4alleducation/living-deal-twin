@@ -30,6 +30,7 @@ from app.seed import (
     seed_database,
 )
 from app.services.delivery import (
+    SCREENING_LABELS,
     _screening_checks,
     case_view,
     quotation_packet,
@@ -304,7 +305,7 @@ def test_case_view_preserves_standalone_helper_results() -> None:
             assert deal is not None
             standalone_quote = quote_checks(db, deal)
             standalone_screening = _screening_checks(db, deal)
-            standalone_blockers = [*standalone_screening[0], *standalone_quote[0]]
+            standalone_blockers = [*[SCREENING_LABELS[key] for key in standalone_screening[0]], *standalone_quote[0]]
             standalone_packet = quotation_packet(db, deal, standalone_blockers)
             standalone_owners = workflow_owners(db, deal)
             standalone_trade = review_items(db, deal)
