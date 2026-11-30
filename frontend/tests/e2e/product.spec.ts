@@ -366,6 +366,9 @@ test('the Twin risk panel shows the shared checklist status and retains the scre
     ...template, id: crypto.randomUUID(), check_key: 'counterparty_person_screening',
     kind: 'screening', requirement_id: null, status: 'unresolved', explanation: '原始名单结果需要核对。',
   };
+  const companyScreening = {
+    ...screening, id: crypto.randomUUID(), check_key: 'counterparty_screening', status: 'met',
+  };
   const news = {
     ...template, id: crypto.randomUUID(), check_key: 'people_adverse_news',
     kind: 'people_adverse_news', requirement_id: null, status: 'unresolved',
@@ -373,11 +376,12 @@ test('the Twin risk panel shows the shared checklist status and retains the scre
   const screeningLabel = 'OpenSanctions 筛查 · 买方联系人';
   const newsLabel = '知乎负面新闻 · 买方联系人';
   await page.route(dealDetailRoute, route => route.fulfill({ json: {
-    ...deal, findings: [screening, news],
+    ...deal, findings: [companyScreening, screening, news],
   } }));
   await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: {
     revision: deal.revision, phase: 'review', blockers: [], record: {},
     packet: { items: [
+      { label: 'OpenSanctions 筛查 · 买方企业', finding_id: companyScreening.id, checklist_status: 'verified' },
       { label: screeningLabel, finding_id: screening.id, checklist_status: 'approved_to_proceed' },
       { label: newsLabel, finding_id: news.id, checklist_status: 'pending', news_search: {
         subject: 'Alex Example', completed_queries: 1, total_queries: 2,
@@ -389,6 +393,12 @@ test('the Twin risk panel shows the shared checklist status and retains the scre
   } }));
   await page.goto(`/twins/${dealId}`);
   await page.getByRole('button', { name: '查看风险', exact: true }).click();
+  const verified = page.getByRole('button', { name: /OpenSanctions 筛查 · 买方企业/ });
+  const checked = await verified.getByText('已核对', { exact: true }).boundingBox();
+  const result = await verified.getByText('未发现匹配', { exact: true }).boundingBox();
+  expect(checked).not.toBeNull();
+  expect(result).toMatchObject({ y: checked?.y });
+  expect(result?.x).toBeGreaterThan((checked?.x ?? 0) + (checked?.width ?? 0));
   const approved = page.getByRole('button', { name: /OpenSanctions 筛查 · 买方联系人.*已批准继续/ });
   await expect(approved).toBeVisible();
   const pendingPill = page.getByRole('button', { name: /知乎负面新闻 · 买方联系人.*待处理/ }).getByText('待处理', { exact: true });

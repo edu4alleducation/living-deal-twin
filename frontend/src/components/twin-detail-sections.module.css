@@ -326,6 +326,12 @@
   font-size: 0.9rem;
   line-height: 1.35;
 }
+.riskBadges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  max-width: 100%;
+}
 .riskLabel :global(.product-status[data-tone="warn"]) {
   border-color: #f7cf7570;
   background: #f7cf751a;

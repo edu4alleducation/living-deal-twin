@@ -804,14 +804,16 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
           {finding.zhihu_discovery_evidence_id ? (
             <span className={styles.riskDiscovery}>知乎发现 · 报价前必核</span>
           ) : null}
-          {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
-          {showFindingBadge &&
-            (finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
-            ? <StatusPill tone="warn">{complianceOwner(finding) === "buyer" ? "待买方提供" : complianceOwner(finding) === "supplier" ? "待我方提供" : "待处理"}</StatusPill>
-            : <FindingPill finding={finding} confirmedLabel={
-              finding.check_key === "counterparty_identity" && demoIdentity ? "资料已核对" :
-              newsKeys.has(finding.check_key) ? (finding.zhihu_search_evidence_id ? "未发现同名线索" : undefined) : "已确认"
-            } />)}
+          <span className={styles.riskBadges}>
+            {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
+            {showFindingBadge &&
+              (finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
+              ? <StatusPill tone="warn">{complianceOwner(finding) === "buyer" ? "待买方提供" : complianceOwner(finding) === "supplier" ? "待我方提供" : "待处理"}</StatusPill>
+              : <FindingPill finding={finding} confirmedLabel={
+                finding.check_key === "counterparty_identity" && demoIdentity ? "资料已核对" :
+                newsKeys.has(finding.check_key) ? (finding.zhihu_search_evidence_id ? "未发现同名线索" : undefined) : "已确认"
+              } />)}
+          </span>
         </span>
         <span className={styles.riskChevron}><Icon name="chevron" size={15} /></span>
       </button>
