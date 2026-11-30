@@ -10,6 +10,8 @@ import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { Icon } from "./ui";
 import { DealChatActions } from "./deal-chat-actions";
+import { useDeliveryCase } from "./delivery-workspace";
+import { useSession } from "./app-shell";
 import { ReplyBody, ReplyChoices, ReplySources, type ReplyChoice } from "./workspace-chat-reply";
 import styles from "./workspace-chat.module.css";
 
@@ -27,6 +29,7 @@ type SpeechInput = {
 type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkitSpeechRecognition?: new () => SpeechInput };
 const Chat = createContext({ launch: () => {} });
 const CHECKLIST_PROMPT = "这单还需要什么？";
+const EXECUTION_PROMPT = "这单的执行计划是什么？";
 export function useWorkspaceChat() { return useContext(Chat).launch; }
 
 function actionText(error: unknown) {
@@ -63,7 +66,8 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
         <strong>问这笔商机</strong>
         <button type="button" aria-label="关闭聊天" onClick={close}>×</button>
       </header>
-      <Conversation key={dealId} dealId={dealId} onOpenDeal={id => router.push(`/twins/${id}`)} />
+      <Conversation key={dealId} dealId={dealId} onOpenDeal={id => router.push(`/twins/${id}`)}
+        onViewDeal={section => router.push(`/twins/${dealId}${section ? "?view=delivery" : ""}`)} />
     </aside>}
   </Chat.Provider>;
 }
@@ -108,7 +112,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   newChatControl?: HTMLElement | null;
   renamed?: { id: string; title: string } | null;
   onRename?: (chat: { id: string; title: string }) => void;
-  onViewDeal?: () => void;
+  onViewDeal?: (section?: "delivery") => void;
   onEndInspectionReport?: () => void;
   onMutation?: () => void;
   welcome?: ReactNode;
@@ -136,6 +140,16 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const wasReplying = useRef(false);
   const sendable = Boolean(draft.trim() || file || (!reportDelay && task));
   const threadId = feed?.id;
+  const lastAnswer = feed?.items.at(-1);
+  const revision = typeof lastAnswer?.details?.revision === "number" ? lastAnswer.details.revision : undefined;
+  const { data: delivery, error: deliveryError } = useDeliveryCase(dealId ?? "", revision, Boolean(dealId && threadId));
+  const { session } = useSession();
+  const advance = !deliveryError && session?.role && session.role !== "viewer" && delivery
+    ? delivery.phase === "review" && !delivery.screening_hold && !delivery.blockers.length ? "批准报价"
+      : delivery.phase === "awaiting_buyer" ? "记录买方接受"
+      : delivery.phase === "ongoing" && !delivery.exceptions?.length && !delivery.record.inputs ? "安排交付"
+      : null
+    : null;
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
   const replying = busy || Boolean(feed?.items.some(item => item.pending));
   const fresh = !dealId && !savedId;
@@ -355,7 +369,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
         {!dealId && threadId && feed?.items.length && onRename ? <button type="button" className={styles.renameTitle}
           aria-label="编辑对话名称" onClick={() => onRename({ id: threadId, title: chatTitle })}><Icon name="pencil" size={15} /></button> : null}
       </span>
-      {dealId && onViewDeal && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={onViewDeal}>查看商机</button>}
+      {dealId && onViewDeal && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={() => onViewDeal()}>查看商机</button>}
     </div>}
     {home && empty && welcome}
     {dealId && !home && <DealChatActions dealId={dealId} onMutation={onMutation} />}
@@ -473,14 +487,17 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
         </button>}
     </form>
     {dealId && !reportDelay && <div className={styles.shortcuts}>
-      <button type="button" disabled={replying || recording || Boolean(file) ||
-        Boolean(draft.trim() && draft !== CHECKLIST_PROMPT)} onClick={() => {
-        request.current = null;
-        setError("");
-        setTask("");
-        setDraft(CHECKLIST_PROMPT);
-        messageInput.current?.focus();
-      }}>查看待处理</button>
+      {[[CHECKLIST_PROMPT, "查看待处理"], [EXECUTION_PROMPT, "查看待执行"]].map(([prompt, label]) =>
+        <button key={label} type="button" disabled={replying || recording || Boolean(file) ||
+          Boolean(draft.trim() && ![CHECKLIST_PROMPT, EXECUTION_PROMPT].includes(draft))} onClick={() => {
+          request.current = null;
+          setError("");
+          setTask("");
+          setDraft(prompt);
+          messageInput.current?.focus();
+        }}>{label}</button>)}
+      {advance && onViewDeal && <button type="button" className={styles.advance}
+        onClick={() => onViewDeal("delivery")}>{advance}</button>}
     </div>}
     {home && empty && !savedId && <div className={styles.shortcuts}>
       <button type="button" disabled={busy} onClick={() => {

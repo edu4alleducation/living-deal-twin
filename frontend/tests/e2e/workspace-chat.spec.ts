@@ -54,7 +54,7 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
     role: "assistant", channel: "web", position: 1, content: "报价前还有核验事项。",
     details: {
       sections: [{ label: "待处理", text: "• 进口合规\n• 安装或操作手册" }],
-      steps: ["上传 P100 的安装或操作手册，注明适用型号和版本。", "收到买方书面同意后，登记订单确认。"],
+      steps: ["收到买方书面同意后，登记订单确认。"],
     },
   }] };
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
@@ -67,7 +67,6 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
     if (request.method() === "POST" && request.url().endsWith("/messages")) sends++;
   });
   await page.goto(`/?deal=${dealId}`);
-  await expect(page.getByText("上传 P100 的安装或操作手册，注明适用型号和版本。")).toHaveCount(0);
   await expect(page.getByText("收到买方书面同意后，登记订单确认。")).toBeVisible();
   await page.getByRole("button", { name: "进口合规", exact: true }).click();
   const composer = page.locator("form").filter({ has: page.getByRole("textbox", { name: "输入消息" }) });
@@ -77,6 +76,31 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
   expect(sends).toBe(0);
   await composer.getByRole("button", { name: "移除待处理事项" }).click();
   await expect(composer.getByText(guide)).toHaveCount(0);
+});
+
+test("the execution shortcut and ready approval open the existing deal workflow", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000321";
+  let ready = false;
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({
+    json: { id: chatId, deal_id: dealId, items: [], next_cursor: null },
+  }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({
+    json: { revision: 1, phase: "review", blockers: ready ? [] : ["进口合规"], record: {} },
+  }));
+  await page.goto(`/?deal=${dealId}`);
+  await page.getByRole("button", { name: "查看待执行", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("这单的执行计划是什么？");
+  await expect(page.getByRole("button", { name: "批准报价", exact: true })).toHaveCount(0);
+
+  ready = true;
+  await page.reload();
+  const approve = page.getByRole("button", { name: "批准报价", exact: true });
+  await expect(approve).toBeVisible();
+  await approve.click();
+  const preview = page.getByRole("dialog", { name: "商机详情" });
+  await expect(preview.getByRole("button", { name: "报价与交付", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(preview.getByRole("button", { name: "批准报价", exact: true })).toBeEnabled();
 });
 
 test("the task drawer is the homepage entry point for existing deals", async ({ page }) => {

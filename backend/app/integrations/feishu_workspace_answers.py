@@ -141,7 +141,7 @@ class WorkspaceQuery(StrictModel):
     refers_to_thread: bool = False
     current_fact: Literal[
         "none", "inspection", "quote", "missing", "summary", "deadline", "timeline",
-        "quote_overview", "status", "screening", "report_needed",
+        "quote_overview", "status", "screening", "report_needed", "execution",
     ] = "none"
     quote_state: Literal["any", "blocked", "ready"] = "any"
     portfolio: bool
@@ -311,6 +311,11 @@ def plan_workspace_question(
     pending_workspace_action: dict[str, str] | None = None,
 ) -> WorkspaceQuery | None:
     if has_thread and allow_workspace_action and not pending_workspace_action:
+        if re.fullmatch(r"这单的执行计划是什么[？?。]?", question.strip()):
+            return WorkspaceQuery(
+                sources=["deals"], terms=[], refers_to_thread=True, portfolio=False,
+                date_order="updated", current_fact="execution",
+            )
         short = short_requirements_question(question)
         if short:
             previous = next(
@@ -1223,7 +1228,7 @@ def _deal_sources(
     )
     orders = {}
     if plan.priority or plan.date_order in {"schedule", "arrival"} or plan.current_fact in {
-        "inspection", "timeline", "summary", "status",
+        "inspection", "timeline", "summary", "status", "execution",
     }:
         workspace = db.get(Workspace, identity.workspace_id)
         if workspace:
@@ -1357,7 +1362,8 @@ def _deal_sources(
             )
             chinese = bool(re.search(r"[\u3400-\u9fff]", question))
             trade_details = plan.current_fact == "missing" and trade_readiness(delivery, question, chinese)
-            if structured_progress and (plan.current_fact == "report_needed" or trade_details):
+            if structured_progress and (plan.current_fact == "report_needed" or trade_details
+                                        or plan.current_fact == "execution" and delivery.exceptions):
                 sections = progress_checklist(delivery, chinese=chinese)
             if structured_progress and plan.current_fact == "status" and delivery.phase in {"rejected", "completed"}:
                 sections = (("待处理", "商机已结束，无待处理事项。") if chinese else
@@ -1660,15 +1666,12 @@ def _progress_sections(
 
 def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple[tuple[str, str], ...]:
     pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
-    labels = {item.removeprefix("买方要求待审核：").removeprefix("补充") for item in pending}
+    labels = {item.removeprefix("买方要求待审核：") for item in pending}
     approved = dict.fromkeys(
         item.label for item in (delivery.packet.items if delivery.packet else [])
         if item.status == "met" and not item.pending_evidence_review and item.label not in labels
     )
-    pending = tuple(dict.fromkeys(
-        item for item in pending
-        if not (item.startswith("补充") and item.removeprefix("补充") in pending)
-    ))
+    pending = tuple(dict.fromkeys(pending))
     return (
         (
             "已核对" if chinese else "Verified",
@@ -1695,6 +1698,33 @@ def _recorded_fact(
     actions: Sequence[str] = (),
 ) -> str:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if kind == "execution":
+        if delivery.phase in {"completed", "rejected"}:
+            return _recorded_fact(db, "status", deal, opportunity, delivery, order, question)
+        if delivery.phase == "awaiting_buyer":
+            return "报价已批准。记录买方接受后，即可安排验收与发运。"
+        if delivery.phase == "review":
+            return (
+                "请先完成待处理核验，再批准报价。记录买方接受后，即可排程。"
+                if delivery.blockers else "核验已完成，可以批准报价。记录买方接受后，即可排程。"
+            )
+        hold = "订单已确认。请先完成下方复核事项，再执行已记录的安排。\n\n" if delivery.exceptions else ""
+        if order and order.assignment:
+            assignment = order.assignment
+            inspection = _recorded_fact(db, "inspection", deal, opportunity, delivery, order, question)
+            if assignment.mode in {"remote_pending", "remote_declined"}:
+                return hold + inspection + "\n等待确认验收方式或时段后，再按排程发运。"
+            return (
+                f"{hold}{inspection}\n"
+                f"• 发运：{_local_time(assignment.freight.departure)}（北京时间）\n"
+                f"• 预计到货：{_local_time(assignment.freight.arrival)}（北京时间）\n"
+                + ("" if hold else "验收完成后，请登记结果。")
+            )
+        if hold:
+            return hold + "当前没有确认的验收与发运安排。"
+        if delivery.record.inputs:
+            return "订单已确认，已填写交付条件。当前没有可用的验收与发运安排，请查看交付排程。"
+        return "订单已确认。请填写验收时长、到货期限和运输时间，再安排交付。"
     if kind == "report_needed":
         from app.integrations.feishu_documents import RULE, Measurement, _current_requirements
         from app.services.evidence_investigation import evidence_question

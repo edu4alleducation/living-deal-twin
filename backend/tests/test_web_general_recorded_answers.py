@@ -151,7 +151,7 @@ def test_exact_deal_document_question_is_routed_without_provider():
 def test_progress_sections_keep_passed_and_open_checks_separate():
     from app.services.delivery import DeliveryCase, DeliveryRecord, QuotePacket, QuotePacketItem
 
-    pending = ["安装或操作手册", "补充安装或操作手册"]
+    pending = ["安装或操作手册", "补充现场验收记录"]
     case = DeliveryCase(
         revision=1, phase="review", record=DeliveryRecord(), blockers=pending,
         packet=QuotePacket(
@@ -165,7 +165,7 @@ def test_progress_sections_keep_passed_and_open_checks_separate():
         ),
     )
     _, sections = answers._progress_sections(case, "旧的清单", True)
-    assert dict(sections) == {"已核对": "• 出口合规", "待处理": "• 安装或操作手册"}
+    assert dict(sections) == {"已核对": "• 出口合规", "待处理": "• 安装或操作手册\n• 补充现场验收记录"}
 
 
 def test_imported_order_status_cites_its_record_and_keeps_open_checks(client, test_database):
@@ -230,6 +230,13 @@ def test_short_deal_followups_use_the_report_context_or_current_status():
         )
         assert plan.current_fact == expected
         assert plan.sources == ["deals"] and plan.refers_to_thread
+
+
+def test_execution_shortcut_uses_recorded_delivery_without_a_provider():
+    plan = answers.plan_workspace_question(
+        SimpleNamespace(), "这单的执行计划是什么？", True, allow_workspace_action=True,
+    )
+    assert plan.current_fact == "execution"
 
 
 def test_short_deal_followup_renders_open_checks_through_website_worker(client, test_database):

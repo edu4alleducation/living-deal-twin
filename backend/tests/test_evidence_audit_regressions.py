@@ -654,9 +654,13 @@ def test_deal_checklists_merge_linked_report_actions_and_keep_standalone_evidenc
 
     client, *_, sessions = webhooks
     with sessions.begin() as db:
-        deal, _ = setup_deal(db)
+        deal, _ = setup_deal(db, checks=[
+            Check("counterparty_identity", "identity", "unresolved", "Identity requires review"),
+        ])
         deal_id = str(deal.id)
         pending = "P100 · water flow ≥ 105 m3/h"
+        report = db.scalar(select(Action).where(Action.deal_id == deal.id, Action.finding_id.is_not(None)))
+        report.title = "提交工程台架记录"
         db.add(Action(
             id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id,
             title="补充现场验收记录", action_type="provide_reference", state="open",
@@ -669,14 +673,20 @@ def test_deal_checklists_merge_linked_report_actions_and_keep_standalone_evidenc
         db.add(ConversationMessage(
             conversation_id=thread, role="assistant", content="报价前还有核验事项。",
             request_key="historical-checklist",
-            details={"sections": [{"label": "待处理", "text":
-                f"• {pending}\n• 补充匹配的实测报告\n• 补充现场验收记录"}]},
+            details={
+                "sections": [{"label": "已核对", "text": "暂无已通过的核验项。"}, {"label": "待处理", "text":
+                    f"• {pending}\n• 提交工程台架记录\n• 补充现场验收记录\n• 买方身份核实"}],
+                "sources": [{"url": f"/twins/{deal_id}"}],
+                "steps": ["请向登记联系人核对主体信息。"],
+                "choices": [{"label": "请向登记联系人核对主体信息。", "value": "补充核对"}],
+            },
         ))
     actual = client.get(f"/api/v1/deals/{deal_id}/delivery").json()["blockers"]
     assert pending in actual and "补充现场验收记录" in actual
-    assert "补充匹配的实测报告" not in actual
+    assert "提交工程台架记录" not in actual
     history = client.get(f"{route}/{thread}").json()["items"]
-    assert history[-1]["details"]["sections"][0]["text"] == f"• {pending}\n• 补充现场验收记录"
+    assert history[-1]["details"]["sections"][1]["text"] == f"• {pending}\n• 补充现场验收记录\n• 买方身份核实"
+    assert history[-1]["details"]["steps"] == []
 
 
 @pytest.mark.parametrize(

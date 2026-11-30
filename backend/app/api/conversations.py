@@ -70,13 +70,24 @@ def feed(db, row, actor, before=None):
     slots = conversations.mascot_slots(db, row.workspace_id, [row.deal_id] if row.deal_id else [])
     first = conversations.first_user_message(db, row.id) if row.owner_id else None
     rows, cursor = conversations.messages(db, row, before)
-    report_titles = {
-        line.removeprefix("• ") for item in rows for section in item.details.get("sections", [])
-        if section.get("label") in {"待处理", "Still open"}
-        for line in section["text"].splitlines()
-        if line == "• 补充匹配的实测报告" or line.startswith("• 核对证据：")
+    labels = {
+        label for item in rows for label in _pending_labels(item.details)
     } if row.deal_id else set()
-    aliases = _report_aliases(db, row, report_titles) if report_titles else {}
+    aliases = _report_aliases(db, row, labels) if labels else {}
+    manuals = set()
+    check_keys = set()
+    if labels and any(item.details.get("steps") for item in rows):
+        from app.services.delivery import SCREENING_LABELS
+
+        manuals = {label for label, rule in db.execute(
+            select(Requirement.label, Requirement.rule_inputs_json)
+            .where(Requirement.workspace_id == row.workspace_id, Requirement.deal_id == row.deal_id,
+                   Requirement.label.in_(labels), Requirement.rule_type == "buyer_document")
+        ) if (rule or {}).get("kind") == "manual"}
+        check_keys = set(db.scalars(select(Finding.check_key).where(
+            Finding.workspace_id == row.workspace_id, Finding.deal_id == row.deal_id,
+            Finding.check_key.in_((*SCREENING_LABELS, "counterparty_identity")),
+        )))
     return ConversationFeed(
         id=row.id,
         deal_id=row.deal_id,
@@ -90,7 +101,9 @@ def feed(db, row, actor, before=None):
                 channel=item.channel,
                 content=item.content,
                 details={
-                    key: value for key, value in _merge_checklist_aliases(item.details, aliases).items()
+                    key: value for key, value in _linked_checklist(
+                        item.details, row.deal_id, aliases, manuals, check_keys,
+                    ).items()
                     if key not in {
                         "action_proposal", "action_question", "chat_title",
                         "attachment_preview_only", "attachment_file_id",
@@ -123,20 +136,49 @@ def _report_aliases(db, row, titles):
     return aliases
 
 
-def _merge_checklist_aliases(details, aliases):
-    if not aliases or "sections" not in details:
+def _pending_labels(details):
+    return {
+        line.removeprefix("• ") for section in details.get("sections", [])
+        if section.get("label") in {"待处理", "Still open"}
+        for line in section["text"].splitlines() if line.startswith("• ")
+    }
+
+
+def _linked_checklist(details, deal_id, aliases, manuals, check_keys):
+    from app.services.delivery import CHECK_LABELS, SCREENING_LABELS
+
+    if not (labels := _pending_labels(details)):
         return details
-    sections = []
-    for section in details["sections"]:
-        if section.get("label") in {"待处理", "Still open"}:
-            lines = section["text"].splitlines()
-            labels = {line.removeprefix("• ") for line in lines if line.startswith("• ")}
-            redundant = {f"• {title}" for title, targets in aliases.items()
-                         if targets.issubset(labels - {title})}
-            lines = [line for line in lines if line not in redundant]
-            section = {**section, "text": "\n".join(lines)}
-        sections.append(section)
-    return {**details, "sections": sections}
+    sections = details["sections"]
+    redundant = {f"• {title}" for title, targets in aliases.items()
+                 if title in labels and targets.issubset(labels - {title})}
+    if redundant:
+        sections = [
+            {**section, "text": "\n".join(line for line in section["text"].splitlines() if line not in redundant)}
+            if section.get("label") in {"待处理", "Still open"} else section
+            for section in sections
+        ]
+        details = {**details, "sections": sections}
+
+    # The old status-card producer emitted these task types in this order, capped
+    # at two, and wrapped each in a reply choice. Other producers keep their steps.
+    steps = details.get("steps", [])
+    choices = details.get("choices", [])
+    if steps and len(choices) == len(steps) and all(
+        choice.get("label") == (step if len(step) <= 26 else step[:25] + "…")
+        for step, choice in zip(steps, choices, strict=True)
+    ):
+        verified_section = any(section.get("label") in {"已核对", "Verified"} for section in sections)
+        has_deal_source = any(source.get("url", "").partition("?")[0] == f"/twins/{deal_id}"
+                              for source in details.get("sources", []))
+        linked_step_count = min(2, sum((
+            any(key in check_keys and name in labels for key, name in SCREENING_LABELS.items()),
+            bool(labels.intersection(manuals)),
+            "counterparty_identity" in check_keys and CHECK_LABELS["counterparty_identity"] in labels,
+        )))
+        if verified_section and has_deal_source and len(steps) == linked_step_count:
+            details = {**details, "steps": [], "choices": []}
+    return details
 
 
 def queued_feed(db, row, actor, background, settings, position):

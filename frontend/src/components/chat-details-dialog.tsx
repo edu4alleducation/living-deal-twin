@@ -53,7 +53,9 @@ export function ChatTitleDialog({ target, onClose, onSave }: {
   </dialog>;
 }
 
-export function DealOverviewDialog({ id, onClose }: { id: string; onClose: () => void }) {
+export function DealOverviewDialog({ id, initialDelivery = false, onClose }: {
+  id: string; initialDelivery?: boolean; onClose: () => void;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
@@ -64,7 +66,7 @@ export function DealOverviewDialog({ id, onClose }: { id: string; onClose: () =>
     <div className={styles.dealOverviewFrame}>
       <button type="button" className={styles.closeOverview} aria-label="关闭商机概览" autoFocus
         onClick={() => dialog.current?.close()}><Icon name="close" size={19} /></button>
-      <DealDetail key={id} dealId={id} embedded onInspectionReport={() => dialog.current?.close()} />
+      <DealDetail key={id} dealId={id} embedded initialDelivery={initialDelivery} onInspectionReport={() => dialog.current?.close()} />
     </div>
   </dialog>;
 }
