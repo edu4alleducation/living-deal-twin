@@ -3,9 +3,15 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import urlsplit
 
-from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
+from pydantic import BaseModel, Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import make_url
+
+
+class FeishuWorkspaceTransfer(BaseModel):
+    workspace_id: uuid.UUID
+    previous_owner_id: uuid.UUID
+    owner_id: uuid.UUID
 
 
 class Settings(BaseSettings):
@@ -44,6 +50,7 @@ class Settings(BaseSettings):
     feishu_calendar_id: str | None = None
     feishu_workspace_id: uuid.UUID | None = None
     feishu_user_bindings: dict[str, uuid.UUID] = Field(default_factory=dict)
+    feishu_workspace_transfer: FeishuWorkspaceTransfer | None = None
     feishu_p100_demo: bool = False
     feishu_document_agent: bool = False
     feishu_due_diligence: bool = True
@@ -96,6 +103,20 @@ class Settings(BaseSettings):
         if parsed.get_backend_name() == "sqlite":
             return True
         return parsed.host in {"127.0.0.1", "localhost", "::1"}
+
+    @model_validator(mode="after")
+    def apply_feishu_workspace_transfer(self) -> "Settings":
+        transfer = self.feishu_workspace_transfer
+        if transfer is None:
+            return self
+        if transfer.previous_owner_id not in self.feishu_user_bindings.values():
+            raise ValueError("Feishu workspace transfer requires an existing bound owner")
+        self.feishu_workspace_id = transfer.workspace_id
+        self.feishu_user_bindings = {
+            account: transfer.owner_id if user_id == transfer.previous_owner_id else user_id
+            for account, user_id in self.feishu_user_bindings.items()
+        }
+        return self
 
     @model_validator(mode="after")
     def reject_fixture_access_outside_local(self) -> "Settings":

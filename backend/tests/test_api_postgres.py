@@ -537,6 +537,7 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
         assert start.status_code == 303
         query = parse_qs(urlsplit(start.headers["Location"]).query)
         assert query["code_challenge_method"] == ["S256"]
+        assert query["prompt"] == ["consent"]
         path = "/api/v1/auth/feishu/callback"
         assert query["redirect_uri"] == [public_origin + path]
         other_origin = (
@@ -563,6 +564,8 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
         )
         assert finished.status_code == 303
         assert finished.headers["Location"] == upload_path
+        [session_cookie] = finished.headers.get_list("set-cookie")
+        assert session_cookie.startswith(f"{web_sessions.COOKIE}=")
         session = browser.get("/api/v1/session").json()
         assert session["user"]["id"] == str(DEMO_USER_ID)
         assert session["workspace"]["id"] == str(DEMO_WORKSPACE_ID)

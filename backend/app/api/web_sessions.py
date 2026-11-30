@@ -392,6 +392,7 @@ def feishu_start(
             "redirect_uri": origin + CALLBACK,
             "response_type": "code",
             "scope": "contact:user.base:readonly",
+            "prompt": "consent",
             **({"target_tenant": settings.feishu_tenant_key} if settings.feishu_tenant_key else {}),
             "state": state,
             "code_challenge": challenge.rstrip(b"=").decode(),
@@ -484,13 +485,6 @@ def feishu_callback(
             403, "workspace_access_required", "This Feishu account has no workspace access"
         )
     response = RedirectResponse(_return_path(oauth["return_to"]), status_code=303)
-    response.delete_cookie(
-        STATE_COOKIE,
-        path=CALLBACK,
-        httponly=True,
-        secure=origin.startswith("https:"),
-        samesite="lax",
-    )
     if oauth.get("connect_session"):
         from app.services.feishu_deal_links import configured
 
@@ -507,6 +501,15 @@ def feishu_callback(
         workspace = db.get(Workspace, membership.workspace_id, with_for_update=True)
         workspace.setup = {**(workspace.setup or {}), "feishu_connection_enabled": True}
         db.commit()
+        response.delete_cookie(
+            STATE_COOKIE,
+            path=CALLBACK,
+            httponly=True,
+            secure=origin.startswith("https:"),
+            samesite="lax",
+        )
         return response
+    # The browser must receive a single session cookie on the sign-in redirect.
+    # The callback-only state cookie expires independently and the code is single-use.
     start_browser_session(db, request, response, membership, settings)
     return response

@@ -35,6 +35,7 @@ Permit Feishu to reach these HTTPS URLs directly. Each endpoint handles Feishu's
 | `FEISHU_WORKSPACE_ID` | Internal workspace UUID |
 | `FEISHU_CALENDAR_ID` | Optional private shared Feishu calendar owned by the app |
 | `FEISHU_USER_BINDINGS` | JSON object mapping the app's Feishu user `open_id` values to internal user UUIDs |
+| `FEISHU_WORKSPACE_TRANSFER` | Optional JSON with `workspace_id`, `previous_owner_id`, and `owner_id`. Moves integration routing to the destination workspace and reuses the existing Feishu identity of the previous owner. The destination user must already own the destination workspace. |
 | `WEB_BASE_URL` | Frontend HTTPS origin used for signed-in case links |
 | `WEB_ADDITIONAL_ORIGINS` | Additional frontend HTTPS origins. Register `/api/v1/auth/feishu/callback` on each origin where Feishu sign-in is offered. |
 | `JOB_SECRET` | Secret for a scheduler or operator invoking the protected inbox drain |
