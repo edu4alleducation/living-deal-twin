@@ -158,6 +158,42 @@ function ChatRequirementReview({ dealId, documents, requirement, busy, onReview 
   </>;
 }
 
+function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onRemove, fallback }: {
+  dealId: string; documentId: string; busy: boolean;
+  onApprove?: () => void; onRemove: () => void; fallback: ReactNode;
+}) {
+  const [preview, setPreview] = useState<components["schemas"]["BuyerRegistrationPreview"] | null>();
+  useEffect(() => {
+    let current = true;
+    void productApi.getBuyerRegistrationPreview(dealId, documentId).then(result => {
+      if (current) setPreview(result);
+    }).catch(() => {
+      if (current) setPreview(null);
+    });
+    return () => { current = false; };
+  }, [dealId, documentId]);
+  if (preview === undefined) return <p className={styles.taskGuidance} role="status">正在读取登记资料…</p>;
+  const pages = Array.from(new Set([preview?.name_page_index, preview?.registration_page_index]
+    .filter((index): index is number => typeof index === "number"))).sort((a, b) => a - b);
+  const fileUrl = `/api/v1/deals/${dealId}/documents/${documentId}/file`;
+  return <>
+    {preview?.buyer_name && <p className={styles.taskGuidance}>法定名称：{preview.buyer_name}</p>}
+    {preview?.registration_number && <p className={styles.taskGuidance}>登记编号或 LEI：{preview.registration_number}</p>}
+    {(pages.length ? pages : [null]).map(index =>
+      <a className={styles.findingLink} key={index ?? "document"}
+        href={index === null ? fileUrl : `${fileUrl}#page=${index + 1}`} target="_blank" rel="noreferrer">
+        登记资料{index !== null && ` · 第 ${index + 1} 页`}
+      </a>)}
+    {preview?.can_accept ? onApprove && <div className={styles.taskDecision}>
+      <button type="button" disabled={busy} onClick={onApprove}>复核通过</button>
+      <button type="button" disabled={busy} onClick={onRemove}>暂不复核</button>
+    </div> : <>
+      <p className={styles.taskGuidance}>{preview?.warning || "暂时无法读取登记信息，请查看原件后复核。"}</p>
+      {fallback}
+    </>}
+  </>;
+}
+
 export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport }: {
   dealId: string | null;
   savedId?: string;
@@ -222,6 +258,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     item.review_status === "proposed" && task === `买方要求待审核：${item.label}`);
   const tradeReview = delivery?.trade_reviews?.find(item => item.document_id &&
     item.key === tradeTaskKeys[task as keyof typeof tradeTaskKeys]);
+  const registrationDocument = tradeReview?.key === "counterparty_identity" ? tradeReview.document_id : null;
   const canReviewTrade = session?.role === "owner" ||
     (session?.role === "editor" && session.user.id === delivery?.trade_reviewer_id);
   const advance = !deliveryError && session?.role && session.role !== "viewer" && delivery
@@ -240,6 +277,17 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
   const replying = busy || Boolean(feed?.items.some(item => item.pending));
   const fresh = !dealId && !savedId;
+  const tradeReviewForm = dealId && delivery && threadId && !reportDelay && tradeReview && canReviewTrade && (
+    <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}
+      revision={delivery.revision} canUpload={false} canReview inline
+      onEvidence={id => window.open(`/api/v1/deals/${dealId}/documents/${id}/file`, "_blank", "noopener,noreferrer")}
+      onChange={updated => {
+        setDelivery(updated);
+        setTask("");
+        onMutation?.();
+        void productApi.getConversation(threadId).then(setFeed).catch(reason => setError(actionText(reason)));
+      }} />
+  );
 
   async function approveTask() {
     if (!dealId || !delivery || !threadId || replying) return;
@@ -247,6 +295,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       ? () => productApi.approveScreening(dealId, { base_revision: delivery.revision, check: screeningCheck })
       : newsReview ? () => productApi.acceptDeliveryRisk(dealId, {
         base_revision: delivery.revision, finding_id: newsReview, reason: "在商机对话中批准继续。",
+      }) : registrationDocument && canReviewTrade ? () => productApi.decideTradeEvidence(dealId, "counterparty_identity", {
+        base_revision: delivery.revision, document_id: registrationDocument, decision: "accept",
       }) : null;
     if (!approval) return;
     setBusy(true);
@@ -604,6 +654,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           <ChatRequirementReview key={`${dealId}:${requirementReview.id}:${requirementReview.clause_evidence_id}`}
             dealId={dealId} documents={requirementDetail.documents} requirement={requirementReview}
             busy={replying} onReview={reviewRequirement} />}
+        {dealId && registrationDocument && <ChatBuyerRegistration
+          key={`${dealId}:${registrationDocument}`} dealId={dealId} documentId={registrationDocument}
+          busy={replying} onApprove={canReviewTrade ? () => void approveTask() : undefined}
+          onRemove={() => { request.current = null; setTask(""); }} fallback={tradeReviewForm} />}
       </SelectedTask>}
       <form className={styles.messageForm} onSubmit={event => { event.preventDefault(); void send(); }}>
         {file && <div className={styles.attachment}>{file.name}
@@ -645,18 +699,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </button>}
       </form>
     </div>
-    {dealId && delivery && threadId && !reportDelay && tradeReview && canReviewTrade &&
-      <div className={styles.taskReviewPanel}>
-        <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}
-          revision={delivery.revision} canUpload={false} canReview inline
-          onEvidence={id => window.open(`/api/v1/deals/${dealId}/documents/${id}/file`, "_blank", "noopener,noreferrer")}
-          onChange={updated => {
-            setDelivery(updated);
-            setTask("");
-            onMutation?.();
-            void productApi.getConversation(threadId).then(setFeed).catch(reason => setError(actionText(reason)));
-          }} />
-      </div>}
+    {!registrationDocument && tradeReviewForm && <div className={styles.taskReviewPanel}>{tradeReviewForm}</div>}
     {dealId && !reportDelay && (advance && onViewDeal || shortcut) && <div className={styles.shortcuts}>
       {advance && onViewDeal ? <button type="button" className={styles.advance}
         onClick={() => onViewDeal("delivery")}>{advance}</button>

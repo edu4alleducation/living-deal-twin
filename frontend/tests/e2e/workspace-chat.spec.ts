@@ -495,3 +495,46 @@ test("buyer requirement review links to the RFQ page and accepts inline", async 
   await expect(page.getByRole("textbox", { name: "审核依据" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: requirement.label, exact: true })).toBeVisible();
 });
+
+test("buyer identity shows the registration fields and approves the saved PDF inline", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000321";
+  const docId = "00000000-0000-4000-8000-000000000347";
+  const root = `**/api/v1/deals/${dealId}/delivery`;
+  const identity = "买方身份核实";
+  let approved = false;
+  const delivery = () => ({
+    revision: approved ? 2 : 1, phase: "review", record: {}, blockers: approved ? [] : [identity],
+    trade_reviews: approved ? [] : [{ key: "counterparty_identity", document_id: docId, filename: "Registry.pdf" }],
+  });
+  const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [{
+    role: "assistant", channel: "web", position: approved ? 2 : 1, content: approved ? "买方身份核实已复核通过。" : "资料待复核。",
+    details: { sections: [{ label: approved ? "已核对" : "待处理", text: `• ${identity}` }] },
+  }] });
+  await page.route(root, route => route.fulfill({ json: delivery() }));
+  await page.route(root + `/trade/counterparty_identity/evidence/${docId}/preview`, route => route.fulfill({
+    json: { buyer_name: "Elbe Wassertechnik GmbH", name_page_index: 0,
+      registration_number: "HRB 91842", registration_page_index: 0, can_accept: true },
+  }));
+  await page.route(root + "/trade/counterparty_identity/decision", route => {
+    expect(route.request().postDataJSON()).toEqual({ base_revision: 1, document_id: docId, decision: "accept" });
+    approved = true;
+    return route.fulfill({ json: delivery() });
+  });
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}`, route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}/task-guidance?*`, route => route.fulfill({
+    json: { text: "请复核买方登记资料。" },
+  }));
+
+  await page.goto(`/?deal=${dealId}`);
+  await page.getByRole("button", { name: identity, exact: true }).click();
+  const composer = page.getByRole("group", { name: "消息编辑器" });
+  await expect(composer.getByText(/Elbe Wassertechnik GmbH/)).toBeVisible();
+  await expect(composer.getByText(/HRB 91842/)).toBeVisible();
+  await expect(composer.getByRole("link", { name: "登记资料 · 第 1 页" }))
+    .toHaveAttribute("href", `/api/v1/deals/${dealId}/documents/${docId}/file#page=1`);
+  await composer.getByRole("button", { name: "复核通过", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "已核对", exact: true })).toBeVisible();
+  await expect(page.getByText("买方身份核实已复核通过。")).toBeVisible();
+});

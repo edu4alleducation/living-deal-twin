@@ -81,7 +81,7 @@ class ScreeningApproval(RevisionRequest):
 class TradeDecision(RevisionRequest):
     document_id: UUID
     decision: Literal["accept", "reject"]
-    reason: str = Field(min_length=1, max_length=500)
+    reason: str | None = Field(default=None, min_length=1, max_length=500)
     commodity_code: str | None = Field(default=None, max_length=24)
     registration_number: str | None = Field(default=None, max_length=80)
     valid_until: AwareDatetime | None = None
@@ -197,6 +197,17 @@ def submit_trade_evidence(
     return result
 
 
+@router.get(
+    "/deals/{deal_id}/delivery/trade/counterparty_identity/evidence/{document_id}/preview",
+    response_model=trade_review.BuyerRegistrationPreview,
+)
+def preview_buyer_registration(
+    deal_id: UUID, document_id: UUID, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> trade_review.BuyerRegistrationPreview:
+    return trade_review.registration_preview(db, _get_deal(db, identity, deal_id), document_id)
+
+
 @router.post("/deals/{deal_id}/delivery/trade/{check}/decision", response_model=delivery.DeliveryCase)
 def decide_trade_evidence(
     deal_id: UUID,
@@ -209,7 +220,15 @@ def decide_trade_evidence(
     result = trade_review.review(db, identity, deal_id, body.base_revision, check, body.document_id,
                                  body.decision, body.reason, body.commodity_code, body.valid_until,
                                  registration_number=body.registration_number)
-    enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "trade_review")
+    if check == "counterparty_identity":
+        label = delivery.CHECK_LABELS[check]
+        verdict = "复核通过" if body.decision == "accept" else "复核未通过"
+        delivery.record_checklist_turn(
+            db, identity, _get_deal(db, identity, deal_id), result, "buyer_identity_reviewed", settings,
+            prompt=f"{verdict} · {label}", reply=f"{label}已{verdict}。",
+        )
+    else:
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "trade_review")
     db.commit()
     return result
 

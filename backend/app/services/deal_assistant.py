@@ -320,6 +320,8 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
         document, fields = trade_instructions[task]
         for review in view.trade_reviews:
             if CHECK_LABELS[review.key] == task and review.filename:
+                if review.key == "counterparty_identity":
+                    return "请核对登记资料中的买方名称和登记编号。"
                 return (f"已收到《{review.filename}》。请复核其中是否列明{fields}。\n"
                         "有复核权限的成员可在对话里填写依据并记录结果。")
         guidance = f"上传{document}，列明{fields}。"
@@ -409,6 +411,15 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     if key := next((key for key in trade_review.REVIEW_CHECKS if delivery.CHECK_LABELS[key] == task), None):
         filename, data = attachment
         updated = trade_review.submit(db, actor, deal.id, deal.revision, key, data, filename)
+        if key == "counterparty_identity":
+            result = next(item for item in updated.packet.items if item.label == task)
+            details = attachment_result(
+                db, deal, hashlib.sha256(data).hexdigest(),
+                "met" if result.checklist_status == "verified" else "pending_review",
+                cite_page=True,
+            )
+            guidance = "" if details["finding_status"] == "met" else " 点击「买方身份核实」查看资料。"
+            return AssistantReply(result.explanation + guidance, details)
         item = next(row for row in updated.trade_reviews if row.key == key)
         return AssistantReply(f"已提交{task}资料，等待人工复核。", {
             "deal_id": str(deal.id), "revision": updated.revision,
@@ -847,7 +858,9 @@ def enquiry_workflows(workspace: Workspace) -> tuple[WorkflowKey, ...]:
 
 
 
-def attachment_result(db: Session, deal: Deal, digest: str, status: str | None = None) -> dict:
+def attachment_result(
+    db: Session, deal: Deal, digest: str, status: str | None = None, *, cite_page: bool = False,
+) -> dict:
     document = db.scalar(
         select(EvidenceDocument).where(
             EvidenceDocument.workspace_id == deal.workspace_id,
@@ -855,6 +868,7 @@ def attachment_result(db: Session, deal: Deal, digest: str, status: str | None =
             EvidenceDocument.digest == digest,
         )
     )
+    source = db.get(Evidence, document.id) if cite_page and document else None
     return {
         "deal_id": str(deal.id),
         "revision": deal.revision,
@@ -863,6 +877,7 @@ def attachment_result(db: Session, deal: Deal, digest: str, status: str | None =
             {
                 "label": document.filename,
                 "url": f"/api/v1/deals/{deal.id}/documents/{document.id}/file",
+                **({"page_index": source.page_index} if source and source.page_index is not None else {}),
             }
         ]
         if document

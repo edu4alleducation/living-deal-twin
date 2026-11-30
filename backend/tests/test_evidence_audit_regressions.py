@@ -27,6 +27,7 @@ from tests.test_feishu import _text_pdf, webhooks
 __all__ = ["webhooks"]
 
 ACTOR = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", str(DEMO_USER_ID))
+EDITOR = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "editor", str(DEMO_USER_ID))
 
 
 def test_reset_storage_delete_targets_the_private_bucket(monkeypatch):
@@ -1009,7 +1010,7 @@ def test_buyer_identity_evidence_must_match_before_quote_can_proceed(webhooks):
         with pytest.raises(APIError) as blocked:
             decide_quote(db, ACTOR, twin.id, twin.revision, "approve_quote")
         assert blocked.value.code == "quote_blocked"
-        case = submit(db, ACTOR, twin.id, twin.revision, "counterparty_identity",
+        case = submit(db, EDITOR, twin.id, twin.revision, "counterparty_identity",
                       _text_pdf([f"Legal name: {buyer}", "Register: District register",
                                  "Registration number: HRB 12345"]), "registry-record.pdf")
         doc = next(item for item in case.trade_reviews if item.key == "counterparty_identity")
@@ -1031,3 +1032,77 @@ def test_buyer_identity_evidence_must_match_before_quote_can_proceed(webhooks):
                                   accepted_on=accepted_on)
         assert ordered.phase == "ongoing" and ordered.record.inputs is None
         assert ordered.record.order.accepted_on == accepted_on
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_buyer_registration_preview_and_one_click_review(webhooks, matches):
+    from app.db.models import Opportunity
+    from app.services.trade_review import submit
+
+    client, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, catalog=True, checks=[
+            Check("counterparty_identity", "identity", "unresolved", "Identity requires review"),
+        ])
+        buyer = db.get(Opportunity, deal.opportunity_id).buyer_label
+        path = f"/api/v1/deals/{deal.id}/delivery/trade/counterparty_identity"
+        deal_id = str(deal.id)
+        source_name = buyer if matches else "Different Buyer GmbH"
+        state = submit(db, EDITOR, deal.id, deal.revision, "counterparty_identity", _text_pdf([
+            f"Legal name: {source_name}", "Registration number: HRB 91842",
+        ]), "registry-record.pdf")
+        doc = next(item for item in state.trade_reviews if item.key == "counterparty_identity")
+    preview = client.get(f"{path}/evidence/{doc.document_id}/preview")
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["buyer_name"] == source_name
+    assert preview.json()["registration_number"] == "HRB 91842"
+    assert preview.json()["registration_page_index"] == 0
+    assert preview.json()["can_accept"] is matches
+
+    decision = client.post(f"{path}/decision", json={
+        "document_id": str(doc.document_id), "base_revision": state.revision, "decision": "accept",
+    })
+    if not matches:
+        assert decision.status_code == 422
+        assert decision.json()["error"]["code"] == "buyer_name_unsupported"
+        return
+    assert decision.status_code == 200, decision.text
+    assert "买方身份核实" not in decision.json()["blockers"]
+    feed = client.post("/api/v1/chat/conversations", json={"deal_id": deal_id}).json()
+    request, answer = feed["items"][-2:]
+    assert request["content"] == "复核通过 · 买方身份核实"
+    sections = {entry["label"]: entry["text"] for entry in answer["details"]["sections"]}
+    assert "买方身份核实" in sections["已核对"]
+    assert "买方身份核实" not in sections.get("待处理", "")
+
+
+@pytest.mark.parametrize("matches", [True, False])
+def test_registration_upload_refreshes_checklist_without_a_second_action(webhooks, matches):
+    from app.db.models import Opportunity
+    from app.services.conversation_worker import process_one
+
+    client, settings, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check("counterparty_identity", "identity", "unresolved", "Identity requires review"),
+        ])
+        deal_id = str(deal.id)
+        buyer = db.get(Opportunity, deal.opportunity_id).buyer_label
+    source_name = buyer if matches else "Different Buyer GmbH"
+    route = "/api/v1/chat/conversations"
+    thread = client.post(route, json={"deal_id": deal_id}).json()["id"]
+    sent = client.post(f"{route}/{thread}/messages", data={
+        "request_id": str(uuid4()), "task": "买方身份核实",
+    }, files={"file": ("registry.pdf", _text_pdf([
+        f"Legal name: {source_name}", "Registration number: HRB 91842",
+    ]), "application/pdf")})
+    assert sent.status_code == 202
+    with sessions() as db:
+        assert process_one(db, settings, None, position=sent.json()["items"][-1]["position"])
+    answer = client.get(f"{route}/{thread}").json()["items"][-1]
+    sections = {entry["label"]: entry["text"] for entry in answer["details"]["sections"]}
+    assert ("买方身份核实" in sections["已核对"]) is matches
+    assert ("买方身份核实" in sections["待处理"]) is not matches
+    expected = "HRB 91842" if matches else "法定名称"
+    assert expected in answer["content"]
+    assert answer["details"]["sources"][0]["page_index"] == 0

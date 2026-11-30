@@ -302,6 +302,10 @@ const uncachedProductApi = {
     },
     decideTradeEvidence: (dealId: string, check: Schemas["TradeReviewItem"]["key"], body: Schemas["TradeDecision"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/trade/${check}/decision`, json("POST", body)),
+    getBuyerRegistrationPreview: (dealId: string, documentId: string) =>
+        request<Schemas["BuyerRegistrationPreview"]>(
+            `/deals/${id(dealId)}/delivery/trade/counterparty_identity/evidence/${id(documentId)}/preview`,
+        ),
     updateDelivery: (dealId: string, body: Schemas["DeliveryPlanEdit"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`, json("PUT", body)),
     decideRecovery: (dealId: string, body: Schemas["RecoveryDecision"]) =>
