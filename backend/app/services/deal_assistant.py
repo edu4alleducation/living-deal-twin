@@ -266,12 +266,15 @@ def _task_requirements(db: Session, deal: Deal, task: str) -> list[Requirement]:
 
 def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str:
     from app.integrations.feishu_documents import DOCUMENT_RULE, RULE, DocumentClause, Measurement
-    from app.services.delivery import CHECK_LABELS
+    from app.services.delivery import CHECK_LABELS, SCREENING_LABELS
 
     if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
         return "这项已不在当前待处理清单中。请查看最新清单。"
     if task.startswith("买方要求待审核："):
-        return "对照买方询盘原文，在商机中确认或修正这项要求。审核后再提交证明资料。"
+        return (
+            "对照买方询盘原文，在商机中确认或修正这项要求。\n"
+            "请回复「同意原要求」或「需要更正」，并附原文页码和拟更正内容。"
+        )
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
     trade_instructions = {
         "进口合规": ("买方或报关行的书面核对资料", "本批货物的进口申报方、商品编码和适用的进口限制或许可证"),
@@ -282,14 +285,32 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
         document, fields = trade_instructions[task]
         for review in view.trade_reviews:
             if CHECK_LABELS[review.key] == task and review.filename:
-                return f"已收到《{review.filename}》。请复核其中是否列明{fields}。"
+                return (f"已收到《{review.filename}》。请复核其中是否列明{fields}。\n"
+                        "请回复「建议采纳」或「需补资料」并说明依据，由负责人在商机中确认。")
         guidance = f"上传{document}，列明{fields}。"
         reason = item.explanation if item else ""
-        if len(reason) <= 160 and any(word in reason for word in ("缺少", "缺失", "未确认")):
-            guidance += reason
-        return guidance
-    if task.startswith("OpenSanctions 筛查 ·"):
-        return "在商机中复核名单结果。核对法定名称、所在地及身份标识，再记录是否为同一对象。"
+        if len(reason) <= 160:
+            _, _, request = reason.partition("请补充")
+            if request and task in {CHECK_LABELS["market_export"], CHECK_LABELS["market_import"]}:
+                return f"请回复{request.rstrip('。')}。\n有书面依据时，{guidance}"
+            if any(word in reason for word in ("缺少", "缺失", "未确认")):
+                guidance = f"{reason} {guidance}"
+        return f"{guidance}\n已上传请回复文件名和对应页码。"
+    if task in SCREENING_LABELS.values():
+        if not item or not item.explanation:
+            return "暂无已保存的筛查结果。请回复筛查对象全名及已知身份标识，以便重试筛查。"
+        result = item.explanation.split("。", 1)[0].split(" · 查询对象", 1)[0]
+        if item.status == "stale" or "待重试" in result:
+            return f"{result}。请重新运行筛查。"
+        identifiers = (
+            "姓名、出生日期、国籍或其他身份标识，以及其代表买方的授权"
+            if task == SCREENING_LABELS["counterparty_person_screening"]
+            else "企业法定名称、注册地和登记编号或 LEI"
+        )
+        return (
+            f"{result}。尚未确认是同一对象。请核对{identifiers}。\n"
+            "请回复「确认匹配」「排除匹配」或「无法确认」，并说明依据，交合规负责人复核。"
+        )
     matches = _task_requirements(db, deal, task)
     if len(matches) > 1:
         return "有多项要求符合。请选中具体型号或工况对应的待处理项。"
@@ -304,10 +325,24 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
             document = "安装或操作手册" if clause.kind == "manual" else "证书"
             model = f"适用于 {clause.model} 的" if clause.model else ""
             language = f"语言须符合买方要求（{clause.language}）。" if clause.language else ""
-            return f"上传{model}{document} PDF，注明适用型号及版本或编号。{language}"
-    if not item and task.startswith(("上传", "提交", "确认")):
-        return task.rstrip("。") + "。"
-    return item.explanation if item and item.explanation else f"提供「{task}」所需的资料，也可填写已有文件名或说明最新情况。"
+            scope = ""
+            if clause.kind == "manual" and not clause.model:
+                from app.services.purchase_schedule import purchase_schedule_payload
+
+                payload = db.scalar(select(purchase_schedule_payload(deal))) or {}
+                models = list(dict.fromkeys(line["model"] for line in payload.get("items", []) if line.get("model")))
+                if len(models) == 1:
+                    model = f"适用于 {models[0]} 的"
+                elif models:
+                    scope = f"本单涉及{'、'.join(models)}，请注明手册覆盖的型号。"
+            return (f"上传{model}{document} PDF，注明适用型号及版本或编号。{scope}{language}\n"
+                    "已上传请回复文件名和对应页码。")
+    if not item and task.startswith(("上传", "提交")):
+        return f"{task.rstrip('。')}。\n请附 PDF，或回复已上传的文件名和对应页码。"
+    if not item and task.startswith("确认"):
+        return f"{task.rstrip('。')}。\n请回复确认结果和依据，有书面记录时可附 PDF。"
+    statement = item.explanation if item and item.explanation else f"请核对「{task}」。"
+    return f"{statement}\n请回复核对结果和依据，有相关资料时可附 PDF 或填写文件名。"
 
 
 def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> AssistantReply | None:

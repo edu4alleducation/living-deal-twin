@@ -631,6 +631,8 @@ def test_task_guidance_reads_current_evidence_requirements_without_sending_a_mes
     with sessions.begin() as db:
         deal, _ = setup_deal(db, checks=[
             Check("market_import", "import", "unresolved", "尚未确认进口申报方。"),
+            Check("counterparty_person_screening", "screening", "unresolved",
+                  "发现候选匹配：Example Person（制裁名单、政治公众人物 PEP）。请核对身份和名单记录。"),
         ])
         deal_id = str(deal.id)
         task = next(label for label in case_view(db, deal).blockers if label.startswith("P100 ·"))
@@ -645,6 +647,11 @@ def test_task_guidance_reads_current_evidence_requirements_without_sending_a_mes
 
     assert all(term in guidance(task) for term in ("P100", "105 m³/h", "30 m", "实测"))
     assert all(term in guidance("进口合规") for term in ("进口申报方", "商品编码", "书面"))
+    screening = guidance("OpenSanctions 筛查 · 买方联系人")
+    assert all(term in screening for term in ("Example Person", "政治公众人物 PEP", "制裁名单", "出生日期"))
+    assert "尚未确认" in screening
+    assert all(term in screening for term in ("请回复", "确认匹配", "排除匹配", "无法确认"))
+    assert "请回复文件名和实测数据所在页码" in guidance(task)
     assert "当前" in guidance("不存在的待处理事项")
     assert client.get(f"{route}/{thread}").json()["items"] == before
 
