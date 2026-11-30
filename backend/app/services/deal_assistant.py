@@ -56,6 +56,34 @@ class AssistantReply:
     details: dict = field(default_factory=dict)
 
 
+def deal_checklist(db: Session, deal: Deal) -> AssistantReply:
+    from app.services.delivery import case_view
+
+    case = case_view(db, deal)
+    text = {
+        "review": (
+            "名单筛查待人工复核，报价已暂停。" if case.screening_hold
+            else "报价前还有核验事项。" if case.blockers
+            else "核验已完成，可以批准报价。"
+        ),
+        "awaiting_buyer": "报价已批准，等待买方确认订单。",
+        "ongoing": (
+            "订单已确认，执行前还有事项需复核。" if case.exceptions else "订单已确认，待执行。"
+        ),
+        "completed": "商机已交付。",
+        "rejected": "商机已结束。",
+    }[case.phase]
+    sections = (
+        (("待处理", "商机已结束，无待处理事项。"),)
+        if case.phase in {"completed", "rejected"}
+        else feishu_workspace_answers.progress_checklist(case)
+    )
+    return AssistantReply(text, {
+        "checklist_revision": case.revision,
+        "sections": [{"label": label, "text": content} for label, content in sections],
+    })
+
+
 def evidence_checklist_reply(
     db: Session, deal: Deal, result: AssistantReply, *, uploaded: bool,
 ) -> AssistantReply:

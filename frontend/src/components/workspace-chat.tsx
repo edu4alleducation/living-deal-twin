@@ -119,10 +119,11 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprov
   </div>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport }: {
   dealId: string | null;
   savedId?: string;
   onOpenDeal: (id: string) => void;
+  onOpenDealChat?: (id: string) => void;
   onCompliance?: (file?: File) => void;
   onRestart?: () => void;
   newChatControl?: HTMLElement | null;
@@ -479,7 +480,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
                 onChoose={choice => { void choose(item.position, choice); }} />}
             {typeof item.details?.assessment_file_id === "string" &&
-              <ChatEnquiryReview fileId={item.details.assessment_file_id} onSaved={onMutation} />}
+              <ChatEnquiryReview fileId={item.details.assessment_file_id} onApproved={id => {
+                onMutation?.();
+                (onOpenDealChat ?? onOpenDeal)(id);
+              }} />}
             {(confirmEnquiry || confirmLead || confirmWorkspace || linkedDeal || share) && <div className={styles.replyActions}>
               {confirmEnquiry && <button type="button" onClick={() => {
                 void productApi.confirmChatEnquiry(threadId, attachmentPosition).then(setFeed)

@@ -357,6 +357,9 @@ a.messageFile {
 .enquiry input { width: 100%; min-width: 0; }
 .enquiry form button { justify-self: start; }
 .enquiry ul { padding-inline-start: 1.2rem; list-style: disc; }
+.enquiryChecks { display: flex; flex-wrap: wrap; gap: .35rem .7rem; }
+.enquiryChecks span { padding: .12rem .45rem; border-radius: .35rem; background: #25384e; }
+.enquiryChecks span[data-pending] { color: #ffd477; }
 
 .homeConversation .composer {
   display: grid;

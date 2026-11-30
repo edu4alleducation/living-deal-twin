@@ -115,6 +115,11 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
             assert db.get(Deal, UUID(deal_id)).workflow["key"] == "spares"
         deal_chat = client.post(CHAT, json={"deal_id": deal_id}).json()
         assert deal_chat["items"][0]["content"] == "新建商机：这份买家询盘需要跟进。"
+        assert len(deal_chat["items"]) == 2
+        checklist = deal_chat["items"][1]
+        assert checklist["content"].startswith("已创建商机。")
+        assert [section["label"] for section in checklist["details"]["sections"]][:2] == ["已核对", "待处理"]
+        assert not checklist["details"].get("sources")
 
         _, stale = send(thread, choices[1]["value"])
         assert "流程选项已失效" in stale["content"]

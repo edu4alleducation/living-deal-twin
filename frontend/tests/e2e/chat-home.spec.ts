@@ -37,7 +37,7 @@ test("homepage chat, actionable drawer and all saved chats share the same worksp
   await expect(page.getByText("商机操作", { exact: true })).toHaveCount(0);
 });
 
-test("a PDF assessment can be reviewed and approved without leaving the chat", async ({ page }) => {
+test("approving a compact PDF review opens the deal chat with its checklist", async ({ page }) => {
   const fileId = "00000000-0000-4000-8000-000000000144";
   const assessment = {
     status: "ready",
@@ -45,12 +45,17 @@ test("a PDF assessment can be reviewed and approved without leaving the chat", a
     buyer: "Rotterdam Marine",
     market: "NL",
     requirements: ["核对 96 m³/h 工况"],
+    findings: [
+      { kind: "product", status: "met", explanation: "A long finding that belongs in the deal details." },
+      { kind: "compliance", status: "unresolved", explanation: "Provide the tariff code for the shipment." },
+    ],
   };
   const feed = { id: personalId, deal_id: null, next_cursor: null, items: [{
     position: 1, role: "assistant", channel: "web", content: "询盘已评估。",
     details: { assessment_file_id: fileId },
   }] };
   await page.route(`**/api/v1/chat/conversations/${personalId}/reopen`, route => route.fulfill({ json: feed }));
+  await mockApprovedDealChat(page);
   await page.route(`**/api/v1/files/${fileId}`, route => route.fulfill({ json: { id: fileId, assessment } }));
   let approvals = 0;
   await page.route(`**/api/v1/files/${fileId}/approve-enquiry`, route => {
@@ -60,19 +65,38 @@ test("a PDF assessment can be reviewed and approved without leaving the chat", a
   });
   await page.goto(`/?chat=${personalId}`);
   await expect(page.getByText("核对 96 m³/h 工况")).toBeVisible();
+  await expect(page.getByText("已核对 1 项")).toBeVisible();
+  await expect(page.getByText("待核验 1 项")).toBeVisible();
+  await expect(page.getByText(assessment.findings[0].explanation)).toHaveCount(0);
   expect(approvals).toBe(0);
   await page.getByRole("textbox", { name: "商机名称" }).fill("船厂循环泵项目");
   await page.getByRole("button", { name: "确认创建商机" }).click();
-  await expect(page.getByRole("link", { name: "查看已创建的商机" })).toHaveAttribute("href", `/twins/${dealId}`);
+  await expect(page.getByRole("heading", { name: "待处理", exact: true })).toBeVisible();
   expect(approvals).toBe(1);
-  await expect(page).toHaveURL(`/?chat=${personalId}`);
+  await expect(page).toHaveURL(`/?deal=${dealId}`);
+  await expect(page.getByRole("link", { name: "查看买方要求" })).toHaveCount(0);
 });
+
+async function mockApprovedDealChat(page: import("@playwright/test").Page) {
+  await page.route("**/api/v1/chat/conversations", route => {
+    if (route.request().method() !== "POST") return route.fallback();
+    expect(route.request().postDataJSON()).toEqual({ deal_id: dealId });
+    return route.fulfill({ json: { id: sharedId, deal_id: dealId, next_cursor: null, items: [{
+      position: 2, role: "assistant", channel: "web", content: "已创建商机。报价前还有核验事项。",
+      details: { sections: [
+        { label: "已核对", text: "• 实测流量" },
+        { label: "待处理", text: "• 进口合规" },
+      ] },
+    }] } });
+  });
+}
 
 test("an interrupted approval response recovers the deal that was created", async ({ page }) => {
   const fileId = "00000000-0000-4000-8000-000000000145";
   const assessment = { status: "ready", title: "船厂循环泵询盘" };
   let approved = false;
   let submissions = 0;
+  await mockApprovedDealChat(page);
 
   await page.route(`**/api/v1/chat/conversations/${personalId}/reopen`, route => route.fulfill({
     json: { id: personalId, deal_id: null, next_cursor: null, items: [{
@@ -91,7 +115,8 @@ test("an interrupted approval response recovers the deal that was created", asyn
 
   await page.goto(`/?chat=${personalId}`);
   await page.getByRole("button", { name: "确认创建商机", exact: true }).click();
-  await expect(page.getByRole("link", { name: "查看已创建的商机" })).toHaveAttribute("href", `/twins/${dealId}`);
+  await expect(page).toHaveURL(`/?deal=${dealId}`);
+  await expect(page.getByRole("heading", { name: "待处理", exact: true })).toBeVisible();
   await expect(page.getByRole("alert").filter({ hasText: "暂时无法连接业务服务" })).toHaveCount(0);
   expect(submissions).toBe(1);
 });

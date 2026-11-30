@@ -210,6 +210,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string |
           onEndInspectionReport={inspectionReport ? () => router.replace(`/?deal=${dealId}`, { scroll: false }) : undefined}
           onRestart={dealId || savedId ? () => router.replace("/", { scroll: false }) : undefined}
           onMutation={retry}
+          onOpenDealChat={openDeal}
           onOpenDeal={id => router.push(`/twins/${id}`)}
           onCompliance={file => setIntake({ file })}
           welcome={<div className={styles.welcome}>

@@ -63,6 +63,8 @@ def open_conversation(
 
 def retain_enquiry_intake(db: Session, actor: Identity, file_id: UUID, deal: Deal) -> None:
     """Carry the approved upload into its deal without copying the private thread."""
+    from app.services.deal_assistant import deal_checklist
+
     assessment = db.scalar(
         select(ConversationMessage)
         .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
@@ -105,16 +107,11 @@ def retain_enquiry_intake(db: Session, actor: Identity, file_id: UUID, deal: Dea
         details={"filename": filename} if isinstance(filename, str) else {},
     ))
     db.flush()
-    db.add(ConversationMessage(
-        conversation_id=row.id, request_key=f"{key}:answer", role="assistant",
-        content=assessment.content, created_at=assessment.created_at,
-        details={},
-    ))
-    db.flush()
+    checklist = deal_checklist(db, deal)
     db.add(ConversationMessage(
         conversation_id=row.id, request_key=f"{key}:approved", role="assistant",
-        content="已创建商机。可以查看已记录的买方要求和核验结果。",
-        details={"sources": [{"label": "查看买方要求", "url": f"/twins/{deal.id}?view=requirements"}]},
+        content=f"已创建商机。{checklist.text}",
+        details={**checklist.details, "enquiry_approval": True},
     ))
 
 
