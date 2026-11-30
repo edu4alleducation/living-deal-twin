@@ -125,9 +125,11 @@ def test_explicit_deal_status_and_screening_use_live_records():
     provider = SimpleNamespace(analysis_ready=lambda: False)
     for question, expected in (
         ("这单现在是什么状态？现场验收排在什么时候？", "status"),
+        ("为什么这单是待执行？", "status"),
         ("这单停在哪一步，为什么结束？", "status"),
         ("联系人筛查返回了什么？需要我们人工确认哪几项？", "screening"),
         ("现场验收排在哪天？", "inspection"),
+        ("实测报告需要写明哪些工况？", "report_needed"),
         ("现在能报价吗？还缺什么？", "quote"),
     ):
         plan = answers.plan_workspace_question(
@@ -164,3 +166,50 @@ def test_progress_sections_keep_passed_and_open_checks_separate():
     )
     _, sections = answers._progress_sections(case, "旧的清单", True)
     assert dict(sections) == {"已核对": "• 出口合规", "待处理": "• 安装或操作手册"}
+    assert answers._progress_next_steps(case, "HL-F160D", True) == (
+        "上传 HL-F160D 的安装或操作手册，注明适用型号和版本。",
+    )
+
+
+def test_imported_order_status_cites_its_record_and_keeps_open_checks(client, test_database):
+    from app.db.models import Deal, utc_now
+    from app.integrations.feishu_documents import _pdf, parse_enquiry_pdf
+    from app.services.delivery import Receipt, record_for
+    from tests.test_feishu import _text_pdf
+
+    created = client.post(
+        "/api/v1/deals",
+        json={"lead": {
+            "submission_id": str(uuid4()), "title": "Recorded order",
+            "market": "France", "counterparty_name": "Test purchaser", "counterparty_role": "buyer",
+        }},
+    )
+    assert created.status_code == 201
+    from uuid import UUID
+    deal_id = UUID(created.json()["id"])
+    with test_database.factory.begin() as db:
+        deal = db.get(Deal, deal_id)
+        record = record_for(deal)
+        record.order = Receipt(actor=DEMO_USER_ID, at=utc_now(), text="Q-42 买方采购确认")
+        deal.delivery = record.model_dump(mode="json")
+        deal.commercial_stage = "won"
+        pdf = _text_pdf(["We accept quotation Q-42."])
+        document = _pdf(
+            db, deal, pdf, "purchase-confirmation.pdf", parse_enquiry_pdf(pdf),
+            quote="We accept quotation Q-42.", summary="订单资料",
+            source_system="portfolio_order_record",
+        )
+        document_id = document.id
+    provider = SimpleNamespace(analysis_ready=lambda: False)
+    actor = Identity(DEMO_USER_ID, DEMO_WORKSPACE_ID, "owner", "local-demo-user")
+    question = "为什么这单是待执行？"
+    plan = answers.plan_workspace_question(provider, question, True, allow_workspace_action=True)
+    with test_database.factory() as db:
+        result = answers.answer_workspace(
+            db, actor, provider, question, thread=db.get(Deal, deal_id), plan=plan,
+            structured_progress=True,
+        )
+    assert "订单已确认" in result.text
+    assert "原有采购确认" in dict(result.sections)["状态依据"]
+    assert "待处理" in dict(result.sections)
+    assert any(f"/documents/{document_id}/file" in source.path for source in result.sources)

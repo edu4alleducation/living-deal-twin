@@ -554,3 +554,29 @@ def test_configured_enquiry_digest_scopes_fixed_investigations(webhooks):
     assert client.get(PATH).json()["enabled"]
     result = client.post(PATH, json={"requirement_id": str(requirement_id)})
     assert result.status_code == 202 and result.json()["mode"] == "fixed"
+
+
+def test_evidence_follow_up_names_the_missing_test_and_submission():
+    criterion = investigation.Measurement(
+        model="P100",
+        metric="water flow",
+        value=96,
+        unit="m3/h",
+        conditions=[
+            "29 m head; total at the common discharge header with three duty pumps in parallel",
+        ],
+        quote="96 m3/h at 29 m head across three duty pumps.",
+    )
+    tools = investigation.Tools(criterion, [])
+    state = {
+        "mode": "fixed",
+        "goal": "reviewed pump measurement",
+        "steps": [{"input": {"action": "search"}, "result": {"hits": []}}],
+        "decisions": 1,
+        "question_rounds": 0,
+    }
+    status, pending = investigation.advance(tools, state, None)
+    assert status == "waiting"
+    question = pending["question"]
+    for text in ("P100", "29 米扬程", "三台工作泵并联", "共用出水总管", "96 m³/h", "上传", "文件名"):
+        assert text in question

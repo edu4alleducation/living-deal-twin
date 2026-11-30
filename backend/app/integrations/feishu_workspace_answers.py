@@ -31,6 +31,7 @@ from app.db.models import (
     Opportunity,
     Product,
     Requirement,
+    SourceSnapshot,
     User,
     Workspace,
     utc_now,
@@ -128,7 +129,7 @@ class WorkspaceQuery(StrictModel):
     refers_to_thread: bool = False
     current_fact: Literal[
         "none", "inspection", "quote", "missing", "summary", "deadline", "timeline",
-        "quote_overview", "status", "screening",
+        "quote_overview", "status", "screening", "report_needed",
     ] = "none"
     quote_state: Literal["any", "blocked", "ready"] = "any"
     portfolio: bool
@@ -171,6 +172,8 @@ class Source:
     for_followup: bool = True
     page_index: int | None = None
     sections: tuple[tuple[str, str], ...] = ()
+    supporting_sources: tuple[Source, ...] = ()
+    steps: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -310,11 +313,18 @@ def plan_workspace_question(
                 r"|\bauf Zhihu recherchieren\b", question, re.I,
             ):
                 return fallback
+    if (
+        allow_workspace_action and not pending_workspace_action
+        and fallback and fallback.current_fact == "report_needed"
+    ):
+        return fallback
     if allow_workspace_action and not pending_workspace_action and not waiting_investigations:
         local = _recorded_website_question(question, has_thread, history=history)
         if local and local.lookup == "document":
             return local
-        if fallback and fallback.current_fact in {"status", "screening", "inspection", "quote"}:
+        if fallback and fallback.current_fact in {
+            "status", "screening", "inspection", "quote",
+        }:
             return fallback
         if local:
             return local
@@ -436,9 +446,13 @@ def _deal_question_fallback(question: str, has_thread: bool) -> WorkspaceQuery |
                 date_order="updated", current_fact="quote_overview",
             )
         for kind, cue in (
-            ("status", r"现在(?:是)?什么状态|目前(?:是)?什么状态|(?:走|做到|停在)哪一步|为什么结束|\b(?:current status|why was .{0,24}closed)\b"),
+            ("status", r"现在(?:是)?什么状态|目前(?:是)?什么状态|(?:走|做到|停在)哪一步"
+             r"|为什么结束|(?:为什么|怎么).{0,16}待执行"
+             r"|\b(?:current status|why was .{0,24}closed|why .{0,24}awaiting execution)\b"),
             ("screening", r"(?:联系人|买方|制裁).{0,8}筛查.{0,10}(?:什么|结果|哪)|\bscreening (?:result|match)"),
             ("summary", DEAL_SUMMARY),
+            ("report_needed", r"(?:实测|测试)报告.{0,5}(?:要|应|需要)(?:写明|写|记录|包含)?(?:哪些|什么)"
+             r"|what (?:should|must) (?:the )?test report (?:show|include|record)"),
             ("inspection", r"(?:验收|见证).{0,10}(?:排在|哪天|几点|什么时候)|when (?:is|was) (?:the )?inspection"),
             ("quote", r"(?:现在|目前)(?:能|可以|可否)报价|\b(?:can we quote now|ready to quote)\b"),
             ("missing", MISSING_REQUIREMENT),
@@ -1306,6 +1320,8 @@ def _deal_sources(
             facts.extend(f"{row.status}: {row.explanation[:180]}" for row in relevant[:3])
         direct = None
         sections = ()
+        supporting_sources = ()
+        steps = ()
         if not plan.portfolio and plan.current_fact != "none":
             direct = _recorded_fact(
                 db, plan.current_fact, deal, opportunity, delivery, order, question,
@@ -1318,6 +1334,14 @@ def _deal_sources(
             ):
                 chinese = bool(re.search(r"[\u3400-\u9fff]", question))
                 direct, sections = _progress_sections(delivery, direct, chinese)
+                steps = _progress_next_steps(delivery, db.scalar(
+                    select(Product.sku).where(
+                        Product.workspace_id == deal.workspace_id, Product.id == deal.product_id,
+                    )
+                ) if deal.product_id else None, chinese)
+                if delivery.phase == "ongoing" and delivery.record.order:
+                    basis, supporting_sources = _order_progress_basis(db, deal, delivery, chinese)
+                    sections = ((("状态依据" if chinese else "Status basis"), basis), *sections)
         sources.append(
             Source(
                 AnalysisEvidence(deal.id, deal.title, "\n".join(facts)),
@@ -1325,6 +1349,8 @@ def _deal_sources(
                 deal.title,
                 direct_answer=direct,
                 sections=sections,
+                supporting_sources=supporting_sources,
+                steps=steps,
             )
         )
     if plan.portfolio:
@@ -1524,6 +1550,77 @@ def trade_readiness(delivery: DeliveryCase, question: str, chinese: bool) -> str
     return "\n".join(answers)
 
 
+def _progress_next_steps(delivery: DeliveryCase, sku: str | None, chinese: bool) -> tuple[str, ...]:
+    pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
+    steps = []
+    if delivery.screening_hold:
+        steps.append(
+            "请合规负责人复核命中对象的身份和名单记录，完成复核后再决定是否报价。"
+            if chinese else "Ask the reviewer to verify the matched identity and list record before quoting."
+        )
+    if any(label.startswith(("安装或操作手册", "补充安装或操作手册")) for label in pending):
+        model = f" {sku} 的" if sku else "对应供货型号的"
+        steps.append(
+            f"上传{model}安装或操作手册，注明适用型号和版本。" if chinese else
+            f"Upload the installation or operating manual for {sku or 'the supplied model'} with its revision."
+        )
+    if "买方身份核实" in pending:
+        steps.append(
+            "向买方索取注册地和登记编号或 LEI，供主体核实。"
+            if chinese else "Request the buyer’s registration jurisdiction and registration number or LEI."
+        )
+    return tuple(steps[:2])
+
+
+def _order_progress_basis(
+    db: Session, deal: Deal, delivery: DeliveryCase, chinese: bool,
+) -> tuple[str, tuple[Source, ...]]:
+    rows = db.execute(
+        select(EvidenceDocument.id, EvidenceDocument.filename, Evidence.quote, Evidence.page_index)
+        .join(Evidence, and_(
+            Evidence.id == EvidenceDocument.id,
+            Evidence.deal_id == EvidenceDocument.deal_id,
+            Evidence.workspace_id == EvidenceDocument.workspace_id,
+        ))
+        .join(SourceSnapshot, and_(
+            SourceSnapshot.id == Evidence.source_snapshot_id,
+            SourceSnapshot.workspace_id == Evidence.workspace_id,
+        ))
+        .where(
+            EvidenceDocument.workspace_id == deal.workspace_id,
+            EvidenceDocument.deal_id == deal.id,
+            EvidenceDocument.review_state == "accepted",
+            SourceSnapshot.source_system == "portfolio_order_record",
+        )
+        .order_by(EvidenceDocument.filename, EvidenceDocument.id)
+        .limit(3)
+    )
+    documents = tuple(
+        Source(
+            AnalysisEvidence(identifier, filename, quote or ""),
+            f"/api/v1/deals/{deal.id}/documents/{identifier}/file",
+            filename, for_followup=False, page_index=page,
+        )
+        for identifier, filename, quote, page in rows
+    )
+    if any(re.search(r"\bwe accept quotation\b", source.evidence.excerpt, re.I) for source in documents):
+        introduction = (
+            "此商机已根据原有采购确认登记买方接受。"
+            if chinese else "Buyer acceptance was recorded from the existing purchase confirmation."
+        )
+    else:
+        introduction = (
+            "团队已登记买方接受订单。"
+            if chinese else "The team recorded the buyer’s acceptance of the order."
+        )
+    if delivery.exceptions:
+        introduction += (
+            " 下方待处理事项仍需复核。"
+            if chinese else " The open checks below still require review."
+        )
+    return introduction, documents
+
+
 def _progress_sections(
     delivery: DeliveryCase, direct: str, chinese: bool,
 ) -> tuple[str, tuple[tuple[str, str], ...]]:
@@ -1576,6 +1673,28 @@ def _recorded_fact(
     actions: Sequence[str] = (),
 ) -> str:
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if kind == "report_needed":
+        from app.integrations.feishu_documents import RULE, Measurement, _current_requirements
+        from app.services.evidence_investigation import evidence_question
+
+        requirements = [
+            requirement for finding, requirement in _current_requirements(db, deal)
+            if requirement.rule_type == RULE
+            and requirement.review_status in {"accepted", "legacy"}
+            and finding.status in {"unresolved", "stale"}
+        ]
+        if len(requirements) == 1 and delivery.phase in {"review", "ongoing", "awaiting_buyer"}:
+            return evidence_question(
+                Measurement.model_validate(requirements[0].rule_inputs_json), chinese=chinese,
+            )
+        if len(requirements) > 1:
+            return (
+                "这单有多项实测要求待核验。你要核对哪个型号或工况？"
+                if chinese else "Which model or test condition should I check? Several requirements are open."
+            )
+        return "当前没有已审核且待补实测报告的要求。" if chinese else (
+            "No reviewed requirement is currently waiting for a test report."
+        )
     if kind == "screening":
         screening = db.scalars(
             select(Finding).where(
@@ -2541,7 +2660,9 @@ def answer_workspace(
         )
     if len(sources) == 1 and sources[0].direct_answer and not plan.public_topic:
         return WorkspaceAnswer(
-            sources[0].direct_answer, sources=(sources[0],), sections=sources[0].sections,
+            sources[0].direct_answer,
+            steps=sources[0].steps,
+            sources=(sources[0], *sources[0].supporting_sources), sections=sources[0].sections,
         )
     if not plan.portfolio and len(sources) > 1 and all(source.direct_answer for source in sources):
         chinese = bool(re.search(r"[\u3400-\u9fff]", question))

@@ -474,6 +474,9 @@ def model_decision(provider, criterion, state):
         "model, metric, and conditions. Explore relevant pages that might change the conclusion. "
         "Propose only after validation. If comparable reports conflict, evaluate both and review. "
         "Ask a specific question in concise Chinese when evidence is missing or ambiguous. "
+        "Name the missing document or measured field, its model and relevant test conditions, "
+        "and say what the user needs to upload or confirm. Keep the buyer's minimum separate "
+        "from the actual measured result the document must report. "
         "Finish when progress is impossible. A reply alone cannot establish a measurement. "
         "Use searchable pages before requesting a new upload."
     )
@@ -485,6 +488,41 @@ def model_decision(provider, criterion, state):
     ).strip()
     fenced = re.fullmatch(r"```(?:json)?\s*(.*?)\s*```", raw, flags=re.S)
     return Decision.model_validate_json(fenced[1] if fenced else raw)
+
+
+def evidence_question(criterion: Measurement, *, chinese: bool = True) -> str:
+    if not chinese:
+        conditions = ", ".join(criterion.conditions)
+        return (
+            f"Upload the {criterion.model} test report.\n"
+            f"• Test conditions: {conditions}.\n"
+            f"• Include the measured {criterion.metric} so we can check the buyer’s minimum "
+            f"of {criterion.value:g} {criterion.unit}.\n"
+            "If the report is already uploaded, reply with its filename."
+        )
+
+    def readable_condition(value: str) -> str:
+        value = re.sub(r"\b(\d+(?:\.\d+)?)\s*m\s+head\b", r"\1 米扬程", value, flags=re.I)
+        value = re.sub(
+            r"\btotal at the common discharge header with (three|\d+) duty pumps in parallel\b",
+            lambda match: ("三" if match[1].lower() == "three" else match[1])
+            + "台工作泵并联，测共用出水总管的总流量",
+            value,
+            flags=re.I,
+        )
+        return value.replace("; ", "，")
+
+    conditions = "、".join(map(readable_condition, criterion.conditions))
+    metric = {"water flow": "流量", "flow": "流量", "pressure": "压力", "power output": "输出功率"}.get(
+        criterion.metric.casefold(), criterion.metric
+    )
+    unit = "m³/h" if criterion.unit.casefold() == "m3/h" else criterion.unit
+    return (
+        f"请上传 {criterion.model} 的实测报告。\n"
+        f"• 工况：{conditions}。\n"
+        f"• 报告需列出实测{metric}，以核对买方最低要求 {criterion.value:g} {unit}。\n"
+        "如果报告已上传，请回复文件名。"
+    )
 
 
 def advance(tools: Tools, state: dict, provider) -> tuple[str, dict]:
@@ -583,9 +621,7 @@ def advance(tools: Tools, state: dict, provider) -> tuple[str, dict]:
             return "proposed", state
         decision = Decision(action="review")
     if decision.action == "ask" or decision.action == "propose":
-        question = (
-            decision.question or f"请提供与「{state['goal']}」匹配的实测报告，或说明报告在何处。"
-        )
+        question = decision.question or evidence_question(tools.criterion)
         if question == state.get("previous_question") and state.get("reply"):
             return "waiting", {
                 **state,

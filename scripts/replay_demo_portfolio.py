@@ -626,6 +626,7 @@ class Replay:
             self.settle_open_requirements(reference, deal, folder)
             self.question_once(chat, "帮我写个简短邮件，请买方确认 EORI 和进口申报主体。")
             ask("工况已审核。这单现在是什么状态，能发报价了吗？", ("进口合规", "实测"))
+            ask("实测报告需要写明哪些工况？", ("29 米扬程", "三台工作泵并联", "96 m³/h"))
         elif reference == "NK-26118":
             ask("帮我对比 DT-96 的两条实测记录，30 米扬程下到底是哪两台机？",
                 ("107", "101", "105"), document="NK-26118-flow-verification.pdf")
@@ -656,6 +657,8 @@ class Replay:
                 ("265",), document=plan)
             ask("订单确认书和验收计划都归好了。这单现在是什么状态？现场验收排在什么时候？",
                 ("订单已确认", "12-02 13:00"))
+            ask("刚才只是把资料归档了。这单为什么是待执行？",
+                ("原有采购确认", "订单已确认"), document="LP-26-063-purchase-confirmation.pdf")
         elif reference == "VW-26040":
             name = "VW-26040-buyer-pause.pdf"
             self.store(folder, name, deal)
