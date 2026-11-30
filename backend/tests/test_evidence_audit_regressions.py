@@ -794,6 +794,39 @@ def test_latest_legacy_checklist_shows_current_zhihu_findings_without_rewriting_
         assert newest_row.details["sections"] == original
 
 
+def test_saved_zhihu_receipt_surfaces_the_actual_linked_news_leads(webhooks):
+    from app.integrations.due_diligence import zhihu_risk_search
+    from app.integrations.providers import ProviderItem
+
+    client, *_, sessions = webhooks
+    name = "Alex Example"
+    title = "Company investigation names a former director"
+    url = "https://publisher.example/articles/1"
+    excerpt = "Alex Example was mentioned as a former director. The investigation concerned another person."
+    lead = ProviderItem("lead-1", title, "a" * 64, url, quote=excerpt)
+    unrelated = {"Title": "Different unrelated result", "Url": "https://publisher.example/articles/2"}
+    first = ProviderResult("zhihu_global", "ok", "", utc_now(), [lead], response={"Data": {"Items": [
+        {"Title": title, "Url": url, "ContentID": "lead-1"}, unrelated,
+    ]}})
+    second = ProviderResult("zhihu_global", "unavailable", "", utc_now(), [])
+
+    class Provider:
+        def zhihu(self, query, *args, **kwargs):
+            return first if "enforcement" in query else second
+
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[zhihu_risk_search(Provider(), name, person=True)])
+        deal_id = str(deal.id)
+    packet = client.get(f"/api/v1/deals/{deal_id}/delivery").json()["packet"]
+    item = next(item for item in packet["items"] if item["label"] == "知乎负面新闻 · 买方联系人")
+    search = item["news_search"]
+    assert (search["subject"], search["completed_queries"], search["total_queries"]) == (name, 1, 2)
+    assert [(lead["title"], lead["publisher"], lead["excerpt"]) for lead in search["leads"]] == [
+        (title, "publisher.example", "Alex Example was mentioned as a former director."),
+    ]
+    assert search["leads"][0]["evidence_id"] in item["evidence_ids"]
+
+
 @pytest.mark.parametrize("verified,pending", [("已核对", "待处理"), ("Verified", "Still open")])
 def test_latest_deal_checklist_tracks_current_state_without_a_new_message(webhooks, verified, pending):
     from uuid import UUID

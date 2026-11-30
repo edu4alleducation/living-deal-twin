@@ -4,6 +4,7 @@ import Image from "next/image";
 import { useEffect, useState } from "react";
 
 import { Dropdown } from "@/components/dropdown";
+import { RiskNewsSummary } from "@/components/risk-news-summary";
 import { RegionLabel } from "@/components/region-label";
 import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate, fieldClass } from "@/components/ui";
 import { actionSection, checklistBadges, displayActionText, displayBusinessText } from "@/lib/deal-presentation";
@@ -783,6 +784,7 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
     const open = expandedIds.has(finding.check_key);
     const detailId = `risk-${finding.id}`;
     const evidenceIds = finding.evidence_ids ?? [];
+    const newsLeadIds = new Set(item?.news_search?.leads.map(lead => lead.evidence_id));
     const explanation = displayBusinessText(finding.explanation);
     const zhihuSummary = newsKeys.has(finding.check_key) && finding.zhihu_search_evidence_id &&
       explanation && !explanation.includes("知乎");
@@ -816,6 +818,7 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
       <div id={detailId} className={styles.riskDetail} hidden={!open}>
         {open ? <>
           {explanation ? <p className={styles.explanation}>{zhihuSummary ? "知乎检索 · " : ""}{explanation}</p> : null}
+          {item?.news_search && <RiskNewsSummary search={item.news_search} onEvidence={onEvidence} />}
           {finding.comparison ? <div className={styles.measurement}>
             <span>观测 {finding.comparison.observed ?? "未提供"}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span>
             <span className={styles.measurementDivider}>/</span>
@@ -827,7 +830,7 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
             <div className={styles.sourceList}>
               {section !== "risks" && finding.provider_response_evidence_id ? <SourceButton id={finding.provider_response_evidence_id}
                 label="查看核验记录" icon="file" onClick={onEvidence} /> : null}
-              {evidenceIds.filter((id) => id !== finding.provider_response_evidence_id).map((id) =>
+              {evidenceIds.filter((id) => id !== finding.provider_response_evidence_id && !newsLeadIds.has(id)).map((id) =>
               <SourceButton key={id} id={id}
                 label={id === finding.zhihu_search_evidence_id ? "知乎检索记录" :
                   id === finding.zhihu_discovery_evidence_id ? "知乎来源" : evidenceReferenceLabel(deal, id)}

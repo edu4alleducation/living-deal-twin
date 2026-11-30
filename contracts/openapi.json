@@ -4874,6 +4874,98 @@
         "title": "MarketExcerpt",
         "type": "object"
       },
+      "NewsLead": {
+        "additionalProperties": false,
+        "properties": {
+          "evidence_id": {
+            "format": "uuid",
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "excerpt": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt"
+          },
+          "publisher": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Publisher"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "evidence_id",
+          "title"
+        ],
+        "title": "NewsLead",
+        "type": "object"
+      },
+      "NewsSearch": {
+        "additionalProperties": false,
+        "properties": {
+          "completed_queries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completed Queries"
+          },
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/NewsLead"
+            },
+            "title": "Leads",
+            "type": "array"
+          },
+          "subject": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subject"
+          },
+          "total_queries": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Queries"
+          }
+        },
+        "required": [
+          "leads"
+        ],
+        "title": "NewsSearch",
+        "type": "object"
+      },
       "OfficialCompliancePdf": {
         "additionalProperties": false,
         "properties": {
@@ -6080,6 +6172,16 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "news_search": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NewsSearch"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "pending_evidence_review": {
             "default": false,

@@ -379,7 +379,11 @@ test('the Twin risk panel shows the shared checklist status and retains the scre
     revision: deal.revision, phase: 'review', blockers: [], record: {},
     packet: { items: [
       { label: screeningLabel, finding_id: screening.id, checklist_status: 'approved_to_proceed' },
-      { label: newsLabel, finding_id: news.id, checklist_status: 'pending' },
+      { label: newsLabel, finding_id: news.id, checklist_status: 'pending', news_search: {
+        subject: 'Alex Example', completed_queries: 1, total_queries: 2,
+        leads: [{ evidence_id: template.evidence_ids?.[0] ?? news.id, publisher: 'publisher.example',
+          title: 'Regulatory inquiry names a former director', excerpt: 'Alex Example was mentioned as a former director.' }],
+      } },
     ] },
   } }));
   await page.goto(`/twins/${dealId}`);
@@ -388,6 +392,11 @@ test('the Twin risk panel shows the shared checklist status and retains the scre
   await expect(approved).toBeVisible();
   const pendingPill = page.getByRole('button', { name: /知乎负面新闻 · 买方联系人.*待处理/ }).getByText('待处理', { exact: true });
   await expect(pendingPill).toHaveCSS('color', 'rgb(247, 207, 117)');
+  await pendingPill.click();
+  const newsSummary = page.getByRole('region', { name: '知乎检索摘要' });
+  await expect(newsSummary).toContainText('完成 1/2 项检索');
+  await expect(newsSummary.getByRole('button', { name: 'Regulatory inquiry names a former director' })).toBeVisible();
+  await expect(newsSummary).toContainText('Alex Example was mentioned as a former director.');
   await approved.click();
   await expect(page.getByText(screening.explanation, { exact: true })).toBeVisible();
 });

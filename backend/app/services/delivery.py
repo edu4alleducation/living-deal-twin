@@ -15,11 +15,12 @@ from app.api.schemas import FEISHU_REPORT_ACTION, StrictModel
 from app.auth import Identity
 from app.db.models import (
     Action, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
-    User, Workspace, utc_now,
+    SourceSnapshot, User, Workspace, utc_now,
 )
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.services.mutations import lock_deal, require_editor, require_revision
+from app.services.news_evidence import NewsSearch, summarize_news_evidence
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -166,6 +167,7 @@ class QuotePacketItem(StrictModel):
     assignee_name: str | None = None
     exception: str | None = None
     pending_evidence_review: bool = False
+    news_search: NewsSearch | None = None
 
 
 class QuotePacket(StrictModel):
@@ -555,6 +557,20 @@ def quotation_packet(
         ids = references.setdefault(finding_id, [])
         if evidence_id not in ids:
             ids.append(evidence_id)
+    news_ids = {evidence_id for finding, _ in rows if finding.check_key in NEWS_CHECKS
+                for evidence_id in references.get(finding.id, [])}
+    news_evidence = {}
+    if news_ids:
+        news_evidence = {
+            evidence.id: (evidence, source)
+            for evidence, source in db.execute(select(Evidence, SourceSnapshot).join(
+                SourceSnapshot, (SourceSnapshot.id == Evidence.source_snapshot_id)
+                & (SourceSnapshot.workspace_id == Evidence.workspace_id),
+            ).where(
+                Evidence.workspace_id == deal.workspace_id, Evidence.deal_id == deal.id,
+                Evidence.id.in_(news_ids), SourceSnapshot.source_system.in_(("zhihu", "zhihu_global")),
+            ))
+        }
     if owners is None:
         owners = workflow_owners(db, deal)
     record = record_for(deal)
@@ -606,6 +622,8 @@ def quotation_packet(
             evidence_ids=evidence_ids, assignee=assignee, assignee_name=assignee_name,
             exception=exceptions.get(finding.id),
             pending_evidence_review=review_pending,
+            news_search=summarize_news_evidence([news_evidence[id] for id in evidence_ids if id in news_evidence])
+            if finding.check_key in NEWS_CHECKS else None,
         ))
         if (finding.check_key == "market_import" or
                 (finding.check_key == "market_import_clearance" and finding.kind == "buyer_import_clearance")

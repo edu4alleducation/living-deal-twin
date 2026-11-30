@@ -279,9 +279,14 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     if task in (CHECK_LABELS[key] for key in NEWS_CHECKS):
         if item is None:
             return "暂无知乎检索记录。可重新提交原询盘以运行检索。"
+        search = item.news_search
+        leads = [
+            f"• {lead.title}" + (f"（{lead.publisher}）" if lead.publisher else "")
+            for lead in search.leads[:2]
+        ] if search else []
         return (
-            f"{item.explanation}\n"
-            "请查看知乎来源，核对线索是否与本商机有关。工作区所有者可在「报价与交付」记录复核决定。"
+            "\n".join([item.explanation, *leads,
+                       "请打开核验记录核对来源及所涉对象。工作区所有者可在「报价与交付」记录复核决定。"])
         )
     trade_instructions = {
         "进口合规": ("买方或报关行的书面核对资料", "本批货物的进口申报方、商品编码和适用的进口限制或许可证"),

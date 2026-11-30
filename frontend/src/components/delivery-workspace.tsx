@@ -6,6 +6,7 @@ import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, ty
 
 import workspaceStyles from "@/app/compliance/workspace.module.css";
 import { Dropdown } from "@/components/dropdown";
+import { RiskNewsSummary } from "@/components/risk-news-summary";
 import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
 import { checklistBadges, displayBusinessText } from "@/lib/deal-presentation";
@@ -347,6 +348,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
       item.finding_id && data.waivable_risks?.[item.finding_id] ? <details key={item.finding_id} className={styles.riskDetails}>
         <summary>记录复核决定 · {item.label}</summary>
         <p className={styles.stageText}>{displayBusinessText(item.explanation)}</p>
+        {item.news_search && <RiskNewsSummary search={item.news_search} onEvidence={onEvidence} />}
         <form className="mt-2 grid gap-2" onSubmit={event => {
           event.preventDefault();
           void acceptRisk(item.finding_id!, String(new FormData(event.currentTarget).get("reason") ?? ""));

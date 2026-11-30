@@ -3413,6 +3413,31 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** NewsLead */
+        NewsLead: {
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /** Excerpt */
+            excerpt?: string | null;
+            /** Publisher */
+            publisher?: string | null;
+            /** Title */
+            title: string;
+        };
+        /** NewsSearch */
+        NewsSearch: {
+            /** Completed Queries */
+            completed_queries?: number | null;
+            /** Leads */
+            leads: components["schemas"]["NewsLead"][];
+            /** Subject */
+            subject?: string | null;
+            /** Total Queries */
+            total_queries?: number | null;
+        };
         /** OfficialCompliancePdf */
         OfficialCompliancePdf: {
             /** Id */
@@ -3777,6 +3802,7 @@ export interface components {
             finding_id?: string | null;
             /** Label */
             label: string;
+            news_search?: components["schemas"]["NewsSearch"] | null;
             /**
              * Pending Evidence Review
              * @default false

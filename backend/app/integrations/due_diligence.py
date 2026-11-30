@@ -278,7 +278,7 @@ def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = Fal
             quote=json.dumps(responses, ensure_ascii=False, indent=2),
             locator=API_RESPONSE_LOCATOR,
         ),
-        *list(leads.values())[:4],
+        *(replace(item, summary=item.title) for item in list(leads.values())[:4]),
     ])
     return Check(key, key, "unresolved" if partial or leads else "met", message, source)
 
