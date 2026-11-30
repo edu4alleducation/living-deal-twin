@@ -18,7 +18,7 @@ test("the homepage composer toggles the voice and send actions", async ({ page }
   await expect(page.getByRole("button", { name: "麦克风" })).toBeVisible();
 });
 
-test("the deal checklist shortcut only prefills a draft", async ({ page }) => {
+test("the deal checklist shortcut sends the request and shows the checklist", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";
   const feed = { id: chatId, deal_id: dealId, items: [], next_cursor: null };
@@ -27,7 +27,11 @@ test("the deal checklist shortcut only prefills a draft", async ({ page }) => {
   await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, route => {
     sent++;
     expect(route.request().postData()).toContain("这单还需要什么？");
-    return route.fulfill({ status: 202, json: feed });
+    return route.fulfill({ status: 202, json: { ...feed, items: [
+      { role: "user", channel: "web", position: 1, content: "这单还需要什么？", details: {} },
+      { role: "assistant", channel: "web", position: 2, content: "还有一项待处理。",
+        details: { sections: [{ label: "待处理", text: "• 进口合规" }] } },
+    ] } });
   });
   const shortcut = page.getByRole("button", { name: "查看待处理", exact: true });
   await page.goto("/");
@@ -39,11 +43,10 @@ test("the deal checklist shortcut only prefills a draft", async ({ page }) => {
   await expect(shortcut).toBeDisabled();
   await draft.clear();
   await shortcut.click();
-  await expect(draft).toBeFocused();
-  await expect(draft).toHaveValue("这单还需要什么？");
-  expect(sent).toBe(0);
-  await page.getByRole("button", { name: "发送", exact: true }).click();
-  await expect.poll(() => sent).toBe(1);
+  await expect(page.getByText("这单还需要什么？", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "进口合规", exact: true })).toBeVisible();
+  await expect(draft).toHaveValue("");
+  expect(sent).toBe(1);
 });
 
 test("selecting a pending task shows its guidance in the composer", async ({ page }) => {
@@ -71,7 +74,7 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
   await page.getByRole("button", { name: "进口合规", exact: true }).click();
   const composer = page.locator("form").filter({ has: page.getByRole("textbox", { name: "输入消息" }) });
   await expect(composer.getByText(guide)).toBeVisible();
-  await expect(composer.getByText(guide)).toHaveCSS("color", "rgb(234, 220, 169)");
+  await expect(composer.getByText(guide)).toHaveCSS("color", "rgb(255, 244, 207)");
   await expect(composer.getByRole("textbox")).toHaveValue("");
   expect(sends).toBe(0);
   await composer.getByRole("button", { name: "移除待处理事项" }).click();
@@ -107,9 +110,15 @@ test("deal chat shows one stage action and dates the buyer acceptance", async ({
   await expect(preview.getByRole("button", { name: "批准报价", exact: true })).toBeEnabled();
 
   phase = "ongoing";
+  await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, route => {
+    const content = "这单的执行计划是什么？";
+    expect(route.request().postData()).toContain(content);
+    return route.fulfill({ status: 202, json: { id: chatId, deal_id: dealId, next_cursor: null,
+      items: [{ role: "user", channel: "web", position: 1, content, details: {} }] } });
+  });
   await page.reload();
   await page.getByRole("button", { name: "查看待执行", exact: true }).click();
-  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("这单的执行计划是什么？");
+  await expect(page.getByText("这单的执行计划是什么？", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "查看待处理", exact: true })).toHaveCount(0);
   await expect(page.getByText("买方接受 · 2026-11-20", { exact: true })).toBeVisible();
 });
@@ -247,11 +256,10 @@ test("a homepage chat proposal requires confirmation before opening the new deal
   await expect(page).toHaveURL(new RegExp(`/twins/${dealId}$`));
 });
 
-test("a structured website reply keeps evidence, next steps, and the current choices visible", async ({ page }) => {
-  const dealId = "10000000-0000-4000-8000-000000000001";
+test("a structured general-chat reply keeps evidence, next steps, and choices visible", async ({ page }) => {
   const conversationId = "00000000-0000-4000-8000-000000000321";
   const base = `/api/v1/chat/conversations/${conversationId}`;
-  const feed = { id: conversationId, deal_id: dealId, items: [], next_cursor: null };
+  const feed = { id: conversationId, deal_id: null, items: [], next_cursor: null };
   const reply = {
     position: 2, role: "assistant", channel: "web",
     content: "买方已拒绝视频验收。",
@@ -269,7 +277,7 @@ test("a structured website reply keeps evidence, next steps, and the current cho
     },
   };
   let items: Array<{position: number; role: string; channel: string; content: string; details: object}> = [reply];
-  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: { ...feed, items } }));
+  await page.route(`**${base}/reopen`, route => route.fulfill({ json: { ...feed, items } }));
   await page.route(`**${base}`, route => route.fulfill({ json: { ...feed, items } }));
   await page.route(`**${base}/messages`, async route => {
     const request = route.request();
@@ -285,7 +293,7 @@ test("a structured website reply keeps evidence, next steps, and the current cho
     }];
     return route.fulfill({ status: 202, json: { ...feed, items } });
   });
-  await page.goto(`/?deal=${dealId}`);
+  await page.goto(`/?chat=${conversationId}`);
   const chat = page.getByRole("main");
   const draft = chat.getByRole("textbox", { name: "输入消息" });
   await expect(chat.getByText("买方已拒绝视频验收。", { exact: true })).toBeVisible();

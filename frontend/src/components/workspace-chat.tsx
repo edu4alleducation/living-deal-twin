@@ -250,14 +250,15 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     wasReplying.current = replying;
   }, [feed, replying]);
 
-  async function send() {
-    if ((!threadId && !fresh) || busy || recording || !sendable) return;
+  async function send(prompt?: string) {
+    if ((!threadId && !fresh) || busy || recording || (!prompt && !sendable)) return;
     if (reportDelay && file) {
       setError("请移除附件，再用文字说明验收员无法到场的情况。");
       return;
     }
-    const generalComplianceUpload = /(?:上传|添加|录入|存入).{0,12}合规|合规.{0,12}(?:上传|添加|入库)|\b(?:upload|add|save)\b.{0,50}\bcompliance\b/i.test(draft)
-      && !/(?:商机|关联|绑定|\b(?:deal|link|associate)\b)/i.test(draft);
+    const text = prompt ?? draft;
+    const generalComplianceUpload = /(?:上传|添加|录入|存入).{0,12}合规|合规.{0,12}(?:上传|添加|入库)|\b(?:upload|add|save)\b.{0,50}\bcompliance\b/i.test(text)
+      && !/(?:商机|关联|绑定|\b(?:deal|link|associate)\b)/i.test(text);
     if (!dealId && onCompliance && generalComplianceUpload) {
       onCompliance(file ?? undefined);
       setDraft("");
@@ -277,7 +278,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
         target = created.id;
       }
       const result = await productApi.sendConversationMessage(
-        target, id, draft, file, reportDelay ? "report_delay" : "message", reportDelay ? undefined : task,
+        target, id, text, file, reportDelay ? "report_delay" : "message", reportDelay || prompt ? undefined : task,
       );
       setFeed(result);
       setDraft("");
@@ -542,11 +543,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
         onClick={() => onViewDeal("delivery")}>{advance}</button>
         : shortcut && <button type="button" disabled={replying || recording || Boolean(file) ||
           Boolean(draft.trim() && ![CHECKLIST_PROMPT, EXECUTION_PROMPT].includes(draft))} onClick={() => {
-          request.current = null;
-          setError("");
+          if (draft !== shortcut || task) request.current = null;
           setTask("");
           setDraft(shortcut);
-          messageInput.current?.focus();
+          void send(shortcut);
         }}>{shortcut === EXECUTION_PROMPT ? "查看待执行" : "查看待处理"}</button>}
     </div>}
     {home && empty && !savedId && <div className={styles.shortcuts}>
