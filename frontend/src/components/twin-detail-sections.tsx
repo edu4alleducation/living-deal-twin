@@ -553,8 +553,8 @@ function RequirementsSection({
   </>;
 }
 
-export function RequirementReviewForm({ requirement, busy, onReview, acceptFromSource = false }: {
-  requirement: Requirement; busy: boolean; onReview: ReviewRequirement; acceptFromSource?: boolean;
+export function RequirementReviewForm({ requirement, busy, onReview, acceptFromSource = false, controlsClassName }: {
+  requirement: Requirement; busy: boolean; onReview: ReviewRequirement; acceptFromSource?: boolean; controlsClassName?: string;
 }) {
   const [decision, setDecision] = useState<ReviewInput["decision"] | null>(null);
   const [reason, setReason] = useState("");
@@ -568,16 +568,19 @@ export function RequirementReviewForm({ requirement, busy, onReview, acceptFromS
   const choices: ReviewInput["decision"][] = proposed ? ["accept", "correct", "reject"] : ["correct", "retire"];
   const reviewFields = requirement.review_fields;
   const editable = reviewFields && Object.keys(reviewFields).length ? reviewFields : { label: requirement.label };
-  if (!decision) return <div className={styles.reviewControls}>
-    {choices.map((choice) => <Button key={choice} tone={choice === "accept" ? "default" : "quiet"} className={styles.reviewButton} disabled={busy} onClick={() => {
-      if (choice === "accept" && acceptFromSource) {
-        void onReview(requirement, { decision: "accept" });
-        return;
-      }
-      setFields({});
-      setReason("");
-      setDecision(choice);
-    }}>{captions[choice]}</Button>)}
+  const ReviewButton = controlsClassName ? "button" : Button;
+  if (!decision) return <div className={controlsClassName ?? styles.reviewControls}>
+    {choices.map((choice) => <ReviewButton key={choice} type="button"
+      {...(!controlsClassName && { tone: choice === "accept" ? "default" : "quiet", className: styles.reviewButton })}
+      disabled={busy} onClick={() => {
+        if (choice === "accept" && acceptFromSource) {
+          void onReview(requirement, { decision: "accept" });
+          return;
+        }
+        setFields({});
+        setReason("");
+        setDecision(choice);
+      }}>{captions[choice]}</ReviewButton>)}
   </div>;
   return <form className={styles.requirementReviewForm} onSubmit={async (event) => {
     event.preventDefault();

@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { components } from "@/lib/generated/api";
-import type { Evidence, Requirement, RequirementReview } from "@/lib/product-api/types";
+import type { DealDetail, Evidence, Requirement, RequirementReview } from "@/lib/product-api/types";
 import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { Icon } from "./ui";
@@ -87,10 +87,11 @@ function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: n
   </div>;
 }
 
-function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding }: {
+function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding, children }: {
   threadId: string; task: string; guidanceId: string; disabled: boolean; onRemove: () => void;
   onApprove?: () => void;
   onViewFinding?: () => void;
+  children?: ReactNode;
 }) {
   const [guidance, setGuidance] = useState("");
   useEffect(() => {
@@ -113,13 +114,15 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprov
         <button type="button" disabled={disabled} onClick={onApprove}>批准继续</button>
         <button type="button" disabled={disabled} onClick={onRemove}>暂不批准</button>
       </div>}
+      {children}
     </div>
     <button type="button" disabled={disabled} aria-label="移除待处理事项" onClick={onRemove}>×</button>
   </div>;
 }
 
-function ChatRequirementReview({ dealId, requirement, busy, onReview }: {
+function ChatRequirementReview({ dealId, documents, requirement, busy, onReview }: {
   dealId: string;
+  documents: DealDetail["documents"];
   requirement: Requirement;
   busy: boolean;
   onReview: (requirement: Requirement, review: Omit<RequirementReview, "base_revision">) => Promise<boolean>;
@@ -136,17 +139,23 @@ function ChatRequirementReview({ dealId, requirement, busy, onReview }: {
     });
     return () => { current = false; };
   }, [dealId, sourceId]);
-  const quote = source?.quote?.trim();
-  const page = source?.page_index == null ? "页码未定位" : `第 ${source.page_index + 1} 页`;
-  return <div className={styles.taskReviewPanel}>
-    {sourceId && source === undefined ? <p role="status">正在读取询盘原文…</p> : <>
-      {quote ? <figure className={styles.requirementQuote}>
-        <figcaption>{source?.locator || "询盘原文"} · {page}</figcaption>
-        <blockquote>{quote}</blockquote>
-      </figure> : <p>暂无可显示的询盘原文。请核对原件后填写审核依据。</p>}
-      <RequirementReviewForm requirement={requirement} busy={busy} onReview={onReview} acceptFromSource={Boolean(quote)} />
-    </>}
-  </div>;
+  if (sourceId && source === undefined) return <p className={styles.taskGuidance} role="status">正在读取询盘原文…</p>;
+  const snapshotId = source?.provenance?.source_snapshot_id;
+  const documentId = source?.document_version_id ?? (snapshotId
+    ? documents.find(document => document.latest_version.source_snapshot_id === snapshotId)?.id : undefined);
+  const page = source?.page_index == null ? null : source.page_index + 1;
+  const fileUrl = documentId
+    ? `/api/v1/deals/${dealId}/documents/${documentId}/file${page === null ? "" : `#page=${page}`}`
+    : null;
+  return <>
+    {fileUrl
+      ? <a className={styles.findingLink} href={fileUrl} target="_blank" rel="noreferrer" title={source?.locator ?? undefined}>
+        询盘原文{page !== null && ` · 第 ${page} 页`}
+      </a>
+      : <p className={styles.taskGuidance}>暂无可打开的询盘原文。请核对原件后填写审核依据。</p>}
+    <RequirementReviewForm requirement={requirement} busy={busy} onReview={onReview}
+      acceptFromSource={Boolean(fileUrl && source?.quote?.trim())} controlsClassName={styles.taskDecision} />
+  </>;
 }
 
 export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport }: {
@@ -169,7 +178,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [draft, setDraft] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [task, setTask] = useState("");
-  const [requirements, setRequirements] = useState<Requirement[]>([]);
+  const [requirementDetail, setRequirementDetail] = useState<Pick<DealDetail, "requirements" | "documents">>();
   const taskGuidanceId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -209,7 +218,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   }
   const selectedFinding = findingTargets.get(task);
   const newsReview = selectedFinding && delivery?.waivable_risks?.[selectedFinding] ? selectedFinding : null;
-  const requirementReview = requirements.find(item =>
+  const requirementReview = requirementDetail?.requirements.find(item =>
     item.review_status === "proposed" && task === `买方要求待审核：${item.label}`);
   const tradeReview = delivery?.trade_reviews?.find(item => item.document_id &&
     item.key === tradeTaskKeys[task as keyof typeof tradeTaskKeys]);
@@ -261,7 +270,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     if (!dealId || !task.startsWith("买方要求待审核：")) return;
     let current = true;
     void productApi.getDeal(dealId).then(result => {
-      if (current) setRequirements(result.requirements);
+      if (current) setRequirementDetail(result);
     }).catch(() => undefined);
     return () => { current = false; };
   }, [dealId, task, delivery?.revision]);
@@ -274,7 +283,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       const updated = await productApi.reviewRequirement(dealId, requirement.id, {
         ...review, base_revision: delivery.revision,
       });
-      setRequirements(updated.requirements);
+      setRequirementDetail(updated);
       setTask("");
       onMutation?.();
       retryDelivery();
@@ -585,53 +594,57 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         messageInput.current?.focus();
       }}>取消报告</button>
     </div>}
-    <form className={styles.composer} onSubmit={event => { event.preventDefault(); void send(); }}>
+    <div className={styles.composer} role="group" aria-label="消息编辑器">
       {task && threadId && !reportDelay && <SelectedTask key={task} threadId={threadId} task={task}
         guidanceId={taskGuidanceId} disabled={replying}
         onViewFinding={openFinding(task)}
         onApprove={(screeningCheck || newsReview) && session?.role === "owner" ? () => void approveTask() : undefined}
-        onRemove={() => { request.current = null; setTask(""); }} />}
-      {file && <div className={styles.attachment}>{file.name}
-        <button type="button" disabled={busy} onClick={() => { request.current = null; setFile(null); }} aria-label="移除附件">×</button>
-      </div>}
-      <input hidden ref={upload} type="file" accept=".pdf,application/pdf" onChange={event => {
-        const selected = event.target.files?.[0];
-        event.target.value = "";
-        if (!selected) return;
-        if (!selected.name.toLowerCase().endsWith(".pdf") || selected.size > 3 * 1024 * 1024) {
-          setError("请添加 3 MB 以内的 PDF。");
-          return;
-        }
-        request.current = null;
-        setFile(selected);
-        setError("");
-      }} />
-      <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
-        disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
-      <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
-        aria-describedby={task && threadId && !reportDelay ? taskGuidanceId : undefined}
-        onChange={event => { request.current = null; setDraft(event.target.value); }}
-        onKeyDown={event => {
-          if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-            event.preventDefault();
-            void send();
+        onRemove={() => { request.current = null; setTask(""); }}>
+        {dealId && delivery && requirementDetail && requirementReview && session && session.role !== "viewer" &&
+          <ChatRequirementReview key={`${dealId}:${requirementReview.id}:${requirementReview.clause_evidence_id}`}
+            dealId={dealId} documents={requirementDetail.documents} requirement={requirementReview}
+            busy={replying} onReview={reviewRequirement} />}
+      </SelectedTask>}
+      <form className={styles.messageForm} onSubmit={event => { event.preventDefault(); void send(); }}>
+        {file && <div className={styles.attachment}>{file.name}
+          <button type="button" disabled={busy} onClick={() => { request.current = null; setFile(null); }} aria-label="移除附件">×</button>
+        </div>}
+        <input hidden ref={upload} type="file" accept=".pdf,application/pdf" onChange={event => {
+          const selected = event.target.files?.[0];
+          event.target.value = "";
+          if (!selected) return;
+          if (!selected.name.toLowerCase().endsWith(".pdf") || selected.size > 3 * 1024 * 1024) {
+            setError("请添加 3 MB 以内的 PDF。");
+            return;
           }
+          request.current = null;
+          setFile(selected);
+          setError("");
         }} />
-      {recording || !sendable
-        ? <button type="button" aria-label={recording ? "停止录音" : "麦克风"} onClick={dictate} disabled={busy}>
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
-            {recording ? <rect x="6" y="6" width="12" height="12" rx="2" /> : <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8" /></>}
-          </svg>
-        </button>
-        : <button type="submit" aria-label="发送" disabled={busy || (!threadId && !fresh)}>
-          <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12 20V4m-6.2 6.2L12 4l6.2 6.2" />
-          </svg>
-        </button>}
-    </form>
-    {dealId && delivery && threadId && !reportDelay && requirementReview && session && session.role !== "viewer" &&
-      <ChatRequirementReview key={`${dealId}:${requirementReview.id}:${requirementReview.clause_evidence_id}`}
-        dealId={dealId} requirement={requirementReview} busy={replying} onReview={reviewRequirement} />}
+        <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
+          disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
+        <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
+          aria-describedby={task && threadId && !reportDelay ? taskGuidanceId : undefined}
+          onChange={event => { request.current = null; setDraft(event.target.value); }}
+          onKeyDown={event => {
+            if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+              event.preventDefault();
+              void send();
+            }
+          }} />
+        {recording || !sendable
+          ? <button type="button" aria-label={recording ? "停止录音" : "麦克风"} onClick={dictate} disabled={busy}>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+              {recording ? <rect x="6" y="6" width="12" height="12" rx="2" /> : <><rect x="9" y="2" width="6" height="12" rx="3" /><path d="M5 10a7 7 0 0 0 14 0M12 17v5m-4 0h8" /></>}
+            </svg>
+          </button>
+          : <button type="submit" aria-label="发送" disabled={busy || (!threadId && !fresh)}>
+            <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 20V4m-6.2 6.2L12 4l6.2 6.2" />
+            </svg>
+          </button>}
+      </form>
+    </div>
     {dealId && delivery && threadId && !reportDelay && tradeReview && canReviewTrade &&
       <div className={styles.taskReviewPanel}>
         <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}

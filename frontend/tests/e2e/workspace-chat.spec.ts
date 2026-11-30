@@ -72,7 +72,7 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
   await page.goto(`/?deal=${dealId}`);
   await expect(page.getByText("收到买方书面同意后，登记订单确认。")).toBeVisible();
   await page.getByRole("button", { name: "进口合规", exact: true }).click();
-  const composer = page.locator("form").filter({ has: page.getByRole("textbox", { name: "输入消息" }) });
+  const composer = page.getByRole("group", { name: "消息编辑器" });
   await expect(composer.getByText(guide)).toBeVisible();
   await expect(composer.getByText(guide)).toHaveCSS("color", "rgb(255, 244, 207)");
   await expect(composer.getByRole("textbox")).toHaveValue("");
@@ -441,7 +441,7 @@ test("an inspection choice records its current proposal and refreshes the matchi
   expect(recorded).toBe(1);
 });
 
-test("buyer requirement review shows its RFQ quote and accepts without typing", async ({ page }) => {
+test("buyer requirement review links to the RFQ page and accepts inline", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";
   const root = `**/api/v1/deals/${dealId}`;
@@ -450,18 +450,26 @@ test("buyer requirement review shows its RFQ quote and accepts without typing", 
     clause_evidence_id: "00000000-0000-4000-8000-000000000344", review_status: "proposed" };
   const proposal = `买方要求待审核：${requirement.label}`;
   const quote = "Minimum flow: 250 gpm at 100 psi net pressure.";
+  const docId = "00000000-0000-4000-8000-000000000345";
+  const snapshotId = "00000000-0000-4000-8000-000000000346";
   let accepted = false;
   const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [{
     role: "assistant", channel: "web", position: accepted ? 2 : 1,
     content: accepted ? "已记录买方要求审核结果 · 接受要求。" : "报价前还有核验事项。",
     details: { sections: [{ label: "待处理", text: `• ${accepted ? requirement.label : proposal}` }] },
   }] });
-  await page.route(root + "?**", route => route.fulfill({ json: { ...deal, requirements: [requirement] } }));
+  await page.route(root + "?**", route => route.fulfill({ json: {
+    ...deal, requirements: [requirement], documents: [{
+      ...deal.documents[0], id: docId, latest_version: {
+        ...deal.documents[0]?.latest_version, source_snapshot_id: snapshotId,
+      },
+    }],
+  } }));
   await page.route(root + "/delivery", route => route.fulfill({
     json: { revision: deal.revision, phase: "review", record: {}, blockers: [proposal] },
   }));
   await page.route(root + `/evidence/${requirement.clause_evidence_id}`, route => route.fulfill({
-    json: { quote, page_index: 2, locator: "Buyer RFQ.pdf" },
+    json: { quote, page_index: 2, locator: "Buyer RFQ.pdf", provenance: { source_snapshot_id: snapshotId } },
   }));
   await page.route(root + `/requirements/${requirement.id}/review`, route => {
     expect(route.request().postDataJSON()).toEqual({ base_revision: deal.revision, decision: "accept" });
@@ -476,9 +484,14 @@ test("buyer requirement review shows its RFQ quote and accepts without typing", 
 
   await page.goto(`/?deal=${dealId}`);
   await page.getByRole("button", { name: proposal, exact: true }).click();
-  await expect(page.getByText(quote, { exact: true })).toBeVisible();
-  await expect(page.getByText("Buyer RFQ.pdf · 第 3 页", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "接受要求", exact: true }).click();
+  const composer = page.getByRole("group", { name: "消息编辑器" });
+  await expect(page.getByText(quote, { exact: true })).toHaveCount(0);
+  await expect(composer.getByRole("link", { name: "询盘原文 · 第 3 页" }))
+    .toHaveAttribute("href", `/api/v1/deals/${dealId}/documents/${docId}/file#page=3`);
+  await composer.getByRole("button", { name: "修改并接受", exact: true }).click();
+  await expect(composer.getByRole("textbox", { name: "审核依据" })).toBeVisible();
+  await composer.getByRole("button", { name: "取消", exact: true }).click();
+  await composer.getByRole("button", { name: "接受要求", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "审核依据" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: requirement.label, exact: true })).toBeVisible();
 });
