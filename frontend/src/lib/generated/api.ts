@@ -3422,10 +3422,14 @@ export interface components {
             evidence_id: string;
             /** Excerpt */
             excerpt?: string | null;
+            /** Excerpt Zh */
+            excerpt_zh?: string | null;
             /** Publisher */
             publisher?: string | null;
             /** Title */
             title: string;
+            /** Title Zh */
+            title_zh?: string | null;
         };
         /** NewsSearch */
         NewsSearch: {

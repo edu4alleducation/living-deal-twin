@@ -1199,6 +1199,9 @@ def review_catalog_documents(
 def _persist_trade_check(
     db: Session, twin: Deal, check: Check, *, input_evidence: Evidence | None = None,
 ) -> Finding:
+    from app.services.news_evidence import save_news_translations
+
+    save_news_translations(db, twin.workspace_id, check.news_translations)
     evidence = [
         _research_evidence(db, twin, item, source)[0].id
         for source in (check.source, *check.additional_sources)

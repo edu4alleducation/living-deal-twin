@@ -4893,6 +4893,17 @@
             ],
             "title": "Excerpt"
           },
+          "excerpt_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excerpt Zh"
+          },
           "publisher": {
             "anyOf": [
               {
@@ -4907,6 +4918,17 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "title_zh": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Zh"
           }
         },
         "required": [

@@ -281,7 +281,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
             return "暂无知乎检索记录。可重新提交原询盘以运行检索。"
         search = item.news_search
         leads = [
-            f"• {lead.title}" + (f"（{lead.publisher}）" if lead.publisher else "")
+            f"• {lead.title_zh or lead.title}" + (f"（{lead.publisher}）" if lead.publisher else "")
             for lead in search.leads[:2]
         ] if search else []
         return (

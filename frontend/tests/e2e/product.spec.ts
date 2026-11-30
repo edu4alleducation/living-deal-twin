@@ -382,7 +382,8 @@ test('the Twin risk panel shows the shared checklist status and retains the scre
       { label: newsLabel, finding_id: news.id, checklist_status: 'pending', news_search: {
         subject: 'Alex Example', completed_queries: 1, total_queries: 2,
         leads: [{ evidence_id: template.evidence_ids?.[0] ?? news.id, publisher: 'publisher.example',
-          title: 'Regulatory inquiry names a former director', excerpt: 'Alex Example was mentioned as a former director.' }],
+          title: 'Regulatory inquiry names a former director', excerpt: 'Alex Example was mentioned as a former director.',
+          title_zh: '监管调查报道提到一名前董事', excerpt_zh: '报道称，亚历克斯·埃克桑普尔曾任董事。' }],
       } },
     ] },
   } }));
@@ -395,8 +396,8 @@ test('the Twin risk panel shows the shared checklist status and retains the scre
   await pendingPill.click();
   const newsSummary = page.getByRole('region', { name: '知乎检索摘要' });
   await expect(newsSummary).toContainText('完成 1/2 项检索');
-  await expect(newsSummary.getByRole('button', { name: 'Regulatory inquiry names a former director' })).toBeVisible();
-  await expect(newsSummary).toContainText('Alex Example was mentioned as a former director.');
+  await expect(newsSummary.getByRole('button', { name: '监管调查报道提到一名前董事' })).toBeVisible();
+  await expect(newsSummary).toContainText('报道称，亚历克斯·埃克桑普尔曾任董事。');
   await approved.click();
   await expect(page.getByText(screening.explanation, { exact: true })).toBeVisible();
 });

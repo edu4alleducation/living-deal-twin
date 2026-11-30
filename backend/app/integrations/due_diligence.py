@@ -27,6 +27,7 @@ from app.integrations.providers import (
     payload_hash,
 )
 from app.integrations.zhida import _bare_json
+from app.services.news_evidence import TranslatedNews, translate_news
 
 OFFICIAL_DOMAINS = (
     "justice.gov",
@@ -89,6 +90,7 @@ class Check:
     text: str
     source: ProviderResult[ProviderItem] | None = None
     additional_sources: tuple[ProviderResult[ProviderItem], ...] = ()
+    news_translations: tuple[TranslatedNews, ...] = ()
 
 
 def eu_fire_pump_conformity(market: str, enquiry: str) -> Check | None:
@@ -268,6 +270,7 @@ def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = Fal
          "status": result.status, "response": result.response}
         for query, result in zip(queries, searches, strict=True)
     ]
+    retained = list(leads.values())[:4]
     source = replace(latest, items=[
         ProviderItem(
             f"adverse-name-search-{payload_hash({'name': name, 'person': person})}",
@@ -278,9 +281,13 @@ def zhihu_risk_search(provider: ProviderClient, name: str, *, person: bool = Fal
             quote=json.dumps(responses, ensure_ascii=False, indent=2),
             locator=API_RESPONSE_LOCATOR,
         ),
-        *(replace(item, summary=item.title) for item in list(leads.values())[:4]),
+        *(replace(item, summary=item.title) for item in retained),
     ])
-    return Check(key, key, "unresolved" if partial or leads else "met", message, source)
+    translations = translate_news(provider, retained, name)
+    return Check(
+        key, key, "unresolved" if partial or leads else "met", message, source,
+        news_translations=tuple(translations.values()),
+    )
 
 
 def adverse_records(provider: ProviderClient, name: str, jurisdiction: str) -> tuple[Check, Check]:

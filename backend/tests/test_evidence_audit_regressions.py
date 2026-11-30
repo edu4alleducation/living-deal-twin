@@ -814,6 +814,17 @@ def test_saved_zhihu_receipt_surfaces_the_actual_linked_news_leads(webhooks):
         def zhihu(self, query, *args, **kwargs):
             return first if "enforcement" in query else second
 
+        def analysis_ready(self):
+            return True
+
+        def analysis_completion(self, model, instructions, content, *, schema):
+            source, = json.loads(content)["articles"]
+            assert source["title"] == title
+            return json.dumps({"items": [{
+                "source_key": source["source_key"], "title_zh": "企业调查报道提到一名前董事",
+                "excerpt_zh": "报道称，亚历克斯·埃克桑普尔曾任董事。",
+            }]})
+
     with sessions.begin() as db:
         deal, _ = setup_deal(db, checks=[zhihu_risk_search(Provider(), name, person=True)])
         deal_id = str(deal.id)
@@ -825,6 +836,12 @@ def test_saved_zhihu_receipt_surfaces_the_actual_linked_news_leads(webhooks):
         (title, "publisher.example", "Alex Example was mentioned as a former director."),
     ]
     assert search["leads"][0]["evidence_id"] in item["evidence_ids"]
+    assert search["leads"][0]["title_zh"] == "企业调查报道提到一名前董事"
+    assert search["leads"][0]["excerpt_zh"] == "报道称，亚历克斯·埃克桑普尔曾任董事。"
+    chats = "/api/v1/chat/conversations"
+    thread = client.post(chats, json={"deal_id": deal_id}).json()["id"]
+    guidance = client.get(f"{chats}/{thread}/task-guidance", params={"task": item["label"]}).json()["text"]
+    assert "企业调查报道提到一名前董事" in guidance and title not in guidance
 
 
 @pytest.mark.parametrize("verified,pending", [("已核对", "待处理"), ("Verified", "Still open")])

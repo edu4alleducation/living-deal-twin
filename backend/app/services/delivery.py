@@ -20,7 +20,7 @@ from app.db.models import (
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.services.mutations import lock_deal, require_editor, require_revision
-from app.services.news_evidence import NewsSearch, summarize_news_evidence
+from app.services.news_evidence import NewsSearch, apply_news_translations, summarize_news_evidence
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -637,6 +637,7 @@ def quotation_packet(
                 f"{rule['model']} — {rule['metric']} ≥ {rule['value']:g} {rule['unit']}"
                 + (f" ({conditions})" if conditions else "")
             )
+    apply_news_translations(db, deal.workspace_id, [item.news_search for item in items if item.news_search])
     lines = "\n".join(f"• {item}" for item in questions)
     zh = [f"请确认以下验收指标及测试条件，并告知可接受的证明形式。\n{lines}"] if lines else []
     en = [f"Could you confirm the acceptance criteria and test conditions below, and let us know which forms of evidence you accept?\n{lines}"] if lines else []
