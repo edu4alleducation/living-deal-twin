@@ -158,6 +158,7 @@ class QuotePacketItem(StrictModel):
     label: str
     status: str
     finding_id: UUID | None = None
+    # Older approval snapshots can still contain the former reference status.
     checklist_status: Literal["verified", "pending", "approved_to_proceed", "reference"] | None = None
     explanation: str
     evidence_ids: list[UUID]
@@ -178,9 +179,13 @@ class QuotePacket(StrictModel):
     approved_at: datetime | None = None
 
 
+NewsCheck = Literal["adverse_news", "people_adverse_news"]
+NEWS_CHECKS: tuple[NewsCheck, ...] = ("adverse_news", "people_adverse_news")
+
+
 class RiskAcceptance(StrictModel):
     finding_id: UUID
-    check_key: Literal["adverse_news"]
+    check_key: NewsCheck
     receipt: Receipt
 
 
@@ -234,6 +239,7 @@ class DeliveryCase(StrictModel):
     packet: QuotePacket | None = None
     exceptions: list[str] = Field(default_factory=list)
     waivable_risk: UUID | None = None
+    waivable_risks: dict[UUID, NewsCheck] = Field(default_factory=dict)
     trade_reviews: list[TradeReviewItem] = Field(default_factory=list)
     trade_reviewer_id: UUID | None = None
     qa_owner: str | None = None
@@ -423,10 +429,8 @@ def quote_checks(
     compliance_keys = [
         "market_product_compliance", "market_import_clearance", "market_import_research",
         "market_compliance_gap_scan", "counterparty_identity", "market_export", "market_import",
-        "document_coverage",
+        "document_coverage", *NEWS_CHECKS,
     ]
-    if (deal.workflow or {}).get("require_adverse_news"):
-        compliance_keys.extend(("adverse_news", "people_adverse_news"))
     if current_findings is None:
         current_findings = list(db.scalars(select(Finding).where(*scope, Finding.is_current.is_(True))))
     compliance_findings = {
@@ -440,18 +444,24 @@ def quote_checks(
         )
     }
     required = {"counterparty_identity", "market_export", "market_import"} if deal.workflow else set()
-    if (deal.workflow or {}).get("require_adverse_news"):
+    require_news = bool((deal.workflow or {}).get("require_adverse_news"))
+    if require_news:
         required.add("adverse_news")
+    now = utc_now()
     for key in compliance_keys:
         finding = compliance_findings.get(key)
+        if key in NEWS_CHECKS and not require_news and finding and finding.status == "met" and (
+            not finding.valid_until or _utc(finding.valid_until) > now
+        ):
+            # Existing quote approvals did not depend on successful optional searches.
+            continue
         if (finding and finding.status != "not_applicable") or (key in required and not finding):
             checks.append((CHECK_LABELS[key], "applicable", finding))
     blockers, approved = pending, []
     blocked_requirements = set()
-    now = utc_now()
     accepted_risks = {risk.finding_id for risk in record_for(deal).accepted_risks}
     for label, applicability, finding in checks:
-        if finding and finding.check_key == "adverse_news" and finding.id in accepted_risks:
+        if finding and finding.check_key in NEWS_CHECKS and finding.id in accepted_risks:
             approved.append(finding.id)
             continue
         if (applicability != "applicable" or finding is None or finding.status != "met"
@@ -590,8 +600,6 @@ def quotation_packet(
             checklist_status = "approved_to_proceed"
         elif status == "met" and not review_pending:
             checklist_status = "verified"
-        elif finding.check_key in {"adverse_news", "people_adverse_news"} and status != "not_applicable":
-            checklist_status = "reference"
         items.append(QuotePacketItem(
             label=label, status=status, finding_id=finding.id, checklist_status=checklist_status,
             explanation=f"有效期已过。{finding.explanation}" if status == "stale" else finding.explanation,
@@ -741,14 +749,14 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
         for requirement in requirements
         if requirement.review_status == "proposed" and requirement.id not in superseded
     ]
-    waivable = None
-    if phase == "review" and (deal.workflow or {}).get("require_adverse_news"):
-        waivable = db.scalar(select(Finding.id).where(
-            Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
-            Finding.is_current.is_(True), Finding.check_key == "adverse_news",
-            Finding.status == "unresolved",
-            Finding.id.not_in([risk.finding_id for risk in record.accepted_risks]),
-        ))
+    pending_labels = set(blockers)
+    accepted_risk_ids = {risk.finding_id for risk in record.accepted_risks}
+    waivable = {
+        finding.id: key
+        for key in NEWS_CHECKS if CHECK_LABELS[key] in pending_labels
+        for finding in current_findings if finding.check_key == key
+        and finding.status != "not_applicable" and finding.id not in accepted_risk_ids
+    } if deal.lifecycle_state == "active" else {}
     return DeliveryCase(
         revision=deal.revision, phase=phase, blockers=[] if record.order else blockers,
         screening_hold=bool(screening) and not record.order, record=record,
@@ -764,7 +772,8 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
             owners=owners,
             proposals=proposals,
         ),
-        waivable_risk=waivable,
+        waivable_risk=next(iter(waivable), None),
+        waivable_risks=waivable,
         trade_reviews=review_items(db, deal, current_findings=current_findings),
         trade_reviewer_id=owners.get("compliance", (None, None))[0],
         qa_owner=owners.get("qa", (None, None))[1]
@@ -829,13 +838,14 @@ def accept_reviewed_risk(
     deal = lock_deal(db, identity, deal_id)
     require_revision(deal, revision)
     view = case_view(db, deal)
-    if view.waivable_risk != finding_id:
+    check_key = view.waivable_risks.get(finding_id)
+    if check_key is None:
         raise APIError(409, "risk_not_waivable", "此项不能通过接受风险跳过核验。")
     if not reason.strip():
         raise APIError(422, "risk_reason_required", "请说明接受风险的原因。")
     receipt = Receipt(actor=identity.user_id, at=utc_now(), text=reason.strip())
     view.record.accepted_risks.append(RiskAcceptance(
-        finding_id=finding_id, check_key="adverse_news", receipt=receipt,
+        finding_id=finding_id, check_key=check_key, receipt=receipt,
     ))
     save(db, deal, view.record, receipt, "delivery.risk_accepted")
     return case_view(db, deal)

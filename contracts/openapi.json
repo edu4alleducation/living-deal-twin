@@ -2803,6 +2803,20 @@
               }
             ],
             "title": "Waivable Risk"
+          },
+          "waivable_risks": {
+            "additionalProperties": {
+              "enum": [
+                "adverse_news",
+                "people_adverse_news"
+              ],
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Waivable Risks",
+            "type": "object"
           }
         },
         "required": [
@@ -7026,7 +7040,10 @@
         "additionalProperties": false,
         "properties": {
           "check_key": {
-            "const": "adverse_news",
+            "enum": [
+              "adverse_news",
+              "people_adverse_news"
+            ],
             "title": "Check Key",
             "type": "string"
           },

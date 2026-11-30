@@ -266,7 +266,7 @@ def _task_requirements(db: Session, deal: Deal, task: str) -> list[Requirement]:
 
 def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str:
     from app.integrations.feishu_documents import DOCUMENT_RULE, RULE, DocumentClause, Measurement
-    from app.services.delivery import CHECK_LABELS, SCREENING_LABELS
+    from app.services.delivery import CHECK_LABELS, NEWS_CHECKS, SCREENING_LABELS
 
     if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
         return "这项已不在当前待处理清单中。请查看最新清单。"
@@ -276,6 +276,13 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
             "请回复「同意原要求」或「需要更正」，并附原文页码和拟更正内容。"
         )
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
+    if task in (CHECK_LABELS[key] for key in NEWS_CHECKS):
+        if item is None:
+            return "暂无知乎检索记录。可重新提交原询盘以运行检索。"
+        return (
+            f"{item.explanation}\n"
+            "请查看知乎来源，核对线索是否与本商机有关。工作区所有者可在「报价与交付」记录复核决定。"
+        )
     trade_instructions = {
         "进口合规": ("买方或报关行的书面核对资料", "本批货物的进口申报方、商品编码和适用的进口限制或许可证"),
         "出口合规": ("本批货物的出口核对资料", "出口方、商品编码和适用的出口限制或许可证"),

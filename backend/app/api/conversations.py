@@ -127,7 +127,7 @@ def feed(db, row, actor, before=None):
 
 def _current_checklist_details(db, row, actor, messages):
     """Project the current deal onto the newest checklist. Stored replies are snapshots."""
-    from app.integrations.feishu_workspace_answers import CHECKLIST_HEADINGS, progress_checklist
+    from app.integrations.feishu_workspace_answers import CHECKLIST_HEADINGS, LEGACY_CHECKLIST_REFERENCE, progress_checklist
     from app.services.delivery import case_view
 
     for item in reversed(messages):
@@ -148,7 +148,9 @@ def _current_checklist_details(db, row, actor, messages):
             "checklist_revision": view.revision,
             "sections": [
                 *({"label": label, "text": text} for label, text in progress_checklist(view, chinese=language)),
-                *(section for section in sections if section.get("label") not in CHECKLIST_HEADINGS[language]),
+                *(section for section in sections if section.get("label") not in (
+                    *CHECKLIST_HEADINGS[language], LEGACY_CHECKLIST_REFERENCE[language],
+                )),
             ],
         }}
     return {}
@@ -183,6 +185,8 @@ def _pending_labels(details):
 def _linked_checklist(details, deal_id, aliases, manuals, check_keys):
     from app.services.delivery import CHECK_LABELS, SCREENING_LABELS
 
+    if deal_id:
+        details = _merge_legacy_reference_checklist(details)
     if not (labels := _pending_labels(details)):
         return details
     sections = details["sections"]
@@ -214,6 +218,28 @@ def _linked_checklist(details, deal_id, aliases, manuals, check_keys):
         )))
         if verified_section and has_deal_source and len(steps) == linked_step_count:
             details = {**details, "steps": [], "choices": []}
+    return details
+
+
+def _merge_legacy_reference_checklist(details):
+    from app.integrations.feishu_workspace_answers import CHECKLIST_HEADINGS, LEGACY_CHECKLIST_REFERENCE
+
+    sections = details.get("sections", [])
+    for chinese, legacy_heading in LEGACY_CHECKLIST_REFERENCE.items():
+        reference = next((section for section in sections if section.get("label") == legacy_heading), None)
+        if reference is None:
+            continue
+        pending_heading = CHECKLIST_HEADINGS[chinese][1]
+        pending = next((section for section in sections if section.get("label") == pending_heading), None)
+        lines = (pending["text"].splitlines() if pending else []) + reference["text"].splitlines()
+        merged = {"label": pending_heading, "text": "\n".join(dict.fromkeys(
+            line for line in lines if line.startswith("• ")
+        )) or reference["text"]}
+        sections = [
+            merged if section is (pending or reference) else section
+            for section in sections if section is not reference or pending is None
+        ]
+        return {**details, "sections": sections}
     return details
 
 

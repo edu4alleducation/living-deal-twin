@@ -740,10 +740,19 @@ def test_screening_approval_leaves_other_checks_pending(webhooks):
     assert items["OpenSanctions 筛查 · 买方联系人"]["finding_id"]
     assert items["OpenSanctions 筛查 · 买方联系人"]["status"] == "unresolved"
     assert items["知乎负面新闻 · 买方企业"]["checklist_status"] == "verified"
-    assert items["知乎负面新闻 · 买方联系人"]["checklist_status"] == "reference"
-    assert "知乎负面新闻 · 买方联系人" in sections["参考 · 待确认"]
+    contact_news = items["知乎负面新闻 · 买方联系人"]
+    assert contact_news["checklist_status"] == "pending"
+    assert "知乎负面新闻 · 买方联系人" in sections["待处理"]
+    assert "参考 · 待确认" not in sections
     response = client.post(route, json={"base_revision": revision, "check": "counterparty_screening"})
     assert response.status_code == 409
+    accepted = client.post(f"/api/v1/deals/{deal_id}/delivery/risk", json={
+        "base_revision": view["revision"], "finding_id": contact_news["finding_id"], "reason": "Reviewed the news source.",
+    })
+    assert accepted.status_code == 200, accepted.text
+    news = next(item for item in accepted.json()["packet"]["items"] if item["finding_id"] == contact_news["finding_id"])
+    assert news["checklist_status"] == "approved_to_proceed" and news["status"] == "unresolved"
+    assert set(accepted.json()["blockers"]) == set(view["blockers"]) - {news["label"]}
 
 
 def test_latest_legacy_checklist_shows_current_zhihu_findings_without_rewriting_history(webhooks):
@@ -763,6 +772,7 @@ def test_latest_legacy_checklist_shows_current_zhihu_findings_without_rewriting_
     original = [
         {"label": "已核对", "text": "• 买方企业负面新闻"},
         {"label": "待处理", "text": "• 买方身份核实"},
+        {"label": "参考 · 待确认", "text": "• 知乎负面新闻 · 买方联系人"},
     ]
     with sessions.begin() as db:
         db.add_all([
@@ -771,10 +781,13 @@ def test_latest_legacy_checklist_shows_current_zhihu_findings_without_rewriting_
             for index in range(2)
         ])
     older, newest = client.get(f"{route}/{thread}").json()["items"]
-    assert older["details"]["sections"] == original
+    assert older["details"]["sections"] == [
+        original[0], {"label": "待处理", "text": "• 买方身份核实\n• 知乎负面新闻 · 买方联系人"},
+    ]
     sections = {section["label"]: section["text"] for section in newest["details"]["sections"]}
     assert "知乎负面新闻 · 买方企业" in sections["已核对"]
-    assert "知乎负面新闻 · 买方联系人" in sections["参考 · 待确认"]
+    assert "知乎负面新闻 · 买方联系人" in sections["待处理"]
+    assert "参考 · 待确认" not in sections
     assert "买方身份核实" in sections["待处理"]
     with sessions() as db:
         newest_row = db.get(ConversationMessage, newest["position"])

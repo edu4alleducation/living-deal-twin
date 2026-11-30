@@ -97,7 +97,7 @@ function FindingPill({ finding, confirmedLabel }: { finding: Finding; confirmedL
   const screened = finding.status === "met" && screeningKeys.has(finding.check_key);
   const researched = finding.status === "met" && newsKeys.has(finding.check_key);
   const label = screened ? "未发现匹配" : finding.status === "met" && confirmedLabel ? confirmedLabel :
-    researched ? "所查来源未发现记录" : findingLabel(finding.status);
+    researched ? "所查来源未发现记录" : finding.status === "unresolved" ? "待处理" : findingLabel(finding.status);
   return <StatusPill tone={pending ? "warn" : findingTone(finding.status)}>{pending ? freshnessLabel(finding.freshness) : label}</StatusPill>;
 }
 
@@ -805,7 +805,7 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
           {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
           {showFindingBadge &&
             (finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
-            ? <StatusPill tone="warn">{complianceOwner(finding) === "buyer" ? "待买方提供" : complianceOwner(finding) === "supplier" ? "待我方提供" : "待确认"}</StatusPill>
+            ? <StatusPill tone="warn">{complianceOwner(finding) === "buyer" ? "待买方提供" : complianceOwner(finding) === "supplier" ? "待我方提供" : "待处理"}</StatusPill>
             : <FindingPill finding={finding} confirmedLabel={
               finding.check_key === "counterparty_identity" && demoIdentity ? "资料已核对" :
               newsKeys.has(finding.check_key) ? (finding.zhihu_search_evidence_id ? "未发现同名线索" : undefined) : "已确认"

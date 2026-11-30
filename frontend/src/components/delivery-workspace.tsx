@@ -122,7 +122,6 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
   const [error, setError] = useState("");
   const [rejecting, setRejecting] = useState(false);
   const [rejectionReason, setRejectionReason] = useState("");
-  const [riskReason, setRiskReason] = useState("");
   const [buyerReply, setBuyerReply] = useState("");
   const [buyerAcceptedOn, setBuyerAcceptedOn] = useState("");
   const tradeSection = useRef<HTMLElement>(null);
@@ -158,16 +157,16 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
     }
   }
 
-  async function acceptRisk() {
-    if (!data?.waivable_risk || busy || !riskReason.trim()) return;
+  async function acceptRisk(findingId: string, reason: string) {
+    if (!data || busy || !reason.trim()) return;
     setBusy(true);
     setError("");
     try {
-      setData(await productApi.acceptDeliveryRisk(dealId, {
-        base_revision: data.revision, finding_id: data.waivable_risk, reason: riskReason.trim(),
-      }));
-      setRiskReason("");
-      onTransition("review");
+      const updated = await productApi.acceptDeliveryRisk(dealId, {
+        base_revision: data.revision, finding_id: findingId, reason: reason.trim(),
+      });
+      setData(updated);
+      onTransition(updated.phase);
     } catch (reason) {
       setError(errorText(reason));
       retry();
@@ -344,16 +343,21 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
       </div>)}
     </section> : null}
     {rejectionText ? <p className={styles.businessReceipt}>{rejectionText}</p> : null}
-    {canWrite && session?.role === "owner" && data.waivable_risk ? <details className={styles.riskDetails}>
-      <summary>记录已评估的负面新闻风险</summary>
-      <form className="mt-2 grid gap-2" onSubmit={(event) => { event.preventDefault(); void acceptRisk(); }}>
-        <label>说明接受此风险的原因
-          <textarea className={fieldClass()} maxLength={500} value={riskReason} rows={2}
-            onChange={(event) => setRiskReason(event.target.value)} />
-        </label>
-        <div><Button type="submit" tone="quiet" disabled={busy || !riskReason.trim()}>记录风险处置</Button></div>
-      </form>
-    </details> : null}
+    {canWrite && session?.role === "owner" && data.packet?.items.map(item =>
+      item.finding_id && data.waivable_risks?.[item.finding_id] ? <details key={item.finding_id} className={styles.riskDetails}>
+        <summary>记录复核决定 · {item.label}</summary>
+        <p className={styles.stageText}>{displayBusinessText(item.explanation)}</p>
+        <form className="mt-2 grid gap-2" onSubmit={event => {
+          event.preventDefault();
+          void acceptRisk(item.finding_id!, String(new FormData(event.currentTarget).get("reason") ?? ""));
+        }}>
+          <label>说明批准继续的原因
+            <textarea name="reason" className={fieldClass()} maxLength={500} rows={2} required />
+          </label>
+          <div><Button type="submit" tone="quiet" disabled={busy}>批准继续</Button></div>
+        </form>
+      </details> : null
+    )}
     {error ? <p className="text-sm text-rose-200" role="alert">{error}</p> : null}
   </section>;
 }

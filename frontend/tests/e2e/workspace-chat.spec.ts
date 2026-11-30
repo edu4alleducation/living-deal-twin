@@ -144,15 +144,14 @@ test("checklist entries open their matching Twin findings", async ({ page }) => 
     revision: deal.revision, phase: "review", blockers: [identity], record: {},
     packet: { items: [
       { label: identity, finding_id: findings[0].id, checklist_status: "pending" },
-      { label: news, finding_id: findings[1].id, checklist_status: "reference" },
+      { label: news, finding_id: findings[1].id, checklist_status: "pending" },
     ] },
   } }));
   await page.route("**/api/v1/chat/conversations", request => request.fulfill({
     json: { id: chatId, deal_id: dealId, next_cursor: null, items: [{
       role: "assistant", channel: "web", position: 1, content: "报价前还有核验事项。",
       details: { sections: [
-        { label: "待处理", text: `• ${identity}` },
-        { label: "参考 · 待确认", text: `• ${news}` },
+        { label: "待处理", text: `• ${identity}\n• ${news}` },
       ] },
     }] },
   }));
@@ -160,8 +159,9 @@ test("checklist entries open their matching Twin findings", async ({ page }) => 
     request => request.fulfill({ json: { text: "请提供企业登记资料。" } }));
   await page.goto(`/?deal=${dealId}`);
   await page.getByRole("button", { name: news, exact: true }).click();
+  await page.getByRole("button", { name: "查看核验记录", exact: true }).click();
   const detail = page.getByRole("dialog", { name: "商机详情" });
-  await expect(detail.getByRole("button", { name: /知乎负面新闻 · 买方联系人.*参考/ }))
+  await expect(detail.getByRole("button", { name: /知乎负面新闻 · 买方联系人.*待处理/ }))
     .toHaveAttribute("aria-expanded", "true");
   await expect(detail.getByText(`知乎检索 · ${zhihuResult}`, { exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "关闭商机概览" }).click();

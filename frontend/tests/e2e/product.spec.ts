@@ -379,14 +379,15 @@ test('the Twin risk panel shows the shared checklist status and retains the scre
     revision: deal.revision, phase: 'review', blockers: [], record: {},
     packet: { items: [
       { label: screeningLabel, finding_id: screening.id, checklist_status: 'approved_to_proceed' },
-      { label: newsLabel, finding_id: news.id, checklist_status: 'reference' },
+      { label: newsLabel, finding_id: news.id, checklist_status: 'pending' },
     ] },
   } }));
   await page.goto(`/twins/${dealId}`);
   await page.getByRole('button', { name: '查看风险', exact: true }).click();
   const approved = page.getByRole('button', { name: /OpenSanctions 筛查 · 买方联系人.*已批准继续/ });
   await expect(approved).toBeVisible();
-  await expect(page.getByRole('button', { name: /知乎负面新闻 · 买方联系人.*参考 · 待确认/ })).toBeVisible();
+  const pendingPill = page.getByRole('button', { name: /知乎负面新闻 · 买方联系人.*待处理/ }).getByText('待处理', { exact: true });
+  await expect(pendingPill).toHaveCSS('color', 'rgb(247, 207, 117)');
   await approved.click();
   await expect(page.getByText(screening.explanation, { exact: true })).toBeVisible();
 });

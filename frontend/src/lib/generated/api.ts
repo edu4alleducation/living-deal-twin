@@ -2716,6 +2716,10 @@ export interface components {
             trade_reviews?: components["schemas"]["TradeReviewItem"][];
             /** Waivable Risk */
             waivable_risk?: string | null;
+            /** Waivable Risks */
+            waivable_risks?: {
+                [key: string]: "adverse_news" | "people_adverse_news";
+            };
         };
         /** DeliveryCompletion */
         DeliveryCompletion: {
@@ -4093,9 +4097,9 @@ export interface components {
         RiskAcceptance: {
             /**
              * Check Key
-             * @constant
+             * @enum {string}
              */
-            check_key: "adverse_news";
+            check_key: "adverse_news" | "people_adverse_news";
             /**
              * Finding Id
              * Format: uuid

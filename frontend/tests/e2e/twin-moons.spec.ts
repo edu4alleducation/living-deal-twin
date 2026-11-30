@@ -113,15 +113,15 @@ test("control tooltip exposes name and status, Escape dismisses it, and selectio
   expect(descriptionIds.length, "pending status should have an accessible description").toBeGreaterThan(0);
   for (const id of descriptionIds) {
     const description = page.locator("[id=" + JSON.stringify(id) + "]");
-    await expect(description).toContainText(/待确认|无待确认|来源/);
-    await expect(requirements).toHaveAccessibleDescription(/待确认|来源/);
+    await expect(description).toContainText(/待处理|来源/);
+    await expect(requirements).toHaveAccessibleDescription(/待处理|来源/);
   }
 
   await requirements.hover();
   const tooltip = page.locator('[role="tooltip"]:visible');
   await expect(tooltip).toHaveCount(1);
   await expect(tooltip).toContainText("产品适配");
-  await expect(tooltip).toContainText(/待确认|无待确认|来源/);
+  await expect(tooltip).toContainText(/待处理|来源/);
   const tipBounds = (await tooltip.boundingBox())!;
   await page.mouse.move(tipBounds.x + tipBounds.width / 2, tipBounds.y + tipBounds.height / 2, { steps: 5 });
   await expect(tooltip).toHaveCount(1);

@@ -61,7 +61,7 @@ function ReplyText({ content, onTask, openFinding }: {
   })}</div>;
 }
 
-const linkedSections = new Set(["已核对", "Verified", "已批准继续", "Approved to proceed", "参考 · 待确认", "Reference · Unconfirmed"]);
+const linkedSections = new Set(["已核对", "Verified", "已批准继续", "Approved to proceed"]);
 
 export function ReplyBody({ content, details, onTask, openFinding }: {
   content: string; details: ReplyDetails; onTask?: (task: string) => void;

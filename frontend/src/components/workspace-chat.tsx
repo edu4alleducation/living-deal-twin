@@ -84,10 +84,11 @@ function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: n
   </div>;
 }
 
-function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding }: {
+function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding, onReviewRisk }: {
   threadId: string; task: string; guidanceId: string; disabled: boolean; onRemove: () => void;
   onApprove?: () => void;
   onViewFinding?: () => void;
+  onReviewRisk?: () => void;
 }) {
   const [guidance, setGuidance] = useState("");
   useEffect(() => {
@@ -106,6 +107,9 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprov
         {guidance || "正在读取任务要求…"}
       </div>
       {onViewFinding && <button type="button" className={styles.findingLink} onClick={onViewFinding}>查看核验记录</button>}
+      {onReviewRisk && <div className={styles.taskDecision}>
+        <button type="button" disabled={disabled} onClick={onReviewRisk}>记录复核决定</button>
+      </div>}
       {guidance && onApprove && <div className={styles.taskDecision}>
         <button type="button" disabled={disabled} onClick={onApprove}>批准继续</button>
         <button type="button" disabled={disabled} onClick={onRemove}>暂不批准</button>
@@ -516,6 +520,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       {task && threadId && !reportDelay && <SelectedTask key={task} threadId={threadId} task={task}
         guidanceId={taskGuidanceId} disabled={replying}
         onViewFinding={openFinding(task)}
+        onReviewRisk={session?.role === "owner" && onViewDeal && delivery?.waivable_risks?.[findingTargets.get(task) ?? ""]
+          ? () => onViewDeal("delivery") : undefined}
         onApprove={screeningCheck && session?.role === "owner" ? () => void approveScreening() : undefined}
         onRemove={() => { request.current = null; setTask(""); }} />}
       {file && <div className={styles.attachment}>{file.name}

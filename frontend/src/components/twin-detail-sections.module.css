@@ -326,6 +326,11 @@
   font-size: 0.9rem;
   line-height: 1.35;
 }
+.riskLabel :global(.product-status[data-tone="warn"]) {
+  border-color: #f7cf7570;
+  background: #f7cf751a;
+  color: #f7cf75;
+}
 .riskDiscovery {
   color: #76bdff;
   font-size: 0.72rem;

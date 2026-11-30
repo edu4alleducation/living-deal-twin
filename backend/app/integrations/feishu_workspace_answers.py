@@ -1674,13 +1674,14 @@ def _progress_sections(
 
 
 CHECKLIST_HEADINGS = {
-    True: ("已核对", "待处理", "已批准继续", "参考 · 待确认"),
-    False: ("Verified", "Still open", "Approved to proceed", "Reference · Unconfirmed"),
+    True: ("已核对", "待处理", "已批准继续"),
+    False: ("Verified", "Still open", "Approved to proceed"),
 }
+LEGACY_CHECKLIST_REFERENCE = {True: "参考 · 待确认", False: "Reference · Unconfirmed"}
 
 
 def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple[tuple[str, str], ...]:
-    verified_heading, pending_heading, approved_heading, reference_heading = CHECKLIST_HEADINGS[chinese]
+    verified_heading, pending_heading, approved_heading = CHECKLIST_HEADINGS[chinese]
     pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
     labels = {item.removeprefix("买方要求待审核：") for item in pending}
     items = delivery.packet.items if delivery.packet else []
@@ -1711,12 +1712,6 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
         checklist = (*checklist, (
             approved_heading,
             "\n".join(f"• {label}" for label in approved_to_proceed),
-        ))
-    references = dict.fromkeys(item.label for item in items if item.checklist_status == "reference")
-    if references:
-        checklist = (*checklist, (
-            reference_heading,
-            "\n".join(f"• {label}" for label in references),
         ))
     return checklist
 

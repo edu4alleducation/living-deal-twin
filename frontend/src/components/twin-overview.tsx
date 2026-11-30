@@ -51,7 +51,7 @@ const ORBIT_PHASE: Record<GraphNode, string> = {
 };
 
 function pendingStatus(count: number) {
-  return count ? `${count} 项待确认` : "暂无待确认";
+  return count ? `${count} 项待处理` : "暂无待处理";
 }
 
 export function TwinOverview({ deal, selected, counts, onSelect, panelRef, children }: TwinOverviewProps) {
