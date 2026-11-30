@@ -170,6 +170,9 @@ const uncachedProductApi = {
         request<Schemas["ConversationFeed"]>("/chat/conversations/new-home", { method: "POST" }),
     getConversation: (threadId: string, before?: number) =>
         request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}` + query({ before })),
+    getConversationTaskGuidance: (threadId: string, task: string, signal?: AbortSignal) =>
+        request<Schemas["TaskGuidance"]>(
+            `/chat/conversations/${id(threadId)}/task-guidance` + query({ task }), { signal }),
     sendConversationMessage(threadId: string, requestId: string, text: string, file: File | null, action: "message" | "report_delay" = "message", task?: string) {
         const body = new FormData();
         body.set("request_id", requestId);

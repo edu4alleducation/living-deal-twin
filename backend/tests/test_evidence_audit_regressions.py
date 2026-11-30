@@ -626,6 +626,29 @@ def test_web_requirement_report_evaluates_without_a_feishu_thread(webhooks):
     assert current["status"] == "met"
 
 
+def test_task_guidance_reads_current_evidence_requirements_without_sending_a_message(webhooks):
+    client, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check("market_import", "import", "unresolved", "尚未确认进口申报方。"),
+        ])
+        deal_id = str(deal.id)
+        task = next(label for label in case_view(db, deal).blockers if label.startswith("P100 ·"))
+    route = "/api/v1/chat/conversations"
+    thread = client.post(route, json={"deal_id": deal_id}).json()["id"]
+    before = client.get(f"{route}/{thread}").json()["items"]
+
+    def guidance(label):
+        result = client.get(f"{route}/{thread}/task-guidance", params={"task": label})
+        assert result.status_code == 200
+        return result.json()["text"]
+
+    assert all(term in guidance(task) for term in ("P100", "105 m³/h", "30 m", "实测"))
+    assert all(term in guidance("进口合规") for term in ("进口申报方", "商品编码", "书面"))
+    assert "当前" in guidance("不存在的待处理事项")
+    assert client.get(f"{route}/{thread}").json()["items"] == before
+
+
 @pytest.mark.parametrize(
     ("value", "expected", "cleared"),
     [(108, "核验通过", True), (101, "未达到买方要求", False), (None, "未能核验", False)],

@@ -22,6 +22,7 @@ from app.db.models import (
     DealEvent,
     Evidence,
     Product,
+    Requirement,
     SourceSnapshot,
     Workspace,
     utc_now,
@@ -41,6 +42,7 @@ from app.integrations.feishu_documents import (
 )
 from app.integrations.providers import ZHIDA_FAST, ProviderClient
 from app.services import evidence_investigation, workspace_chat_actions
+from app.services.delivery import DeliveryCase
 from app.services.documents import parse_enquiry_pdf
 from app.services.enquiry_drafts import assess_file
 from app.services.mutations import require_editor
@@ -250,8 +252,65 @@ def reply(
     ))
 
 
+def _task_requirements(db: Session, deal: Deal, task: str) -> list[Requirement]:
+    from app.integrations.feishu_documents import RULE, _current_requirements
+
+    return [
+        requirement for finding, requirement in _current_requirements(db, deal)
+        if requirement.review_status in {"accepted", "legacy"}
+        and finding.status != "met"
+        and (requirement.label == task.removeprefix("补充")
+             or task == "补充匹配的实测报告" and requirement.rule_type == RULE)
+    ]
+
+
+def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str:
+    from app.integrations.feishu_documents import DOCUMENT_RULE, RULE, DocumentClause, Measurement
+    from app.services.delivery import CHECK_LABELS
+
+    if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
+        return "这项已不在当前待处理清单中。请查看最新清单。"
+    if task.startswith("买方要求待审核："):
+        return "对照买方询盘原文，在商机中确认或修正这项要求。审核后再提交证明资料。"
+    item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
+    trade_instructions = {
+        "进口合规": ("买方或报关行的书面核对资料", "本批货物的进口申报方、商品编码和适用的进口限制或许可证"),
+        "出口合规": ("本批货物的出口核对资料", "出口方、商品编码和适用的出口限制或许可证"),
+        "买方身份核实": ("买方登记资料", "法定名称、注册地和登记编号或 LEI"),
+    }
+    if task in trade_instructions:
+        document, fields = trade_instructions[task]
+        for review in view.trade_reviews:
+            if CHECK_LABELS[review.key] == task and review.filename:
+                return f"已收到《{review.filename}》。请复核其中是否列明{fields}。"
+        guidance = f"上传{document}，列明{fields}。"
+        reason = item.explanation if item else ""
+        if len(reason) <= 160 and any(word in reason for word in ("缺少", "缺失", "未确认")):
+            guidance += reason
+        return guidance
+    if task.startswith("OpenSanctions 筛查 ·"):
+        return "在商机中复核名单结果。核对法定名称、所在地及身份标识，再记录是否为同一对象。"
+    matches = _task_requirements(db, deal, task)
+    if len(matches) > 1:
+        return "有多项要求符合。请选中具体型号或工况对应的待处理项。"
+    if matches:
+        requirement = matches[0]
+        if requirement.rule_type == RULE:
+            return evidence_investigation.evidence_question(
+                Measurement.model_validate(requirement.rule_inputs_json), compact=True,
+            )
+        if requirement.rule_type == DOCUMENT_RULE:
+            clause = DocumentClause.model_validate(requirement.rule_inputs_json)
+            document = "安装或操作手册" if clause.kind == "manual" else "证书"
+            model = f"适用于 {clause.model} 的" if clause.model else ""
+            language = f"语言须符合买方要求（{clause.language}）。" if clause.language else ""
+            return f"上传{model}{document} PDF，注明适用型号及版本或编号。{language}"
+    if not item and task.startswith(("上传", "提交", "确认")):
+        return task.rstrip("。") + "。"
+    return item.explanation if item and item.explanation else f"提供「{task}」所需的资料，也可填写已有文件名或说明最新情况。"
+
+
 def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> AssistantReply | None:
-    from app.integrations.feishu_documents import RULE, Measurement, _current_requirements
     from app.services import delivery, trade_review
 
     view = delivery.case_view(db, deal)
@@ -260,18 +319,13 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     if not attachment and text.strip() and not feishu_workspace_answers.short_requirements_question(text):
         return None
     source = {"label": "查看核验事项", "url": f"/twins/{deal.id}?view=requirements"}
+    if not attachment:
+        return AssistantReply(task_guidance(db, deal, task, view), {"sources": [source]})
     if task.startswith("买方要求待审核："):
         return AssistantReply("请先对照询盘原文审核这项买方要求，审核通过后再提交对应证据。", {
             "sources": [source],
         })
     if key := next((key for key in trade_review.REVIEW_CHECKS if delivery.CHECK_LABELS[key] == task), None):
-        if not attachment:
-            instruction = (
-                "请上传列有买方法定名称及登记编号或 LEI 的登记资料，提交后由合规负责人复核。"
-                if key == "counterparty_identity" else
-                "请上传列有本批货物的商品编码、适用范围与限制或许可证核对结果的贸易资料，提交后待人工复核。"
-            )
-            return AssistantReply(instruction, {"sources": [source]})
         filename, data = attachment
         updated = trade_review.submit(db, actor, deal.id, deal.revision, key, data, filename)
         item = next(row for row in updated.trade_reviews if row.key == key)
@@ -280,25 +334,12 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
             "finding_status": "pending_review",
             "sources": [{"label": filename, "url": f"/api/v1/deals/{deal.id}/documents/{item.document_id}/file"}],
         })
-    matches = [
-        requirement for finding, requirement in _current_requirements(db, deal)
-        if requirement.review_status in {"accepted", "legacy"}
-        and finding.status != "met"
-        and (requirement.label == task.removeprefix("补充")
-             or task == "补充匹配的实测报告" and requirement.rule_type == RULE)
-    ]
+    matches = _task_requirements(db, deal, task)
     if len(matches) > 1:
         return AssistantReply("有多项要求符合，请选中具体型号或工况对应的待处理事项再提交。")
     if not matches:
-        return None if attachment else AssistantReply(task, {"sources": [source]})
+        return None
     requirement = matches[0]
-    if not attachment:
-        if requirement.rule_type == RULE:
-            return AssistantReply(
-                evidence_investigation.evidence_question(Measurement.model_validate(requirement.rule_inputs_json)),
-                {"sources": [source]},
-            )
-        return AssistantReply(f"请上传能证明「{requirement.label}」的资料。", {"sources": [source]})
     require_editor(actor)
     filename, data = attachment
     updated, finding = apply_report(db, actor, deal.id, data, filename, provider, requirement_id=requirement.id)

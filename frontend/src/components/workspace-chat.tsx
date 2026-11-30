@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -75,6 +75,30 @@ function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: n
   </div>;
 }
 
+function SelectedTask({ threadId, task, guidanceId, disabled, onRemove }: {
+  threadId: string; task: string; guidanceId: string; disabled: boolean; onRemove: () => void;
+}) {
+  const [guidance, setGuidance] = useState("");
+  useEffect(() => {
+    const request = new AbortController();
+    void productApi.getConversationTaskGuidance(threadId, task, request.signal).then(result => {
+      if (!request.signal.aborted) setGuidance(result.text);
+    }).catch(() => {
+      if (!request.signal.aborted) setGuidance("暂时无法读取指引。可上传相关资料或说明情况。");
+    });
+    return () => request.abort();
+  }, [threadId, task]);
+  return <div className={`${styles.attachment} ${styles.selectedTask} ${styles.taskMention}`}>
+    <div>
+      <span>待处理 · {task}</span>
+      <div id={guidanceId} className={styles.taskGuidance} role="status">
+        {guidance || "正在读取任务要求…"}
+      </div>
+    </div>
+    <button type="button" disabled={disabled} aria-label="移除待处理事项" onClick={onRemove}>×</button>
+  </div>;
+}
+
 export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport }: {
   dealId: string | null;
   savedId?: string;
@@ -94,6 +118,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const [draft, setDraft] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [task, setTask] = useState("");
+  const taskGuidanceId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [recording, setRecording] = useState(false);
@@ -407,11 +432,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       }}>取消报告</button>
     </div>}
     <form className={styles.composer} onSubmit={event => { event.preventDefault(); void send(); }}>
-      {task && !reportDelay && <div className={`${styles.attachment} ${styles.taskMention}`}>
-        <span>待处理 · {task}</span>
-        <button type="button" disabled={busy} aria-label="移除待处理事项"
-          onClick={() => { request.current = null; setTask(""); }}>×</button>
-      </div>}
+      {task && threadId && !reportDelay && <SelectedTask key={task} threadId={threadId} task={task}
+        guidanceId={taskGuidanceId} disabled={busy} onRemove={() => { request.current = null; setTask(""); }} />}
       {file && <div className={styles.attachment}>{file.name}
         <button type="button" disabled={busy} onClick={() => { request.current = null; setFile(null); }} aria-label="移除附件">×</button>
       </div>}
@@ -430,6 +452,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
         disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
       <textarea ref={messageInput} placeholder={reportDelay ? "说明哪位验收员无法按原定时间到场" : dealId ? "询问进展或说明要更新的内容" : "描述你想做的事，或粘贴买方消息…"} aria-label="输入消息" value={draft} maxLength={4000} rows={1} disabled={busy}
+        aria-describedby={task && threadId && !reportDelay ? taskGuidanceId : undefined}
         onChange={event => { request.current = null; setDraft(event.target.value); }}
         onKeyDown={event => {
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {

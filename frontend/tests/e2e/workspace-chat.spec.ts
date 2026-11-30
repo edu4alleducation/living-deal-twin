@@ -46,6 +46,34 @@ test("the deal checklist shortcut only prefills a draft", async ({ page }) => {
   await expect.poll(() => sent).toBe(1);
 });
 
+test("selecting a pending task shows its guidance in the composer", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000321";
+  const guide = "上传买方或报关行的书面资料，列明进口申报方与商品编码。";
+  const feed = { id: chatId, deal_id: dealId, next_cursor: null, items: [{
+    role: "assistant", channel: "web", position: 1, content: "报价前还有核验事项。",
+    details: { sections: [{ label: "待处理", text: "• 进口合规" }] },
+  }] };
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}/task-guidance?*`, route => {
+    expect(new URL(route.request().url()).searchParams.get("task")).toBe("进口合规");
+    return route.fulfill({ json: { text: guide } });
+  });
+  let sends = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().endsWith("/messages")) sends++;
+  });
+  await page.goto(`/?deal=${dealId}`);
+  await page.getByRole("button", { name: "进口合规", exact: true }).click();
+  const composer = page.locator("form").filter({ has: page.getByRole("textbox", { name: "输入消息" }) });
+  await expect(composer.getByText(guide)).toBeVisible();
+  await expect(composer.getByText(guide)).toHaveCSS("color", "rgb(234, 220, 169)");
+  await expect(composer.getByRole("textbox")).toHaveValue("");
+  expect(sends).toBe(0);
+  await composer.getByRole("button", { name: "移除待处理事项" }).click();
+  await expect(composer.getByText(guide)).toHaveCount(0);
+});
+
 test("the task drawer is the homepage entry point for existing deals", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   await page.route("**/api/v1/chat/conversations", route => {

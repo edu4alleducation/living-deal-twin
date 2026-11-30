@@ -48,6 +48,10 @@ class ConversationFeed(StrictModel):
     mascot_slot: int | None = None
 
 
+class TaskGuidance(StrictModel):
+    text: str
+
+
 class RenameConversation(StrictModel):
     title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 
@@ -335,6 +339,23 @@ def conversation_feed(
         .limit(1)
     )
     return queued_feed(db, row, actor, background, settings, due_position)
+
+
+@router.get("/conversations/{conversation_id}/task-guidance", response_model=TaskGuidance)
+def conversation_task_guidance(
+    conversation_id: UUID,
+    task: Annotated[str, Query(min_length=1, max_length=500)],
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+):
+    from app.services.deal_assistant import task_guidance
+    from app.services.delivery import case_view
+
+    row = conversations.get_conversation(db, actor, conversation_id)
+    if row.deal_id is None:
+        raise APIError(404, "task_requires_deal", "此对话没有关联商机。")
+    deal = _get_deal(db, actor, row.deal_id)
+    return TaskGuidance(text=task_guidance(db, deal, task, case_view(db, deal)))
 
 
 @router.post(

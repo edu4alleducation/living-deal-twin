@@ -214,6 +214,11 @@ a.messageFile {
 }
 .composer .addAttachment:hover:enabled { color: #edf4ff; }
 .attachment { flex-basis: 100%; display: flex; align-items: center; justify-content: space-between; overflow-wrap: anywhere; }
+.selectedTask { align-items: flex-start; gap: .75rem; }
+.selectedTask > div { min-width: 0; }
+.selectedTask > button { flex: none; }
+.taskGuidance { color: #eadca9; font-size: .8125rem; line-height: 1.5; white-space: pre-line; }
+.taskGuidance:not(:empty) { margin-top: .25rem; }
 .error, .notice { padding: .5rem 1rem; font-size: .875rem; }
 .error { color: #ffb3ad; }
 .mascotButton { cursor: pointer; touch-action: manipulation; }

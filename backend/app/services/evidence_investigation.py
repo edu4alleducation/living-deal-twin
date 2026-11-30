@@ -490,7 +490,7 @@ def model_decision(provider, criterion, state):
     return Decision.model_validate_json(fenced[1] if fenced else raw)
 
 
-def evidence_question(criterion: Measurement, *, chinese: bool = True) -> str:
+def evidence_question(criterion: Measurement, *, chinese: bool = True, compact: bool = False) -> str:
     if not chinese:
         conditions = ", ".join(criterion.conditions)
         return (
@@ -517,6 +517,12 @@ def evidence_question(criterion: Measurement, *, chinese: bool = True) -> str:
         criterion.metric.casefold(), criterion.metric
     )
     unit = "m³/h" if criterion.unit.casefold() == "m3/h" else criterion.unit
+    if compact:
+        return (
+            f"上传 {criterion.model} 的实测报告，工况为{conditions}。"
+            f"写明实测{metric}，以核对买方最低要求 {criterion.value:g} {unit}。"
+            "已上传可填写文件名。"
+        )
     return (
         f"需要一份 {criterion.model} 的实测报告。\n"
         f"• 工况：{conditions}。\n"

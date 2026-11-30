@@ -279,6 +279,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/chat/conversations/{conversation_id}/task-guidance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Conversation Task Guidance */
+        get: operations["conversation_task_guidance_api_v1_chat_conversations__conversation_id__task_guidance_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/chat/conversations/{conversation_id}/workspace-actions/{position}/confirm": {
         parameters: {
             query?: never;
@@ -4179,6 +4196,11 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** TaskGuidance */
+        TaskGuidance: {
+            /** Text */
+            text: string;
+        };
         /** TestSlot */
         TestSlot: {
             /**
@@ -5111,6 +5133,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ConversationFeed"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    conversation_task_guidance_api_v1_chat_conversations__conversation_id__task_guidance_get: {
+        parameters: {
+            query: {
+                task: string;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                conversation_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TaskGuidance"];
                 };
             };
             /** @description Validation Error */
