@@ -6865,16 +6865,22 @@
             "type": "string"
           },
           "reason": {
-            "maxLength": 500,
-            "minLength": 1,
-            "title": "Reason",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "required": [
           "base_revision",
-          "decision",
-          "reason"
+          "decision"
         ],
         "title": "RequirementReviewRequest",
         "type": "object"

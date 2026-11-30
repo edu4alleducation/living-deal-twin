@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { components } from "@/lib/generated/api";
-import type { Requirement, RequirementReview } from "@/lib/product-api/types";
+import type { Evidence, Requirement, RequirementReview } from "@/lib/product-api/types";
 import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { Icon } from "./ui";
@@ -115,6 +115,37 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprov
       </div>}
     </div>
     <button type="button" disabled={disabled} aria-label="移除待处理事项" onClick={onRemove}>×</button>
+  </div>;
+}
+
+function ChatRequirementReview({ dealId, requirement, busy, onReview }: {
+  dealId: string;
+  requirement: Requirement;
+  busy: boolean;
+  onReview: (requirement: Requirement, review: Omit<RequirementReview, "base_revision">) => Promise<boolean>;
+}) {
+  const [source, setSource] = useState<Evidence | null>();
+  const sourceId = requirement.clause_evidence_id;
+  useEffect(() => {
+    if (!sourceId) return;
+    let current = true;
+    void productApi.getEvidence(dealId, sourceId).then(result => {
+      if (current) setSource(result);
+    }).catch(() => {
+      if (current) setSource(null);
+    });
+    return () => { current = false; };
+  }, [dealId, sourceId]);
+  const quote = source?.quote?.trim();
+  const page = source?.page_index == null ? "页码未定位" : `第 ${source.page_index + 1} 页`;
+  return <div className={styles.taskReviewPanel}>
+    {sourceId && source === undefined ? <p role="status">正在读取询盘原文…</p> : <>
+      {quote ? <figure className={styles.requirementQuote}>
+        <figcaption>{source?.locator || "询盘原文"} · {page}</figcaption>
+        <blockquote>{quote}</blockquote>
+      </figure> : <p>暂无可显示的询盘原文。请核对原件后填写审核依据。</p>}
+      <RequirementReviewForm requirement={requirement} busy={busy} onReview={onReview} acceptFromSource={Boolean(quote)} />
+    </>}
   </div>;
 }
 
@@ -599,10 +630,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         </button>}
     </form>
     {dealId && delivery && threadId && !reportDelay && requirementReview && session && session.role !== "viewer" &&
-      <div className={styles.taskReviewPanel}>
-        <RequirementReviewForm key={requirementReview.id} requirement={requirementReview}
-          busy={replying} onReview={reviewRequirement} />
-      </div>}
+      <ChatRequirementReview key={`${dealId}:${requirementReview.id}:${requirementReview.clause_evidence_id}`}
+        dealId={dealId} requirement={requirementReview} busy={replying} onReview={reviewRequirement} />}
     {dealId && delivery && threadId && !reportDelay && tradeReview && canReviewTrade &&
       <div className={styles.taskReviewPanel}>
         <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}

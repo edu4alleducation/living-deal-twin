@@ -440,3 +440,45 @@ test("an inspection choice records its current proposal and refreshes the matchi
   await expect(chat.getByRole("button", { name: "确认质检档期" })).toBeVisible();
   expect(recorded).toBe(1);
 });
+
+test("buyer requirement review shows its RFQ quote and accepts without typing", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000321";
+  const root = `**/api/v1/deals/${dealId}`;
+  const deal = await (await page.request.get(`/api/v1/deals/${dealId}`)).json();
+  const requirement = { ...deal.requirements[0], label: "HL-F160 · water flow ≥ 250 gpm",
+    clause_evidence_id: "00000000-0000-4000-8000-000000000344", review_status: "proposed" };
+  const proposal = `买方要求待审核：${requirement.label}`;
+  const quote = "Minimum flow: 250 gpm at 100 psi net pressure.";
+  let accepted = false;
+  const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [{
+    role: "assistant", channel: "web", position: accepted ? 2 : 1,
+    content: accepted ? "已记录买方要求审核结果 · 接受要求。" : "报价前还有核验事项。",
+    details: { sections: [{ label: "待处理", text: `• ${accepted ? requirement.label : proposal}` }] },
+  }] });
+  await page.route(root + "?**", route => route.fulfill({ json: { ...deal, requirements: [requirement] } }));
+  await page.route(root + "/delivery", route => route.fulfill({
+    json: { revision: deal.revision, phase: "review", record: {}, blockers: [proposal] },
+  }));
+  await page.route(root + `/evidence/${requirement.clause_evidence_id}`, route => route.fulfill({
+    json: { quote, page_index: 2, locator: "Buyer RFQ.pdf" },
+  }));
+  await page.route(root + `/requirements/${requirement.id}/review`, route => {
+    expect(route.request().postDataJSON()).toEqual({ base_revision: deal.revision, decision: "accept" });
+    accepted = true;
+    return route.fulfill({ json: { ...deal, requirements: [{ ...requirement, review_status: "accepted" }] } });
+  });
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}`, route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}/task-guidance?*`, route => route.fulfill({
+    json: { text: "请核对询盘原文。接受要求后，可提交对应证据。" },
+  }));
+
+  await page.goto(`/?deal=${dealId}`);
+  await page.getByRole("button", { name: proposal, exact: true }).click();
+  await expect(page.getByText(quote, { exact: true })).toBeVisible();
+  await expect(page.getByText("Buyer RFQ.pdf · 第 3 页", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "接受要求", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "审核依据" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: requirement.label, exact: true })).toBeVisible();
+});

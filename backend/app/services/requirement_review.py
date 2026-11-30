@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 from app.api.routes import _detail
 from app.api.schemas import DealDetail
 from app.auth import Identity
-from app.db.models import Action, Deal, Finding, FindingEvidence, Requirement, utc_now
+from app.db.models import Action, Deal, Evidence, Finding, FindingEvidence, Requirement, utc_now
 from app.errors import APIError
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_revision
@@ -26,7 +26,7 @@ def pending_proposals(db: Session, deal: Deal) -> list[Requirement]:
 
 def review_requirement(
     db: Session, actor: Identity, deal_id: UUID, requirement_id: UUID, revision: int,
-    decision: str, reason: str, correction: dict | None,
+    decision: str, reason: str | None, correction: dict | None,
 ) -> DealDetail:
     from app.integrations.feishu_documents import (
         DOCUMENT_LABELS,
@@ -57,7 +57,17 @@ def review_requirement(
     if (requirement.review_status not in allowed[decision]
             or db.scalar(select(Requirement.id).where(*scope, Requirement.supersedes_id == requirement.id))):
         raise APIError(409, "review_state_changed", "要求已变更，请刷新后重试。")
-    if not reason.strip():
+    reason = (reason or "").strip()
+    if not reason and decision == "accept" and requirement.clause_evidence_id:
+        clause = db.scalar(select(Evidence).where(
+            Evidence.id == requirement.clause_evidence_id,
+            Evidence.workspace_id == deal.workspace_id, Evidence.deal_id == deal.id,
+        ))
+        if clause and clause.quote and clause.quote.strip():
+            source = clause.locator or "买方询盘"
+            page = f"，第 {clause.page_index + 1} 页" if clause.page_index is not None else ""
+            reason = f"已核对询盘原文（{source}{page}）。"
+    if not reason:
         raise APIError(422, "review_reason_required", "请填写审核依据。")
 
     replacement = requirement.proposed_replacement_for

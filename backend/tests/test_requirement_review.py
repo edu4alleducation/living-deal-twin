@@ -98,3 +98,25 @@ def test_correcting_proposed_replacement_does_not_leave_a_stale_blocker(webhooks
         blockers, approved_findings = quote_checks(db, deal)
         assert not any("Proposed revision" in item for item in blockers)
         assert approved_findings != prior_findings
+
+
+def test_accept_uses_saved_rfq_clause_and_posts_updated_checklist(webhooks):
+    client, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, catalog=False)
+        proposal = db.scalar(select(Requirement).where(Requirement.deal_id == deal.id))
+        proposal.review_status = "proposed"
+        deal_id, label = str(deal.id), proposal.label
+        path = f"/api/v1/deals/{deal_id}/requirements/{proposal.id}/review"
+        revision = deal.revision
+
+    result = client.post(path, json={"base_revision": revision, "decision": "accept"})
+    assert result.status_code == 200, result.text
+    assert result.json()["requirements"][0]["review_status"] == "accepted"
+    assert "询盘原文" in result.json()["activity"][0]["payload"]["reason"]
+    feed = client.post("/api/v1/chat/conversations", json={"deal_id": deal_id}).json()
+    user, answer = feed["items"][-2:]
+    assert user["content"] == f"接受要求 · {label}"
+    sections = {section["label"]: section["text"] for section in answer["details"]["sections"]}
+    assert label in sections["待处理"]
+    assert f"买方要求待审核：{label}" not in sections["待处理"]

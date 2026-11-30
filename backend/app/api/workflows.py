@@ -1009,7 +1009,7 @@ def reply_to_investigation(deal_id: uuid.UUID, run_id: uuid.UUID, body: Investig
 
 class RequirementReviewRequest(RevisionRequest):
     decision: Literal["accept", "reject", "correct", "retire"]
-    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    reason: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None
     correction: dict[str, str | float | list[str] | None] | None = None
 
 
@@ -1022,10 +1022,10 @@ def review_buyer_requirement(
     identity: Identity = Depends(get_current_identity),
     settings: Settings = Depends(get_settings),
 ) -> DealDetail:
-    from app.integrations.feishu import enqueue_delivery_update
-    from app.services import evidence_investigation
+    from app.services import delivery, evidence_investigation
     from app.services.requirement_review import review_requirement
 
+    delivery.lock_workspace(db, identity)
     detail = review_requirement(
         db, identity, deal_id, requirement_id, body.base_revision, body.decision,
         body.reason, body.correction,
@@ -1038,7 +1038,12 @@ def review_buyer_requirement(
         ))
         if recorded:
             evidence_investigation.start(db, identity, deal, uuid.UUID(recorded.payload_json["requirement_id"]))
-    enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, detail.revision, "requirement_reviewed")
+    label = next(item.label for item in detail.requirements if item.id == requirement_id)
+    decision = {"accept": "接受要求", "correct": "修改并接受", "reject": "拒绝提议", "retire": "停用要求"}[body.decision]
+    delivery.record_checklist_turn(
+        db, identity, deal, delivery.case_view(db, deal), "requirement_reviewed", settings,
+        prompt=f"{decision} · {label}", reply=f"已记录买方要求审核结果 · {decision}。",
+    )
     db.commit()
     return detail
 

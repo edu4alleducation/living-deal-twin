@@ -846,6 +846,16 @@ def _record_checklist_approval(
     db: Session, identity: Identity, deal: Deal, view: DeliveryCase, label: str, kind: str,
     settings: Settings | None,
 ) -> None:
+    record_checklist_turn(
+        db, identity, deal, view, kind, settings,
+        prompt=f"批准继续 · {label}", reply=f"已批准继续 · {label}。原核验记录仍可查看。",
+    )
+
+
+def record_checklist_turn(
+    db: Session, identity: Identity, deal: Deal, view: DeliveryCase, kind: str,
+    settings: Settings | None, *, prompt: str, reply: str,
+) -> None:
     from app.db.conversations import ConversationMessage
     from app.integrations.feishu_workspace_answers import progress_checklist
     from app.services.conversations import open_conversation
@@ -855,11 +865,11 @@ def _record_checklist_approval(
     key = f"web:delivery:{view.revision}:{kind}"
     request = ConversationMessage(
         conversation_id=thread.id, request_key=f"{key}:user", author_id=identity.user_id,
-        role="user", content=f"批准继续 · {label}",
+        role="user", content=prompt,
     )
     answer = ConversationMessage(
         conversation_id=thread.id, request_key=key, role="assistant",
-        content=f"已批准继续 · {label}。原核验记录仍可查看。",
+        content=reply,
         details={
             "revision": view.revision,
             "sections": [{"label": title, "text": text} for title, text in progress_checklist(view)],

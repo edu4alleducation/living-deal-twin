@@ -4032,7 +4032,7 @@ export interface components {
              */
             decision: "accept" | "reject" | "correct" | "retire";
             /** Reason */
-            reason: string;
+            reason?: string | null;
         };
         /** Reschedule */
         Reschedule: {

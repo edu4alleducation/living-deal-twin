@@ -300,10 +300,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
         return "这项已不在当前待处理清单中。请查看最新清单。"
     if task.startswith("买方要求待审核："):
-        return (
-            "对照买方询盘原文，在对话里接受、修正或拒绝这项要求。\n"
-            "请回复「同意原要求」或「需要更正」，并附原文页码和拟更正内容。"
-        )
+        return "请核对询盘原文中的要求。接受要求后，可提交对应证据核验。"
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
     if task in (CHECK_LABELS[key] for key in NEWS_CHECKS):
         if item is None:
@@ -406,7 +403,7 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     if not attachment:
         return AssistantReply(task_guidance(db, deal, task, view), {"sources": [source]})
     if task.startswith("买方要求待审核："):
-        return AssistantReply("请先对照询盘原文审核这项买方要求，审核通过后再提交对应证据。", {
+        return AssistantReply("这份 PDF 尚未核验。请先在待处理事项中核对询盘原文并接受要求，再提交证据。", {
             "sources": [source],
         })
     if key := next((key for key in trade_review.REVIEW_CHECKS if delivery.CHECK_LABELS[key] == task), None):

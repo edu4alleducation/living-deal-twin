@@ -241,6 +241,9 @@ a.messageFile {
 .selectedTask > button { flex: none; }
 .taskDecision { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .55rem; }
 .taskReviewPanel { padding: .65rem .9rem; background: #182739; border: 1px solid #3e5875; border-radius: .75rem; }
+.requirementQuote { margin: 0 0 .65rem; }
+.requirementQuote figcaption { color: #b8c9dc; font-size: .85rem; }
+.requirementQuote blockquote { margin: .3rem 0 0; padding-inline-start: .65rem; border-inline-start: 2px solid #c99f53; color: #fff4cf; overflow-wrap: anywhere; }
 .taskDecision button {
   width: auto;
   padding-inline: .7rem;

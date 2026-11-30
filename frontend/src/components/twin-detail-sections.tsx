@@ -553,7 +553,9 @@ function RequirementsSection({
   </>;
 }
 
-export function RequirementReviewForm({ requirement, busy, onReview }: { requirement: Requirement; busy: boolean; onReview: ReviewRequirement }) {
+export function RequirementReviewForm({ requirement, busy, onReview, acceptFromSource = false }: {
+  requirement: Requirement; busy: boolean; onReview: ReviewRequirement; acceptFromSource?: boolean;
+}) {
   const [decision, setDecision] = useState<ReviewInput["decision"] | null>(null);
   const [reason, setReason] = useState("");
   const [fields, setFields] = useState<Record<string, string>>({});
@@ -567,7 +569,15 @@ export function RequirementReviewForm({ requirement, busy, onReview }: { require
   const reviewFields = requirement.review_fields;
   const editable = reviewFields && Object.keys(reviewFields).length ? reviewFields : { label: requirement.label };
   if (!decision) return <div className={styles.reviewControls}>
-    {choices.map((choice) => <Button key={choice} tone={choice === "accept" ? "default" : "quiet"} className={styles.reviewButton} disabled={busy} onClick={() => { setFields({}); setReason(""); setDecision(choice); }}>{captions[choice]}</Button>)}
+    {choices.map((choice) => <Button key={choice} tone={choice === "accept" ? "default" : "quiet"} className={styles.reviewButton} disabled={busy} onClick={() => {
+      if (choice === "accept" && acceptFromSource) {
+        void onReview(requirement, { decision: "accept" });
+        return;
+      }
+      setFields({});
+      setReason("");
+      setDecision(choice);
+    }}>{captions[choice]}</Button>)}
   </div>;
   return <form className={styles.requirementReviewForm} onSubmit={async (event) => {
     event.preventDefault();
