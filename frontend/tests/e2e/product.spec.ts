@@ -357,6 +357,40 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
   await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
 });
 
+test('the Twin risk panel shows the shared checklist status and retains the screening finding', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/twins');
+  const deal = await snapshot(page);
+  const template = deal.findings[0];
+  const screening = {
+    ...template, id: crypto.randomUUID(), check_key: 'counterparty_person_screening',
+    kind: 'screening', requirement_id: null, status: 'unresolved', explanation: '原始名单结果需要核对。',
+  };
+  const news = {
+    ...template, id: crypto.randomUUID(), check_key: 'people_adverse_news',
+    kind: 'people_adverse_news', requirement_id: null, status: 'unresolved',
+  };
+  const screeningLabel = 'OpenSanctions 筛查 · 买方联系人';
+  const newsLabel = '知乎负面新闻 · 买方联系人';
+  await page.route(dealDetailRoute, route => route.fulfill({ json: {
+    ...deal, findings: [screening, news],
+  } }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: {
+    revision: deal.revision, phase: 'review', blockers: [], record: {},
+    packet: { items: [
+      { label: screeningLabel, finding_id: screening.id, checklist_status: 'approved_to_proceed' },
+      { label: newsLabel, finding_id: news.id, checklist_status: 'reference' },
+    ] },
+  } }));
+  await page.goto(`/twins/${dealId}`);
+  await page.getByRole('button', { name: '查看风险', exact: true }).click();
+  const approved = page.getByRole('button', { name: /OpenSanctions 筛查 · 买方联系人.*已批准继续/ });
+  await expect(approved).toBeVisible();
+  await expect(page.getByRole('button', { name: /知乎负面新闻 · 买方联系人.*参考 · 待确认/ })).toBeVisible();
+  await approved.click();
+  await expect(page.getByText(screening.explanation, { exact: true })).toBeVisible();
+});
+
 test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1280, height: 900 });

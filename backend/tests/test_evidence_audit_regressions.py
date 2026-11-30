@@ -719,6 +719,8 @@ def test_screening_approval_leaves_other_checks_pending(webhooks):
         deal, _ = setup_deal(db, checks=[
             Check("counterparty_screening", "screening", "unresolved", "Company needs review."),
             Check("counterparty_person_screening", "screening", "unresolved", "Person needs review."),
+            Check("adverse_news", "adverse_news", "met", "No company leads."),
+            Check("people_adverse_news", "people_adverse_news", "unresolved", "Person news lead."),
         ])
         deal_id, revision = deal.id, deal.revision
         pending = set(case_view(db, deal).blockers)
@@ -733,6 +735,13 @@ def test_screening_approval_leaves_other_checks_pending(webhooks):
     reply = client.get(f"{chats}/{thread}").json()["items"][-1]
     sections = {item["label"]: item["text"] for item in reply["details"]["sections"]}
     assert set(sections["待处理"].splitlines()) == {f"• {label}" for label in view["blockers"]}
+    items = {item["label"]: item for item in view["packet"]["items"]}
+    assert items["OpenSanctions 筛查 · 买方联系人"]["checklist_status"] == "approved_to_proceed"
+    assert items["OpenSanctions 筛查 · 买方联系人"]["finding_id"]
+    assert items["OpenSanctions 筛查 · 买方联系人"]["status"] == "unresolved"
+    assert items["知乎负面新闻 · 买方企业"]["checklist_status"] == "verified"
+    assert items["知乎负面新闻 · 买方联系人"]["checklist_status"] == "reference"
+    assert "知乎负面新闻 · 买方联系人" in sections["参考 · 待确认"]
     response = client.post(route, json={"base_revision": revision, "check": "counterparty_screening"})
     assert response.status_code == 409
 

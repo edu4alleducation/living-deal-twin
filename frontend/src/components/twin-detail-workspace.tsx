@@ -74,7 +74,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const [reloadToken, setReloadToken] = useState(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
   const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" : "overview");
-  const deliveryCase = useDeliveryCase(dealId, deal?.revision, activeTab === "commercial" || activeTab === "activity");
+  const deliveryCase = useDeliveryCase(dealId, deal?.revision, true);
   const ongoing = !deal?.delivery_completed && (deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won");
   const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(() => peekApiRead("getActivity", dealId) ?? null);
   const [historyLoading, setHistoryLoading] = useState(() => !peekApiRead("getActivity", dealId));
@@ -545,7 +545,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       deal={deal}
       selected={panel === "actions" || panel === "activity" ? "requirements" : panel}
       ongoing={ongoing}
-      counts={getTwinOverviewCounts(deal)}
+      counts={getTwinOverviewCounts(deal, deliveryCase.data?.packet)}
       onSelect={selectSection}
       panelRef={panelRef}
     >
@@ -556,6 +556,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
           section={panel === "actions" || panel === "activity" || panel === "delivery" ? "requirements" : panel}
           initialFinding={initialFinding}
           deal={deal}
+          packet={deliveryCase.data?.packet}
           busyAction={busyAction}
           capabilities={sessionState.session?.capabilities ?? []}
           nativeEvidence={nativeEvidence}

@@ -287,7 +287,7 @@ def test_case_view_reuses_loaded_reads_and_batches_trade_documents() -> None:
             assert "买方要求待审核：Superseded proposal" not in view.blockers
             assert "出口合规" in view.blockers
             assert "进口合规" in view.blockers
-            assert "买方企业负面新闻与监管记录" in view.blockers
+            assert "知乎负面新闻 · 买方企业" in view.blockers
             trade_reviews = {item.key: item for item in view.trade_reviews}
             assert trade_reviews["market_export"].document_id
             assert trade_reviews["market_import"].document_id

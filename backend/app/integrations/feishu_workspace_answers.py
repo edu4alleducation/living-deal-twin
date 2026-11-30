@@ -1676,9 +1676,12 @@ def _progress_sections(
 def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple[tuple[str, str], ...]:
     pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
     labels = {item.removeprefix("买方要求待审核：") for item in pending}
+    items = delivery.packet.items if delivery.packet else []
     approved = dict.fromkeys(
-        item.label for item in (delivery.packet.items if delivery.packet else [])
-        if item.status == "met" and not item.pending_evidence_review and item.label not in labels
+        item.label for item in items
+        if item.label not in labels and (item.checklist_status == "verified" or (
+            item.finding_id is None and item.status == "met" and not item.pending_evidence_review
+        ))
     )
     pending = tuple(dict.fromkeys(pending))
     checklist = (
@@ -1693,10 +1696,20 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
             or ("当前没有待核验事项。" if chinese else "No checks remain open."),
         ),
     )
-    if delivery.screening_reviewed:
-        return (*checklist, (
+    approved_to_proceed = dict.fromkeys([
+        *delivery.screening_reviewed,
+        *(item.label for item in items if item.checklist_status == "approved_to_proceed"),
+    ])
+    if approved_to_proceed:
+        checklist = (*checklist, (
             "已批准继续" if chinese else "Approved to proceed",
-            "\n".join(f"• {label}" for label in delivery.screening_reviewed),
+            "\n".join(f"• {label}" for label in approved_to_proceed),
+        ))
+    references = dict.fromkeys(item.label for item in items if item.checklist_status == "reference")
+    if references:
+        checklist = (*checklist, (
+            "参考 · 待确认" if chinese else "Reference · Unconfirmed",
+            "\n".join(f"• {label}" for label in references),
         ))
     return checklist
 

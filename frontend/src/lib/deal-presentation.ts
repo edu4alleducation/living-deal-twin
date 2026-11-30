@@ -3,6 +3,14 @@ import type { Action, Activity, DealDetail, DealListItem, DealPhase, Finding } f
 
 type Schemas = components["schemas"];
 
+export const checklistBadges = {
+  verified: { label: "已核对", tone: "good", icon: "check" },
+  pending: { label: "待处理", tone: "warn", icon: "clock" },
+  approved_to_proceed: { label: "已批准继续", tone: "good", icon: "check" },
+  reference: { label: "参考 · 待确认", tone: "muted", icon: "file" },
+} as const satisfies Record<NonNullable<Schemas["QuotePacketItem"]["checklist_status"]>,
+  { label: string; tone: "good" | "warn" | "muted"; icon: string }>;
+
 export function dealPhase(deal: Pick<DealListItem, "status" | "commercial_stage" | "delivery_completed">): DealPhase {
   if (deal.status === "archived" || deal.commercial_stage === "lost" || deal.delivery_completed) return "ended";
   return deal.commercial_stage === "won" ? "fulfillment" : "pre_sale";

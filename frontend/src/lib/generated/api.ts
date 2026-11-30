@@ -3761,12 +3761,16 @@ export interface components {
             assignee?: string | null;
             /** Assignee Name */
             assignee_name?: string | null;
+            /** Checklist Status */
+            checklist_status?: ("verified" | "pending" | "approved_to_proceed" | "reference") | null;
             /** Evidence Ids */
             evidence_ids: string[];
             /** Exception */
             exception?: string | null;
             /** Explanation */
             explanation: string;
+            /** Finding Id */
+            finding_id?: string | null;
             /** Label */
             label: string;
             /**

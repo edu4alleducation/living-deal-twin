@@ -8,7 +8,7 @@ import workspaceStyles from "@/app/compliance/workspace.module.css";
 import { Dropdown } from "@/components/dropdown";
 import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "@/components/ui";
-import { displayBusinessText } from "@/lib/deal-presentation";
+import { checklistBadges, displayBusinessText } from "@/lib/deal-presentation";
 import type { components } from "@/lib/generated/api";
 import { ApiError, invalidateApiRead, peekApiRead, productApi, setApiRead } from "@/lib/product-api/client";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
@@ -463,7 +463,7 @@ function QuotePacket({ packet, historical = false, onEvidence }: {
     <summary className="cursor-pointer font-medium">{historical ? "已批准的核对记录" : "报价前核对"}{packet.revision > 1 ? ` · 第 ${packet.revision} 版` : ""}</summary>
     <ul className={styles.quoteItems}>
       {packet.items.map((item, index) => {
-        const status = quoteItemStatus(item.status);
+        const status = item.checklist_status ? checklistBadges[item.checklist_status] : quoteItemStatus(item.status);
         const explanation = displayBusinessText(item.explanation);
         const exception = displayBusinessText(item.exception);
         const hasDetails = Boolean(explanation || exception || item.evidence_ids.length);

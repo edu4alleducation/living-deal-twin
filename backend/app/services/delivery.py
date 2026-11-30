@@ -157,6 +157,8 @@ class OnsiteRestoration(StrictModel):
 class QuotePacketItem(StrictModel):
     label: str
     status: str
+    finding_id: UUID | None = None
+    checklist_status: Literal["verified", "pending", "approved_to_proceed", "reference"] | None = None
     explanation: str
     evidence_ids: list[UUID]
     assignee: UUID | None = None
@@ -290,8 +292,8 @@ SCREENING_LABELS: dict[ScreeningCheck, str] = {
 CHECK_LABELS = {
     **SCREENING_LABELS,
     "counterparty_identity": "买方身份核实",
-    "adverse_news": "买方企业负面新闻",
-    "people_adverse_news": "买方联系人负面新闻",
+    "adverse_news": "知乎负面新闻 · 买方企业",
+    "people_adverse_news": "知乎负面新闻 · 买方联系人",
     "market_export": "出口合规",
     "market_import": "进口合规",
     "market_product_compliance": "欧盟产品合规",
@@ -418,20 +420,13 @@ def quote_checks(
     checks = [(label, applicability, finding)
               for key, label, applicability, state, finding in requirement_rows
               if key not in successors and state != "proposed"]
-    compliance_labels = {
-        "market_product_compliance": "欧盟产品合规",
-        "market_import_clearance": "进口清关资料",
-        "market_import_research": "目的地进口要求待调研",
-        "market_compliance_gap_scan": "包装合规待核对",
-        "counterparty_identity": "买方身份核实",
-        "market_export": "出口合规",
-        "market_import": "进口合规",
-        "document_coverage": "询盘页面待核对",
-    }
+    compliance_keys = [
+        "market_product_compliance", "market_import_clearance", "market_import_research",
+        "market_compliance_gap_scan", "counterparty_identity", "market_export", "market_import",
+        "document_coverage",
+    ]
     if (deal.workflow or {}).get("require_adverse_news"):
-        compliance_labels.update(
-            adverse_news="买方企业负面新闻与监管记录", people_adverse_news="买方负责人公开记录",
-        )
+        compliance_keys.extend(("adverse_news", "people_adverse_news"))
     if current_findings is None:
         current_findings = list(db.scalars(select(Finding).where(*scope, Finding.is_current.is_(True))))
     compliance_findings = {
@@ -441,16 +436,16 @@ def quote_checks(
             finding.workspace_id == deal.workspace_id
             and finding.deal_id == deal.id
             and finding.is_current
-            and finding.check_key in compliance_labels
+            and finding.check_key in compliance_keys
         )
     }
     required = {"counterparty_identity", "market_export", "market_import"} if deal.workflow else set()
     if (deal.workflow or {}).get("require_adverse_news"):
         required.add("adverse_news")
-    for key, label in compliance_labels.items():
+    for key in compliance_keys:
         finding = compliance_findings.get(key)
         if (finding and finding.status != "not_applicable") or (key in required and not finding):
-            checks.append((label, "applicable", finding))
+            checks.append((CHECK_LABELS[key], "applicable", finding))
     blockers, approved = pending, []
     blocked_requirements = set()
     now = utc_now()
@@ -552,7 +547,9 @@ def quotation_packet(
             ids.append(evidence_id)
     if owners is None:
         owners = workflow_owners(db, deal)
-    exceptions = {risk.finding_id: risk.receipt.text for risk in record_for(deal).accepted_risks}
+    record = record_for(deal)
+    exceptions = {risk.finding_id: risk.receipt.text for risk in record.accepted_risks}
+    blocking_labels = set(blockers)
     pending_documents = set(db.scalars(select(EvidenceDocument.id).where(
         EvidenceDocument.workspace_id == deal.workspace_id, EvidenceDocument.deal_id == deal.id,
         EvidenceDocument.review_state == "pending",
@@ -582,12 +579,25 @@ def quotation_packet(
         assignee, assignee_name = owners.get(role, (None, None))
         expired = finding.valid_until and _utc(finding.valid_until) <= now
         status = "stale" if finding.status == "met" and expired else finding.status
+        review_pending = bool(pending_documents.intersection(evidence_ids))
+        screening_decision = record.screening_decisions.get(finding.check_key)
+        checklist_status = None
+        if label in blocking_labels:
+            checklist_status = "pending"
+        elif status != "met" and (
+            finding.id in exceptions or (screening_decision and screening_decision.finding_id == finding.id)
+        ):
+            checklist_status = "approved_to_proceed"
+        elif status == "met" and not review_pending:
+            checklist_status = "verified"
+        elif finding.check_key in {"adverse_news", "people_adverse_news"} and status != "not_applicable":
+            checklist_status = "reference"
         items.append(QuotePacketItem(
-            label=label, status=status,
+            label=label, status=status, finding_id=finding.id, checklist_status=checklist_status,
             explanation=f"有效期已过。{finding.explanation}" if status == "stale" else finding.explanation,
             evidence_ids=evidence_ids, assignee=assignee, assignee_name=assignee_name,
             exception=exceptions.get(finding.id),
-            pending_evidence_review=bool(pending_documents.intersection(evidence_ids)),
+            pending_evidence_review=review_pending,
         ))
         if (finding.check_key == "market_import" or
                 (finding.check_key == "market_import_clearance" and finding.kind == "buyer_import_clearance")

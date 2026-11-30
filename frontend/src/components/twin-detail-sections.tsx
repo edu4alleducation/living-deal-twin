@@ -6,7 +6,8 @@ import { useEffect, useState } from "react";
 import { Dropdown } from "@/components/dropdown";
 import { RegionLabel } from "@/components/region-label";
 import { Button, Icon, StatusPill, findingLabel, findingTone, formatDate, fieldClass } from "@/components/ui";
-import { actionSection, displayActionText, displayBusinessText } from "@/lib/deal-presentation";
+import { actionSection, checklistBadges, displayActionText, displayBusinessText } from "@/lib/deal-presentation";
+import type { components } from "@/lib/generated/api";
 import { peekApiRead, productApi } from "@/lib/product-api/client";
 import type { Action, Capability, DealDetail, Evidence, Finding, ProductSummary, Requirement, RequirementReview } from "@/lib/product-api/types";
 
@@ -20,11 +21,13 @@ type ReviewRequirement = (requirement: Requirement, review: ReviewInput) => Prom
 
 type TwinSectionName = "requirements" | "risks" | "compliance" | "evidence" | "actions";
 type ActionContext = "requirements" | "risks" | "compliance" | "evidence" | "commercial";
+type QuotePacket = components["schemas"]["QuotePacket"];
 
 export type TwinSectionProps = {
   section: TwinSectionName;
   initialFinding?: string;
   deal: DealDetail;
+  packet?: QuotePacket | null;
   busyAction: string | null;
   capabilities: Capability[];
   onEvidence: (id: string) => void;
@@ -256,15 +259,19 @@ function evidenceArchiveGroups(
   return Array.from(groups.values());
 }
 
-export function getTwinOverviewCounts(deal: DealDetail) {
+export function getTwinOverviewCounts(deal: DealDetail, packet?: QuotePacket | null) {
   const pendingRequirements = deal.requirements.filter((requirement) =>
     requirement.applicability !== "not_applicable" &&
     !isRequirementHistory(requirement) &&
     !requirementSupported(requirement, findingForRequirement(deal, requirement.id))
   ).length;
-  const pending = deal.findings.filter((finding) => finding.is_current &&
-    finding.status !== "not_applicable" && (finding.status !== "met" || finding.freshness !== "current")
-  );
+  const checklist = new Map(packet?.items.map(item => [item.finding_id, item.checklist_status]));
+  const pending = deal.findings.filter((finding) => {
+    if (!finding.is_current) return false;
+    const status = checklist.get(finding.id);
+    return status ? status === "pending" :
+      finding.status !== "not_applicable" && (finding.status !== "met" || finding.freshness !== "current");
+  });
   const count = (panel: TwinSectionName) => pending.filter((finding) => findingPanel(deal, finding) === panel).length;
   return {
     pendingRequirements: pendingRequirements + pending.filter((finding) =>
@@ -350,7 +357,7 @@ function PurchaseSchedule({ deal, onEvidence }: Pick<TwinSectionProps, "deal" | 
 export function TwinSection({
   section, deal, busyAction, capabilities, onEvidence, onDocument, onUpload, onResolve,
   onReviewRequirement, onEvaluateRequirement, onShowReviews, nativeEvidence, reviewDocumentId,
-  onSelectDocumentReview, onReviewDocument, initialFinding,
+  onSelectDocumentReview, onReviewDocument, initialFinding, packet,
 }: TwinSectionProps) {
   const copy = sectionCopy[section];
   const claimsReady = !nativeEvidence && deal.active_jobs.some((job) => job.status === "needs_review");
@@ -373,7 +380,7 @@ export function TwinSection({
         <PurchaseSchedule deal={deal} onEvidence={onEvidence} />}
       {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} onEvaluate={onEvaluateRequirement} nativeEvidence={nativeEvidence} canUpload={canUpload} initialFinding={initialFinding} /> : null}
       {section === "requirements" || section === "risks" || section === "compliance" ? (
-        <FindingCards deal={deal} onEvidence={onEvidence} initialFinding={initialFinding} section={section} />
+        <FindingCards deal={deal} packet={packet} onEvidence={onEvidence} initialFinding={initialFinding} section={section} />
       ) : null}
       {section === "evidence" ? (
         <EvidenceSection
@@ -732,7 +739,7 @@ function VerificationDisclosure({ dealId, section, finding, evidenceIds, onEvide
   </details>;
 }
 
-function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSectionProps, "deal" | "onEvidence" | "initialFinding"> & {
+function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pick<TwinSectionProps, "deal" | "packet" | "onEvidence" | "initialFinding"> & {
   section: "requirements" | "risks" | "compliance";
 }) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => initialFinding ? new Set([initialFinding]) : new Set());
@@ -756,8 +763,14 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
   const secondary = section === "requirements" ? [] : other.filter((finding) => !attention.includes(finding));
   const demoIdentity = deal.findings.some((finding) => finding.is_current && finding.check_key === "hualan_elbe_demo_profile");
 
+  const packetByFinding = new Map(packet?.items.map(item => [item.finding_id, item]));
   function findingCard(finding: Finding) {
     const { title, icon, asset, light } = findingAppearance(deal, finding, demoIdentity);
+    const item = packetByFinding.get(finding.id);
+    const badge = item?.checklist_status ? checklistBadges[item.checklist_status] : null;
+    const checklistTitle = item && item.label !== "其他核验记录" ? item.label : title;
+    const showFindingBadge = !badge || (badge === checklistBadges.verified &&
+      (screeningKeys.has(finding.check_key) || newsKeys.has(finding.check_key)));
     const open = expandedIds.has(finding.check_key);
     const detailId = `risk-${finding.id}`;
     const evidenceIds = finding.evidence_ids ?? [];
@@ -774,16 +787,18 @@ function FindingCards({ deal, onEvidence, initialFinding, section }: Pick<TwinSe
           {asset ? <Image src={`/artwork/sources/${asset}`} alt="" width={32} height={32} unoptimized /> : <Icon name={icon} size={21} />}
         </span>
         <span className={styles.riskLabel}>
-          <strong>{title}</strong>
+          <strong>{checklistTitle}</strong>
           {finding.zhihu_discovery_evidence_id ? (
             <span className={styles.riskDiscovery}>知乎发现 · 报价前必核</span>
           ) : null}
-          {finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
+          {badge && <StatusPill tone={badge.tone}>{badge.label}</StatusPill>}
+          {showFindingBadge &&
+            (finding.check_key === "market_import_clearance" && finding.status === "unresolved" && finding.freshness === "current"
             ? <StatusPill tone="warn">{complianceOwner(finding) === "buyer" ? "待买方提供" : complianceOwner(finding) === "supplier" ? "待我方提供" : "待确认"}</StatusPill>
             : <FindingPill finding={finding} confirmedLabel={
               finding.check_key === "counterparty_identity" && demoIdentity ? "资料已核对" :
               newsKeys.has(finding.check_key) ? (finding.zhihu_search_evidence_id ? "未发现同名线索" : undefined) : "已确认"
-            } />}
+            } />)}
         </span>
         <span className={styles.riskChevron}><Icon name="chevron" size={15} /></span>
       </button>
