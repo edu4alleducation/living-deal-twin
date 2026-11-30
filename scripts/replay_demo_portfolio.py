@@ -467,7 +467,7 @@ class Replay:
                 },
             )
 
-    def decision(self, deal_id, decision, reason=None):
+    def decision(self, deal_id, decision, reason=None, *, accepted_on=None, confirmation_document_id=None):
         route = f"{PREFIX}/deals/{deal_id}/delivery"
         delivery = self.request("GET", route)
         return self.request(
@@ -477,6 +477,8 @@ class Replay:
                 "base_revision": delivery["revision"],
                 "decision": decision,
                 "reason": reason,
+                **({"accepted_on": accepted_on} if accepted_on else {}),
+                **({"confirmation_document_id": confirmation_document_id} if confirmation_document_id else {}),
             },
         )
 

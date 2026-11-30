@@ -119,6 +119,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
   const [rejectionReason, setRejectionReason] = useState("");
   const [riskReason, setRiskReason] = useState("");
   const [buyerReply, setBuyerReply] = useState("");
+  const [buyerAcceptedOn, setBuyerAcceptedOn] = useState("");
   const tradeSection = useRef<HTMLElement>(null);
   const hasTradeReviews = Boolean(state.data?.trade_reviews?.length);
   useEffect(() => {
@@ -140,6 +141,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
         decision,
         reason: decision === "reject_deal" ? rejectionReason.trim() :
           decision === "confirm_buyer" ? buyerReply.trim() || undefined : undefined,
+        accepted_on: decision === "confirm_buyer" && buyerAcceptedOn ? buyerAcceptedOn : undefined,
       });
       setData(result);
       onTransition(result.phase);
@@ -283,11 +285,15 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
             <h3 id="delivery-confirmation-heading" className={styles.stageTitle}>等待买方确认</h3>
           </div>
         </div>
-        {canWrite ? <label className="block text-sm">
+        {canWrite ? <div className="space-y-3"><label className="block text-sm">
           买方回复或沟通记录（选填）
           <input className={fieldClass()} maxLength={500} value={buyerReply}
             onChange={event => setBuyerReply(event.target.value)} />
-        </label> : <p className={styles.stageText}>等待有权限的成员记录买方回复。</p>}
+        </label><label className="block text-sm">
+          买方接受日期（选填）
+          <input type="date" className={fieldClass()} value={buyerAcceptedOn}
+            onChange={event => setBuyerAcceptedOn(event.target.value)} />
+        </label></div> : <p className={styles.stageText}>等待有权限的成员记录买方回复。</p>}
         {canWrite ? <div className={styles.stageActions}>
           <Button disabled={busy || data.blockers.length > 0} onClick={() => void advance("confirm_buyer")}>确认买方已接受</Button>
           {data.screening_hold && !rejecting ? <Button tone="quiet" disabled={busy} onClick={() => setRejecting(true)}>拒绝商机</Button> : null}

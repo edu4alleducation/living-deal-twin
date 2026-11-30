@@ -171,7 +171,7 @@ def test_progress_sections_keep_passed_and_open_checks_separate():
 def test_imported_order_status_cites_its_record_and_keeps_open_checks(client, test_database):
     from app.db.models import Deal, utc_now
     from app.integrations.feishu_documents import _pdf, parse_enquiry_pdf
-    from app.services.delivery import Receipt, record_for
+    from app.services.delivery import BuyerAcceptanceReceipt, record_for
     from tests.test_feishu import _text_pdf
 
     created = client.post(
@@ -187,7 +187,7 @@ def test_imported_order_status_cites_its_record_and_keeps_open_checks(client, te
     with test_database.factory.begin() as db:
         deal = db.get(Deal, deal_id)
         record = record_for(deal)
-        record.order = Receipt(actor=DEMO_USER_ID, at=utc_now(), text="Q-42 买方采购确认")
+        record.order = BuyerAcceptanceReceipt(actor=DEMO_USER_ID, at=utc_now(), text="Q-42 买方采购确认")
         deal.delivery = record.model_dump(mode="json")
         deal.commercial_stage = "won"
         pdf = _text_pdf(["We accept quotation Q-42."])

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -90,6 +90,11 @@ class Receipt(StrictModel):
     at: AwareDatetime
     message_id: str | None = None
     text: str | None = None
+
+
+class BuyerAcceptanceReceipt(Receipt):
+    accepted_on: date | None = None
+    confirmation_document_id: UUID | None = None
 
 
 class CompletionReceipt(Receipt):
@@ -182,7 +187,7 @@ class DeliveryRecord(StrictModel):
     approved_findings: list[UUID] = Field(default_factory=list)
     quote_history: list[QuotePacket] = Field(default_factory=list)
     accepted_risks: list[RiskAcceptance] = Field(default_factory=list)
-    order: Receipt | None = None
+    order: BuyerAcceptanceReceipt | None = None
     completion: CompletionReceipt | None = None
     rejected: Receipt | None = None
     inputs: DeliveryInputs | None = None
@@ -190,6 +195,13 @@ class DeliveryRecord(StrictModel):
     reschedules: list[Reschedule] = Field(default_factory=list)
     onsite_restorations: list[OnsiteRestoration] = Field(default_factory=list)
     latest_update: Receipt | None = None
+
+    @field_validator("order", mode="before")
+    @classmethod
+    def upgrade_order_receipt(cls, value):
+        if isinstance(value, Receipt) and not isinstance(value, BuyerAcceptanceReceipt):
+            return value.model_dump()
+        return value
 
 
 class TradeReviewItem(StrictModel):
@@ -748,6 +760,9 @@ def decide_quote(
     db: Session, identity: Identity, deal_id: UUID, revision: int,
     decision: Literal["approve_quote", "confirm_buyer", "reject_deal"],
     reason: str | None = None,
+    *,
+    accepted_on: date | None = None,
+    confirmation_document_id: UUID | None = None,
 ) -> tuple[DeliveryCase, str | None]:
     lock_workspace(db, identity)
     deal = lock_deal(db, identity, deal_id)
@@ -793,10 +808,19 @@ def decide_quote(
     else:
         if current.phase != "awaiting_buyer":
             raise APIError(409, "quote_approval_required", "请先批准当前版本报价。")
+        if accepted_on and accepted_on > receipt.at.astimezone(ZoneInfo("Asia/Shanghai")).date():
+            raise APIError(422, "future_buyer_acceptance", "买方接受日期不能晚于今天。")
+        if confirmation_document_id and not db.scalar(select(EvidenceDocument.id).where(
+            EvidenceDocument.id == confirmation_document_id, EvidenceDocument.workspace_id == deal.workspace_id,
+            EvidenceDocument.deal_id == deal.id, EvidenceDocument.review_state == "accepted",
+        )):
+            raise APIError(422, "confirmation_document_unavailable", "请选择本商机已核对的采购确认文件。")
         receipt.text = "团队已记录买方接受"
         if reason and reason.strip():
             receipt.text += " · " + reason.strip()
-        record.order = receipt
+        record.order = BuyerAcceptanceReceipt(
+            **receipt.model_dump(), accepted_on=accepted_on, confirmation_document_id=confirmation_document_id,
+        )
         deal.commercial_stage = "won"
         kind = "delivery.buyer_confirmed"
     save(db, deal, record, receipt, kind)

@@ -2013,6 +2013,27 @@ export interface components {
             /** File */
             file: string;
         };
+        /** BuyerAcceptanceReceipt */
+        BuyerAcceptanceReceipt: {
+            /** Accepted On */
+            accepted_on?: string | null;
+            /**
+             * Actor
+             * Format: uuid
+             */
+            actor: string;
+            /**
+             * At
+             * Format: date-time
+             */
+            at: string;
+            /** Confirmation Document Id */
+            confirmation_document_id?: string | null;
+            /** Message Id */
+            message_id?: string | null;
+            /** Text */
+            text?: string | null;
+        };
         /** CalendarEdit */
         CalendarEdit: {
             /** Previous Slots */
@@ -2725,7 +2746,7 @@ export interface components {
             latest_update?: components["schemas"]["Receipt"] | null;
             /** Onsite Restorations */
             onsite_restorations?: components["schemas"]["OnsiteRestoration"][];
-            order?: components["schemas"]["Receipt"] | null;
+            order?: components["schemas"]["BuyerAcceptanceReceipt"] | null;
             quote?: components["schemas"]["Receipt"] | null;
             /** Quote History */
             quote_history?: components["schemas"]["QuotePacket"][];
@@ -3672,8 +3693,12 @@ export interface components {
         };
         /** QuoteDecision */
         QuoteDecision: {
+            /** Accepted On */
+            accepted_on?: string | null;
             /** Base Revision */
             base_revision: number;
+            /** Confirmation Document Id */
+            confirmation_document_id?: string | null;
             /**
              * Decision
              * @enum {string}

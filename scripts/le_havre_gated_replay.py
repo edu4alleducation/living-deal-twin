@@ -133,9 +133,15 @@ def run(replay, folder, chat, deal):
         "base_revision": approved["revision"], "inputs": inputs,
     }), "order_confirmation_required")
 
-    record(replay, folder, chat, deal, "LP-26-063-purchase-confirmation.pdf",
+    confirmation_file = "LP-26-063-purchase-confirmation.pdf"
+    record(replay, folder, chat, deal, confirmation_file,
            "Lucie 回了书面采购确认，接受 HPS-Q-LP-26-063 Rev 1。")
-    accepted = replay.decision(deal, "confirm_buyer", "已核对 LP-26-063 书面采购确认与获批报价。")
+    confirmation = next((item for item in replay.read_deal(deal)["documents"]
+                         if item["filename"] == confirmation_file and item["review_state"] == "accepted"), None)
+    accepted = replay.decision(
+        deal, "confirm_buyer", "已核对 LP-26-063 书面采购确认与获批报价。",
+        accepted_on="2026-11-20", confirmation_document_id=confirmation["id"] if confirmation else None,
+    )
     if accepted["phase"] != "ongoing" or accepted["exceptions"] or accepted["record"]["inputs"]:
         raise RuntimeError("Accepted order must be clear and unscheduled before planning.")
     record(replay, folder, chat, deal, "LP-26-063-inspection-plan.pdf",

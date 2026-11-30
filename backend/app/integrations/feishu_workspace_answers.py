@@ -1598,6 +1598,8 @@ def trade_readiness(delivery: DeliveryCase, question: str, chinese: bool) -> str
 def _order_progress_basis(
     db: Session, deal: Deal, delivery: DeliveryCase, chinese: bool,
 ) -> tuple[str, tuple[Source, ...]]:
+    confirmation = delivery.record.order
+    confirmation_id = confirmation.confirmation_document_id if confirmation else None
     rows = db.execute(
         select(EvidenceDocument.id, EvidenceDocument.filename, Evidence.quote, Evidence.page_index)
         .join(Evidence, and_(
@@ -1613,9 +1615,9 @@ def _order_progress_basis(
             EvidenceDocument.workspace_id == deal.workspace_id,
             EvidenceDocument.deal_id == deal.id,
             EvidenceDocument.review_state == "accepted",
-            SourceSnapshot.source_system == "portfolio_order_record",
+            or_(SourceSnapshot.source_system == "portfolio_order_record", EvidenceDocument.id == confirmation_id),
         )
-        .order_by(EvidenceDocument.filename, EvidenceDocument.id)
+        .order_by((EvidenceDocument.id == confirmation_id).desc(), EvidenceDocument.filename, EvidenceDocument.id)
         .limit(3)
     )
     documents = tuple(
@@ -1636,6 +1638,13 @@ def _order_progress_basis(
             "团队已登记买方接受订单。"
             if chinese else "The team recorded the buyer’s acceptance of the order."
         )
+    if confirmation:
+        if confirmation.accepted_on:
+            introduction = (f"买方于 {confirmation.accepted_on} 接受订单。" if chinese
+                            else f"The buyer accepted the order on {confirmation.accepted_on}.")
+        recorded = _local_time(confirmation.at)
+        introduction += (f" 工作区登记时间为 {recorded}（北京时间）。" if chinese
+                         else f" The workspace recorded acceptance on {recorded} Beijing time.")
     if delivery.exceptions:
         introduction += (
             " 下方待处理事项仍需复核。"

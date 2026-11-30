@@ -106,6 +106,18 @@
 .pendingTask { color: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; }
 .pendingTask:hover, .pendingTask:focus-visible { color: #f7cf75; text-decoration: underline; }
 .taskMention { color: #f7cf75; overflow-wrap: anywhere; }
+.orderAcceptance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .3rem .75rem;
+  padding: 0 1rem .35rem;
+  color: #a7d9bc;
+  font-size: .8125rem;
+}
+.homeConversation .orderAcceptance { padding-inline: 0; }
+.orderMilestone { color: #bfd1e4; font-size: .8125rem; margin-top: .55rem; }
+.orderAcceptance a, .orderMilestone a { color: #a9d2ff; text-decoration: underline; }
 .messageOrigin, .messageFile { display: block; }
 a.messageFile {
   width: fit-content;

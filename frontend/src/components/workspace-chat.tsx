@@ -30,6 +30,10 @@ type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkit
 const Chat = createContext({ launch: () => {} });
 const CHECKLIST_PROMPT = "这单还需要什么？";
 const EXECUTION_PROMPT = "这单的执行计划是什么？";
+const buyerRecordedTime = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
 export function useWorkspaceChat() { return useContext(Chat).launch; }
 
 function actionText(error: unknown) {
@@ -149,6 +153,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       : delivery.phase === "awaiting_buyer" ? "记录买方接受"
       : delivery.phase === "ongoing" && !delivery.exceptions?.length && !delivery.record.inputs ? "安排交付"
       : null
+    : null;
+  const shortcut = delivery?.phase === "ongoing"
+    ? delivery.exceptions?.length ? CHECKLIST_PROMPT : EXECUTION_PROMPT
+    : delivery?.phase === "review" ? CHECKLIST_PROMPT : null;
+  const order = delivery?.record.order;
+  const confirmationUrl = order?.confirmation_document_id && dealId
+    ? `/api/v1/deals/${dealId}/documents/${order.confirmation_document_id}/file`
     : null;
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
   const replying = busy || Boolean(feed?.items.some(item => item.pending));
@@ -372,6 +383,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       {dealId && onViewDeal && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={() => onViewDeal()}>查看商机</button>}
     </div>}
     {home && empty && welcome}
+    {order && <div className={styles.orderAcceptance}>
+      <span>{order.accepted_on ? `买方接受 · ${order.accepted_on}`
+        : `已登记买方接受 · ${buyerRecordedTime.format(new Date(order.at))}（北京时间）`}</span>
+      {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">查看采购确认</a>}
+    </div>}
     {dealId && !home && <DealChatActions dealId={dealId} onMutation={onMutation} />}
     <div className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}>
       {feed?.next_cursor && <button type="button" onClick={() => void earlier()}>查看较早消息</button>}
@@ -403,6 +419,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
                 setTask(selected);
                 messageInput.current?.focus();
               } : undefined} /> : item.content && <p>{item.content}</p>}
+            {item.details?.delivery_event === "buyer_confirmed" && order && <div className={styles.orderMilestone}>
+              {order.accepted_on && <p>买方接受日期 · {order.accepted_on}</p>}
+              <p>登记时间 · {buyerRecordedTime.format(new Date(order.at))}（北京时间）</p>
+              {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">打开采购确认</a>}
+            </div>}
             <ReplySources details={item.details} linkedDeal={linkedDeal} />
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
@@ -486,18 +507,17 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
           </svg>
         </button>}
     </form>
-    {dealId && !reportDelay && <div className={styles.shortcuts}>
-      {[[CHECKLIST_PROMPT, "查看待处理"], [EXECUTION_PROMPT, "查看待执行"]].map(([prompt, label]) =>
-        <button key={label} type="button" disabled={replying || recording || Boolean(file) ||
+    {dealId && !reportDelay && (advance && onViewDeal || shortcut) && <div className={styles.shortcuts}>
+      {advance && onViewDeal ? <button type="button" className={styles.advance}
+        onClick={() => onViewDeal("delivery")}>{advance}</button>
+        : shortcut && <button type="button" disabled={replying || recording || Boolean(file) ||
           Boolean(draft.trim() && ![CHECKLIST_PROMPT, EXECUTION_PROMPT].includes(draft))} onClick={() => {
           request.current = null;
           setError("");
           setTask("");
-          setDraft(prompt);
+          setDraft(shortcut);
           messageInput.current?.focus();
-        }}>{label}</button>)}
-      {advance && onViewDeal && <button type="button" className={styles.advance}
-        onClick={() => onViewDeal("delivery")}>{advance}</button>}
+        }}>{shortcut === EXECUTION_PROMPT ? "查看待执行" : "查看待处理"}</button>}
     </div>}
     {home && empty && !savedId && <div className={styles.shortcuts}>
       <button type="button" disabled={busy} onClick={() => {

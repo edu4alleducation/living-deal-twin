@@ -101,14 +101,19 @@ def feed(db, row, actor, before=None):
                 channel=item.channel,
                 content=item.content,
                 details={
-                    key: value for key, value in _linked_checklist(
-                        item.details, row.deal_id, aliases, manuals, check_keys,
-                    ).items()
-                    if key not in {
-                        "action_proposal", "action_question", "chat_title",
-                        "attachment_preview_only", "attachment_file_id",
-                    }
-                    and (key != "workspace_action" or item.author_id == actor.user_id)
+                    **({"delivery_event": "buyer_confirmed"} if item.role == "assistant"
+                       and item.request_key.startswith("web:delivery:")
+                       and item.request_key.endswith(":delivery.buyer_confirmed") else {}),
+                    **{
+                        key: value for key, value in _linked_checklist(
+                            item.details, row.deal_id, aliases, manuals, check_keys,
+                        ).items()
+                        if key not in {
+                            "action_proposal", "action_question", "chat_title",
+                            "attachment_preview_only", "attachment_file_id",
+                        }
+                        and (key != "workspace_action" or item.author_id == actor.user_id)
+                    },
                 },
                 created_at=item.created_at,
                 pending=item.pending_at is not None,

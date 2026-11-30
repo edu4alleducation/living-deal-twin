@@ -1,5 +1,6 @@
 """Delivery planning reads and editor-only changes."""
 
+from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -59,6 +60,8 @@ def home_attention(
 class QuoteDecision(RevisionRequest):
     decision: Literal["approve_quote", "confirm_buyer", "reject_deal"]
     reason: str | None = Field(default=None, max_length=500)
+    accepted_on: date | None = None
+    confirmation_document_id: UUID | None = None
 
 
 class DeliveryCompletion(RevisionRequest):
@@ -144,6 +147,7 @@ def apply_delivery_decision(
 ) -> delivery.DeliveryCase:
     result, kind = delivery.decide_quote(
         db, identity, deal_id, body.base_revision, body.decision, body.reason,
+        accepted_on=body.accepted_on, confirmation_document_id=body.confirmation_document_id,
     )
     if kind:
         enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)

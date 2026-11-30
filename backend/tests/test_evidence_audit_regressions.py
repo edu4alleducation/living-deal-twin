@@ -754,5 +754,8 @@ def test_buyer_identity_evidence_must_match_before_quote_can_proceed(webhooks):
         assert unapproved.value.code == "quote_approval_required"
         approved, _ = decide_quote(db, ACTOR, twin.id, twin.revision, "approve_quote")
         assert approved.phase == "awaiting_buyer" and not approved.record.order
-        ordered, _ = decide_quote(db, ACTOR, twin.id, twin.revision, "confirm_buyer", "Recorded order")
+        accepted_on = utc_now().date()
+        ordered, _ = decide_quote(db, ACTOR, twin.id, twin.revision, "confirm_buyer", "Recorded order",
+                                  accepted_on=accepted_on)
         assert ordered.phase == "ongoing" and ordered.record.inputs is None
+        assert ordered.record.order.accepted_on == accepted_on

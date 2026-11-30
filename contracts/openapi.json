@@ -603,6 +603,73 @@
         "title": "Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post",
         "type": "object"
       },
+      "BuyerAcceptanceReceipt": {
+        "additionalProperties": false,
+        "properties": {
+          "accepted_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted On"
+          },
+          "actor": {
+            "format": "uuid",
+            "title": "Actor",
+            "type": "string"
+          },
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "confirmation_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Document Id"
+          },
+          "message_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message Id"
+          },
+          "text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Text"
+          }
+        },
+        "required": [
+          "actor",
+          "at"
+        ],
+        "title": "BuyerAcceptanceReceipt",
+        "type": "object"
+      },
       "CalendarEdit": {
         "additionalProperties": false,
         "properties": {
@@ -2901,7 +2968,7 @@
           "order": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/Receipt"
+                "$ref": "#/components/schemas/BuyerAcceptanceReceipt"
               },
               {
                 "type": "null"
@@ -5742,10 +5809,34 @@
       "QuoteDecision": {
         "additionalProperties": false,
         "properties": {
+          "accepted_on": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Accepted On"
+          },
           "base_revision": {
             "minimum": 1.0,
             "title": "Base Revision",
             "type": "integer"
+          },
+          "confirmation_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Document Id"
           },
           "decision": {
             "enum": [
