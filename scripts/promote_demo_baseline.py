@@ -72,6 +72,7 @@ MESSAGE = ConversationMessage.__table__
 FOLDER = FILE_ROWS[0]
 FILE = FILE_ROWS[1]
 POSITION_KEYS = {"attachment_position", "original_attachment_position"}
+ATTACHMENT_STORAGE_KEYS = {"attachment_preview_only", "attachment_file_id"}
 FOLDER_CATEGORIES = ("compliance", "risk", "product", "other")
 BOOTSTRAP_IDS = {
     Company.__tablename__: {SYNTHETIC_COUNTERPARTY_ID, SYNTHETIC_MANUFACTURER_ID},
@@ -225,8 +226,18 @@ def load_replay(db, workspace_id, report):
             f"{case['reference']} lacks its real website opening, assistant response, or screening provenance.",
         )
         fields = ("position", "role", "channel", "content", "details")
+        visible_messages = [
+            {
+                **row,
+                "details": {
+                    key: value for key, value in row["details"].items()
+                    if key not in ATTACHMENT_STORAGE_KEYS
+                },
+            }
+            for row in messages[chat]
+        ]
         require(
-            [[row[key] for key in fields] for row in messages[chat]]
+            [[row[key] for key in fields] for row in visible_messages]
             == [[row[key] for key in fields] for row in case["messages"]],
             f"{case['reference']} has a chat mismatch with the validated report.",
         )
