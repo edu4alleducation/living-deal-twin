@@ -92,6 +92,7 @@ def reply(
     allow_workspace_action: bool = False,
     pending_workspace_action: dict[str, str] | None = None,
     task: str | None = None,
+    workspace_plan: feishu_workspace_answers.WorkspaceQuery | None = None,
 ) -> AssistantReply:
     if deal and task:
         routed = _reply_to_task(db, actor, provider, deal, task, text, attachment)
@@ -182,7 +183,7 @@ def reply(
         }
     plan = None
     if deal is None or history or waiting or allow_workspace_action:
-        plan = feishu_workspace_answers.plan_workspace_question(
+        plan = workspace_plan or feishu_workspace_answers.plan_workspace_question(
             provider, text, deal is not None, defer_rate_limit=True,
             allow_manual_lead=deal is None, history=history,
             allow_workspace_action=allow_workspace_action,

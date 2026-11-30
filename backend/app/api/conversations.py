@@ -677,8 +677,8 @@ def share_deal_message(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
-    from app.integrations.feishu import _delivery_thread, _enqueue_outbound
-    from app.services.feishu_deal_links import SHARED_MESSAGE, deliver_submitted_message
+    from app.integrations.feishu import _delivery_thread
+    from app.services.feishu_deal_links import deliver_submitted_message, queue_message
 
     require_editor(actor)
     conversations.lock_workspace(db, actor.workspace_id)
@@ -696,17 +696,7 @@ def share_deal_message(
     thread = _delivery_thread(db, settings, actor.workspace_id, row.deal_id)
     if not thread:
         raise APIError(409, "feishu_thread_unavailable", "请先关联此商机的飞书讨论。")
-    job_id = _enqueue_outbound(
-        db,
-        thread,
-        SHARED_MESSAGE,
-        {
-            "deal_id": str(row.deal_id),
-            "reply_to": thread.parameters["sent_message_id"],
-            "position": position,
-        },
-        payload={"content": message.content},
-    )
+    job_id = queue_message(db, thread, message)
     db.commit()
     if settings.vercel == "1" or settings.vercel_env:
         background.add_task(deliver_submitted_message, settings, job_id)
@@ -830,9 +820,11 @@ def confirm_manual_lead(
     position: int,
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ) -> ConversationFeed:
     from app.api.workflows import ManualLead
     from app.services.deal_assistant import create_assessed_manual_lead, manual_lead_assessment
+    from app.services.feishu_deal_links import link_web_deal
 
     require_editor(actor)
     conversations.lock_workspace(db, actor.workspace_id)
@@ -884,6 +876,7 @@ def confirm_manual_lead(
             if candidate.position > position:
                 raise APIError(409, "lead_proposal_superseded", "请确认最新的商机评估草稿。")
         created = create_assessed_manual_lead(db, actor, lead, assessment)
+        link_web_deal(db, settings, actor, created)
         proposal.details = {
             name: value for name, value in proposal.details.items() if name != "manual_lead"
         }

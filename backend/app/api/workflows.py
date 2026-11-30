@@ -492,8 +492,12 @@ def create_deal(
     body: CreateDeal,
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
 ) -> DealDetail:
+    from app.services.feishu_deal_links import link_web_deal
+
     deal = open_deal(db, identity, body)
+    link_web_deal(db, settings, identity, deal)
     outcome = _detail(db, deal)
     db.commit()
     return outcome

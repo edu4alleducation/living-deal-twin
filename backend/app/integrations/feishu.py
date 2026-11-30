@@ -2007,17 +2007,17 @@ def _response_for(
     )
     deal = _get_deal(db, identity, deal_id)
     if job.operation == HANDOFF:
-        from app.services.evidence_investigation import list_runs
-
-        waiting = [row.result_payload.get("question") for row in list_runs(db, deal)
-                   if row.status == "waiting"]
-        current = case_view(db, deal)
-        return _card(
-            "已关联商机", deal.title, _case_link(settings, deal.id),
-            sections=(("待补充", _card_bullets([item for item in waiting if item] or current.blockers)),),
-        )
+        return _status_card(db, settings, deal)
     if job.operation == SHARED_MESSAGE:
-        return _text(job.parameters["content"])
+        from app.services.feishu_deal_links import render_queued_message
+
+        if "content" in job.parameters:
+            return _text(job.parameters["content"])
+        thread = _delivery_thread(db, settings, job.workspace_id, deal.id)
+        if thread is None:
+            raise APIError(503, "feishu_thread_pending", "正在创建飞书讨论，请稍候。")
+        job.parameters = {**job.parameters, "reply_to": thread.parameters["sent_message_id"]}
+        return render_queued_message(db, settings, deal, job)
     if job.operation == WEB_REPORT:
         uploader = _uuid(job.parameters["uploader_id"])
         member = db.get(Membership, (job.workspace_id, uploader))
@@ -2097,6 +2097,8 @@ def _response_for(
                      sections=(("核查事项", state["goal"]), ("下一步", instruction)),
                      template="green" if run.status == "succeeded" else "orange")
     if job.operation == "delivery_update":
+        if job.parameters.get("kind") == "seed_restored":
+            return _status_card(db, settings, deal) if int(job.parameters["revision"]) == deal.revision else None
         if job.parameters.get("kind") == "trade_review":
             if int(job.parameters["revision"]) != deal.revision:
                 return None
@@ -2180,6 +2182,10 @@ def _response_for(
             # An inquiry must never authorize a delivery update, including when the
             # language provider cannot produce a usable read-only plan.
             is_question = bool(re.search(r"[?？]", question))
+            if card and card.operation == HANDOFF and is_question:
+                from app.services.feishu_deal_links import shared_thread_reply
+
+                return shared_thread_reply(db, settings, identity, deal, job, provider)
             plan = None if card and is_bare_assent(question) else plan_workspace_question(
                 provider, question, card is not None, defer_rate_limit=is_question,
             )
@@ -2193,6 +2199,10 @@ def _response_for(
                     if result:
                         db.refresh(deal)
                         return _delivery_card(settings, deal, result)
+            if card and card.operation == HANDOFF:
+                from app.services.feishu_deal_links import shared_thread_reply
+
+                return shared_thread_reply(db, settings, identity, deal, job, provider, plan=plan)
             if has_answer_plan:
                 return _workspace_answer_card(
                     db, settings, upstream, identity, question, job=job, thread=deal, plan=plan,
@@ -2411,6 +2421,10 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
                 _finish_job(db, job)
                 return "skipped"
             job.response = response
+            if "website_reply" in response and (deal_id := _uuid(job.parameters.get("deal_id"))):
+                from app.services.feishu_deal_links import mirror
+
+                mirror(db, identity, job, deal_id)
             if job.operation == WEB_REPORT:
                 job.parameters = {k: v for k, v in job.parameters.items() if k != "upload_data"}
             db.commit()

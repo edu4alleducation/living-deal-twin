@@ -3671,3 +3671,79 @@ def test_web_deal_can_link_later_without_exporting_private_chat(webhooks):
     assert deliveries[-1]["reply_to"] == parent
     assert json.loads(deliveries[-1]["content"])["text"] == "Please send the signed report."
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+
+
+def test_linked_feishu_chat_syncs_web_turn_once_with_sources(webhooks, monkeypatch):
+    from app.services import conversation_worker, deal_assistant
+
+    client, settings, deliveries, _, sessions = webhooks
+    deal = str(SYNTHETIC_DEAL_ID)
+    origin = "/api/v1/chat/conversations"
+    assert client.post(f"/api/v1/chat/feishu/deals/{deal}", json={}).status_code == 202
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    root = "om_" + deliveries[0]["uuid"]
+    thread = client.post(origin, json={"deal_id": deal}).json()["id"]
+    calls = []
+    reply = deal_assistant.AssistantReply("还需一份报告。", {
+        "sections": [{"label": "待处理", "text": "• 提交实测报告"}],
+        "sources": [{"label": "查看商机", "url": f"/twins/{deal}"}],
+    })
+
+    def answer(*args, text, **kwargs):
+        calls.append(text)
+        return reply
+
+    monkeypatch.setattr(deal_assistant, "reply", answer)
+    path = f"{origin}/{thread}"
+    submitted = client.post(f"{path}/messages", data={
+        "request_id": str(uuid.uuid4()), "text": "现在还缺什么",
+    })
+    assert submitted.status_code == 202
+    with sessions() as db:
+        assert conversation_worker.process_one(db, settings, None)
+    web_answer = client.get(path).json()["items"][-1]
+    assert web_answer["content"] == reply.text
+    assert client.post(f"{path}/messages/{web_answer['position']}/share").status_code == 202
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
+    assert [item["reply_to"] for item in deliveries[-2:]] == [root, root]
+    assert "现在还缺什么" in deliveries[-2]["content"]
+    for value in (reply.text, "待处理", "提交实测报告", f"/twins/{deal}"):
+        assert value in deliveries[-1]["content"]
+    assert calls == ["现在还缺什么"]
+    assert len(client.get(path).json()["items"]) == 3
+
+    event = _message("shared-thread-followup", {"text": "那份报告要测什么？"})
+    event["event"]["message"].update(root_id=root, parent_id=root)
+    assert client.post(f"{ROOT}/events", json=event).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    mirrored = client.get(path).json()["items"][-1]
+    assert mirrored["content"] == reply.text
+    assert mirrored["details"]["sections"] == reply.details["sections"]
+    assert mirrored["details"]["sources"] == reply.details["sources"]
+    assert calls == ["现在还缺什么", "那份报告要测什么？"]
+
+    private = client.post(f"{origin}/new-home").json()["id"]
+    client.post(f"{origin}/{private}/messages", data={
+        "request_id": str(uuid.uuid4()), "text": "个人对话",
+    })
+    with sessions() as db:
+        assert conversation_worker.process_one(db, settings, None)
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
+
+
+def test_new_web_deal_creates_one_thread_when_workspace_connected(webhooks):
+    client, settings, deliveries, _, sessions = webhooks
+    with sessions.begin() as db:
+        workspace = db.get(Workspace, settings.feishu_workspace_id)
+        workspace.setup = {**(workspace.setup or {}), "feishu_connection_enabled": True}
+    body = {"lead": {
+        "submission_id": str(uuid.uuid4()), "title": "Harbor demand",
+        "market": "Germany", "counterparty_name": "Harbor Buyer", "counterparty_role": "buyer",
+    }}
+    created = client.post("/api/v1/deals", json=body)
+    assert created.status_code == 201
+    repeated = client.post("/api/v1/deals", json=body)
+    assert repeated.json()["id"] == created.json()["id"]
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "Harbor demand" in deliveries[0]["content"]
+    assert client.get(f"/api/v1/chat/feishu/deals/{created.json()['id']}").json()["linked"]

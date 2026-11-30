@@ -398,6 +398,10 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
     }
     workspace.test_slots = baseline["test_slots"]
     db.flush()
+    for deal_id in changed:
+        enqueue_delivery_update(
+            db, settings, ws, deal_id, revisions[str(deal_id)], "seed_restored",
+        )
     for deal_id, deal in current.items():
         if deal["delivery"] is None and seed.get(deal_id, {}).get("delivery") is None:
             continue

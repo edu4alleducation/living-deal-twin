@@ -420,15 +420,18 @@ def assess_enquiry(
 def approve_enquiry(
     file_id: UUID, body: Approval, actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
 ):
     from app.services.conversations import retain_enquiry_intake
     from app.services.enquiry_drafts import approve_file
+    from app.services.feishu_deal_links import link_web_deal
 
     require_editor(actor)
     lock_workspace(db, actor.workspace_id)
     row = get_workspace_file(db, actor, file_id)
     deal = approve_file(db, actor, row, body.title)
     retain_enquiry_intake(db, actor, row.id, deal)
+    link_web_deal(db, settings, actor, deal)
     result = file_view(row)
     db.commit()
     return result

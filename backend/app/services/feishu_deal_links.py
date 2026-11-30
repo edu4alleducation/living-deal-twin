@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from types import SimpleNamespace
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import select
@@ -11,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.auth import Identity
 from app.config import Settings
-from app.db.conversations import ConversationMessage
+from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import Deal, Workspace
 from app.errors import APIError
 from app.integrations.feishu_models import FeishuInbox
@@ -20,6 +21,116 @@ from app.services.conversations import open_conversation
 HANDOFF = "link_conversation"
 SHARED_MESSAGE = "share_conversation_message"
 logger = logging.getLogger(__name__)
+
+
+def queue_message(db: Session, thread: FeishuInbox, message: ConversationMessage) -> UUID:
+    from app.integrations.feishu import _enqueue_outbound
+
+    return _enqueue_outbound(db, thread, SHARED_MESSAGE, {
+        "deal_id": thread.parameters["deal_id"],
+        "position": message.position,
+    })
+
+
+def queue_web_turn(db, settings, actor, workspace, deal, request, answer) -> None:
+    from app.integrations.feishu import _delivery_thread
+
+    if (
+        actor.role not in {"owner", "editor"}
+        or actor.user_id not in settings.feishu_user_bindings.values()
+        or not configured(settings, workspace.id) or not enabled(workspace)
+    ):
+        return
+    thread = _delivery_thread(db, settings, workspace.id, deal.id)
+    if thread is None and (event_key := link_web_deal(db, settings, actor, deal)):
+        thread = db.scalar(select(FeishuInbox).where(FeishuInbox.event_key == event_key))
+    if thread:
+        db.flush()
+        queue_message(db, thread, request)
+        queue_message(db, thread, answer)
+
+
+def link_web_deal(db: Session, settings: Settings, actor: Identity, deal: Deal) -> UUID | None:
+    if (
+        actor.role not in {"owner", "editor"} or deal.lifecycle_state != "active"
+        or not configured(settings, actor.workspace_id)
+        or actor.user_id not in settings.feishu_user_bindings.values()
+    ):
+        return None
+    from app.services.conversations import lock_workspace
+
+    workspace = lock_workspace(db, actor.workspace_id)
+    if (workspace.setup or {}).get("feishu_connection_enabled") is not True:
+        return None
+    return link(db, settings, actor, workspace, deal)
+
+
+def render_reply(settings: Settings, text: str, details: dict, *, title: str = "知球") -> dict:
+    from app.integrations.feishu import _button, _card, _text
+
+    sections = [(section["label"], section["text"]) for section in details.get("sections", [])]
+    if steps := details.get("steps"):
+        sections.append(("下一步", "\n".join(f"• {step}" for step in steps)))
+    if choices := details.get("choices"):
+        sections.append(("可选回复", "\n".join(f"• {choice['label']}" for choice in choices)))
+    buttons = []
+    for source in details.get("sources", []):
+        url = source["url"]
+        parsed = urlsplit(url)
+        if url.startswith("/") and not parsed.netloc and not url.startswith("//"):
+            url = settings.web_base_url.rstrip("/") + url
+            parsed = urlsplit(url)
+        if parsed.scheme == "https" and parsed.hostname and not parsed.username:
+            buttons.append(_button(source["label"], {"type": "open_url", "default_url": url}))
+    if not sections and not buttons and title == "知球":
+        return _text(text)
+    return _card(title, text, buttons=buttons, sections=tuple(sections), full_sections=True)
+
+
+def render_queued_message(db: Session, settings: Settings, deal: Deal, job: FeishuInbox) -> dict | None:
+    from app.integrations.feishu import _text
+
+    message = db.get(ConversationMessage, job.parameters["position"])
+    if message is None:
+        return None
+    conversation = db.get(Conversation, message.conversation_id)
+    if (
+        conversation is None or conversation.workspace_id != job.workspace_id
+        or conversation.deal_id != deal.id or message.channel != "web"
+    ):
+        return None
+    if message.role == "assistant":
+        return render_reply(settings, message.content, message.details)
+    details = {}
+    if filename := message.details.get("filename"):
+        details["sources"] = [{
+            "label": filename,
+            "url": f"/api/v1/chat/conversations/{conversation.id}/attachments/{message.position}/file",
+        }]
+    if not message.content and not details:
+        return _text("已从网站提交操作。")
+    return render_reply(settings, message.content, details, title="网站 · 用户")
+
+
+def shared_thread_reply(db, settings, identity, deal, job, provider, *, plan=None) -> dict:
+    from app.services import deal_assistant
+
+    conversation = open_conversation(db, identity, deal.id)
+    previous = list(db.scalars(select(ConversationMessage).where(
+        ConversationMessage.conversation_id == conversation.id,
+        ConversationMessage.pending_at.is_(None),
+    ).order_by(ConversationMessage.position.desc()).limit(8)))
+    question = job.parameters["question"]
+    result = deal_assistant.reply(
+        db, settings, identity, provider, deal=deal, text=question, request_id=job.event_key,
+        attachment=None, workspace=db.get(Workspace, identity.workspace_id),
+        history=[{"role": item.role, "content": item.content[:1000]} for item in reversed(previous)],
+        allow_workspace_action=True, workspace_plan=plan,
+    )
+    return {
+        **render_reply(settings, result.text, result.details),
+        "website_reply": {"text": result.text, "details": result.details},
+    }
 
 
 def deliver_submitted_message(settings: Settings, event_key: UUID) -> None:
@@ -169,6 +280,14 @@ def mirror(db: Session, actor: Identity, job: FeishuInbox, deal_id: UUID | None)
                 details={"filename": filename} if filename else {},
             )
         )
+    if canonical := (job.response or {}).get("website_reply"):
+        details = canonical["details"]
+        db.add(ConversationMessage(
+            conversation_id=row.id, request_key=f"{key}:answer", channel="feishu",
+            role="assistant", content=canonical["text"], details=details,
+            author_id=actor.user_id if details.get("workspace_action") or details.get("action_question") else None,
+        ))
+        return
     body = (job.response or {}).get("content", {})
     content = body.get("text", "")
     sources = []

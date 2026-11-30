@@ -172,8 +172,7 @@ def process_one(db, settings, provider, *, position=None):
             **result.details,
             **({"attachment_position": job.position} if job.payload else {}),
         }
-        db.add(
-            ConversationMessage(
+        answer = ConversationMessage(
                 conversation_id=job.conversation_id,
                 request_key=f"{job.request_key}:answer",
                 author_id=(
@@ -184,8 +183,8 @@ def process_one(db, settings, provider, *, position=None):
                 role="assistant",
                 content=result.text,
                 details=details,
-            )
         )
+        db.add(answer)
     job.pending_at = None
     keep_pending_pdf = result and (
         result.details.get("workspace_action")
@@ -196,6 +195,10 @@ def process_one(db, settings, provider, *, position=None):
         conversations.consume_attachment(
             job, saved_file=result.details.get("assessment_file_id") if result and job.payload else None,
         )
+    if result and deal is not None and user and job.channel == "web":
+        from app.services.feishu_deal_links import queue_web_turn
+
+        queue_web_turn(db, settings, actor, workspace, deal, job, answer)
     db.commit()
     return True
 
