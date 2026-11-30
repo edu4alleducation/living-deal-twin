@@ -3652,6 +3652,12 @@ def test_web_deal_can_link_later_without_exporting_private_chat(webhooks):
     assert client.get(f"/api/v1/chat/feishu/deals/{deal_id}").json()["linked"]
     items = client.get(f"/api/v1/chat/conversations/{web['id']}").json()["items"]
     assert [item["channel"] for item in items] == ["web", "feishu"]
+    sections = items[-1]["details"]["sections"]
+    assert [section["label"] for section in sections][:2] == ["已核对", "待处理"]
+    assert "**" not in items[-1]["content"]
+    card_elements = json.loads(deliveries[0]["content"])["body"]["elements"]
+    card_text = [element["text"]["content"] for element in card_elements if element["tag"] == "div"]
+    assert all(section["text"] in card_text for section in sections)
     parent = "om_" + deliveries[0]["uuid"]
     assert deliveries[1]["reply_to"] == parent
     assert json.loads(deliveries[1]["content"])["text"] == "Earlier answer in the deal."

@@ -95,6 +95,41 @@ def render_reply(settings: Settings, text: str, details: dict, *, title: str = "
     return _card(title, text, buttons=buttons, sections=tuple(sections), full_sections=True)
 
 
+def handoff_reply(db: Session, settings: Settings, deal: Deal) -> dict:
+    from app.integrations.feishu import _case_link
+    from app.integrations.feishu_workspace_answers import progress_checklist
+    from app.services.delivery import case_view
+
+    case = case_view(db, deal)
+    text = {
+        "review": (
+            "名单筛查待人工复核，报价已暂停。" if case.screening_hold
+            else "报价前还有核验事项。" if case.blockers
+            else "核验已完成，可以批准报价。"
+        ),
+        "awaiting_buyer": "报价已批准，等待买方确认订单。",
+        "ongoing": (
+            "订单已确认，执行前还有事项需复核。" if case.exceptions else "订单已确认，待执行。"
+        ),
+        "completed": "商机已交付。",
+        "rejected": "商机已结束。",
+    }[case.phase]
+    sections = (
+        (("待处理", "商机已结束，无待处理事项。"),)
+        if case.phase in {"completed", "rejected"}
+        else progress_checklist(case)
+    )
+    details = {
+        "checklist_revision": case.revision,
+        "sections": [{"label": label, "text": content} for label, content in sections],
+        "sources": [{"label": "查看商机", "url": _case_link(settings, deal.id)}],
+    }
+    return {
+        **render_reply(settings, text, details, title=deal.title),
+        "website_reply": {"text": text, "details": details},
+    }
+
+
 def render_queued_message(db: Session, settings: Settings, deal: Deal, job: FeishuInbox) -> dict | None:
     from app.integrations.feishu import _text
 

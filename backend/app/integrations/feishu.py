@@ -2007,7 +2007,9 @@ def _response_for(
     )
     deal = _get_deal(db, identity, deal_id)
     if job.operation == HANDOFF:
-        return _status_card(db, settings, deal)
+        from app.services.feishu_deal_links import handoff_reply
+
+        return handoff_reply(db, settings, deal)
     if job.operation == SHARED_MESSAGE:
         from app.services.feishu_deal_links import render_queued_message
 
@@ -2098,7 +2100,9 @@ def _response_for(
                      template="green" if run.status == "succeeded" else "orange")
     if job.operation == "delivery_update":
         if job.parameters.get("kind") == "seed_restored":
-            return _status_card(db, settings, deal) if int(job.parameters["revision"]) == deal.revision else None
+            from app.services.feishu_deal_links import handoff_reply
+
+            return handoff_reply(db, settings, deal) if int(job.parameters["revision"]) == deal.revision else None
         if job.parameters.get("kind") == "trade_review":
             if int(job.parameters["revision"]) != deal.revision:
                 return None
