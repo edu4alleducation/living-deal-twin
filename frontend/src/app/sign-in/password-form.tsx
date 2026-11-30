@@ -23,7 +23,7 @@ export function PasswordForm({ returnTo }: { returnTo: string }) {
         setError(result.error?.message ?? "登录失败，请重试。");
         return;
       }
-      window.location.assign(returnTo);
+      window.location.assign(result.return_to);
     } catch {
       setError("登录暂时不可用，请稍后再试。");
     } finally {
@@ -32,6 +32,7 @@ export function PasswordForm({ returnTo }: { returnTo: string }) {
   }
 
   return <form className={styles.passwordForm} onSubmit={signIn}>
+    <input type="hidden" name="return_to" value={returnTo} />
     <label>邮箱<input autoComplete="username" name="email" type="email" required /></label>
     <label>密码<input autoComplete="current-password" name="password" type="password" required /></label>
     {error && <p role="alert">{error}</p>}

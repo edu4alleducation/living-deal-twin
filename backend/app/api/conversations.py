@@ -447,8 +447,10 @@ def update_feishu_connection(
         raise APIError(403, "owner_required", "只有工作区所有者可以管理飞书连接。")
     if not configured(settings, actor.workspace_id):
         raise APIError(409, "feishu_not_configured", "此工作区尚未配置飞书团队群。")
+    if body.connected:
+        raise APIError(409, "feishu_authorization_required", "请使用飞书授权连接。")
     workspace = conversations.lock_workspace(db, actor.workspace_id)
-    workspace.setup = {**(workspace.setup or {}), "feishu_connection_enabled": body.connected}
+    workspace.setup = {**(workspace.setup or {}), "feishu_connection_enabled": False}
     db.commit()
     return connection_state(db, settings, actor)
 

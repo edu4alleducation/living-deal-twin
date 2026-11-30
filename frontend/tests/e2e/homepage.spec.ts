@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test';
 
 test('direct login defaults to chat and preserves the compliance destination', async ({ page }) => {
-  const response = await page.request.get('/api/v1/auth/feishu/start', { maxRedirects: 0 });
+  const response = await page.request.get('/api/v1/auth/local/start', { maxRedirects: 0 });
   expect(response.headers().location).toBe('/');
   await page.goto('/sign-in?return_to=%2Fcompliance');
-  const start = page.locator('a[href^="/api/v1/auth/feishu/start"]');
+  const start = page.locator('a[href^="/api/v1/auth/local/start"]');
   expect(new URL((await start.getAttribute('href'))!, 'http://localhost').searchParams.get('return_to')).toBe('/compliance');
 });
 
@@ -14,7 +14,7 @@ test('ordinary sign-in lands on chat and keeps explicit deep links', async ({ pa
   await expect(page).toHaveURL('/');
   await expect(page.getByRole('textbox', { name: '输入消息' })).toBeVisible();
   await page.goto('/sign-in?return_to=%2Fschedule');
-  const start = page.locator('a[href^="/api/v1/auth/feishu/start"]');
+  const start = page.locator('a[href^="/api/v1/auth/local/start"]');
   expect(new URL((await start.getAttribute('href'))!, 'http://localhost').searchParams.get('return_to')).toBe('/schedule');
 });
 

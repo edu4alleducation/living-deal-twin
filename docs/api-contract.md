@@ -25,7 +25,7 @@ This is the immediate coordination document for parallel development. It specifi
 
 | Screen / interaction | Read | Write / follow-up |
 | --- | --- | --- |
-| Entry | `GET /session` | Navigate to `GET /auth/feishu/start`; return to the original safe relative path. |
+| Entry | `GET /session` | Use email and password to sign in and return to the original workspace page. |
 | Twins list | `GET /deals` | Filter/paginate; no separate Discover or web creation page required. |
 | Twin detail | `GET /deals/{id}` | `PATCH /deals/{id}` for title/stage/archive; refresh, review or action operations below. |
 | Evidence drawer | `GET /deals/{id}/evidence/{evidence_id}` in a Twin; subject-scoped `GET /evidence/{id}` for shared company/product facts | If available, request the pinned version's short-lived file URL. |
@@ -223,7 +223,7 @@ Legend: **Extend** = existing GET route with proposed query/response additions; 
 | Method / path | Request | Success | UI behaviour / errors |
 | --- | --- | --- | --- |
 | New `GET /session` | No body/query. | `200 Session` | Missing/expired session: `401 authentication_required`; no workspace access: `403 membership_required`. |
-| New `GET /auth/feishu/start` | `return_to?: string`, default `/twins`; only same-app relative paths. | `302` to authentication flow; verified callback establishes session and redirects to `return_to`. | Invalid redirect `400 invalid_return_to`. Provider unavailable returns error envelope. Exact provider callback is backend-owned. |
+| `GET /auth/feishu/start` | Signed-in owner, `connect_workspace=true`, optional workspace-relative `return_to`. | Returns an authorization URL to JSON clients or redirects. The verified callback links Feishu and preserves the existing session. | Unauthenticated requests cannot start linking. Unsupported return paths are rejected. |
 | New `DELETE /session` | No body. | `204`, session revoked. | Return to entry; repeat logout is harmless. |
 
 ### Twins and evidence

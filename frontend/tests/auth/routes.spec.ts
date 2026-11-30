@@ -20,7 +20,7 @@ test.beforeAll(async () => {
   backend = createServer((request, response) => {
     response.setHeader("Cache-Control", "no-store");
     if (request.url === "/api/v1/auth/feishu/start") {
-      response.writeHead(302, { Location: "/sign-in?callback_test=1" }).end();
+      response.writeHead(404).end();
       return;
     }
     if (request.url === "/api/v1/session") {
@@ -86,8 +86,8 @@ test("root redirect works without JavaScript and keeps a chat deep link", async 
     await page.goto("http://127.0.0.1:3108" + target);
     expect(new URL(page.url()).pathname).toBe("/sign-in");
     await expect(page.locator(".workspace-rail")).toHaveCount(0);
-    const href = await page.locator('a[href^="/api/v1/auth/feishu/start"]').getAttribute("href");
-    expect(new URL(href!, page.url()).searchParams.get("return_to")).toBe(target);
+    await expect(page.locator('input[name="return_to"]')).toHaveValue(target);
+    await expect(page.getByRole("link", { name: "使用飞书继续" })).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -125,13 +125,12 @@ test("RSC navigation and prefetch require the same session", async ({ request })
   }
 });
 
-test("login, recovery, OAuth, and public assets remain reachable", async ({ request }) => {
+test("password login, recovery and public assets stay reachable", async ({ request }) => {
   for (const path of ["/sign-in", "/sign-in/recover", "/artwork/feishu-logo.svg", "/compliance/countries.json"]) {
     expect((await request.get(path, { maxRedirects: 0 })).status()).toBe(200);
   }
   const oauth = await request.get("/api/v1/auth/feishu/start", { maxRedirects: 0 });
-  expect(oauth.status()).toBe(302);
-  expect(oauth.headers().location).toBe("/sign-in?callback_test=1");
+  expect(oauth.status()).toBe(404);
   expect((await request.get("/api/v1/session")).status()).toBe(401);
 });
 

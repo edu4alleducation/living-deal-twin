@@ -517,73 +517,61 @@ def test_feishu_web_callback_binds_only_an_authorised_account(
             base_url="https://open.feishu.cn", transport=httpx.MockTransport(upstream)
         ),
     )
+    monkeypatch.setattr(web_sessions, "_password_subject", lambda *args: "local-demo-user")
+    start_path = "/api/v1/auth/feishu/start"
+    path = "/api/v1/auth/feishu/callback"
+    headers = {"X-Workspace-Web-Origin": public_origin}
+    upload_path = f"/twins/{SYNTHETIC_DEAL_ID}?view=upload"
+    params = {"return_to": upload_path, "connect_workspace": "true"}
     with TestClient(app, base_url=public_origin, follow_redirects=False) as browser:
         assert browser.get("/api/v1/auth/local/start").status_code == 404
-        assert (
-            browser.get(
-                "/api/v1/auth/feishu/start", params={"return_to": "//external.invalid"}
-            ).status_code
-            == 400
+        assert browser.get(start_path).status_code == 404
+        assert browser.get(start_path, params=params, headers=headers).status_code == 401
+        sign_in = browser.post(
+            "/api/v1/auth/password", headers={"Origin": public_origin},
+            json={"email": "test@example.test", "password": "test-only"},
         )
-        upload_path = f"/twins/{SYNTHETIC_DEAL_ID}?view=upload"
-        assert browser.get(
-            "/api/v1/auth/feishu/start",
-            headers={"X-Workspace-Web-Origin": "https://unregistered.example.test"},
-        ).status_code == 403
-        headers = {"X-Workspace-Web-Origin": public_origin}
-        start = browser.get(
-            "/api/v1/auth/feishu/start", params={"return_to": upload_path}, headers=headers
-        )
-        assert start.status_code == 303
-        query = parse_qs(urlsplit(start.headers["Location"]).query)
-        assert query["code_challenge_method"] == ["S256"]
-        assert query["prompt"] == ["consent"]
-        path = "/api/v1/auth/feishu/callback"
-        assert query["redirect_uri"] == [public_origin + path]
-        other_origin = (
-            "https://workspace.example.test" if public_origin == "https://testserver"
-            else "https://testserver"
-        )
-        assert browser.get(
-            path, params={"state": query["state"][0], "code": "ou_allowed"},
-            headers={"X-Workspace-Web-Origin": other_origin},
-        ).status_code == 401
-        assert (
-            browser.get(path, params={"state": "wrong", "code": "ou_allowed"}, headers=headers)
-            .status_code
-            == 401
-        )
-        assert (
-            browser.get(
-                path, params={"state": query["state"][0], "code": "ou_unknown"}, headers=headers
-            ).status_code
-            == 403
-        )
-        finished = browser.get(
-            path, params={"state": query["state"][0], "code": "ou_allowed"}, headers=headers
-        )
-        assert finished.status_code == 303
-        assert finished.headers["Location"] == upload_path
-        [session_cookie] = finished.headers.get_list("set-cookie")
-        assert session_cookie.startswith(f"{web_sessions.COOKIE}=")
+        assert sign_in.status_code == 200
         session = browser.get("/api/v1/session").json()
         assert session["user"]["id"] == str(DEMO_USER_ID)
         assert session["workspace"]["id"] == str(DEMO_WORKSPACE_ID)
+        assert browser.get(
+            start_path, params={**params, "return_to": "//external.invalid"}, headers=headers,
+        ).status_code == 400
+        assert browser.get(
+            start_path, params=params,
+            headers={"X-Workspace-Web-Origin": "https://unregistered.example.test"},
+        ).status_code == 403
         with test_database.factory.begin() as db:
             workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
             original_setup = workspace.setup
             workspace.setup = {**(original_setup or {}), "feishu_connection_enabled": False}
         try:
-            settings = {"return_to": upload_path, "connect_workspace": "true"}
             assert browser.get("/api/v1/chat/feishu").json()["connected"] is False
-            start = browser.get("/api/v1/auth/feishu/start", params=settings, headers=headers)
-            assert start.status_code == 303
-            query = parse_qs(urlsplit(start.headers["Location"]).query)
+            start = browser.get(
+                start_path, params=params, headers={**headers, "Accept": "application/json"},
+            )
+            assert start.status_code == 200
+            authorization = start.json()["authorization_url"]
+            query = parse_qs(urlsplit(authorization).query)
+            assert query["code_challenge_method"] == ["S256"]
+            assert query["prompt"] == ["consent"]
+            assert query["redirect_uri"] == [public_origin + path]
             callback = {"state": query["state"][0], "code": "ou_allowed"}
+            other_origin = (
+                "https://workspace.example.test" if public_origin == "https://testserver"
+                else "https://testserver"
+            )
+            assert browser.get(
+                path, params=callback, headers={"X-Workspace-Web-Origin": other_origin},
+            ).status_code == 401
+            assert browser.get(
+                path, params={**callback, "state": "wrong"}, headers=headers,
+            ).status_code == 401
+            assert browser.get(
+                path, params={**callback, "code": "ou_unknown"}, headers=headers,
+            ).status_code == 403
             with TestClient(app, base_url=public_origin, follow_redirects=False) as other_browser:
-                assert other_browser.get(
-                    "/api/v1/auth/feishu/start", params=settings, headers=headers,
-                ).status_code == 401
                 other_browser.cookies.update(browser.cookies)
                 other_browser.cookies.delete(web_sessions.COOKIE)
                 assert other_browser.get(path, params=callback, headers=headers).status_code == 401

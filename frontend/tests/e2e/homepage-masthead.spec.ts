@@ -32,8 +32,13 @@ test("the disconnected Feishu logo sits above the profile and starts authorizati
     const params = new URL(route.request().url()).searchParams;
     expect(params.get("connect_workspace")).toBe("true");
     expect(params.get("return_to")).toBe("/");
-    return route.fulfill({ status: 200, body: "OAuth start" });
+    expect(route.request().headers().accept).toBe("application/json");
+    return route.fulfill({ json: {
+      authorization_url: "https://accounts.feishu.cn/open-apis/authen/v1/authorize?prompt=consent",
+    } });
   });
+  await page.route("https://accounts.feishu.cn/open-apis/authen/v1/authorize?**",
+    route => route.fulfill({ status: 200, body: "Feishu authorization" }));
   await page.goto("/");
   const feishu = page.getByRole("link", { name: "飞书 · 授权连接" });
   await feishu.hover();
@@ -53,5 +58,5 @@ test("the disconnected Feishu logo sits above the profile and starts authorizati
   expect(profile!.x).toBe(logo!.x);
   expect(profile!.y - logo!.y - logo!.height).toBeGreaterThanOrEqual(13);
   await feishu.click();
-  await expect(page).toHaveURL(/\/api\/v1\/auth\/feishu\/start\?connect_workspace=true/);
+  await expect(page).toHaveURL("https://accounts.feishu.cn/open-apis/authen/v1/authorize?prompt=consent");
 });

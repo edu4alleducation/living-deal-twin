@@ -690,7 +690,7 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
                 if (Date.now() > s.expires)
                     states.delete(id);
         }
-        if (key === 'auth/feishu/start') {
+        if (key === 'auth/local/start') {
             if (method !== 'GET') fail(405, 'method_not_allowed', '请使用登录入口。');
             const returnTo = url.searchParams.get('return_to') ?? '/';
             const target = new URL(returnTo, 'https://local-fixture.invalid');

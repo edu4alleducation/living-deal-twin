@@ -15,7 +15,7 @@ from urllib.parse import urlencode, urlsplit
 import httpx
 import jwt
 from fastapi import APIRouter, Depends, Request, Response
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import SecretStr, StringConstraints
 from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
@@ -334,7 +334,7 @@ def local_start(
 def _oauth_key(settings: Settings) -> bytes:
     secret = secret_value(settings.feishu_app_secret)
     if not settings.feishu_app_id or not secret or settings.feishu_workspace_id is None:
-        raise APIError(503, "feishu_disabled", "Feishu web sign-in is not configured")
+        raise APIError(503, "feishu_disabled", "飞书连接尚未配置。")
     return hmac.digest(secret.encode(), b"living-deal-twin-web-oauth", "sha256")
 
 
@@ -357,29 +357,28 @@ def feishu_start(
     connect_workspace: bool = False,
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
-) -> RedirectResponse:
+) -> Response:
+    from app.services.feishu_deal_links import configured
+
     require_web_origin(request, settings, navigation=True)
+    if not connect_workspace:
+        raise APIError(404, "not_found", "请登录后从工作区连接飞书。")
+    context = read_browser_session_context(db, request, settings)
+    if context.membership.role != "owner":
+        raise APIError(403, "owner_required", "只有工作区所有者可以连接飞书。")
+    if not configured(settings, context.membership.workspace_id):
+        raise APIError(409, "feishu_not_configured", "此工作区尚未配置飞书团队群。")
     origin = _feishu_web_origin(request, settings)
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(48)
     key = _oauth_key(settings)
-    connection = None
-    if connect_workspace:
-        from app.services.feishu_deal_links import configured
-
-        context = read_browser_session_context(db, request, settings)
-        if context.membership.role != "owner":
-            raise APIError(403, "owner_required", "只有工作区所有者可以连接飞书。")
-        if not configured(settings, context.membership.workspace_id):
-            raise APIError(409, "feishu_not_configured", "此工作区尚未配置飞书团队群。")
-        connection = context.session.token_digest
     cookie = jwt.encode(
         {
             "state": state,
             "verifier": verifier,
             "origin": origin,
             "return_to": _return_path(return_to),
-            "connect_session": connection,
+            "connect_session": context.session.token_digest,
             "exp": utc_now() + STATE_TTL,
         },
         key,
@@ -399,10 +398,12 @@ def feishu_start(
             "code_challenge_method": "S256",
         }
     )
-    response = RedirectResponse(
-        f"https://accounts.feishu.cn/open-apis/authen/v1/authorize?{query}",
-        status_code=303,
-        headers={"Cache-Control": "no-store"},
+    url = f"https://accounts.feishu.cn/open-apis/authen/v1/authorize?{query}"
+    headers = {"Cache-Control": "no-store"}
+    response = (
+        JSONResponse({"authorization_url": url}, headers=headers)
+        if request.headers.get("accept") == "application/json"
+        else RedirectResponse(url, status_code=303, headers=headers)
     )
     response.set_cookie(
         STATE_COOKIE,
@@ -448,7 +449,7 @@ def _feishu_open_id(code: str, verifier: str, origin: str, settings: Settings) -
             return open_id
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise APIError(
-            401, "feishu_sign_in_failed", "Feishu sign-in could not be verified"
+            401, "feishu_authorization_failed", "无法验证飞书授权，请重新连接。"
         ) from exc
 
 
@@ -460,22 +461,28 @@ def feishu_callback(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> RedirectResponse:
+    from app.services.feishu_deal_links import configured
+
     origin = _feishu_web_origin(request, settings)
     try:
         oauth = jwt.decode(
             request.cookies.get(STATE_COOKIE, ""),
             _oauth_key(settings),
             algorithms=["HS256"],
-            options={"require": ["state", "verifier", "exp", "return_to"]},
+            options={"require": ["state", "verifier", "exp", "return_to", "connect_session"]},
         )
         if (
             not code
             or not hmac.compare_digest(state.encode(), oauth["state"].encode())
             or oauth.get("origin", web_origin(settings)) != origin
+            or not isinstance(oauth["connect_session"], str)
         ):
             raise ValueError
     except (jwt.PyJWTError, ValueError, TypeError, AttributeError) as exc:
-        raise APIError(401, "invalid_oauth_state", "Start Feishu sign-in again") from exc
+        raise APIError(401, "invalid_oauth_state", "请回到工作区重新连接飞书。") from exc
+    context = read_browser_session_context(db, request, settings)
+    if not hmac.compare_digest(context.session.token_digest, oauth["connect_session"]):
+        raise APIError(403, "feishu_connection_identity_mismatch", "请从原浏览器会话重新连接。")
     user_id = settings.feishu_user_bindings.get(
         _feishu_open_id(code, oauth["verifier"], origin, settings)
     )
@@ -484,32 +491,21 @@ def feishu_callback(
         raise APIError(
             403, "workspace_access_required", "This Feishu account has no workspace access"
         )
-    response = RedirectResponse(_return_path(oauth["return_to"]), status_code=303)
-    if oauth.get("connect_session"):
-        from app.services.feishu_deal_links import configured
-
-        context = read_browser_session_context(db, request, settings)
-        if (
-            not hmac.compare_digest(context.session.token_digest, oauth["connect_session"])
-            or context.membership.workspace_id != membership.workspace_id
-            or context.membership.user_id != membership.user_id
-            or membership.role != "owner"
-        ):
-            raise APIError(403, "feishu_connection_identity_mismatch", "请使用当前工作区所有者的飞书账号授权。")
-        if not configured(settings, membership.workspace_id):
-            raise APIError(409, "feishu_not_configured", "此工作区尚未配置飞书团队群。")
-        workspace = db.get(Workspace, membership.workspace_id, with_for_update=True)
-        workspace.setup = {**(workspace.setup or {}), "feishu_connection_enabled": True}
-        db.commit()
-        response.delete_cookie(
-            STATE_COOKIE,
-            path=CALLBACK,
-            httponly=True,
-            secure=origin.startswith("https:"),
-            samesite="lax",
-        )
-        return response
-    # The browser must receive a single session cookie on the sign-in redirect.
-    # The callback-only state cookie expires independently and the code is single-use.
-    start_browser_session(db, request, response, membership, settings)
+    if (
+        context.membership.workspace_id != membership.workspace_id
+        or context.membership.user_id != membership.user_id
+        or membership.role != "owner"
+    ):
+        raise APIError(403, "feishu_connection_identity_mismatch", "请使用当前工作区所有者的飞书账号授权。")
+    if not configured(settings, membership.workspace_id):
+        raise APIError(409, "feishu_not_configured", "此工作区尚未配置飞书团队群。")
+    workspace = db.get(Workspace, membership.workspace_id, with_for_update=True)
+    workspace.setup = {**(workspace.setup or {}), "feishu_connection_enabled": True}
+    db.commit()
+    response = RedirectResponse(
+        _return_path(oauth["return_to"]), status_code=303, headers={"Cache-Control": "no-store"},
+    )
+    response.delete_cookie(
+        STATE_COOKIE, path=CALLBACK, httponly=True, secure=origin.startswith("https:"), samesite="lax",
+    )
     return response

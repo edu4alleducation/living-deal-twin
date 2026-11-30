@@ -3616,7 +3616,10 @@ def test_web_deal_can_link_later_without_exporting_private_chat(webhooks):
     assert client.put("/api/v1/chat/feishu", json={"connected": False}).status_code == 200
     web = client.post("/api/v1/chat/conversations", json={"deal_id": deal_id}).json()
     assert client.post(f"/api/v1/chat/feishu/deals/{deal_id}", json={}).status_code == 409
-    assert client.put("/api/v1/chat/feishu", json={"connected": True}).status_code == 200
+    assert client.put("/api/v1/chat/feishu", json={"connected": True}).status_code == 409
+    with sessions.begin() as db:
+        workspace = db.get(Workspace, settings.feishu_workspace_id)
+        workspace.setup = {**workspace.setup, "feishu_connection_enabled": True}
     assert deliveries == []
     for _ in range(2):
         queued = client.post(f"/api/v1/chat/feishu/deals/{deal_id}", json={})

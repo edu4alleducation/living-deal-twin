@@ -47,6 +47,33 @@ export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) 
 
   const label = unavailable ? "连接异常" : !connection ? "正在检查连接" : connection.connected ? "已连接" : "未连接";
   const authorize = connection?.configured && !connection.connected && role === "owner";
+  async function beginAuthorization() {
+    if (busy) return;
+    setBusy(true);
+    setNotice("");
+    try {
+      const params = new URLSearchParams({
+        connect_workspace: "true", return_to: window.location.pathname + window.location.search,
+      });
+      const response = await fetch(`/api/v1/auth/feishu/start?${params}`, {
+        headers: { Accept: "application/json" }, cache: "no-store",
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error?.message ?? "暂时无法授权，请重试。");
+      const destination = new URL(result.authorization_url);
+      if (destination.origin !== "https://accounts.feishu.cn" ||
+        destination.pathname !== "/open-apis/authen/v1/authorize") {
+        throw new Error("飞书授权地址无效，请重试。");
+      }
+      window.location.assign(destination);
+    } catch (error) {
+      setOpen(true);
+      setNotice(error instanceof Error && error.message ? error.message : "暂时无法授权，请重试。");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function disconnect() {
     setBusy(true);
     setNotice("");
@@ -71,9 +98,7 @@ export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) 
   return <div className={styles.feishu}>
     {authorize ? <a className={styles.feishuIcon} aria-label="飞书 · 授权连接" title="授权连接飞书"
       href={`/api/v1/auth/feishu/start?connect_workspace=true&return_to=${encodeURIComponent(pathname)}`}
-      onClick={event => { event.currentTarget.search = new URLSearchParams({
-        connect_workspace: "true", return_to: window.location.pathname + window.location.search,
-      }).toString(); }}>{logo}</a>
+      aria-busy={busy} onClick={event => { event.preventDefault(); void beginAuthorization(); }}>{logo}</a>
     : <button type="button" className={styles.feishuIcon} data-connected={connection?.connected || undefined}
       disabled={!connection && !unavailable}
       data-unavailable={unavailable || undefined} aria-label={`飞书 · ${label}`} title={`飞书 · ${label}`}

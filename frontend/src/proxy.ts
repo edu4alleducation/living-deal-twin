@@ -24,13 +24,20 @@ function redirectToSignIn(request: NextRequest) {
 }
 
 async function hasValidSession(request: NextRequest): Promise<boolean> {
-  const cookie = request.headers.get("cookie");
-  if (!request.cookies.get("ldt_session")?.value || !cookie) return false;
+  const token = request.cookies.get("ldt_session")?.value;
+  if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return false;
 
-  const apiBaseUrl = (process.env.API_BASE_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
   try {
-    const response = await fetch(`${apiBaseUrl}/api/v1/session`, {
-      headers: { Accept: "application/json", Cookie: cookie },
+    // On Vercel the API service binding is available to route handlers. The
+    // request proxy reaches the same validation through the first-party route.
+    const baseUrl = process.env.VERCEL
+      ? process.env.WEB_BASE_URL ||
+        `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL ?? ""}`
+      : process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
+    const endpoint = new URL("/api/v1/session", baseUrl);
+    if (process.env.VERCEL && endpoint.protocol !== "https:") return false;
+    const response = await fetch(endpoint, {
+      headers: { Accept: "application/json", Cookie: `ldt_session=${token}` },
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(sessionTimeoutMs),

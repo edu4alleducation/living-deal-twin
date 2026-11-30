@@ -79,7 +79,7 @@ test('mobile pages recover from an API error and show empty search and team sett
   await expect(page.locator('.product-theme')).toHaveCount(1);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
   await page.goto('/sign-in');
-  await expect(page.locator('a[href*="/api/v1/auth/feishu/start"]')).toBeVisible();
+  await expect(page.locator('a[href*="/api/v1/auth/local/start"]')).toBeVisible();
   await expect(page.getByText(/Try demo|试用演示|评委入口/)).toHaveCount(0);
 });
 
@@ -179,7 +179,7 @@ test('local logout and re-entry preserve the workspace without claiming Feishu a
   const afterSession = await (await page.request.get('/api/v1/session')).json();
   expect(afterSession.workspace.id).toBe(beforeSession.workspace.id);
   expect(afterSession.csrf_token).not.toBe(beforeSession.csrf_token);
-  const invalidRedirect = await page.request.get('/api/v1/auth/feishu/start?return_to=//example.com', { maxRedirects: 0 });
+  const invalidRedirect = await page.request.get('/api/v1/auth/local/start?return_to=//example.com', { maxRedirects: 0 });
   expect(invalidRedirect.status()).toBe(400);
 });
 

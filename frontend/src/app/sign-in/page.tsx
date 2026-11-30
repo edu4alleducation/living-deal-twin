@@ -21,7 +21,6 @@ export default async function SignInPage({ searchParams }: {
   const localBackend = process.env.WEB_LOCAL_SIGN_IN === "true"
     && !process.env.VERCEL
     && process.env.NODE_ENV === "development";
-  const signInPath = localBackend && !localFixtures ? "local" : "feishu";
   const returnTo = safeReturnTo((await searchParams).return_to);
 
   return (
@@ -37,11 +36,11 @@ export default async function SignInPage({ searchParams }: {
             {localFixtures ? "本地样例工作区，未连接真实飞书认证。" : localBackend ? "使用本地数据库中的团队工作区。" : "登录团队工作区。"}
           </p>
           {!localFixtures && !localBackend && <PasswordForm returnTo={returnTo} />}
-          <a href={`/api/v1/auth/${signInPath}/start?return_to=${encodeURIComponent(returnTo).replaceAll("%2F", "/")}`} className={styles.primary}>
+          {(localFixtures || localBackend) && <a href={`/api/v1/auth/local/start?return_to=${encodeURIComponent(returnTo).replaceAll("%2F", "/")}`} className={styles.primary}>
             <Icon name="link" size={16} />
-            {localFixtures || localBackend ? "继续本地工作区" : "使用飞书继续"}
+            继续本地工作区
             <Icon name="arrow" size={15} />
-          </a>
+          </a>}
           <div className={styles.disclosure}>
             <Icon name="shield" size={14} />
             {localFixtures ? "返回当前样例数据，保留已完成的操作。" : localBackend ? "本地开发环境。" : "需要团队管理员授权。"}
