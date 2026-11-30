@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session
 
 from app.auth import Identity
@@ -62,7 +63,14 @@ def link_web_deal(db: Session, settings: Settings, actor: Identity, deal: Deal) 
     workspace = lock_workspace(db, actor.workspace_id)
     if (workspace.setup or {}).get("feishu_connection_enabled") is not True:
         return None
-    return link(db, settings, actor, workspace, deal)
+    try:
+        with db.begin_nested():
+            return link(db, settings, actor, workspace, deal)
+    except ProgrammingError as failure:
+        if getattr(failure.orig, "sqlstate", None) != "42501":
+            raise
+        logger.warning("Feishu outbox write is unavailable for workspace %s", workspace.id)
+        return None
 
 
 def render_reply(settings: Settings, text: str, details: dict, *, title: str = "知球") -> dict:
