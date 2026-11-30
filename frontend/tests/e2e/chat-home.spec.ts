@@ -68,6 +68,34 @@ test("a PDF assessment can be reviewed and approved without leaving the chat", a
   await expect(page).toHaveURL(`/?chat=${personalId}`);
 });
 
+test("an interrupted approval response recovers the deal that was created", async ({ page }) => {
+  const fileId = "00000000-0000-4000-8000-000000000145";
+  const assessment = { status: "ready", title: "船厂循环泵询盘" };
+  let approved = false;
+  let submissions = 0;
+
+  await page.route(`**/api/v1/chat/conversations/${personalId}/reopen`, route => route.fulfill({
+    json: { id: personalId, deal_id: null, next_cursor: null, items: [{
+      position: 1, role: "assistant", channel: "web", content: "询盘已评估。",
+      details: { assessment_file_id: fileId },
+    }] },
+  }));
+  await page.route(`**/api/v1/files/${fileId}`, route => route.fulfill({
+    json: { id: fileId, assessment: approved ? { ...assessment, status: "approved", deal_id: dealId } : assessment },
+  }));
+  await page.route(`**/api/v1/files/${fileId}/approve-enquiry`, route => {
+    submissions++;
+    approved = true;
+    return route.fulfill({ status: 503, json: { error: { code: "backend_unavailable", message: "暂时无法连接业务服务，请稍后重试。" } } });
+  });
+
+  await page.goto(`/?chat=${personalId}`);
+  await page.getByRole("button", { name: "确认创建商机", exact: true }).click();
+  await expect(page.getByRole("link", { name: "查看已创建的商机" })).toHaveAttribute("href", `/twins/${dealId}`);
+  await expect(page.getByRole("alert").filter({ hasText: "暂时无法连接业务服务" })).toHaveCount(0);
+  expect(submissions).toBe(1);
+});
+
 test("the homepage stays blank until a new message or an explicitly selected chat", async ({ page }) => {
   const previous = {
     id: personalId, deal_id: null, next_cursor: null,

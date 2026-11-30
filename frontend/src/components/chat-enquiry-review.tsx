@@ -37,6 +37,14 @@ export function ChatEnquiryReview({ fileId, onSaved }: { fileId: string; onSaved
       setFile(await productApi.approveWorkspaceEnquiry(fileId, title.trim()));
       onSaved?.();
     } catch (reason) {
+      if (reason instanceof ApiError && (reason.status === 0 || reason.status >= 500)) {
+        const latest = await productApi.getWorkspaceFile(fileId).catch(() => undefined);
+        if (latest?.assessment?.deal_id) {
+          setFile(latest);
+          onSaved?.();
+          return;
+        }
+      }
       setError(failure(reason));
     } finally { setSaving(false); }
   }
@@ -53,7 +61,8 @@ export function ChatEnquiryReview({ fileId, onSaved }: { fileId: string; onSaved
       <p>{[draft.buyer, draft.market && regionLabel(draft.market)].filter(Boolean).join(" · ")}</p>
       {!!draft.requirements?.length && <ul>{draft.requirements.map((requirement, index) => <li key={index}>{requirement}</li>)}</ul>}
       {draft.findings?.map((finding, index) => <p key={index}>{finding.explanation}</p>)}
-      {writable && <button type="submit" disabled={saving || !title.trim()}>确认创建商机</button>}
+      {writable && <button type="submit" disabled={saving || !title.trim()}>{saving ? "正在创建商机…" : "确认创建商机"}</button>}
+      {saving && <p role="status">正在保存并核对创建结果。</p>}
     </form>}
     <a href={`/files?selected=${encodeURIComponent(fileId)}`}>查看询盘原件</a>
   </div>;
