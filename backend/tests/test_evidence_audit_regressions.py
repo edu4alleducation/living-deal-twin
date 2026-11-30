@@ -781,6 +781,45 @@ def test_latest_legacy_checklist_shows_current_zhihu_findings_without_rewriting_
         assert newest_row.details["sections"] == original
 
 
+@pytest.mark.parametrize("verified,pending", [("已核对", "待处理"), ("Verified", "Still open")])
+def test_latest_deal_checklist_tracks_current_state_without_a_new_message(webhooks, verified, pending):
+    from uuid import UUID
+    from app.db.conversations import ConversationMessage
+    from app.services.findings import replace_finding
+
+    client, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check("counterparty_identity", "identity", "unresolved", "Identity requires review."),
+        ])
+        deal_id = deal.id
+    route = "/api/v1/chat/conversations"
+    thread = UUID(client.post(route, json={"deal_id": str(deal_id)}).json()["id"])
+    original = [
+        {"label": verified, "text": "—"},
+        {"label": pending, "text": "• 买方身份核实"},
+    ]
+    with sessions.begin() as db:
+        db.add(ConversationMessage(
+            conversation_id=thread, role="assistant", content="Checklist",
+            request_key="current-checklist", details={"sections": original},
+        ))
+        deal = db.get(Deal, deal_id)
+        finding = db.scalar(select(Finding).where(
+            Finding.deal_id == deal.id, Finding.check_key == "counterparty_identity",
+        ))
+        deal.revision += 1
+        replace_finding(db, deal, finding, status="met", explanation="Registry reviewed.")
+        revision = deal.revision
+    reply = client.get(f"{route}/{thread}").json()["items"][-1]
+    sections = {section["label"]: section["text"] for section in reply["details"]["sections"]}
+    assert reply["details"]["checklist_revision"] == revision
+    assert "买方身份核实" in sections[verified]
+    assert "买方身份核实" not in sections[pending]
+    with sessions() as db:
+        assert db.get(ConversationMessage, reply["position"]).details["sections"] == original
+
+
 def test_deal_checklists_merge_linked_report_actions_and_keep_standalone_evidence(webhooks):
     from app.db.conversations import ConversationMessage
 
@@ -817,7 +856,7 @@ def test_deal_checklists_merge_linked_report_actions_and_keep_standalone_evidenc
     assert pending in actual and "补充现场验收记录" in actual
     assert "提交工程台架记录" not in actual
     history = client.get(f"{route}/{thread}").json()["items"]
-    assert history[-1]["details"]["sections"][1]["text"] == f"• {pending}\n• 补充现场验收记录\n• 买方身份核实"
+    assert set(history[-1]["details"]["sections"][1]["text"].splitlines()) == {f"• {label}" for label in actual}
     assert history[-1]["details"]["steps"] == []
 
 

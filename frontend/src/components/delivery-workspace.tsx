@@ -94,6 +94,11 @@ export function useDeliveryCase(dealId: string, revision: number | undefined, en
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if (!enabled || revision === undefined) return;
+    const cached = peekApiRead("getDelivery", dealId);
+    if (cached && cached.revision < revision) invalidateApiRead("getDelivery", dealId);
+  }, [dealId, enabled, revision]);
+  useEffect(() => {
     if (!enabled) return;
     let current = true;
     productApi.getDelivery(dealId).then(result => {

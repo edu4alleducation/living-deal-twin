@@ -153,7 +153,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const sendable = Boolean(draft.trim() || file || (!reportDelay && task));
   const threadId = feed?.id;
   const lastAnswer = feed?.items.at(-1);
-  const revision = typeof lastAnswer?.details?.revision === "number" ? lastAnswer.details.revision : undefined;
+  const checklistRevision = feed?.items.findLast(item => typeof item.details?.checklist_revision === "number")
+    ?.details?.checklist_revision;
+  const replyRevision = lastAnswer?.details?.revision;
+  const revision = Math.max(typeof checklistRevision === "number" ? checklistRevision : 0,
+    typeof replyRevision === "number" ? replyRevision : 0) || undefined;
   const { data: delivery, setData: setDelivery, retry: retryDelivery, error: deliveryError } =
     useDeliveryCase(dealId ?? "", revision, Boolean(dealId && threadId));
   const { session } = useSession();

@@ -1673,7 +1673,14 @@ def _progress_sections(
     return direct, progress_checklist(delivery, chinese=chinese)
 
 
+CHECKLIST_HEADINGS = {
+    True: ("已核对", "待处理", "已批准继续", "参考 · 待确认"),
+    False: ("Verified", "Still open", "Approved to proceed", "Reference · Unconfirmed"),
+}
+
+
 def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple[tuple[str, str], ...]:
+    verified_heading, pending_heading, approved_heading, reference_heading = CHECKLIST_HEADINGS[chinese]
     pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
     labels = {item.removeprefix("买方要求待审核：") for item in pending}
     items = delivery.packet.items if delivery.packet else []
@@ -1686,12 +1693,12 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
     pending = tuple(dict.fromkeys(pending))
     checklist = (
         (
-            "已核对" if chinese else "Verified",
+            verified_heading,
             "\n".join(f"• {label}" for label in approved)
             or ("暂无已通过的核验项。" if chinese else "No checks are recorded as passed."),
         ),
         (
-            "待处理" if chinese else "Still open",
+            pending_heading,
             "\n".join(f"• {label}" for label in pending)
             or ("当前没有待核验事项。" if chinese else "No checks remain open."),
         ),
@@ -1702,13 +1709,13 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
     ])
     if approved_to_proceed:
         checklist = (*checklist, (
-            "已批准继续" if chinese else "Approved to proceed",
+            approved_heading,
             "\n".join(f"• {label}" for label in approved_to_proceed),
         ))
     references = dict.fromkeys(item.label for item in items if item.checklist_status == "reference")
     if references:
         checklist = (*checklist, (
-            "参考 · 待确认" if chinese else "Reference · Unconfirmed",
+            reference_heading,
             "\n".join(f"• {label}" for label in references),
         ))
     return checklist
