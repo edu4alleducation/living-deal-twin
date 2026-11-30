@@ -511,7 +511,7 @@ def verify_singapore_manual(replay, deal_id):
 
 
 def verify_elbe_schedule(replay, chat, deal_id):
-    from seed_le_havre_booking import BENCH_WINDOWS, TITLE
+    from le_havre_gated_replay import BENCH_WINDOWS, TITLE
 
     evidence_file(
         replay,
@@ -522,7 +522,7 @@ def verify_elbe_schedule(replay, chat, deal_id):
     delivery = confirm_order(replay, deal_id, "记录买方接受 EL-26018 的报价。")
     schedule_url = f"{PREFIX}/delivery/schedule"
     shared = replay.request("GET", schedule_url)
-    tuesday, occupied, later = (window["start"] for window in BENCH_WINDOWS)
+    tuesday, occupied, later = (datetime.fromisoformat(window["start"]) for window in BENCH_WINDOWS)
     slots = [
         {
             "label": label,

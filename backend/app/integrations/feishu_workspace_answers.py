@@ -1330,7 +1330,8 @@ def _deal_sources(
             if (
                 structured_progress and plan.current_fact in {"status", "quote", "missing"}
                 and delivery.phase in {"review", "ongoing", "awaiting_buyer"}
-                and not trade_readiness(delivery, question, bool(re.search(r"[\u3400-\u9fff]", question)))
+                and (plan.current_fact == "quote"
+                     or not trade_readiness(delivery, question, bool(re.search(r"[\u3400-\u9fff]", question))))
             ):
                 chinese = bool(re.search(r"[\u3400-\u9fff]", question))
                 direct, sections = _progress_sections(delivery, direct, chinese)
@@ -1729,7 +1730,7 @@ def _recorded_fact(
         if delivery.phase == "awaiting_buyer":
             return "报价已批准，等待买方确认订单。" if chinese else "The quote was approved and is awaiting buyer confirmation."
         return _recorded_fact(db, "quote", deal, opportunity, delivery, order, question)
-    if kind in {"missing", "quote"}:
+    if kind == "missing":
         trade = trade_readiness(delivery, question, chinese)
         if trade:
             labels = {"出口合规", "进口合规"}

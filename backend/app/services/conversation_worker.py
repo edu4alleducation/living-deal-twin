@@ -133,6 +133,7 @@ def process_one(db, settings, provider, *, position=None):
                         history=[{"role": turn.role, "content": turn.content[:1000]} for turn in reversed(history_rows)],
                         references=references,
                         allow_workspace_action=job.channel == "web",
+                        task=job.details.get("task") if job.channel == "web" else None,
                         pending_workspace_action=(
                             history_rows[0].details.get("action_question")
                             if history_rows and history_rows[0].author_id == actor.user_id else None

@@ -624,3 +624,42 @@ def test_web_requirement_report_evaluates_without_a_feishu_thread(webhooks):
         item for item in updated["findings"] if item["check_key"] == CHECK and item["is_current"]
     )
     assert current["status"] == "met"
+
+
+def test_buyer_identity_evidence_must_match_before_quote_can_proceed(webhooks):
+    from app.db.models import Opportunity
+    from app.services.trade_review import review, submit
+
+    _, _, _, _, sessions = webhooks
+    checks = [
+        Check("counterparty_screening", "screening", "met", "Screened"),
+        Check("counterparty_identity", "identity", "unresolved", "Identity requires review"),
+        Check("market_export", "export", "met", "Reviewed"),
+        Check("market_import", "import", "met", "Reviewed"),
+    ]
+    with sessions.begin() as db:
+        twin, _ = setup_deal(db, catalog=True, checks=checks)
+        twin.workflow = {"key": "buyer_inspection"}
+        buyer = db.get(Opportunity, twin.opportunity_id).buyer_label
+        with pytest.raises(APIError) as blocked:
+            decide_quote(db, ACTOR, twin.id, twin.revision, "approve_quote")
+        assert blocked.value.code == "quote_blocked"
+        case = submit(db, ACTOR, twin.id, twin.revision, "counterparty_identity",
+                      _text_pdf([f"Legal name: {buyer}", "Register: District register",
+                                 "Registration number: HRB 12345"]), "registry-record.pdf")
+        doc = next(item for item in case.trade_reviews if item.key == "counterparty_identity")
+        assert case.blockers == ["买方身份核实"]
+        with pytest.raises(APIError) as mismatch:
+            review(db, ACTOR, twin.id, twin.revision, "counterparty_identity", doc.document_id,
+                   "accept", "Matched register record", None, None, registration_number="HRB 9")
+        assert mismatch.value.code == "buyer_registration_unsupported"
+        cleared = review(db, ACTOR, twin.id, twin.revision, "counterparty_identity", doc.document_id,
+                         "accept", "Matched register record", None, None, registration_number="HRB 12345")
+        assert cleared.blockers == []
+        with pytest.raises(APIError) as unapproved:
+            decide_quote(db, ACTOR, twin.id, twin.revision, "confirm_buyer")
+        assert unapproved.value.code == "quote_approval_required"
+        approved, _ = decide_quote(db, ACTOR, twin.id, twin.revision, "approve_quote")
+        assert approved.phase == "awaiting_buyer" and not approved.record.order
+        ordered, _ = decide_quote(db, ACTOR, twin.id, twin.revision, "confirm_buyer", "Recorded order")
+        assert ordered.phase == "ongoing" and ordered.record.inputs is None

@@ -9,22 +9,24 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.auth import Identity
-from app.db.models import Deal, Evidence, Finding, FindingEvidence, SourceSnapshot, utc_now
+from app.db.models import Deal, Evidence, Finding, FindingEvidence, Opportunity, SourceSnapshot, utc_now
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
+from app.integrations.due_diligence import name_key
 from app.services import delivery
 from app.services.documents import parse_enquiry_pdf
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_editor, require_revision
 
-TradeCheck = Literal["market_export", "market_import"]
+TradeCheck = Literal["market_export", "market_import", "counterparty_identity"]
+REVIEW_CHECKS = ("market_export", "market_import", "counterparty_identity")
 SOURCE_SYSTEM = "trade_review_pdf"
 
 
 def _findings(db: Session, deal: Deal):
     return db.scalars(select(Finding).where(
         Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
-        Finding.check_key.in_(("market_export", "market_import")),
+        Finding.check_key.in_(REVIEW_CHECKS),
         Finding.is_current.is_(True), Finding.status != "not_applicable",
     ).order_by(Finding.check_key.desc()))
 
@@ -98,7 +100,7 @@ def review_items(
                 if (
                     finding.workspace_id == deal.workspace_id
                     and finding.deal_id == deal.id
-                    and finding.check_key in ("market_export", "market_import")
+                    and finding.check_key in REVIEW_CHECKS
                     and finding.is_current
                     and finding.status != "not_applicable"
                 )
@@ -116,6 +118,7 @@ def review_items(
             filename=doc.filename if doc and doc.review_state == "pending" else None,
         )
         for finding in findings
+        if finding.check_key != "counterparty_identity" or finding.status != "met"
         for doc in [
             documents.get(finding.id) if documents is not None else _document(db, deal, finding)
         ]
@@ -158,7 +161,11 @@ def submit(
     delivery.save(db, deal, delivery.record_for(deal), receipt, "trade.evidence_submitted")
     current = replace_finding(
         db, deal, finding, status="unresolved",
-        explanation="新资料待复核。请核对商品编码、适用范围及许可证或限制。",
+        explanation=(
+            "新资料待复核。请核对买方法定名称和登记编号。"
+            if key == "counterparty_identity" else
+            "新资料待复核。请核对商品编码、适用范围及许可证或限制。"
+        ),
         added_evidence=(evidence.id, "context"),
     )
     current.valid_until = None
@@ -170,6 +177,7 @@ def review(
     db: Session, actor: Identity, deal_id: UUID, revision: int, key: TradeCheck,
     document_id: UUID, decision: Literal["accept", "reject"], reason: str,
     commodity_code: str | None, valid_until: datetime | None,
+    *, registration_number: str | None = None,
 ) -> delivery.DeliveryCase:
     deal, finding = _target(db, actor, deal_id, revision, key)
     owner = (deal.workflow or {}).get("owners", {}).get("compliance")
@@ -184,7 +192,26 @@ def review(
 
     accepted = decision == "accept"
     now = utc_now()
-    if accepted:
+    if accepted and key == "counterparty_identity":
+        if valid_until and valid_until <= now:
+            raise APIError(422, "trade_evidence_expired", "资料已过有效期。")
+        parsed = parse_enquiry_pdf(doc.local_bytes or b"")
+        text = "\n".join(page for _, page in parsed.pages)
+        opportunity = db.get(Opportunity, deal.opportunity_id)
+        buyer = name_key(opportunity.buyer_label or "") if opportunity else ""
+        names = re.findall(r"(?im)^\s*(?:legal name|registered name|法定名称|登记名称)\s*[:：]\s*(.+)$", text)
+        if not buyer or {name_key(name) for name in names} != {buyer}:
+            raise APIError(422, "buyer_name_unsupported", "登记资料的法定名称须与此商机的买方一致。")
+        number = " ".join((registration_number or "").split())
+        numbers = re.findall(
+            r"(?im)^\s*(?:registration (?:number|id)|LEI|登记编号|注册编号)\s*[:：]\s*(.+)$", text
+        )
+        if not number or number.casefold() not in {" ".join(item.split()).casefold() for item in numbers}:
+            raise APIError(422, "buyer_registration_unsupported", "请填写资料所列的买方登记编号或 LEI。")
+        if re.search(r"\b(?:expired|revoked|withdrawn|dissolved)\b|已注销|已吊销", text, re.I):
+            raise APIError(422, "trade_evidence_expired", "资料标明已过期、撤销或注销。")
+        explanation = f"人工复核通过 · 买方登记编号 {number} · {reason}"
+    elif accepted:
         if valid_until and valid_until <= now:
             raise APIError(422, "trade_evidence_expired", "资料已过有效期。")
         code = re.sub(r"[ .-]", "", commodity_code or "")

@@ -92,6 +92,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState("");
   const [file, setFile] = useState<File | null>(null);
+  const [task, setTask] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [recording, setRecording] = useState(false);
@@ -107,8 +108,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
   const latest = useRef(0);
   const wasReplying = useRef(false);
-  const sendable = Boolean(draft.trim() || file);
+  const sendable = Boolean(draft.trim() || file || (!reportDelay && task));
   const threadId = feed?.id;
+  const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
   const replying = busy || Boolean(feed?.items.some(item => item.pending));
   const fresh = !dealId && !savedId;
 
@@ -195,11 +197,14 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
         setFeed(created);
         target = created.id;
       }
-      const result = await productApi.sendConversationMessage(target, id, draft, file, reportDelay ? "report_delay" : "message");
+      const result = await productApi.sendConversationMessage(
+        target, id, draft, file, reportDelay ? "report_delay" : "message", reportDelay ? undefined : task,
+      );
       setFeed(result);
       setDraft("");
       onEndInspectionReport?.();
       setFile(null);
+      setTask("");
       request.current = null;
     } catch (reason) {
       setError(actionText(reason));
@@ -225,7 +230,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   }
 
   async function choose(position: number, choice: ReplyChoice) {
-    if (!threadId || replying || recording || reportDelay || feed?.items.at(-1)?.position !== position) return;
+    if (!threadId || replying || recording || reportDelay || visibleItems?.at(-1)?.position !== position) return;
     if (choice.kind === "delivery" && !dealId) return;
     setBusy(true);
     setError("");
@@ -330,7 +335,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     {dealId && !home && <DealChatActions dealId={dealId} onMutation={onMutation} />}
     <div className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}>
       {feed?.next_cursor && <button type="button" onClick={() => void earlier()}>查看较早消息</button>}
-      {feed?.items.map(item => {
+      {feed && visibleItems?.map(item => {
         const target = item.details?.deal_id;
         const linkedDeal = !dealId && typeof target === "string" && /^[0-9a-f-]{36}$/i.test(target) ? target : null;
         const assistant = item.role === "assistant";
@@ -350,9 +355,16 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
             {filename && (attachmentUrl
               ? <a className={styles.messageFile} href={attachmentUrl} target="_blank" rel="noopener noreferrer">{filename}</a>
               : <strong className={styles.messageFile}>{filename}</strong>)}
-            {assistant ? <ReplyBody content={item.content} details={item.details} /> : item.content && <p>{item.content}</p>}
+            {!assistant && typeof item.details?.task === "string" &&
+              <small className={styles.taskMention}>待处理 · {item.details.task}</small>}
+            {assistant ? <ReplyBody content={item.content} details={item.details}
+              onTask={dealId && !replying && !reportDelay ? selected => {
+                request.current = null;
+                setTask(selected);
+                messageInput.current?.focus();
+              } : undefined} /> : item.content && <p>{item.content}</p>}
             <ReplySources details={item.details} linkedDeal={linkedDeal} />
-            {assistant && feed.items.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
+            {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
                 onChoose={choice => { void choose(item.position, choice); }} />}
             {typeof item.details?.assessment_file_id === "string" &&
@@ -394,6 +406,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
       }}>取消报告</button>
     </div>}
     <form className={styles.composer} onSubmit={event => { event.preventDefault(); void send(); }}>
+      {task && !reportDelay && <div className={`${styles.attachment} ${styles.taskMention}`}>
+        <span>待处理 · {task}</span>
+        <button type="button" disabled={busy} aria-label="移除待处理事项"
+          onClick={() => { request.current = null; setTask(""); }}>×</button>
+      </div>}
       {file && <div className={styles.attachment}>{file.name}
         <button type="button" disabled={busy} onClick={() => { request.current = null; setFile(null); }} aria-label="移除附件">×</button>
       </div>}

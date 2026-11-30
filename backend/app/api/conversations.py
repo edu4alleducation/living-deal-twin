@@ -345,6 +345,7 @@ def send_message(
     background: BackgroundTasks,
     request_id: UUID = Form(),
     text: str = Form(default="", max_length=4000),
+    task: str = Form(default="", max_length=500),
     action: Literal["message", "report_delay"] = Form(default="message"),
     file: UploadFile | None = File(default=None),
     actor: Identity = Depends(get_current_identity),
@@ -355,6 +356,9 @@ def send_message(
     if conversation.archived_at:
         raise APIError(409, "conversation_archived", "此对话已归档，请开启新对话。")
     text = text.strip()
+    task = task.strip()
+    if task and (not conversation.deal_id or action != "message"):
+        raise APIError(422, "task_requires_deal", "请在对应商机对话中选择待处理事项。")
     attachment = None
     if file:
         require_editor(actor)
@@ -367,7 +371,7 @@ def send_message(
         require_editor(actor)
         if not conversation.deal_id or not text or attachment:
             raise APIError(422, "delay_report_required", "请在商机对话中说明验收变更。")
-    if not text and attachment is None:
+    if not text and attachment is None and not task:
         raise APIError(422, "empty_message", "请输入问题或添加 PDF。")
     conversations.lock_workspace(db, actor.workspace_id)
     row = conversations.get_conversation(db, actor, conversation_id)
@@ -387,7 +391,10 @@ def send_message(
             author_id=actor.user_id,
             role="user",
             content=text,
-            details={"filename": attachment[0]} if attachment else {"action": action},
+            details={
+                **({"filename": attachment[0]} if attachment else {"action": action}),
+                **({"task": task} if task else {}),
+            },
             payload=attachment[1] if attachment else None,
             pending_at=utc_now(),
         )

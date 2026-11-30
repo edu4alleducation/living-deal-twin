@@ -103,6 +103,9 @@
   color: #d9e5f2;
 }
 .replySection h3 { margin: 0; color: #f3f8ff; font-size: .875rem; font-weight: 650; }
+.pendingTask { color: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; }
+.pendingTask:hover, .pendingTask:focus-visible { color: #f7cf75; text-decoration: underline; }
+.taskMention { color: #f7cf75; overflow-wrap: anywhere; }
 .messageOrigin, .messageFile { display: block; }
 a.messageFile {
   width: fit-content;

@@ -22,7 +22,7 @@ These are the seven starting points after **清空新增数据**. Open the exist
 | MW-26041 | 评估中 | Four P100 units, the 96 m³/h flow-basis clarification, EORI research and open engineering and import checks. |
 | NK-26118 | 已结束 | Two conflicting tests at 30 m head and the recorded decision to stop quoting. |
 | RA-26-204 | 评估中 | Two main pumps and two jockey pumps. The pressure test is supported, while manual, buyer identity and packing review remain open. |
-| LP-26-063 | 待执行 | Buyer acceptance is on file. The shared bench is held on 2 December, 13:00–15:00 Beijing time. |
+| LP-26-063 | 待执行 | The replay clears the required checks, approves the quote, records buyer acceptance, then selects the 2 December inspection window. |
 | TC-26-087 | 评估中 | Six cabinets, the accepted English manual and reviewed receiving record. Buyer identity still blocks approval. |
 | VW-26040 | 已结束 | Buyer budget pause with the reason recorded. |
 | VK-26105 | 人工复核 | OpenSanctions contact result and open identity and trade checks. |
@@ -45,9 +45,11 @@ These are the seven starting points after **清空新增数据**. Open the exist
 
 ### 4. LP-26-063 · Accepted diesel-pump order awaiting inspection
 
-- Open the diesel pump enquiry and the saved test result of **271 gpm** against **265 gpm**. Check the separate manual and buyer-identity requests.
-- Open the chat about the plywood side panels and unknown runner material, and the saved 知乎 source. The operator reports the arrival of a molded-plastic runner photo. The linked seed packet contains the before and after photos for auxiliary controller crate **LP26063-CR02**. The main pump is on a welded steel frame.
-- Open the accepted quote, purchase confirmation and inspection plan. The bench is booked for **2 December 2026, 13:00–15:00 Beijing time**. The actual test, buyer/QA disposition and dispatch are still pending. Use the photos to compare the two packing observations and keep the other documentary checks open. [IPPC ISPM 15, §2.1](https://www.ippc.int/en/publications/regulation-wood-packaging-material-in-international-trade-0/)
+1. Start with the diesel-pump enquiry. The test result of **271 gpm** supports the **265 gpm** requirement. Check the open manual, buyer-identity and trade items. Quote approval and scheduling are blocked.
+2. In **待处理**, select the manual item and attach the model-specific English manual. Select **买方身份核实** and attach the onboarding record. Upload the origin and destination review records against their corresponding tasks. Submissions requiring a human decision remain open until reviewed.
+3. Ask “现在能报价吗？” After the checklist clears, approve the quote. The deal waits for the buyer and scheduling remains unavailable.
+4. Open the buyer purchase confirmation, then record acceptance. The chat records the transition to **待执行**. Use the inspection plan to set **2 December 2026, 13:00–15:00 Beijing time**. The inspection, actual QA disposition and dispatch are future events.
+5. Compare the before and after packing photos for auxiliary controller crate **LP26063-CR02**. The main diesel pump remains on its separate welded-steel frame. View the packing research alongside the linked records. [IPPC ISPM 15, §2.1](https://www.ippc.int/en/publications/regulation-wood-packaging-material-in-international-trade-0/)
 
 ### 5. TC-26-087 · Singapore controller review
 
@@ -66,6 +68,8 @@ These are the seven starting points after **清空新增数据**. Open the exist
 - The case is held for reviewer action. There is no approved quote.
 
 ## Live website runs
+
+Select a **待处理** item in the chat to carry it into your next message or PDF upload. You can also describe the task and attach evidence in plain language. Work through the required checks, approve the quote, and record the buyer’s acceptance before arranging delivery. Keep branches with unresolved checks at the stage they actually reached.
 
 ### 1. EL-26018 · Elbe flagship from intake to inspection recovery
 

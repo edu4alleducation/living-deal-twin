@@ -193,7 +193,7 @@ class DeliveryRecord(StrictModel):
 
 
 class TradeReviewItem(StrictModel):
-    key: Literal["market_export", "market_import"]
+    key: Literal["market_export", "market_import", "counterparty_identity"]
     status: str
     document_id: UUID | None = None
     filename: str | None = None
@@ -615,6 +615,25 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
             **({"evidence_id": str(receipt.document_id)} if isinstance(receipt, CompletionReceipt) else {}),
         },
     ))
+    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated"}:
+        from app.db.conversations import Conversation, ConversationMessage
+
+        thread = db.scalar(select(Conversation.id).where(
+            Conversation.deal_id == deal.id, Conversation.workspace_id == deal.workspace_id,
+        ))
+        if thread:
+            message = {
+                "delivery.quote_approved": "报价核验已通过，报价已批准。下一步请记录买方是否接受。",
+                "delivery.buyer_confirmed": "已登记买方接受，订单进入待执行。",
+                "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
+            }[kind]
+            if kind == "delivery.buyer_confirmed" and receipt.text:
+                message = f"{message}\n{receipt.text}"
+            db.add(ConversationMessage(
+                conversation_id=thread, role="assistant", content=message,
+                request_key=f"web:delivery:{deal.revision}:{kind}",
+                details={"sources": [{"label": "查看报价与交付", "url": f"/twins/{deal.id}?view=delivery"}]},
+            ))
     db.flush()
 
 

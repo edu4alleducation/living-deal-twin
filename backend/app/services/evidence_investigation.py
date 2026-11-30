@@ -837,7 +837,7 @@ def _notify(db, settings, deal, run):
     conversation = db.scalar(select(Conversation).where(
         Conversation.workspace_id == deal.workspace_id, Conversation.deal_id == deal.id,
     ))
-    if conversation:
+    if conversation and run.status != "waiting":
         snapshot = public_run(run)
         key = f"investigation:{run.id}:{run.status}:{run.result_payload.get('question_rounds', 0)}"
         existing = db.scalar(select(ConversationMessage.position).where(

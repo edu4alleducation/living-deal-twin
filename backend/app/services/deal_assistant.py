@@ -70,7 +70,13 @@ def reply(
     references: list[Deal] | None = None,
     allow_workspace_action: bool = False,
     pending_workspace_action: dict[str, str] | None = None,
+    task: str | None = None,
 ) -> AssistantReply:
+    if deal and task:
+        routed = _reply_to_task(db, actor, provider, deal, task, text, attachment)
+        if routed is not None:
+            return routed
+        text = f"待处理事项：{task}\n{text}".strip()
     if attachment:
         require_editor(actor)
         if allow_workspace_action and not confirmed_enquiry:
@@ -223,6 +229,61 @@ def reply(
         db, actor, provider, text, thread=deal, plan=plan,
         structured_progress=allow_workspace_action,
     ))
+
+
+def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> AssistantReply | None:
+    from app.integrations.feishu_documents import RULE, Measurement, _current_requirements
+    from app.services import delivery, trade_review
+
+    view = delivery.case_view(db, deal)
+    if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
+        return AssistantReply("这项待处理事项已更新，请按当前商机清单继续。")
+    if not attachment and text.strip():
+        return None
+    source = {"label": "查看核验事项", "url": f"/twins/{deal.id}?view=requirements"}
+    if task.startswith("买方要求待审核："):
+        return AssistantReply("请先对照询盘原文审核这项买方要求，审核通过后再提交对应证据。", {
+            "sources": [source],
+        })
+    if key := next((key for key in trade_review.REVIEW_CHECKS if delivery.CHECK_LABELS[key] == task), None):
+        if not attachment:
+            instruction = (
+                "请上传列有买方法定名称及登记编号或 LEI 的登记资料，提交后由合规负责人复核。"
+                if key == "counterparty_identity" else
+                "请上传列有本批货物的商品编码、适用范围与限制或许可证核对结果的贸易资料，提交后待人工复核。"
+            )
+            return AssistantReply(instruction, {"sources": [source]})
+        filename, data = attachment
+        updated = trade_review.submit(db, actor, deal.id, deal.revision, key, data, filename)
+        item = next(row for row in updated.trade_reviews if row.key == key)
+        return AssistantReply(f"已提交{task}资料，等待人工复核。", {
+            "deal_id": str(deal.id), "revision": updated.revision,
+            "sources": [{"label": filename, "url": f"/api/v1/deals/{deal.id}/documents/{item.document_id}/file"}],
+        })
+    matches = [
+        requirement for finding, requirement in _current_requirements(db, deal)
+        if requirement.review_status in {"accepted", "legacy"}
+        and finding.status != "met"
+        and (requirement.label == task.removeprefix("补充")
+             or task == "补充匹配的实测报告" and requirement.rule_type == RULE)
+    ]
+    if len(matches) > 1:
+        return AssistantReply("有多项要求符合，请选中具体型号或工况对应的待处理事项再提交。")
+    if not matches:
+        return None
+    requirement = matches[0]
+    if not attachment:
+        if requirement.rule_type == RULE:
+            return AssistantReply(
+                evidence_investigation.evidence_question(Measurement.model_validate(requirement.rule_inputs_json)),
+                {"sources": [source]},
+            )
+        return AssistantReply(f"请上传能证明「{requirement.label}」的资料。", {"sources": [source]})
+    require_editor(actor)
+    filename, data = attachment
+    updated, finding = apply_report(db, actor, deal.id, data, filename, provider, requirement_id=requirement.id)
+    evidence_investigation.evidence_changed(db, actor, updated, finding)
+    return AssistantReply(finding.explanation, attachment_result(db, updated, hashlib.sha256(data).hexdigest(), finding.status))
 
 
 def _workspace_reply(answer: feishu_workspace_answers.WorkspaceAnswer) -> AssistantReply:
@@ -491,6 +552,20 @@ def upload(
     if deal:
         if deal.lifecycle_state != "active":
             raise APIError(409, "deal_closed", "此商机当前无法提交文件。")
+        if attachment_note and not re.search(r"修订|询盘|\b(?:revised|enquiry|RFQ)\b", attachment_note, re.I):
+            section = next((
+                label for cue, label in (
+                    (r"买方.{0,8}(?:登记|注册|营业执照)|buyer.{0,20}registration", "买方身份核实"),
+                    (r"出口.{0,8}(?:资料|文件|评估|归类)|export.{0,20}(?:review|assessment)", "出口合规"),
+                    (r"进口.{0,8}(?:资料|文件|评估|代理)|import.{0,20}(?:review|assessment)", "进口合规"),
+                ) if re.search(cue, attachment_note, re.I)
+            ), None)
+            if section:
+                from app.services.delivery import case_view
+
+                view = case_view(db, deal)
+                if section in (view.exceptions if view.phase == "ongoing" else view.blockers):
+                    return _reply_to_task(db, actor, provider, deal, section, "", attachment)
         if re.fullmatch(r"(?:买方)?修订询盘[。！.!]?", attachment_note.strip()):
             purpose, enquiry = "enquiry", extract_enquiry(provider, parsed)
         elif re.fullmatch(r"(?:实测|测试)报告[。！.!]?", attachment_note.strip()):

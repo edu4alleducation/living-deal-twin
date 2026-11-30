@@ -76,6 +76,7 @@ class TradeDecision(RevisionRequest):
     decision: Literal["accept", "reject"]
     reason: str = Field(min_length=1, max_length=500)
     commodity_code: str | None = Field(default=None, max_length=24)
+    registration_number: str | None = Field(default=None, max_length=80)
     valid_until: AwareDatetime | None = None
 
 
@@ -189,7 +190,8 @@ def decide_trade_evidence(
     settings: Settings = Depends(get_settings),
 ) -> delivery.DeliveryCase:
     result = trade_review.review(db, identity, deal_id, body.base_revision, check, body.document_id,
-                                 body.decision, body.reason, body.commodity_code, body.valid_until)
+                                 body.decision, body.reason, body.commodity_code, body.valid_until,
+                                 registration_number=body.registration_number)
     enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "trade_review")
     db.commit()
     return result
@@ -312,6 +314,12 @@ def update_delivery(
         raise APIError(409, "delivery_completed", "订单已交付。")
     if not record.order or case.commercial_stage != "won":
         raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
+    if record.inputs is None:
+        pending = delivery.case_view(db, case).exceptions
+        if pending:
+            raise APIError(409, "delivery_checks_pending", "请先完成待处理的核验事项，再安排验收。", {
+                "items": pending,
+            })
     if record.inputs == body.inputs:
         return delivery.case_view(db, case)
     before = delivery.schedule(db, workspace)

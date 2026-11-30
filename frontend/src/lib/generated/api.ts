@@ -1950,6 +1950,11 @@ export interface components {
              */
             request_id: string;
             /**
+             * Task
+             * @default
+             */
+            task: string;
+            /**
              * Text
              * @default
              */
@@ -4207,6 +4212,8 @@ export interface components {
             document_id: string;
             /** Reason */
             reason: string;
+            /** Registration Number */
+            registration_number?: string | null;
             /** Valid Until */
             valid_until?: string | null;
         };
@@ -4220,7 +4227,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            key: "market_export" | "market_import";
+            key: "market_export" | "market_import" | "counterparty_identity";
             /** Status */
             status: string;
         };
@@ -6489,7 +6496,7 @@ export interface operations {
             };
             path: {
                 deal_id: string;
-                check: "market_export" | "market_import";
+                check: "market_export" | "market_import" | "counterparty_identity";
             };
             cookie?: never;
         };
@@ -6529,7 +6536,7 @@ export interface operations {
             };
             path: {
                 deal_id: string;
-                check: "market_export" | "market_import";
+                check: "market_export" | "market_import" | "counterparty_identity";
             };
             cookie?: never;
         };

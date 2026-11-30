@@ -1863,6 +1863,14 @@ def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: boo
 
 def _document_descriptor(item: DocumentClause) -> frozenset[str]:
     text = re.sub(r"^(?:critical )?buyer requirements?\s*:\s*", "", _normalized(item.quote))
+    if item.kind == "manual" and re.search(
+        r"\b(?:packing list|test report|declaration document|certificate)\b", text
+    ):
+        # A single RFQ sentence can enumerate several documents. Only its manual
+        # clause can constrain which manual satisfies this requirement.
+        parts = [part for part in re.split(r"[,;，；]", text) if re.search(DOCUMENT_TERMS["manual"], part)]
+        if len(parts) == 1:
+            text = re.sub(r"\brevision\s*$", "", parts[0].strip())
     for value in (item.model, item.language):
         if value:
             text = re.sub(rf"(?<![\w.-]){re.escape(_normalized(value))}(?![\w-])", " ", text)

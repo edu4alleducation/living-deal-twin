@@ -78,8 +78,6 @@ CHAT_RECORDS = {
     "LP-26-063": (
         ("LP-26-063-crate-initial.pdf", "包装厂先发了整箱照，底脚还看不清。"),
         ("LP-26-063-crate-follow-up.pdf", "近照来了，是辅控附件箱的底脚。柴油泵在另一副底架上。"),
-        ("LP-26-063-purchase-confirmation.pdf", "采购确认书到了，留作订单依据。"),
-        ("LP-26-063-inspection-plan.pdf", "QA 把 12 月 2 日的现场验收计划发过来了，实际测试到时候再填。"),
     ),
     "VW-26040": (
         ("VW-26040-buyer-pause.pdf", "采购正式发了暂缓函，先把之前的选型报价留着。"),
@@ -370,11 +368,11 @@ class Replay:
                    for source in sources):
             raise RuntimeError("The website reply did not save a Zhihu result for this research question.")
 
-    def message(self, chat, *, filename=None, text="", action="message"):
+    def message(self, chat, *, filename=None, text="", action="message", task=""):
         queued = self.request(
             "POST",
             f"{CHAT}/{chat}/messages",
-            data={"request_id": str(uuid4()), "text": text, "action": action},
+            data={"request_id": str(uuid4()), "text": text, "action": action, "task": task},
             files=self.file(filename) if filename else None,
         )
         return self.wait_for_reply(chat, queued["items"][-1]["position"])
@@ -657,8 +655,6 @@ class Replay:
                 ("265",), document=plan)
             ask("订单确认书和验收计划都归好了。这单现在是什么状态？现场验收排在什么时候？",
                 ("订单已确认", "12-02 13:00"))
-            ask("刚才只是把资料归档了。这单为什么是待执行？",
-                ("原有采购确认", "订单已确认"), document="LP-26-063-purchase-confirmation.pdf")
         elif reference == "VW-26040":
             name = "VW-26040-buyer-pause.pdf"
             self.store(folder, name, deal)
@@ -702,8 +698,9 @@ class Replay:
             self.question_once(chat, "包装厂补发了底脚近照，确认是模塑塑料。把这份记录和柴油泵的主机底座分开看。")
         if current["phase"] not in {"completed", "rejected"}:
             self.store(folder, f"{ref}-buyer-verification.pdf", deal)
-            self.trade(folder, project, deal, "market_export")
-            self.trade(folder, project, deal, "market_import", reject=ref == "MW-26041")
+            if ref != "LP-26-063":
+                self.trade(folder, project, deal, "market_export")
+                self.trade(folder, project, deal, "market_import", reject=ref == "MW-26041")
             if ref != "MW-26041":
                 self.approve_requirements(deal)
             if ref == "NK-26118":
@@ -753,14 +750,9 @@ class Replay:
                     text="包装厂刚发了这个木箱的检查记录。帮我核对箱号和底脚资料。",
                 )
         if ref == "LP-26-063":
-            from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID
-            from app.db.models import Deal, Workspace
-            from app.db.session import SessionLocal
-            from seed_le_havre_booking import record_booking
+            from le_havre_gated_replay import run
 
-            with SessionLocal.begin() as db:
-                record_booking(db, db.get(Workspace, DEMO_WORKSPACE_ID),
-                               db.get(Deal, UUID(deal)), DEMO_USER_ID)
+            run(self, folder, chat, deal)
         # The evidence checks above deliberately use only the reviewed inputs.
         # Supplementary order/transport records remain available for inspection
         # without silently approving any open requirement.

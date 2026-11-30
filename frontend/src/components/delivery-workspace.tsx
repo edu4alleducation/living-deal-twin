@@ -242,7 +242,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
       {tradeReviews.length ? <section className={styles.quoteStage} aria-labelledby="delivery-documents-heading">
         <div className={styles.stageHeader}>
           <div>
-            <h3 id="delivery-documents-heading" className={styles.stageTitle}>贸易资料核对</h3>
+            <h3 id="delivery-documents-heading" className={styles.stageTitle}>买方与贸易资料核对</h3>
           </div>
         </div>
         <div className={styles.tradeReviewList}>
@@ -331,7 +331,8 @@ function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvi
   const [reason, setReason] = useState("");
   const [expires, setExpires] = useState("");
   const fileInput = useRef<HTMLInputElement>(null);
-  const label = item.key === "market_export" ? "出口贸易资料" : "进口贸易资料";
+  const buyerIdentity = item.key === "counterparty_identity";
+  const label = buyerIdentity ? "买方身份资料" : item.key === "market_export" ? "出口贸易资料" : "进口贸易资料";
   const documentId = item.document_id;
   const statusLabel = item.status === "met" ? "已核对" : item.status === "not_met" ? "未通过，需重新提交" :
     documentId ? item.filename || "已提交文件，待复核" : "尚未提交文件";
@@ -355,7 +356,8 @@ function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvi
     if (!documentId || busy || !reason.trim()) return;
     void run(() => productApi.decideTradeEvidence(dealId, item.key, {
       base_revision: revision, document_id: documentId, decision, reason: reason.trim(),
-      commodity_code: decision === "accept" ? code.trim() : undefined,
+      commodity_code: decision === "accept" && !buyerIdentity ? code.trim() : undefined,
+      registration_number: decision === "accept" && buyerIdentity ? code.trim() : undefined,
       valid_until: decision === "accept" && expires ? `${expires}T23:59:59+08:00` : undefined,
     }));
   }
@@ -380,12 +382,12 @@ function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvi
       onClick={() => onEvidence(documentId)}>{item.filename || "查看已提交资料"}</button> : null}
     {documentId && canReview ? <form className="mt-2 grid gap-2"
       onSubmit={event => { event.preventDefault(); decide("accept"); }}>
-      <label>资料中的 HS 或商品编码
-        <input className={fieldClass()} maxLength={24} value={code} onChange={event => setCode(event.target.value)} />
+      <label>{buyerIdentity ? "资料中的登记编号或 LEI" : "资料中的 HS 或商品编码"}
+        <input className={fieldClass()} maxLength={buyerIdentity ? 80 : 24} value={code} onChange={event => setCode(event.target.value)} />
       </label>
       <label>核对依据与结论
         <textarea className={fieldClass()} rows={2} maxLength={500} value={reason}
-          placeholder="记录商品、适用范围、限制或许可证，以及核对依据"
+          placeholder={buyerIdentity ? "记录登记机关、法定名称、登记地及核对依据" : "记录商品、适用范围、限制或许可证，以及核对依据"}
           onChange={event => setReason(event.target.value)} />
       </label>
       <label>有效期（选填，北京时间）

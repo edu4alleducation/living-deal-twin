@@ -485,6 +485,12 @@
             "title": "Request Id",
             "type": "string"
           },
+          "task": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Task",
+            "type": "string"
+          },
           "text": {
             "default": "",
             "maxLength": 4000,
@@ -7396,6 +7402,18 @@
             "title": "Reason",
             "type": "string"
           },
+          "registration_number": {
+            "anyOf": [
+              {
+                "maxLength": 80,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Registration Number"
+          },
           "valid_until": {
             "anyOf": [
               {
@@ -7447,7 +7465,8 @@
           "key": {
             "enum": [
               "market_export",
-              "market_import"
+              "market_import",
+              "counterparty_identity"
             ],
             "title": "Key",
             "type": "string"
@@ -13025,7 +13044,8 @@
             "schema": {
               "enum": [
                 "market_export",
-                "market_import"
+                "market_import",
+                "counterparty_identity"
               ],
               "title": "Check",
               "type": "string"
@@ -13139,7 +13159,8 @@
             "schema": {
               "enum": [
                 "market_export",
-                "market_import"
+                "market_import",
+                "counterparty_identity"
               ],
               "title": "Check",
               "type": "string"

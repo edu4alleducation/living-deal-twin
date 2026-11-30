@@ -43,17 +43,19 @@ function textBlocks(content: string): TextBlock[] {
   return blocks;
 }
 
-function ReplyText({ content }: { content: string }) {
+function ReplyText({ content, onTask }: { content: string; onTask?: (task: string) => void }) {
   return <div className={styles.replyText}>{textBlocks(content).map((block, index) => {
     if (block.kind === "paragraph") return <p key={index}>{block.lines.join("\n")}</p>;
     const List = block.kind;
     return <List key={index} start={block.start}>
-      {block.lines.map((line, lineIndex) => <li key={lineIndex}>{line}</li>)}
+      {block.lines.map((line, lineIndex) => <li key={lineIndex}>{onTask
+        ? <button type="button" className={styles.pendingTask} onClick={() => onTask(line)}>{line}</button>
+        : line}</li>)}
     </List>;
   })}</div>;
 }
 
-export function ReplyBody({ content, details }: { content: string; details: ReplyDetails }) {
+export function ReplyBody({ content, details, onTask }: { content: string; details: ReplyDetails; onTask?: (task: string) => void }) {
   const sections = Array.isArray(details?.sections)
     ? details.sections.filter((entry): entry is ReplySection => record(entry) && text(entry.text))
     : [];
@@ -63,7 +65,8 @@ export function ReplyBody({ content, details }: { content: string; details: Repl
     {content.trim() && <ReplyText content={content} />}
     {sections.map((section, index) => <section className={styles.replySection} key={index}>
       {text(section.label) && <h3>{section.label}</h3>}
-      <ReplyText content={section.text} />
+      <ReplyText content={section.text} onTask={(section.label === "待处理" || section.label === "Still open")
+        && !section.text.startsWith("当前没有") ? onTask : undefined} />
     </section>)}
     {steps.length > 0 && <section className={styles.replySection}>
       <h3>下一步</h3>
@@ -128,7 +131,7 @@ export function ReplyChoices({ details, onChoose, disabled, delivery }: {
     for (const choice of details.choices) {
       if (!record(choice) || !text(choice.label) || !text(choice.value) || choices.has(choice.value)) continue;
       const { label, value } = choice;
-      if (choice.kind === undefined || choice.kind === "reply") {
+      if (!delivery && (choice.kind === undefined || choice.kind === "reply")) {
         choices.set(value, { kind: "reply", value, label });
       } else if (choice.kind === "delivery" && delivery) {
         const body = recoveryChoice(choice);
