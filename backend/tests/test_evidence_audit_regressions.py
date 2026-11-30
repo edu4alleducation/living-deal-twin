@@ -683,10 +683,18 @@ def test_owner_can_proceed_without_changing_screening_facts(webhooks, screening_
         assert denied.value.status_code == 403
         deal_id, revision = deal.id, deal.revision
     route = f"/api/v1/deals/{deal_id}/delivery/screening/approve"
+    chats = "/api/v1/chat/conversations"
+    thread = client.post(chats, json={"deal_id": str(deal_id)}).json()["id"]
     result = client.post(route, json={"base_revision": revision, "check": key})
     assert result.status_code == 200, result.text
     assert label not in result.json()["blockers"]
     assert not result.json()["screening_hold"]
+    user, reply = client.get(f"{chats}/{thread}").json()["items"][-2:]
+    assert user["role"] == "user" and user["content"] == f"批准继续 · {label}"
+    assert reply["role"] == "assistant" and reply["content"].startswith(f"已批准继续 · {label}")
+    sections = {item["label"]: item["text"] for item in reply["details"]["sections"]}
+    assert label in sections["已批准继续"]
+    assert label not in sections["已核对"] and label not in sections["待处理"]
     with sessions.begin() as db:
         deal = db.get(Deal, deal_id)
         view = case_view(db, deal)
@@ -720,6 +728,11 @@ def test_screening_approval_leaves_other_checks_pending(webhooks):
     view = response.json()
     assert set(view["blockers"]) == pending - {"OpenSanctions 筛查 · 买方联系人"}
     assert view["screening_hold"]
+    chats = "/api/v1/chat/conversations"
+    thread = client.post(chats, json={"deal_id": str(deal_id)}).json()["id"]
+    reply = client.get(f"{chats}/{thread}").json()["items"][-1]
+    sections = {item["label"]: item["text"] for item in reply["details"]["sections"]}
+    assert set(sections["待处理"].splitlines()) == {f"• {label}" for label in view["blockers"]}
     response = client.post(route, json={"base_revision": revision, "check": "counterparty_screening"})
     assert response.status_code == 409
 

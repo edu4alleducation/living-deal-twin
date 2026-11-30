@@ -263,6 +263,15 @@ def test_demo_reset_restores_seed_chats_and_reference_links(webhooks):
         db.flush()
         capture_baseline(db, DEMO_WORKSPACE_ID, [SYNTHETIC_DEAL_ID])
 
+    delivery_path = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/delivery"
+    before = client.get(delivery_path).json()
+    screening_label = "OpenSanctions 筛查 · 买方企业"
+    approval = client.post(f"{delivery_path}/screening/approve", json={
+        "base_revision": before["revision"], "check": before["screening_tasks"][screening_label],
+    })
+    assert approval.status_code == 200, approval.text
+    assert screening_label in approval.json()["screening_reviewed"]
+
     home_chat = client.post(chats, json={}).json()["id"]
     added_file = client.post(
         files,
@@ -290,6 +299,9 @@ def test_demo_reset_restores_seed_chats_and_reference_links(webhooks):
 
     for _ in range(2):
         assert client.post(RESET, json=CONFIRMATION).status_code == 200
+        restored = client.get(delivery_path).json()
+        assert restored["screening_tasks"] == before["screening_tasks"]
+        assert restored["record"]["screening_decisions"] == before["record"]["screening_decisions"]
         assert client.get(f"{chats}/{home_chat}").status_code == 404
         assert client.get(f"{files}/{added_file}/download").status_code == 404
         assert client.get(f"{files}/{saved_file}/download").content == attachment

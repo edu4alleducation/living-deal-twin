@@ -649,8 +649,7 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
             **({"evidence_id": str(receipt.document_id)} if isinstance(receipt, CompletionReceipt) else {}),
         },
     ))
-    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated",
-                "delivery.screening_approved"}:
+    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated"}:
         from app.db.conversations import Conversation, ConversationMessage
 
         thread = db.scalar(select(Conversation.id).where(
@@ -665,7 +664,6 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                 ),
                 "delivery.buyer_confirmed": "已登记买方接受，订单进入待执行。",
                 "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
-                "delivery.screening_approved": f"{receipt.text}。原筛查结果仍可查看。",
             }[kind]
             if kind == "delivery.buyer_confirmed" and receipt.text:
                 message = f"{message}\n{receipt.text}"
@@ -767,6 +765,10 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
 def approve_screening(
     db: Session, identity: Identity, deal_id: UUID, revision: int, check: ScreeningCheck,
 ) -> DeliveryCase:
+    from app.db.conversations import ConversationMessage
+    from app.integrations.feishu_workspace_answers import progress_checklist
+    from app.services.conversations import open_conversation
+
     if identity.role != "owner":
         raise APIError(403, "owner_required", "只有工作区所有者可以批准继续。")
     lock_workspace(db, identity)
@@ -779,14 +781,33 @@ def approve_screening(
     if check not in pending:
         raise APIError(409, "screening_already_addressed", "此项已不在待处理清单中。")
     finding = pending[check]
-    receipt = Receipt(actor=identity.user_id, at=utc_now(), text=f"已批准继续 · {SCREENING_LABELS[check]}")
+    label = SCREENING_LABELS[check]
+    receipt = Receipt(actor=identity.user_id, at=utc_now(), text=f"已批准继续 · {label}")
     record.screening_decisions[check] = ScreeningDecision(
         finding_id=finding.id if finding else None,
         explanation=finding.explanation if finding else "暂无已保存的筛查结果。",
         receipt=receipt,
     )
     save(db, deal, record, receipt, "delivery.screening_approved")
-    return case_view(db, deal)
+    view = case_view(db, deal)
+    thread = open_conversation(db, identity, deal.id)
+    key = f"web:delivery:{view.revision}:delivery.screening_approved"
+    db.add_all([
+        ConversationMessage(
+            conversation_id=thread.id, request_key=f"{key}:user", author_id=identity.user_id,
+            role="user", content=f"批准继续 · {label}",
+        ),
+        ConversationMessage(
+            conversation_id=thread.id, request_key=key, role="assistant",
+            content=f"{receipt.text}。原筛查结果仍可查看。",
+            details={
+                "revision": view.revision,
+                "sections": [{"label": title, "text": text} for title, text in progress_checklist(view)],
+                "sources": [{"label": "查看报价与交付", "url": f"/twins/{deal.id}?view=delivery"}],
+            },
+        ),
+    ])
+    return view
 
 
 def accept_reviewed_risk(
