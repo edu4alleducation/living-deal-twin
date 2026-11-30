@@ -123,6 +123,54 @@ test("deal chat shows one stage action and dates the buyer acceptance", async ({
   await expect(page.getByText("买方接受 · 2026-11-20", { exact: true })).toBeVisible();
 });
 
+test("checklist entries open their matching Twin findings", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000321";
+  const route = `**/api/v1/deals/${dealId}`;
+  const identity = "买方身份核实";
+  const news = "知乎负面新闻 · 买方联系人";
+  const zhihuResult = "发现司法与监管线索，仍需核对。";
+  const deal = await (await page.request.get(`/api/v1/deals/${dealId}`)).json();
+  const findings = [
+    { ...deal.findings[0], id: "00000000-0000-4000-8000-000000000342",
+      check_key: "counterparty_identity", kind: "identity", requirement_id: null,
+      status: "unresolved", explanation: "仍需核对企业登记资料。" },
+    { ...deal.findings[0], id: "00000000-0000-4000-8000-000000000343",
+      check_key: "people_adverse_news", kind: "people_adverse_news", requirement_id: null,
+      status: "unresolved", explanation: zhihuResult, zhihu_search_evidence_id: deal.findings[0].id },
+  ];
+  await page.route(route + "?**", request => request.fulfill({ json: { ...deal, findings } }));
+  await page.route(route + "/delivery", request => request.fulfill({ json: {
+    revision: deal.revision, phase: "review", blockers: [identity], record: {},
+    packet: { items: [
+      { label: identity, finding_id: findings[0].id, checklist_status: "pending" },
+      { label: news, finding_id: findings[1].id, checklist_status: "reference" },
+    ] },
+  } }));
+  await page.route("**/api/v1/chat/conversations", request => request.fulfill({
+    json: { id: chatId, deal_id: dealId, next_cursor: null, items: [{
+      role: "assistant", channel: "web", position: 1, content: "报价前还有核验事项。",
+      details: { sections: [
+        { label: "待处理", text: `• ${identity}` },
+        { label: "参考 · 待确认", text: `• ${news}` },
+      ] },
+    }] },
+  }));
+  await page.route(`**/api/v1/chat/conversations/${chatId}/task-guidance?*`,
+    request => request.fulfill({ json: { text: "请提供企业登记资料。" } }));
+  await page.goto(`/?deal=${dealId}`);
+  await page.getByRole("button", { name: news, exact: true }).click();
+  const detail = page.getByRole("dialog", { name: "商机详情" });
+  await expect(detail.getByRole("button", { name: /知乎负面新闻 · 买方联系人.*参考/ }))
+    .toHaveAttribute("aria-expanded", "true");
+  await expect(detail.getByText(`知乎检索 · ${zhihuResult}`, { exact: true })).toBeVisible();
+  await detail.getByRole("button", { name: "关闭商机概览" }).click();
+  await page.getByRole("button", { name: identity, exact: true }).click();
+  await page.getByRole("button", { name: "查看核验记录", exact: true }).click();
+  await expect(detail.getByRole("button", { name: /买方身份核实.*待处理/ }))
+    .toHaveAttribute("aria-expanded", "true");
+});
+
 test("the task drawer is the homepage entry point for existing deals", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   await page.route("**/api/v1/chat/conversations", route => {

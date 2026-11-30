@@ -189,8 +189,12 @@ function findingPanel(deal: DealDetail, finding: Finding) {
   return "risks";
 }
 
-export function sectionForFinding(deal: DealDetail, checkKey: string | undefined) {
-  const finding = deal.findings.find((item) => item.is_current && item.check_key === checkKey);
+function currentFinding(deal: DealDetail, target: string | undefined) {
+  return deal.findings.find(item => item.is_current && (item.id === target || item.check_key === target));
+}
+
+export function sectionForFinding(deal: DealDetail, target: string | undefined) {
+  const finding = currentFinding(deal, target);
   if (finding) return findingPanel(deal, finding);
 }
 
@@ -378,9 +382,9 @@ export function TwinSection({
     <div className={styles.content}>
       {section === "requirements" && Boolean(deal.purchase_schedule?.length) &&
         <PurchaseSchedule deal={deal} onEvidence={onEvidence} />}
-      {section === "requirements" ? <RequirementsSection deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} onEvaluate={onEvaluateRequirement} nativeEvidence={nativeEvidence} canUpload={canUpload} initialFinding={initialFinding} /> : null}
+      {section === "requirements" ? <RequirementsSection key={initialFinding} deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} onEvaluate={onEvaluateRequirement} nativeEvidence={nativeEvidence} canUpload={canUpload} initialFinding={initialFinding} /> : null}
       {section === "requirements" || section === "risks" || section === "compliance" ? (
-        <FindingCards deal={deal} packet={packet} onEvidence={onEvidence} initialFinding={initialFinding} section={section} />
+        <FindingCards key={initialFinding} deal={deal} packet={packet} onEvidence={onEvidence} initialFinding={initialFinding} section={section} />
       ) : null}
       {section === "evidence" ? (
         <EvidenceSection
@@ -426,7 +430,7 @@ function RequirementsSection({
   onUpload: (id: string) => void;
 }) {
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
-    const initialRequirementId = deal.findings.find((finding) => finding.is_current && finding.check_key === initialFinding)?.requirement_id;
+    const initialRequirementId = currentFinding(deal, initialFinding)?.requirement_id;
     const firstPendingRequirementId = deal.requirements.find((requirement) =>
       !isRequirementHistory(requirement) && requirement.applicability !== "not_applicable" &&
       !requirementSupported(requirement, findingForRequirement(deal, requirement.id)),
@@ -742,7 +746,12 @@ function VerificationDisclosure({ dealId, section, finding, evidenceIds, onEvide
 function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pick<TwinSectionProps, "deal" | "packet" | "onEvidence" | "initialFinding"> & {
   section: "requirements" | "risks" | "compliance";
 }) {
-  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => initialFinding ? new Set([initialFinding]) : new Set());
+  const focusFinding = currentFinding(deal, initialFinding);
+  const focusId = focusFinding?.id;
+  const [expandedIds, setExpandedIds] = useState<Set<string>>(() => focusFinding ? new Set([focusFinding.check_key]) : new Set());
+  useEffect(() => {
+    if (focusId) document.getElementById(`finding-${focusId}`)?.scrollIntoView({ block: "nearest" });
+  }, [focusId]);
   const findings = deal.findings.filter((finding) =>
     finding.is_current && !isRequirementFinding(deal, finding) && findingPanel(deal, finding) === section
       && !(finding.check_key === "market_import" && finding.status === "not_applicable"
@@ -775,7 +784,9 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
     const detailId = `risk-${finding.id}`;
     const evidenceIds = finding.evidence_ids ?? [];
     const explanation = displayBusinessText(finding.explanation);
-    return <article key={finding.check_key} className={styles.riskCard} data-open={open}>
+    const zhihuSummary = newsKeys.has(finding.check_key) && finding.zhihu_search_evidence_id &&
+      explanation && !explanation.includes("知乎");
+    return <article key={finding.check_key} id={`finding-${finding.id}`} className={styles.riskCard} data-open={open}>
       <button type="button" className={styles.riskToggle} aria-expanded={open} aria-controls={detailId}
         onClick={() => setExpandedIds((current) => {
           const next = new Set(current);
@@ -804,7 +815,7 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
       </button>
       <div id={detailId} className={styles.riskDetail} hidden={!open}>
         {open ? <>
-          {explanation ? <p className={styles.explanation}>{explanation}</p> : null}
+          {explanation ? <p className={styles.explanation}>{zhihuSummary ? "知乎检索 · " : ""}{explanation}</p> : null}
           {finding.comparison ? <div className={styles.measurement}>
             <span>观测 {finding.comparison.observed ?? "未提供"}{finding.comparison.unit ? ` ${finding.comparison.unit}` : ""}</span>
             <span className={styles.measurementDivider}>/</span>
@@ -846,7 +857,7 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
         })}
       </div>
       {unassigned.length ? <details className={styles.riskBackground} open={unassigned.some((finding) =>
-        finding.check_key === initialFinding || attention.includes(finding) ||
+        finding.id === focusFinding?.id || attention.includes(finding) ||
         (primary.includes(finding) && finding.status !== "not_applicable" &&
           (finding.status !== "met" || finding.freshness !== "current"))
       ) || undefined}>
@@ -860,7 +871,7 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
     {section === "risks" ? <p className={styles.riskDisclaimer}>筛查结果仅代表所列来源与查询范围，不等于交易方安全保证。</p> : null}
     <div className={styles.riskGrid}>{(section === "requirements" ? findings : [...primary, ...attention]).map(findingCard)}</div>
     {secondary.length ? <details className={styles.riskBackground}
-      open={secondary.some((finding) => finding.check_key === initialFinding) || undefined}>
+      open={secondary.some((finding) => finding.id === focusFinding?.id) || undefined}>
       <summary>其他{sectionCopy[section].title}记录（{secondary.length}）</summary>
       <div className={styles.riskGrid}>{secondary.map(findingCard)}</div>
     </details> : null}

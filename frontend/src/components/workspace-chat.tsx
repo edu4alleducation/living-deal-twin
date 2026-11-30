@@ -71,7 +71,8 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
         <button type="button" aria-label="关闭聊天" onClick={close}>×</button>
       </header>
       <Conversation key={dealId} dealId={dealId} onOpenDeal={id => router.push(`/twins/${id}`)}
-        onViewDeal={section => router.push(`/twins/${dealId}${section ? "?view=delivery" : ""}`)} />
+        onViewDeal={(section, findingId) => router.push(`/twins/${dealId}${
+          findingId ? `?finding=${encodeURIComponent(findingId)}` : section ? "?view=delivery" : ""}`)} />
     </aside>}
   </Chat.Provider>;
 }
@@ -83,9 +84,10 @@ function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: n
   </div>;
 }
 
-function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove }: {
+function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding }: {
   threadId: string; task: string; guidanceId: string; disabled: boolean; onRemove: () => void;
   onApprove?: () => void;
+  onViewFinding?: () => void;
 }) {
   const [guidance, setGuidance] = useState("");
   useEffect(() => {
@@ -103,6 +105,7 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprov
       <div id={guidanceId} className={styles.taskGuidance} role="status">
         {guidance || "正在读取任务要求…"}
       </div>
+      {onViewFinding && <button type="button" className={styles.findingLink} onClick={onViewFinding}>查看核验记录</button>}
       {guidance && onApprove && <div className={styles.taskDecision}>
         <button type="button" disabled={disabled} onClick={onApprove}>批准继续</button>
         <button type="button" disabled={disabled} onClick={onRemove}>暂不批准</button>
@@ -121,7 +124,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
   newChatControl?: HTMLElement | null;
   renamed?: { id: string; title: string } | null;
   onRename?: (chat: { id: string; title: string }) => void;
-  onViewDeal?: (section?: "delivery") => void;
+  onViewDeal?: (section?: "delivery", findingId?: string) => void;
   onEndInspectionReport?: () => void;
   onMutation?: () => void;
   welcome?: ReactNode;
@@ -155,6 +158,16 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     useDeliveryCase(dealId ?? "", revision, Boolean(dealId && threadId));
   const { session } = useSession();
   const screeningCheck = delivery?.screening_tasks?.[task];
+  const findingTargets = new Map<string, string | null>();
+  for (const item of delivery?.packet?.items ?? []) {
+    if (!item.finding_id) continue;
+    findingTargets.set(item.label, findingTargets.has(item.label) ? null : item.finding_id);
+  }
+
+  function openFinding(label: string) {
+    const findingId = findingTargets.get(label);
+    return findingId && onViewDeal ? () => onViewDeal(undefined, findingId) : undefined;
+  }
   const advance = !deliveryError && session?.role && session.role !== "viewer" && delivery
     ? delivery.phase === "review" && !delivery.screening_hold && !delivery.blockers.length ? "批准报价"
       : delivery.phase === "awaiting_buyer" ? "记录买方接受"
@@ -442,7 +455,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
               : <strong className={styles.messageFile}>{filename}</strong>)}
             {!assistant && typeof item.details?.task === "string" &&
               <small className={styles.taskMention}>待处理 · {item.details.task}</small>}
-            {assistant ? <ReplyBody content={item.content} details={item.details}
+            {assistant ? <ReplyBody content={item.content} details={item.details} openFinding={openFinding}
               onTask={dealId && !replying && !reportDelay ? selected => {
                 request.current = null;
                 setTask(selected);
@@ -498,6 +511,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onCompliance, onRest
     <form className={styles.composer} onSubmit={event => { event.preventDefault(); void send(); }}>
       {task && threadId && !reportDelay && <SelectedTask key={task} threadId={threadId} task={task}
         guidanceId={taskGuidanceId} disabled={replying}
+        onViewFinding={openFinding(task)}
         onApprove={screeningCheck && session?.role === "owner" ? () => void approveScreening() : undefined}
         onRemove={() => { request.current = null; setTask(""); }} />}
       {file && <div className={styles.attachment}>{file.name}

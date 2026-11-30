@@ -43,19 +43,30 @@ function textBlocks(content: string): TextBlock[] {
   return blocks;
 }
 
-function ReplyText({ content, onTask }: { content: string; onTask?: (task: string) => void }) {
+function ReplyText({ content, onTask, openFinding }: {
+  content: string; onTask?: (task: string) => void;
+  openFinding?: (label: string) => (() => void) | undefined;
+}) {
   return <div className={styles.replyText}>{textBlocks(content).map((block, index) => {
     if (block.kind === "paragraph") return <p key={index}>{block.lines.join("\n")}</p>;
     const List = block.kind;
     return <List key={index} start={block.start}>
-      {block.lines.map((line, lineIndex) => <li key={lineIndex}>{onTask
-        ? <button type="button" className={styles.pendingTask} onClick={() => onTask(line)}>{line}</button>
-        : line}</li>)}
+      {block.lines.map((line, lineIndex) => {
+        const onClick = onTask ? () => onTask(line) : openFinding?.(line);
+        return <li key={lineIndex}>{onClick
+          ? <button type="button" className={onTask ? styles.pendingTask : styles.findingLink} onClick={onClick}>{line}</button>
+          : line}</li>;
+      })}
     </List>;
   })}</div>;
 }
 
-export function ReplyBody({ content, details, onTask }: { content: string; details: ReplyDetails; onTask?: (task: string) => void }) {
+const linkedSections = new Set(["已核对", "Verified", "已批准继续", "Approved to proceed", "参考 · 待确认", "Reference · Unconfirmed"]);
+
+export function ReplyBody({ content, details, onTask, openFinding }: {
+  content: string; details: ReplyDetails; onTask?: (task: string) => void;
+  openFinding?: (label: string) => (() => void) | undefined;
+}) {
   const sections = Array.isArray(details?.sections)
     ? details.sections.filter((entry): entry is ReplySection => record(entry) && text(entry.text))
     : [];
@@ -66,7 +77,8 @@ export function ReplyBody({ content, details, onTask }: { content: string; detai
     {sections.map((section, index) => <section className={styles.replySection} key={index}>
       {text(section.label) && <h3>{section.label}</h3>}
       <ReplyText content={section.text} onTask={(section.label === "待处理" || section.label === "Still open")
-        && !section.text.startsWith("当前没有") ? onTask : undefined} />
+        && !section.text.startsWith("当前没有") ? onTask : undefined}
+        openFinding={text(section.label) && linkedSections.has(section.label) ? openFinding : undefined} />
     </section>)}
     {steps.length > 0 && <section className={styles.replySection}>
       <h3>下一步</h3>

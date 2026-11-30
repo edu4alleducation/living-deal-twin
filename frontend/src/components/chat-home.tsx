@@ -76,7 +76,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string |
   const [otherQuery, setOtherQuery] = useState("");
   const [renameTarget, setRenameTarget] = useState<{ id: string; title: string } | null>(null);
   const [renamed, setRenamed] = useState<{ id: string; title: string } | null>(null);
-  const [overviewOpen, setOverviewOpen] = useState<false | "overview" | "delivery">(false);
+  const [overviewOpen, setOverviewOpen] = useState<{ section?: "delivery"; findingId?: string } | null>(null);
   const [intake, setIntake] = useState<{ file?: File }>();
 
   useEffect(() => {
@@ -206,7 +206,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string |
       <div className={styles.chat} ref={composer} hidden={Boolean(intake)} aria-label="知球对话">
         <Conversation key={dealId ?? savedId ?? "home"} dealId={dealId} savedId={savedId}
           newChatControl={intake ? null : newChatControl}
-          renamed={renamed} onRename={setRenameTarget} onViewDeal={section => setOverviewOpen(section ?? "overview")}
+          renamed={renamed} onRename={setRenameTarget} onViewDeal={(section, findingId) => setOverviewOpen({ section, findingId })}
           onEndInspectionReport={inspectionReport ? () => router.replace(`/?deal=${dealId}`, { scroll: false }) : undefined}
           onRestart={dealId || savedId ? () => router.replace("/", { scroll: false }) : undefined}
           onMutation={retry}
@@ -321,7 +321,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string |
         setRenamed(chat);
         setChats(current => current?.map(item => item.id === chat.id ? { ...item, title: chat.title } : item) ?? null);
       }} />}
-    {overviewOpen && dealId && <DealOverviewDialog id={dealId} initialDelivery={overviewOpen === "delivery"}
-      onClose={() => setOverviewOpen(false)} />}
+    {overviewOpen && dealId && <DealOverviewDialog id={dealId} initialDelivery={overviewOpen.section === "delivery"}
+      initialFinding={overviewOpen.findingId} onClose={() => setOverviewOpen(null)} />}
   </div>;
 }

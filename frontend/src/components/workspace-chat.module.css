@@ -105,6 +105,17 @@
 .replySection h3 { margin: 0; color: #f3f8ff; font-size: .875rem; font-weight: 650; }
 .pendingTask { color: inherit; text-align: left; background: none; border: 0; padding: 0; cursor: pointer; }
 .pendingTask:hover, .pendingTask:focus-visible { color: #f7cf75; text-decoration: underline; }
+.reply .findingLink, .selectedTask .findingLink {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  color: #b9dbff;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
+.findingLink:hover, .findingLink:focus-visible { text-decoration-thickness: 2px; }
+.selectedTask .findingLink { margin-top: .35rem; }
 .taskMention { color: #f7cf75; overflow-wrap: anywhere; }
 .orderAcceptance {
   display: flex;
