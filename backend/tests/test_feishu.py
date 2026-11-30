@@ -3627,20 +3627,34 @@ def test_web_deal_can_link_later_without_exporting_private_chat(webhooks):
     settings.feishu_document_agent = True
     assert client.put("/api/v1/chat/feishu", json={"connected": False}).status_code == 200
     web = client.post("/api/v1/chat/conversations", json={"deal_id": deal_id}).json()
+    personal = client.post("/api/v1/chat/conversations/new-home").json()
     assert client.post(f"/api/v1/chat/feishu/deals/{deal_id}", json={}).status_code == 409
     assert client.put("/api/v1/chat/feishu", json={"connected": True}).status_code == 409
     with sessions.begin() as db:
         workspace = db.get(Workspace, settings.feishu_workspace_id)
         workspace.setup = {**workspace.setup, "feishu_connection_enabled": True}
+        db.add_all([
+            ConversationMessage(
+                conversation_id=uuid.UUID(web["id"]), request_key="older-deal-reply",
+                role="assistant", channel="web", content="Earlier answer in the deal.",
+            ),
+            ConversationMessage(
+                conversation_id=uuid.UUID(personal["id"]), request_key="private-reply",
+                role="assistant", channel="web", content="Private answer outside the deal.",
+            ),
+        ])
     assert deliveries == []
     for _ in range(2):
         queued = client.post(f"/api/v1/chat/feishu/deals/{deal_id}", json={})
         assert queued.status_code == 202
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).status_code == 200
-    assert len(deliveries) == 1
+    assert len(deliveries) == 2
     assert client.get(f"/api/v1/chat/feishu/deals/{deal_id}").json()["linked"]
-    assert client.get(f"/api/v1/chat/conversations/{web['id']}").json()["items"][0]["channel"] == "feishu"
+    items = client.get(f"/api/v1/chat/conversations/{web['id']}").json()["items"]
+    assert [item["channel"] for item in items] == ["web", "feishu"]
     parent = "om_" + deliveries[0]["uuid"]
+    assert deliveries[1]["reply_to"] == parent
+    assert json.loads(deliveries[1]["content"])["text"] == "Earlier answer in the deal."
     event = _message("linked-question", {"text": "/summary 请看这个商机"})
     event["event"]["message"]["root_id"] = parent
     event["event"]["message"]["parent_id"] = parent

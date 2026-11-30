@@ -250,7 +250,25 @@ def link(
         context["previous_handoff"] = str(last_handoff.event_key)
     if reply_to:
         context.update({"reply_to": reply_to, "linked_root": reply_to})
-    return _enqueue_outbound(db, anchor, HANDOFF, context)
+    event_key = _enqueue_outbound(db, anchor, HANDOFF, context)
+    thread = db.scalars(select(FeishuInbox).where(FeishuInbox.event_key == event_key)).one()
+    db.flush()
+    history = db.scalars(
+        select(ConversationMessage)
+        .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
+        .where(
+            Conversation.workspace_id == workspace.id,
+            Conversation.deal_id == deal.id,
+            Conversation.owner_id.is_(None),
+            ConversationMessage.channel == "web",
+            ConversationMessage.role.in_(("user", "assistant")),
+            ConversationMessage.pending_at.is_(None),
+        )
+        .order_by(ConversationMessage.position)
+    )
+    for message in history:
+        queue_message(db, thread, message)
+    return event_key
 
 
 def mirror(db: Session, actor: Identity, job: FeishuInbox, deal_id: UUID | None) -> None:
