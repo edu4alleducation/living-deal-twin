@@ -70,6 +70,7 @@ def feed(db, row, actor, before=None):
     slots = conversations.mascot_slots(db, row.workspace_id, [row.deal_id] if row.deal_id else [])
     first = conversations.first_user_message(db, row.id) if row.owner_id else None
     rows, cursor = conversations.messages(db, row, before)
+    refreshed = _refresh_legacy_checklist(db, row, actor, rows) if row.deal_id and before is None else {}
     labels = {
         label for item in rows for label in _pending_labels(item.details)
     } if row.deal_id else set()
@@ -106,7 +107,7 @@ def feed(db, row, actor, before=None):
                        and item.request_key.endswith(":delivery.buyer_confirmed") else {}),
                     **{
                         key: value for key, value in _linked_checklist(
-                            item.details, row.deal_id, aliases, manuals, check_keys,
+                            refreshed.get(item.position, item.details), row.deal_id, aliases, manuals, check_keys,
                         ).items()
                         if key not in {
                             "action_proposal", "action_question", "chat_title",
@@ -121,6 +122,44 @@ def feed(db, row, actor, before=None):
             for item in rows
         ],
     )
+
+
+def _refresh_legacy_checklist(db, row, actor, messages):
+    """Show current checklist data when the newest checklist uses the old news labels."""
+    legacy_news = {
+        "买方企业负面新闻", "买方联系人负面新闻", "买方企业负面新闻与监管记录", "买方负责人公开记录",
+    }
+    checklist_labels = {"已核对", "待处理", "已批准继续", "参考 · 待确认"}
+    for item in reversed(messages):
+        if item.role != "assistant":
+            continue
+        sections = item.details.get("sections", [])
+        headings = {section.get("label") for section in sections}
+        if not {"已核对", "待处理"}.issubset(headings):
+            if {"Verified", "Still open"}.issubset(headings):
+                break
+            continue
+        if not any(
+            line.removeprefix("• ") in legacy_news
+            for section in sections if section.get("label") in checklist_labels
+            for line in section["text"].splitlines()
+        ):
+            break
+        from app.integrations.feishu_workspace_answers import progress_checklist
+        from app.services.delivery import case_view
+
+        deal = _get_deal(db, actor, row.deal_id)
+        view = case_view(db, deal)
+        if view.packet is None:
+            break
+        return {item.position: {
+            **item.details,
+            "sections": [
+                *({"label": label, "text": text} for label, text in progress_checklist(view)),
+                *(section for section in sections if section.get("label") not in checklist_labels),
+            ],
+        }}
+    return {}
 
 
 def _report_aliases(db, row, titles):

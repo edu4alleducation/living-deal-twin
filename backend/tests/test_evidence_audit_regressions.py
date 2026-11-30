@@ -746,6 +746,41 @@ def test_screening_approval_leaves_other_checks_pending(webhooks):
     assert response.status_code == 409
 
 
+def test_latest_legacy_checklist_shows_current_zhihu_findings_without_rewriting_history(webhooks):
+    from uuid import UUID
+    from app.db.conversations import ConversationMessage
+
+    client, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check("adverse_news", "adverse_news", "met", "No company leads."),
+            Check("people_adverse_news", "people_adverse_news", "unresolved", "Person news lead."),
+            Check("counterparty_identity", "identity", "unresolved", "Identity requires review."),
+        ])
+        deal_id = str(deal.id)
+    route = "/api/v1/chat/conversations"
+    thread = UUID(client.post(route, json={"deal_id": deal_id}).json()["id"])
+    original = [
+        {"label": "已核对", "text": "• 买方企业负面新闻"},
+        {"label": "待处理", "text": "• 买方身份核实"},
+    ]
+    with sessions.begin() as db:
+        db.add_all([
+            ConversationMessage(conversation_id=thread, role="assistant", content="报价前还有核验事项。",
+                                request_key=f"legacy-{index}", details={"sections": original})
+            for index in range(2)
+        ])
+    older, newest = client.get(f"{route}/{thread}").json()["items"]
+    assert older["details"]["sections"] == original
+    sections = {section["label"]: section["text"] for section in newest["details"]["sections"]}
+    assert "知乎负面新闻 · 买方企业" in sections["已核对"]
+    assert "知乎负面新闻 · 买方联系人" in sections["参考 · 待确认"]
+    assert "买方身份核实" in sections["待处理"]
+    with sessions() as db:
+        newest_row = db.get(ConversationMessage, newest["position"])
+        assert newest_row.details["sections"] == original
+
+
 def test_deal_checklists_merge_linked_report_actions_and_keep_standalone_evidence(webhooks):
     from app.db.conversations import ConversationMessage
 
