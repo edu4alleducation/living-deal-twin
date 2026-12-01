@@ -24,9 +24,13 @@ type DropdownProps = {
   searchable?: boolean;
   disabled?: boolean;
   required?: boolean;
+  selectedValues?: readonly string[];
+  customOption?: (query: string) => DropdownOption | undefined;
 };
 
-export function Dropdown({ id, label, value, options, onChange, className, searchable, disabled, required }: DropdownProps) {
+export function Dropdown({
+  id, label, value, options, onChange, className, searchable, disabled, required, selectedValues, customOption,
+}: DropdownProps) {
   const listId = useId();
   const root = useRef<HTMLSpanElement>(null);
   const control = useRef<HTMLInputElement | HTMLButtonElement>(null);
@@ -38,8 +42,10 @@ export function Dropdown({ id, label, value, options, onChange, className, searc
   const expanded = open && !disabled;
   const term = query.trim().toLowerCase();
   const selected = options.find(option => option.value === value) ?? (searchable ? undefined : options[0]);
-  const visibleOptions = term ? options.filter(option =>
+  const matches = term ? options.filter(option =>
     [option.label, option.value, ...(option.terms ?? [])].some(item => item.toLowerCase().includes(term))) : options;
+  const custom = term && !options.some(option => option.value.toLowerCase() === term) ? customOption?.(query.trim()) : undefined;
+  const visibleOptions = custom ? [...matches, custom] : matches;
   const activeIndex = visibleOptions.findIndex(option => option.value === activeValue && !option.disabled);
 
   function close() {
@@ -108,7 +114,10 @@ export function Dropdown({ id, label, value, options, onChange, className, searc
     if (disabled || option.disabled) return;
     control.current?.focus();
     if (searchable || option.value !== value) onChange(option.value);
-    close();
+    if (selectedValues) {
+      setQuery("");
+      setActiveValue(null);
+    } else close();
   }
 
   function openMenu() {
@@ -202,14 +211,17 @@ export function Dropdown({ id, label, value, options, onChange, className, searc
         else openMenu();
       }}><span className={styles.value} data-stage-tone={selected?.tone} lang={selected?.lang}>{selectedLabel}</span></button>}
     <span className={styles.chevron} aria-hidden="true"><Icon name="chevron" size={14} /></span>
-    {expanded ? <span ref={menu} id={listId} role="listbox" aria-label={label} popover="manual" className={styles.options}>
+    {expanded ? <span ref={menu} id={listId} role="listbox" aria-label={label}
+      aria-multiselectable={selectedValues ? true : undefined} popover="manual" className={styles.options}>
       {visibleOptions.length ? visibleOptions.map((option, index) => <span key={option.value} id={`${listId}-${index}`}
-        role="option" aria-selected={option.value === selected?.value} aria-disabled={option.disabled} data-active={index === activeIndex}
+        role="option" aria-selected={selectedValues ? selectedValues.includes(option.value) : option.value === selected?.value}
+        aria-disabled={option.disabled} data-active={index === activeIndex}
         lang={option.lang} data-stage-tone={option.tone} onMouseDown={event => event.preventDefault()} onClick={event => {
           event.preventDefault();
           choose(option);
         }}>
         {option.flag ? <span aria-hidden="true" className={styles.optionFlag}>{option.flag}</span> : null}{option.label}
+        {selectedValues?.includes(option.value) ? <span aria-hidden="true"> ✓</span> : null}
       </span>) : <span className={styles.empty}>无匹配项</span>}
     </span> : null}
   </span>;

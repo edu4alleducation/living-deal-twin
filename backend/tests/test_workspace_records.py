@@ -118,6 +118,12 @@ def test_own_company_profile_persists_industries_and_clears_optional_details(web
     assert profile["jurisdiction"] == "CN"
     assert profile["profile_details"]["industry"]["value"] == "消防设备\n工业机械"
     assert "website" not in profile["profile_details"]
+    payload.update(revision=cleared.json()["revision"], clear_fields=["industry"])
+    cleared_industry = client.post(f"{PATH}/company", json=payload)
+    assert cleared_industry.status_code == 200, cleared_industry.text
+    assert "industry" not in cleared_industry.json()["fields"]
+    profile = client.get("/api/v1/knowledge").json()["manufacturer"]["profile_details"]
+    assert profile["industry"] == {"value": "", "sources": []}
 
 
 def test_product_match_is_manufacturer_scoped_and_updates_catalog(webhooks):

@@ -105,23 +105,27 @@
   outline-offset: 2px;
 }
 
-.industryOptions {
+.industryPicker {
   display: grid;
   gap: 0.375rem;
-  padding-block: 0.25rem;
 }
 
-.industryOptions label {
+.industrySelection {
   display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  cursor: pointer;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--muted, #a9c1de);
+  font-size: 0.875rem;
 }
 
-.industryOptions input {
-  width: 1rem;
-  height: 1rem;
-  accent-color: #0874ef;
+.industrySelection span { overflow-wrap: anywhere; }
+.industrySelection button {
+  flex: none;
+  color: #a7d6ff;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }
 
 .additionalFields {

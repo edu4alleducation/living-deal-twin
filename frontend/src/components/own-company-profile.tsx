@@ -12,7 +12,19 @@ import type { WorkspaceRecord } from "@/lib/product-api/workspace-records";
 
 import styles from "./own-company.module.css";
 
-const industries = ["消防设备", "电气设备", "工业机械", "纺织品"];
+const defaultIndustries = ["消防设备", "电气设备", "工业机械"];
+const industries = [
+  ...defaultIndustries,
+  "农业", "林业", "畜牧业", "渔业", "采矿", "石油与天然气", "食品与饮料", "纺织品", "服装与鞋履", "皮革制品",
+  "木材与家具", "纸品与印刷", "包装", "化工", "塑料与橡胶", "化妆品与个人护理", "医药", "医疗器械", "生物技术",
+  "陶瓷与玻璃", "钢铁与有色金属", "金属制品", "汽车与零部件", "轨道交通", "船舶与海工", "航空航天",
+  "半导体", "电子元器件", "消费电子", "家用电器", "仪器仪表", "工业自动化", "机器人", "安防设备",
+  "泵阀与流体设备", "建筑与工程", "建筑材料", "房地产", "电力", "新能源", "电池与储能", "水务与环保",
+  "批发与零售", "跨境电商", "物流与仓储", "货运代理与报关", "交通运输", "酒店与餐饮", "旅游",
+  "软件与信息技术", "通信", "金融", "保险", "法律与会计", "咨询与专业服务", "科研与技术服务",
+  "人力资源", "教育与培训", "医疗与公共卫生", "养老与社会服务", "文化与传媒", "体育与娱乐",
+  "公共管理", "非营利组织", "维修与生活服务",
+];
 const profileFields = ["industry", "website", "phone", "email", "address", "registration"] as const;
 type ProfileField = (typeof profileFields)[number];
 type Draft = Record<ProfileField | "name" | "jurisdiction" | "description", string>;
@@ -29,7 +41,8 @@ const countryOptions = countryCodes.map(countryOption);
 
 function profileValues(manufacturer: CompanySummary, record?: WorkspaceRecord): Draft {
   const fields = Object.fromEntries(profileFields.map(field => [
-    field, record?.fields[field] ?? manufacturer.profile_details?.[field]?.value ?? "",
+    field, record?.fields[field] ?? manufacturer.profile_details?.[field]?.value
+      ?? (field === "industry" && record ? defaultIndustries.join("\n") : ""),
   ])) as Record<ProfileField, string>;
   return {
     ...fields,
@@ -55,7 +68,8 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
   const [error, setError] = useState<string | null>(null);
   const values = edit?.draft ?? (saved?.previous === manufacturer ? saved.values : profileValues(manufacturer));
   const selectedIndustries = industryValues(values.industry);
-  const industryOptions = [...new Set([...industries, ...industryValues(edit?.initial.industry ?? "")])];
+  const industryOptions = [...new Set([...industries, ...industryValues(edit?.initial.industry ?? ""), ...selectedIndustries])];
+  const industryLimit = 500;
 
   async function startEdit() {
     setBusy(true);
@@ -140,13 +154,22 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
         </div>
         <fieldset className={styles.field}>
           <legend>行业</legend>
-          {edit ? <div className={styles.industryOptions}>
-            {industryOptions.map(industry => <label key={industry}>
-              <input type="checkbox" checked={selectedIndustries.includes(industry)} onChange={event => change("industry",
-                (event.target.checked ? [...selectedIndustries, industry] : selectedIndustries.filter(value => value !== industry)).join("\n"),
-              )} />
-              {industry}
-            </label>)}
+          {edit ? <div className={styles.industryPicker}>
+            <Dropdown label="搜索或选择行业" value="" searchable disabled={busy} selectedValues={selectedIndustries}
+              options={industryOptions.map(industry => ({
+                value: industry, label: industry,
+                disabled: !selectedIndustries.includes(industry)
+                  && [...selectedIndustries, industry].join("\n").length > industryLimit,
+              }))}
+              customOption={query => query.length <= 60 && !/[、,，]/.test(query)
+                && [...selectedIndustries, query].join("\n").length <= industryLimit
+                ? { value: query, label: `添加「${query}」` } : undefined}
+              onChange={industry => change("industry", (selectedIndustries.includes(industry)
+                ? selectedIndustries.filter(value => value !== industry) : [...selectedIndustries, industry]).join("\n"))} />
+            {selectedIndustries.length > 0 && <div className={styles.industrySelection}>
+              <span>{selectedIndustries.join("、")}</span>
+              <button type="button" onClick={() => change("industry", "")}>清空</button>
+            </div>}
           </div> : <span>{selectedIndustries.join("、") || "—"}</span>}
         </fieldset>
         {edit || values.description ? <div className={styles.field}>

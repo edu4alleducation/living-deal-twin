@@ -175,3 +175,65 @@ test("the company profile edits its description while keeping hidden fields inta
   await expect(profile.getByRole("button", { name: "编辑", exact: true })).toBeVisible();
   await expect(profile.getByText("生产工业泵、消防供水设备与控制柜")).toBeVisible();
 });
+
+test("the industry multiselect starts with demo industries and can save a custom industry", async ({ page }) => {
+  const session = await (await page.request.get("/api/v1/session")).json();
+  const knowledge = await (await page.request.get("/api/v1/knowledge")).json();
+  const jsonHeaders = { "x-data-source": "backend" };
+  let industry: string | undefined;
+  let revision = 1;
+  await page.route("**/api/v1/session", route => route.fulfill({
+    json: { ...session, role: "owner" }, headers: jsonHeaders,
+  }));
+  await page.route("**/api/v1/knowledge", route => route.fulfill({
+    json: { ...knowledge, manufacturer: { ...knowledge.manufacturer,
+      profile_details: industry === undefined ? {} : { industry: { value: industry } },
+    } }, headers: jsonHeaders,
+  }));
+  const record = () => ({
+    id: knowledge.manufacturer.id, revision, name: knowledge.manufacturer.legal_name,
+    jurisdiction: "CN", fields: industry ? { industry } : {},
+  });
+  await page.route("**/api/v1/workspace/records/company/*", route => route.fulfill({ json: record() }));
+  await page.route("**/api/v1/workspace/records/company", route => {
+    const body = route.request().postDataJSON();
+    if (revision === 1) {
+      expect(body.fields.industry).toBe("航空航天\n海底机器人维护");
+      industry = body.fields.industry;
+    } else {
+      expect(body.clear_fields).toEqual(["industry"]);
+      industry = "";
+    }
+    revision += 1;
+    return route.fulfill({ json: record() });
+  });
+  await page.goto("/knowledge");
+  const profile = page.getByRole("complementary", { name: "公司档案" });
+  const edit = profile.getByRole("button", { name: "编辑", exact: true });
+  const picker = profile.getByRole("combobox", { name: "搜索或选择行业" });
+  const clear = profile.getByRole("button", { name: "清空", exact: true });
+  const save = profile.getByRole("button", { name: "保存", exact: true });
+  await edit.click();
+  await picker.click();
+  const options = page.getByRole("listbox", { name: "搜索或选择行业" });
+  await expect(options).toHaveAttribute("aria-multiselectable", "true");
+  await expect(options.getByRole("option", { selected: true })).toHaveCount(3);
+  for (const name of ["消防设备", "电气设备", "工业机械"]) {
+    await expect(options.getByRole("option", { name, exact: true })).toHaveAttribute("aria-selected", "true");
+  }
+  await picker.press("Escape");
+  await clear.click();
+  await picker.fill("航空");
+  await options.getByRole("option", { name: "航空航天", exact: true }).click();
+  await picker.fill("海底机器人维护");
+  await picker.press("Enter");
+  await picker.press("Escape");
+  await save.click();
+  await expect(profile.getByText("航空航天、海底机器人维护")).toBeVisible();
+  await edit.click();
+  await clear.click();
+  await save.click();
+  await edit.click();
+  await picker.click();
+  await expect(options.getByRole("option", { selected: true })).toHaveCount(0);
+});

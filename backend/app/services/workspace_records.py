@@ -319,7 +319,10 @@ def confirm(
     if isinstance(row, Company) and row.is_our_company:
         profile = dict(setup.get("profile", {}))
         for key in cleared_fields:
-            profile.pop(key, None)
+            if key == "industry":
+                profile[key] = {"value": "", "sources": []}
+            else:
+                profile.pop(key, None)
         for key, value in body.fields.items():
             profile[key] = {
                 "value": value,
