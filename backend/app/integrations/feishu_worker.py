@@ -14,6 +14,7 @@ from app.db.session import SessionLocal
 from app.integrations.feishu import drain_pending
 from app.integrations.feishu_http import open_feishu_http
 from app.integrations.providers import ProviderClient
+from app.services.compliance_retry import process_one as process_compliance_retry
 from app.services.conversation_worker import process_one as process_chat
 from app.services.evidence_investigation import process_one
 from app.services.monitoring import enqueue_readiness_escalations
@@ -25,7 +26,8 @@ def investigate_once(settings) -> bool:
         provider = ProviderClient(client, settings)
         evidence = process_one(session, settings, provider)
         chat = process_chat(session, settings, provider)
-        return evidence or chat
+        compliance = process_compliance_retry(session, provider)
+        return evidence or chat or compliance
 
 
 def main() -> None:

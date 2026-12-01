@@ -3,6 +3,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
+import pytest
+
 from app.integrations import feishu_workspace_answers
 from app.services import conversation_worker, deal_assistant
 from tests.test_feishu import _text_pdf
@@ -32,6 +34,28 @@ def test_attachment_question_reads_pdf_and_does_not_enter_intake(monkeypatch):
     )
     assert result.text == "The PDF specifies 12 units."
     assert result.details == {"sections": [{"label": "Attachment evidence", "text": "• sample.pdf · page 1"}]}
+
+
+
+@pytest.mark.parametrize("request_text", [
+    "Can you register this inquiry and tell me which documents are needed?",
+    "Können Sie die Anfrage erfassen und prüfen, welche Unterlagen nötig sind?",
+    "能幫我開個商機，再確認買方要哪些資料嗎？",
+])
+def test_attachment_intake_can_also_request_an_answer(monkeypatch, request_text):
+    monkeypatch.setattr(deal_assistant, "require_editor", lambda _actor: None)
+    monkeypatch.setattr(deal_assistant.workspace_chat_actions, "prepare_pdf", lambda *args, **kwargs: None)
+
+    def upload(*args, attachment_note, **kwargs):
+        assert attachment_note == request_text
+        return deal_assistant.AssistantReply("Draft")
+
+    monkeypatch.setattr(deal_assistant, "upload", upload)
+    result = deal_assistant.reply(
+        None, None, None, None, deal=None, text=request_text, request_id=uuid4(),
+        attachment=("enquiry.pdf", b"example"), workspace=None, allow_workspace_action=True,
+    )
+    assert result.text == "Draft"
 
 
 def test_workspace_retrieval_uses_same_recovery_and_context_in_both_channels(monkeypatch):

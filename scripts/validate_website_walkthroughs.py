@@ -381,37 +381,36 @@ def confirm_order(replay, deal_id, reason):
     return replay.decision(deal_id, "confirm_buyer", reason)
 
 
-def review_trade_before_order(replay, deal_id, reference, registration, commodity):
+def review_trade_before_order(replay, deal_id, reference):
     route = f"{PREFIX}/deals/{deal_id}/delivery"
-    for key, label, suffix, value in (
-        ("counterparty_identity", "买方身份核实", "buyer-registration",
-         {"registration_number": registration}),
-        ("market_export", "出口合规", "export-review", {"commodity_code": commodity}),
-        ("market_import", "进口合规", "import-review", {"commodity_code": commodity}),
+    for key, suffix in (
+        ("counterparty_identity", "buyer-registration"),
+        ("market_export", "export-review"),
+        ("market_import", "import-review"),
     ):
         state = replay.request("GET", route)
-        if label not in state["blockers"]:
+        review = next((row for row in state["trade_reviews"] if row["key"] == key), None)
+        if review is None or review["status"] == "met":
             continue
-        filename = f"{reference}-{suffix}.pdf"
-        state = replay.request(
-            "POST", f"{route}/trade/{key}/evidence",
-            data={"base_revision": state["revision"]}, files=replay.file(filename),
-        )
-        item = next(row for row in state["trade_reviews"] if row["key"] == key)
-        if label not in state["blockers"] or not item["document_id"]:
-            raise RuntimeError(f"{filename} must require a separate review decision.")
-        reviewed = replay.request(
-            "POST", f"{route}/trade/{key}/decision",
-            json={
-                "base_revision": state["revision"], "document_id": item["document_id"],
-                "decision": "accept", "reason": f"已按本批货物核对 {filename} 所列资料及交接范围。",
-                **value,
-            },
-        )
-        if label in reviewed["blockers"]:
-            raise RuntimeError(f"{label} remained pending after its recorded review.")
-
-    replay.review_news(deal_id)
+        if not review["document_id"]:
+            state = replay.request(
+                "POST", f"{route}/trade/{key}/evidence",
+                data={"base_revision": state["revision"]},
+                files=replay.file(f"{reference}-{suffix}.pdf"),
+            )
+            review = next((row for row in state["trade_reviews"] if row["key"] == key), None)
+        if review is None or review["status"] == "met":
+            continue
+        if not review["document_id"]:
+            raise RuntimeError(f"No review or verified result for {reference}-{suffix}.pdf.")
+        preview = replay.request("GET", f"{route}/trade/{key}/evidence/{review['document_id']}/preview")
+        if preview["can_accept"]:
+            replay.request(
+                "POST", f"{route}/trade/{key}/decision",
+                json={"base_revision": state["revision"], "document_id": review["document_id"],
+                      "decision": "accept"},
+            )
+    return replay.request("GET", route)
 
 
 def verify_singapore_receipts(replay, deal_id, checks):
@@ -426,8 +425,14 @@ def verify_singapore_receipts(replay, deal_id, checks):
         "PO-118 买方确认六台控制柜，分两批各三台，另行报价的继电器包不订购。",
     )
 
+    state = review_trade_before_order(replay, deal_id, "PP-26073")
+    if state["blockers"]:
+        if state["record"]["order"] or state["phase"] != "review":
+            raise RuntimeError("An unresolved Singapore compliance check failed to hold the order.")
+        return {"accepted_scope_source": scope_document, "phase": state["phase"],
+                "remaining_blockers": state["blockers"]}
+
     def confirm():
-        review_trade_before_order(replay, deal_id, "PP-26073", "202611839K", "853710")
         return confirm_order(replay, deal_id, "按 PO-118 记录买方接受；单独报价的继电器包不订购。")[
             "phase"
         ]

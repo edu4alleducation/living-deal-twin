@@ -488,3 +488,73 @@ def test_zhihu_transient_rate_limit_keeps_existing_retry_behavior():
         client.zhihu("test", 1, global_search=True, defer_rate_limit=True)
     assert error.value.retry_after == 45
     assert requests == ["Bearer throttle-primary"]
+
+
+def test_ambiguous_zhida_throttle_uses_daily_quota_and_keeps_search_available(monkeypatch):
+    from datetime import UTC, date, datetime
+
+    today = date(2026, 11, 29)
+    monkeypatch.setattr("app.integrations.providers._zhihu_quota_day", lambda: today)
+    calls = []
+
+    def respond(request):
+        endpoint = request.url.path
+        calls.append(endpoint)
+        if endpoint == "/api/v1/quota":
+            assert request.url.params["APIIDs"] == "zhida_openai"
+            return httpx.Response(200, json={"Code": 0, "Data": [
+                {"APIID": "zhida_openai", "RemainingQuota": 0},
+            ]})
+        if endpoint.endswith("zhihu_search"):
+            return httpx.Response(200, json={"Code": 0, "Data": {"Items": []}})
+        return httpx.Response(200, json={"Code": 30001})
+
+    client = providers(respond, zhihu_access_secret=SecretStr("ambiguous-daily-quota"))
+    from app.integrations.providers import ProviderQuotaExceeded
+
+    for _ in range(2):
+        with pytest.raises(ProviderQuotaExceeded):
+            client.zhida_completion("zhida-fast-1p5", "Greet", "hello")
+    with monkeypatch.context() as scoped:
+        class Clock(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime(2026, 11, 29, 10, tzinfo=UTC).astimezone(tz)
+        scoped.setattr("app.integrations.providers.datetime", Clock)
+        assert client.zhihu_retry_at("zhida_openai") == datetime(2026, 11, 29, 16, tzinfo=UTC)
+    assert client.zhihu("test", 1).status == "no_results"
+    assert calls == ["/v1/chat/completions", "/api/v1/quota", "/api/v1/content/zhihu_search"]
+
+
+def test_zhida_retry_after_prevents_calls_until_cooldown_ends(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from app.integrations.providers import ProviderRateLimit
+
+    now = datetime(2026, 11, 29, 10, tzinfo=UTC)
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now.astimezone(tz)
+
+    monkeypatch.setattr("app.integrations.providers.datetime", Clock)
+    calls = []
+
+    def respond(request):
+        calls.append(request.url.path)
+        if len(calls) == 1:
+            return httpx.Response(429, headers={"Retry-After": "90"})
+        return httpx.Response(200, json={"choices": [
+            {"finish_reason": "stop", "message": {"content": "你好"}},
+        ]})
+
+    client = providers(respond, zhihu_access_secret=SecretStr("transient-model-throttle"))
+    for _ in range(2):
+        with pytest.raises(ProviderRateLimit):
+            client.zhida_completion("zhida-fast-1p5", "Greet", "hello")
+    assert client.zhihu_retry_at("zhida_openai") == now + timedelta(seconds=90)
+    assert calls == ["/v1/chat/completions"]
+    now += timedelta(seconds=91)
+    assert client.zhida_completion("zhida-fast-1p5", "Greet", "hello") == "你好"
+    assert calls == ["/v1/chat/completions", "/v1/chat/completions"]

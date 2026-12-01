@@ -223,6 +223,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   welcome?: ReactNode;
 }) {
   const [feed, setFeed] = useState<Feed | null>(null);
+  const [observedDeal, setObservedDeal] = useState<{ id: string; revision: number }>();
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -251,7 +252,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     ?.details?.checklist_revision;
   const replyRevision = lastAnswer?.details?.revision;
   const revision = Math.max(typeof checklistRevision === "number" ? checklistRevision : 0,
-    typeof replyRevision === "number" ? replyRevision : 0) || undefined;
+    typeof replyRevision === "number" ? replyRevision : 0,
+    observedDeal && observedDeal.id === dealId ? observedDeal.revision : 0) || undefined;
   const { data: delivery, setData: setDelivery, retry: retryDelivery, error: deliveryError } =
     useDeliveryCase(dealId ?? "", revision, Boolean(dealId && threadId));
   const { session } = useSession();
@@ -430,8 +432,17 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   useEffect(() => {
     if (!threadId || busy) return;
     let current = true;
+    let checkingRevision = false;
     const refresh = () => {
       if (document.visibilityState !== "visible") return;
+      if (dealId && !checkingRevision) {
+        checkingRevision = true;
+        void productApi.getDealRevision(dealId).then(result => {
+          if (current) setObservedDeal(previous =>
+            previous?.id === dealId && previous.revision >= result.revision
+              ? previous : { id: dealId, revision: result.revision });
+        }).catch(() => undefined).finally(() => { checkingRevision = false; });
+      }
       void productApi.getConversation(threadId).then(result => {
         if (!current) return;
         const answer = tradeUploadAnswer(result, pendingTradeUpload.current);
@@ -458,7 +469,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [threadId, busy]);
+  }, [dealId, threadId, busy]);
 
   useEffect(() => {
     const position = feed?.items.at(-1)?.position ?? 0;
@@ -620,9 +631,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     : undefined;
   const discoveryChecklist = dealId ? visibleItems?.findLast(item =>
     item.role === "assistant" && typeof item.details?.checklist_revision === "number") : undefined;
-  const candidates = discoveryChecklist?.details?.compliance_discoveries ?? delivery?.packet?.compliance_discoveries;
+  const discoveryRevision = discoveryChecklist?.details?.checklist_revision;
+  const candidates = delivery && (typeof discoveryRevision !== "number" || delivery.revision >= discoveryRevision)
+    ? delivery.packet?.compliance_discoveries
+    : discoveryChecklist?.details?.compliance_discoveries;
   const pendingDiscoveries = dealId && Boolean(Array.isArray(candidates) && candidates.length) &&
-    <PendingDiscoveries candidates={candidates} disabled={replying || busy || !delivery}
+    <PendingDiscoveries candidates={candidates}
+      disabled={replying || busy || !delivery || (revision !== undefined && delivery.revision < revision)}
       onDecision={complianceDecision} />;
   const home = Boolean(welcome);
   const chatTitle = renamed && renamed.id === threadId ? renamed.title : feed?.title || "新对话";

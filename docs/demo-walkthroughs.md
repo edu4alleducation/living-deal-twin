@@ -13,6 +13,12 @@ Generate the [portfolio packet](../scripts/build_portfolio_replay.py) and the [w
 
 All commercial documents are for fictional transactions. The screening cases use a real public name in a simulated contact field to exercise the lookup. Never present the match as evidence of a real transaction or send demo correspondence to external recipients.
 
+## When Zhihu finds a new compliance requirement
+
+Known requirements should appear in **待处理** automatically when the route and product make them relevant. Look in **待采纳** for a new Zhihu lead. Open the source and check the requirement, location, and any evidence named in the excerpt. Select **采纳** to save the rule and link in **全球合规** and create a shipment follow-up.
+
+Open the new task to see what to request. Ask the responsible party to confirm whether the rule applies to this shipment and provide any named document. Upload their written reply with the supporting document as a PDF on that task. Review it before marking the check complete. If the source names no specific document, ask for written confirmation and the basis for it. If the app reports incomplete search coverage, record that outcome and keep the existing checks open.
+
 ## Seeded conversations
 
 These are the seven starting points after **清空新增数据**. Open the existing chats to review the recorded intake, evidence and decisions. The supplemental packet includes additional documents for trying branches in a fresh live deal.
@@ -93,6 +99,7 @@ Opening “Open a deal for this P100 enquiry. The buyer's schedule says 150 m³/
 2. In that chat, attach the revised enquiry and say “This replaces their earlier schedule.” Check that **150 → 170 m³/h** is visible on the same deal, with both sources preserved and the product finding reviewed against the new threshold.
 3. Attach the separate buyer confirmation that **170 m³/h is total across the three duty pumps**. If the packing row for **MW26041-CR01** mentions plywood panels but omits the runners, ask 知乎 to find what distinction matters for a mixed crate. Check the official reference and the request for supplier confirmation.
 4. Check exactly one live deal was created and the revision appears as buyer documentation in the deal history.
+5. If Zhihu surfaces a new packaging lead, review it in **待采纳**. One live run returned **对应国家包装 EPR 注册** for the Netherlands. After adopting that lead, ask the party responsible for the packaging to confirm whether registration applies to this shipment and, if it does, to identify the registrant and provide the registration reference or written proof. Upload their response on the new task. The live search may surface a different requirement. Follow the evidence guidance on the task that actually appears.
 
 ### 3. KT-26014 · Simulated Donald Trump screening
 
@@ -108,8 +115,8 @@ Opening “新加坡这单先帮我登记，控制柜分两批，每批三台，
 
 1. Attach the RFQ and later show the wiring excerpt that supports the common alarm requirement. Keep the relay kits as a separately priced line.
 2. Open the accepted-scope PDF for six cabinets and check the note excluding the optional kits. The original RFQ schedule retains the optional price line.
-3. Ask 知乎 what the team still needs for Singapore import clearance. Corroborate the TradeNet route and record who handles the permit. If buyer identity or trade checks remain open, leave the case in review. [Singapore Customs](https://www.customs.gov.sg/doing-business/import-operations/import-procedures/obtain-a-customs-import-permit/)
-4. Submit and review `PP-26073-buyer-registration.pdf`, `PP-26073-export-review.pdf`, and `PP-26073-import-review.pdf`. Select each pending Zhihu item in chat, check the named subject and coverage, then choose **批准继续** or **暂不批准**. After clearing the gate and confirming the buyer's order, upload the two receipts separately. Ask the chat to reconcile **3/6** after the first and **6/6** after the second. Review `PP-26073-receipt-consolidated.pdf` before marking delivery complete.
+3. Ask 知乎 what the team still needs for Singapore import clearance. Corroborate the TradeNet route and record who handles the permit. If buyer identity or trade checks remain open, leave the case in review. The supplied import handover confirms who will file and which UEN they will use. For the order path, obtain the declaring agent’s evidence of the permit outcome for each release and the written import review conclusion. [Singapore Customs](https://www.customs.gov.sg/doing-business/import-operations/import-procedures/obtain-a-customs-import-permit/)
+4. Submit and review `PP-26073-buyer-registration.pdf`, `PP-26073-export-review.pdf`, and `PP-26073-import-review.pdf`. Review any pending screening items and any adopted compliance follow-ups. After supplying the missing evidence, clearing the gate and confirming the buyer's order, upload the two receipts separately. Ask the chat to reconcile **3/6** after the first and **6/6** after the second. Review `PP-26073-receipt-consolidated.pdf` before marking delivery complete.
 5. For a later Feishu rehearsal, put the same opening in a private Feishu test thread and use the bot's deal thread for follow-ups. The website is the validation surface for this run.
 
 ### 5. AK-26178 · Bergen resolves two conflicting tests

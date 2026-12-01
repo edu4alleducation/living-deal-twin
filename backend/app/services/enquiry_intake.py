@@ -175,7 +175,8 @@ def reassess_deal_rules(
     parsed: ParsedEvidence | None = None,
     evidence: Evidence | None = None,
     enquiry_text: str | None = None,
-) -> None:
+    retry_incomplete_only: bool = False,
+) -> bool:
     from app.api.providers import _research_evidence
     from app.integrations.feishu_documents import _persist_trade_check
     from app.services.findings import replace_finding
@@ -192,19 +193,22 @@ def reassess_deal_rules(
             )
         )
     }
-    if parsed is None and compliance_library.RESEARCH_COVERAGE in current:
-        return
+    coverage = current.get(compliance_library.RESEARCH_COVERAGE)
+    if retry_incomplete_only and (not coverage or coverage.status != "unresolved"):
+        return False
+    if parsed is None and coverage and (coverage.status == "met" or not enquiry_text):
+        return False
     opportunity = db.get(Opportunity, deal.opportunity_id) if deal.opportunity_id else None
     manufacturer = (
         db.get(Company, deal.manufacturer_company_id) if deal.manufacturer_company_id else None
     )
     if not opportunity or not manufacturer:
-        return
+        return False
     origin = manufacturer.jurisdiction or ""
     destination = opportunity.market or ""
     passage = (parsed.passage or "") if parsed else enquiry_text or deal.title
     lines = parse_purchase_lines(parsed) if parsed else []
-    if parsed and not lines and (schedule := _current_schedule(db, deal)):
+    if not lines and (schedule := _current_schedule(db, deal)):
         lines = schedule.payload_json.get("items", [])
     skus = {item["model"].casefold() for item in lines}
     models = list(
@@ -265,13 +269,16 @@ def reassess_deal_rules(
         product=product,
         passage=passage,
     )
+    changed = False
     for check in checks:
         finding = current.get(check.key)
         if finding is None:
             _persist_trade_check(db, deal, check, input_evidence=evidence)
+            changed = True
             continue
         if check.kind == compliance_library.RESEARCH_COVERAGE or parsed is not None:
             if finding.status != check.status or finding.explanation != check.text:
+                changed = True
                 finding = replace_finding(
                     db,
                     deal,
@@ -291,6 +298,7 @@ def reassess_deal_rules(
                         FindingEvidence.evidence_id == linked.id,
                     )
                 ):
+                    changed = True
                     db.add(
                         FindingEvidence(
                             id=uuid4(),
@@ -307,6 +315,7 @@ def reassess_deal_rules(
             if key in check_keys:
                 continue
             if key == compliance_library.SCOPE_CHECK and previous.status != "met":
+                changed = True
                 replace_finding(
                     db,
                     deal,
@@ -320,6 +329,7 @@ def reassess_deal_rules(
                 and previous.status != "not_applicable"
             ):
                 title = previous.explanation.partition("｜")[0]
+                changed = True
                 replace_finding(
                     db,
                     deal,
@@ -330,7 +340,9 @@ def reassess_deal_rules(
                 )
     if parsed and evidence and (scan := compliance_library.scan(db, origin, destination, passage)):
         compliance_library.attach_scan(db, deal, scan, evidence)
+        changed = True
     db.flush()
+    return changed
 
 
 def prepare_enquiry(

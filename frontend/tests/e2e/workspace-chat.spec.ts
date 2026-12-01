@@ -685,6 +685,56 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
 });
 
+test("pending discoveries refresh in an open deal chat without a new message", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const threadId = "00000000-0000-4000-8000-000000000321";
+  const original = {
+    evidence_id: "00000000-0000-4000-8000-000000000347",
+    finding_id: "00000000-0000-4000-8000-000000000349",
+    topic: "清关资料", jurisdiction: "DE", label: "Earlier compliance lead",
+    detail: "Earlier source.", url: "https://www.zhihu.com/question/1001",
+  };
+  const discovered = {
+    ...original,
+    evidence_id: "00000000-0000-4000-8000-000000000348",
+    label: "Background compliance lead", url: "https://www.zhihu.com/question/1002",
+  };
+  const feed = { id: threadId, deal_id: dealId, next_cursor: null, items: [{
+    role: "assistant", position: 1, content: "仍需核对进口资料。",
+    details: {
+      checklist_revision: 1, compliance_discoveries: [original],
+      sections: [{ label: "待处理", text: "• 进口合规" }],
+    },
+  }] };
+  let revision = 1;
+  let pending = [original];
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/chat/conversations/${threadId}`, route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/deals/${dealId}/revision`, route => route.fulfill({ json: { revision } }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({
+    json: { revision, phase: "review", blockers: ["进口合规"], record: {},
+      packet: { compliance_discoveries: pending, items: [] } },
+  }));
+
+  await page.goto(`/?deal=${dealId}`);
+  const discoveries = page.getByRole("region", { name: "待采纳" });
+  await expect(discoveries.getByRole("link", { name: original.label })).toBeVisible();
+  await expect(discoveries.getByRole("button", { name: "采纳", exact: true })).toBeEnabled();
+  const delivery = page.waitForResponse(response =>
+    response.url().endsWith(`/deals/${dealId}/delivery`) && response.ok());
+  revision = 2;
+  pending = [discovered];
+  await delivery;
+  await expect(discoveries.getByRole("link", { name: discovered.label })).toBeVisible();
+  await expect(discoveries.getByRole("link", { name: original.label })).toHaveCount(0);
+  await expect(discoveries.getByRole("button", { name: "采纳", exact: true })).toBeEnabled();
+
+  revision = 3;
+  pending = [];
+  await expect(discoveries).toHaveCount(0, { timeout: 12_000 });
+  await expect(page.getByText("仍需核对进口资料。", { exact: true })).toHaveCount(1);
+});
+
 test("the Feishu picker opens an existing deal discussion without linking or posting", async ({ page, context }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const destination = "https://applink.feishu.cn/client/thread/open?openthreadid=omt_harbor&openchatid=oc_team";

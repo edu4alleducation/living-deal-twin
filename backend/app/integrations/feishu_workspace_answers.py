@@ -24,6 +24,7 @@ from app.config import get_settings
 from app.db.models import (
     Action,
     Company,
+    ComplianceLibrary,
     Deal,
     Evidence,
     Finding,
@@ -284,7 +285,8 @@ separate from the public search topic. Return null for non-document questions.
 Set file_lookup=one when the deliverable is one existing file or its link, including
 casual requests to send, show, open, download or point to a record. Set file_lookup=list
 when explicitly asked to list or link several files. Set it to none when the question asks
-for measurements, a summary, or other information from a file without asking to get the file.
+for measurements, a summary, reconciliation, or other information from files. In those
+cases use document_focus and compose_answer even when the user also asks you to cite the files.
 For file_lookup use knowledge and document_focus=true. Use terms for identifying details
 such as product model, filename, document topic, or test condition. If the file is implicitly
 about the thread's product, set refers_to_thread=true even without an explicit deal reference.
@@ -981,16 +983,13 @@ def _recorded_blockers(db: Session, deal: Deal, question: str, chinese: bool) ->
                 Action.state == "open",
             )
             .order_by(Action.id)
-            .limit(4)
         )
     )
-    if re.search(r"工程和清关|\bengineering and customs\b", question, re.I):
-        requirement_findings = {
-            row.id for row in records if row.kind == "requirement" and row.requirement_id
-        }
-        technical.extend(
-            title for title, finding_id in actions if finding_id in requirement_findings
-        )
+    requirement_findings = {
+        row.id for row in records if row.kind == "requirement" and row.requirement_id
+    }
+    technical.extend(title.removeprefix("补充") for title, finding_id in actions
+                     if finding_id in requirement_findings)
     lines = []
     if import_gaps and any(
         re.search(r"申报主体.*EORI|declarant.*EORI", gap, re.I) for gap in import_gaps
@@ -1454,7 +1453,6 @@ def _deal_sources(
                 Action.state == "open",
             )
             .order_by(Action.id)
-            .limit(4)
         ).all()
         if delivery.phase == "review":
             facts.append(
@@ -2274,6 +2272,38 @@ def _current_product_documents(identity: Identity, product_ids: tuple[UUID, ...]
     return statement
 
 
+
+def _deal_evidence_sources(
+    db: Session, identity: Identity, deal: Deal, terms: list[str],
+) -> list[Source]:
+    variants = _search_terms(terms)
+    matches = [
+        or_(*_matches(list(group), EvidenceDocument.filename, Evidence.quote))
+        for group in variants
+    ]
+    statement = (
+        select(EvidenceDocument.id, EvidenceDocument.filename, EvidenceDocument.review_state,
+               Evidence.quote, Evidence.page_index)
+        .join(Evidence, and_(Evidence.id == EvidenceDocument.id,
+                             Evidence.workspace_id == EvidenceDocument.workspace_id,
+                             Evidence.deal_id == EvidenceDocument.deal_id))
+        .where(EvidenceDocument.workspace_id == identity.workspace_id,
+               EvidenceDocument.deal_id == deal.id,
+               EvidenceDocument.review_state != "rejected",
+               Evidence.quote.is_not(None))
+    )
+    if matches:
+        statement = statement.where(or_(*matches)).order_by(_score(matches).desc())
+    rows = db.execute(statement.order_by(EvidenceDocument.created_at.desc()).limit(6))
+    return [
+        Source(
+            AnalysisEvidence(identifier, filename, f"Evidence review: {status}\n{quote}"),
+            f"/api/v1/deals/{deal.id}/documents/{identifier}/file", filename, page_index=page,
+        )
+        for identifier, filename, status, quote, page in rows
+    ]
+
+
 def _knowledge_sources(
     db: Session,
     identity: Identity,
@@ -2917,7 +2947,9 @@ def _jurisdiction_research_answer(
     return WorkspaceAnswer(message, steps=(step,), sources=(*sources, *leads[:3]))
 
 
-def _packing_research_answer(question: str, sources: Sequence[Source]) -> WorkspaceAnswer | None:
+def _packing_research_answer(
+    db: Session, question: str, sources: Sequence[Source],
+) -> WorkspaceAnswer | None:
     if not re.search(r"胶合板|\bplywood\b", question, re.I) or not re.search(
         r"底脚|支撑|\brunners?\b|\bbraces?\b", question, re.I,
     ):
@@ -2929,11 +2961,18 @@ def _packing_research_answer(question: str, sources: Sequence[Source]) -> Worksp
         and re.search(r"底脚|垫木|支撑|runner|dunnage|braces?", source.evidence.excerpt, re.I)
     )
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    authority = db.scalar(select(ComplianceLibrary.payload).where(
+        ComplianceLibrary.kind == "authority", ComplianceLibrary.workspace_id.is_(None),
+        ComplianceLibrary.payload["key"].as_string() == "eu.wood-packaging.ispm15",
+    ))
+    standard = (authority or {}).get("standard", [])
+    official = (_official_research_source(*standard),) if len(standard) == 2 else ()
     if not leads:
         return WorkspaceAnswer(
             "知乎没有返回可核对实木底脚或支撑的线索。先确认包装材质，再按目的地的官方规定核对。"
             if chinese else "The Zhihu results did not address the runners or braces. "
-            "Confirm their material and check official guidance for the destination."
+            "Confirm their material and check official guidance for the destination.",
+            sources=official,
         )
     result = (
         "知乎线索指出，胶合板侧板之外还要核对实木底脚和支撑。"
@@ -2950,7 +2989,7 @@ def _packing_research_answer(question: str, sources: Sequence[Source]) -> Worksp
         "solid wood, request a photo of the IPPC mark and treatment code and check the "
         "destination’s official guidance."
     )
-    return WorkspaceAnswer(result, steps=(next_step,), sources=leads)
+    return WorkspaceAnswer(result, steps=(next_step,), sources=(*official, *leads))
 
 
 def answer_workspace(
@@ -3026,6 +3065,11 @@ def answer_workspace(
             use_search_terms_only=bool(plan.private_search_query),
         )
 
+    deal_documents = (
+        _deal_evidence_sources(db, identity, thread, terms)
+        if thread is not None and (plan.document_focus or plan.file_lookup != "none")
+        else []
+    )
     grouped = []
     if plan.file_lookup != "none":
         candidates = _knowledge_sources(
@@ -3033,7 +3077,7 @@ def answer_workspace(
             conditions=conditions,
         )
         located = _answer_file_lookup(
-            provider, retrieval_question, candidates, list_files=plan.file_lookup == "list",
+            provider, retrieval_question, [*deal_documents, *candidates], list_files=plan.file_lookup == "list",
             conditions=conditions, fallback=private_documents,
             direct_verified_fallback=True,
         )
@@ -3041,6 +3085,8 @@ def answer_workspace(
             return located
         grouped.append(list(located.sources))
 
+    if deal_documents and plan.file_lookup == "none":
+        grouped.append(deal_documents)
     if "deals" in plan.sources:
         grouped.append(_deal_sources(
             db, identity, plan, thread, question, structured_progress=structured_progress,
@@ -3087,7 +3133,7 @@ def answer_workspace(
             else "No citable Zhihu results were available this time. Try the search again later."
         )
     if not compose and plan.sources == ["research"] and plan.public_topic and plan.public_topic.startswith("ISPM 15"):
-        packing = _packing_research_answer(question, sources)
+        packing = _packing_research_answer(db, question, sources)
         if packing is not None:
             return packing
     if plan.priority and not compose:

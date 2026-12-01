@@ -48,7 +48,6 @@ from app.integrations.providers import (
     ZHIDA_THINKING,
     ProviderClient,
     ProviderItem,
-    ProviderQuotaExceeded,
     ProviderRateLimit,
     ProviderResult,
     UpstreamError,
@@ -495,7 +494,7 @@ def classify_website_rfq(
             return "enquiry", extract_enquiry(client, parsed)
         return classify_upload(client, parsed)
     except APIError as error:
-        if not isinstance(error.__cause__, ProviderQuotaExceeded):
+        if not isinstance(error.__cause__, UpstreamError):
             raise
         enquiry = _structured_website_enquiry(parsed)
         if enquiry is None:

@@ -422,6 +422,7 @@ def approve_enquiry(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ):
+    from app.services.compliance_retry import enqueue
     from app.services.conversations import retain_enquiry_intake
     from app.services.enquiry_drafts import approve_file
     from app.services.feishu_deal_links import link_web_deal
@@ -429,7 +430,10 @@ def approve_enquiry(
     require_editor(actor)
     lock_workspace(db, actor.workspace_id)
     row = get_workspace_file(db, actor, file_id)
+    was_approved = (row.assessment or {}).get("status") == "approved"
     deal = approve_file(db, actor, row, body.title)
+    if not was_approved and settings.feishu_due_diligence:
+        enqueue(db, actor, deal, row)
     retain_enquiry_intake(db, actor, row.id, deal)
     link_web_deal(db, settings, actor, deal)
     result = file_view(row)

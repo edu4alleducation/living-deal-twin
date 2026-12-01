@@ -22,6 +22,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
+from app.integrations import providers as zhihu_providers
 from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity, get_current_identity
 from app.config import get_settings
 from app.db.base import Base
@@ -60,6 +61,8 @@ def webhooks(tmp_path, monkeypatch):
     from app.integrations import feishu
     from app.services import mutations
 
+    monkeypatch.setattr(zhihu_providers, "_zhihu_cooldowns", {})
+    monkeypatch.setattr(zhihu_providers, "_zhihu_exhausted", {})
     settings = SimpleNamespace(
         vercel=None,
         vercel_env=None,
@@ -2268,6 +2271,7 @@ def _release_queued_retry(sessions, *, minimum_wait):
         wait = job.available_at.replace(tzinfo=utc_now().tzinfo) - utc_now()
         assert wait.total_seconds() >= minimum_wait
         job.available_at = utc_now()
+    zhihu_providers._zhihu_cooldowns.clear()
 
 
 def _accept_pending_news(client, deal_id):
@@ -3522,6 +3526,7 @@ def test_feishu_workspace_pdf_upload_lookup_and_private_fallback(webhooks):
         assert job.available_at.replace(tzinfo=UTC) >= before_retry + timedelta(seconds=10)
         job.available_at = utc_now() - timedelta(seconds=1)
     settings.workspace_document_matches[wrong_model] = []
+    zhihu_providers._zhihu_cooldowns.clear()
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert source_name not in deliveries[-1]["content"]
     wrong_pressure = ask("wrong_pressure", "发我 BX-66 那份 140 kPa 的测试报告", [])
@@ -3596,6 +3601,7 @@ def test_feishu_retries_a_throttled_workspace_fact_question(webhooks, stage, rec
             job.attempts = MAX_ATTEMPTS - 1
     if recovers:
         settings.workspace_answer_throttle = None
+    zhihu_providers._zhihu_cooldowns.clear()
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert len(deliveries) == 1
     assert deliveries[0]["reply_in_thread"] is True

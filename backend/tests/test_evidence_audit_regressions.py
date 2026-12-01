@@ -1549,7 +1549,7 @@ def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(we
     _, *_, sessions = webhooks
     baseline = json.loads((Path(__file__).parents[1] / "app/data/compliance-baseline.json").read_text())
     known = "进口申报主体必须确认这批货物使用的 EORI 编号。"
-    novel = "受管制的测试设备须提交专项进口凭证，请先核对商品范围。"
+    novel = "受管制的测试设备须提交专项进口凭证和安全检验记录，请先核对商品范围。"
     article = "https://www.zhihu.com/question/9041"
     search = ProviderResult("zhihu", "ok", "", utc_now(), [
         ProviderItem("9041", "欧盟进口证明文件", "hash", article, quote=known + novel),
@@ -1561,7 +1561,8 @@ def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(we
         return "```json\n" + json.dumps([
             {"check": check.key, "ref": "R001", "topic": "EORI"},
             {"check": check.key, "ref": "R002", "topic": "货物备案"},
-            {"check": check.key, "ref": "R002", "topic": "专项进口凭证", "jurisdiction": "EU"},
+            {"check": check.key, "ref": "R002", "topic": "专项进口凭证", "jurisdiction": "EU",
+             "documents": ["安全检验记录", "不存在的证明"]},
         ]) + "\n```"
 
     provider = SimpleNamespace(analysis_ready=lambda: True, zhida_completion=evaluate)
@@ -1576,7 +1577,7 @@ def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(we
         [candidate] = result.items
         assert candidate.external_id.startswith("compliance:EU:")
         assert (candidate.source_url, candidate.summary, candidate.quote) == (
-            article, NEW_REQUIREMENT + "专项进口凭证", novel,
+            article, NEW_REQUIREMENT + "专项进口凭证\n安全检验记录", novel,
         )
         db.add(ComplianceLibrary(id="learned:test-new-requirement", workspace_id=DEMO_WORKSPACE_ID,
                                  kind="learned", payload={"title": "专项进口凭证", "jurisdiction": "DE",
@@ -1659,7 +1660,7 @@ def test_discovery_persists_after_trade_pass_and_saves_its_jurisdiction(webhooks
     source = ProviderResult("zhihu", "ok", "", utc_now(), [
         ProviderItem("compliance:EU:fixture", "Shipment evidence", "zhihu-test", url,
                      quote="European Union importers may need a shipment evidence statement.",
-                     summary=NEW_REQUIREMENT + "Shipment evidence statement"),
+                     summary=NEW_REQUIREMENT + "Shipment evidence statement\nshipment evidence statement"),
     ])
     with sessions.begin() as db:
         deal, _ = setup_deal(db, checks=[
@@ -1671,6 +1672,7 @@ def test_discovery_persists_after_trade_pass_and_saves_its_jurisdiction(webhooks
     view = client.get(path).json()
     [lead] = view["packet"]["compliance_discoveries"]
     assert lead["jurisdiction"] == "EU"
+    assert lead["documents"] == ["shipment evidence statement"]
     accepted = client.post(f"{path}/compliance/discovery", json={
         "base_revision": view["revision"], "evidence_id": lead["evidence_id"], "decision": "accept",
     })
@@ -1683,10 +1685,32 @@ def test_discovery_persists_after_trade_pass_and_saves_its_jurisdiction(webhooks
         ))
         assert saved.payload["jurisdiction"] == "EU"
         assert saved.payload["zhihu_url"] == url
+        assert saved.payload["documents"] == lead["documents"]
         [record] = [item for item in collect_documents(db, DEMO_WORKSPACE_ID)
                     if item.in_workspace and item.title == lead["topic"]]
         assert record.countries == {"EU"}
         assert any(item.url == url for item in record.sources)
+
+    from app.integrations.compliance_library import submit_discovery_reply
+    from app.services.deal_assistant import task_guidance
+
+    task = "确认Shipment evidence statement"
+    with sessions.begin() as db:
+        deal = db.get(Deal, deal_id)
+        assert lead["documents"][0] in task_guidance(db, deal, task, case_view(db, deal))
+        submit_discovery_reply(db, ACTOR, deal, task, "shipment-statement.pdf", _text_pdf([
+            "The declaring agent confirms the requirement applies to this shipment.",
+            "The shipment evidence statement for this order is attached.",
+        ]))
+    pending = client.get(path).json()
+    item = next(item for item in pending["packet"]["items"] if item["label"] == task)
+    assert item["followup_document_id"] and task in pending["blockers"]
+    response = client.post(
+        f"/api/v1/deals/{deal_id}/documents/{item['followup_document_id']}/review",
+        json={"base_revision": pending["revision"], "decision": "accept"},
+    )
+    assert response.status_code == 200, response.text
+    assert task not in client.get(path).json()["blockers"]
 
 
 @pytest.mark.parametrize(("explanation", "expected"), [
@@ -1731,3 +1755,135 @@ def test_checklist_separates_completed_search_from_missing_coverage(webhooks, pr
 
     assert ("知乎合规检索" in checklist["已核对"]) is completed
     assert ("覆盖不完整" in checklist.get("知乎合规检索", "")) is not completed
+
+
+def test_compliance_retry_survives_cooldown_and_resumes_once(webhooks, monkeypatch):
+    from datetime import timedelta
+
+    from app.db.workflows import CaseJob
+    from app.db.workspace_files import WorkspaceFile
+    from app.integrations.compliance_library import RESEARCH_COVERAGE
+    from app.services import compliance_retry
+
+    *_, sessions = webhooks
+    now = utc_now()
+    reset = now + timedelta(hours=4)
+    calls = []
+    monkeypatch.setattr(compliance_retry, "utc_now", lambda: now)
+
+    class Provider:
+        def analysis_ready(self):
+            return True
+
+        def zhihu_retry_at(self, name):
+            return reset if name == "zhida_openai" and now < reset else None
+
+    def reassess(db, deal, provider, *, enquiry_text, retry_incomplete_only):
+        assert retry_incomplete_only and "Original shipment" in enquiry_text
+        calls.append(deal.id)
+        compliance_retry._coverage(db, deal).status = "met"
+        db.flush()
+        return True
+
+    monkeypatch.setattr(compliance_retry, "reassess_deal_rules", reassess)
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check(RESEARCH_COVERAGE, RESEARCH_COVERAGE, "unresolved", "Pending research"),
+        ])
+        file = WorkspaceFile(workspace_id=DEMO_WORKSPACE_ID, filename="enquiry.pdf",
+                             digest="sample", data=_text_pdf(["Original shipment"]))
+        db.add(file)
+        db.flush()
+        compliance_retry.enqueue(db, ACTOR, deal, file)
+        db.flush()
+        compliance_retry.enqueue(db, ACTOR, deal, file)
+        deal_id = deal.id
+        revision = deal.revision
+
+    now += timedelta(seconds=61)
+    with sessions() as db:
+        assert compliance_retry.process_one(db, Provider())
+        [job] = db.scalars(select(CaseJob).where(CaseJob.kind == compliance_retry.KIND))
+        assert job.status == "queued" and job.result_payload["attempts"] == 0
+        assert db.get(Deal, deal_id).revision == revision
+        assert not compliance_retry.process_one(db, Provider())
+    assert not calls
+
+    now = reset + timedelta(seconds=6)
+    with sessions() as db:
+        assert compliance_retry.process_one(db, Provider())
+        [job] = db.scalars(select(CaseJob).where(CaseJob.kind == compliance_retry.KIND))
+        assert job.status == "completed" and job.result_payload["attempts"] == 1
+        assert db.get(Deal, deal_id).revision == revision + 1
+        assert not compliance_retry.process_one(db, Provider())
+    assert calls == [deal_id]
+
+
+@pytest.mark.parametrize("source_kind", ["feishu_pdf", "feishu_purchase_schedule", "typed", "existing"])
+def test_worker_recovers_incomplete_deals_without_a_website_upload(webhooks, monkeypatch, source_kind):
+    from app.api.workflows import CreateDeal, ManualLead, open_deal
+    from app.db.models import DealEvent, Opportunity
+    from app.db.workflows import CaseJob, EvidenceDocument
+    from app.integrations.compliance_library import RESEARCH_COVERAGE
+    from app.integrations.feishu_documents import _new_finding
+    from app.services import compliance_retry
+
+    *_, sessions = webhooks
+    calls = []
+
+    class Provider:
+        def analysis_ready(self):
+            return True
+
+        def zhihu_retry_at(self, name):
+            return None
+
+    def reassess(db, deal, provider, *, enquiry_text, retry_incomplete_only):
+        assert retry_incomplete_only
+        calls.append((deal.id, enquiry_text))
+        compliance_retry._coverage(db, deal).status = "met"
+        db.flush()
+        return True
+
+    monkeypatch.setattr(compliance_retry, "reassess_deal_rules", reassess)
+    with sessions.begin() as db:
+        checked = open_deal(db, ACTOR, CreateDeal(lead=ManualLead(
+            submission_id=uuid4(), title="Reviewed enquiry", market="Canada",
+            counterparty_name="Audit Buyer", counterparty_role="buyer",
+        )))
+        _new_finding(db, checked, check=RESEARCH_COVERAGE, kind=RESEARCH_COVERAGE,
+                     status="met", explanation="Already researched")
+        pending = Check(RESEARCH_COVERAGE, RESEARCH_COVERAGE, "unresolved", "Pending research")
+        if source_kind.startswith("feishu_"):
+            deal, _ = setup_deal(db, checks=[pending])
+            expected = "P100 minimum water flow 105 m3/h at 30 m."
+            if source_kind == "feishu_purchase_schedule":
+                document = db.scalar(select(EvidenceDocument).where(EvidenceDocument.deal_id == deal.id))
+                db.add(DealEvent(
+                    id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, revision=deal.revision,
+                    sequence=10, kind="enquiry.purchase_schedule", actor_id=ACTOR.user_id,
+                    occurred_at=utc_now(), payload_json={"items": [{"evidence_id": str(document.id)}]},
+                ))
+        else:
+            deal = open_deal(db, ACTOR, CreateDeal(lead=ManualLead(
+                submission_id=uuid4(), title="Manual pump enquiry", market="Canada",
+                counterparty_name="Audit Buyer", counterparty_role="buyer",
+            )))
+            _new_finding(db, deal, check=pending.key, kind=pending.kind, explanation=pending.text)
+            expected = deal.title
+            if source_kind == "typed":
+                opportunity = db.get(Opportunity, deal.opportunity_id)
+                evidence = db.scalar(select(Evidence).where(
+                    Evidence.deal_id == deal.id, Evidence.source_snapshot_id == opportunity.source_snapshot_id,
+                ))
+                evidence.quote = expected = "Buyer enquiry from the workspace chat."
+        deal_id = deal.id
+        checked_id = checked.id
+
+    with sessions() as db:
+        assert compliance_retry.process_one(db, Provider())
+        assert len(calls) == 1 and calls[0][0] == deal_id and expected in calls[0][1]
+        assert not compliance_retry.process_one(db, Provider())
+        [job] = db.scalars(select(CaseJob).where(CaseJob.kind == compliance_retry.KIND))
+        assert job.status == "completed" and job.related_document_id is None
+        assert db.get(Deal, checked_id).revision == 1

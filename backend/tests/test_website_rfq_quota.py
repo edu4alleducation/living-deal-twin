@@ -80,14 +80,13 @@ def test_website_keeps_quota_error_when_rfq_is_unverified(source):
     assert isinstance(rejected.value.__cause__, ProviderQuotaExceeded)
 
 
-def test_feishu_and_transient_rate_limits_keep_the_existing_behavior():
+def test_grounded_website_rfq_can_recover_from_transient_throttling():
     source = parsed(HEADER + MINIMUM)
     with pytest.raises(APIError) as feishu:
         classify_upload(exhausted(), source)
     assert isinstance(feishu.value.__cause__, ProviderQuotaExceeded)
-    with pytest.raises(APIError) as website:
-        classify_website_rfq(exhausted(ProviderRateLimit), source)
-    assert type(website.value.__cause__) is ProviderRateLimit
+    purpose, enquiry = classify_website_rfq(exhausted(ProviderRateLimit), source)
+    assert purpose == "enquiry" and enquiry.criterion.quote == MINIMUM
 
 
 

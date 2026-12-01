@@ -197,6 +197,7 @@ class ComplianceDiscovery(ComplianceSource):
     detail: str
     topic: str
     jurisdiction: str | None = None
+    documents: list[str] = Field(default_factory=list)
 
 
 class QuotePacket(StrictModel):
@@ -777,12 +778,13 @@ def quotation_packet(
                     parts = (source.external_id or "").split(":")
                     if len(parts) == 3 and parts[0] == "compliance" and len(parts[1]) == 2:
                         location = parts[1]
-                topic = summary.removeprefix(NEW_REQUIREMENT) if suggested else title
+                topic_line, *documents = summary.splitlines() or [""]
+                topic = topic_line.removeprefix(NEW_REQUIREMENT) if suggested else title
                 discovery_candidates.setdefault((source.source_url, topic, location), (ComplianceDiscovery(
                     evidence_id=evidence_id, finding_id=finding.id, url=source.source_url,
                     label=evidence.locator or evidence.summary or label,
                     detail=evidence.quote if suggested else explanation,
-                    topic=topic, jurisdiction=location,
+                    topic=topic, jurisdiction=location, documents=documents if suggested else [],
                 ), finding.check_key, "" if suggested else evidence.quote))
             if finding.id in compliance_ids and (
                 finding.kind == SUPPLIER_EVIDENCE or (label in blocking_labels and sources)

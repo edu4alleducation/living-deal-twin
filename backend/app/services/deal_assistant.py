@@ -59,8 +59,10 @@ class AssistantReply:
 
 
 ATTACHMENT_WRITE = re.compile(
-    r"新建商机|创建商机|修订询盘|入库|(?:请|帮我)(?:上传|保存|提交|更新)|"
-    r"\b(?:create|open) (?:a |the )?(?:deal|opportunity)\b|"
+    r"新建商机|[创創]建商[机機]|[开開](?:[个個])?商[机機]|修[订訂][询詢][盘盤]|入[库庫]|"
+    r"(?:[请請]|[帮幫]我)(?:上传|上傳|保存|提交|更新)|(?:登[记記]|[录錄]入|受理).{0,16}[询詢][盘盤]|"
+    r"\b(?:Anfrage|Ausschreibung|Auftrag|Projekt)\b.{0,55}\b(?:erfassen|anlegen|registrieren)\b|"
+    r"\b(?:create|open|register|log|record) (?:(?:a|the|this|that|new) )*(?:deal|opportunity|enquiry|inquiry|RFQ)\b|"
     r"\b(?:upload|save|submit|replace|update) (?:this|the|our|my)\b",
     re.I,
 )
@@ -417,11 +419,11 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
         if finding.check_key.startswith(CATALOGUE_CHECK_PREFIX):
             return f"{scope} 请向所列责任方索取本批货物的书面依据，以 PDF 上传并复核。"
         if item.followup_document_id:
-            return "请打开买方回复，核对它是否对应本批货物，是否写明责任方并附上适用的证明。"
+            return f"请打开书面回复，核对它是否对应本批货物，是否写明责任方并附上适用的证明。{scope}"
         return (
-            f"请问买方：请确认「{topic}」是否适用于本批货物。如适用，请提供负责公司的法定名称，"
-            "以及相关登记编号或证明文件。如不适用，请说明依据。\n"
-            "收到回复后，请将买方邮件和相关证明合并成一份 PDF，在此上传。"
+            f"请向责任方确认「{topic}」是否适用于本批货物。如适用，请提供负责公司的法定名称，"
+            f"以及相关登记编号或证明文件。如不适用，请说明依据。\n{scope}\n"
+            "收到回复后，请将书面回复和相关证明合并成一份 PDF，在此上传。"
         )
     if finding and finding.check_key == CLEARANCE_CHECK:
         instruction = ("请买方或其报关行提供本批货物的书面确认。"
@@ -549,7 +551,7 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
         filename, data = attachment
         updated = submit_discovery_reply(db, actor, deal, task, filename, data)
         details = attachment_result(db, updated, hashlib.sha256(data).hexdigest(), "pending_review", cite_page=True)
-        return AssistantReply("已收到买方书面回复，请打开 PDF 复核。", {**details, "discovery_followup_task": task})
+        return AssistantReply("已收到书面回复，请打开 PDF 复核。", {**details, "discovery_followup_task": task})
     if task == delivery.CHECK_LABELS[CLEARANCE_CHECK]:
         from app.integrations.import_clearance import clearance_document
 

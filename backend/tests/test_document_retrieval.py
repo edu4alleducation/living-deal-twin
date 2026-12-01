@@ -15,7 +15,7 @@ from app.db.base import Base
 from app.db.models import Company, Product, Workspace
 from app.errors import APIError
 from app.integrations import feishu_workspace_answers as answers
-from app.integrations.providers import ProviderClient, ProviderRateLimit
+from app.integrations.providers import ProviderClient, ProviderRateLimit, UpstreamError
 from app.services.product_documents import ingest_product_document
 
 
@@ -498,10 +498,7 @@ def test_file_question_can_recover_a_local_page_through_private_search(library, 
             db, identity, provider, "耐久测试记录发一下", plan=plan, structured_progress=website,
         )
     assert "找到这份文件" in result.text
-    if website:
-        assert not plans
-    else:
-        assert len(plans) == 1 and len(plans[0]["candidates"]) == 1
+    assert not plans
     assert result.sources[0].evidence.id == current.id
     assert result.sources[0].path.endswith("?preview=true#page=4")
 
@@ -576,7 +573,7 @@ def test_document_fact_cites_the_page_with_the_answer(library, document_focus):
     assert result.sources[0].path.endswith("#page=4")
 
 
-def test_private_provider_unavailable_returns_no_unverified_link(library):
+def test_private_provider_unavailable_preserves_retry_signal(library):
     db, identity, products, _, _ = library
 
     def transport(_request):
@@ -591,11 +588,8 @@ def test_private_provider_unavailable_returns_no_unverified_link(library):
                 zhihu_knowledge_base_workspace_id=identity.workspace_id,
             ),
         )
-        assert not answers._private_knowledge_sources(
-            db,
-            identity,
-            provider,
-            "Need repeatable endurance results",
-            ["endurance"],
-            (products["AX-160"].id,),
-        )
+        with pytest.raises(UpstreamError):
+            answers._private_knowledge_sources(
+                db, identity, provider, "Need repeatable endurance results", ["endurance"],
+                (products["AX-160"].id,),
+            )

@@ -66,11 +66,13 @@ PACKING_UNIT = re.compile(
     r"[ \t]*[:：#]?[ \t]*([A-Z0-9][A-Z0-9.-]{2,44})[ \t]*$"
 )
 SOLID_WOOD = re.compile(
-    r"(?im)^([^\n]{0,100}(?:solid[ -]wood|raw[ -]wood|Massivholz|实木)[ -]*"
-    r"(?:crate|pallet|dunnage|kiste|palette|木箱|箱|托盘|垫木)[^\n]{0,100})$"
+    r"(?:solid[ -]wood|raw[ -]wood|Massivholz|[实實]木)[ -]*"
+    r"(?:crate|pallet|dunnage|kiste|palette|木箱|箱|托[盘盤]|[垫墊]木)", re.I,
 )
-EXPLICIT_SOLID_WOOD = re.compile(
-    r"(?im)^[ \t]*(?:treated |untreated )?solid[ -]wood (?:crate|pallet|dunnage)\b"
+EXCLUDED_WOOD = re.compile(
+    r"(?:\b(?:instead of|rather than|in place of|without|no|not|kein(?:e|en)?|ohne) "
+    r"(?:(?:using|use|a|an|any|treated|untreated)[ \t]+)*|(?:不使用|不用|未使用|不含|不用作))[ \t]*$",
+    re.I,
 )
 PACKING_TOPIC = re.compile(
     r"ISPM[ -]*15|\bIPPC\b|wood[ -]packaging|(?:crate|pallet|warehouse|packing) inspection"
@@ -138,11 +140,15 @@ def scan(db: Session, origin: str, market: str, passage: str) -> Scan | None:
         rule = row.payload
         if not _applies(rule, origin, market):
             continue
-        facts = re.search(rule["fact_pattern"], passage, re.MULTILINE)
-        if rule["key"] == "eu.wood-packaging.ispm15" and not facts:
-            facts = EXPLICIT_SOLID_WOOD.search(passage) or SOLID_WOOD.search(passage)
-        if facts:
-            gaps.append(Gap(rule, facts[0].strip(), next(iter(units)) if len(units) == 1 else None))
+        exact = re.search(rule["fact_pattern"], passage, re.MULTILINE)
+        fact = exact[0].strip() if exact else ""
+        if not fact and rule["key"] == "eu.wood-packaging.ispm15":
+            fact = next((
+                line.strip() for line in passage.splitlines()
+                if any(not EXCLUDED_WOOD.search(line[:match.start()]) for match in SOLID_WOOD.finditer(line))
+            ), "")
+        if fact:
+            gaps.append(Gap(rule, fact, next(iter(units)) if len(units) == 1 else None))
     return Scan(gaps) if gaps else None
 
 
@@ -617,7 +623,7 @@ def catalogue_rule_checks(
 def research_coverage(searches: list[ProviderResult | None], decisions: list[str]) -> Check:
     successful = [item for item in searches if item and item.status in {"ok", "no_results"}]
     if not successful or "unavailable" in decisions or len(successful) != len(searches):
-        message = "知乎合规检索覆盖不完整。请在核验前补查适用规则。"
+        message = "知乎合规检索覆盖不完整，仍待核对适用规则。"
     elif "reviewed" in decisions:
         message = "已核对本次知乎检索返回的资料。"
     elif any(item.status == "ok" for item in successful):
@@ -705,10 +711,12 @@ def learned_rule_checks(
             quote=rule.get("zhihu_excerpt") or rule.get("detail") or title,
             summary=f"合规库已采纳 · {title}",
         )
+        documents = rule.get("documents") or []
+        evidence_request = f"如适用，请在回复中附上：{'、'.join(documents)}。" if documents else ""
         checks.append(Check(
             "compliance_followup_" + payload_hash(name_key(title))[:24],
             DISCOVERY_FOLLOWUP, "unresolved",
-            f"{title}｜已引用合规库线索。请确认本批货物的适用性、责任方及书面依据。",
+            f"{title}｜已引用合规库线索。请确认本批货物的适用性、责任方及书面依据。{evidence_request}",
             ProviderResult("zhihu", "ok", "", now, [source]),
         ))
     return checks
@@ -786,7 +794,10 @@ def suggest_uncovered_requirements(
     try:
         raw = provider.zhida_completion(
             ZHIDA_FAST,
-            'Return a JSON array of {check, ref, topic, jurisdiction}, all strings. '
+            'Return a JSON array of {check, ref, topic, jurisdiction, documents}. '
+            'documents is an array of at most three exact names of documents, certificates or '
+            'identifiers explicitly required in the same cited passage. Copy the names '
+            'verbatim and return an empty array if the passage specifies none. '
             'Find every concrete, named compliance requirement applicable to the route and product. '
             'Use a listed check. Copy a ref (like R001) from the provided passages exactly. '
             'That passage must actually state the requirement. Copy a short requirement name or identifier '
@@ -840,10 +851,16 @@ def suggest_uncovered_requirements(
         ))
         jurisdiction = "EU" if is_eu_rule else country
         location = jurisdiction if re.fullmatch(r"[A-Z]{2}", jurisdiction) else ""
+        extracted = entry.get("documents")
+        documents = list(dict.fromkeys(
+            document.strip() for document in extracted
+            if isinstance(document, str) and 3 <= len(document.strip()) <= 80
+            and "\n" not in document.strip() and document.strip() in quote
+        ))[:3] if isinstance(extracted, list) else []
         additions.setdefault(check, []).append(replace(
             item, external_id=f"compliance:{location}:{payload_hash([item.external_id, topic, quote])}",
-            content_sha256=payload_hash([item.content_sha256, topic, quote]),
-            quote=quote, locator=item.title, summary=NEW_REQUIREMENT + topic,
+            content_sha256=payload_hash([item.content_sha256, topic, quote, documents]),
+            quote=quote, locator=item.title, summary="\n".join([NEW_REQUIREMENT + topic, *documents]),
         ))
     if evaluation is not None:
         evaluation.append("reviewed" if grounded or not suggestions else "unavailable")
@@ -970,7 +987,7 @@ def review_discovery(
             **(rule or {
                 "key": identity, "title": candidate.topic if new_rule else candidate.label,
                 "scope": "", "responsibility": "",
-                "detail": candidate.detail, "documents": [], "standard": [candidate.label, candidate.url],
+                "detail": candidate.detail, "documents": candidate.documents, "standard": [candidate.label, candidate.url],
                 "source": [candidate.label, candidate.url],
                 "jurisdiction": market_key(applicable_market or "").upper(),
             }),
@@ -987,6 +1004,10 @@ def review_discovery(
     deal.updated_at = utc_now()
     if decision == "accept":
         topic = " ".join(candidate.topic.split()).replace("｜", " ")
+        evidence_request = (
+            f"如适用，请在回复中附上：{'、'.join(candidate.documents)}。"
+            if candidate.documents else ""
+        )
         check = "compliance_followup_" + payload_hash(name_key(topic))[:24]
         if not db.scalar(select(Finding.id).where(
             Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
@@ -994,7 +1015,7 @@ def review_discovery(
         )):
             _new_finding(
                 db, deal, check=check, kind=DISCOVERY_FOLLOWUP,
-                explanation=f"{topic}｜待确认本批货物的适用性、责任方及书面依据。",
+                explanation=f"{topic}｜待确认本批货物的适用性、责任方及书面依据。{evidence_request}",
                 evidence=[candidate.evidence_id],
             )
     kind = "compliance.discovery_accepted" if decision == "accept" else "compliance.discovery_dismissed"
@@ -1041,10 +1062,10 @@ def submit_discovery_reply(
         raise APIError(409, "followup_review_pending", "已有一份回复待复核，请先复核该文件。")
     parsed = parse_enquiry_pdf(data)
     if not parsed.passage:
-        raise APIError(422, "followup_pdf_unreadable", "请上传可读取文字的买方书面回复 PDF。")
+        raise APIError(422, "followup_pdf_unreadable", "请上传可读取文字的书面回复 PDF。")
     document = _pdf(
         db, deal, data, filename, parsed, quote=parsed.passage[:400],
-        summary=f"{task} · 买方书面回复", source_system=DISCOVERY_REPLY_SOURCE, review_state="pending",
+        summary=f"{task} · 书面回复", source_system=DISCOVERY_REPLY_SOURCE, review_state="pending",
     )
     db.add(FindingEvidence(
         id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, finding_id=finding.id,
@@ -1072,10 +1093,11 @@ def review_discovery_reply(
     if finding is None:
         return
     task = discovery_followup_label(finding)
-    title = finding.explanation.partition("｜")[0]
+    title, _, guidance = finding.explanation.partition("｜")
     result = "已复核书面回复。" if accept else "复核未通过，请补交书面回复或支持资料。"
     replace_finding(
-        db, deal, finding, status="met" if accept else "unresolved", explanation=f"{title}｜{result}",
+        db, deal, finding, status="met" if accept else "unresolved",
+        explanation=f"{title}｜{result if accept else guidance or result}",
         added_evidence=(document.id, "supports" if accept else "contradicts"),
     )
     _sync_check_summary(db, deal)

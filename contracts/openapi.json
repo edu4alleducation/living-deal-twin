@@ -1527,6 +1527,13 @@
             "title": "Detail",
             "type": "string"
           },
+          "documents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
           "evidence_id": {
             "format": "uuid",
             "title": "Evidence Id",

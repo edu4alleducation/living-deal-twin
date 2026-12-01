@@ -2367,6 +2367,8 @@ export interface components {
         ComplianceDiscovery: {
             /** Detail */
             detail: string;
+            /** Documents */
+            documents?: string[];
             /**
              * Evidence Id
              * Format: uuid
