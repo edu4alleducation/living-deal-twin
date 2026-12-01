@@ -1,3 +1,4 @@
+/* Shared password recovery styles. */
 .page {
   --line: rgb(182 196 220 / 0.32);
   --text: #f4f7fb;
@@ -9,25 +10,6 @@
   background: var(--page-gradient) !important;
   color: var(--text);
 }
-.shell {
-  width: 100%;
-  max-width: 490px;
-}
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 28px;
-  color: var(--text);
-  font-size: 15px;
-}
-.back:hover {
-  color: #a9c9ff;
-}
-.backIcon {
-  display: inline-flex;
-  transform: rotate(180deg);
-}
 .panel {
   min-height: 365px;
   padding: 36px 26px 28px;
@@ -36,16 +18,6 @@
   background: rgb(17 24 36 / 0.52);
   box-shadow: 0 24px 70px rgb(0 0 0 / 0.16);
 }
-.mark {
-  display: flex;
-  justify-content: center;
-}
-.mark > :global(span) {
-  border-color: transparent !important;
-  background: transparent !important;
-  color: #1687ff !important;
-  box-shadow: none !important;
-}
 .title {
   margin: 34px 0 0;
   color: var(--text);
@@ -53,14 +25,6 @@
   font-weight: 400;
   letter-spacing: -0.035em;
   line-height: 1.25;
-  text-align: center;
-}
-.description {
-  margin: 14px auto 0;
-  max-width: 360px;
-  color: var(--muted);
-  font-size: 18px;
-  line-height: 1.75;
   text-align: center;
 }
 .primary {
@@ -84,17 +48,6 @@
   background: linear-gradient(135deg, #3f91ff, #55a5ff);
   box-shadow: 0 12px 30px rgb(37 118 255 / 0.3);
 }
-.disclosure {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  margin-top: 32px;
-  padding-top: 20px;
-  border-top: 1px solid var(--line);
-  color: var(--muted);
-  font-size: 14px;
-  line-height: 1.6;
-}
 @media (max-width: 640px) {
   .page {
     padding-right: 20px !important;
@@ -107,14 +60,6 @@
   .title {
     font-size: 25px;
   }
-}
-.shell {
-  transform: translateY(-17px)
-}
-.mark :global(.logo-mark),.mark :global(.logo-mark)>span {
-  width: 44px;
-  height: 44px;
-  font-size: 40px
 }
 .title {
   margin-top: 18px
@@ -159,4 +104,302 @@
 .passwordForm p {
   color: #ffb6ac;
   text-align: left;
+}
+
+/* The sign-in surface is deliberately scoped so the recovery form can keep
+   using the shared .page, .panel, .title, .passwordForm, and .primary rules. */
+.loginPage {
+  --login-line: rgb(151 169 197 / 0.66);
+  --login-muted: #aeb9cc;
+  position: relative;
+  display: flex;
+  min-height: 100dvh;
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 32px 24px;
+  background:
+    radial-gradient(ellipse 360px 280px at 50% 25%, rgb(30 74 132 / 0.16) 0%, rgb(30 56 117 / 0.05) 38%, transparent 76%),
+    #171e2b;
+  color: #f7faff;
+}
+
+.loginShell {
+  width: min(472px, 100%);
+  max-width: 472px;
+  margin: 0 auto;
+}
+
+.loginArtwork {
+  position: relative;
+  display: flex;
+  width: min(210px, 52vw);
+  aspect-ratio: 210 / 250;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
+}
+
+.loginArtwork::before {
+  content: "";
+  position: absolute;
+  inset: -18px -32px;
+  background: radial-gradient(ellipse, #1765cb1a, #1458bc08 45%, transparent 72%);
+  filter: blur(20px);
+  pointer-events: none;
+}
+
+.loginArtwork img {
+  position: absolute;
+  top: -8%;
+  left: 50%;
+  display: block;
+  /* This existing render includes transparent padding around the dog. */
+  width: 146.286%;
+  max-width: none;
+  height: auto;
+  transform: translateX(-50%);
+  filter: drop-shadow(0 0 8px #168aff33);
+}
+
+.loginTitle {
+  margin: 8px 0 0;
+  color: #f4f7ff;
+  font-size: 50px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  line-height: 58px;
+  text-align: center;
+}
+
+.loginDescription {
+  margin: 10px 0 0;
+  color: var(--login-muted);
+  font-size: 21px;
+  line-height: 30px;
+  letter-spacing: 1px;
+  text-align: center;
+}
+
+.loginForm {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  margin-top: 39px;
+}
+
+.loginField {
+  display: block;
+  margin: 0;
+}
+
+.loginField + .loginField {
+  margin-top: 20px;
+}
+
+.loginLabel {
+  display: block;
+  margin-bottom: 6px;
+  color: #edf3fc;
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: 1px;
+  line-height: 24px;
+}
+
+.inputShell {
+  position: relative;
+  display: flex;
+  height: 55px;
+  align-items: center;
+  border: 1px solid var(--login-line);
+  border-radius: 9px;
+  background: rgb(26 39 57 / 0.58);
+  transition: border-color 160ms ease, box-shadow 160ms ease, background 160ms ease;
+}
+
+.inputShell:focus-within {
+  border-color: rgb(75 153 255 / 0.96);
+  background: rgb(26 42 66 / 0.76);
+  box-shadow: 0 0 0 3px rgb(43 127 255 / 0.16);
+}
+
+.fieldIcon {
+  position: absolute;
+  left: 18px;
+  width: 28px;
+  height: 28px;
+  color: #e5edf9;
+  pointer-events: none;
+  transform: translateY(-0.5px);
+}
+
+.inputShell input {
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  padding: 0 16px 0 66px;
+  border: 0;
+  outline: 0;
+  color: #f4f8ff;
+  background: transparent;
+  font-size: 18px;
+  letter-spacing: 0.02em;
+  line-height: 24px;
+}
+
+.inputShell input::placeholder {
+  color: #8995a8;
+  opacity: 1;
+}
+
+.loginForgot {
+  align-self: flex-end;
+  margin-top: 8px;
+  color: #3b91ff;
+  font-size: 16px;
+  line-height: 24px;
+  transition: color 160ms ease;
+}
+
+.loginForgot:hover {
+  color: #78b5ff;
+}
+
+.loginError {
+  margin: 12px 0 0;
+  color: #ffb6ac;
+  font-size: 14px;
+  line-height: 22px;
+  text-align: left;
+}
+
+.loginPrimary {
+  position: relative;
+  display: flex;
+  width: 100%;
+  min-height: 54px;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  margin-top: 28px;
+  padding: 0 18px;
+  padding-left: 26px;
+  border: 0;
+  border-radius: 9px;
+  color: #fff;
+  background: linear-gradient(180deg, #1777f7 0%, #2071ec 100%);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 24px;
+  box-shadow: 0 3px 10px rgb(0 91 229 / 0.08);
+  transition: background 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+}
+
+.loginPrimary:hover {
+  background: linear-gradient(180deg, #3d91ff 0%, #217bfa 100%);
+  box-shadow: 0 12px 29px rgb(0 91 229 / 0.3);
+}
+
+.loginPrimary:disabled {
+  opacity: 0.68;
+}
+
+@media (max-width: 640px) {
+  .loginPage {
+    padding: 40px 20px 40px;
+  }
+
+  .loginArtwork {
+    width: min(168px, 46vw);
+  }
+
+  .loginTitle {
+    margin-top: 20px;
+    font-size: clamp(36px, 11vw, 48px);
+    line-height: 1.2;
+  }
+
+  .loginDescription {
+    font-size: 18px;
+    line-height: 27px;
+  }
+
+  .loginForm {
+    margin-top: 24px;
+  }
+
+  .inputShell input {
+    font-size: 16px;
+  }
+
+  .loginPrimary {
+    margin-top: 24px;
+  }
+}
+
+@media (min-width: 641px) and (max-height: 900px) {
+  .loginArtwork {
+    width: 180px;
+  }
+
+  .loginForm {
+    margin-top: 32px;
+  }
+}
+
+@media (max-height: 760px) {
+  .loginPage {
+    padding-block: 24px;
+  }
+
+  .loginArtwork {
+    width: 150px;
+  }
+
+  .loginTitle {
+    margin-top: 12px;
+    font-size: 40px;
+    line-height: 48px;
+  }
+
+  .loginDescription {
+    margin-top: 8px;
+    font-size: 18px;
+    line-height: 27px;
+  }
+
+  .loginForm {
+    margin-top: 24px;
+  }
+
+  .loginField + .loginField {
+    margin-top: 16px;
+  }
+
+  .inputShell {
+    height: 50px;
+  }
+
+  .loginPrimary {
+    min-height: 50px;
+    margin-top: 24px;
+  }
+}
+
+@media (max-width: 640px) and (max-height: 700px) {
+  .loginArtwork {
+    width: 130px;
+  }
+
+  .loginTitle {
+    font-size: 36px;
+    line-height: 44px;
+  }
+
+  .loginForm {
+    margin-top: 20px;
+  }
 }
