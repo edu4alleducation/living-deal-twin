@@ -511,10 +511,7 @@ def quote_checks(
         if finding and finding.check_key in NEWS_CHECKS and finding.id in accepted_risks:
             approved.append(finding.id)
             continue
-        needs_news_review = (
-            finding is not None and finding.check_key in NEWS_CHECKS and finding.id not in already_approved
-        )
-        if (needs_news_review or applicability != "applicable" or finding is None or finding.status != "met"
+        if (applicability != "applicable" or finding is None or finding.status != "met"
                 or (finding.valid_until and _utc(finding.valid_until) <= now)):
             blockers.append(label)
             if finding and (finding.requirement_id is not None or finding.check_key == CLEARANCE_CHECK):

@@ -161,6 +161,7 @@ a.messageFile {
 .sourceDisclosure > summary:hover { color: #e3f0ff; }
 .sourceDisclosure > summary:focus-visible { outline: 2px solid #9ccfff; }
 .sourceDisclosure > .replySection { margin-top: .3rem; }
+.discoveryTopic { margin: .25rem 0 0; color: #b9cee5; font-size: .8rem; font-weight: 650; }
 .sourceCandidate { margin-top: .3rem; }
 .sourceCandidate > .replyActions { margin-top: .25rem; }
 .replySources, .replyChoices {

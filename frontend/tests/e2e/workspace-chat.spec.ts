@@ -670,10 +670,9 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   const topic = discoveries.getByText("清关补充资料", { exact: true });
   await expect(page.locator("article h3")).toHaveText(["待处理", "待采纳", "已批准继续"]);
   await expect(topic).toBeVisible();
-  await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toBeHidden();
-  await topic.click();
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" }))
     .toHaveAttribute("href", candidates[0].url);
+  await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toBeVisible();
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
   await page.getByRole("button", { name: "进口合规", exact: true }).click();
   await expect(page.getByRole("group", { name: "消息编辑器" }).getByText(guidance)).toBeVisible();
@@ -682,7 +681,6 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   await expect(page.getByText("已保存到合规库", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "查看工作区资料" }))
     .toHaveAttribute("href", "/compliance?q=Importer%20filing%20guidance#workspace");
-  await topic.click();
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toHaveCount(0);
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
 });

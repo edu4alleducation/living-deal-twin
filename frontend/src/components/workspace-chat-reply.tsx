@@ -168,8 +168,8 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
   if (!groups.size) return null;
   return <section className={styles.replySection} aria-label="待采纳">
     <h3>待采纳</h3>
-    {Array.from(groups, ([key, group]) => <details key={key} className={styles.sourceDisclosure}>
-      <summary><Icon name="chevron" size={14} />{group.topic}</summary>
+    {Array.from(groups, ([key, group]) => <div key={key}>
+      <h4 className={styles.discoveryTopic}>{group.topic}</h4>
       {group.entries.map(entry => <div className={styles.sourceCandidate} key={entry.id}>
         <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
         {onDecision && <div className={styles.replyActions}>
@@ -177,7 +177,7 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
           <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "dismiss")}>略过</button>
         </div>}
       </div>)}
-    </details>)}
+    </div>)}
   </section>;
 }
 

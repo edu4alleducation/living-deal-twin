@@ -677,9 +677,14 @@ class ProviderClient:
                 defer_rate_limit=defer_rate_limit, include_envelope=True,
             )
             data = _object(payload.get("Data"))
+            records = data.get("Items")
+            if global_search and not isinstance(records, list):
+                raise UpstreamError("Zhihu global search did not return a results list.")
             items = []
-            for record in _array(data.get("Items"))[:limit]:
+            for record in _array(records)[:limit]:
                 if not isinstance(record, dict) or not _plain(record.get("Title")):
+                    if global_search:
+                        raise UpstreamError("Zhihu global search returned an unreadable result.")
                     continue
                 source_url = _web_url(record.get("Url"))
                 if not (source_url or global_search):

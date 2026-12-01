@@ -253,6 +253,15 @@ def test_zhihu_global_keeps_successful_response_with_http_only_article():
     assert result.response == raw
 
 
+@pytest.mark.parametrize("data", [{}, {"Items": [None]}])
+def test_zhihu_global_does_not_treat_unreadable_results_as_a_clean_search(data):
+    client = providers(
+        lambda request: httpx.Response(200, json={"Code": 0, "Data": data}),
+        zhihu_access_secret=SecretStr("test-secret"),
+    )
+    assert client.zhihu("contact name", 6, global_search=True).status == "unavailable"
+
+
 def test_zhihu_rag_search_is_confined_to_the_configured_knowledge_base():
     def respond(request):
         assert request.url.path == "/api/v1/knowledge/search"
