@@ -20,6 +20,7 @@ export type Role = "owner" | "editor" | "viewer";
 export type Stage = "evaluating" | "preparing_quote" | "negotiating" | "won" | "lost";
 export type Lifecycle = "active" | "archived";
 export type DealPhase = NonNullable<NonNullable<paths["/api/v1/deals"]["get"]["parameters"]["query"]>["phase"]>;
+export type DealListStage = components["schemas"]["DealListStage"];
 export type FindingState = "met" | "not_met" | "unresolved" | "stale" | "not_applicable";
 export type ReviewState = "proposed" | "accepted" | "rejected" | "superseded";
 export type JobState = "queued" | "running" | "needs_review" | "succeeded" | "failed";

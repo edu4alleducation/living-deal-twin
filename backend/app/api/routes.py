@@ -22,6 +22,7 @@ from app.api.schemas import (
     DealHomeActivity,
     DealHomeContext,
     DealListItem,
+    DealListStage,
     DealProduct,
     DealStatus,
     ErrorEnvelope,
@@ -648,10 +649,15 @@ def list_deals(
     phase: Literal["pre_sale", "fulfillment", "ended"] | None = Query(default=None),
     company_id: uuid.UUID | None = Query(default=None),
     country: str | None = Query(default=None, pattern=r"^[A-Za-z]{2}$"),
+    destination_country: str | None = Query(default=None, pattern=r"^[A-Za-z]{2}$"),
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=25, ge=1, le=100),
     include_home: bool = Query(default=False),
+    include_list_state: bool = Query(default=False),
+    list_stage: DealListStage | None = Query(default=None),
 ) -> TwinListResponse:
+    from app.services.deal_list import destination_aliases, list_states
+
     term = q.strip() if q and q.strip() else None
     filters = {
         "status": status.value if status else None,
@@ -724,6 +730,22 @@ def list_deals(
         statement = statement.where(
             or_(Deal.title.icontains(term, autoescape=True), matching_company)
         )
+    if destination_country:
+        code = destination_country.upper()
+        filters["destination_country"] = code
+        statement = statement.where(select(Opportunity.id).where(
+            Opportunity.workspace_id == Deal.workspace_id,
+            Opportunity.id == Deal.opportunity_id,
+            func.upper(func.trim(Opportunity.market)).in_(destination_aliases(code)),
+        ).exists())
+    states = {}
+    if list_stage:
+        filters["list_stage"] = list_stage.value
+        candidates = list(db.scalars(statement))
+        states = list_states(db, identity.workspace_id, candidates)
+        statement = statement.where(Deal.id.in_(
+            [deal_id for deal_id, state in states.items() if state["list_stage"] == list_stage]
+        ))
     # Count the full filtered set before applying the seek cursor, in the same round trip.
     total_count = (
         select(func.count()).select_from(statement.order_by(None).subquery()).scalar_subquery()
@@ -828,6 +850,8 @@ def list_deals(
     has_next = len(page_rows) > limit
     page_rows = page_rows[:limit]
     deals = [deal for deal, _action, _name, _total in page_rows]
+    if include_list_state and not list_stage:
+        states = list_states(db, identity.workspace_id, deals)
     next_actions = {
         deal.id: _action_response(action)
         for deal, action, _name, _total in page_rows
@@ -862,6 +886,7 @@ def list_deals(
                 home_context=home.get(deal.id),
                 counterparty_name=counterparty_names.get(deal.id),
                 updated_at=_utc(deal.updated_at),
+                **states.get(deal.id, {}),
             )
             for deal in deals
         ],

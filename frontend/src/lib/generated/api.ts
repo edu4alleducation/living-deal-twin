@@ -2671,6 +2671,10 @@ export interface components {
         };
         /** DealListItem */
         DealListItem: {
+            /** Attention Context */
+            attention_context?: ("requirements" | "risks" | "compliance" | "evidence" | "commercial") | null;
+            /** Attention Finding */
+            attention_finding?: string | null;
             /** @default evaluating */
             commercial_stage: components["schemas"]["CommercialStage"];
             /** Counterparty Name */
@@ -2680,12 +2684,17 @@ export interface components {
              * @default false
              */
             delivery_completed: boolean;
+            /** Destination Market */
+            destination_market?: string | null;
             home_context?: components["schemas"]["DealHomeContext"] | null;
             /**
              * Id
              * Format: uuid
              */
             id: string;
+            list_stage?: components["schemas"]["DealListStage"] | null;
+            /** Needs Attention */
+            needs_attention?: boolean | null;
             next_action?: components["schemas"]["ActionResponse"] | null;
             /** @default investigate */
             recommendation_state: components["schemas"]["RecommendationState"];
@@ -2700,6 +2709,11 @@ export interface components {
              */
             updated_at: string;
         };
+        /**
+         * DealListStage
+         * @enum {string}
+         */
+        DealListStage: "verification" | "quote_approval" | "buyer_confirmation" | "fulfillment" | "delivered" | "closed";
         /** DealPartyResponse */
         DealPartyResponse: {
             /** Authority Status */
@@ -6182,9 +6196,12 @@ export interface operations {
                 phase?: ("pre_sale" | "fulfillment" | "ended") | null;
                 company_id?: string | null;
                 country?: string | null;
+                destination_country?: string | null;
                 q?: string | null;
                 limit?: number;
                 include_home?: boolean;
+                include_list_state?: boolean;
+                list_stage?: components["schemas"]["DealListStage"] | null;
             };
             header?: {
                 "X-Demo-User"?: string | null;

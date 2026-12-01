@@ -1,4 +1,6 @@
 import { dealPhase, sortOpenActions } from "@/lib/deal-presentation";
+import { DEAL_LIST_STAGES } from "@/lib/deal-list-presentation";
+import { regionCode } from "@/lib/display-format";
 import 'server-only';
 import type { Session, DealDetail, Knowledge, Claim, Connection, Member, Job, VersionedSubject, DocumentSummary, Activity, ClaimValue, CompanyDetail, CompanySummary, Evidence } from './types';
 import type { components } from '../generated/api';
@@ -495,6 +497,35 @@ function primaryDeliveryView(state: State): FixtureSchemas['DeliveryCase'] {
         qa_owner: null,
     };
 }
+function fixtureListState(state: State, deal: DealDetail) {
+    const terminal = deal.delivery_completed || deal.status !== 'active' || deal.commercial_stage === 'lost';
+    const ongoing = deal.commercial_stage === 'won' && !terminal;
+    const view = ongoing ? deliveryView(state.schedule, deal.revision) : primaryDeliveryView(state);
+    const order = ongoing ? scheduleView(state.schedule, deal.id, deal.title, deal.revision).orders[0] : undefined;
+    const review = deal.active_jobs.some(job => job.status === 'needs_review');
+    const unresolved = deal.findings.find(finding => finding.is_current
+        && ['unresolved', 'not_met', 'stale'].includes(finding.status)
+        && finding.kind !== 'context' && finding.check_key !== 'market_research_context');
+    const pending = review || deal.actions.some(action => action.state === 'open'
+        && ['provide_reference', 'provide_performance_report'].includes(action.action_type)) || Boolean(unresolved)
+        || deal.requirements.some(requirement => requirement.review_status === 'proposed');
+    const deliveryIssue = ongoing && (!order?.assignment || Boolean(order.infeasible_slot)
+        || order.assignment.lateness_seconds > 0
+        || ['remote_pending', 'remote_declined'].includes(order.assignment.mode)
+        || Boolean(order.record.disruption && Object.keys(order.record.disruption.qa_blocked ?? {}).length));
+    const stage: FixtureSchemas['DealListStage'] = deal.delivery_completed ? 'delivered'
+        : terminal ? 'closed' : ongoing ? 'fulfillment'
+        : view.phase === 'awaiting_buyer' ? 'buyer_confirmation'
+        : pending ? 'verification' : 'quote_approval';
+    return {
+        destination_market: deal.opportunity?.market ?? null,
+        list_stage: stage,
+        needs_attention: !terminal && (ongoing ? Boolean(deliveryIssue || review) : pending),
+        attention_context: review ? 'evidence' as const : ongoing ? 'commercial' as const
+            : unresolved?.requirement_id ? 'requirements' as const : 'commercial' as const,
+        attention_finding: !ongoing && !review ? unresolved?.check_key ?? null : null,
+    };
+}
 function job(state: State, effect: FixtureJob['effect'], target: {
     type: 'company' | 'product' | 'deal' | 'intake';
     id: string;
@@ -870,7 +901,19 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             const stage = url.searchParams.get('commercial_stage');
             if (stage)
                 items = items.filter(d => d.commercial_stage === stage);
-            return finish(paginate(url, items.map(d => ({ id: d.id, title: d.title, revision: d.revision, status: d.status, updated_at: d.updated_at, counterparty_name: d.parties[1]?.company_name ?? null, commercial_stage: d.commercial_stage, delivery_completed: d.delivery_completed, recommendation_state: d.recommendation.state, next_action: (() => { const action = sortOpenActions(d)[0]; return action ? { id: action.id, title: action.title } : null; })(), active_jobs: d.active_jobs }))));
+            const destinationCountry = url.searchParams.get('destination_country');
+            if (destinationCountry !== null) {
+                if (!/^[A-Za-z]{2}$/.test(destinationCountry)) fail(422, 'validation_error', '国家或地区代码不正确。');
+                items = items.filter(d => regionCode(d.opportunity?.market) === destinationCountry.toUpperCase());
+            }
+            const listStage = url.searchParams.get('list_stage');
+            if (listStage && !DEAL_LIST_STAGES.some(option => option.value === listStage))
+                fail(422, 'validation_error', '无效的商机阶段。');
+            if (listStage) items = items.filter(d => fixtureListState(state, d).list_stage === listStage);
+            const includeListState = url.searchParams.get('include_list_state') === 'true' || Boolean(listStage);
+            const listItems = items.map(d => ({ id: d.id, title: d.title, revision: d.revision, status: d.status, updated_at: d.updated_at, counterparty_name: d.parties[1]?.company_name ?? null, commercial_stage: d.commercial_stage, delivery_completed: d.delivery_completed, recommendation_state: d.recommendation.state, next_action: (() => { const action = sortOpenActions(d)[0]; return action ? { id: action.id, title: action.title } : null; })(), active_jobs: d.active_jobs, ...(includeListState ? fixtureListState(state, d) : { destination_market: null, list_stage: null, needs_attention: null, attention_context: null, attention_finding: null }) }));
+            listItems.sort((left, right) => Date.parse(right.updated_at) - Date.parse(left.updated_at) || left.id.localeCompare(right.id));
+            return finish(paginate(url, listItems));
         }
         if (path[0] === 'deals' && path[1] === DELIVERY_TWIN_ID) {
             requireDeliveryDeal(state, path[1]);

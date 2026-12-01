@@ -2,11 +2,16 @@
   "home_activity": null,
   "items": [
     {
+      "attention_context": null,
+      "attention_finding": null,
       "commercial_stage": "evaluating",
       "counterparty_name": "Synthetic Procurement Counterparty (illustrative)",
       "delivery_completed": false,
+      "destination_market": null,
       "home_context": null,
       "id": "10000000-0000-4000-8000-000000000001",
+      "list_stage": null,
+      "needs_attention": null,
       "next_action": null,
       "recommendation_state": "investigate",
       "revision": 1,

@@ -38,16 +38,16 @@
 .tableHeader,
 .deal {
   display: grid;
-  grid-template-columns: minmax(0, 38fr) minmax(5rem, 14fr) minmax(0, 34fr) minmax(5rem, 14fr) 1.25rem;
-  column-gap: 1rem;
+  grid-template-columns: minmax(0, 1.7fr) minmax(7rem, 0.5fr) minmax(8rem, 0.55fr) minmax(8rem, 0.55fr);
+  column-gap: clamp(1.5rem, 2.6vw, 3rem);
 }
 .tableHeader {
   position: sticky;
   top: 0;
   z-index: 2;
   align-items: center;
-  min-height: 3.25rem;
-  padding: 0.8rem 1.25rem;
+  min-height: 2.85rem;
+  padding: 0.68rem 2.75rem;
   border-bottom: 1px solid var(--line, rgb(170 181 199 / 0.52));
   background: var(--collection-heading);
   color: var(--muted, #b6becb);
@@ -86,23 +86,22 @@
   position: relative;
   min-width: 0;
   align-items: center;
-  min-height: 0;
+  min-height: 5.25rem;
   border: 0;
   border-bottom: 1px solid var(--line, rgb(170 181 199 / 0.52));
   border-radius: 0;
   background: transparent;
   box-shadow: none;
   color: var(--text, #f3f5fa);
-  padding: 1rem 1.25rem;
-  transition: background-color 160ms ease, border-color 160ms ease, transform 160ms ease;
+  padding: 0.78rem 2.75rem;
+  transition: background-color 160ms ease;
 }
 .rows .deal:last-child { border-bottom: 0; }
-.rows .deal:hover, .rows .deal:focus-visible { background: var(--collection-hover); }
-.deal:focus-visible { outline: 2px solid #58b1ff; outline-offset: -2px; }
+.rows .deal:hover, .rows .deal:focus-within { background: var(--collection-hover); }
 .dealPrimary,
 .dealMeta,
-.next,
-.date {
+.market,
+.attentionCell {
   min-width: 0;
 }
 .dealPrimary {
@@ -113,6 +112,28 @@
   justify-content: center;
   gap: 0.18rem;
 }
+.dealLink {
+  position: static;
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.18rem;
+  color: inherit;
+  text-decoration: none;
+}
+.dealLink::after {
+  position: absolute;
+  z-index: 0;
+  inset: 0;
+  content: "";
+}
+.dealLink:focus-visible::after {
+  border-radius: inherit;
+  outline: 2px solid #58b1ff;
+  outline-offset: -2px;
+}
 .deal h3 {
   display: -webkit-box;
   max-width: 100%;
@@ -120,7 +141,7 @@
   overflow: hidden;
   overflow-wrap: anywhere;
   color: var(--text, #f3f5fa);
-  font-size: clamp(1rem, 0.96rem + 0.16vw, 1.0625rem);
+  font-size: 1rem;
   font-weight: 500;
   letter-spacing: -0.015em;
   line-height: 1.45;
@@ -131,7 +152,9 @@
 .counterparty {
   max-width: 100%;
   margin: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted, #b6becb);
   font-size: 0.875rem;
   line-height: 1.45;
@@ -153,52 +176,91 @@
   line-height: 1.4;
 }
 .dealMeta,
-.next,
-.date {
+.market,
+.updated,
+.attentionCell {
   color: var(--text, #f3f5fa);
-  font-size: clamp(0.9375rem, 0.9rem + 0.12vw, 1rem);
+  font-size: 1rem;
   line-height: 1.45;
 }
 .stage,
-.nextText,
-.date {
+.marketValue,
+.attentionCell {
   overflow-wrap: anywhere;
 }
-.stage[data-stage-tone] {
-  color: var(--stage-color);
-  border-color: color-mix(in srgb, var(--stage-color) 30%, transparent);
-  background: color-mix(in srgb, var(--stage-color) 8%, transparent);
-}
 .stage {
-  display: inline-flex;
-  min-height: 2rem;
-  align-items: center;
-  border: 1px solid var(--line, rgb(170 181 199 / 0.52));
-  border-radius: 0.375rem;
-  background: rgb(255 255 255 / 0.06);
-  padding: 0.2rem 0.65rem;
-  color: var(--text, #f3f5fa);
-}
-.date {
+  display: inline-block;
   color: var(--muted, #b6becb);
 }
-.nextText {
+.stage[data-stage="verification"] {
+  color: var(--amber, #e6c48a);
+}
+.stage[data-stage="quote_approval"],
+.stage[data-stage="buyer_confirmation"] {
+  color: #58b1ff;
+}
+.stage[data-stage="fulfillment"] {
+  color: #9dcca3;
+}
+.stage[data-stage="closed"] {
+  opacity: 0.72;
+}
+.marketValue {
   display: block;
-  font-weight: 500;
-}
-.arrow {
-  display: grid;
-  place-items: center;
   color: var(--text, #f3f5fa);
-  transition: color 160ms ease, transform 160ms ease;
 }
-.deal:hover .arrow,
-.deal:focus-visible .arrow {
-  color: var(--blue, #2f80ed);
-  transform: translateX(0.15rem);
+.updated {
+  min-width: 0;
+  color: var(--muted, #b6becb);
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+}
+.updated time {
+  position: relative;
+  z-index: 1;
+  white-space: nowrap;
+}
+.attentionCell {
+  position: absolute;
+  inset-inline-start: 0.35rem;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 2;
+  pointer-events: none;
+}
+.attention {
+  display: inline-grid;
+  width: 2rem;
+  height: 2rem;
+  place-items: center;
+  color: var(--amber, #e6c48a);
+  pointer-events: auto;
+  text-decoration: none;
+}
+.attention:hover {
+  color: var(--amber, #e6c48a);
+}
+.attention:focus-visible {
+  border-radius: 0.2rem;
+  outline: 2px solid var(--amber, #e6c48a);
+  outline-offset: 0.2rem;
+}
+.attentionDot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: currentColor;
 }
 .mobileLabel {
   display: none;
+}
+@media (min-width: 781px) {
+  .tableHeader > span:nth-child(n + 2),
+  .market,
+  .dealMeta,
+  .updated {
+    text-align: right;
+  }
 }
 @media (max-width: 1120px) {
   .filters {
@@ -217,18 +279,22 @@
   }
   .rows .deal {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    grid-template-areas: "identity identity" "next next" "stage date";
+    grid-template-areas: "identity identity" "market stage" "updated updated";
     gap: 0.65rem 1rem;
     min-height: 0;
-    padding: 1rem 1.1rem;
+    padding: 1rem 1.1rem 1rem 2.75rem;
   }
-  .dealPrimary { grid-area: identity; padding-right: 1.7rem; }
-  .next { grid-area: next; }
+  .dealPrimary { grid-area: identity; }
+  .market { grid-area: market; }
   .dealMeta { grid-area: stage; }
-  .date { grid-area: date; }
+  .updated { grid-area: updated; display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+  .updated .mobileLabel { margin-bottom: 0; }
+  .attentionCell { top: 0.8rem; transform: none; }
+  .deal h3,
   .dealMeta,
-  .next,
-  .date {
+  .market,
+  .updated,
+  .attentionCell {
     font-size: 0.9375rem;
   }
   .mobileLabel {
@@ -237,15 +303,9 @@
     color: var(--muted, #b6becb);
     font-size: 0.8125rem;
   }
-  .arrow {
-    position: absolute;
-    top: 1.15rem;
-    right: 1rem;
-  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .rows .deal,
-  .arrow {
+  .rows .deal {
     transition: none;
   }
 }

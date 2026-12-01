@@ -195,6 +195,15 @@ class DealHomeContext(StrictModel):
     action_explanation: str | None
 
 
+class DealListStage(StrEnum):
+    verification = "verification"
+    quote_approval = "quote_approval"
+    buyer_confirmation = "buyer_confirmation"
+    fulfillment = "fulfillment"
+    delivered = "delivered"
+    closed = "closed"
+
+
 class DealListItem(StrictModel):
     id: uuid.UUID
     title: str
@@ -206,6 +215,13 @@ class DealListItem(StrictModel):
     recommendation_state: RecommendationState = RecommendationState.investigate
     next_action: ActionResponse | None = None
     home_context: DealHomeContext | None = None
+    destination_market: str | None = None
+    list_stage: DealListStage | None = None
+    needs_attention: bool | None = None
+    attention_context: (
+        Literal["requirements", "risks", "compliance", "evidence", "commercial"] | None
+    ) = None
+    attention_finding: str | None = None
     updated_at: datetime
 
 

@@ -6,10 +6,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { Dropdown } from "@/components/dropdown";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
-import type { CountedPage, DealListItem, DealPhase } from "@/lib/product-api/types";
+import type { CountedPage, DealListItem, DealListStage } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
-import { dealPhase, getListNextStep } from "@/lib/deal-presentation";
+import { regionLabel } from "@/lib/display-format";
+import { exactUpdateLabel, relativeUpdateLabel } from "@/lib/relative-time";
+import { DEAL_LIST_STAGES, getDealAttentionHref, getDealListStage } from "@/lib/deal-list-presentation";
 
 import { CollectionPagination } from "@/components/collection-pagination";
 import { PageEntrance } from "@/components/page-entrance";
@@ -22,7 +24,7 @@ const PAGE_SIZE = 10;
 
 type DealFilters = {
   q?: string;
-  phase?: DealPhase;
+  list_stage?: DealListStage;
   status?: "active";
   country?: string;
 };
@@ -34,22 +36,7 @@ type DealPageRequest = {
   reset: boolean;
 };
 
-const stageOptions = [
-  { value: "", label: "全部阶段" },
-  { value: "pre_sale", label: "售前", tone: "warn" },
-  { value: "fulfillment", label: "履约中", tone: "good" },
-  { value: "ended", label: "已结束", tone: "muted" },
-] as const;
-
-function relativeDate(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  const days = Math.round((Date.now() - date.getTime()) / 86_400_000);
-  if (days <= 0) return "今天更新";
-  if (days === 1) return "昨天更新";
-  if (days < 7) return `${days} 天前更新`;
-  return new Intl.DateTimeFormat("zh-CN", { month: "short", day: "numeric" }).format(date);
-}
+const stageOptions = [{ value: "", label: "全部阶段" }, ...DEAL_LIST_STAGES] as const;
 
 function visibleCounterparty(deal: DealListItem) {
   const name = deal.counterparty_name?.trim();
@@ -61,19 +48,36 @@ function apiMessage(error: unknown, fallback: string) {
   return error instanceof ApiError ? error.message : fallback;
 }
 
+function attentionTitle(context: DealListItem["attention_context"]) {
+  switch (context) {
+    case "requirements": return "产品要求待处理";
+    case "risks": return "风险待处理";
+    case "compliance": return "合规事项待处理";
+    case "evidence": return "证据资料待复核";
+    case "commercial": return "商务或交付事项待处理";
+    default: return "待处理事项";
+  }
+}
+
 function dealReadArgs(filters: DealFilters, cursor?: string) {
-  return { ...filters, cursor, limit: PAGE_SIZE };
+  const { country, ...rest } = filters;
+  return { ...rest, destination_country: country, cursor, limit: PAGE_SIZE, include_list_state: "true" as const };
 }
 
 export function TwinsWorkspace() {
   const params = useSearchParams();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const rawCountry = params.get("country") ?? "";
   const country = /^[A-Za-z]{2}$/.test(rawCountry) ? rawCountry.toUpperCase() : undefined;
   const fromActiveCount = params.get("active") === "1";
   const initialRead = peekApiRead("listDeals", dealReadArgs({ country, status: fromActiveCount ? "active" : undefined }));
   const [items, setItems] = useState<DealListItem[]>(() => initialRead?.items ?? []);
   const [query, setQuery] = useState("");
-  const [phase, setPhase] = useState<DealPhase | "">("");
+  const [listStage, setListStage] = useState<DealListStage | "">("");
   const [pageIndex, setPageIndex] = useState(0);
   const [pageCursors, setPageCursors] = useState<Array<string | undefined>>([undefined]);
   const [nextCursor, setNextCursor] = useState<string | null>(() => initialRead?.next_cursor ?? null);
@@ -87,10 +91,10 @@ export function TwinsWorkspace() {
 
   const currentFilters = useMemo<DealFilters>(() => ({
     q: query.trim() || undefined,
-    phase: phase || undefined,
-    status: fromActiveCount && !phase ? "active" : undefined,
+    list_stage: listStage || undefined,
+    status: fromActiveCount && !listStage ? "active" : undefined,
     country,
-  }), [country, fromActiveCount, query, phase]);
+  }), [country, fromActiveCount, listStage, query]);
 
   const currentReadArgs = useMemo(() => dealReadArgs(currentFilters, pageCursors[pageIndex]), [currentFilters, pageCursors, pageIndex]);
   const readVersion = useApiReadVersion("listDeals", [currentReadArgs]);
@@ -135,7 +139,7 @@ export function TwinsWorkspace() {
       }
     }
     try {
-      const result: CountedPage<DealListItem> = await productApi.listDeals({ ...request.filters, cursor: request.cursor, limit: PAGE_SIZE });
+      const result: CountedPage<DealListItem> = await productApi.listDeals(dealReadArgs(request.filters, request.cursor));
       if (requestId !== requestIdRef.current) return;
       setItems(result.items);
       setNextCursor(result.next_cursor);
@@ -192,7 +196,7 @@ export function TwinsWorkspace() {
 
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = 0;
-  }, [country, pageIndex, query, phase]);
+  }, [country, listStage, pageIndex, query]);
 
   function changeCountry(value: string) {
     if (value === (country ?? "")) return;
@@ -240,17 +244,17 @@ export function TwinsWorkspace() {
 
   return <PageEntrance ready={!loading}><div className={`${workspaceStyles.workspace} ${styles.page}`} data-collection-index>
     <header className={workspaceStyles.heading}>
-      <div><h1>商机分身</h1><p>查看商机阶段与下一步。</p></div>
+      <div><h1>商机分身</h1><p>查看商机阶段与待处理事项。</p></div>
     </header>
     <section className={styles.indexPanel} aria-label="商机工作区">
       <div className={styles.filters}>
         <label className={`${libraryStyles.search} ${styles.search}`}><span className="sr-only">搜索机会</span><Icon name="search" size={16} /><input value={query} onChange={event => { resetPagination(); setQuery(event.target.value); }} placeholder="搜索买方、产品或机会" /></label>
-        <CountrySelector label="按国家或地区筛选" value={country} onChange={changeCountry} />
-        <Dropdown label="按商业阶段筛选" value={phase} onChange={value => { resetPagination(); setPhase(value as DealPhase | ""); }} options={stageOptions} />
+        <CountrySelector label="按国家或地区筛选" value={country} onChange={changeCountry} showFlags={false} />
+        <Dropdown label="按阶段筛选" value={listStage} onChange={value => { resetPagination(); setListStage(value as DealListStage | ""); }} options={stageOptions} />
       </div>
       <div ref={listRef} className={styles.listScroll} role="region" aria-label="商机列表" aria-busy={loading} tabIndex={0} data-twin-list-scroll>
-        <div className={styles.tableHeader} aria-hidden="true"><span>商机</span><span>商业阶段</span><span>下一步</span><span>最近更新</span><span /></div>
-        <div className={styles.rows}>{loading ? <LoadingBlock lines={5} /> : error ? <ErrorState message={error} onRetry={retryLastRequest} /> : !items.length ? <EmptyState icon="grid" title="还没有匹配的机会" description="换一个搜索词或筛选条件。" /> : items.map(item => <DealCard key={item.id} deal={item} />)}</div>
+        <div className={styles.tableHeader} aria-hidden="true"><span>商机</span><span>目的地</span><span>阶段</span><span>最近更新</span></div>
+        <div className={styles.rows}>{loading ? <LoadingBlock lines={5} /> : error ? <ErrorState message={error} onRetry={retryLastRequest} /> : !items.length ? <EmptyState icon="grid" title="还没有匹配的机会" description="换一个搜索词或筛选条件。" /> : items.map(item => <DealCard key={item.id} deal={item} now={now} />)}</div>
       </div>
       {total !== null || (loading && !error) ? <div className={styles.paginationFooter}>
         <CollectionPagination
@@ -272,26 +276,27 @@ export function TwinsWorkspace() {
   </div></PageEntrance>;
 }
 
-function DealCard({ deal }: { deal: DealListItem }) {
+function DealCard({ deal, now }: { deal: DealListItem; now: number }) {
   const activeJob = deal.active_jobs[0];
   const counterparty = visibleCounterparty(deal);
-  const nextStep = getListNextStep(deal);
-  const phase = dealPhase(deal);
-  const tone = phase === "ended" ? "muted" : phase === "fulfillment" ? "good" : "warn";
-  const stage = stageOptions.find(option => option.value === phase)!.label;
+  const listStage = getDealListStage(deal);
+  const stage = DEAL_LIST_STAGES.find(option => option.value === listStage)?.label ?? listStage;
+  const destinationMarket = deal.destination_market?.trim() || null;
   const trailingModel = deal.title.match(/\s·\s([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)$/);
   const model = trailingModel?.[1] ?? deal.title.match(/^([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)*)\s·\s/)?.[1];
   const title = trailingModel ? deal.title.slice(0, trailingModel.index) : deal.title;
   const context = [model, counterparty ?? (model ? deal.counterparty_name : null)].filter(Boolean).join(" · ");
-  return <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, `商业阶段：${stage}`, `下一步：${nextStep}`, `最近更新：${relativeDate(deal.updated_at)}`].filter(Boolean).join(" · ")} className={`signal-card ${styles.deal}`}>
+  return <div className={`signal-card ${styles.deal}`}>
     <div className={styles.dealPrimary}>
-      <h3 title={deal.title}>{title}</h3>
-      {context ? <p className={styles.counterparty}>{context}</p> : null}
-      {activeJob ? <div className={styles.primaryMeta}><span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span></div> : null}
+      <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, `目的地：${destinationMarket ?? "未知"}`, `阶段：${stage}`, deal.needs_attention ? "需处理" : null].filter(Boolean).join(" · ")} className={styles.dealLink}>
+        <h3 title={deal.title}>{title}</h3>
+        {context ? <p className={styles.counterparty}>{context}</p> : null}
+        {activeJob ? <div className={styles.primaryMeta}><span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span></div> : null}
+      </Link>
     </div>
-    <div className={styles.dealMeta}><span className={styles.mobileLabel}>商业阶段</span><span className={styles.stage} data-stage-tone={tone}>{stage}</span></div>
-    <div className={styles.next}><span className={styles.mobileLabel}>下一步</span><span className={styles.nextText}>{nextStep}</span></div>
-    <div className={styles.date}><span className={styles.mobileLabel}>最近更新</span>{relativeDate(deal.updated_at)}</div>
-    <span className={styles.arrow} aria-hidden="true"><Icon name="arrow" size={18} /></span>
-  </Link>;
+    <div className={styles.market}><span className={styles.mobileLabel}>目的地</span><span className={styles.marketValue}>{destinationMarket ? regionLabel(destinationMarket) : "未知"}</span></div>
+    <div className={styles.dealMeta}><span className={styles.mobileLabel}>阶段</span><span className={styles.stage} data-stage={listStage}>{stage}</span></div>
+    <div className={styles.updated}><span className={styles.mobileLabel}>最近更新</span><time dateTime={deal.updated_at} title={exactUpdateLabel(deal.updated_at)}>{relativeUpdateLabel(deal.updated_at, now)}</time></div>
+    {deal.needs_attention ? <div className={styles.attentionCell}><Link href={getDealAttentionHref(deal)} className={styles.attention} aria-label={`查看待处理事项：${deal.title}`} title={attentionTitle(deal.attention_context)}><span className={styles.attentionDot} aria-hidden="true" /></Link></div> : null}
+  </div>;
 }

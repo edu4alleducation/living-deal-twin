@@ -2541,6 +2541,35 @@
       "DealListItem": {
         "additionalProperties": false,
         "properties": {
+          "attention_context": {
+            "anyOf": [
+              {
+                "enum": [
+                  "requirements",
+                  "risks",
+                  "compliance",
+                  "evidence",
+                  "commercial"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Context"
+          },
+          "attention_finding": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attention Finding"
+          },
           "commercial_stage": {
             "$ref": "#/components/schemas/CommercialStage",
             "default": "evaluating"
@@ -2561,6 +2590,17 @@
             "title": "Delivery Completed",
             "type": "boolean"
           },
+          "destination_market": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Destination Market"
+          },
           "home_context": {
             "anyOf": [
               {
@@ -2575,6 +2615,27 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
+          },
+          "list_stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DealListStage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "needs_attention": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Needs Attention"
           },
           "next_action": {
             "anyOf": [
@@ -2617,6 +2678,18 @@
         ],
         "title": "DealListItem",
         "type": "object"
+      },
+      "DealListStage": {
+        "enum": [
+          "verification",
+          "quote_approval",
+          "buyer_confirmation",
+          "fulfillment",
+          "delivered",
+          "closed"
+        ],
+        "title": "DealListStage",
+        "type": "string"
       },
       "DealPartyResponse": {
         "additionalProperties": false,
@@ -12352,6 +12425,23 @@
           },
           {
             "in": "query",
+            "name": "destination_country",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[A-Za-z]{2}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Destination Country"
+            }
+          },
+          {
+            "in": "query",
             "name": "q",
             "required": false,
             "schema": {
@@ -12387,6 +12477,32 @@
               "default": false,
               "title": "Include Home",
               "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "include_list_state",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include List State",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
+            "name": "list_stage",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/DealListStage"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "List Stage"
             }
           },
           {

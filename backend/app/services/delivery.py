@@ -398,6 +398,7 @@ def quote_checks(
     *,
     requirements: list[Requirement] | None = None,
     current_findings: list[Finding] | None = None,
+    open_actions: list[Action] | None = None,
 ) -> tuple[list[str], list[UUID]]:
     scope = (Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id)
     if requirements is None:
@@ -511,11 +512,18 @@ def quote_checks(
                 blocked_requirements.add(finding.id)
         else:
             approved.append(finding.id)
-    actions = db.execute(select(Action.title, Action.action_type, Action.finding_id).where(
-        Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
-        Action.state == "open",
-        Action.action_type.in_(("provide_reference", FEISHU_REPORT_ACTION)),
-    ))
+    if open_actions is None:
+        actions = db.execute(select(Action.title, Action.action_type, Action.finding_id).where(
+            Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
+            Action.state == "open",
+            Action.action_type.in_(("provide_reference", FEISHU_REPORT_ACTION)),
+        ))
+    else:
+        actions = [
+            (action.title, action.action_type, action.finding_id) for action in open_actions
+            if action.state == "open"
+            and action.action_type in ("provide_reference", FEISHU_REPORT_ACTION)
+        ]
     blockers.extend(title for title, kind, finding_id in actions
                     if kind != FEISHU_REPORT_ACTION or finding_id not in blocked_requirements)
     if not checks and not pending:

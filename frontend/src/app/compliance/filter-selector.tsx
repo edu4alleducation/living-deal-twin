@@ -10,18 +10,19 @@ const countryChoices = [...markets].sort((left, right) => left.name.localeCompar
   .map(({ code, name, english, aliases }) => ({ value: code, label: name, terms: [english, ...aliases], flag: regionFlag(code) }));
 const industryChoices = Object.entries(industries).map(([value, item]) => ({ value, label: item.label }));
 
-export function CountrySelector({ value, onChange, label = "搜索国家或地区", includeEu = false }: {
+export function CountrySelector({ value, onChange, label = "搜索国家或地区", includeEu = false, showFlags = true }: {
   value?: string;
   onChange: (value: string) => void;
   label?: string;
   includeEu?: boolean;
+  showFlags?: boolean;
 }) {
   const options = [
     { value: "", label: "全部市场" },
     ...(includeEu ? [{ value: "EU", label: regionLabel("EU"), terms: ["European Union"], flag: regionFlag("EU") }] : []),
     ...countryChoices,
   ];
-  return <Dropdown label={label} value={value ?? ""} options={options} onChange={onChange} searchable />;
+  return <Dropdown label={label} value={value ?? ""} options={showFlags ? options : options.map(option => ({ ...option, flag: undefined }))} onChange={onChange} searchable />;
 }
 
 export function IndustrySelector({ value, onChange, label = "行业", workspace = false }: {

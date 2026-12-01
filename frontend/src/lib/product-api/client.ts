@@ -5,7 +5,7 @@ import type { ComplianceEdits, CompliancePdfPreview, RecordEdits, RecordReview, 
 import type { ComplianceLibraryItem, ComplianceSearchParams, ComplianceSearchResult, ComplianceFilters, ComplianceReferenceSearchParams, ComplianceReferenceSaveResult } from "./compliance-types";
 import type { Industry, MarketCatalog } from "@/app/compliance/catalog";
 import { backendActivity, backendCompany, backendCompanyDetail, backendDeal, backendDealListItem, backendJob, backendJobAccepted } from "./backend";
-import type { Session, Page, CountedPage, DealListItem, DealDetail, Evidence, Activity, CompanyDetail, CompanyList, CompanySummary, Knowledge, Claim, CompanyClaim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle, DealPhase } from './types';
+import type { Session, Page, CountedPage, DealListItem, DealListStage, DealDetail, Evidence, Activity, CompanyDetail, CompanyList, CompanySummary, Knowledge, Claim, CompanyClaim, Subject, VersionedSubject, ReviewState, ClaimValue, Job, JobAccepted, Connection, Member, Role, FileAccess, UploadIntent, DocumentSummary, Stage, Lifecycle, DealPhase } from './types';
 type Schemas = components["schemas"];
 
 export class ApiError extends Error {
@@ -259,9 +259,12 @@ const uncachedProductApi = {
         phase?: DealPhase;
         company_id?: string;
         country?: string;
+        destination_country?: string;
         cursor?: string;
         limit?: number;
         include_home?: "true";
+        include_list_state?: "true";
+        list_stage?: DealListStage;
     } = {}): Promise<CountedPage<DealListItem> & { homeActivity?: { dealId: string; activity: Activity }[] }> => {
         const path = '/deals' + query(filters);
         return request<Schemas["TwinListResponse"] | CountedPage<DealListItem>>(path).then(result => {
