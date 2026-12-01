@@ -1,3 +1,4 @@
+import { Fragment, type ReactNode } from "react";
 import type { components } from "@/lib/generated/api";
 import { Icon } from "./ui";
 import styles from "./workspace-chat.module.css";
@@ -61,31 +62,38 @@ function ReplyText({ content, onTask, openFinding }: {
   })}</div>;
 }
 
+const pendingSection = (label: unknown) => label === "待处理" || label === "Still open";
 const linkedSections = new Set(["已核对", "Verified", "已批准继续", "Approved to proceed"]);
 const taskGuidanceSections = new Set([
   "合规 · 待确认资料", "Compliance evidence to check",
   "进口合规 · 清关确认", "Import compliance · customs confirmation",
 ]);
 
-export function ReplyBody({ content, details, onTask, openFinding, dealChat }: {
+export function ReplyBody({ content, details, onTask, openFinding, dealChat, discoveries }: {
   content: string; details: ReplyDetails; onTask?: (task: string) => void;
   openFinding?: (label: string) => (() => void) | undefined;
   dealChat: boolean;
+  discoveries?: ReactNode;
 }) {
   const sections = Array.isArray(details?.sections)
     ? details.sections.filter((entry): entry is ReplySection => record(entry) && text(entry.text))
       .filter(section => !dealChat || !text(section.label) || !taskGuidanceSections.has(section.label))
     : [];
+  const pendingIndex = sections.findIndex(section => pendingSection(section.label));
   const steps = Array.isArray(details?.steps) ? details.steps.filter(text) : [];
-  if (!content.trim() && !sections.length && !steps.length) return null;
+  if (!content.trim() && !sections.length && !steps.length && !discoveries) return null;
   return <div className={styles.replyBody}>
     {content.trim() && <ReplyText content={content} />}
-    {sections.map((section, index) => <section className={styles.replySection} key={index}>
-      {text(section.label) && <h3>{section.label}</h3>}
-      <ReplyText content={section.text} onTask={(section.label === "待处理" || section.label === "Still open")
-        && !section.text.startsWith("当前没有") ? onTask : undefined}
-        openFinding={text(section.label) && linkedSections.has(section.label) ? openFinding : undefined} />
-    </section>)}
+    {sections.map((section, index) => <Fragment key={index}>
+      <section className={styles.replySection}>
+        {text(section.label) && <h3>{section.label}</h3>}
+        <ReplyText content={section.text} onTask={pendingSection(section.label)
+          && !section.text.startsWith("当前没有") ? onTask : undefined}
+          openFinding={text(section.label) && linkedSections.has(section.label) ? openFinding : undefined} />
+      </section>
+      {index === pendingIndex && discoveries}
+    </Fragment>)}
+    {pendingIndex === -1 && discoveries}
     {steps.length > 0 && <section className={styles.replySection}>
       <h3>下一步</h3>
       <ul>{steps.map((step, index) => <li key={index}>{step}</li>)}</ul>
@@ -124,56 +132,65 @@ function replySourceLinks(details: ReplyDetails, linkedDeal: string | null, cand
 
 type DiscoveryEntry = { id: string; label: string; url: string };
 
-export function ReplySourceDisclosure({ details, linkedDeal = null, dealChat = false, disabled, onDecision }: {
-  details: ReplyDetails;
-  linkedDeal?: string | null;
-  dealChat?: boolean;
-  disabled?: boolean;
-  onDecision?: (evidenceId: string, decision: "accept" | "dismiss") => void;
-}) {
-  const candidates = dealChat && Array.isArray(details?.compliance_discoveries) ? details.compliance_discoveries : [];
-  const candidateUrls = new Set<string>();
-  const groups = new Map<string, DiscoveryEntry[]>();
+function discoveryEntries(candidates: unknown) {
+  const entries = new Map<string, DiscoveryEntry & { finding: string; topic: string }>();
+  if (!Array.isArray(candidates)) return entries;
   for (const entry of candidates) {
     if (!record(entry) || !text(entry.evidence_id) || !text(entry.label)) continue;
     const url = sourceUrl(entry.url);
-    if (!url?.startsWith("http") || candidateUrls.has(url)) continue;
-    candidateUrls.add(url);
-    const finding = text(entry.finding_id) ? entry.finding_id : entry.evidence_id;
-    const items = groups.get(finding) ?? [];
-    items.push({ id: entry.evidence_id, label: entry.label, url });
-    groups.set(finding, items);
+    if (!url?.startsWith("http") || entries.has(url)) continue;
+    entries.set(url, {
+      id: entry.evidence_id, label: entry.label, url,
+      finding: text(entry.finding_id) ? entry.finding_id : entry.evidence_id,
+      topic: text(entry.topic) ? entry.topic : "合规线索",
+    });
   }
-  const links = replySourceLinks(details, linkedDeal, candidateUrls);
-  if (!links.size && !groups.size) return null;
+  return entries;
+}
 
-  const article = (entry: DiscoveryEntry) => <div className={styles.sourceCandidate} key={entry.id}>
-      <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
-      {onDecision && <div className={styles.replyActions}>
-        <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "accept")}>采纳并保存到合规库</button>
-        <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "dismiss")}>略过</button>
-      </div>}
-    </div>;
+export function PendingDiscoveries({ candidates, disabled, onDecision }: {
+  candidates: unknown;
+  disabled?: boolean;
+  onDecision?: (evidenceId: string, decision: "accept" | "dismiss") => void;
+}) {
+  const groups = new Map<string, { topic: string; entries: DiscoveryEntry[] }>();
+  for (const entry of discoveryEntries(candidates).values()) {
+    const key = JSON.stringify([entry.finding, entry.topic]);
+    const group = groups.get(key) ?? { topic: entry.topic, entries: [] };
+    group.entries.push(entry);
+    groups.set(key, group);
+  }
+  if (!groups.size) return null;
+  return <section className={styles.replySection} aria-label="待采纳">
+    <h3>待采纳</h3>
+    {Array.from(groups, ([key, group]) => <details key={key} className={styles.sourceDisclosure}>
+      <summary><Icon name="chevron" size={14} />{group.topic}</summary>
+      {group.entries.map(entry => <div className={styles.sourceCandidate} key={entry.id}>
+        <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
+        {onDecision && <div className={styles.replyActions}>
+          <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "accept")}>采纳</button>
+          <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "dismiss")}>略过</button>
+        </div>}
+      </div>)}
+    </details>)}
+  </section>;
+}
+
+export function ReplySourceDisclosure({ details, linkedDeal, candidates }: {
+  details: ReplyDetails; linkedDeal: string | null; candidates?: unknown;
+}) {
+  const links = replySourceLinks(details, linkedDeal, new Set(discoveryEntries(candidates).keys()));
+  if (!links.size) return null;
   return <details className={styles.sourceDisclosure}>
     <summary><Icon name="chevron" size={14} />来源</summary>
-    {groups.size > 0 && <section className={styles.replySection} aria-label="知乎发现 · 待采纳">
-      <h3>知乎发现 · 待采纳</h3>
-      {Array.from(groups, ([finding, [first, ...others]]) => <div key={finding}>
-        {article(first)}
-        {others.length > 0 && <details className={styles.sourceDisclosure}>
-          <summary><Icon name="chevron" size={14} />其他文章 ({others.length})</summary>
-          {others.map(article)}
-        </details>}
-      </div>)}
-    </section>}
-    {links.size > 0 && <ul className={styles.replySources}>
+    <ul className={styles.replySources}>
       {Array.from(links, ([url, { label, page }]) => <li key={url}>
         <a href={url} target="_blank" rel="noreferrer">
           <Icon name="external" size={13} />
           <span>{label}{page !== null && <span className={styles.sourcePage}> · 第 {page} 页</span>}</span>
         </a>
       </li>)}
-    </ul>}
+    </ul>
   </details>;
 }
 

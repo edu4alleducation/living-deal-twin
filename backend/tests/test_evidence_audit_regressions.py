@@ -1323,7 +1323,7 @@ def test_compliance_search_links_are_saved_only_when_selected(webhooks):
         assert keep in saved and skip not in saved
 
 
-def test_scoped_chat_research_offers_only_matching_library_evidence_as_discovery(webhooks):
+def test_scoped_chat_research_does_not_offer_existing_library_rules_as_discoveries(webhooks):
     from pathlib import Path
     from types import SimpleNamespace
 
@@ -1363,44 +1363,71 @@ def test_scoped_chat_research_offers_only_matching_library_evidence_as_discovery
         with sessions() as db:
             assert process_one(db, settings, provider, position=submitted.json()["items"][-1]["position"])
     state = client.get(f"/api/v1/deals/{deal_id}/delivery").json()
-    assert [item["url"] for item in state["packet"]["compliance_discoveries"]] == [good]
+    assert state["packet"]["compliance_discoveries"] == []
     assert "进口合规" in state["blockers"]
     with sessions() as db:
         assert not db.scalar(select(ComplianceLibrary).where(ComplianceLibrary.kind == "learned"))
 
 
-def test_intake_research_selects_library_evidence_without_a_chat_request(webhooks):
+def test_intake_creates_official_clearance_task_without_search():
+    from types import SimpleNamespace
+
+    from app.integrations.import_clearance import CHECK_KEY, assess_clearance
+
+    # No search or registry client is needed until the enquiry supplies a number.
+    provider = SimpleNamespace()
+    buyer = assess_clearance(provider, "CN", "Germany", "Delivery terms: FCA")
+    assert buyer.key == CHECK_KEY and buyer.status == "unresolved"
+    assert "买方" in buyer.text and "EORI" in buyer.text
+    assert buyer.source.provider == "eu_trade" and buyer.additional_sources == ()
+    seller = assess_clearance(provider, "CN", "Germany", "Delivery terms: DDP")
+    assert "我方" in seller.text and seller.source.items == buyer.source.items
+    assert assess_clearance(provider, "FR", "Germany", "Delivery terms: FCA") is None
+
+
+def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(webhooks):
     from pathlib import Path
     from types import SimpleNamespace
 
     from app.db.models import ComplianceLibrary
-    from app.integrations.compliance_library import research_pending_checks
-    from app.integrations.providers import ProviderItem, payload_hash
+    from app.integrations.compliance_library import NEW_REQUIREMENT, suggest_uncovered_requirements
+    from app.integrations.providers import ProviderItem
 
-    _, _, *_, sessions = webhooks
+    _, *_, sessions = webhooks
     baseline = json.loads((Path(__file__).parents[1] / "app/data/compliance-baseline.json").read_text())
-    good = "https://www.zhihu.com/question/9031"
-    unrelated = "https://www.zhihu.com/question/9032"
-    queries = []
+    known = "进口申报主体必须确认这批货物使用的 EORI 编号。"
+    novel = "受管制的测试设备须提交专项进口凭证，请先核对商品范围。"
+    article = "https://www.zhihu.com/question/9041"
+    search = ProviderResult("zhihu", "ok", "", utc_now(), [
+        ProviderItem("9041", "进口证明文件", "hash", article, quote=known + novel),
+    ])
+    check = Check("market_import", "import", "unresolved", "Import evidence pending")
 
-    def research(topic, limit):
-        queries.append(topic)
-        return ProviderResult("zhihu", "ok", "", utc_now(), [
-            ProviderItem("9031", "新加坡 TradeNet 申报流程", payload_hash(good), good,
-                         quote="由申报代理在 TradeNet 提交本批货物的进口许可申请。", locator="zhihu_search.Data.Items"),
-            ProviderItem("9032", "仓库排班", payload_hash(unrelated), unrelated, quote="请将记录归档。"),
+    def evaluate(_model, _instructions, content):
+        assert any("EORI" in rule["documents"] for rule in json.loads(content)["known"])
+        return json.dumps([
+            {"check": check.key, "source": 0, "passage": 0, "topic": "EORI"},
+            {"check": check.key, "source": 0, "passage": 1, "topic": "货物备案"},
+            {"check": check.key, "source": 0, "passage": 1, "topic": "专项进口凭证"},
         ])
 
-    provider = SimpleNamespace(zhihu=research)
-    check = Check("market_import", "import", "unresolved", "Import filing pending")
-    done = Check("market_import", "import", "met", "Import filing reviewed")
+    provider = SimpleNamespace(analysis_ready=lambda: True, zhida_completion=evaluate)
     with sessions.begin() as db:
         db.add(ComplianceLibrary(id="baseline:v1", kind="baseline", payload=baseline))
         db.flush()
-        researched, = research_pending_checks(db, provider, [check], "CN", "Singapore", None)
-        assert researched.status == "unresolved"
-        [candidate] = [item for result in researched.additional_sources for item in result.items]
-        assert candidate.source_url == good and candidate.locator == candidate.title
-        assert research_pending_checks(db, provider, [done], "CN", "Singapore", None) == [done]
-        assert not db.scalar(select(ComplianceLibrary).where(ComplianceLibrary.kind == "learned"))
-    assert len(queries) == 1 and "TradeNet" in queries[0]
+        [updated] = suggest_uncovered_requirements(
+            db, provider, DEMO_WORKSPACE_ID, [check], "CN", "DE", "machinery", "Test equipment", search,
+        )
+        assert updated.status == check.status
+        [result] = updated.additional_sources
+        [candidate] = result.items
+        assert (candidate.source_url, candidate.summary, candidate.quote) == (
+            article, NEW_REQUIREMENT + "专项进口凭证", novel,
+        )
+        db.add(ComplianceLibrary(id="learned:test-new-requirement", workspace_id=DEMO_WORKSPACE_ID,
+                                 kind="learned", payload={"title": "专项进口凭证", "jurisdiction": "DE",
+                                                          "zhihu_url": article}))
+        db.flush()
+        assert suggest_uncovered_requirements(
+            db, provider, DEMO_WORKSPACE_ID, [check], "CN", "DE", "machinery", "Test equipment", search,
+        ) == [check]

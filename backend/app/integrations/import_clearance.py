@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from xml.etree import ElementTree as ET
 
 import httpx
 
 from app.db.models import utc_now
 from app.errors import APIError
-from app.integrations.due_diligence import Check, market_key, market_label, name_key
+from app.integrations.due_diligence import Check, market_key, name_key
 from app.integrations.providers import ProviderClient, ProviderItem, ProviderResult, payload_hash
 
 CHECK_KEY = "market_import_clearance"
@@ -58,14 +58,6 @@ DECLARANT = re.compile(
     r"[ \t]*[:：][ \t]*([^\r\n]{2,160})$"
 )
 BUYER_NAME = re.compile(r"(?im)^[ \t]*(?:buyer|买方)[ \t]*[:：][ \t]*([^\r\n]{2,160})$")
-EORI_LEAD = re.compile(r"(?<![A-Z0-9])EORI(?![A-Z0-9])", re.I)
-CLEARANCE_ROLE = re.compile(
-    r"申报|报关|清关|进口商|进口主体|declara(?:nt|tion)|customs|importer", re.I
-)
-ACTIONABLE = re.compile(r"需|应|必须|核对|确认|提供|准备|required|must|need|confirm|provide", re.I)
-COUNTRY_PREFIX_CLAIM = re.compile(r"(?<![A-Z])[A-Z]{2}\s*开头|EORI\s*(?:格式|号码格式)", re.I)
-
-
 @dataclass(frozen=True)
 class ClearanceDetails:
     declarant: str
@@ -189,27 +181,8 @@ def crosses_into_eu(origin: str, market: str) -> bool:
     return bool(origin and not _is_eu(origin) and _is_eu(market))
 
 
-def _clearance_leads(research: ProviderResult) -> list[ProviderItem]:
-    leads = []
-    if research.status != "ok":
-        return leads
-    for item in research.items:
-        if not item.source_url:
-            continue
-        passages = [
-            excerpt.strip()
-            for excerpt in re.split(r"[。！？\n]", item.quote or "")
-            if EORI_LEAD.search(excerpt) and CLEARANCE_ROLE.search(excerpt)
-            and ACTIONABLE.search(excerpt) and not COUNTRY_PREFIX_CLAIM.search(excerpt)
-        ]
-        if passages:
-            quote = max(passages, key=lambda text: ("确认" in text or "confirm" in text, len(text)))
-            leads.append(replace(item, quote=quote, summary=f"知乎发现 · {item.title}"))
-    return leads[:2]
-
-
 def assess_clearance(
-    provider: ProviderClient, origin: str, market: str, product: str, enquiry: str
+    provider: ProviderClient, origin: str, market: str, enquiry: str
 ) -> Check | None:
     if not crosses_into_eu(origin, market):
         return None
@@ -223,38 +196,7 @@ def assess_clearance(
         return None
     term = next(iter(codes))
     kind = TERMS[term]
-    destination = market_label(market)
-    owner = "买方" if kind == BUYER else "供应商"
-    if proposed := proposed_declarant(enquiry):
-        checked = validate_eori(provider.client, proposed)
-        prefix = checked.message if checked.status == "ok" else "拟用 EORI 尚待核验。"
-        return Check(
-            CHECK_KEY, kind, "unresolved",
-            f"{prefix} 请{owner}确认 {proposed.declarant} 将使用该 EORI 办理本批货物清关。",
-            checked if checked.status == "ok" else None,
-        )
-    research = provider.zhihu(f"{destination} 进口报关 {owner} 申报人 需要提供什么", 5)
-    relevant = _clearance_leads(research)
-    if not relevant:
-        research = provider.zhihu(f"{destination} {term} 进口清关 收货人 报关行 {owner}资料", 5)
-        relevant = _clearance_leads(research)
-    if not relevant and product:
-        research = provider.zhihu(
-            f"{destination} {term} 海关进口申报 企业 {owner}资料 报关 {product[:32]}",
-            5, global_search=True,
-        )
-        relevant = _clearance_leads(research)
-    if not relevant:
-        explanation = (
-            "知乎暂未返回可核对的进口资料线索，目的地进口要求待调研。"
-            if research.status in {"ok", "no_results"}
-            else "知乎检索暂未完成，目的地进口要求待调研。"
-        )
-        return Check(
-            RESEARCH_KEY, "import", "unresolved",
-            f"{explanation}重新上传同一份询盘可重试。",
-        )
-    lead = replace(research, items=relevant)
+    owner = "买方" if kind == BUYER else "我方"
     official = ProviderResult(
         "eu_trade",
         "ok",
@@ -270,14 +212,22 @@ def assess_clearance(
             ),
         ],
     )
+    if proposed := proposed_declarant(enquiry):
+        checked = validate_eori(provider.client, proposed)
+        prefix = checked.message if checked.status == "ok" else "拟用 EORI 尚待核验。"
+        return Check(
+            CHECK_KEY, kind, "unresolved",
+            f"{prefix} 请{owner}确认 {proposed.declarant} 将使用该 EORI 办理本批货物清关。",
+            official, (checked,) if checked.status == "ok" else (),
+        )
     if details := submission(enquiry):
         checked = validate_eori(provider.client, details)
         if checked.status == "ok":
-            return Check(CHECK_KEY, kind, "met", checked.message, checked, (lead, official))
+            return Check(CHECK_KEY, kind, "met", checked.message, checked, (official,))
     return Check(
         CHECK_KEY, kind, "unresolved",
-        f"知乎发现进口清关资料缺口，已对照欧盟官方指引。{term} · 待{label(kind)}。",
-        lead, (official,),
+        f"{term} · 待{label(kind)}。",
+        official,
     )
 
 

@@ -1503,6 +1503,10 @@
             "title": "Label",
             "type": "string"
           },
+          "topic": {
+            "title": "Topic",
+            "type": "string"
+          },
           "url": {
             "title": "Url",
             "type": "string"
@@ -1513,7 +1517,8 @@
           "url",
           "evidence_id",
           "finding_id",
-          "detail"
+          "detail",
+          "topic"
         ],
         "title": "ComplianceDiscovery",
         "type": "object"

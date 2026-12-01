@@ -120,24 +120,25 @@ def prepare_enquiry(
                     requested_documents=documents,
                 )
             )
+    jurisdiction = db.scalar(
+        select(Company.jurisdiction).where(
+            Company.workspace_id == identity.workspace_id,
+            Company.id == catalog_product.manufacturer_company_id
+            if catalog_product is not None
+            else Company.is_our_company.is_(True),
+        )
+    ) if enquiry else None
+    origin = "中国" if jurisdiction == "CN" else (jurisdiction or "")
+    export_scope = f"{origin} 出口 " if origin else ""
     research = (
         provider.zhihu(
-            f"{enquiry.country} {product_description or product} 进口 产品合规及测试文件", 3
+            f"{export_scope}{enquiry.country} 进口 {product_description or product} 合规 许可证 申报及证明材料", 5
         )
         if enquiry
         else None
     )
     checks = None
     if enquiry and getattr(settings, "feishu_due_diligence", True):
-        jurisdiction = db.scalar(
-            select(Company.jurisdiction).where(
-                Company.workspace_id == identity.workspace_id,
-                Company.id == catalog_product.manufacturer_company_id
-                if catalog_product is not None
-                else Company.is_our_company.is_(True),
-            )
-        )
-        origin = "中国" if jurisdiction == "CN" else (jurisdiction or "")
         buyer_leis = set(
             re.findall(
                 r"(?:\bBuyer(?:'s)?\s+LEI|买方\s*LEI)\s*[:：]\s*([A-Z0-9]{18}[0-9]{2})\b",
@@ -158,23 +159,20 @@ def prepare_enquiry(
             if workspace else None,
         )
         if clearance := assess_clearance(
-            provider, origin, enquiry.country, product_description or "", parsed.passage or ""
+            provider, origin, enquiry.country, parsed.passage or ""
         ):
             checks.append(clearance)
         if conformity := eu_fire_pump_conformity(enquiry.country, parsed.passage or ""):
             checks.append(conformity)
         industry = (catalog_product.attributes_json or {}).get("industry") if catalog_product else None
-        checks = compliance_library.research_pending_checks(
-            db, provider, checks, origin, enquiry.country,
-            industry if isinstance(industry, str) else None, background=research,
+        checks = compliance_library.suggest_uncovered_requirements(
+            db, provider, identity.workspace_id, checks, origin, enquiry.country,
+            industry if isinstance(industry, str) else None, product_description or product, research,
         )
         compliance_scan = compliance_library.scan(
             db,
-            identity,
-            provider,
             origin,
             enquiry.country,
-            product_description or product,
             parsed.passage or "",
         )
     return research, {

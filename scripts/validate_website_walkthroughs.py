@@ -552,30 +552,13 @@ def verify_elbe_discovery(replay, chat, deal_id):
     if "进口合规" not in sections.get("待处理", "") or "EORI" not in sections.get("合规 · 待确认资料", ""):
         raise RuntimeError("The initial checklist did not name the pending import check and its EORI evidence.")
     state = replay.request("GET", route)
-    candidates = [item for item in checklist["details"].get("compliance_discoveries", [])
-                  if "EORI" in item["label"].upper()]
-    if not candidates:
-        discovered = [item["label"] for item in state["packet"]["compliance_discoveries"]]
-        raise RuntimeError(f"Intake did not automatically offer EORI research in the deal chat. Found: {discovered}")
-    candidate = next((item for item in candidates if "申报" in item["label"]), candidates[0])
-    library = f"{PREFIX}/compliance/library/search"
-
-    def library_has_link():
-        items = replay.request("GET", library, params={"q": candidate["url"]})["items"]
-        return any(item["in_workspace"] and any(source["url"] == candidate["url"] for source in item["sources"])
-                   for item in items)
-
-    if library_has_link():
-        raise RuntimeError("The new research link was saved before review.")
-    state = replay.request("GET", route)
-    accepted = replay.request("POST", f"{route}/compliance/discovery", json={
-        "base_revision": state["revision"], "evidence_id": candidate["evidence_id"], "decision": "accept",
-    })
-    if not library_has_link() or "进口合规" not in accepted["blockers"]:
-        raise RuntimeError("Accepting the link must save it without clearing the shipment evidence requirement.")
-    if any(item["evidence_id"] == candidate["evidence_id"] for item in accepted["packet"]["compliance_discoveries"]):
-        raise RuntimeError("The accepted lead was still offered for review.")
-    return {"automatic_at_intake": True, "saved_source": candidate["url"], "import_stays_pending": True}
+    candidates = state["packet"]["compliance_discoveries"]
+    if any("EORI" in (item["topic"] + " " + item["label"]).upper() for item in candidates):
+        raise RuntimeError("The known EORI rule appeared as a new Zhihu discovery.")
+    sources = checklist["details"].get("sources", [])
+    if not any("EORI" in item["label"].upper() and ".europa.eu/" in item["url"] for item in sources):
+        raise RuntimeError("The EORI guidance did not cite the official source.")
+    return {"official_eori_at_intake": True, "duplicate_eori_discovery": False}
 
 
 def verify_elbe_trade(replay, chat, deal_id):
@@ -873,7 +856,7 @@ def validate_followup(replay, entry, checks):
             correct = uploaded_report(replay, chat, deal_id, "EL-26018-test-100-psi.pdf", {"met"})
             return {"wrong_pressure": wrong["content"], "correct_pressure": correct}
 
-        record_check(checks, "automatic_eori_research_and_selective_library_save", verify_elbe_discovery, replay, chat, deal_id)
+        record_check(checks, "official_eori_without_duplicate_research", verify_elbe_discovery, replay, chat, deal_id)
         record_check(checks, "pressure_evidence", pressure_evidence)
         record_check(checks, "trade_uploads_and_checklist", verify_elbe_trade, replay, chat, deal_id)
         record_check(

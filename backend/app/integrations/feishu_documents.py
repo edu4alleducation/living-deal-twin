@@ -1625,11 +1625,10 @@ def retry_clearance_research(
         or not manufacturer.jurisdiction
     ):
         return
-    product = db.get(Product, twin.product_id) if twin.product_id else None
     pdf = parse_enquiry_pdf(download_enquiry())
     result = import_clearance.assess_clearance(
         provider, manufacturer.jurisdiction, opportunity.market,
-        product.name if product else "", pdf.passage or "",
+        pdf.passage or "",
     )
     if not result or result.key != import_clearance.CHECK_KEY:
         return

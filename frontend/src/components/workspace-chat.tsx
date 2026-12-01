@@ -14,7 +14,7 @@ import { DealChatActions } from "./deal-chat-actions";
 import { ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
 import { RequirementReviewForm } from "./twin-detail-sections";
 import { useSession } from "./app-shell";
-import { ReplyBody, ReplyChoices, ReplySourceDisclosure, type ReplyChoice } from "./workspace-chat-reply";
+import { PendingDiscoveries, ReplyBody, ReplyChoices, ReplySourceDisclosure, type ReplyChoice } from "./workspace-chat-reply";
 import styles from "./workspace-chat.module.css";
 
 type Feed = components["schemas"]["ConversationFeed"];
@@ -593,8 +593,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const complianceDecision = session?.role === "owner" || session?.role === "editor"
     ? (id: string, decision: "accept" | "dismiss") => void reviewComplianceDiscovery(id, decision)
     : undefined;
-  const checklistShowsDiscoveries = visibleItems?.some(item =>
-    Array.isArray(item.details?.compliance_discoveries) && item.details.compliance_discoveries.length > 0);
+  const discoveryChecklist = dealId ? visibleItems?.findLast(item =>
+    item.role === "assistant" && typeof item.details?.checklist_revision === "number") : undefined;
+  const candidates = discoveryChecklist?.details?.compliance_discoveries ?? delivery?.packet?.compliance_discoveries;
+  const pendingDiscoveries = dealId && Boolean(Array.isArray(candidates) && candidates.length) &&
+    <PendingDiscoveries candidates={candidates} disabled={replying || busy || !delivery}
+      onDecision={complianceDecision} />;
   const home = Boolean(welcome);
   const chatTitle = renamed && renamed.id === threadId ? renamed.title : feed?.title || "新对话";
   const empty = !dealId && !replying && (fresh || feed !== null) && !feed?.items.length;
@@ -643,6 +647,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             {!assistant && typeof item.details?.task === "string" &&
               <small className={styles.taskMention}>待处理 · {item.details.task}</small>}
             {assistant ? <ReplyBody content={item.content} details={item.details} openFinding={openFinding} dealChat={Boolean(dealId)}
+              discoveries={item.position === discoveryChecklist?.position ? pendingDiscoveries : undefined}
               onTask={dealId && !replying && !reportDelay ? selected => {
                 request.current = null;
                 setTask(selected);
@@ -653,8 +658,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               <p>登记时间 · {buyerRecordedTime.format(new Date(order.at))}（北京时间）</p>
               {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">打开采购确认</a>}
             </div>}
-            <ReplySourceDisclosure details={item.details} linkedDeal={linkedDeal} dealChat={assistant && Boolean(dealId)}
-              disabled={replying || !delivery} onDecision={complianceDecision} />
+            <ReplySourceDisclosure details={item.details} linkedDeal={linkedDeal}
+              candidates={item.position === discoveryChecklist?.position ? candidates : undefined} />
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
                 onChoose={choice => { void choose(item.position, choice); }} />}
@@ -677,11 +682,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </div>
         </article>;
       })}
-      {dealId && !checklistShowsDiscoveries && Boolean(delivery?.packet?.compliance_discoveries?.length) &&
-        <div className={styles.reply}>
-          <ReplySourceDisclosure dealChat details={{ compliance_discoveries: delivery?.packet?.compliance_discoveries }}
-            disabled={replying} onDecision={complianceDecision} />
-        </div>}
+      {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
         <MessageAuthor assistant slot={feed?.mascot_slot} deal={Boolean(dealId)} />

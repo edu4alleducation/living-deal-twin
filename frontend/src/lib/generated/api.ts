@@ -2363,6 +2363,8 @@ export interface components {
             finding_id: string;
             /** Label */
             label: string;
+            /** Topic */
+            topic: string;
             /** Url */
             url: string;
         };

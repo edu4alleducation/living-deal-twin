@@ -1974,7 +1974,7 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
     settings.feishu_due_diligence = True
     settings.zhihu_access_secret = SecretStr("stub-secret")
     settings.clearance_lead = lead_at_intake
-    settings.adverse_news_available = not (clearance and not lead_at_intake)
+    settings.adverse_news_available = True
     maker = "Hualan Fire Systems Demo Ltd."
     sku = "HL-F160"
     with sessions.begin() as db:
@@ -2100,21 +2100,11 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
             assert len(deal["requirements"]) == 1
         return deal
 
-    initial_revision = 1
     if clearance and not lead_at_intake:
         deal = assert_state(1, "unresolved", "met")
-        assert any(f["check_key"] == "market_import_research" for f in deal["findings"])
-        assert not any(f["zhihu_discovery_evidence_id"] for f in deal["findings"])
-        assert not any("EORI" in action["title"] for action in deal["actions"])
-        assert "知乎 · 进口手续调研 ⚠️" in intake["content"]
-        settings.clearance_lead = True
-        settings.adverse_news_available = True
-        intake = reply("enquiry_eu_retry", data, None)
-        assert "已找到此询盘的商机" in intake["content"]
-        anchor = "om_" + intake["uuid"]
-        initial_revision = 3
-        deal = assert_state(initial_revision, "unresolved", "met")
         assert any(f["check_key"] == "market_import_clearance" for f in deal["findings"])
+        assert not any(f["check_key"] == "market_import_research" for f in deal["findings"])
+        assert not any(f["zhihu_discovery_evidence_id"] for f in deal["findings"])
         assert any("EORI" in action["title"] for action in deal["actions"])
 
     def ask(label, warnings):
@@ -2217,11 +2207,10 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
         finding = next(f for f in deal["findings"] if f["is_current"]
                        and f["check_key"] == "market_import_clearance")
         assert finding["kind"] == "buyer_import_clearance" and finding["status"] == "met"
-        source_id = finding["zhihu_discovery_evidence_id"]
-        assert source_id in finding["evidence_ids"]
-        source = client.get(f"/api/v1/deals/{twin}/evidence/{source_id}").json()
-        assert source["provenance"]["source_system"] == "zhihu"
-        assert "核对申报角色" in source["quote"]
+        assert finding["zhihu_discovery_evidence_id"] is None
+        sources = [client.get(f"/api/v1/deals/{twin}/evidence/{source_id}").json()
+                   for source_id in finding["evidence_ids"]]
+        assert any(source["provenance"]["source_system"] == "eu_trade" for source in sources)
         assert all(action["state"] == "completed" for action in deal["actions"])
         ask("needed_after_clearance", 0)
         approved = client.post(f"/api/v1/deals/{twin}/delivery/decision", json={
@@ -3068,7 +3057,7 @@ def test_explicit_calendar_command_is_available_without_zhida():
     assert _interpret(unavailable, "改到周三11点可以吗？", None, None).intent == "unrelated"
 
 
-def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
+def test_official_packing_rule_is_applied_verified_and_reused_without_search(webhooks):
     from app.db.models import ComplianceLibrary
     from app.integrations.compliance_library import SUPPLIER_EVIDENCE
     from app.services.documents import parse_enquiry_pdf
@@ -3165,18 +3154,10 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
     assert current["market_import_clearance"]["status"] == "unresolved"
     assert "登记库已核对" in current["market_import_clearance"]["explanation"]
     packing = next(row for row in current.values() if row["kind"] == SUPPLIER_EVIDENCE)
-    assert packing["status"] == "unresolved" and packing["zhihu_discovery_evidence_id"]
+    assert packing["status"] == "unresolved" and not packing["zhihu_discovery_evidence_id"]
     assert client.get(baseline_path).json()["entries"] == [default_rule]
-    delivery_path = f"{path}/delivery"
-    state = client.get(delivery_path).json()
-    candidate = next(item for item in state["packet"]["compliance_discoveries"]
-                     if item["url"] == "https://example.test/packing")
-    saved = client.post(f"{delivery_path}/compliance/discovery", json={
-        "base_revision": state["revision"], "evidence_id": candidate["evidence_id"], "decision": "accept",
-    })
-    assert saved.status_code == 200, saved.text
-    assert candidate not in saved.json()["packet"]["compliance_discoveries"]
-    assert client.get(baseline_path).json()["entries"][1]["discoveredBy"][1] == "https://example.test/packing"
+    assert client.get(f"{path}/delivery").json()["packet"]["compliance_discoveries"] == []
+    assert not settings.packaging_queries
 
     def proof(label, mark, crate="TEST-CRATE-001"):
         return upload(label, _text_pdf([
@@ -3214,7 +3195,7 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
 
     settings.packaging_lead = False
     repeated, repeat_thread = intake("known_packing_demo")
-    assert len(settings.packaging_queries) >= 2
+    assert not settings.packaging_queries
     again = client.get(f"/api/v1/deals/{repeated}").json()
     assert any(row["kind"] == SUPPLIER_EVIDENCE and not row["zhihu_discovery_evidence_id"]
                and "已引用合规库规则" in row["explanation"] for row in again["findings"])
@@ -3254,7 +3235,7 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
     rediscovered, _ = intake("rediscovered_packing_demo")
     assert client.get(baseline_path).json()["entries"] == [default_rule]
     suggestions = client.get(f"/api/v1/deals/{rediscovered}/delivery").json()["packet"]["compliance_discoveries"]
-    assert any(item["url"] == "https://example.test/packing" for item in suggestions)
+    assert not suggestions and not settings.packaging_queries
 
 
 def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents(webhooks):

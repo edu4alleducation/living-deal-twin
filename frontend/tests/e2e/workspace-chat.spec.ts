@@ -626,9 +626,9 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   const findingId = "00000000-0000-4000-8000-000000000349";
   const guidance = "请向进口申报方确认 EORI，并补充本批货物的书面依据。";
   const candidates = [
-    { evidence_id: evidenceId, finding_id: findingId, label: "Importer filing guidance",
+    { evidence_id: evidenceId, finding_id: findingId, topic: "清关补充资料", label: "Importer filing guidance",
       detail: "Ask the importer for the shipment filing.", url: "https://www.zhihu.com/question/1001" },
-    { evidence_id: otherId, finding_id: findingId, label: "Supporting document guidance",
+    { evidence_id: otherId, finding_id: findingId, topic: "清关补充资料", label: "Supporting document guidance",
       detail: "Ask the broker for the filing attachments.", url: "https://www.zhihu.com/question/1002" },
   ];
   let saved = false;
@@ -643,7 +643,8 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
     role: "assistant", position: saved ? 2 : 1, content: saved ? "已保存到合规库" : "仍需核对进口资料。",
     details: {
       checklist_revision: saved ? 2 : 1,
-      sections: [{ label: "待处理", text: "• 进口合规" }, { label: "合规 · 待确认资料", text: `• ${guidance}` }],
+      sections: [{ label: "待处理", text: "• 进口合规" }, { label: "已批准继续", text: "• 买方筛查" },
+        { label: "合规 · 待确认资料", text: `• ${guidance}` }],
       ...(saved ? { compliance_discoveries: candidates.slice(1), sources: [candidates[0]] } : {}),
     },
   }] });
@@ -664,23 +665,21 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   await page.goto(`/?deal=${dealId}`);
   await expect(page.getByRole("heading", { name: "合规 · 待确认资料" })).toHaveCount(0);
   await expect(page.getByText(guidance)).toBeHidden();
-  const discoveries = page.getByRole("region", { name: "知乎发现 · 待采纳" });
-  const sources = page.getByText("来源", { exact: true });
-  await expect(discoveries).toBeHidden();
-  await sources.click();
+  const discoveries = page.getByRole("region", { name: "待采纳" });
+  const topic = discoveries.getByText("清关补充资料", { exact: true });
+  await expect(page.locator("article h3")).toHaveText(["待处理", "待采纳", "已批准继续"]);
+  await expect(topic).toBeVisible();
+  await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toBeHidden();
+  await topic.click();
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" }))
     .toHaveAttribute("href", candidates[0].url);
-  await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeHidden();
-  const alternatives = discoveries.getByText("其他文章 (1)", { exact: true });
-  await alternatives.click();
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
-  await alternatives.click();
   await page.getByRole("button", { name: "进口合规", exact: true }).click();
   await expect(page.getByRole("group", { name: "消息编辑器" }).getByText(guidance)).toBeVisible();
   await expect(page.getByRole("button", { name: "用知乎查这项" })).toHaveCount(0);
-  await discoveries.getByRole("button", { name: "采纳并保存到合规库" }).click();
+  await discoveries.getByRole("button", { name: "采纳", exact: true }).first().click();
   await expect(page.getByText("已保存到合规库", { exact: true })).toBeVisible();
-  await sources.click();
+  await topic.click();
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toHaveCount(0);
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
 });

@@ -1312,7 +1312,7 @@ def _enquiry(
         if job.parameters["workflow"] == "p100":
             return _document_intake_card(db, settings, twin, intake_status=intake_status)
         provider = ProviderClient(upstream.client, settings)
-        compliance_library.retry_scan(db, identity, twin, provider)
+        compliance_library.retry_scan(db, identity, twin)
         retry_clearance_research(
             db, identity, twin, provider,
             lambda: (

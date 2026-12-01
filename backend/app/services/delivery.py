@@ -188,6 +188,7 @@ class ComplianceDiscovery(ComplianceSource):
     evidence_id: UUID
     finding_id: UUID
     detail: str
+    topic: str
 
 
 class QuotePacket(StrictModel):
@@ -616,7 +617,9 @@ def quotation_packet(
         ids = references.setdefault(finding_id, [])
         if evidence_id not in ids:
             ids.append(evidence_id)
-    from app.integrations.compliance_library import SUPPLIER_EVIDENCE, compliance_rules_for_checks
+    from app.integrations.compliance_library import (
+        NEW_REQUIREMENT, SUPPLIER_EVIDENCE, compliance_rules_for_checks, matches_library_rule,
+    )
 
     discovered_keys = {"market_import_clearance", "market_import_research", "market_product_compliance",
                        "market_export", "market_import", "market_compliance_gap_scan"}
@@ -653,7 +656,7 @@ def quotation_packet(
     )))
     items = []
     compliance_followups = []
-    discovery_candidates: dict[str, ComplianceDiscovery] = {}
+    discovery_candidates: dict[str, tuple[ComplianceDiscovery, str, str]] = {}
     questions = []
     import_questions = []
     now = utc_now()
@@ -722,14 +725,21 @@ def quotation_packet(
                 if source.source_system in {"zhihu", "zhihu_global"} and source.source_url
                 and source.source_url.startswith(("https://", "http://")) and evidence.quote
             ]
+            title = explanation.partition("｜")[0] if finding.kind == SUPPLIER_EVIDENCE else label
             for evidence, source, evidence_id in discoveries:
-                discovery_candidates.setdefault(source.source_url, ComplianceDiscovery(
+                if finding.kind == SUPPLIER_EVIDENCE or finding.check_key in {
+                    "market_import_clearance", "market_import_research",
+                }:
+                    continue
+                summary = evidence.summary or ""
+                suggested = summary.startswith(NEW_REQUIREMENT)
+                discovery_candidates.setdefault(source.source_url, (ComplianceDiscovery(
                     evidence_id=evidence_id, finding_id=finding.id, url=source.source_url,
                     label=evidence.locator or evidence.summary or label,
-                    detail=explanation,
-                ))
+                    detail=evidence.quote if suggested else explanation,
+                    topic=summary.removeprefix(NEW_REQUIREMENT) if suggested else title,
+                ), finding.check_key, "" if suggested else evidence.quote))
             if finding.kind == SUPPLIER_EVIDENCE or (label in blocking_labels and sources):
-                title = explanation.partition("｜")[0] if finding.kind == SUPPLIER_EVIDENCE else label
                 compliance_followups.append(ComplianceFollowup(
                     task=label, title=title, detail=explanation.removeprefix(f"{title}｜"), sources=sources,
                 ))
@@ -762,7 +772,7 @@ def quotation_packet(
         if CHECK_LABELS[key] in blocking_labels
     }
     destination, origin, industry, baseline = "", "", None, {}
-    if deal.opportunity_id and (trade_pending or de or CHECK_KEY in import_questions):
+    if deal.opportunity_id and (trade_pending or discovery_candidates or de or CHECK_KEY in import_questions):
         facts = db.execute(
             select(Opportunity.market, Company.jurisdiction, Product.attributes_json, ComplianceLibrary.payload)
             .select_from(Opportunity)
@@ -789,11 +799,13 @@ def quotation_packet(
         en.append("Could you confirm the legal name of the importer, whose EORI will be used for this shipment, and the customs broker's role?")
         de.append("Könnten Sie bitte den vollständigen Firmennamen des Einführers, die für diese Sendung verwendete EORI-Nummer und die Rolle des Zollagenten bestätigen?")
     if discovery_candidates:
-        reviewed = {
-            payload.get("zhihu_url")
-            for payload in db.scalars(select(ComplianceLibrary.payload).where(
-                ComplianceLibrary.workspace_id == deal.workspace_id, ComplianceLibrary.kind == "learned",
-            ))
+        learned = db.scalars(select(ComplianceLibrary.payload).where(
+            ComplianceLibrary.workspace_id == deal.workspace_id, ComplianceLibrary.kind == "learned",
+        )).all()
+        reviewed = {payload.get("zhihu_url") for payload in learned}
+        learned_topics = {
+            payload["topic"] for payload in learned
+            if payload.get("topic") and payload.get("jurisdiction") == destination
         }
         dismissed = {
             payload.get("url") for payload in db.scalars(select(DealEvent.payload_json).where(
@@ -801,7 +813,18 @@ def quotation_packet(
                 DealEvent.kind == "compliance.discovery_dismissed",
             ))
         }
-        discoveries = [value for url, value in discovery_candidates.items() if url not in reviewed | dismissed]
+        rules_by_check = {}
+        for key, rule in compliance_rules_for_checks(
+            baseline, origin, destination, industry, {key for _, key, _ in discovery_candidates.values()},
+        ):
+            rules_by_check.setdefault(key, []).append(rule)
+        discoveries = [
+            candidate for url, (candidate, key, excerpt) in discovery_candidates.items()
+            if url not in reviewed | dismissed and (excerpt or candidate.topic not in learned_topics) and not any(
+                matches_library_rule(rule, candidate.label if excerpt else candidate.topic, excerpt)
+                for rule in rules_by_check.get(key, ())
+            )
+        ]
         for item in compliance_followups:
             item.sources = [source for source in item.sources if source.url not in dismissed]
     else:
