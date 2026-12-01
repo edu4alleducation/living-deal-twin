@@ -43,6 +43,16 @@ function actionText(error: unknown) {
   return error instanceof ApiError ? error.message : "暂时无法完成，请重试。";
 }
 
+function tradeUploadAnswer(feed: Feed, position: number | null) {
+  return position === null ? undefined : feed.items.find(item =>
+    item.role === "assistant" && item.details?.attachment_position === position);
+}
+
+function suggestedTradeTask(answer: Feed["items"][number] | undefined) {
+  const label = answer?.details?.trade_review_task;
+  return typeof label === "string" && Object.hasOwn(tradeTaskKeys, label) ? label : "";
+}
+
 export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
@@ -227,6 +237,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const upload = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const request = useRef<string | null>(null);
+  const pendingTradeUpload = useRef<number | null>(null);
   const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
   const latest = useRef(0);
   const wasReplying = useRef(false);
@@ -378,7 +389,14 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     const refresh = () => {
       if (document.visibilityState !== "visible") return;
       void productApi.getConversation(threadId).then(result => {
-        if (current) setFeed(value => {
+        if (!current) return;
+        const answer = tradeUploadAnswer(result, pendingTradeUpload.current);
+        if (answer) {
+          pendingTradeUpload.current = null;
+          const suggested = suggestedTradeTask(answer);
+          if (suggested) setTask(active => active || suggested);
+        }
+        setFeed(value => {
           if (!value || value.id !== result.id) return value;
           const first = result.items[0]?.position;
           if (first === undefined) return value;
@@ -439,7 +457,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       setDraft("");
       onEndInspectionReport?.();
       setFile(null);
-      if (!file || prompt || !tradeKey || tradeKey === "counterparty_identity") setTask("");
+      const uploaded = dealId && file ? result.items.findLast(item =>
+        item.role === "user" && item.details?.filename === file.name) : undefined;
+      const answer = tradeUploadAnswer(result, uploaded?.position ?? null);
+      pendingTradeUpload.current = answer ? null : uploaded?.position ?? null;
+      const suggested = suggestedTradeTask(answer);
+      if (suggested || !file || prompt || !tradeKey || tradeKey === "counterparty_identity") setTask(suggested);
       request.current = null;
     } catch (reason) {
       setError(actionText(reason));

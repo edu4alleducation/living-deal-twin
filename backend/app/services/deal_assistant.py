@@ -426,12 +426,13 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
                 "met" if result.checklist_status == "verified" else "pending_review",
                 cite_page=True,
             )
-            guidance = "" if details["finding_status"] == "met" else " 点击「买方身份核实」查看资料。"
-            return AssistantReply(result.explanation + guidance, details)
+            if details["finding_status"] == "pending_review":
+                details["trade_review_task"] = task
+            return AssistantReply(result.explanation, details)
         item = next(row for row in updated.trade_reviews if row.key == key)
         return AssistantReply(f"已收到{task}资料。请查看从 PDF 提取的核对信息。", {
             "deal_id": str(deal.id), "revision": updated.revision,
-            "finding_status": "pending_review",
+            "finding_status": "pending_review", "trade_review_task": task,
             "sources": [{"label": filename, "url": f"/api/v1/deals/{deal.id}/documents/{item.document_id}/file"}],
         })
     if len(matches) > 1:
@@ -736,6 +737,19 @@ def upload(
                 view = case_view(db, deal)
                 if section in (view.exceptions if view.phase == "ongoing" else view.blockers):
                     return _reply_to_task(db, actor, provider, deal, section, "", attachment)
+        if not attachment_note.strip() and not confirmed_enquiry:
+            from app.services import delivery, trade_review
+
+            if check := trade_review.document_check(parsed):
+                label = delivery.CHECK_LABELS[check]
+                view = delivery.case_view(db, deal)
+                if label in (view.exceptions if view.phase == "ongoing" else view.blockers):
+                    return _reply_to_task(db, actor, provider, deal, label, "", attachment)
+                if view.packet and any(
+                    item.label == label and item.checklist_status == "verified" for item in view.packet.items
+                ):
+                    return AssistantReply(f"{label}已核对。", {"finding_status": "met", "revision": deal.revision})
+                return AssistantReply(f"这份 PDF 对应「{label}」。当前商机清单中没有这项待核对事项。")
         if re.fullmatch(
             r"(?:买方)?修订询盘[。！.!]?|(?:buyer )?revised (?:RFQ|enquiry)[.!]?"
             r"|this replaces (?:their|the) earlier schedule[.!]?",

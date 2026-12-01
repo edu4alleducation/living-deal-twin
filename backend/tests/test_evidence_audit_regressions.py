@@ -1122,7 +1122,8 @@ def test_buyer_registration_preview_and_one_click_review(webhooks, matches):
 
 
 @pytest.mark.parametrize("matches", [True, False])
-def test_registration_upload_refreshes_checklist_without_a_second_action(webhooks, matches):
+@pytest.mark.parametrize("selected_task", [True, False])
+def test_registration_upload_refreshes_checklist_without_a_second_action(webhooks, matches, selected_task):
     from app.db.models import Opportunity
     from app.services.conversation_worker import process_one
 
@@ -1137,7 +1138,7 @@ def test_registration_upload_refreshes_checklist_without_a_second_action(webhook
     route = "/api/v1/chat/conversations"
     thread = client.post(route, json={"deal_id": deal_id}).json()["id"]
     sent = client.post(f"{route}/{thread}/messages", data={
-        "request_id": str(uuid4()), "task": "买方身份核实",
+        "request_id": str(uuid4()), **({"task": "买方身份核实"} if selected_task else {}),
     }, files={"file": ("registry.pdf", _text_pdf([
         f"Legal name: {source_name}", "Registration number: HRB 91842",
     ]), "application/pdf")})
@@ -1151,3 +1152,34 @@ def test_registration_upload_refreshes_checklist_without_a_second_action(webhook
     expected = "HRB 91842" if matches else "法定名称"
     assert expected in answer["content"]
     assert answer["details"]["sources"][0]["page_index"] == 0
+    assert answer["details"].get("trade_review_task") == (None if matches else "买方身份核实")
+
+
+@pytest.mark.parametrize(("check", "kind", "party", "label"), [
+    ("market_import", "import", "Importer", "进口合规"),
+    ("market_export", "export", "Exporter", "出口合规"),
+])
+def test_chat_routes_unscoped_shipment_pdf_to_trade_review(webhooks, check, kind, party, label):
+    from app.services.conversation_worker import process_one
+
+    client, settings, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[Check(check, kind, "unresolved", "Trade review required")])
+        deal_id = str(deal.id)
+    route = "/api/v1/chat/conversations"
+    thread = client.post(route, json={"deal_id": deal_id}).json()["id"]
+    sent = client.post(f"{route}/{thread}/messages", data={"request_id": str(uuid4())}, files={
+        "file": ("trade.pdf", _text_pdf([
+            "Commodity code: 841370", "Shipment: P100 pump", f"{party}: Example Company Ltd.",
+            "Review conclusion: Filing reviewed.",
+        ]), "application/pdf"),
+    })
+    assert sent.status_code == 202
+    with sessions() as db:
+        assert process_one(db, settings, None, position=sent.json()["items"][-1]["position"])
+    answer = client.get(f"{route}/{thread}").json()["items"][-1]
+    assert answer["details"]["trade_review_task"] == label
+    assert answer["details"]["finding_status"] == "pending_review"
+    item = next(row for row in client.get(f"/api/v1/deals/{deal_id}/delivery").json()["trade_reviews"]
+                if row["key"] == check)
+    assert item["filename"] == "trade.pdf"

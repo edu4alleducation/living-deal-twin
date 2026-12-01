@@ -34,7 +34,7 @@ CODE_FIELD = re.compile(
     r"[ \t]*[:：][ \t]*([0-9]{6,12}|[0-9]{4}(?:[ .-]?[0-9]{2}){1,4})[.。]?[ \t]*$"
 )
 SHIPMENT_FIELD = re.compile(r"(?im)^[ \t]*(?:shipment|goods|shipment scope|货物|本批货物)[ \t]*[:：][ \t]*(.+)$")
-PARTY_FIELDS = {
+PARTY_FIELDS: dict[ShipmentCheck, re.Pattern[str]] = {
     "market_export": re.compile(r"(?im)^[ \t]*(?:exporter|export declarant|出口方|出口申报方)[ \t]*[:：][ \t]*(.+)$"),
     "market_import": re.compile(r"(?im)^[ \t]*(?:importer(?: of record)?|import declarant|进口方|进口申报方)[ \t]*[:：][ \t]*(.+)$"),
 }
@@ -71,6 +71,16 @@ class ShipmentTradePreview(StrictModel):
     valid_until: datetime | None = None
     can_accept: bool
     warning: str | None = None
+
+
+def document_check(parsed: ParsedEvidence) -> TradeCheck | None:
+    text = parsed.passage or ""
+    checks: list[TradeCheck] = []
+    if LEGAL_NAME.search(text) and REGISTRATION.search(text):
+        checks.append("counterparty_identity")
+    if CODE_FIELD.search(text) and SHIPMENT_FIELD.search(text):
+        checks.extend(key for key, pattern in PARTY_FIELDS.items() if pattern.search(text))
+    return checks[0] if len(checks) == 1 else None
 
 
 def _declared_expiry(text: str) -> datetime | None:
