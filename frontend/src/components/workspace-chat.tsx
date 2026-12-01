@@ -32,6 +32,7 @@ type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkit
 const Chat = createContext({ launch: () => {} });
 const CHECKLIST_PROMPT = "这单还需要什么？";
 const EXECUTION_PROMPT = "这单的执行计划是什么？";
+const NEW_DEAL_PROMPT = "我想新建商机。";
 const tradeTaskKeys = { "买方身份核实": "counterparty_identity", "出口合规": "market_export", "进口合规": "market_import" } as const;
 const buyerRecordedTime = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
@@ -805,9 +806,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         }}>{shortcut === EXECUTION_PROMPT ? "查看待执行" : "查看待处理"}</button>}
     </div>}
     {home && empty && !savedId && <div className={styles.shortcuts}>
-      <button type="button" disabled={busy} onClick={() => {
-        request.current = null;
-        setDraft("新建商机：");
+      <button type="button" disabled={replying || recording} onClick={() => {
+        const details = draft.trim();
+        const prompt = details.startsWith(NEW_DEAL_PROMPT) ? details
+          : details ? `${NEW_DEAL_PROMPT}\n${details}` : NEW_DEAL_PROMPT;
+        if (draft !== prompt) request.current = null;
+        setDraft(prompt);
+        void send(prompt);
         messageInput.current?.focus();
       }}>新建商机</button>
       <button type="button" disabled={busy} onClick={() => onCompliance?.()}>上传合规资料</button>

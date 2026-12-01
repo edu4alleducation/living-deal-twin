@@ -158,6 +158,29 @@ test("the homepage stays blank until a new message or an explicitly selected cha
   await expect(page.getByText("上次的采购讨论", { exact: true })).toHaveCount(0);
 });
 
+test("new deal sends an intake request immediately and asks for the buyer enquiry", async ({ page }) => {
+  const prompt = "我想新建商机。";
+  const guidance = "请上传买方询盘 PDF。也可以直接告诉我买方名称、目的地和所需产品或规格。收到后，我会整理商机草稿供你确认。";
+  const feed = { id: personalId, deal_id: null, next_cursor: null, items: [] };
+  await page.route("**/api/v1/chat/conversations/new-home", route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/chat/conversations/${personalId}/messages`, async route => {
+    const data = await new Response(new Uint8Array(route.request().postDataBuffer()!), {
+      headers: { "Content-Type": route.request().headers()["content-type"] },
+    }).formData();
+    expect(data.get("text")).toBe(prompt);
+    await route.fulfill({ json: { ...feed, items: [
+      { position: 1, role: "user", channel: "web", content: prompt, details: {} },
+      { position: 2, role: "assistant", channel: "web", content: guidance, details: {} },
+    ] } });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "新建商机", exact: true }).click();
+  await expect(page.getByText(prompt, { exact: true })).toBeVisible();
+  await expect(page.getByText(guidance, { exact: true })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
+  await expect(page.getByRole("button", { name: "添加 PDF" })).toBeEnabled();
+});
+
 test("replying uses an assistant label and dots, and the brand resets an open chat", async ({ page }) => {
   const feed = { id: personalId, deal_id: null, next_cursor: null, items: [] };
   await page.route("**/api/v1/chat/conversations/new-home", route => route.fulfill({ json: feed }));

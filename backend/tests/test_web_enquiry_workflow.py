@@ -63,7 +63,14 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
 
     try:
         thread = client.post(f"{CHAT}/new-home").json()["id"]
-        upload, prompt = send(thread, "新建商机：这份买家询盘需要跟进。", file=attachment)
+        if selection == "button":
+            _, guidance = send(thread, "我想新建商机。")
+            assert "买方询盘 PDF" in guidance["content"]
+            assert "买方名称、目的地和所需产品或规格" in guidance["content"]
+            assert "商机草稿供你确认" in guidance["content"]
+            assert client.get(f"{CHAT}/{thread}").json()["deal_id"] is None
+        attachment_note = "" if selection == "button" else "新建商机：这份买家询盘需要跟进。"
+        upload, prompt = send(thread, attachment_note, file=attachment)
         choices = prompt["details"]["choices"]
         assert "enquiry_extraction" not in prompt["details"]
         assert [item["label"] for item in choices] == ["完整设备出口", "零部件与备件出口"]
@@ -114,12 +121,15 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
         with test_database.factory() as db:
             assert db.get(Deal, UUID(deal_id)).workflow["key"] == "spares"
         deal_chat = client.post(CHAT, json={"deal_id": deal_id}).json()
-        assert deal_chat["items"][0]["content"] == "新建商机：这份买家询盘需要跟进。"
+        assert deal_chat["items"][0]["details"]["filename"] == "buyer-rfq.pdf"
+        if attachment_note:
+            assert deal_chat["items"][0]["content"] == attachment_note
         assert len(deal_chat["items"]) == 2
         checklist = deal_chat["items"][1]
         assert checklist["content"].startswith("已创建商机。")
         assert [section["label"] for section in checklist["details"]["sections"]][:2] == ["已核对", "待处理"]
-        assert not checklist["details"].get("sources")
+        assert checklist["details"].get("sources")
+        assert not checklist["details"].get("compliance_discoveries")
 
         _, stale = send(thread, choices[1]["value"])
         assert "流程选项已失效" in stale["content"]

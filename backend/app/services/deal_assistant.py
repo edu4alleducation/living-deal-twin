@@ -152,6 +152,11 @@ def reply(
             attachment_note=text,
         )
     if allow_workspace_action:
+        if deal is None and text.strip().rstrip("。！？!?") in {"新建商机", "我想新建商机"}:
+            return AssistantReply(
+                "请上传买方询盘 PDF。也可以直接告诉我买方名称、目的地和所需产品或规格。"
+                "收到后，我会整理商机草稿供你确认。"
+            )
         found = workspace_chat_actions.find_files(db, actor, text)
         if found is not None:
             return AssistantReply(
