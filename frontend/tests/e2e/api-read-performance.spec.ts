@@ -108,7 +108,11 @@ test("list totals are mapped in both backend and fixture modes", async () => {
 
       const companyPage = {
         ...emptyPage,
-        items: [{ id: "company-1", legal_name: "Partner", jurisdiction: "DE", description: null, knowledge_revision: 1, linked_deal_count: 2 }],
+        items: [{
+          id: "company-1", legal_name: "Partner", jurisdiction: "DE", description: null,
+          knowledge_revision: 1, linked_deal_count: 2, active_deal_count: 1,
+          linked_products: [{ id: "product-1", name: "Industrial pump", sku: "P100" }],
+        }],
         countries: ["DE", "SE"],
       };
       globalThis.fetch = async () => response(companyPage, source);

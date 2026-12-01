@@ -12,7 +12,7 @@ import { EmptyState, ErrorState, Icon, LoadingBlock } from "@/components/ui";
 import { ApiError, apiReadKey, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { CompanyListItem } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
-import { regionFlag, regionLabel, shortRecordId } from "@/lib/display-format";
+import { regionLabel } from "@/lib/display-format";
 
 import { CollectionPagination } from "@/components/collection-pagination";
 import workspaceStyles from "@/app/compliance/workspace.module.css";
@@ -222,14 +222,6 @@ function CompaniesContent() {
   const countryOptions = useMemo(() => countries
     .map(code => ({ code, name: regionLabel(code) ?? code }))
     .sort((a, b) => a.name.localeCompare(b.name, "zh-CN")), [countries]);
-  const companyNameCounts = useMemo(() => {
-    const counts = new Map<string, number>();
-    for (const company of items) {
-      const key = company.legal_name.trim().toLocaleLowerCase();
-      counts.set(key, (counts.get(key) ?? 0) + 1);
-    }
-    return counts;
-  }, [items]);
 
   return (
     <PageEntrance ready={!loading}><div className={styles.page} data-company-index data-collection-index>
@@ -260,7 +252,7 @@ function CompaniesContent() {
             onChange={value => { resetPagination(); setCountry(value); }}
             options={[
               { value: "", label: "全部国家/地区" },
-              ...countryOptions.map(({ code, name }) => ({ value: code, label: name, flag: regionFlag(code) })),
+              ...countryOptions.map(({ code, name }) => ({ value: code, label: name })),
             ]} />
         </div>
         <div
@@ -273,10 +265,10 @@ function CompaniesContent() {
           tabIndex={0}
         >
           <div className={styles.tableHeader} aria-hidden="true">
-            <span>伙伴名称</span>
-            <span>国家/地区</span>
-            <span className={styles.dealColumn}>关联商机</span>
-            <span />
+            <span>业务伙伴</span>
+            <span>注册国家/地区</span>
+            <span>关联产品</span>
+            <span className={styles.dealColumn}>活跃商机</span>
           </div>
           {loading ? (
             <div className={styles.loadingState}>
@@ -292,11 +284,9 @@ function CompaniesContent() {
             />
           ) : (
             <div className={styles.grid}>
-              {items.map((company) => {
-                const duplicate = (companyNameCounts.get(company.legal_name.trim().toLocaleLowerCase()) ?? 0) > 1;
-                return <CompanyCard key={company.id} company={company} duplicate={duplicate}
-                  onOpen={trigger => openCompany(company, trigger)} />;
-              })}
+              {items.map((company) => <CompanyCard key={company.id} company={company}
+                selected={selectedCompany?.id === company.id}
+                onOpen={trigger => openCompany(company, trigger)} />)}
             </div>
           )}
         </div>
@@ -337,28 +327,29 @@ function CompaniesContent() {
   );
 }
 
-function CompanyCard({ company, duplicate, onOpen }: {
+function CompanyCard({ company, selected, onOpen }: {
   company: CompanyListItem;
-  duplicate: boolean;
+  selected: boolean;
   onOpen: (trigger: HTMLButtonElement) => void;
 }) {
   const id = useId();
-  const flag = regionFlag(company.jurisdiction);
-  return <div className={styles.card}>
+  const products = company.linked_products ?? [];
+  const productNames = products.map(product => product.sku || product.name).join("、");
+  return <div className={styles.card} data-selected={selected}>
     <div className={styles.companyHeading}>
       <h2 id={`${id}-name`} title={company.legal_name}>{company.legal_name}</h2>
-      {duplicate ? <span id={`${id}-record`} className={styles.recordId} title={`记录 ID：${company.id}`}>{shortRecordId(company.id)}</span> : null}
     </div>
     <span id={`${id}-country`} className={styles.countryBadge}>
-      {flag ? <span className={styles.flag} aria-hidden="true">{flag}</span> : null}
       <span>{regionLabel(company.jurisdiction)}</span>
     </span>
-    <span className={styles.dealColumn}>
-      <span id={`${id}-count`} className={styles.dealCount}><span className="sr-only">关联商机 </span>{company.linked_deal_count ?? "—"}</span>
+    <span id={`${id}-products`} className={styles.products} title={productNames || undefined}>
+      {productNames || "—"}
     </span>
-    <span className={styles.cardArrow} aria-hidden="true"><Icon name="chevron" size={18} /></span>
+    <span className={styles.dealColumn}>
+      <span id={`${id}-count`} className={styles.dealCount}><span className="sr-only">活跃商机 </span>{company.active_deal_count ?? "—"}</span>
+    </span>
     <button type="button" className={styles.rowTrigger} aria-haspopup="dialog"
-      aria-labelledby={duplicate ? `${id}-name ${id}-record` : `${id}-name`}
-      aria-describedby={`${id}-country ${id}-count`} onClick={event => onOpen(event.currentTarget)} />
+      aria-labelledby={`${id}-name`}
+      aria-describedby={`${id}-country ${id}-products ${id}-count`} onClick={event => onOpen(event.currentTarget)} />
   </div>;
 }

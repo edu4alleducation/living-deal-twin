@@ -2259,6 +2259,18 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** CompanyLinkedProduct */
+        CompanyLinkedProduct: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Sku */
+            sku: string;
+        };
         /** CompanyList */
         CompanyList: {
             /** Countries */
@@ -2272,6 +2284,8 @@ export interface components {
         };
         /** CompanyListItem */
         CompanyListItem: {
+            /** Active Deal Count */
+            active_deal_count: number;
             /** Description */
             description?: string | null;
             /**
@@ -2285,6 +2299,8 @@ export interface components {
             legal_name: string;
             /** Linked Deal Count */
             linked_deal_count: number;
+            /** Linked Products */
+            linked_products?: components["schemas"]["CompanyLinkedProduct"][];
         };
         /** CompanyRelationship */
         CompanyRelationship: {

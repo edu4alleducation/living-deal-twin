@@ -353,7 +353,12 @@ const uncachedProductApi = {
         const result = await request<Schemas["CompanyList"] | CompanyList>(path);
         if (source !== "backend") return result as CompanyList;
         return {
-            items: result.items.map(company => ({ ...backendCompany(company), linked_deal_count: company.linked_deal_count ?? null })),
+            items: result.items.map(company => ({
+                ...backendCompany(company),
+                linked_deal_count: company.linked_deal_count ?? null,
+                active_deal_count: company.active_deal_count ?? null,
+                linked_products: company.linked_products ?? [],
+            })),
             next_cursor: result.next_cursor ?? null,
             total: result.total,
             countries: result.countries ?? null,

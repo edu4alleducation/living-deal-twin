@@ -66,7 +66,12 @@ export type CompanySummary = {
         sources: { document_id: string; filename: string; page: number; quote: string }[];
     }>;
 };
-export type CompanyListItem = CompanySummary & { linked_deal_count: number | null };
+export type CompanyLinkedProduct = components["schemas"]["CompanyLinkedProduct"];
+export type CompanyListItem = CompanySummary & {
+    linked_deal_count: number | null;
+    active_deal_count: number | null;
+    linked_products: CompanyLinkedProduct[];
+};
 export type CompanyList = CountedPage<CompanyListItem> & { countries: string[] | null };
 export type ProductSummary = {
     id: UUID;

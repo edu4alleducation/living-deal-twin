@@ -559,7 +559,7 @@ function CompanyProfileLayout({
           </div>
           {canEdit ? <div className={styles.recordActions}>
             <RecordIntakeButton kind="company" recordId={company.id} label="编辑" onSaved={reload} />
-            {session?.workspace.primary_company_id !== company.id ? <PartnerDealIntake company={company} /> : null}
+            {!compact && session?.workspace.primary_company_id !== company.id ? <PartnerDealIntake company={company} /> : null}
           </div> : null}
         </div>
 
@@ -604,6 +604,7 @@ function CompanyProfileLayout({
             <div>
               <h2 id="related-twins-heading">相关商机</h2>
             </div>
+            {compact && dealsTotal !== null ? <span className={styles.relatedCount}>{dealsTotal} 条商机</span> : null}
           </div>
 
           <div className={styles.toggle} role="group" aria-label="商机状态">
@@ -632,7 +633,7 @@ function CompanyProfileLayout({
           ) : deals.length ? (
             <div className={styles.dealList}>
               {deals.map((deal) => (
-                <DealRow key={deal.id} deal={deal} companyId={company.id} />
+                <DealRow key={deal.id} deal={deal} companyId={company.id} companyName={company.legal_name} compact={compact} />
               ))}
             </div>
           ) : (
@@ -653,7 +654,7 @@ function CompanyProfileLayout({
           onNext={() => navigateDeals(1)}
           label="相关商机分页"
         /> : null}
-        {!dealsLoading && dealsTotal !== null && dealsTotal > 0 && dealsPageCount === 1 ? <p className={styles.dealCount}>{dealsTotal} 条商机</p> : null}
+        {!compact && !dealsLoading && dealsTotal !== null && dealsTotal > 0 && dealsPageCount === 1 ? <p className={styles.dealCount}>{dealsTotal} 条商机</p> : null}
       </section>
 
       {recordsLoading ? (
@@ -742,21 +743,48 @@ function CompanyProfileLayout({
   );
 }
 
-function DealRow({ deal, companyId }: { deal: DealListItem; companyId: string }) {
+function compactCounterparty(deal: DealListItem) {
+  const name = deal.counterparty_name?.trim();
+  if (!name || deal.title.toLocaleLowerCase().includes(name.toLocaleLowerCase())) return null;
+  return name;
+}
+
+function compactDealContent(deal: DealListItem, companyName: string) {
+  const title = deal.title.trim();
+  const company = companyName.trim();
+  const companySuffix = company ? ` · ${company}` : "";
+  const suffixTitle = companySuffix && title.endsWith(companySuffix)
+    ? title.slice(0, -companySuffix.length).trim()
+    : null;
+  const titleWithoutCompany = suffixTitle || title;
+  const model = deal.home_context?.model?.trim();
+  const primary = model || titleWithoutCompany;
+  const secondary = [
+    model && titleWithoutCompany && model.toLocaleLowerCase() !== titleWithoutCompany.toLocaleLowerCase()
+      ? titleWithoutCompany
+      : null,
+    suffixTitle ? company : compactCounterparty(deal),
+  ].filter((value): value is string => Boolean(value)).join(" · ");
+  return { primary, secondary };
+}
+
+function DealRow({ deal, companyId, companyName, compact = false }: { deal: DealListItem; companyId: string; companyName: string; compact?: boolean }) {
   const counterparty = visibleCounterparty(deal);
+  const compactContent = compact ? compactDealContent(deal, companyName) : null;
+  const secondary = compactContent
+    ? compactContent.secondary
+    : `${counterparty ? `${counterparty} · ` : ""}${deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage)}`;
   return (
     <Link href={`/twins/${deal.id}?from_company=${encodeURIComponent(companyId)}`} className={styles.dealRow}>
       <span className={styles.dealIcon} aria-hidden="true">
         <Icon name="layers" size={22} stroke={1.35} />
       </span>
       <div className={styles.dealCopy}>
-        <h3 title={deal.title}>{deal.title}</h3>
-        <p>
-          {counterparty ? `${counterparty} · ` : ""}{(deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}
-        </p>
+        <h3 title={deal.title}>{compactContent?.primary ?? deal.title}</h3>
+        {secondary ? <p>{secondary}</p> : null}
       </div>
       <div className={styles.dealMeta}>
-        <span>{formatDate(deal.updated_at)}</span>
+        <span>{compact ? (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage)) : formatDate(deal.updated_at)}</span>
         <Icon name="arrow" size={18} />
       </div>
     </Link>

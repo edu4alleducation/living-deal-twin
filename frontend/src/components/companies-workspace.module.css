@@ -1,351 +1,125 @@
 .page {
+  --line: #b4bfce3d;
+  --text: #edf0f6;
+  --muted: #b1bac8;
+  --blue: #2784f6;
   display: flex;
   flex: 1 1 auto;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  color: var(--text, #f3f5fa);
+  color: var(--text);
 }
-
 :global(.signal-main):has(.page),
 :global(.signal-main):has(.page) > :global(.motion-page-cohort) {
   display: flex;
   min-height: 0;
   flex-direction: column;
 }
-
-:global(.signal-main):has(.page) > :global(.motion-page-cohort) {
-  flex: 1 1 auto;
+:global(.signal-main):has(.page) { padding: 24px 36px; }
+:global(.signal-main):has(.page) > :global(.motion-page-cohort) { flex: 1 1 auto; }
+.header { flex: none; margin-bottom: 28px; }
+.identity { min-width: 0; }
+.header .identity h1 { margin: 0; font-size: 32px; line-height: 1.3; font-weight: 600; }
+.header .identity p { margin: 10px 0 0; color: var(--muted); font-size: 16px; line-height: 1.5; }
+.header > button { flex: none; min-width: 148px; min-height: 48px; padding: 8px 20px; border-radius: 6px; background: #0783ff; font-size: 16px; }
+.panel { display: flex; flex: 0 1 auto; min-width: 0; min-height: 0; flex-direction: column; }
+.filters { display: flex; flex: none; gap: 14px; margin-bottom: 24px; }
+.searchControl { position: relative; flex: 1; min-width: 0; max-width: 35.5rem; }
+.countryControl { flex: 0 0 14.5rem; font-size: 15px; }
+.countryControl > button { min-height: 46px; border-color: #a5b4c14d; background: #141e2c; padding-inline-start: 14px; }
+.searchIcon { position: absolute; z-index: 1; top: 50%; left: 16px; display: inline-flex; color: #d6dde8; transform: translateY(-50%); pointer-events: none; }
+.page .searchInput {
+  width: 100%; min-height: 46px; padding: 10px 14px 10px 48px;
+  border: 1px solid #a5b4c14d; border-radius: 6px; background: #141e2c;
+  color: var(--text); color-scheme: dark; box-shadow: none; font-size: 15px;
 }
-
-.header {
-  flex: none;
-}
-
-.identity {
-  min-width: 0;
-}
-
-.header > button {
-  flex: none;
-  min-height: 44px;
-}
-
-.panel {
-  display: flex;
-  flex: 0 1 auto;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-}
-
-.filters {
-  display: flex;
-  flex: none;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-
-.searchControl {
-  position: relative;
-  flex: 1;
-  min-width: 0;
-  max-width: 30rem;
-}
-
-.countryControl {
-  position: relative;
-  flex: 0 0 11rem;
-}
-
-.searchIcon {
-  position: absolute;
-  top: 50%;
-  left: 14px;
-  display: inline-flex;
-  color: var(--muted);
-  transform: translateY(-50%);
-  pointer-events: none;
-}
-
-.searchControl .searchInput {
-  width: 100%;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid #abbfd034;
-  border-radius: .375rem;
-  background: #111e2f;
-  color: var(--text);
-  color-scheme: dark;
-  font-size: .9375rem;
-}
-
-.searchInput {
-  padding-inline-start: 42px;
-}
-
-.searchInput::placeholder {
-  color: var(--muted);
-}
-
-.searchInput:focus-visible,
-.content:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: -2px;
-}
-
+.searchInput::placeholder { color: var(--muted); }
+.searchInput:focus-visible, .content:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
 .content {
-  flex: 0 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--collection-surface);
-  scrollbar-gutter: stable;
-  overscroll-behavior: contain;
-  scroll-padding-top: 44px;
+  flex: 0 1 auto; min-width: 0; min-height: 0; overflow: auto;
+  border: 1px solid var(--line); border-radius: 7px; background: #181f2b88;
+  scrollbar-gutter: stable; overscroll-behavior: contain; scroll-padding-top: 50px;
 }
-
-.tableHeader,
-.card {
+.tableHeader, .card {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(7.5rem, .3fr) minmax(5rem, .23fr) 20px;
-  column-gap: 16px;
-  align-items: center;
-  padding-inline: 20px;
+  grid-template-columns: minmax(0, 43fr) minmax(0, 18fr) minmax(0, 26fr) minmax(0, 13fr);
+  column-gap: 24px; align-items: center; padding-inline: 28px;
 }
-
 .tableHeader {
-  position: sticky;
-  z-index: 1;
-  top: 0;
-  min-height: 44px;
-  border-bottom: 1px solid var(--line);
-  background: var(--collection-heading);
-  color: var(--muted);
-  font-size: .875rem;
+  position: sticky; z-index: 1; top: 0; min-height: 50px;
+  border-bottom: 1px solid var(--line); background: #1a212d; color: #d3d9e4; font-size: 16px;
 }
-
-.card {
-  position: relative;
-  min-height: 66px;
-  padding-block: .75rem;
-  border-bottom: 1px solid var(--line);
-  color: var(--text);
-  transition: background-color 160ms ease;
+.card { position: relative; min-height: 59px; padding-block: 15px; border-bottom: 1px solid var(--line); color: var(--text); transition: background-color 160ms ease; }
+.card:last-child { border-bottom: 0; }
+.card:hover, .card:has(.rowTrigger:focus-visible), .card[data-selected="true"] { background: #2a3747b3; }
+.rowTrigger { position: absolute; inset: 0; border: 0; background: transparent; cursor: pointer; }
+.rowTrigger:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+.companyHeading { min-width: 0; }
+.companyHeading h2 { margin: 0; color: var(--text); font-size: 18px; font-weight: 500; line-height: 1.5; overflow-wrap: anywhere; }
+.countryBadge, .products { min-width: 0; font-size: 18px; line-height: 1.5; overflow-wrap: anywhere; }
+.products { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.dealColumn { padding-inline-start: 12px; }
+.dealCount { color: var(--text); font-size: 18px; font-variant-numeric: tabular-nums; }
+.loadingState { min-height: 160px; padding: 24px 28px; }
+.paginationFooter { flex: none; margin-top: 20px; color: var(--muted); font-size: 15px; line-height: 1.5; }
+.paginationFooter :global(nav) { margin-top: 0; }
+.paginationFooter :global(*) { font-size: inherit; line-height: inherit; }
+.page .drawer {
+  position: fixed; inset: 0 0 0 auto; width: min(100%, 37.3vw); min-width: 480px; max-width: 640px;
+  height: 100dvh; max-height: none; margin: 0; padding: 0; overflow: hidden;
+  border: 0; border-left: 1px solid #8390a04d; border-radius: 0;
+  background: #1b2431; color: var(--text); box-shadow: -16px 0 48px #0003;
 }
-
-.card:last-child {
-  border-bottom: 0;
-}
-
-.card:hover,
-.card:has(.rowTrigger:focus-visible) {
-  background: var(--collection-hover);
-}
-
-.rowTrigger {
-  position: absolute;
-  inset: 0;
-  border: 0;
-  background: transparent;
-  cursor: pointer;
-}
-
-.rowTrigger:focus-visible {
-  outline: 2px solid var(--blue);
-  outline-offset: -2px;
-}
-
-.countryBadge {
-  display: flex;
-  align-items: center;
-  gap: .5rem;
-  color: var(--muted);
-  font-size: .9375rem;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.flag {
-  flex: none;
-  font-size: 1.15rem;
-  line-height: 1;
-}
-
-.companyHeading {
-  min-width: 0;
-}
-
-.companyHeading h2 {
-  margin: 0;
-  color: var(--text);
-  font-size: clamp(.9375rem, .9rem + .16vw, 1.0625rem);
-  font-weight: 500;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-.recordId {
-  display: block;
-  margin-top: .25rem;
-  color: var(--muted);
-  font-size: .8125rem;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.4;
-}
-
-.dealColumn {
-  justify-self: center;
-}
-
-.dealCount {
-  display: inline-grid;
-  min-width: 1.75rem;
-  min-height: 1.75rem;
-  place-items: center;
-  padding-inline: .35rem;
-  border-radius: 999px;
-  background: rgb(47 128 237 / .16);
-  color: #82baff;
-  font-size: .875rem;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.cardArrow {
-  display: grid;
-  place-items: center;
-  color: var(--muted);
-}
-
-.card:hover .cardArrow,
-.card:has(.rowTrigger:focus-visible) .cardArrow {
-  color: var(--blue);
-}
-
-.loadingState {
-  min-height: 160px;
-  padding: 24px 16px;
-}
-
-.paginationFooter {
-  flex: none;
-  margin-top: 1rem;
-  font-size: .875rem;
-  line-height: 1.5;
-}
-
-.paginationFooter :global(nav) {
-  margin-top: 0;
-}
-
-.paginationFooter :global(*) {
-  font-size: inherit;
-  line-height: inherit;
-}
-
-.drawer {
-  position: fixed;
-  inset: 0 0 0 auto;
-  width: min(100%, 34rem);
-  max-width: none;
-  height: 100dvh;
-  max-height: none;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 0;
-  border-left: 1px solid var(--line, #3a4458);
-  background: #111b2b;
-  color: var(--text, #f3f5fa);
-  box-shadow: -16px 0 48px #0006;
-}
-
-.drawer[open] {
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
-  animation: slideIn 200ms ease-out;
-}
-
-.drawer::backdrop { background: #070c1480; }
-
+.drawer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); animation: slideIn 200ms ease-out; }
+.drawer::backdrop { background: #070c1440; }
 .drawerHeader {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: .75rem;
-  min-height: 3.25rem;
-  border-bottom: 1px solid var(--line, #3a4458);
-  padding-inline: clamp(.85rem, 2.5vw, 1.5rem);
-  color: var(--muted, #aeb6c6);
-  font-size: .875rem;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 60px; border-bottom: 1px solid var(--line); padding-inline: 32px 22px;
+  color: #c3cbd7; font-size: 16px;
 }
-
-.drawerClose {
-  display: grid;
-  width: 2.5rem;
-  height: 2.5rem;
-  place-items: center;
-  border-radius: .375rem;
-  color: var(--text, #f3f5fa);
-  cursor: pointer;
+.drawerClose { display: grid; width: 36px; height: 36px; place-items: center; border: 0; border-radius: 4px; background: transparent; color: var(--text); cursor: pointer; }
+.drawerClose:hover { background: #ffffff12; }
+.drawerClose:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+.drawerBody { min-width: 0; overflow: auto; overscroll-behavior: contain; padding: 24px 32px 0; }
+@keyframes slideIn { from { transform: translateX(100%); } to { transform: translateX(0); } }
+@media (min-width: 1100px) {
+  :global(.signal-main):has(.page) { padding-inline: 48px 30px; }
 }
-
-.drawerClose:hover { background: rgb(255 255 255 / .09); }
-
-.drawerBody {
-  min-width: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-  padding: 1rem clamp(.85rem, 2.5vw, 1.5rem) 0;
+@media (max-width: 1000px) {
+  .tableHeader, .card { column-gap: 16px; padding-inline: 20px; }
+  .tableHeader { font-size: 13px; }
+  .countryBadge, .products { font-size: 14px; }
+  .dealColumn { padding-inline-start: 0; }
 }
-
-@keyframes slideIn {
-  from { transform: translateX(100%); }
-  to { transform: translateX(0); }
+@media (max-width: 700px) {
+  :global(.signal-main):has(.page) { padding: 20px 16px; }
+  .header { gap: 12px; margin-bottom: 24px; }
+  .header .identity h1 { font-size: 25px; }
+  .header .identity p { max-width: 15rem; font-size: 13px; }
+  .header > button { min-width: 0; min-height: 38px; padding-inline: 12px; font-size: 13px; }
+  .filters { gap: 10px; margin-bottom: 16px; }
+  .countryControl { flex-basis: 10rem; font-size: 13px; }
+  .page .searchInput { font-size: 13px; padding-inline-start: 38px; }
+  .searchIcon { left: 12px; }
+  .tableHeader, .card { grid-template-columns: minmax(0, 1fr) 5rem; gap: 8px; padding-inline: 16px; }
+  .tableHeader > :nth-child(2), .tableHeader > :nth-child(3) { display: none; }
+  .card { min-height: 80px; }
+  .companyHeading { grid-area: 1 / 1; }
+  .companyHeading h2 { font-size: 14px; }
+  .countryBadge { grid-area: 2 / 1; color: var(--muted); font-size: 12px; }
+  .products { display: none; }
+  .card .dealColumn { grid-column: 2; grid-row: 1 / 3; }
+  .page .drawer { width: min(100%, 560px); min-width: 0; max-width: 100%; }
+  .drawerHeader { padding-inline: 20px 12px; }
+  .drawerBody { padding: 24px 20px 0; }
 }
-
-@media (max-width: 640px) {
-  .header > button {
-    padding-inline: 10px;
-    font-size: .875rem;
-  }
-
-  .countryControl {
-    flex-basis: 9rem;
-  }
-
-  .tableHeader,
-  .card {
-    grid-template-columns: minmax(0, 1fr) minmax(3.75rem, 24%) max-content 16px;
-    column-gap: 8px;
-    padding-inline: 10px;
-  }
-
-  .tableHeader,
-  .countryBadge {
-    font-size: .75rem;
-  }
-
-  .countryBadge {
-    gap: .25rem;
-  }
-
-  .flag {
-    font-size: .9375rem;
-  }
-
-  .dealColumn {
-    width: 3.25rem;
-    text-align: center;
-  }
+@media (max-width: 420px) {
+  .filters { flex-direction: column; }
+  .countryControl { flex-basis: auto; }
+  .tableHeader, .card { grid-template-columns: minmax(0, 1fr) 4rem; padding-inline: 12px; }
 }
-
 @media (prefers-reduced-motion: reduce) {
-  .card {
-    transition: none;
-  }
+  .card { transition: none; }
   .drawer[open] { animation: none; }
 }

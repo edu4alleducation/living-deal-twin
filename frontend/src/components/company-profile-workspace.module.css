@@ -793,8 +793,130 @@
 .compact .heroIcon { display: none; }
 .compact .recordsGrid { grid-template-columns: 1fr; gap: 1rem; }
 .compact .dealRow { gap: .65rem; padding-inline: .4rem; }
-.compact .dealMeta span { display: none; }
+.compact .dealMeta span { display: block; }
 .compact .dealIcon { width: 1.75rem; }
+
+/* The company index uses the profile as a narrow drawer; keep its real fields
+   visible while tightening only the presentation-specific controls. */
+.page.compact .heroMain {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .875rem;
+  padding-bottom: 1.5rem;
+}
+.page.compact .heroCopy { width: 100%; }
+.page.compact .heroText h1 {
+  font-size: 1.75rem;
+  font-weight: 400;
+  line-height: 1.35;
+}
+.page.compact .recordActions {
+  display: flex;
+  gap: .5rem;
+  min-height: 2.25rem;
+  align-items: center;
+  padding-top: 0;
+}
+.page.compact .recordActions :global(.signal-button) {
+  min-height: 0;
+  padding: .15rem 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--muted, #aeb6c6);
+  font-size: .875rem;
+}
+.page.compact .recordActions :global(.signal-button:hover) {
+  filter: none;
+  color: #9bceff;
+}
+.page.compact .relatedPanel { padding-top: 1.75rem; }
+.page.compact .sectionHeading {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1rem;
+  margin-bottom: 0;
+}
+.page.compact .sectionTitleGroup {
+  width: 100%;
+  justify-content: space-between;
+  gap: .75rem;
+}
+.page.compact .sectionHeading h2 {
+  font-size: 1.25rem;
+  line-height: 1.4;
+}
+.relatedCount {
+  flex: 0 0 auto;
+  color: var(--muted, #aeb6c6);
+  font-size: .875rem;
+  line-height: 1.4;
+}
+.page.compact .toggle {
+  display: flex;
+  width: 100%;
+  gap: 28px;
+  overflow: visible;
+  border: 0;
+  border-bottom: 1px solid var(--line, #3a4458);
+  border-radius: 0;
+  background: transparent;
+}
+.page.compact .toggle button {
+  min-width: 0;
+  min-height: 44px;
+  flex: 0 0 auto;
+  border-bottom: 2px solid transparent;
+  padding: .5rem 0 .75rem;
+  background: transparent;
+  color: var(--muted, #aeb6c6);
+  font-size: 1rem;
+  transition: color 160ms ease, border-color 160ms ease;
+}
+.page.compact .toggle button[aria-pressed="true"] {
+  border-bottom-color: #4eaeff;
+  background: transparent;
+  color: #4eaeff;
+}
+.page.compact .dealRow {
+  gap: .65rem;
+  min-height: 5.875rem;
+  padding: 1rem 0;
+}
+.page.compact .dealIcon {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+.page.compact .dealIcon svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+.page.compact .dealCopy h3 {
+  font-size: 1.125rem;
+  font-weight: 500;
+  line-height: 1.35;
+}
+.page.compact .dealCopy p {
+  margin-top: .2rem;
+  font-size: .9375rem;
+  line-height: 1.4;
+}
+.page.compact .dealMeta {
+  gap: .5rem;
+}
+.page.compact .dealMeta span {
+  color: var(--muted, #aeb6c6);
+  font-size: .9375rem;
+  white-space: nowrap;
+}
+.page.compact .dealMeta svg {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+.page.compact .emptyDeals { padding: 24px 0; }
 
 .nestedEvidence {
   position: fixed;

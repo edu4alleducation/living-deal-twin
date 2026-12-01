@@ -1146,6 +1146,31 @@
         "title": "CompanyIdentifier",
         "type": "object"
       },
+      "CompanyLinkedProduct": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "sku"
+        ],
+        "title": "CompanyLinkedProduct",
+        "type": "object"
+      },
       "CompanyList": {
         "additionalProperties": false,
         "properties": {
@@ -1197,6 +1222,11 @@
       "CompanyListItem": {
         "additionalProperties": false,
         "properties": {
+          "active_deal_count": {
+            "minimum": 0.0,
+            "title": "Active Deal Count",
+            "type": "integer"
+          },
           "description": {
             "anyOf": [
               {
@@ -1232,13 +1262,21 @@
             "minimum": 0.0,
             "title": "Linked Deal Count",
             "type": "integer"
+          },
+          "linked_products": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyLinkedProduct"
+            },
+            "title": "Linked Products",
+            "type": "array"
           }
         },
         "required": [
           "id",
           "legal_name",
           "jurisdiction",
-          "linked_deal_count"
+          "linked_deal_count",
+          "active_deal_count"
         ],
         "title": "CompanyListItem",
         "type": "object"

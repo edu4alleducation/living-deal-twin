@@ -203,6 +203,12 @@ class LinkedDeal(StrictModel):
     title: str
 
 
+class CompanyLinkedProduct(StrictModel):
+    id: uuid.UUID
+    name: str
+    sku: str
+
+
 class CompanyIdentifier(StrictModel):
     scheme: str
     jurisdiction: str | None = None
@@ -219,6 +225,8 @@ class CompanyDetail(CompanySummary):
 
 class CompanyListItem(CompanySummary):
     linked_deal_count: int = Field(ge=0)
+    active_deal_count: int = Field(ge=0)
+    linked_products: list[CompanyLinkedProduct] = Field(default_factory=list)
 
 
 class CompanyList(StrictModel):
@@ -226,6 +234,131 @@ class CompanyList(StrictModel):
     total: int = Field(ge=0)
     next_cursor: str | None = None
     countries: list[str] | None = None
+
+
+def _company_linked_products(
+    db: Session,
+    workspace_id: uuid.UUID,
+    company_ids: list[uuid.UUID],
+) -> dict[uuid.UUID, list[CompanyLinkedProduct]]:
+    """Load products for one company-list page in bounded batches.
+
+    A deal stores its primary catalog product as ``product_id``.  Enquiry
+    purchase schedules can also contain additional catalog SKUs, so resolve
+    those exact SKUs against products owned by the deal's manufacturer.  The
+    schedule subquery mirrors the current deal detail read path and avoids a
+    query per deal or company.
+    """
+    if not company_ids:
+        return {}
+
+    latest_schedule = (
+        select(DealEvent.payload_json)
+        .where(
+            DealEvent.workspace_id == Deal.workspace_id,
+            DealEvent.deal_id == Deal.id,
+            DealEvent.kind == "enquiry.purchase_schedule",
+        )
+        .order_by(DealEvent.revision.desc(), DealEvent.sequence.desc(), DealEvent.id.desc())
+        .limit(1)
+        .correlate(Deal)
+        .scalar_subquery()
+    )
+    linked_rows = db.execute(
+        select(
+            DealParty.company_id,
+            Deal.id,
+            Deal.manufacturer_company_id,
+            Product.id,
+            Product.name,
+            Product.sku,
+            latest_schedule,
+        )
+        .join(
+            Deal,
+            and_(Deal.id == DealParty.deal_id, Deal.workspace_id == DealParty.workspace_id),
+        )
+        .outerjoin(
+            Product,
+            and_(Product.id == Deal.product_id, Product.workspace_id == Deal.workspace_id),
+        )
+        .where(
+            DealParty.workspace_id == workspace_id,
+            DealParty.company_id.in_(company_ids),
+        )
+    ).all()
+
+    products_by_company: dict[uuid.UUID, dict[uuid.UUID, CompanyLinkedProduct]] = {
+        company_id: {} for company_id in company_ids
+    }
+    schedule_pairs_by_company: dict[uuid.UUID, set[tuple[uuid.UUID, str]]] = {
+        company_id: set() for company_id in company_ids
+    }
+    for (
+        company_id,
+        _deal_id,
+        manufacturer_company_id,
+        product_id,
+        product_name,
+        product_sku,
+        schedule_payload,
+    ) in linked_rows:
+        if product_id is not None:
+            products_by_company[company_id][product_id] = CompanyLinkedProduct(
+                id=product_id,
+                name=product_name,
+                sku=product_sku,
+            )
+        if not isinstance(schedule_payload, dict):
+            continue
+        items = schedule_payload.get("items", [])
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            model = item.get("model")
+            if isinstance(model, str) and model.strip():
+                schedule_pairs_by_company[company_id].add(
+                    (manufacturer_company_id, model.strip().casefold())
+                )
+
+    schedule_pairs = {
+        pair
+        for pairs in schedule_pairs_by_company.values()
+        for pair in pairs
+    }
+    if schedule_pairs:
+        manufacturer_ids = {manufacturer_id for manufacturer_id, _sku in schedule_pairs}
+        sku_keys = {sku for _manufacturer_id, sku in schedule_pairs}
+        schedule_products = db.scalars(
+            select(Product).where(
+                Product.workspace_id == workspace_id,
+                Product.manufacturer_company_id.in_(manufacturer_ids),
+                func.lower(Product.sku).in_(sku_keys),
+            )
+        ).all()
+        products_by_pair = {
+            (product.manufacturer_company_id, product.sku.casefold()): product
+            for product in schedule_products
+        }
+        for company_id, pairs in schedule_pairs_by_company.items():
+            for pair in pairs:
+                product = products_by_pair.get(pair)
+                if product is not None:
+                    products_by_company[company_id][product.id] = CompanyLinkedProduct(
+                        id=product.id,
+                        name=product.name,
+                        sku=product.sku,
+                    )
+
+    return {
+        company_id: sorted(
+            products.values(),
+            key=lambda product: (product.sku.casefold(), product.name.casefold(), str(product.id)),
+        )
+        for company_id, products in products_by_company.items()
+    }
 
 
 class ManualLead(StrictModel):
@@ -374,6 +507,46 @@ def companies(
         .correlate(Company)
         .scalar_subquery()
     )
+    active_deal_count = (
+        select(func.count(func.distinct(DealParty.deal_id)))
+        .select_from(DealParty)
+        .join(
+            Deal,
+            and_(Deal.id == DealParty.deal_id, Deal.workspace_id == DealParty.workspace_id),
+        )
+        .where(
+            DealParty.company_id == Company.id,
+            DealParty.workspace_id == Company.workspace_id,
+            Deal.lifecycle_state == "active",
+        )
+        .correlate(Company)
+        .scalar_subquery()
+    )
+    schedule_exists = (
+        select(1)
+        .where(
+            DealEvent.workspace_id == Deal.workspace_id,
+            DealEvent.deal_id == Deal.id,
+            DealEvent.kind == "enquiry.purchase_schedule",
+        )
+        .correlate(Deal)
+        .exists()
+    )
+    linked_product_candidates = (
+        select(func.count())
+        .select_from(DealParty)
+        .join(
+            Deal,
+            and_(Deal.id == DealParty.deal_id, Deal.workspace_id == DealParty.workspace_id),
+        )
+        .where(
+            DealParty.company_id == Company.id,
+            DealParty.workspace_id == Company.workspace_id,
+            or_(Deal.product_id.is_not(None), schedule_exists),
+        )
+        .correlate(Company)
+        .scalar_subquery()
+    )
     if cursor is not None:
         try:
             sort = decode_cursor(
@@ -399,7 +572,9 @@ def companies(
             )
         )
     page_rows = db.execute(
-        statement.add_columns(total_count, linked_deal_count)
+        statement.add_columns(
+            total_count, linked_deal_count, active_deal_count, linked_product_candidates
+        )
         .order_by(Company.legal_name, Company.id)
         .limit(limit + 1)
     ).all()
@@ -423,6 +598,11 @@ def companies(
             filters,
             {"legal_name": last.legal_name, "id": str(last.id)},
         )
+    linked_products = _company_linked_products(
+        db,
+        identity.workspace_id,
+        [company.id for company, _total, _linked, _active, candidates in page_rows if candidates],
+    )
     return CompanyList(
         total=total,
         countries=countries,
@@ -433,8 +613,10 @@ def companies(
                 jurisdiction=row.jurisdiction,
                 description=row.description,
                 linked_deal_count=count,
+                active_deal_count=active_count,
+                linked_products=linked_products.get(row.id, []),
             )
-            for row, _total, count in page_rows
+            for row, _total, count, active_count, _candidates in page_rows
         ],
         next_cursor=next_cursor,
     )

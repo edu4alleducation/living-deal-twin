@@ -1116,7 +1116,19 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             ));
             return finish({
                 ...page,
-                items: page.items.map(company => ({ ...company, linked_deal_count: companyDeals(state, company.id).length })),
+                items: page.items.map(company => {
+                    const deals = [state.deal, state.deliveryDeal].filter(deal =>
+                        deal.parties.some(party => party.company_id === company.id));
+                    const products = [...new Map(deals.flatMap(deal => deal.product
+                        ? [[deal.product.id, { id: deal.product.id, name: deal.product.name, sku: deal.product.sku }] as const]
+                        : [])).values()];
+                    return {
+                        ...company,
+                        linked_deal_count: deals.length,
+                        active_deal_count: deals.filter(deal => deal.status === 'active').length,
+                        linked_products: products,
+                    };
+                }),
                 countries,
             });
         }
