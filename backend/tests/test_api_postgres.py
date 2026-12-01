@@ -591,20 +591,19 @@ def test_action_resolution_does_not_change_findings(
 ) -> None:
     from app.db.models import Action
 
-    deal_id = uuid.UUID(
-        client.post(
-            "/api/v1/deals",
-            json={
-                "lead": {
-                    "submission_id": str(uuid.uuid4()),
-                    "title": "Action resolution test",
-                    "market": "DE",
-                    "counterparty_name": "Action test counterparty",
-                    "counterparty_role": "buyer",
-                }
-            },
-        ).json()["id"]
-    )
+    opened = client.post(
+        "/api/v1/deals",
+        json={
+            "lead": {
+                "submission_id": str(uuid.uuid4()),
+                "title": "Action resolution test",
+                "market": "DE",
+                "counterparty_name": "Action test counterparty",
+                "counterparty_role": "buyer",
+            }
+        },
+    ).json()
+    deal_id = uuid.UUID(opened["id"])
     action_id = uuid.uuid4()
     try:
         with test_database.factory.begin() as db:
@@ -626,7 +625,7 @@ def test_action_resolution_does_not_change_findings(
         assert resolved.status_code == 200
         assert resolved.json()["revision"] == 2
         assert resolved.json()["actions"][0]["state"] == "completed"
-        assert resolved.json()["findings"] == []
+        assert resolved.json()["findings"] == opened["findings"]
         assert client.post(path, json=body, headers=headers).json() == resolved.json()
         conflict = client.post(path, json={**body, "reason": "Different reason"}, headers=headers)
         assert conflict.status_code == 409

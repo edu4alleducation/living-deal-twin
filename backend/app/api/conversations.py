@@ -1,5 +1,5 @@
-from datetime import datetime
 import re
+from datetime import datetime
 from typing import Annotated, Literal
 from urllib.parse import quote
 from uuid import NAMESPACE_URL, UUID, uuid5
@@ -10,6 +10,7 @@ from pydantic import Field, StringConstraints, ValidationError
 from sqlalchemy import and_, delete, select
 from sqlalchemy.orm import Session
 
+from app.api.providers import get_provider_client
 from app.api.routes import _get_deal
 from app.api.schemas import FEISHU_REPORT_ACTION, StrictModel
 from app.auth import Identity, get_current_identity
@@ -18,6 +19,7 @@ from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import Action, Deal, Finding, Requirement, utc_now
 from app.db.session import get_db
 from app.errors import APIError
+from app.integrations.providers import ProviderClient
 from app.services import conversations
 from app.services.documents import MAX_PDF_BYTES
 from app.services.mutations import require_editor
@@ -139,8 +141,13 @@ def feed(db, row, actor, before=None):
 def _current_checklist_details(db, row, actor, messages):
     """Project the current deal onto the newest checklist. Stored replies are snapshots."""
     from app.integrations.feishu_workspace_answers import (
-        CHECKLIST_HEADINGS, COMPLIANCE_CHECKLIST_HEADING, LEGACY_CHECKLIST_REFERENCE, LEGACY_EORI_HEADING,
-        compliance_checklist_sources, progress_checklist,
+        CHECKLIST_HEADINGS,
+        COMPLIANCE_CHECKLIST_HEADING,
+        LEGACY_CHECKLIST_REFERENCE,
+        LEGACY_EORI_HEADING,
+        RESEARCH_CHECKLIST_HEADING,
+        compliance_checklist_sources,
+        progress_checklist,
     )
     from app.services.delivery import case_view
 
@@ -170,6 +177,7 @@ def _current_checklist_details(db, row, actor, messages):
                 *(section for section in sections if section.get("label") not in (
                     *CHECKLIST_HEADINGS[language], COMPLIANCE_CHECKLIST_HEADING[language],
                     LEGACY_EORI_HEADING[language], LEGACY_CHECKLIST_REFERENCE[language],
+                    RESEARCH_CHECKLIST_HEADING[language],
                 )),
             ],
         }}
@@ -845,9 +853,11 @@ def confirm_manual_lead(
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    providers: ProviderClient = Depends(get_provider_client),
 ) -> ConversationFeed:
     from app.api.workflows import ManualLead
     from app.services.deal_assistant import create_assessed_manual_lead, manual_lead_assessment
+    from app.services.enquiry_intake import reassess_deal_rules
     from app.services.feishu_deal_links import link_web_deal
 
     require_editor(actor)
@@ -900,6 +910,7 @@ def confirm_manual_lead(
             if candidate.position > position:
                 raise APIError(409, "lead_proposal_superseded", "请确认最新的商机评估草稿。")
         created = create_assessed_manual_lead(db, actor, lead, assessment)
+        reassess_deal_rules(db, created, providers, enquiry_text=assessment.source_text)
         link_web_deal(db, settings, actor, created)
         proposal.details = {
             name: value for name, value in proposal.details.items() if name != "manual_lead"

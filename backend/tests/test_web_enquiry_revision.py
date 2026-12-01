@@ -7,6 +7,7 @@ from sqlalchemy import select
 from app.config import Settings
 from app.db.models import Deal, Finding, FindingEvidence, Requirement, utc_now
 from app.integrations.feishu_documents import CHECK, RULE, _pdf, _record_event
+from app.integrations.providers import ProviderClient, ProviderResult
 from app.services.conversation_worker import process_one
 from app.services.documents import parse_enquiry_pdf
 from tests.test_api_postgres import client, test_database  # noqa: F401
@@ -14,6 +15,13 @@ from tests.test_feishu import _text_pdf
 
 
 def test_website_pdf_revises_150_to_170_on_the_same_deal(client, test_database, monkeypatch):
+    searches = []
+
+    def zhihu(_client, query, _limit):
+        searches.append(query)
+        return ProviderResult("zhihu", "no_results", "", utc_now(), [])
+
+    monkeypatch.setattr(ProviderClient, "zhihu", zhihu)
     buyer = "Revision Pumps BV"
     market_quote = f"Buyer: {buyer}, Netherlands."
     purpose = "Please revise our request for quotation to the following requirement."
@@ -27,6 +35,8 @@ def test_website_pdf_revises_150_to_170_on_the_same_deal(client, test_database, 
     }})
     assert opened.status_code == 201
     deal_id = UUID(opened.json()["id"])
+    assert searches and "荷兰" in searches[0]
+    searches.clear()
     requirement_id = uuid4()
     with test_database.factory.begin() as db:
         deal = db.get(Deal, deal_id)
@@ -92,6 +102,7 @@ def test_website_pdf_revises_150_to_170_on_the_same_deal(client, test_database, 
         "base_revision": pending["revision"], "decision": "accept", "reason": "核对买方修订原文",
     })
     assert reviewed.status_code == 200
+    assert searches and "荷兰" in searches[0]
     with test_database.factory() as db:
         revised = db.get(Requirement, UUID(proposal["id"]))
         assert revised.deal_id == deal_id and revised.supersedes_id == requirement_id

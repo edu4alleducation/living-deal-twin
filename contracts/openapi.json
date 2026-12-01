@@ -1499,6 +1499,17 @@
             "title": "Finding Id",
             "type": "string"
           },
+          "jurisdiction": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Jurisdiction"
+          },
           "label": {
             "title": "Label",
             "type": "string"

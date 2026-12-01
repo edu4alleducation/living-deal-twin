@@ -1559,9 +1559,9 @@ def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(we
     def evaluate(_model, _instructions, content):
         assert any("EORI" in rule["documents"] for rule in json.loads(content)["known"])
         return "```json\n" + json.dumps([
-            {"check": check.key, "source": 0, "passage": 0, "topic": "EORI"},
-            {"check": check.key, "source": 0, "passage": 1, "topic": "货物备案"},
-            {"check": check.key, "source": 0, "passage": 1, "topic": "专项进口凭证"},
+            {"check": check.key, "ref": "R001", "topic": "EORI"},
+            {"check": check.key, "ref": "R002", "topic": "货物备案"},
+            {"check": check.key, "ref": "R002", "topic": "专项进口凭证"},
         ]) + "\n```"
 
     provider = SimpleNamespace(analysis_ready=lambda: True, zhida_completion=evaluate)
@@ -1584,3 +1584,105 @@ def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(we
         assert suggest_uncovered_requirements(
             db, provider, DEMO_WORKSPACE_ID, [check], "CN", "DE", "machinery", "Test equipment", search,
         ) == [check]
+
+
+def _seed_compliance_baseline(db):
+    from pathlib import Path
+
+    from app.db.models import ComplianceLibrary
+
+    path = Path(__file__).parents[1] / "app/data/compliance-baseline.json"
+    db.add(ComplianceLibrary(id="baseline:v1", kind="baseline", payload=json.loads(path.read_text())))
+    db.flush()
+
+
+@pytest.mark.parametrize(("market", "industry", "expected"), [
+    ("DE", "electrical", "电磁兼容性"),
+    ("SG", "electrical", "TradeNet 进口许可证"),
+    ("US", "textiles", "纺织品标识"),
+])
+def test_catalogue_rules_remain_pending_after_generic_review(webhooks, market, industry, expected):
+    from app.db.models import Opportunity
+    from app.integrations.compliance_library import catalogue_rule_checks
+    from app.integrations.feishu_documents import _persist_trade_check
+
+    _, _, _, _, sessions = webhooks
+    with sessions.begin() as db:
+        _seed_compliance_baseline(db)
+        deal, _ = setup_deal(db, catalog=True, checks=[
+            Check("counterparty_screening", "screening", "met", "Screened"),
+            Check("counterparty_identity", "identity", "met", "Identified"),
+            Check("market_import", "import", "met", "Generic import document reviewed"),
+            Check("market_export", "export", "met", "Generic export document reviewed"),
+        ])
+        db.get(Opportunity, deal.opportunity_id).market = market
+        for rule in catalogue_rule_checks(
+            db, origin="CN", destination=market, industries={industry}, scope_incomplete=False,
+        ):
+            _persist_trade_check(db, deal, rule)
+
+        view = case_view(db, deal)
+        assert "进口合规" not in view.blockers
+        assert f"确认{expected}" in view.blockers
+        with pytest.raises(APIError):
+            decide_quote(db, ACTOR, deal.id, deal.revision, "approve_quote")
+
+
+def test_compliance_coverage_requires_missing_scope_and_distinguishes_search_failure(webhooks):
+    from app.integrations.compliance_library import SCOPE_CHECK, catalogue_rule_checks, research_coverage
+
+    _, _, _, _, sessions = webhooks
+    with sessions.begin() as db:
+        _seed_compliance_baseline(db)
+        scope = catalogue_rule_checks(
+            db, origin="CN", destination="BR", industries={"unmapped"}, scope_incomplete=False,
+        )
+        issue = next(check for check in scope if check.key == SCOPE_CHECK)
+        assert "目的地及其规则覆盖" in issue.text and "每项产品的行业" in issue.text
+
+    unavailable = ProviderResult("zhihu", "unavailable", "", utc_now(), [])
+    no_results = ProviderResult("zhihu", "no_results", "", utc_now(), [])
+    assert research_coverage([unavailable], []).status == "unresolved"
+    assert research_coverage([no_results], []).status == "met"
+    assert research_coverage([no_results], ["unavailable"]).status == "unresolved"
+
+
+def test_discovery_persists_after_trade_pass_and_saves_its_jurisdiction(webhooks):
+    from app.db.models import ComplianceLibrary, Opportunity
+    from app.integrations.compliance_library import NEW_REQUIREMENT
+    from app.integrations.providers import ProviderItem
+    from app.services.compliance_documents import collect_documents
+
+    client, _, _, _, sessions = webhooks
+    url = "https://www.zhihu.com/question/904121"
+    source = ProviderResult("zhihu", "ok", "", utc_now(), [
+        ProviderItem("compliance:EU:fixture", "Shipment evidence", "zhihu-test", url,
+                     quote="European Union importers may need a shipment evidence statement.",
+                     summary=NEW_REQUIREMENT + "Shipment evidence statement"),
+    ])
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check("market_import", "import", "met", "Trade documents verified", source),
+        ])
+        db.get(Opportunity, deal.opportunity_id).market = "DE"
+        deal_id = deal.id
+    path = f"/api/v1/deals/{deal_id}/delivery"
+    view = client.get(path).json()
+    [lead] = view["packet"]["compliance_discoveries"]
+    assert lead["jurisdiction"] == "EU"
+    accepted = client.post(f"{path}/compliance/discovery", json={
+        "base_revision": view["revision"], "evidence_id": lead["evidence_id"], "decision": "accept",
+    })
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["packet"]["compliance_discoveries"] == []
+    assert "确认Shipment evidence statement" in accepted.json()["blockers"]
+    with sessions() as db:
+        [saved] = db.scalars(select(ComplianceLibrary).where(
+            ComplianceLibrary.workspace_id == DEMO_WORKSPACE_ID, ComplianceLibrary.kind == "learned",
+        ))
+        assert saved.payload["jurisdiction"] == "EU"
+        assert saved.payload["zhihu_url"] == url
+        [record] = [item for item in collect_documents(db, DEMO_WORKSPACE_ID)
+                    if item.in_workspace and item.title == lead["topic"]]
+        assert record.countries == {"EU"}
+        assert any(item.url == url for item in record.sources)

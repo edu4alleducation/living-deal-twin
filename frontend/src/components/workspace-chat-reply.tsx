@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import Link from "next/link";
+import { regionLabel } from "@/lib/display-format";
 import type { components } from "@/lib/generated/api";
 import { Icon } from "./ui";
 import styles from "./workspace-chat.module.css";
@@ -138,17 +139,16 @@ function replySourceLinks(details: ReplyDetails, linkedDeal: string | null, cand
 type DiscoveryEntry = { id: string; label: string; url: string };
 
 function discoveryEntries(candidates: unknown) {
-  const entries = new Map<string, DiscoveryEntry & { finding: string; topic: string }>();
+  const entries = new Map<string, DiscoveryEntry & { topic: string; jurisdiction: string | null }>();
   if (!Array.isArray(candidates)) return entries;
   for (const entry of candidates) {
     if (!record(entry) || !text(entry.evidence_id) || !text(entry.label)) continue;
     const url = sourceUrl(entry.url);
-    if (!url?.startsWith("http") || entries.has(url)) continue;
-    entries.set(url, {
-      id: entry.evidence_id, label: entry.label, url,
-      finding: text(entry.finding_id) ? entry.finding_id : entry.evidence_id,
-      topic: text(entry.topic) ? entry.topic : "合规线索",
-    });
+    if (!url?.startsWith("http")) continue;
+    const topic = text(entry.topic) ? entry.topic : "合规线索";
+    const jurisdiction = text(entry.jurisdiction) ? entry.jurisdiction : null;
+    const key = JSON.stringify([url, topic, jurisdiction]);
+    if (!entries.has(key)) entries.set(key, { id: entry.evidence_id, label: entry.label, url, topic, jurisdiction });
   }
   return entries;
 }
@@ -158,10 +158,10 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
   disabled?: boolean;
   onDecision?: (evidenceId: string, decision: "accept" | "dismiss") => void;
 }) {
-  const groups = new Map<string, { topic: string; entries: DiscoveryEntry[] }>();
+  const groups = new Map<string, { topic: string; jurisdiction: string | null; entries: DiscoveryEntry[] }>();
   for (const entry of discoveryEntries(candidates).values()) {
-    const key = JSON.stringify([entry.finding, entry.topic]);
-    const group = groups.get(key) ?? { topic: entry.topic, entries: [] };
+    const key = JSON.stringify([entry.topic, entry.jurisdiction]);
+    const group = groups.get(key) ?? { topic: entry.topic, jurisdiction: entry.jurisdiction, entries: [] };
     group.entries.push(entry);
     groups.set(key, group);
   }
@@ -169,7 +169,7 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
   return <section className={styles.replySection} aria-label="待采纳">
     <h3>待采纳</h3>
     {Array.from(groups, ([key, group]) => <div key={key}>
-      <h4 className={styles.discoveryTopic}>{group.topic}</h4>
+      <h4 className={styles.discoveryTopic}>{group.topic}{group.jurisdiction && ` · ${regionLabel(group.jurisdiction)}`}</h4>
       {group.entries.map(entry => <div className={styles.sourceCandidate} key={entry.id}>
         <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
         {onDecision && <div className={styles.replyActions}>
@@ -184,7 +184,7 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
 export function ReplySourceDisclosure({ details, linkedDeal, candidates }: {
   details: ReplyDetails; linkedDeal: string | null; candidates?: unknown;
 }) {
-  const links = replySourceLinks(details, linkedDeal, new Set(discoveryEntries(candidates).keys()));
+  const links = replySourceLinks(details, linkedDeal, new Set(Array.from(discoveryEntries(candidates).values(), entry => entry.url)));
   if (!links.size) return null;
   return <details className={styles.sourceDisclosure}>
     <summary><Icon name="chevron" size={14} />来源</summary>

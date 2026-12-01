@@ -36,6 +36,7 @@ from app.db.models import (
     Evidence,
     Opportunity,
     Product,
+    Requirement,
     SourceSnapshot,
     Workspace,
     utc_now,
@@ -493,10 +494,13 @@ def create_deal(
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
     settings: Settings = Depends(get_settings),
+    providers: ProviderClient = Depends(get_provider_client),
 ) -> DealDetail:
     from app.services.feishu_deal_links import link_web_deal
+    from app.services.enquiry_intake import reassess_deal_rules
 
     deal = open_deal(db, identity, body)
+    reassess_deal_rules(db, deal, providers)
     link_web_deal(db, settings, identity, deal)
     outcome = _detail(db, deal)
     db.commit()
@@ -1021,11 +1025,25 @@ def review_buyer_requirement(
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
     settings: Settings = Depends(get_settings),
+    providers: ProviderClient = Depends(get_provider_client),
 ) -> DealDetail:
     from app.services import delivery, evidence_investigation
+    from app.services.documents import parse_enquiry_pdf
+    from app.services.enquiry_intake import reassess_deal_rules
+    from app.services.purchase_scope_revision import SCOPE_RULE
     from app.services.requirement_review import review_requirement
 
     delivery.lock_workspace(db, identity)
+    proposal = db.scalar(select(Requirement).where(
+        Requirement.id == requirement_id, Requirement.deal_id == deal_id,
+        Requirement.workspace_id == identity.workspace_id,
+    ))
+    revised_document_id = (
+        proposal.clause_evidence_id
+        if proposal and body.decision in {"accept", "correct"}
+        and (proposal.proposed_replacement_for or proposal.rule_type == SCOPE_RULE)
+        else None
+    )
     detail = review_requirement(
         db, identity, deal_id, requirement_id, body.base_revision, body.decision,
         body.reason, body.correction,
@@ -1038,6 +1056,16 @@ def review_buyer_requirement(
         ))
         if recorded:
             evidence_investigation.start(db, identity, deal, uuid.UUID(recorded.payload_json["requirement_id"]))
+    if revised_document_id:
+        document = db.scalar(select(EvidenceDocument).where(
+            EvidenceDocument.id == revised_document_id,
+            EvidenceDocument.deal_id == deal.id, EvidenceDocument.workspace_id == deal.workspace_id,
+        ))
+        if document:
+            data = PrivateStorage(settings).get(document.storage_key) if document.storage_key else document.local_bytes
+            reassess_deal_rules(db, deal, providers, parsed=parse_enquiry_pdf(data),
+                                evidence=db.get(Evidence, document.id))
+            detail = _detail(db, deal)
     label = next(item.label for item in detail.requirements if item.id == requirement_id)
     decision = {"accept": "接受要求", "correct": "修改并接受", "reject": "拒绝提议", "retire": "停用要求"}[body.decision]
     delivery.record_checklist_turn(

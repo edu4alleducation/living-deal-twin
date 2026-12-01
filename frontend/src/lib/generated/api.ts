@@ -2361,6 +2361,8 @@ export interface components {
              * Format: uuid
              */
             finding_id: string;
+            /** Jurisdiction */
+            jurisdiction?: string | null;
             /** Label */
             label: string;
             /** Topic */

@@ -272,7 +272,10 @@ def _reference_record(
         (source.url for source in _reference_sources(item_id, public) if source.url), None
     )
     retained_url = payload.get("zhihu_url") if origin == "learned" and payload.get("accepted_by") else None
-    canonical_id = canonical_document_id(url=retained_url or source_url, reference=public)
+    canonical_id = (
+        alias if origin == "learned" and payload.get("rule_discovery")
+        else canonical_document_id(url=retained_url or source_url, reference=public)
+    )
     source_items = _reference_sources(alias, public)
     record = ComplianceDocument(
         id=canonical_id,

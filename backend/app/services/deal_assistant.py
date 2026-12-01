@@ -395,7 +395,7 @@ def _canonical_checklist_task(db: Session, deal: Deal, task: str, pending: list[
 
 
 def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str:
-    from app.integrations.compliance_library import DISCOVERY_FOLLOWUP
+    from app.integrations.compliance_library import CATALOGUE_CHECK_PREFIX, DISCOVERY_FOLLOWUP, SCOPE_CHECK
     from app.integrations.import_clearance import BUYER, CHECK_KEY as CLEARANCE_CHECK
     from app.integrations.feishu_documents import DOCUMENT_RULE, RULE, DocumentClause, Measurement
     from app.services.delivery import CHECK_LABELS, NEWS_CHECKS, SCREENING_LABELS
@@ -407,7 +407,15 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
     finding = db.get(Finding, item.finding_id) if item and item.finding_id else None
     if finding and finding.kind == DISCOVERY_FOLLOWUP:
-        topic = finding.explanation.partition("｜")[0]
+        topic, _, scope = finding.explanation.partition("｜")
+        if finding.check_key == SCOPE_CHECK:
+            return (
+                f"{scope} 上传说明实际路线、产品类别和用途的 PDF，并附上对应的主管机构核验依据。"
+                if not item.followup_document_id else
+                "请核对上传文件是否明确实际路线、每项产品的类别和用途，以及对应的合规核验依据。"
+            )
+        if finding.check_key.startswith(CATALOGUE_CHECK_PREFIX):
+            return f"{scope} 请向所列责任方索取本批货物的书面依据，以 PDF 上传并复核。"
         if item.followup_document_id:
             return "请打开买方回复，核对它是否对应本批货物，是否写明责任方并附上适用的证明。"
         return (

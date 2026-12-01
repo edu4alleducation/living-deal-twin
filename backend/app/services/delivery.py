@@ -190,6 +190,7 @@ class ComplianceDiscovery(ComplianceSource):
     finding_id: UUID
     detail: str
     topic: str
+    jurisdiction: str | None = None
 
 
 class QuotePacket(StrictModel):
@@ -330,6 +331,7 @@ SCREENING_LABELS: dict[ScreeningCheck, str] = {
 }
 
 CHECK_LABELS = {
+    "compliance_research_coverage": "知乎合规检索",
     **SCREENING_LABELS,
     "counterparty_identity": "买方身份核实",
     "adverse_news": "知乎负面新闻 · 买方企业",
@@ -473,7 +475,8 @@ def quote_checks(
         current_findings = list(db.scalars(select(Finding).where(*scope, Finding.is_current.is_(True))))
     checks.extend(
         (discovery_followup_label(finding), "applicable", finding)
-        for finding in current_findings if finding.kind == DISCOVERY_FOLLOWUP
+        for finding in current_findings
+        if finding.kind == DISCOVERY_FOLLOWUP and finding.status != "not_applicable"
     )
     compliance_findings = {
         finding.check_key: finding
@@ -635,8 +638,10 @@ def quotation_packet(
         and (finding.status in {"unresolved", "not_met", "stale"}
              or (finding.valid_until and _utc(finding.valid_until) <= utc_now()))
     }
+    assessed_compliance = any(finding.kind == "compliance_research_coverage" for finding, _ in rows)
     source_ids = {
-        evidence_id for finding, _ in rows if finding.check_key in NEWS_CHECKS or finding.id in compliance_ids
+        evidence_id for finding, _ in rows if finding.check_key in NEWS_CHECKS
+        or finding.check_key in discovered_keys or finding.id in compliance_ids
         for evidence_id in references.get(finding.id, [])
     }
     linked_sources = {}
@@ -662,7 +667,7 @@ def quotation_packet(
     )))
     items = []
     compliance_followups = []
-    discovery_candidates: dict[str, tuple[ComplianceDiscovery, str, str]] = {}
+    discovery_candidates: dict[tuple[str, str, str | None], tuple[ComplianceDiscovery, str, str]] = {}
     questions = []
     import_questions = []
     now = utc_now()
@@ -698,7 +703,7 @@ def quotation_packet(
             checklist_status = "pending"
         elif finding.id in exceptions or (screening_decision and screening_decision.finding_id == finding.id):
             checklist_status = "approved_to_proceed"
-        elif status == "met" and not review_pending:
+        elif status == "met" and not review_pending and finding.kind != "compliance_research_coverage":
             checklist_status = "verified"
         news = (
             summarize_news_evidence([linked_sources[id] for id in evidence_ids if id in linked_sources
@@ -717,7 +722,7 @@ def quotation_packet(
             followup_document_id=followup_document,
             news_search=news,
         ))
-        if finding.id in compliance_ids:
+        if finding.id in compliance_ids or finding.check_key in discovered_keys:
             sources = [
                 ComplianceSource(
                     label=("知乎 · " if source.source_system in {"zhihu", "zhihu_global"} else "")
@@ -744,13 +749,23 @@ def quotation_packet(
                     continue
                 summary = evidence.summary or ""
                 suggested = summary.startswith(NEW_REQUIREMENT)
-                discovery_candidates.setdefault(source.source_url, (ComplianceDiscovery(
+                if not suggested and (assessed_compliance or finding.id not in compliance_ids):
+                    continue
+                location = None
+                if suggested:
+                    parts = (source.external_id or "").split(":")
+                    if len(parts) == 3 and parts[0] == "compliance" and len(parts[1]) == 2:
+                        location = parts[1]
+                topic = summary.removeprefix(NEW_REQUIREMENT) if suggested else title
+                discovery_candidates.setdefault((source.source_url, topic, location), (ComplianceDiscovery(
                     evidence_id=evidence_id, finding_id=finding.id, url=source.source_url,
                     label=evidence.locator or evidence.summary or label,
                     detail=evidence.quote if suggested else explanation,
-                    topic=summary.removeprefix(NEW_REQUIREMENT) if suggested else title,
+                    topic=topic, jurisdiction=location,
                 ), finding.check_key, "" if suggested else evidence.quote))
-            if finding.kind == SUPPLIER_EVIDENCE or (label in blocking_labels and sources):
+            if finding.id in compliance_ids and (
+                finding.kind == SUPPLIER_EVIDENCE or (label in blocking_labels and sources)
+            ):
                 compliance_followups.append(ComplianceFollowup(
                     task=label, title=title, detail=explanation.removeprefix(f"{title}｜"), sources=sources,
                 ))
@@ -776,7 +791,7 @@ def quotation_packet(
         en.append("Could you or your customs broker provide the commodity code, any applicable import restrictions or licences, and the supporting documents for this shipment?")
         de.append("Könnten Sie oder Ihr Zollagent uns die Warennummer, etwaige Einfuhrbeschränkungen oder Genehmigungen sowie die entsprechenden Nachweise für diese Sendung mitteilen?")
     from app.integrations.due_diligence import market_key
-    from app.integrations.import_clearance import CHECK_KEY
+    from app.integrations.import_clearance import CHECK_KEY, EU
 
     trade_pending = {
         key for key in ("market_import", "market_export", "market_product_compliance")
@@ -813,31 +828,42 @@ def quotation_packet(
         learned = db.scalars(select(ComplianceLibrary.payload).where(
             ComplianceLibrary.workspace_id == deal.workspace_id, ComplianceLibrary.kind == "learned",
         )).all()
-        reviewed = {payload.get("zhihu_url") for payload in learned}
-        learned_topics = {
-            payload["topic"] for payload in learned
-            if payload.get("topic") and payload.get("jurisdiction") == destination
-        }
-        dismissed = {
-            payload.get("url") for payload in db.scalars(select(DealEvent.payload_json).where(
-                DealEvent.workspace_id == deal.workspace_id, DealEvent.deal_id == deal.id,
-                DealEvent.kind == "compliance.discovery_dismissed",
-            ))
-        }
+        dismissed = list(db.scalars(select(DealEvent.payload_json).where(
+            DealEvent.workspace_id == deal.workspace_id, DealEvent.deal_id == deal.id,
+            DealEvent.kind == "compliance.discovery_dismissed",
+        )))
         rules_by_check = {}
         for key, rule in compliance_rules_for_checks(
             baseline, origin, destination, industry, {key for _, key, _ in discovery_candidates.values()},
         ):
             rules_by_check.setdefault(key, []).append(rule)
-        discoveries = [
-            candidate for url, (candidate, key, excerpt) in discovery_candidates.items()
-            if url not in reviewed | dismissed and (excerpt or candidate.topic not in learned_topics) and not any(
+        discoveries = []
+        for candidate, key, excerpt in discovery_candidates.values():
+            market = candidate.jurisdiction or (origin if key == "market_export" else destination) or None
+            relevant_markets = {market, "EU"} if market in EU else {market}
+            if any(
+                payload.get("jurisdiction") in relevant_markets
+                and (
+                    (not excerpt and payload.get("topic") == candidate.topic)
+                    or (payload.get("zhihu_url") == candidate.url
+                        and (excerpt or not payload.get("topic")))
+                )
+                for payload in learned
+            ) or any(
+                payload.get("url") == candidate.url and (
+                    not payload.get("topic") or (payload["topic"] == candidate.topic
+                                                  and payload.get("jurisdiction") == market)
+                )
+                for payload in dismissed
+            ) or any(
                 matches_library_rule(rule, candidate.label if excerpt else candidate.topic, excerpt)
                 for rule in rules_by_check.get(key, ())
-            )
-        ]
+            ):
+                continue
+            discoveries.append(candidate.model_copy(update={"jurisdiction": market}))
+        dismissed_urls = {payload.get("url") for payload in dismissed}
         for item in compliance_followups:
-            item.sources = [source for source in item.sources if source.url not in dismissed]
+            item.sources = [source for source in item.sources if source.url not in dismissed_urls]
     else:
         discoveries = []
     return QuotePacket(

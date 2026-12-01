@@ -383,6 +383,14 @@ def webhooks(tmp_path, monkeypatch):
             base_url="https://open.feishu.cn", transport=httpx.MockTransport(fake_upstream)
         ),
     )
+    from app.api.providers import get_provider_client
+    from app.integrations.providers import ProviderClient
+
+    def provider_session():
+        with httpx.Client(transport=httpx.MockTransport(fake_upstream)) as http:
+            yield ProviderClient(http, settings)
+
+    app.dependency_overrides[get_provider_client] = provider_session
     monkeypatch.setattr(mutations, "get_settings", lambda: settings)
     try:
         with TestClient(app) as client:
@@ -3192,7 +3200,9 @@ def test_official_packing_rule_is_applied_verified_and_reused_without_search(web
     assert "进口清关资料已核对" in ready
     assert "知乎负面新闻 · 买方企业" in ready
     approval = _accept_pending_news(client, deal)
-    assert not approval["blockers"], approval
+    # The packing proof and importer registry have cleared. The intentionally partial
+    # catalogue and unclassified product still need a shipment-scope decision.
+    assert approval["blockers"] == ["确认合规适用范围"], approval
 
     settings.packaging_lead = False
     repeated, repeat_thread = intake("known_packing_demo")

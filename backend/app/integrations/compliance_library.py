@@ -55,6 +55,9 @@ DISCOVERY_REPLY_SOURCE = "compliance_followup_pdf"
 DEMO_PROOF = "SIMULATED PACKING INSPECTION"
 DISCOVERY_CHECK = "market_compliance_gap_scan"
 NEW_REQUIREMENT = "待核实合规要求 · "
+CATALOGUE_CHECK_PREFIX = "compliance_catalogue_"
+RESEARCH_COVERAGE = "compliance_research_coverage"
+SCOPE_CHECK = "compliance_scope_confirmation"
 
 PACKING_UNIT = re.compile(
     r"(?im)^[ \t]*(?:packing unit(?: reference| ID| no\.?)?"
@@ -539,9 +542,90 @@ def matches_library_rule(rule: dict, title: str, excerpt: str) -> bool:
 
 def open_research_checks(checks: list[Check]) -> set[str]:
     return {
-        check.key for check in checks if check.status in {"unresolved", "not_met", "stale"}
+        check.key for check in checks if check.status != "not_applicable"
         and check.key in {"market_import", "market_export", "market_product_compliance"}
     }
+
+
+def catalogue_rule_checks(
+    db: Session, *, origin: str, destination: str, industries: set[str], scope_incomplete: bool,
+    has_eori_check: bool = False,
+) -> list[Check]:
+    """Retain individual catalogue obligations separately from generic trade evidence."""
+    baseline = db.get(ComplianceLibrary, "baseline:v1")
+    if baseline is None:
+        return []
+    market = market_key(destination or "").upper()
+    origin_market = market_key(origin or "").upper()
+    entries = baseline.payload.get("entries", {})
+    catalogue_industries = {key.partition(":")[2] for key in entries}
+    known_industries = industries & catalogue_industries
+    destination_industries = {
+        key.partition(":")[2] for key, rules in entries.items()
+        if key.startswith(f"{market}:") and any(rule.get("kind") != "guide" for rule in rules)
+    }
+    has_destination = (
+        known_industries <= destination_industries if known_industries else bool(destination_industries)
+    )
+    has_origin = any(
+        key.startswith(f"{origin_market}:") and any(
+            item.get("kind") == "customs" for item in rules
+        ) for key, rules in entries.items()
+    ) or same_customs_market(origin, destination)
+    missing = [
+        label for condition, label in (
+            (not origin_market or not has_origin, "出口地及其规则覆盖"),
+            (not market or not has_destination, "目的地及其规则覆盖"),
+            (scope_incomplete or not known_industries or bool(industries - known_industries), "每项产品的行业、用途与规格"),
+        ) if condition
+    ]
+    checks = []
+    if missing:
+        checks.append(Check(SCOPE_CHECK, DISCOVERY_FOLLOWUP, "unresolved",
+                            "合规适用范围｜请确认" + "、".join(missing) + "。"))
+    seen = set()
+    for industry in sorted(known_industries) or [None]:
+        rules = compliance_rules_for_checks(
+            baseline.payload, origin, destination, industry,
+            {"market_product_compliance", "market_export", "market_import"},
+        )
+        for check, rule in rules:
+            if has_eori_check and check == "market_import" and "EORI" in rule["documents"]:
+                continue
+            label, url = rule["source"]
+            title = rule["title"]
+            jurisdiction = origin_market if check == "market_export" else market
+            key = CATALOGUE_CHECK_PREFIX + payload_hash([jurisdiction, url, title])[:24]
+            if key in seen:
+                continue
+            seen.add(key)
+            detail = " ".join(part for part in (
+                rule.get("scope"), rule.get("detail"),
+                f"责任方：{rule['responsibility']}。" if rule.get("responsibility") else "",
+                "待核对资料：" + "、".join(rule["documents"]) + "。",
+            ) if part)
+            checks.append(Check(
+                key, DISCOVERY_FOLLOWUP, "unresolved", f"{title}｜{detail}",
+                ProviderResult("eu_trade", "ok", "", utc_now(), [
+                    ProviderItem(key, label, payload_hash(rule), url, quote=detail,
+                                 metadata={"curated_reference": True}),
+                ]),
+            ))
+    return checks
+
+
+def research_coverage(searches: list[ProviderResult | None], decisions: list[str]) -> Check:
+    successful = [item for item in searches if item and item.status in {"ok", "no_results"}]
+    if not successful or "unavailable" in decisions or len(successful) != len(searches):
+        message = "知乎合规检索覆盖不完整。请在核验前补查适用规则。"
+    elif "reviewed" in decisions:
+        message = "已核对本次知乎检索返回的资料。"
+    elif any(item.status == "ok" for item in successful):
+        message = "知乎检索已完成，本次返回内容未形成可核对的新线索。"
+    else:
+        message = "知乎检索已完成，本次未返回结果。"
+    status = "unresolved" if not successful or "unavailable" in decisions or len(successful) != len(searches) else "met"
+    return Check(RESEARCH_COVERAGE, RESEARCH_COVERAGE, status, message)
 
 
 def learned_rule_checks(
@@ -633,9 +717,12 @@ def learned_rule_checks(
 def suggest_uncovered_requirements(
     db: Session, provider: ProviderClient, workspace_id: UUID, checks: list[Check],
     origin: str, destination: str, industry: str | None, product: str,
-    search: ProviderResult | None,
+    search: ProviderResult | None, *, evaluation: list[str] | None = None,
+    industries: set[str] | None = None,
 ) -> list[Check]:
     if not search or search.status != "ok" or not provider.analysis_ready():
+        if evaluation is not None and search and search.status == "ok":
+            evaluation.append("unavailable")
         return checks
     candidates = list({
         item.source_url: item for item in search.items if item.quote and _public_zhihu_url(item.source_url)
@@ -644,10 +731,14 @@ def suggest_uncovered_requirements(
     if not candidates or not pending:
         return checks
     baseline = db.get(ComplianceLibrary, "baseline:v1")
-    known = [rule for _, rule in compliance_rules_for_checks(
-        baseline.payload if baseline else {}, origin, destination, industry,
-        {"market_import", "market_export", "market_product_compliance"},
-    )]
+    known = list({
+        payload_hash(rule): rule
+        for sector in (sorted(industries) if industries else [industry])
+        for _, rule in compliance_rules_for_checks(
+            baseline.payload if baseline else {}, origin, destination, sector,
+            {"market_import", "market_export", "market_product_compliance"},
+        )
+    }.values())
     markets = {market_key(origin).upper(), market_key(destination).upper()}
     if markets & EU:
         markets.add("EU")
@@ -656,39 +747,48 @@ def suggest_uncovered_requirements(
         (ComplianceLibrary.kind == "authority") & ComplianceLibrary.workspace_id.is_(None),
         (ComplianceLibrary.kind == "learned") & (ComplianceLibrary.workspace_id == workspace_id),
     ))):
-        if kind == "learned":
-            saved_urls.add(rule.get("zhihu_url"))
         if rule.get("jurisdiction") in markets:
+            if kind == "learned" and not rule.get("topic"):
+                saved_urls.add(rule.get("zhihu_url"))
             known.append(rule)
     candidates = [item for item in candidates if item.source_url not in saved_urls]
     if not candidates:
         return checks
     from app.integrations.zhida import _bare_json
 
-    passages = [
-        [part.strip() for part in re.split(r"(?<=[。！？!?])|(?<=\.)\s+|\n+", item.quote or "")
-         if len(part.strip()) >= 12]
-        for item in candidates
-    ]
+    citations = {}
+    sources = []
+    for item in candidates:
+        passages = []
+        for sentence in re.split(r"(?<=[。！？!?])|(?<=\.)\s+|\n+", item.quote or ""):
+            quote = sentence.strip()
+            if len(quote) < 12:
+                continue
+            ref = f"R{len(citations) + 1:03d}"
+            citations[ref] = (item, quote)
+            passages.append({"ref": ref, "text": quote})
+        if passages:
+            sources.append({"title": item.title, "passages": passages})
+    if not citations:
+        return checks
     context = {
-        "origin": origin, "destination": destination, "product": product, "industry": industry,
+        "origin": origin, "destination": destination, "product": product,
+        "industries": sorted(industries or ({industry} if industry else set())),
         "checks": sorted(pending),
         "known": [{key: rule[key] for key in (
             "title", "topic", "scope", "detail", "documents", "zhihu_excerpt",
         ) if key in rule} for rule in known],
-        "sources": [{"source": index, "title": item.title, "passages": [
-            {"passage": position, "text": passage} for position, passage in enumerate(passages[index])
-        ]}
-                    for index, item in enumerate(candidates)],
+        "sources": sources,
     }
     try:
         raw = provider.zhida_completion(
             ZHIDA_FAST,
-            'Return a JSON array of objects {"check": string, "source": integer, "passage": integer, "topic": string}. '
-            'Extract at most three concrete, named compliance requirements that apply to the supplied route and product. '
-            'Use only a listed check and select a numbered passage that actually states the requirement. '
-            'For topic, copy a short name or identifier exactly as written in that passage. '
-            'Use the exact short phrase with no added words, explanations or parentheses. '
+            'Return a JSON array of {check, ref, topic, jurisdiction}, all strings. '
+            'Find every concrete, named compliance requirement applicable to the route and product. '
+            'Use a listed check. Copy a ref (like R001) from the provided passages exactly. '
+            'That passage must actually state the requirement. Copy a short requirement name or identifier '
+            'verbatim from that same passage, without adding any explanation. '
+            'Use the market of the relevant check, or EU if the passage explicitly identifies an EU-wide rule. '
             'Exclude requirements already covered by known entries, including synonyms and duplicates, generic advice, '
             'requirements for other products or markets, and passages merely asking a question. '
             'Return at most one entry for each requirement, even when several sources discuss it. '
@@ -697,39 +797,52 @@ def suggest_uncovered_requirements(
         )
         suggestions = json.loads(_bare_json(raw))
     except (UpstreamError, ValueError):
+        if evaluation is not None:
+            evaluation.append("unavailable")
         return checks
     if not isinstance(suggestions, list):
+        if evaluation is not None:
+            evaluation.append("unavailable")
         return checks
     additions: dict[str, list[ProviderItem]] = {}
     topics: set[str] = set()
-    sources: set[int] = set()
-    for entry in suggestions[:3]:
+    grounded = False
+    for entry in suggestions:
         if not isinstance(entry, dict):
             continue
-        check, index, passage, topic = (entry.get(key) for key in ("check", "source", "passage", "topic"))
-        if not isinstance(check, str) or check not in pending or type(index) is not int or not 0 <= index < len(candidates):
+        check, ref, topic = (entry.get(key) for key in ("check", "ref", "topic"))
+        if not isinstance(check, str) or check not in pending:
             continue
-        if not isinstance(topic, str) or type(passage) is not int or not 0 <= passage < len(passages[index]):
+        if not isinstance(ref, str) or ref not in citations or not isinstance(topic, str):
             continue
-        topic, quote = topic.strip(), passages[index][passage]
+        item, quote = citations[ref]
+        topic = topic.strip()
         normalized = name_key(topic).replace(" ", "")
-        item = candidates[index]
-        if (not 2 <= len(topic) <= 48 or not normalized or index in sources
-                or any(normalized == prior or (min(len(normalized), len(prior)) >= 4
+        if not 2 <= len(topic) <= 48 or not normalized or normalized not in name_key(quote).replace(" ", ""):
+            continue
+        grounded = True
+        if (any(normalized == prior or (min(len(normalized), len(prior)) >= 4
                        and (normalized in prior or prior in normalized)) for prior in topics)
-                or normalized not in name_key(quote).replace(" ", "") or any(
+                or any(
                     normalized == name_key(rule.get("topic") or rule.get("title", "")).replace(" ", "")
                     or (rule.get("documents") and matches_library_rule(rule, topic, ""))
                     for rule in known
                 )):
             continue
         topics.add(normalized)
-        sources.add(index)
+        country = market_key(origin if check == "market_export" else destination).upper()
+        claimed_region = entry.get("jurisdiction")
+        is_eu_rule = (claimed_region == "EU" and country in EU
+                      and re.search(r"欧盟|欧洲联盟|\b(?:EU|European Union)\b", quote, re.I))
+        jurisdiction = "EU" if is_eu_rule else country
+        location = jurisdiction if re.fullmatch(r"[A-Z]{2}", jurisdiction) else ""
         additions.setdefault(check, []).append(replace(
-            item, external_id=f"compliance:{payload_hash([item.external_id, topic, quote])}",
+            item, external_id=f"compliance:{location}:{payload_hash([item.external_id, topic, quote])}",
             content_sha256=payload_hash([item.content_sha256, topic, quote]),
             quote=quote, locator=item.title, summary=NEW_REQUIREMENT + topic,
         ))
+    if evaluation is not None:
+        evaluation.append("reviewed" if grounded or not suggestions else "unavailable")
     return [
         replace(check, additional_sources=(*check.additional_sources, replace(
             search, items=additions[check.key], response=None,
@@ -831,26 +944,34 @@ def review_discovery(
     if decision == "accept":
         finding = db.get(Finding, candidate.finding_id)
         evidence = db.get(Evidence, evidence_id)
+        new_rule = (evidence.summary or "").startswith(NEW_REQUIREMENT)
         opportunity = db.get(Opportunity, deal.opportunity_id) if deal.opportunity_id else None
         manufacturer = db.get(Company, deal.manufacturer_company_id) if deal.manufacturer_company_id else None
-        applicable_market = ((manufacturer.jurisdiction if manufacturer else None)
-                             if finding.check_key == "market_export" else
-                             (opportunity.market if opportunity else None))
-        authorities = db.scalars(select(ComplianceLibrary.payload).where(
-            ComplianceLibrary.kind == "authority", ComplianceLibrary.workspace_id.is_(None),
-        ))
-        rule = next((entry for entry in authorities if _check_key(entry) == finding.check_key), None)
-        identity = "learned:" + str(deal.workspace_id) + ":" + hashlib.sha256(candidate.url.encode()).hexdigest()
+        applicable_market = candidate.jurisdiction or (
+            manufacturer.jurisdiction if finding.check_key == "market_export" and manufacturer
+            else opportunity.market if opportunity else None
+        )
+        rule = None
+        if not new_rule:
+            authorities = db.scalars(select(ComplianceLibrary.payload).where(
+                ComplianceLibrary.kind == "authority", ComplianceLibrary.workspace_id.is_(None),
+            ))
+            rule = next((entry for entry in authorities if _check_key(entry) == finding.check_key), None)
+        identity = "learned:" + str(deal.workspace_id) + ":" + payload_hash([
+            candidate.url, name_key(candidate.topic), applicable_market,
+        ])
         if rule and db.get(ComplianceLibrary, _learned_id(deal.workspace_id, rule)) is None:
             identity = _learned_id(deal.workspace_id, rule)
         payload = {
             **(rule or {
-                "key": identity, "title": candidate.label, "topic": candidate.topic, "scope": "", "responsibility": "",
+                "key": identity, "title": candidate.topic if new_rule else candidate.label,
+                "scope": "", "responsibility": "",
                 "detail": candidate.detail, "documents": [], "standard": [candidate.label, candidate.url],
                 "source": [candidate.label, candidate.url],
                 "jurisdiction": market_key(applicable_market or "").upper(),
             }),
             "topic": candidate.topic,
+            "rule_discovery": new_rule,
             "check_key": finding.check_key,
             "zhihu_url": candidate.url, "zhihu_title": candidate.label, "zhihu_excerpt": evidence.quote,
             "learned_at": utc_now().isoformat(), "accepted_by": str(actor.user_id),
@@ -873,7 +994,10 @@ def review_discovery(
                 evidence=[candidate.evidence_id],
             )
     kind = "compliance.discovery_accepted" if decision == "accept" else "compliance.discovery_dismissed"
-    _record_event(db, deal, actor, kind, {"url": candidate.url, "evidence_id": str(evidence_id)})
+    _record_event(db, deal, actor, kind, {
+        "url": candidate.url, "evidence_id": str(evidence_id),
+        "topic": candidate.topic, "jurisdiction": candidate.jurisdiction,
+    })
     db.flush()
     case = delivery.case_view(db, deal)
     delivery.record_checklist_turn(

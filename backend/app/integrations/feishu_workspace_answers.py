@@ -1809,6 +1809,7 @@ CHECKLIST_HEADINGS = {
 }
 LEGACY_CHECKLIST_REFERENCE = {True: "参考 · 待确认", False: "Reference · Unconfirmed"}
 
+RESEARCH_CHECKLIST_HEADING = {True: "知乎合规检索", False: "Zhihu compliance search"}
 COMPLIANCE_CHECKLIST_HEADING = {True: "合规 · 待确认资料", False: "Compliance evidence to check"}
 LEGACY_EORI_HEADING = {True: "进口合规 · 清关确认", False: "Import compliance · customs confirmation"}
 
@@ -1866,6 +1867,13 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
             COMPLIANCE_CHECKLIST_HEADING[chinese],
             "\n".join(f"• {compliance_followup_text(item, chinese=chinese)}"
                       for item in delivery.packet.compliance_followups),
+        ))
+    incomplete = next((item for item in items if item.label == RESEARCH_CHECKLIST_HEADING[True]
+                       and item.status != "met"), None)
+    if incomplete:
+        checklist = (*checklist, (
+            RESEARCH_CHECKLIST_HEADING[chinese],
+            incomplete.explanation if chinese else "Search coverage was incomplete. Check applicable rules before review.",
         ))
     return checklist
 

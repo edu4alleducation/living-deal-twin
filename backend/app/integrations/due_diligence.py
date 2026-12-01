@@ -96,13 +96,20 @@ class Check:
 def eu_fire_pump_conformity(market: str, enquiry: str) -> Check | None:
     from app.integrations.import_clearance import _is_eu
 
-    if not _is_eu(market) or not re.search(
-        r"(?im)^Supplied configuration: complete, ready-to-operate fire pump assembly\.?$",
-        enquiry,
-    ):
+    if not _is_eu(market):
+        return None
+    product_lines = [
+        line for line in enquiry.splitlines()
+        if re.search(r"\bfire[ -]pumps?\b", line, re.I)
+        and re.search(r"\b(?:complete|fully assembled)\b", line, re.I)
+        and re.search(r"\b(?:ready[- ]to[- ]operat\w*|operational)\b", line, re.I)
+        and not re.search(r"\b(?:partial(?:ly)?|incomplete|not|only|excluded)\b", line, re.I)
+    ]
+    if not product_lines:
         return None
     placing = re.search(
-        r"(?im)^Planned first placing on the EU market: (\d{4}-\d{2}-\d{2})\.?$", enquiry
+        r"(?im)^[^\n]{0,60}first (?:placing|placement|placed) (?:on|in) the (?:EU|European Union)"
+        r" market[^\n\d]{0,24}(\d{4}-\d{2}-\d{2})\b", enquiry,
     )
     if not placing:
         return None

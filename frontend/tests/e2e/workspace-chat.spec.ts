@@ -626,9 +626,9 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   const findingId = "00000000-0000-4000-8000-000000000349";
   const guidance = "请向进口申报方确认 EORI，并补充本批货物的书面依据。";
   const candidates = [
-    { evidence_id: evidenceId, finding_id: findingId, topic: "清关补充资料", label: "Importer filing guidance",
+    { evidence_id: evidenceId, finding_id: findingId, topic: "清关补充资料", jurisdiction: "DE", label: "Importer filing guidance",
       detail: "Ask the importer for the shipment filing.", url: "https://www.zhihu.com/question/1001" },
-    { evidence_id: otherId, finding_id: findingId, topic: "清关补充资料", label: "Supporting document guidance",
+    { evidence_id: otherId, finding_id: findingId, topic: "清关补充资料", jurisdiction: "DE", label: "Supporting document guidance",
       detail: "Ask the broker for the filing attachments.", url: "https://www.zhihu.com/question/1002" },
   ];
   let saved = false;
@@ -667,7 +667,7 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   await expect(page.getByRole("heading", { name: "合规 · 待确认资料" })).toHaveCount(0);
   await expect(page.getByText(guidance)).toBeHidden();
   const discoveries = page.getByRole("region", { name: "待采纳" });
-  const topic = discoveries.getByText("清关补充资料", { exact: true });
+  const topic = discoveries.getByRole("heading", { name: "清关补充资料 · 德国", exact: true });
   await expect(page.locator("article h3")).toHaveText(["待处理", "待采纳", "已批准继续"]);
   await expect(topic).toBeVisible();
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" }))
