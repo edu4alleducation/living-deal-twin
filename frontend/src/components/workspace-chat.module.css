@@ -141,6 +141,28 @@ a.messageFile {
   text-underline-offset: .16em;
 }
 .messageFile + * { margin-top: .32rem; }
+.sourceDisclosure { margin-top: .5rem; }
+.sourceDisclosure:only-child { margin-top: 0; }
+.sourceDisclosure > summary {
+  display: flex;
+  align-items: center;
+  gap: .3rem;
+  width: fit-content;
+  padding: .2rem .1rem;
+  border-radius: .25rem;
+  color: #b9cee5;
+  font-size: .8rem;
+  cursor: pointer;
+  list-style: none;
+}
+.sourceDisclosure > summary::-webkit-details-marker { display: none; }
+.sourceDisclosure > summary svg { transform: rotate(90deg); }
+.sourceDisclosure[open] > summary svg { transform: rotate(-90deg); }
+.sourceDisclosure > summary:hover { color: #e3f0ff; }
+.sourceDisclosure > summary:focus-visible { outline: 2px solid #9ccfff; }
+.sourceDisclosure > .replySection { margin-top: .3rem; }
+.sourceCandidate { margin-top: .3rem; }
+.sourceCandidate > .replyActions { margin-top: .25rem; }
 .replySources, .replyChoices {
   display: flex;
   flex-wrap: wrap;

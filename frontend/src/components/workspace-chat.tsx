@@ -14,7 +14,7 @@ import { DealChatActions } from "./deal-chat-actions";
 import { ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
 import { RequirementReviewForm } from "./twin-detail-sections";
 import { useSession } from "./app-shell";
-import { ComplianceDiscoveryCards, ReplyBody, ReplyChoices, ReplySources, type ReplyChoice } from "./workspace-chat-reply";
+import { ReplyBody, ReplyChoices, ReplySourceDisclosure, type ReplyChoice } from "./workspace-chat-reply";
 import styles from "./workspace-chat.module.css";
 
 type Feed = components["schemas"]["ConversationFeed"];
@@ -642,7 +642,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               : <strong className={styles.messageFile}>{filename}</strong>)}
             {!assistant && typeof item.details?.task === "string" &&
               <small className={styles.taskMention}>待处理 · {item.details.task}</small>}
-            {assistant ? <ReplyBody content={item.content} details={item.details} openFinding={openFinding}
+            {assistant ? <ReplyBody content={item.content} details={item.details} openFinding={openFinding} dealChat={Boolean(dealId)}
               onTask={dealId && !replying && !reportDelay ? selected => {
                 request.current = null;
                 setTask(selected);
@@ -653,9 +653,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               <p>登记时间 · {buyerRecordedTime.format(new Date(order.at))}（北京时间）</p>
               {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">打开采购确认</a>}
             </div>}
-            {assistant && dealId && <ComplianceDiscoveryCards details={item.details} disabled={replying || !delivery}
-              onDecision={complianceDecision} />}
-            <ReplySources details={item.details} linkedDeal={linkedDeal} />
+            <ReplySourceDisclosure details={item.details} linkedDeal={linkedDeal} dealChat={assistant && Boolean(dealId)}
+              disabled={replying || !delivery} onDecision={complianceDecision} />
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
                 onChoose={choice => { void choose(item.position, choice); }} />}
@@ -680,7 +679,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       })}
       {dealId && !checklistShowsDiscoveries && Boolean(delivery?.packet?.compliance_discoveries?.length) &&
         <div className={styles.reply}>
-          <ComplianceDiscoveryCards details={{ compliance_discoveries: delivery?.packet?.compliance_discoveries }}
+          <ReplySourceDisclosure dealChat details={{ compliance_discoveries: delivery?.packet?.compliance_discoveries }}
             disabled={replying} onDecision={complianceDecision} />
         </div>}
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}

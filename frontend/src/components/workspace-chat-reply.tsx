@@ -62,13 +62,19 @@ function ReplyText({ content, onTask, openFinding }: {
 }
 
 const linkedSections = new Set(["已核对", "Verified", "已批准继续", "Approved to proceed"]);
+const taskGuidanceSections = new Set([
+  "合规 · 待确认资料", "Compliance evidence to check",
+  "进口合规 · 清关确认", "Import compliance · customs confirmation",
+]);
 
-export function ReplyBody({ content, details, onTask, openFinding }: {
+export function ReplyBody({ content, details, onTask, openFinding, dealChat }: {
   content: string; details: ReplyDetails; onTask?: (task: string) => void;
   openFinding?: (label: string) => (() => void) | undefined;
+  dealChat: boolean;
 }) {
   const sections = Array.isArray(details?.sections)
     ? details.sections.filter((entry): entry is ReplySection => record(entry) && text(entry.text))
+      .filter(section => !dealChat || !text(section.label) || !taskGuidanceSections.has(section.label))
     : [];
   const steps = Array.isArray(details?.steps) ? details.steps.filter(text) : [];
   if (!content.trim() && !sections.length && !steps.length) return null;
@@ -99,13 +105,13 @@ function sourceUrl(value: unknown): string | null {
   }
 }
 
-export function ReplySources({ details, linkedDeal }: { details: ReplyDetails; linkedDeal: string | null }) {
+function replySourceLinks(details: ReplyDetails, linkedDeal: string | null, candidateUrls: Set<string>) {
   const links = new Map<string, { label: string; page: number | null }>();
   if (Array.isArray(details?.sources)) {
     for (const source of details.sources) {
       if (!record(source) || !text(source.label)) continue;
       const url = sourceUrl(source.url);
-      if (!url || (linkedDeal && url === `/twins/${linkedDeal}`)) continue;
+      if (!url || candidateUrls.has(url) || (linkedDeal && url === `/twins/${linkedDeal}`)) continue;
       const index = source.page_index;
       const page = typeof index === "number" && Number.isSafeInteger(index) && index >= 0 ? index + 1 : null;
       const location = page !== null && /(?:^\/api\/v1\/|\.pdf(?:[?#]|$))/i.test(url) && !url.includes("#")
@@ -113,40 +119,62 @@ export function ReplySources({ details, linkedDeal }: { details: ReplyDetails; l
       if (!links.has(location)) links.set(location, { label: source.label, page });
     }
   }
-  return links.size > 0 && <ul className={styles.replySources} aria-label="来源">
-    {Array.from(links, ([url, { label, page }]) => <li key={url}>
-      <a href={url} target="_blank" rel="noreferrer">
-        <Icon name="external" size={13} />
-        <span>{label}{page !== null && <span className={styles.sourcePage}> · 第 {page} 页</span>}</span>
-      </a>
-    </li>)}
-  </ul>;
+  return links;
 }
 
+type DiscoveryEntry = { id: string; label: string; url: string };
 
-export function ComplianceDiscoveryCards({ details, disabled, onDecision }: {
+export function ReplySourceDisclosure({ details, linkedDeal = null, dealChat = false, disabled, onDecision }: {
   details: ReplyDetails;
-  disabled: boolean;
+  linkedDeal?: string | null;
+  dealChat?: boolean;
+  disabled?: boolean;
   onDecision?: (evidenceId: string, decision: "accept" | "dismiss") => void;
 }) {
-  const candidates = Array.isArray(details?.compliance_discoveries) ? details.compliance_discoveries : [];
-  const entries = candidates.flatMap(entry => {
-    if (!record(entry) || !text(entry.evidence_id) || !text(entry.label) || !text(entry.detail)) return [];
+  const candidates = dealChat && Array.isArray(details?.compliance_discoveries) ? details.compliance_discoveries : [];
+  const candidateUrls = new Set<string>();
+  const groups = new Map<string, DiscoveryEntry[]>();
+  for (const entry of candidates) {
+    if (!record(entry) || !text(entry.evidence_id) || !text(entry.label)) continue;
     const url = sourceUrl(entry.url);
-    return url?.startsWith("http") ? [{ id: entry.evidence_id, label: entry.label, detail: entry.detail, url }] : [];
-  });
-  if (!entries.length) return null;
-  return <section className={styles.replySection} aria-label="知乎发现 · 待采纳">
-    <h3>知乎发现 · 待采纳</h3>
-    {entries.map(entry => <div key={entry.id} className="mt-2 space-y-1">
+    if (!url?.startsWith("http") || candidateUrls.has(url)) continue;
+    candidateUrls.add(url);
+    const finding = text(entry.finding_id) ? entry.finding_id : entry.evidence_id;
+    const items = groups.get(finding) ?? [];
+    items.push({ id: entry.evidence_id, label: entry.label, url });
+    groups.set(finding, items);
+  }
+  const links = replySourceLinks(details, linkedDeal, candidateUrls);
+  if (!links.size && !groups.size) return null;
+
+  const article = (entry: DiscoveryEntry) => <div className={styles.sourceCandidate} key={entry.id}>
       <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
-      <p>{entry.detail}</p>
       {onDecision && <div className={styles.replyActions}>
         <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "accept")}>采纳并保存到合规库</button>
         <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "dismiss")}>略过</button>
       </div>}
-    </div>)}
-  </section>;
+    </div>;
+  return <details className={styles.sourceDisclosure}>
+    <summary><Icon name="chevron" size={14} />来源</summary>
+    {groups.size > 0 && <section className={styles.replySection} aria-label="知乎发现 · 待采纳">
+      <h3>知乎发现 · 待采纳</h3>
+      {Array.from(groups, ([finding, [first, ...others]]) => <div key={finding}>
+        {article(first)}
+        {others.length > 0 && <details className={styles.sourceDisclosure}>
+          <summary><Icon name="chevron" size={14} />其他文章 ({others.length})</summary>
+          {others.map(article)}
+        </details>}
+      </div>)}
+    </section>}
+    {links.size > 0 && <ul className={styles.replySources}>
+      {Array.from(links, ([url, { label, page }]) => <li key={url}>
+        <a href={url} target="_blank" rel="noreferrer">
+          <Icon name="external" size={13} />
+          <span>{label}{page !== null && <span className={styles.sourcePage}> · 第 {page} 页</span>}</span>
+        </a>
+      </li>)}
+    </ul>}
+  </details>;
 }
 
 function recoveryChoice(choice: Record<string, unknown>): RecoveryDecision | undefined {

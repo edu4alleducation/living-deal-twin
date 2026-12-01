@@ -317,6 +317,10 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
         return "这项已不在当前待处理清单中。请查看最新清单。"
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
+    followups = [
+        feishu_workspace_answers.compliance_followup_text(followup)
+        for followup in (view.packet.compliance_followups if view.packet else []) if followup.task == task
+    ]
     if task in (CHECK_LABELS[key] for key in NEWS_CHECKS):
         if item is None:
             return "暂无知乎检索记录。可重新提交原询盘以运行检索。"
@@ -333,10 +337,6 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     }
     if task in trade_instructions:
         document, fields = trade_instructions[task]
-        followups = [
-            feishu_workspace_answers.compliance_followup_text(item)
-            for item in (view.packet.compliance_followups if view.packet else []) if item.task == task
-        ]
         for review in view.trade_reviews:
             if CHECK_LABELS[review.key] == task and review.filename:
                 if review.key == "counterparty_identity":
@@ -412,7 +412,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     if not item and task.startswith("确认"):
         return f"{task.rstrip('。')}。\n请回复确认结果和依据，有书面记录时可附 PDF。"
     statement = item.explanation if item and item.explanation else f"请核对「{task}」。"
-    return f"{statement}\n请回复核对结果和依据，有相关资料时可附 PDF 或填写文件名。"
+    return "\n".join([*(followups or [statement]), "请回复核对结果和依据，有相关资料时可附 PDF 或填写文件名。"])
 
 
 def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> AssistantReply | None:
