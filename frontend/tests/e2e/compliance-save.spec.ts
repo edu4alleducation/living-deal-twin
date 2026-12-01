@@ -124,6 +124,7 @@ test("an outdated catalogue response stays inside the picker and can be retried"
   await page.getByRole("button", { name: "添加资料", exact: true }).click();
   await page.getByRole("button", { name: "添加参考资料", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "添加合规资料", exact: true });
+  await expect(dialog.getByRole("searchbox", { name: "搜索合规参考" })).toBeFocused();
   await dialog.getByRole("combobox", { name: "参考国家或地区" }).fill("德国");
   await dialog.getByRole("option", { name: "德国", exact: true }).click();
   await dialog.getByRole("button", { name: "搜索资料", exact: true }).click();
@@ -142,6 +143,7 @@ test("a corpus search result can be added directly with multiple selected Twins"
   await page.getByRole("button", { name: "添加资料", exact: true }).click();
   await page.getByRole("button", { name: "添加参考资料", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "添加合规资料", exact: true });
+  await expect(dialog.getByRole("searchbox", { name: "搜索合规参考" })).toBeFocused();
   await dialog.getByRole("combobox", { name: "参考国家或地区" }).fill("德国");
   await dialog.getByRole("option", { name: "德国", exact: true }).click();
   await dialog.getByRole("searchbox", { name: "搜索合规参考" }).fill("电磁兼容");

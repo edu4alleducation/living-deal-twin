@@ -114,8 +114,11 @@ test('an archived Twin does not count as an active country relationship', async 
 
 });
 
-test('a relationship read failure is not presented as no active deals', async ({ page }) => {
-  await page.route('**/api/v1/compliance/relationships', route => route.fulfill({ status: 503, json: { error: { message: 'Unavailable' } } }));
+test('an active Twin count read failure is not presented as no active deals', async ({ page }) => {
+  await page.route('**/api/v1/deals?**', route => {
+    if (new URL(route.request().url()).searchParams.get('limit') !== '100') return route.continue();
+    return route.fulfill({ status: 503, json: { error: { message: 'Unavailable' } } });
+  });
   await page.goto('/compliance');
   await page.getByRole('combobox', { name: '搜索国家或地区' }).fill('法国');
   await page.getByRole('option').filter({ hasText: '法国' }).click();

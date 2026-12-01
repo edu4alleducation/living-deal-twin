@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { geoCentroid, geoContains, geoEquirectangular, geoGraticule10, geoPath } from "d3-geo";
 import { feature, mesh } from "topojson-client";
 import type { Feature, Geometry } from "geojson";
@@ -20,7 +20,7 @@ type GlobeController = {
   refresh: () => void;
   setVisible: (visible: boolean) => void;
 };
-type RelationshipMarker = { market: Market; companyCount: number; activeDeals: number; incomplete?: boolean };
+type RelationshipMarker = { market: Market; activeDeals: number };
 const pointMarkets = new Set(["SG", "HK", "MO", "LI", "MC", "SM", "VA", "AD", "LU", "MT"]);
 
 const vertex = `
@@ -95,6 +95,7 @@ function findMarket(country: Country) {
 }
 
 export function ComplianceGlobe({ selected, onSelect, relationships = [], visible = true }: { selected?: Market; onSelect: (market: Market) => void; relationships?: RelationshipMarker[]; visible?: boolean }) {
+  const pinGradientId = useId();
   const surface = useRef<HTMLDivElement>(null);
   const pin = useRef<HTMLDivElement>(null);
   const markerNodes = useRef(new Map<string, HTMLButtonElement>());
@@ -250,6 +251,7 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
         label.style.top = `${y}px`;
         label.dataset.side = x > width - 125 ? "left" : "right";
       }
+      const projected: { node: HTMLButtonElement; x: number; y: number; size: number }[] = [];
       for (const item of relationshipData.current) {
         const node = markerNodes.current.get(item.market.code);
         const center = centers.get(item.market.code);
@@ -260,8 +262,15 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
         const x = (cameraFacing.x / 2 + .5) * width;
         const y = (.5 - cameraFacing.y / 2) * height;
         node.hidden = !visible || x < 15 || x > width - 15 || y < 15 || y > height - 15;
+        if (node.hidden) continue;
         node.style.left = `${x}px`;
         node.style.top = `${y}px`;
+        projected.push({ node, x, y, size: Math.max(40, String(item.activeDeals).length * 11 + 18) });
+      }
+      for (const point of projected) {
+        const hasRoom = projected.every(other => other === point ||
+          Math.hypot(point.x - other.x, point.y - other.y) >= (point.size + other.size) / 2 - 14);
+        point.node.dataset.showCount = String(zoom >= 1.65 && hasRoom);
       }
       if (Math.abs(longitude - targetLongitude) + Math.abs(latitude - targetLatitude) > .005 ||
           Math.abs(zoom - targetZoom) > .0004) requestRender();
@@ -303,7 +312,7 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
       requestRender();
     }
     function zoomBy(factor: number) {
-      targetZoom = THREE.MathUtils.clamp(targetZoom * factor, .78, 2.65);
+      targetZoom = THREE.MathUtils.clamp(targetZoom * factor, .78, 6);
       requestRender();
     }
     function pick(event: PointerEvent) {
@@ -464,9 +473,22 @@ export function ComplianceGlobe({ selected, onSelect, relationships = [], visibl
       {relationships.map(item => <button type="button" key={item.market.code} hidden={state !== "ready"}
         ref={node => { if (node) markerNodes.current.set(item.market.code, node); else markerNodes.current.delete(item.market.code); }}
         className={styles.companyPin} aria-pressed={selected?.code === item.market.code}
-        aria-label={`${item.market.name}公司标记：${item.companyCount} 家公司，${item.incomplete ? "至少 " : ""}${item.activeDeals} 个未归档商机${item.incomplete ? "，部分关联待确认" : ""}`}
-        title={`${item.market.name} · ${item.companyCount} 家公司 · ${item.incomplete ? "至少 " : ""}${item.activeDeals} 个未归档商机${item.incomplete ? "，部分关联待确认" : ""}`}
-        onClick={() => select.current(item.market)} />)}
+        aria-label={`${item.market.name}商机标记：${item.activeDeals} 个活跃商机`}
+        title={`${item.market.name} · ${item.activeDeals} 个活跃商机`}
+        onClick={() => select.current(item.market)}>
+        <svg className={styles.pinIcon} viewBox="0 0 16 20" aria-hidden="true" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+          <defs>
+            <linearGradient id={`${pinGradientId}-${item.market.code}`} x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stopColor="#cd8b78" />
+              <stop offset="48%" stopColor="#b46858" />
+              <stop offset="100%" stopColor="#8a493f" />
+            </linearGradient>
+          </defs>
+          <path d="M14 7c0 4.5-6 11-6 11S2 11.5 2 7a6 6 0 1 1 12 0Z" fill={`url(#${pinGradientId}-${item.market.code})`} stroke="#713b33" strokeOpacity=".45" strokeWidth=".35" />
+          <circle cx="8" cy="7" r="2.3" fill="white" stroke="none" />
+        </svg>
+        <span className={styles.pinCount} aria-hidden="true">{item.activeDeals}</span>
+      </button>)}
     </div>
     <div className={styles.fallback} data-loading={state === "loading"} role="status" aria-hidden={state !== "loading"}>正在加载地球…</div>
     {state === "unavailable" ? <p className={styles.fallback} data-loading="true" role="status">地球暂不可用，可通过国家选择器筛选。</p> : null}

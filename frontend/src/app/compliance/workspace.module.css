@@ -58,30 +58,82 @@
   font-size: 1.15rem;
 }
 .controls button:hover { background: #1688ff22; }
-.companyPin, .pin {
+.companyPin {
   position: absolute;
   z-index: 3;
-  transform: translate(-50%, -50%);
-  width: .56rem;
-  height: .56rem;
+  transform: translate(-50%, -100%);
+  display: grid;
+  width: 24px;
+  height: 30px;
+  place-items: center;
   padding: 0;
-  border: 1px solid #d3e6ff;
-  border-radius: 50%;
-  background: #8ab4dc;
-  box-shadow: 0 0 0 .22rem #a5d1ff25, 0 0 .7rem #87c5fb90;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #fff;
+  cursor: pointer;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
 }
-.companyPin { cursor: pointer; }
-.companyPin::after { content: ""; position: absolute; inset: -.33rem; }
-.companyPin:hover { background: white; }
+.pinIcon {
+  display: block;
+  width: 24px;
+  height: 30px;
+  fill: none;
+  stroke: none;
+  filter: drop-shadow(0 2px 2px #0005);
+  pointer-events: none;
+}
+.pinIcon circle { fill: #fff; stroke: none; }
+.companyPin:hover .pinIcon { filter: brightness(1.06) drop-shadow(0 2px 2px #0005); }
 .companyPin[hidden], .pin[hidden] { display: none; }
-.pin { pointer-events: none; }
-.companyPin[aria-pressed="true"], .pin {
-  width: .74rem;
-  height: .74rem;
-  border: 2px solid #eff8ff;
-  background: var(--blue, #1688ff);
-  box-shadow: 0 0 0 .28rem #1688ff88, 0 0 1.1rem #1688ffcc;
+.pin {
+  position: absolute;
+  z-index: 3;
+  width: 8px;
+  height: 8px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #fff;
+  border-radius: 50%;
+  background: #b46858;
+  box-shadow: 0 1px 2px #0005;
+  pointer-events: none;
 }
+.pinCount { display: none; }
+.companyPin:not([hidden])[data-show-count="true"] {
+  width: 40px;
+  height: 50px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.companyPin:not([hidden])[data-show-count="true"] .pinIcon {
+  width: 40px;
+  height: 50px;
+}
+.companyPin:not([hidden])[data-show-count="true"] .pinIcon circle { display: none; }
+.companyPin:not([hidden])[data-show-count="true"] .pinCount {
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: 35%;
+  transform: translate(-50%, -50%);
+  color: #fff;
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+  text-shadow: 0 1px 2px #0008;
+}
+.companyPin:not([hidden])[data-show-count="false"] .pinCount,
+.companyPin:not([hidden]):not([data-show-count]) .pinCount { display: none; }
+.companyPin[aria-pressed="true"] .pinIcon { filter: brightness(.94) drop-shadow(0 2px 2px #0005); }
 .countryTwinsButton {
   display: grid;
   align-content: center;

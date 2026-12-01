@@ -119,14 +119,14 @@ test("drag, zoom and country selection work on the rendered globe", async ({ pag
   const canvas = page.getByRole("img", { name: "交互式 3D 地球" });
   const zoomIn = page.getByRole("button", { name: "放大" });
   await expect(zoomIn).toBeVisible();
-  const marker = page.getByRole("button", { name: /^德国公司标记/ });
+  const marker = page.getByRole("button", { name: /^德国商机标记/ });
   const markerPosition = () => marker.boundingBox().then(bounds => bounds?.x ?? -1);
   await expect(marker).toBeVisible();
   const initial = await markerPosition();
   const box = (await canvas.boundingBox())!;
   const radius = Math.min(box.width, box.height) / 2.48;
-  // Use an exposed point in France beside the nearby company markers.
-  await canvas.click({ position: { x: box.width / 2 - .116 * radius, y: box.height / 2 - .044 * radius } });
+  // Use Brittany, clear of the larger numbered Germany pin.
+  await canvas.click({ position: { x: box.width / 2 - .16 * radius, y: box.height / 2 - .07 * radius } });
   await expect(page.getByRole("combobox", { name: "搜索国家或地区" })).toHaveValue("法国");
   await expect.poll(markerPosition).toBeGreaterThan(initial);
   const selected = await markerPosition();
@@ -141,6 +141,49 @@ test("drag, zoom and country selection work on the rendered globe", async ({ pag
   await page.getByRole("button", { name: "重置视角" }).click();
   await expect.poll(markerPosition).toBe(selected);
   await expect(page.getByRole("combobox", { name: "搜索国家或地区" })).toHaveValue("法国");
+});
+
+test("country pins show deduplicated active Twin counts and omit empty markets", async ({ page }) => {
+  await page.route("**/api/v1/deals?**", route => route.fulfill({
+    json: {
+      items: [
+        { id: "one", status: "active", destination_market: "Germany" },
+        { id: "one", status: "active", destination_market: "DE" },
+        { id: "two", status: "active", destination_market: "德国" },
+        { id: "three", status: "active", destination_market: "NL" },
+        { id: "archived", status: "archived", destination_market: "FR" },
+      ],
+      total: 3, next_cursor: null,
+    },
+  }));
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/compliance");
+
+  const germany = page.getByRole("button", { name: /^德国商机标记/ });
+  await expect(germany).toBeVisible();
+  await expect(germany).toHaveText("2");
+  await expect(germany).toHaveAttribute("aria-label", /2 个活跃商机/);
+  const netherlands = page.getByRole("button", { name: /^荷兰商机标记/ });
+  await expect(netherlands).toBeVisible();
+  await expect(germany).toHaveAttribute("data-show-count", "false");
+  await expect(germany.locator("span")).toBeHidden();
+  await expect(germany).toHaveAttribute("title", "德国 · 2 个活跃商机");
+  const zoomIn = page.getByRole("button", { name: "放大", exact: true });
+  for (let step = 0; step < 3; step++) await zoomIn.click();
+  // Close countries remain dots even after the minimum zoom threshold.
+  await expect(germany).toHaveAttribute("data-show-count", "false");
+  for (let step = 0; step < 6; step++) await zoomIn.click();
+  await expect(germany).toHaveAttribute("data-show-count", "true");
+  await expect(germany.locator("span")).toBeVisible();
+  await expect(netherlands).toHaveAttribute("data-show-count", "true");
+  await page.getByRole("button", { name: "缩小", exact: true }).click();
+  await page.getByRole("button", { name: "重置视角", exact: true }).click();
+  await expect(germany).toHaveAttribute("data-show-count", "false");
+  await expect(germany.locator("span")).toBeHidden();
+  await expect(page.getByRole("button", { name: /^法国商机标记/ })).toHaveCount(0);
+  await germany.click({ position: { x: 20, y: 8 } });
+  await expect(page.getByRole("combobox", { name: "搜索国家或地区" })).toHaveValue("德国");
+  await expect(page.getByRole("link", { name: "查看商机（2）" })).toHaveAttribute("href", "/twins?country=DE&active=1");
 });
 
 for (const first of ["texture", "geography"] as const) {
