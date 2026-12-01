@@ -1183,3 +1183,80 @@ def test_chat_routes_unscoped_shipment_pdf_to_trade_review(webhooks, check, kind
     item = next(row for row in client.get(f"/api/v1/deals/{deal_id}/delivery").json()["trade_reviews"]
                 if row["key"] == check)
     assert item["filename"] == "trade.pdf"
+
+
+@pytest.mark.parametrize(("market", "origin", "has_rule", "expects_prompt"), [
+    ("Germany", "CN", True, True),
+    ("Netherlands", "CN", True, True),
+    ("Germany", "CN", False, False),
+    ("Germany", "FR", True, False),
+    ("Singapore", "CN", True, False),
+])
+def test_import_checklist_requests_eori_from_the_applicable_library_rule(
+    webhooks, market, origin, has_rule, expects_prompt,
+):
+    from pathlib import Path
+
+    from app.db.conversations import ConversationMessage
+    from app.db.models import ComplianceLibrary, Opportunity
+    from app.integrations.feishu_workspace_answers import EORI_CHECKLIST_HEADING
+    from app.services.conversations import open_conversation
+
+    client, *_, sessions = webhooks
+    baseline = json.loads((Path(__file__).parents[1] / "app/data/compliance-baseline.json").read_text())
+    if not has_rule:
+        for entries in baseline["entries"].values():
+            for entry in entries:
+                entry["documents"] = [document for document in entry["documents"] if document != "EORI"]
+
+    with sessions.begin() as db:
+        db.add(ComplianceLibrary(id="baseline:v1", kind="baseline", payload=baseline))
+        deal, _ = setup_deal(db, catalog=True, checks=[
+            Check("market_import", "import", "unresolved", "尚未确认进口申报方。"),
+        ])
+        db.get(Opportunity, deal.opportunity_id).market = market
+        db.get(Company, deal.manufacturer_company_id).jurisdiction = origin
+        thread = open_conversation(db, ACTOR, deal.id)
+        db.add(ConversationMessage(
+            conversation_id=thread.id, request_key="import-checklist", role="assistant", content="报价前还有核验事项。",
+            details={"sections": [{"label": "已核对", "text": "暂无"}, {"label": "待处理", "text": "• 进口合规"}]},
+        ))
+        path = f"/api/v1/chat/conversations/{thread.id}"
+        delivery_path = f"/api/v1/deals/{deal.id}/delivery"
+
+    def sections():
+        result = client.get(path)
+        assert result.status_code == 200
+        return {entry["label"]: entry["text"] for entry in result.json()["items"][-1]["details"]["sections"]}
+
+    heading = EORI_CHECKLIST_HEADING[True]
+    checklist = sections()
+    assert "进口合规" in checklist["待处理"]
+    assert (heading in checklist) is expects_prompt
+    state = client.get(delivery_path).json()
+    assert state["packet"]["needs_eori_confirmation"] is expects_prompt
+    assert ("EORI" in state["packet"]["questions_zh"]) is expects_prompt
+    guidance = client.get(f"{path}/task-guidance", params={"task": "进口合规"}).json()["text"]
+    assert ("EORI" in guidance) is expects_prompt
+    if not expects_prompt:
+        return
+
+    assert "向买方或报关行确认" in checklist[heading]
+    pdf = _text_pdf([
+        "Importer: Example Company GmbH", "Shipment: P100 pump", "Commodity code: 841370",
+        "Review conclusion: Import filing reviewed.", "EORI: DE123456789",
+    ])
+    submitted = client.post(f"{delivery_path}/trade/market_import/evidence",
+                            files={"file": ("import.pdf", pdf, "application/pdf")},
+                            data={"base_revision": state["revision"]})
+    assert submitted.status_code == 200, submitted.text
+    assert "已提交" in sections()[heading]
+    state = submitted.json()
+    item = next(item for item in state["trade_reviews"] if item["key"] == "market_import")
+    approved = client.post(f"{delivery_path}/trade/market_import/decision", json={
+        "base_revision": state["revision"], "document_id": item["document_id"], "decision": "accept",
+    })
+    assert approved.status_code == 200, approved.text
+    updated = sections()
+    assert "进口合规" in updated["已核对"]
+    assert heading not in updated

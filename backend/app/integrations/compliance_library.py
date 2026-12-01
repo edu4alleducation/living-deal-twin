@@ -609,6 +609,19 @@ def official_pdfs(db: Session) -> dict:
     return {"items": items}
 
 
+def customs_document_required(db: Session, market: str, document: str) -> bool:
+    baseline = db.get(ComplianceLibrary, "baseline:v1")
+    if baseline is None:
+        return False
+    return any(
+        document in entry.get("documents", [])
+        for key, entries in baseline.payload["entries"].items()
+        if key.partition(":")[0] == market
+        for entry in entries
+        if entry.get("kind") == "customs"
+    )
+
+
 def catalog(db: Session, workspace_id: UUID, market: str, industry: str) -> dict:
     baseline = db.get(ComplianceLibrary, "baseline:v1")
     if baseline is None:

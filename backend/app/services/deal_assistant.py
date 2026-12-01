@@ -324,12 +324,17 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     }
     if task in trade_instructions:
         document, fields = trade_instructions[task]
+        eori = bool(task == "进口合规" and view.packet and view.packet.needs_eori_confirmation)
         for review in view.trade_reviews:
             if CHECK_LABELS[review.key] == task and review.filename:
                 if review.key == "counterparty_identity":
                     return "请核对登记资料中的买方名称和登记编号。"
+                if eori:
+                    return "请核对 PDF 中的进口申报主体和清关使用的 EORI，并确认资料与本批货物一致。"
                 return "请确认从 PDF 提取的资料与本批货物一致。"
         guidance = f"上传{document}，列明{fields}。"
+        if eori:
+            guidance = f"{feishu_workspace_answers.EORI_UPLOAD_GUIDANCE}\n{guidance}"
         reason = item.explanation if item else ""
         if len(reason) <= 160:
             _, _, request = reason.partition("请补充")

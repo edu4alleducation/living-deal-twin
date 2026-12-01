@@ -138,7 +138,9 @@ def feed(db, row, actor, before=None):
 
 def _current_checklist_details(db, row, actor, messages):
     """Project the current deal onto the newest checklist. Stored replies are snapshots."""
-    from app.integrations.feishu_workspace_answers import CHECKLIST_HEADINGS, LEGACY_CHECKLIST_REFERENCE, progress_checklist
+    from app.integrations.feishu_workspace_answers import (
+        CHECKLIST_HEADINGS, EORI_CHECKLIST_HEADING, LEGACY_CHECKLIST_REFERENCE, progress_checklist,
+    )
     from app.services.delivery import case_view
 
     for item in reversed(messages):
@@ -160,7 +162,7 @@ def _current_checklist_details(db, row, actor, messages):
             "sections": [
                 *({"label": label, "text": text} for label, text in progress_checklist(view, chinese=language)),
                 *(section for section in sections if section.get("label") not in (
-                    *CHECKLIST_HEADINGS[language], LEGACY_CHECKLIST_REFERENCE[language],
+                    *CHECKLIST_HEADINGS[language], EORI_CHECKLIST_HEADING[language], LEGACY_CHECKLIST_REFERENCE[language],
                 )),
             ],
         }}

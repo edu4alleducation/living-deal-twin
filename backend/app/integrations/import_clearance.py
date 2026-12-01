@@ -181,6 +181,10 @@ def _is_eu(market: str) -> bool:
     return market_key(market).upper() in EU or name_key(market) in EU_NAMES
 
 
+def crosses_into_eu(origin: str, market: str) -> bool:
+    return bool(origin and not _is_eu(origin) and _is_eu(market))
+
+
 def _clearance_leads(research: ProviderResult) -> list[ProviderItem]:
     leads = []
     if research.status != "ok":
@@ -203,7 +207,7 @@ def _clearance_leads(research: ProviderResult) -> list[ProviderItem]:
 def assess_clearance(
     provider: ProviderClient, origin: str, market: str, product: str, enquiry: str
 ) -> Check | None:
-    if not origin or _is_eu(origin) or not _is_eu(market):
+    if not crosses_into_eu(origin, market):
         return None
     codes = {
         token

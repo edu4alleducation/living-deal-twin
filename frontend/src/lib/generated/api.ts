@@ -3831,6 +3831,11 @@ export interface components {
             blockers: string[];
             /** Items */
             items: components["schemas"]["QuotePacketItem"][];
+            /**
+             * Needs Eori Confirmation
+             * @default false
+             */
+            needs_eori_confirmation: boolean;
             /** Questions De */
             questions_de?: string | null;
             /** Questions En */

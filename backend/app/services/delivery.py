@@ -15,7 +15,7 @@ from app.api.schemas import FEISHU_REPORT_ACTION, StrictModel
 from app.auth import Identity
 from app.config import Settings
 from app.db.models import (
-    Action, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
+    Action, Company, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
     SourceSnapshot, User, Workspace, utc_now,
 )
 from app.db.workflows import EvidenceDocument
@@ -178,6 +178,7 @@ class QuotePacket(StrictModel):
     questions_zh: str | None = None
     questions_en: str | None = None
     questions_de: str | None = None
+    needs_eori_confirmation: bool = False
     approved_by: UUID | None = None
     approved_at: datetime | None = None
 
@@ -659,18 +660,38 @@ def quotation_packet(
         zh.append("请贵方或报关行提供本批货物的商品编码、适用进口限制或许可证，以及相应的书面依据。")
         en.append("Could you or your customs broker provide the commodity code, any applicable import restrictions or licences, and the supporting documents for this shipment?")
         de.append("Könnten Sie oder Ihr Zollagent uns die Warennummer, etwaige Einfuhrbeschränkungen oder Genehmigungen sowie die entsprechenden Nachweise für diese Sendung mitteilen?")
-    if "market_import_clearance" in import_questions:
+    from app.integrations.compliance_library import customs_document_required
+    from app.integrations.due_diligence import market_key
+    from app.integrations.import_clearance import CHECK_KEY, crosses_into_eu
+
+    import_pending = CHECK_LABELS["market_import"] in blocking_labels
+    market, origin = (None, None)
+    if deal.opportunity_id and (import_pending or de or CHECK_KEY in import_questions):
+        market, origin = db.execute(
+            select(Opportunity.market, Company.jurisdiction)
+            .select_from(Opportunity)
+            .join(Company, Company.workspace_id == Opportunity.workspace_id)
+            .where(Opportunity.id == deal.opportunity_id, Company.id == deal.manufacturer_company_id)
+        ).one_or_none() or (None, None)
+    destination = market_key(market or "").upper()
+    has_clearance_check = any(
+        finding.check_key == CHECK_KEY and finding.status != "not_applicable"
+        for finding, _ in rows
+    )
+    needs_eori_confirmation = bool(
+        import_pending and not has_clearance_check and crosses_into_eu(origin or "", market or "")
+        and customs_document_required(db, destination, "EORI")
+    )
+    if CHECK_KEY in import_questions or needs_eori_confirmation:
         zh.append("请确认进口申报主体的公司全称、在本批货物清关中使用的 EORI，以及报关行的角色。")
         en.append("Could you confirm the legal name of the importer, whose EORI will be used for this shipment, and the customs broker's role?")
         de.append("Könnten Sie bitte den vollständigen Firmennamen des Einführers, die für diese Sendung verwendete EORI-Nummer und die Rolle des Zollagenten bestätigen?")
-    from app.integrations.due_diligence import market_key
-
-    opportunity = db.get(Opportunity, deal.opportunity_id) if de and deal.opportunity_id else None
     return QuotePacket(
         revision=deal.revision, items=items, blockers=blockers,
         questions_zh="\n\n".join(zh) or None,
         questions_en="\n\n".join(en) or None,
-        questions_de="\n\n".join(de) if opportunity and market_key(opportunity.market or "") == "DE" else None,
+        questions_de="\n\n".join(de) if de and destination == "DE" else None,
+        needs_eori_confirmation=needs_eori_confirmation,
     )
 
 

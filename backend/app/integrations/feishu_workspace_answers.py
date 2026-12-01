@@ -1773,6 +1773,9 @@ CHECKLIST_HEADINGS = {
 }
 LEGACY_CHECKLIST_REFERENCE = {True: "参考 · 待确认", False: "Reference · Unconfirmed"}
 
+EORI_CHECKLIST_HEADING = {True: "进口合规 · 清关确认", False: "Import compliance · customs confirmation"}
+EORI_UPLOAD_GUIDANCE = "请向买方或报关行确认本批货物的进口申报主体和清关所用的 EORI，并上传书面确认。"
+
 
 def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple[tuple[str, str], ...]:
     verified_heading, pending_heading, approved_heading = CHECKLIST_HEADINGS[chinese]
@@ -1807,6 +1810,16 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
             approved_heading,
             "\n".join(f"• {label}" for label in approved_to_proceed),
         ))
+    if delivery.packet and delivery.packet.needs_eori_confirmation:
+        received = any(item.key == "market_import" and item.document_id for item in delivery.trade_reviews)
+        if received:
+            guidance = ("请在已提交的进口资料中核对本批货物的进口申报主体和 EORI。" if chinese else
+                        "Check the submitted import evidence for the declarant and EORI used for this shipment.")
+        else:
+            guidance = (EORI_UPLOAD_GUIDANCE if chinese else
+                        "Ask the buyer or customs broker to confirm the declarant and EORI for this shipment, "
+                        "then upload the written confirmation.")
+        checklist = (*checklist, (EORI_CHECKLIST_HEADING[chinese], guidance))
     return checklist
 
 

@@ -6134,6 +6134,11 @@
             "title": "Items",
             "type": "array"
           },
+          "needs_eori_confirmation": {
+            "default": false,
+            "title": "Needs Eori Confirmation",
+            "type": "boolean"
+          },
           "questions_de": {
             "anyOf": [
               {
