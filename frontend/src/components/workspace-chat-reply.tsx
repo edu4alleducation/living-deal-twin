@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import Link from "next/link";
 import type { components } from "@/lib/generated/api";
 import { Icon } from "./ui";
 import styles from "./workspace-chat.module.css";
@@ -84,6 +85,10 @@ export function ReplyBody({ content, details, onTask, openFinding, dealChat, dis
   if (!content.trim() && !sections.length && !steps.length && !discoveries) return null;
   return <div className={styles.replyBody}>
     {content.trim() && <ReplyText content={content} />}
+    {dealChat && text(details?.saved_library_title) && <Link className={styles.findingLink}
+      href={`/compliance?q=${encodeURIComponent(details.saved_library_title.slice(0, 200))}#workspace`}>
+      查看工作区资料
+    </Link>}
     {sections.map((section, index) => <Fragment key={index}>
       <section className={styles.replySection}>
         {text(section.label) && <h3>{section.label}</h3>}

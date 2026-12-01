@@ -645,7 +645,8 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
       checklist_revision: saved ? 2 : 1,
       sections: [{ label: "待处理", text: "• 进口合规" }, { label: "已批准继续", text: "• 买方筛查" },
         { label: "合规 · 待确认资料", text: `• ${guidance}` }],
-      ...(saved ? { compliance_discoveries: candidates.slice(1), sources: [candidates[0]] } : {}),
+      ...(saved ? { compliance_discoveries: candidates.slice(1), sources: [candidates[0]],
+        saved_library_title: candidates[0].label } : {}),
     },
   }] });
   const root = `**/api/v1/deals/${dealId}/delivery`;
@@ -679,6 +680,8 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   await expect(page.getByRole("button", { name: "用知乎查这项" })).toHaveCount(0);
   await discoveries.getByRole("button", { name: "采纳", exact: true }).first().click();
   await expect(page.getByText("已保存到合规库", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "查看工作区资料" }))
+    .toHaveAttribute("href", "/compliance?q=Importer%20filing%20guidance#workspace");
   await topic.click();
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toHaveCount(0);
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();

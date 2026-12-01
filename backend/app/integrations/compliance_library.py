@@ -535,6 +535,13 @@ def matches_library_rule(rule: dict, title: str, excerpt: str) -> bool:
     return any(term in name_key(f"{title} {excerpt}") for term in terms)
 
 
+def open_research_checks(checks: list[Check]) -> set[str]:
+    return {
+        check.key for check in checks if check.status in {"unresolved", "not_met", "stale"}
+        and check.key in {"market_import", "market_export", "market_product_compliance"}
+    }
+
+
 def suggest_uncovered_requirements(
     db: Session, provider: ProviderClient, workspace_id: UUID, checks: list[Check],
     origin: str, destination: str, industry: str | None, product: str,
@@ -545,10 +552,7 @@ def suggest_uncovered_requirements(
     candidates = list({
         item.source_url: item for item in search.items if item.quote and _public_zhihu_url(item.source_url)
     }.values())
-    pending = {
-        check.key for check in checks if check.status in {"unresolved", "not_met", "stale"}
-        and check.key in {"market_import", "market_export", "market_product_compliance"}
-    }
+    pending = open_research_checks(checks)
     if not candidates or not pending:
         return checks
     baseline = db.get(ComplianceLibrary, "baseline:v1")
@@ -735,6 +739,7 @@ def review_discovery(
     if candidate is None:
         raise APIError(409, "compliance_discovery_unavailable", "这条合规线索已处理或不再适用，请查看最新清单。")
 
+    saved_library_title = None
     if decision == "accept":
         finding = db.get(Finding, candidate.finding_id)
         evidence = db.get(Evidence, evidence_id)
@@ -757,6 +762,7 @@ def review_discovery(
             "learned_at": utc_now().isoformat(), "accepted_by": str(actor.user_id),
         }
         db.add(ComplianceLibrary(id=identity, workspace_id=deal.workspace_id, kind="learned", payload=payload))
+        saved_library_title = payload["title"]
 
     deal.revision += 1
     deal.updated_at = utc_now()
@@ -768,6 +774,7 @@ def review_discovery(
         db, actor, deal, case, kind, None,
         prompt="采纳合规线索" if decision == "accept" else "略过合规线索",
         reply=f"已保存到合规库 · {candidate.topic}" if decision == "accept" else f"已略过 · {candidate.topic}",
+        saved_library_title=saved_library_title,
     )
     return case
 

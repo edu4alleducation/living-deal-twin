@@ -1019,7 +1019,7 @@ def _record_checklist_approval(
 
 def record_checklist_turn(
     db: Session, identity: Identity, deal: Deal, view: DeliveryCase, kind: str,
-    settings: Settings | None, *, prompt: str, reply: str,
+    settings: Settings | None, *, prompt: str, reply: str, saved_library_title: str | None = None,
 ) -> None:
     from app.db.conversations import ConversationMessage
     from app.integrations.feishu_workspace_answers import progress_checklist
@@ -1037,6 +1037,7 @@ def record_checklist_turn(
         content=reply,
         details={
             "revision": view.revision,
+            **({"saved_library_title": saved_library_title} if saved_library_title else {}),
             "sections": [{"label": title, "text": text} for title, text in progress_checklist(view)],
         },
     )

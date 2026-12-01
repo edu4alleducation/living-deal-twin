@@ -12,9 +12,9 @@ from app.auth import Identity
 from app.config import Settings
 from app.db.models import Company, Product, Workspace
 from app.integrations import compliance_library
-from app.integrations.due_diligence import assess, eu_fire_pump_conformity
+from app.integrations.due_diligence import assess, eu_fire_pump_conformity, market_key, market_label
 from app.integrations.feishu_documents import Enquiry, review_catalog_documents
-from app.integrations.import_clearance import assess_clearance
+from app.integrations.import_clearance import EU, assess_clearance
 from app.integrations.providers import ProviderClient
 from app.services.documents import ParsedEvidence
 from app.services.news_evidence import NEWS_TRANSLATION_CACHE
@@ -165,10 +165,19 @@ def prepare_enquiry(
         if conformity := eu_fire_pump_conformity(enquiry.country, parsed.passage or ""):
             checks.append(conformity)
         industry = (catalog_product.attributes_json or {}).get("industry") if catalog_product else None
-        checks = compliance_library.suggest_uncovered_requirements(
+        gap_context = (
             db, provider, identity.workspace_id, checks, origin, enquiry.country,
-            industry if isinstance(industry, str) else None, product_description or product, research,
+            industry if isinstance(industry, str) else None, product_description or product,
         )
+        researched = compliance_library.suggest_uncovered_requirements(*gap_context, research)
+        if researched == checks and compliance_library.open_research_checks(checks) and provider.analysis_ready():
+            market = market_label(enquiry.country)
+            region = "欧盟 " if market_key(enquiry.country).upper() in EU and market != "欧盟" else ""
+            adjacent = provider.zhihu(
+                f"{region}{market} 进口 {product_description or product} 包装 标签 运输 合规证明", 5,
+            )
+            researched = compliance_library.suggest_uncovered_requirements(*gap_context, adjacent)
+        checks = researched
         compliance_scan = compliance_library.scan(
             db,
             origin,
