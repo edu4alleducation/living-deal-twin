@@ -629,7 +629,10 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   let saved = false;
   const packet = () => ({
     revision: saved ? 2 : 1, phase: "review", blockers: ["进口合规"], record: {},
-    packet: { compliance_discoveries: saved ? candidates.slice(1) : candidates, items: [] },
+    packet: {
+      compliance_discoveries: saved ? candidates.slice(1) : candidates, items: [],
+      compliance_followups: [{ task: "进口合规", title: "进口申报", documents: ["进口许可证"] }],
+    },
   });
   const feed = () => ({ id: threadId, deal_id: dealId, next_cursor: null, items: [{
     role: "assistant", position: saved ? 2 : 1, content: saved ? "已保存到合规库" : "仍需核对进口资料。",
@@ -654,42 +657,10 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   const discoveries = page.getByRole("region", { name: "知乎发现 · 待采纳" });
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" }))
     .toHaveAttribute("href", candidates[0].url);
+  await page.getByRole("button", { name: "进口合规", exact: true }).click();
+  await expect(page.getByRole("button", { name: "用知乎查这项" })).toHaveCount(0);
   await discoveries.getByRole("button", { name: "采纳并保存到合规库" }).first().click();
   await expect(page.getByText("已保存到合规库", { exact: true })).toBeVisible();
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toHaveCount(0);
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
-});
-
-test("an open compliance task offers a scoped Zhihu search from its library guidance", async ({ page }) => {
-  const dealId = "10000000-0000-4000-8000-000000000001";
-  const threadId = "00000000-0000-4000-8000-000000000321";
-  const task = "进口合规";
-  const root = `**/api/v1/chat/conversations/${threadId}`;
-  const initial = {
-    id: threadId, deal_id: dealId, next_cursor: null, items: [{
-      role: "assistant", position: 1, content: "还需核对进口资料。",
-      details: { sections: [{ label: "待处理", text: `• ${task}` }] },
-    }],
-  };
-  await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: {
-    revision: 1, phase: "review", blockers: [task], record: {},
-    packet: { items: [], compliance_followups: [{
-      task, title: "TradeNet 进口许可", documents: ["TradeNet 进口许可证", "贸易单据"],
-    }] },
-  } }));
-  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: initial }));
-  await page.route(root, route => route.fulfill({ json: initial }));
-  await page.route(root + "/task-guidance?*", route => route.fulfill({ json: { text: "请确认适用的进口许可证。" } }));
-  await page.route(root + "/messages", route => {
-    const body = route.request().postData() ?? "";
-    expect(body).toContain("用知乎查：TradeNet 进口许可 TradeNet 进口许可证 贸易单据");
-    expect(body).toContain(task);
-    return route.fulfill({ status: 202, json: initial });
-  });
-
-  await page.goto(`/?deal=${dealId}`);
-  await page.getByRole("button", { name: task, exact: true }).click();
-  const searched = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/messages"));
-  await page.getByRole("button", { name: "用知乎查这项" }).click();
-  await searched;
 });

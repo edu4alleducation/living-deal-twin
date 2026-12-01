@@ -541,24 +541,17 @@ def review_owner_role(finding: Finding | None, requirement_type: str | None) -> 
     return "compliance"
 
 
-def _rule_followups(
-    baseline: dict, task: str, market: str, industry: str | None, *, kind: str, direction: str,
-) -> list[ComplianceFollowup]:
-    from app.integrations.compliance_library import checklist_rules
-
-    return [
-        ComplianceFollowup(
-            task=task, title=entry["title"],
-            detail=" ".join(part for part in (
-                f"适用范围：{entry['scope']}。" if entry.get("scope") else "",
-                f"责任方：{entry['responsibility']}。" if entry.get("responsibility") else "",
-                entry.get("detail", ""),
-            ) if part),
-            documents=entry["documents"],
-            sources=[ComplianceSource(label=entry["source"][0], url=entry["source"][1])] if entry.get("source") else [],
-        )
-        for entry in checklist_rules(baseline, market, industry, kind=kind, direction=direction)
-    ]
+def _rule_followup(task: str, entry: dict) -> ComplianceFollowup:
+    return ComplianceFollowup(
+        task=task, title=entry["title"],
+        detail=" ".join(part for part in (
+            f"适用范围：{entry['scope']}。" if entry.get("scope") else "",
+            f"责任方：{entry['responsibility']}。" if entry.get("responsibility") else "",
+            entry.get("detail", ""),
+        ) if part),
+        documents=entry["documents"],
+        sources=[ComplianceSource(label=entry["source"][0], url=entry["source"][1])] if entry.get("source") else [],
+    )
 
 
 def quotation_packet(
@@ -615,7 +608,7 @@ def quotation_packet(
         ids = references.setdefault(finding_id, [])
         if evidence_id not in ids:
             ids.append(evidence_id)
-    from app.integrations.compliance_library import SUPPLIER_EVIDENCE
+    from app.integrations.compliance_library import SUPPLIER_EVIDENCE, compliance_rules_for_checks
 
     discovered_keys = {"market_import_clearance", "market_import_research", "market_product_compliance",
                        "market_export", "market_import", "market_compliance_gap_scan"}
@@ -754,11 +747,12 @@ def quotation_packet(
         en.append("Could you or your customs broker provide the commodity code, any applicable import restrictions or licences, and the supporting documents for this shipment?")
         de.append("Könnten Sie oder Ihr Zollagent uns die Warennummer, etwaige Einfuhrbeschränkungen oder Genehmigungen sowie die entsprechenden Nachweise für diese Sendung mitteilen?")
     from app.integrations.due_diligence import market_key
-    from app.integrations.import_clearance import CHECK_KEY, same_customs_market
+    from app.integrations.import_clearance import CHECK_KEY
 
-    trade_pending = blocking_labels.intersection(
-        CHECK_LABELS[key] for key in ("market_import", "market_export", "market_product_compliance")
-    )
+    trade_pending = {
+        key for key in ("market_import", "market_export", "market_product_compliance")
+        if CHECK_LABELS[key] in blocking_labels
+    }
     destination, origin, industry, baseline = "", "", None, {}
     if deal.opportunity_id and (trade_pending or de or CHECK_KEY in import_questions):
         facts = db.execute(
@@ -777,17 +771,10 @@ def quotation_packet(
             if not isinstance(industry, str):
                 industry = None
 
-    if destination and origin and not same_customs_market(origin, destination):
-        for key, market, direction in (("market_import", destination, "import"), ("market_export", origin, "export")):
-            if (task := CHECK_LABELS[key]) in trade_pending:
-                compliance_followups.extend(_rule_followups(baseline, task, market, industry, kind="customs", direction=direction))
-    product_task = CHECK_LABELS["market_product_compliance"]
-    if industry and product_task not in trade_pending:
-        product_task = CHECK_LABELS["market_import"]
-    if destination and product_task in trade_pending:
-        compliance_followups.extend(
-            _rule_followups(baseline, product_task, destination, industry, kind="requirement", direction="market")
-        )
+    compliance_followups.extend(
+        _rule_followup(CHECK_LABELS[key], rule)
+        for key, rule in compliance_rules_for_checks(baseline, origin, destination, industry, trade_pending)
+    )
 
     if CHECK_KEY in import_questions:
         zh.append("请确认进口申报主体的公司全称、在本批货物清关中使用的 EORI，以及报关行的角色。")

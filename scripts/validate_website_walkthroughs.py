@@ -546,18 +546,17 @@ def verify_singapore_manual(replay, deal_id):
 
 def verify_elbe_discovery(replay, chat, deal_id):
     route = f"{PREFIX}/deals/{deal_id}/delivery"
-    checklist = replay.message(chat, text="这单还需要什么？")
+    feed = replay.chat_feed(chat)["items"]
+    checklist = next(item for item in reversed(feed) if item["details"].get("enquiry_approval"))
     sections = {item["label"]: item["text"] for item in checklist["details"]["sections"]}
     if "进口合规" not in sections.get("待处理", "") or "EORI" not in sections.get("合规 · 待确认资料", ""):
-        raise RuntimeError("The checklist did not name the pending import check and its EORI evidence.")
+        raise RuntimeError("The initial checklist did not name the pending import check and its EORI evidence.")
     state = replay.request("GET", route)
-    rule = next(item for item in state["packet"]["compliance_followups"]
-                if item["task"] == "进口合规" and "EORI" in item["documents"])
-    question = f"用知乎查：{rule['title']} {' '.join(rule['documents'])}"[:104]
-    answer = replay.message(chat, task="进口合规", text=question)
-    candidates = answer["details"].get("compliance_discoveries", [])
+    candidates = [item for item in checklist["details"].get("compliance_discoveries", [])
+                  if "EORI" in item["label"].upper()]
     if not candidates:
-        raise RuntimeError(f"The Zhihu reply did not offer a sourced compliance candidate: {answer['content']}")
+        discovered = [item["label"] for item in state["packet"]["compliance_discoveries"]]
+        raise RuntimeError(f"Intake did not automatically offer EORI research in the deal chat. Found: {discovered}")
     candidate = next((item for item in candidates if "申报" in item["label"]), candidates[0])
     library = f"{PREFIX}/compliance/library/search"
 
@@ -576,7 +575,7 @@ def verify_elbe_discovery(replay, chat, deal_id):
         raise RuntimeError("Accepting the link must save it without clearing the shipment evidence requirement.")
     if any(item["evidence_id"] == candidate["evidence_id"] for item in accepted["packet"]["compliance_discoveries"]):
         raise RuntimeError("The accepted lead was still offered for review.")
-    return {"question": question, "saved_source": candidate["url"], "import_stays_pending": True}
+    return {"automatic_at_intake": True, "saved_source": candidate["url"], "import_stays_pending": True}
 
 
 def verify_elbe_trade(replay, chat, deal_id):
@@ -874,8 +873,8 @@ def validate_followup(replay, entry, checks):
             correct = uploaded_report(replay, chat, deal_id, "EL-26018-test-100-psi.pdf", {"met"})
             return {"wrong_pressure": wrong["content"], "correct_pressure": correct}
 
+        record_check(checks, "automatic_eori_research_and_selective_library_save", verify_elbe_discovery, replay, chat, deal_id)
         record_check(checks, "pressure_evidence", pressure_evidence)
-        record_check(checks, "eori_zhihu_and_selective_library_save", verify_elbe_discovery, replay, chat, deal_id)
         record_check(checks, "trade_uploads_and_checklist", verify_elbe_trade, replay, chat, deal_id)
         record_check(
             checks,

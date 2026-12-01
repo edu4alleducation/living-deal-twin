@@ -32,7 +32,7 @@ from app.db.models import (
 )
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
-from app.integrations.due_diligence import market_key, market_label, name_key
+from app.integrations.due_diligence import Check, market_key, market_label, name_key
 from app.integrations.import_clearance import EU, TERM_LINE, TERMS, _is_eu, same_customs_market
 from app.integrations.providers import (
     API_RESPONSE_LOCATOR,
@@ -603,6 +603,74 @@ def _evidence_terms(documents: list[str]) -> set[str]:
     return terms - {""}
 
 
+def _public_zhihu_url(value: str | None) -> bool:
+    if not value:
+        return False
+    url = urlsplit(value)
+    return bool(
+        url.scheme == "https" and not url.username and url.hostname
+        and (url.hostname == "zhihu.com" or url.hostname.endswith(".zhihu.com"))
+    )
+
+
+def compliance_rules_for_checks(baseline, origin, destination, industry, keys):
+    """Resolve the same applicable library rules for intake and the deal checklist."""
+    origin, destination = market_key(origin or "").upper(), market_key(destination or "").upper()
+    if origin and destination and not same_customs_market(origin, destination):
+        for check, market, direction in (("market_import", destination, "import"),
+                                         ("market_export", origin, "export")):
+            if check in keys:
+                for rule in checklist_rules(baseline, market, industry, kind="customs", direction=direction):
+                    yield check, rule
+    product_check = "market_product_compliance"
+    if industry and product_check not in keys:
+        product_check = "market_import"
+    if destination and product_check in keys:
+        for rule in checklist_rules(baseline, destination, industry, kind="requirement", direction="market"):
+            yield product_check, rule
+
+
+def research_pending_checks(
+    db: Session, provider: ProviderClient, checks: list[Check], origin: str,
+    destination: str, industry: str | None, *, background: ProviderResult | None = None,
+) -> list[Check]:
+    baseline = db.get(ComplianceLibrary, "baseline:v1")
+    if baseline is None:
+        return checks
+    pending = {check.key: check for check in checks if check.status in {"unresolved", "not_met", "stale"}}
+    responses = {}
+    for key, rule in compliance_rules_for_checks(baseline.payload, origin, destination, industry, pending):
+        check = pending[key]
+        terms = _evidence_terms([rule["title"], rule["documents"][0]])
+        existing = {
+            item.source_url for source in (check.source, *check.additional_sources) if source
+            for item in source.items
+        }
+
+        def matching(result: ProviderResult | None) -> list[ProviderItem]:
+            if not result or result.status != "ok":
+                return []
+            return [
+                replace(item, locator=item.title) for item in result.items
+                if item.quote and _public_zhihu_url(item.source_url) and item.source_url not in existing
+                and any(term in name_key(f"{item.title} {item.quote}") for term in terms)
+            ]
+
+        result = background
+        items = matching(result)
+        if not items:
+            topic = f"{rule['title']} {' '.join(rule['documents'])}"[:100]
+            if topic not in responses:
+                responses[topic] = provider.zhihu(topic, 3)
+            result = responses[topic]
+            items = matching(result)
+        if items:
+            pending[key] = replace(check, additional_sources=(
+                *check.additional_sources, replace(result, items=items, response=None),
+            ))
+    return [pending.get(check.key, check) for check in checks]
+
+
 def link_research(
     db: Session, actor: Identity, deal: Deal, topic: str, sources: tuple[Source, ...],
     *, task: str | None = None,
@@ -615,10 +683,8 @@ def link_research(
         return False
     public = []
     for source in sources:
-        url = urlsplit(source.path)
         quote = source.evidence.excerpt.removeprefix("External research lead: ").strip()
-        if (url.scheme == "https" and url.hostname and
-                (url.hostname == "zhihu.com" or url.hostname.endswith(".zhihu.com")) and quote):
+        if _public_zhihu_url(source.path) and quote:
             public.append((source, quote))
     if not public:
         return False

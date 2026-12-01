@@ -163,6 +163,11 @@ def prepare_enquiry(
             checks.append(clearance)
         if conformity := eu_fire_pump_conformity(enquiry.country, parsed.passage or ""):
             checks.append(conformity)
+        industry = (catalog_product.attributes_json or {}).get("industry") if catalog_product else None
+        checks = compliance_library.research_pending_checks(
+            db, provider, checks, origin, enquiry.country,
+            industry if isinstance(industry, str) else None, background=research,
+        )
         compliance_scan = compliance_library.scan(
             db,
             identity,

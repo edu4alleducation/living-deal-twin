@@ -1367,3 +1367,40 @@ def test_scoped_chat_research_offers_only_matching_library_evidence_as_discovery
     assert "进口合规" in state["blockers"]
     with sessions() as db:
         assert not db.scalar(select(ComplianceLibrary).where(ComplianceLibrary.kind == "learned"))
+
+
+def test_intake_research_selects_library_evidence_without_a_chat_request(webhooks):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from app.db.models import ComplianceLibrary
+    from app.integrations.compliance_library import research_pending_checks
+    from app.integrations.providers import ProviderItem, payload_hash
+
+    _, _, *_, sessions = webhooks
+    baseline = json.loads((Path(__file__).parents[1] / "app/data/compliance-baseline.json").read_text())
+    good = "https://www.zhihu.com/question/9031"
+    unrelated = "https://www.zhihu.com/question/9032"
+    queries = []
+
+    def research(topic, limit):
+        queries.append(topic)
+        return ProviderResult("zhihu", "ok", "", utc_now(), [
+            ProviderItem("9031", "新加坡 TradeNet 申报流程", payload_hash(good), good,
+                         quote="由申报代理在 TradeNet 提交本批货物的进口许可申请。", locator="zhihu_search.Data.Items"),
+            ProviderItem("9032", "仓库排班", payload_hash(unrelated), unrelated, quote="请将记录归档。"),
+        ])
+
+    provider = SimpleNamespace(zhihu=research)
+    check = Check("market_import", "import", "unresolved", "Import filing pending")
+    done = Check("market_import", "import", "met", "Import filing reviewed")
+    with sessions.begin() as db:
+        db.add(ComplianceLibrary(id="baseline:v1", kind="baseline", payload=baseline))
+        db.flush()
+        researched, = research_pending_checks(db, provider, [check], "CN", "Singapore", None)
+        assert researched.status == "unresolved"
+        [candidate] = [item for result in researched.additional_sources for item in result.items]
+        assert candidate.source_url == good and candidate.locator == candidate.title
+        assert research_pending_checks(db, provider, [done], "CN", "Singapore", None) == [done]
+        assert not db.scalar(select(ComplianceLibrary).where(ComplianceLibrary.kind == "learned"))
+    assert len(queries) == 1 and "TradeNet" in queries[0]
