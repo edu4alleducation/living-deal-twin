@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 const sessionTimeoutMs = 5_000;
+type SessionCheck = "valid" | "signed_out" | "unavailable";
 const publicComplianceFiles = new Set([
   "/compliance/blue-marble.jpg",
   "/compliance/countries.json",
@@ -23,9 +24,21 @@ function redirectToSignIn(request: NextRequest) {
   return response;
 }
 
-async function hasValidSession(request: NextRequest): Promise<boolean> {
+function sessionUnavailable(request: NextRequest) {
+  const originalUrl = request.nextUrl.clone();
+  originalUrl.searchParams.delete("_rsc");
+  const retryUrl = request.nextUrl.clone();
+  retryUrl.pathname = "/session-unavailable";
+  retryUrl.search = "";
+  retryUrl.searchParams.set("return_to", `${originalUrl.pathname}${originalUrl.search}`);
+  const response = NextResponse.rewrite(retryUrl);
+  response.headers.set("Cache-Control", "no-store");
+  return response;
+}
+
+async function checkSession(request: NextRequest): Promise<SessionCheck> {
   const token = request.cookies.get("ldt_session")?.value;
-  if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return false;
+  if (!token || !/^[a-zA-Z0-9_-]{43}$/.test(token)) return "signed_out";
 
   try {
     // On Vercel the API service binding is available to route handlers. The
@@ -35,21 +48,24 @@ async function hasValidSession(request: NextRequest): Promise<boolean> {
         `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL ?? ""}`
       : process.env.API_BASE_URL ?? "http://127.0.0.1:8000";
     const endpoint = new URL("/api/v1/session", baseUrl);
-    if (process.env.VERCEL && endpoint.protocol !== "https:") return false;
+    if (process.env.VERCEL && endpoint.protocol !== "https:") return "unavailable";
     const response = await fetch(endpoint, {
       headers: { Accept: "application/json", Cookie: `ldt_session=${token}` },
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(sessionTimeoutMs),
     });
-    if (response.status !== 200) return false;
+    if (response.status === 401 || response.status === 403) return "signed_out";
+    if (response.status !== 200) return "unavailable";
 
     const payload: unknown = await response.json().catch(() => null);
-    if (!payload || typeof payload !== "object") return false;
+    if (!payload || typeof payload !== "object") return "unavailable";
     const session = payload as { user?: unknown; workspace?: unknown };
-    return Boolean(session.user && typeof session.user === "object" && session.workspace && typeof session.workspace === "object");
+    return session.user && typeof session.user === "object" && !Array.isArray(session.user)
+      && session.workspace && typeof session.workspace === "object" && !Array.isArray(session.workspace)
+      ? "valid" : "unavailable";
   } catch {
-    return false;
+    return "unavailable";
   }
 }
 
@@ -64,13 +80,16 @@ export async function proxy(request: NextRequest) {
     || pathname.startsWith("/artwork/") || pathname.startsWith("/images/")
     || publicComplianceFiles.has(pathname)
     || pathname === "/sign-in" || pathname === "/sign-in/recover"
+    || pathname === "/session-unavailable"
   ) return next();
 
   // Fixture mode is an explicit local-only development bypass. Vercel must
   // still validate the session even if an unsafe fixture flag is present.
   if (process.env.PRODUCT_API_MODE === "fixtures" && !process.env.VERCEL) return next();
 
-  if (!await hasValidSession(request)) return redirectToSignIn(request);
+  const session = await checkSession(request);
+  if (session === "signed_out") return redirectToSignIn(request);
+  if (session === "unavailable") return sessionUnavailable(request);
 
   const response = next();
   response.headers.set("Cache-Control", "no-store");

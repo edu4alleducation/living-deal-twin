@@ -15,6 +15,7 @@ const session = {
 };
 let backend: Server;
 let sessionReads: string[] = [];
+let unavailableValidSession = false;
 
 test.beforeAll(async () => {
   backend = createServer((request, response) => {
@@ -31,13 +32,20 @@ test.beforeAll(async () => {
         request.socket.destroy();
         return;
       }
+      if (cookie.includes("ldt_session=" + validToken) && unavailableValidSession) {
+        response.writeHead(503, { "Content-Type": "application/json" });
+        response.end(JSON.stringify({ error: { code: "session_unavailable", message: "Session check unavailable" } }));
+        return;
+      }
       const malformed = cookie.includes("ldt_session=" + "m".repeat(43));
-      const status = cookie.includes("ldt_session=" + validToken) || malformed ? 200
+      const malformedNested = cookie.includes("ldt_session=" + "n".repeat(43));
+      const status = cookie.includes("ldt_session=" + validToken) || malformed || malformedNested ? 200
         : cookie.includes("ldt_session=" + "u".repeat(43)) ? 503
         : cookie.includes("ldt_session=" + "r".repeat(43)) ? 302
         : cookie.includes("ldt_session=" + "b".repeat(43)) ? 403 : 401;
       response.writeHead(status, { "Content-Type": "application/json", ...(status === 302 ? { Location: "/api/v1/auth/feishu/start" } : {}) });
-      response.end(JSON.stringify(malformed ? {} : status === 200 ? session : { error: { code: "session_unavailable", message: "Sign in required" } }));
+      response.end(JSON.stringify(malformed ? {} : malformedNested ? { user: [], workspace: [] }
+        : status === 200 ? session : { error: { code: "session_unavailable", message: "Sign in required" } }));
       return;
     }
     response.writeHead(200, { "Content-Type": "application/json" });
@@ -55,7 +63,10 @@ test.afterAll(async () => {
   await new Promise<void>((resolve, reject) => backend.close(error => error ? reject(error) : resolve()));
 });
 
-test.beforeEach(() => { sessionReads = []; });
+test.beforeEach(() => {
+  sessionReads = [];
+  unavailableValidSession = false;
+});
 
 const protectedPaths = [
   "/", "/twins", "/twins/10000000-0000-4000-8000-000000000001?view=evidence",
@@ -94,20 +105,66 @@ test("root redirect works without JavaScript and keeps a chat deep link", async 
 });
 
 for (const [name, token] of [
-  ["forged or expired", "e"], ["revoked membership", "b"], ["backend error", "u"],
-  ["backend redirect", "r"], ["unreachable backend", "x"],
-  ["malformed backend response", "m"], ["backend timeout", "t"],
+  ["forged or expired", "e"], ["revoked membership", "b"],
 ]) {
-  test(`${name} sessions do not unlock protected pages`, async ({ request }) => {
+  test(`${name} sessions remain on the signed-out gate`, async ({ request }) => {
     const response = await request.get("/", {
       headers: { Cookie: `ldt_session=${token.repeat(43)}` }, maxRedirects: 0,
     });
     expect(response.status()).toBe(307);
     expect(new URL(response.headers().location, "http://127.0.0.1:3108").pathname).toBe("/sign-in");
+    expect(new URL(response.headers().location, "http://127.0.0.1:3108").searchParams.get("return_to")).toBe("/");
+    expect(response.headers()["cache-control"]).toContain("no-store");
     expect(await response.text()).not.toContain("workspace-rail");
     expect(sessionReads.length).toBeGreaterThan(0);
   });
 }
+
+test("malformed session cookies remain on the signed-out gate without a backend check", async ({ request }) => {
+  const response = await request.get("/", {
+    headers: { Cookie: "ldt_session=not-a-session-token" }, maxRedirects: 0,
+  });
+  expect(response.status()).toBe(307);
+  const location = new URL(response.headers().location, "http://127.0.0.1:3108");
+  expect(location.pathname).toBe("/sign-in");
+  expect(location.searchParams.get("return_to")).toBe("/");
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  expect(await response.text()).not.toContain("workspace-rail");
+  expect(sessionReads).toEqual([]);
+});
+
+const unavailableSessionCases = [
+  ["backend error", "u"], ["backend redirect", "r"], ["unreachable backend", "x"],
+  ["malformed backend response", "m"], ["malformed nested backend response", "n"], ["backend timeout", "t"],
+] as const;
+
+for (const [name, token] of unavailableSessionCases) {
+  test(`${name} session checks show the retry screen without private content`, async ({ request }) => {
+    const returnTo = "/twins/10000000-0000-4000-8000-000000000001?view=evidence";
+    const response = await request.get(returnTo, {
+      headers: { Cookie: `ldt_session=${token.repeat(43)}` }, maxRedirects: 0,
+    });
+    expect(response.status()).toBe(200);
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    const body = await response.text();
+    expect(body).toContain("暂时无法确认登录状态");
+    expect(body).toContain(`href="${returnTo}"`);
+    expect(body).not.toContain("workspace-rail");
+    expect(body).not.toContain("Private workspace");
+    expect(sessionReads).toEqual([`ldt_session=${token.repeat(43)}`]);
+  });
+}
+
+test("an unavailable RSC navigation does not put its RSC marker in the retry target", async ({ request }) => {
+  const response = await request.get("/twins/10000000-0000-4000-8000-000000000001?view=evidence&_rsc=auth-test", {
+    headers: { Cookie: `ldt_session=${"u".repeat(43)}` }, maxRedirects: 0,
+  });
+  expect(response.status()).toBe(200);
+  const body = await response.text();
+  expect(body).toContain('href="/twins/10000000-0000-4000-8000-000000000001?view=evidence"');
+  expect(body).not.toContain("_rsc=auth-test");
+  expect(body).not.toContain("workspace-rail");
+});
 
 test("authenticated requests are verified by the backend and cannot be publicly cached", async ({ request }) => {
   const response = await request.get("/", { headers: { Cookie: `ldt_session=${validToken}` } });
@@ -179,6 +236,67 @@ test("an unavailable browser session check hides the workspace and can be retrie
   await page.getByRole("button", { name: "重试", exact: true }).click();
   await expect(page.locator(".workspace-rail")).toBeVisible();
 });
+
+test("an unavailable session check rewrites to a safe retry screen and recovers at the original deep link", async ({ context, page }) => {
+  const target = "/twins/10000000-0000-4000-8000-000000000001?view=evidence";
+  await context.addCookies([{ name: "ldt_session", value: validToken, url: "http://127.0.0.1:3108" }]);
+  await page.route("**/twins**", async route => {
+    if (route.request().headers()["next-router-prefetch"] === "1") {
+      await route.abort();
+      return;
+    }
+    await route.continue();
+  });
+  unavailableValidSession = true;
+  try {
+    const response = await page.goto(target);
+    expect(response?.status()).toBe(200);
+    await expect(page).toHaveURL(`http://127.0.0.1:3108${target}`);
+    await expect(page.getByRole("heading", { name: "暂时无法确认登录状态" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "重试", exact: true })).toHaveAttribute("href", target);
+    await expect(page.locator(".workspace-rail, [data-page], .signal-main")).toHaveCount(0);
+    expect(await page.locator("body").textContent()).not.toContain("Private workspace");
+    expect((await context.cookies("http://127.0.0.1:3108")).find(cookie => cookie.name === "ldt_session")?.value).toBe(validToken);
+
+    unavailableValidSession = false;
+    await page.getByRole("link", { name: "重试", exact: true }).click();
+    await expect(page).toHaveURL(`http://127.0.0.1:3108${target}`);
+    await expect(page.locator(".workspace-rail")).toBeVisible();
+    await expect(page.locator('[data-page="/twins"]')).toBeVisible();
+    expect((await context.cookies("http://127.0.0.1:3108")).find(cookie => cookie.name === "ldt_session")?.value).toBe(validToken);
+
+    unavailableValidSession = true;
+    await page.getByRole("link", { name: "商机分身", exact: true }).click();
+    await expect(page).toHaveURL("http://127.0.0.1:3108/twins");
+    await expect(page.getByRole("heading", { name: "暂时无法确认登录状态" })).toBeVisible();
+    await expect(page.locator(".workspace-rail, [data-page], .signal-main")).toHaveCount(0);
+    expect(await page.locator("body").textContent()).not.toContain("Private workspace");
+    expect((await context.cookies("http://127.0.0.1:3108")).find(cookie => cookie.name === "ldt_session")?.value).toBe(validToken);
+
+    unavailableValidSession = false;
+    await page.getByRole("link", { name: "重试", exact: true }).click();
+    await expect(page).toHaveURL("http://127.0.0.1:3108/twins");
+    await expect(page.locator(".workspace-rail")).toBeVisible();
+  } finally {
+    unavailableValidSession = false;
+  }
+});
+
+for (const [name, returnTo] of [
+  ["an external URL", "https://evil.example/private"],
+  ["a protocol-relative URL", "//evil.example/private"],
+  ["the retry page itself", "/session-unavailable?return_to=%2F"],
+] as const) {
+  test(`the retry screen sanitizes ${name}`, async ({ request }) => {
+    const response = await request.get(`/session-unavailable?return_to=${encodeURIComponent(returnTo)}`, { maxRedirects: 0 });
+    expect(response.status()).toBe(200);
+    const body = await response.text();
+    expect(body).toContain('href="/"');
+    expect(body).not.toMatch(/href="(?:https?:)?\/\/evil\.example/);
+    expect(body).not.toContain('href="/session-unavailable');
+    expect(body).not.toContain("workspace-rail");
+  });
+}
 
 test("retained compliance content is removed when a later navigation requires login", async ({ context, page }) => {
   await context.addCookies([{ name: "ldt_session", value: validToken, url: "http://127.0.0.1:3108" }]);
