@@ -374,15 +374,45 @@ a.messageFile {
   box-shadow: 0 0 1rem #63abff45;
 }
 
-.enquiry { margin-top: .6rem; white-space: normal; }
-.enquiry a { display: block; margin-top: .3rem; color: #95caff; text-decoration: underline; }
-.enquiry form, .enquiry label { display: grid; gap: .4rem; }
-.enquiry input { width: 100%; min-width: 0; }
-.enquiry form button { justify-self: start; }
+.enquiry { display: grid; gap: .75rem; margin-top: .95rem; white-space: normal; }
+.enquiry a { justify-self: start; color: #b5d7fa; text-decoration: underline; text-underline-offset: .18em; }
+.enquiry form { display: grid; gap: .95rem; }
+.enquiry label, .enquiryIdentity, .enquiryRequirements { display: grid; gap: .35rem; }
+.enquiry label { font-weight: 650; }
+.enquiry label input { width: 100%; min-width: 0; min-height: 2.65rem; font-weight: 400; }
+.enquiryIdentity p { color: #b9cbe0; }
 .enquiry ul { padding-inline-start: 1.2rem; list-style: disc; }
-.enquiryChecks { display: flex; flex-wrap: wrap; gap: .35rem .7rem; }
-.enquiryChecks span { padding: .12rem .45rem; border-radius: .35rem; background: #25384e; }
+.enquiryRequirements li + li { margin-top: .25rem; }
+.enquiryChecks { display: flex; flex-wrap: wrap; gap: .4rem .6rem; }
+.enquiryChecks span { padding: .18rem .55rem; border-radius: .4rem; background: #25384e; }
 .enquiryChecks span[data-pending] { color: #ffd477; }
+.enquiryActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .75rem 1rem;
+  padding-top: .9rem;
+  border-top: 1px solid #90b5d433;
+}
+.enquiryActions .enquiryConfirm {
+  min-height: 2.75rem;
+  max-width: 100%;
+  padding: .5rem 1.1rem;
+  border: 1px solid #c7e7ff;
+  border-radius: .65rem;
+  background: #a7d6ff;
+  color: #102945;
+  font-weight: 700;
+}
+.enquiryActions .enquiryConfirm:enabled { box-shadow: 0 0 .95rem #6bb7ff59; }
+.enquiryActions .enquiryConfirm:hover:enabled {
+  background: #c4e7ff;
+  box-shadow: 0 0 1.2rem #6bb7ff80;
+}
+.enquiryActions .enquiryConfirm:focus-visible, .enquiry a:focus-visible {
+  outline: 2px solid #d9efff;
+  outline-offset: 3px;
+}
 
 .homeConversation .composer {
   padding: .65rem .8rem;

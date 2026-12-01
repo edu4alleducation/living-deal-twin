@@ -23,6 +23,7 @@ export function ChatEnquiryReview({ fileId, onApproved }: { fileId: string; onAp
   const verified = findings.filter(item => item.status === "met").length;
   const unmet = findings.filter(item => item.status === "not_met").length;
   const pending = findings.length - verified - unmet - findings.filter(item => item.status === "not_applicable").length;
+  const source = <a href={`/files?selected=${encodeURIComponent(fileId)}`}>查看询盘原件</a>;
   useEffect(() => {
     let current = true;
     void Promise.all([productApi.getWorkspaceFile(fileId), productApi.getSession()]).then(([result, session]) => {
@@ -62,10 +63,12 @@ export function ChatEnquiryReview({ fileId, onApproved }: { fileId: string; onAp
     {!file && !error && <p role="status">正在读取询盘评估…</p>}
     {approvedDeal && <button type="button" onClick={() => onApproved(approvedDeal)}>打开商机对话</button>}
     {draft?.status === "ready" && <form onSubmit={event => { event.preventDefault(); void approve(); }}>
-      <label>商机名称<input value={title} maxLength={500} required disabled={saving} readOnly={!writable}
-        onChange={event => setTitle(event.target.value)} /></label>
-      <p>{[draft.buyer, draft.market && regionLabel(draft.market)].filter(Boolean).join(" · ")}</p>
-      {!!draft.requirements?.length && <div><strong>买方要求</strong>
+      <div className={styles.enquiryIdentity}>
+        <label>商机名称<input value={title} maxLength={500} required disabled={saving} readOnly={!writable}
+          onChange={event => setTitle(event.target.value)} /></label>
+        {(draft.buyer || draft.market) && <p>{[draft.buyer, draft.market && regionLabel(draft.market)].filter(Boolean).join(" · ")}</p>}
+      </div>
+      {!!draft.requirements?.length && <div className={styles.enquiryRequirements}><strong>买方要求</strong>
         <ul>{draft.requirements.map((requirement, index) => <li key={index}>{requirement}</li>)}</ul>
       </div>}
       {(verified > 0 || pending > 0 || unmet > 0) && <p className={styles.enquiryChecks} aria-label="核验概况">
@@ -73,9 +76,14 @@ export function ChatEnquiryReview({ fileId, onApproved }: { fileId: string; onAp
         {pending > 0 && <span data-pending>待核验 {pending} 项</span>}
         {unmet > 0 && <span data-pending>未满足 {unmet} 项</span>}
       </p>}
-      {writable && <button type="submit" disabled={saving || !title.trim()}>{saving ? "正在创建商机…" : "确认创建商机"}</button>}
+      <div className={styles.enquiryActions}>
+        {writable && <button className={styles.enquiryConfirm} type="submit" disabled={saving || !title.trim()}>
+          {saving ? "正在创建商机…" : "确认创建商机"}
+        </button>}
+        {source}
+      </div>
       {saving && <p role="status">正在保存并核对创建结果。</p>}
     </form>}
-    <a href={`/files?selected=${encodeURIComponent(fileId)}`}>查看询盘原件</a>
+    {draft?.status !== "ready" && source}
   </div>;
 }
