@@ -781,6 +781,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/trade/{check}/evidence/{document_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Shipment Trade */
+        get: operations["preview_shipment_trade_api_v1_deals__deal_id__delivery_trade__check__evidence__document_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/documents": {
         parameters: {
             query?: never;
@@ -4320,6 +4337,25 @@ export interface components {
             /** Slots */
             slots: components["schemas"]["TestSlot"][];
         };
+        /** ShipmentTradePreview */
+        ShipmentTradePreview: {
+            /** Can Accept */
+            can_accept: boolean;
+            /** Commodity Code */
+            commodity_code?: string | null;
+            /** Page Indexes */
+            page_indexes: number[];
+            /** Responsible Party */
+            responsible_party?: string | null;
+            /** Review Basis */
+            review_basis?: string | null;
+            /** Shipment */
+            shipment?: string | null;
+            /** Valid Until */
+            valid_until?: string | null;
+            /** Warning */
+            warning?: string | null;
+        };
         /** SignInResult */
         SignInResult: {
             /** Return To */
@@ -6832,6 +6868,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_shipment_trade_api_v1_deals__deal_id__delivery_trade__check__evidence__document_id__preview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                check: "market_export" | "market_import";
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ShipmentTradePreview"];
                 };
             };
             /** @description Validation Error */

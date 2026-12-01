@@ -538,3 +538,63 @@ test("buyer identity shows the registration fields and approves the saved PDF in
   await expect(page.getByRole("heading", { name: "已核对", exact: true })).toBeVisible();
   await expect(page.getByText("买方身份核实已复核通过。")).toBeVisible();
 });
+
+for (const [check, label, partyLabel] of [
+  ["market_import", "进口合规", "进口申报方"],
+  ["market_export", "出口合规", "出口方"],
+]) {
+  test(`${label} opens the inline one-click review after uploading a PDF`, async ({ page }) => {
+    const dealId = "10000000-0000-4000-8000-000000000001";
+    const chatId = "00000000-0000-4000-8000-000000000321";
+    const docId = "00000000-0000-4000-8000-000000000347";
+    const root = `**/api/v1/deals/${dealId}/delivery`;
+    let revision = 1;
+    const delivery = () => ({
+      revision, phase: "review", record: {}, blockers: revision === 3 ? [] : [label],
+      trade_reviews: revision === 2 ? [{ key: check, document_id: docId, filename: "Trade.pdf" }] : [],
+    });
+    const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [{
+      role: "assistant", channel: "web", position: revision,
+      content: revision === 3 ? `${label}已复核通过。` : "资料待复核。",
+      details: { revision, sections: [{ label: revision === 3 ? "已核对" : "待处理", text: `• ${label}` }] },
+    }] });
+    await page.route(root, route => route.fulfill({ json: delivery() }));
+    await page.route(root + `/trade/${check}/evidence/${docId}/preview`, route => route.fulfill({
+      json: { commodity_code: "841370", responsible_party: "Example Company Ltd.", shipment: "P100 pump",
+        review_basis: "Filing documents reviewed.", page_indexes: [0], can_accept: true },
+    }));
+    await page.route(root + `/trade/${check}/decision`, route => {
+      expect(route.request().postDataJSON()).toEqual({ base_revision: 2, document_id: docId, decision: "accept" });
+      revision = 3;
+      return route.fulfill({ json: delivery() });
+    });
+    const thread = `**/api/v1/chat/conversations/${chatId}`;
+    await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
+    await page.route(thread, route => route.fulfill({ json: feed() }));
+    await page.route(thread + "/messages", route => {
+      expect(route.request().postData()).toContain(label);
+      expect(route.request().postData()).toContain("Trade.pdf");
+      revision = 2;
+      return route.fulfill({ status: 202, json: feed() });
+    });
+    await page.route(thread + "/task-guidance?*", route => route.fulfill({
+      json: { text: "请确认从 PDF 提取的资料与本批货物一致。" },
+    }));
+
+    await page.goto(`/?deal=${dealId}`);
+    await page.getByRole("button", { name: label, exact: true }).click();
+    const composer = page.getByRole("group", { name: "消息编辑器" });
+    await composer.locator('input[type="file"]').setInputFiles({
+      name: "Trade.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4"),
+    });
+    await composer.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(composer.getByText("商品编码：841370")).toBeVisible();
+    await expect(composer.getByText(`${partyLabel}：Example Company Ltd.`)).toBeVisible();
+    await expect(composer.getByRole("link", { name: "贸易资料 · 第 1 页" }))
+      .toHaveAttribute("href", `/api/v1/deals/${dealId}/documents/${docId}/file#page=1`);
+    await expect(page.getByLabel("核对依据与结论")).toHaveCount(0);
+    await composer.getByRole("button", { name: "复核通过", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "已核对", exact: true })).toBeVisible();
+    await expect(page.getByText(`${label}已复核通过。`)).toBeVisible();
+  });
+}

@@ -19,6 +19,7 @@ from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal, require_editor, require_revision
 
+ShipmentCheck = Literal["market_export", "market_import"]
 TradeCheck = Literal["market_export", "market_import", "counterparty_identity"]
 REVIEW_CHECKS = ("market_export", "market_import", "counterparty_identity")
 SOURCE_SYSTEM = "trade_review_pdf"
@@ -27,6 +28,107 @@ REGISTRATION = re.compile(
     r"(?im)^[ \t]*(?:registration (?:number|id)|LEI|登记编号|注册编号)[ \t]*[:：][ \t]*([^\n]+)"
 )
 INACTIVE_REGISTRATION = re.compile(r"\b(?:expired|revoked|withdrawn|dissolved)\b|已过期|已撤销|已注销|已吊销", re.I)
+
+CODE_FIELD = re.compile(
+    r"(?im)^[ \t]*(?:commodity code|HS(?: code)?|tariff (?:code|classification)|商品编码|税则号列)"
+    r"[ \t]*[:：][ \t]*([0-9]{6,12}|[0-9]{4}(?:[ .-]?[0-9]{2}){1,4})[.。]?[ \t]*$"
+)
+SHIPMENT_FIELD = re.compile(r"(?im)^[ \t]*(?:shipment|goods|shipment scope|货物|本批货物)[ \t]*[:：][ \t]*(.+)$")
+PARTY_FIELDS = {
+    "market_export": re.compile(r"(?im)^[ \t]*(?:exporter|export declarant|出口方|出口申报方)[ \t]*[:：][ \t]*(.+)$"),
+    "market_import": re.compile(r"(?im)^[ \t]*(?:importer(?: of record)?|import declarant|进口方|进口申报方)[ \t]*[:：][ \t]*(.+)$"),
+}
+REVIEW_FIELD = re.compile(
+    r"(?im)^[ \t]*(?:(?:review (?:result|conclusion)|broker (?:review|conclusion)|复核结论|报关行意见)"
+    r"[ \t]*[:：][ \t]*(.+)|"
+    r"(reviewed by [^\n]*|[^\n.]*accepted the declaration handover[^.\n]*\.?)[^\n]*)$"
+)
+CLEARED_RESTRICTION = re.compile(
+    r"\b(?:no (?:additional )?(?:licen[cs]es?|permits?) (?:(?:is|are) )?required|"
+    r"not (?:prohibited|subject to approval))\b|无(?:需|须)(?:申请|办理|提供|提交)",
+    re.I,
+)
+OPEN_REVIEW = re.compile(
+    r"\b(?:pending|unconfirmed|incomplete|under review|not yet|to be confirmed|not (?:issued|approved|verified|reviewed)|"
+    r"still (?:needs?|requires?)|missing (?:[\w-]+ ){0,3}(?:licen[cs]e|permit)|"
+    r"permit applications?|(?:licen[cs]e|permit) (?:is )?required|requires? (?:an? )?(?:licen[cs]e|permit)|"
+    r"prohibited|not eligible|rejected|denied|cannot|subject to approval)\b|"
+    r"待确认|待复核|待审批|待补|尚未|禁止|不通过|未通过|未获|需(?:要)?(?:申请|办理|提供|提交)",
+    re.I,
+)
+TRADE_INACTIVE = re.compile(r"\b(?:expired|revoked|withdrawn)\b|已过期|已吊销", re.I)
+TRADE_EXPIRY = re.compile(
+    r"(?:valid until|expires on|expiry date|有效期至)\s*[:：]?\s*(\d{4}-\d{2}-\d{2})", re.I,
+)
+
+
+class ShipmentTradePreview(StrictModel):
+    commodity_code: str | None = None
+    responsible_party: str | None = None
+    shipment: str | None = None
+    review_basis: str | None = None
+    page_indexes: list[int]
+    valid_until: datetime | None = None
+    can_accept: bool
+    warning: str | None = None
+
+
+def _declared_expiry(text: str) -> datetime | None:
+    try:
+        return min(
+            (datetime.combine(date.fromisoformat(value), time.max, UTC) for value in TRADE_EXPIRY.findall(text)),
+            default=None,
+        )
+    except ValueError as exc:
+        raise APIError(422, "trade_evidence_expiry_invalid", "请核对文件中的有效期。") from exc
+
+
+def _shipment_preview(parsed: ParsedEvidence, key: ShipmentCheck, now: datetime) -> ShipmentTradePreview:
+    def unique(pattern: re.Pattern, *, code: bool = False) -> tuple[str | None, int | None]:
+        values: dict[str, tuple[str, int]] = {}
+        for index, page in parsed.pages:
+            for match in pattern.finditer(page):
+                value = " ".join(match[match.lastindex or 0].split())
+                if code:
+                    value = re.sub(r"[ .-]", "", value)
+                if 0 < len(value) <= 500:
+                    values.setdefault(value.casefold(), (value, index))
+        return next(iter(values.values())) if len(values) == 1 else (None, None)
+
+    code, code_page = unique(CODE_FIELD, code=True)
+    party, party_page = unique(PARTY_FIELDS[key])
+    shipment, shipment_page = unique(SHIPMENT_FIELD)
+    basis, basis_page = unique(REVIEW_FIELD)
+    text = parsed.passage or ""
+    expiry = None
+    warning = None
+    if parsed.incomplete_pages or not text:
+        warning = "部分页面无法读取，请重新上传清晰的 PDF。"
+    elif TRADE_INACTIVE.search(text):
+        warning = "资料标明已过期或撤销，请上传有效资料。"
+    else:
+        try:
+            expiry = _declared_expiry(text)
+        except APIError as exc:
+            warning = exc.message
+        if expiry and expiry <= now:
+            warning = "资料已过有效期，请上传有效资料。"
+    if warning is None:
+        missing = [
+            label for value, label in [
+                (code, "唯一的商品编码"), (party, "出口方" if key == "market_export" else "进口申报方"),
+                (shipment, "本批货物"), (basis, "书面复核结论"),
+            ] if not value
+        ]
+        if OPEN_REVIEW.search(CLEARED_RESTRICTION.sub("", text)):
+            warning = "资料提到尚待核对的事项或许可要求，请上传写明处理结果的资料。"
+        elif missing:
+            warning = f"资料缺少明确的{'、'.join(missing)}，请补充后上传。"
+    return ShipmentTradePreview(
+        commodity_code=code, responsible_party=party, shipment=shipment, review_basis=basis,
+        page_indexes=sorted({page for page in (code_page, party_page, shipment_page, basis_page) if page is not None}),
+        valid_until=expiry, can_accept=warning is None, warning=warning,
+    )
 
 
 class BuyerRegistrationPreview(StrictModel):
@@ -170,11 +272,21 @@ def _buyer_registration(db: Session, deal: Deal, parsed: ParsedEvidence):
 
 
 def registration_preview(db: Session, deal: Deal, document_id: UUID) -> BuyerRegistrationPreview:
-    finding = next((item for item in _findings(db, deal) if item.check_key == "counterparty_identity"), None)
+    doc = _pending_document(db, deal, "counterparty_identity", document_id)
+    return _registration_preview(db, deal, parse_enquiry_pdf(doc.local_bytes or b""))
+
+
+def shipment_preview(db: Session, deal: Deal, key: ShipmentCheck, document_id: UUID) -> ShipmentTradePreview:
+    doc = _pending_document(db, deal, key, document_id)
+    return _shipment_preview(parse_enquiry_pdf(doc.local_bytes or b""), key, utc_now())
+
+
+def _pending_document(db: Session, deal: Deal, key: TradeCheck, document_id: UUID) -> EvidenceDocument:
+    finding = next((item for item in _findings(db, deal) if item.check_key == key), None)
     doc = _document(db, deal, finding) if finding else None
     if not doc or doc.id != document_id or doc.review_state != "pending":
         raise APIError(409, "trade_evidence_changed", "资料已更新，请重新查看后复核。")
-    return _registration_preview(db, deal, parse_enquiry_pdf(doc.local_bytes or b""))
+    return doc
 
 
 def _registration_preview(db: Session, deal: Deal, parsed: ParsedEvidence) -> BuyerRegistrationPreview:
@@ -218,7 +330,7 @@ def submit(
     verified = bool(registration and registration.can_accept and _can_review(actor, deal))
     explanation = (
         "新资料待复核。请核对买方法定名称和登记编号。"
-        if registration else "新资料待复核。请核对商品编码、适用范围及许可证或限制。"
+        if registration else "已收到贸易资料，等待确认书面核对结果。"
     )
     quote = parsed.pages[0][1][:650]
     if registration:
@@ -268,7 +380,10 @@ def review(
     reason = (reason or "").strip()
     accepted = decision == "accept"
     buyer_acceptance = accepted and key == "counterparty_identity"
-    if not reason and not buyer_acceptance:
+    sourced_trade_acceptance = (
+        accepted and not buyer_acceptance and not reason and commodity_code is None and valid_until is None
+    )
+    if not reason and not (buyer_acceptance or sourced_trade_acceptance):
         raise APIError(422, "trade_reason_required", "请记录核对结论和依据。")
 
     now = utc_now()
@@ -294,6 +409,16 @@ def review(
             pages = f"第 {name_page + 1} 页" if name_page == number_page else f"第 {name_page + 1}、{number_page + 1} 页"
             reason = f"已核对《{doc.filename}》{pages}的法定名称 {name} 和登记编号。"
         explanation = f"人工复核通过 · 买方登记编号 {number} · {reason}"
+    elif sourced_trade_acceptance:
+        preview = _shipment_preview(parse_enquiry_pdf(doc.local_bytes or b""), key, now)
+        if not preview.can_accept:
+            raise APIError(422, "trade_preview_incomplete", preview.warning or "请上传完整的贸易资料。")
+        valid_until = preview.valid_until
+        pages = "、".join(str(index + 1) for index in preview.page_indexes)
+        explanation = (
+            f"复核通过 · 商品编码 {preview.commodity_code} · 《{doc.filename}》第 {pages} 页 · "
+            f"{preview.responsible_party} · {preview.shipment} · {preview.review_basis}"
+        )
     elif accepted:
         if valid_until and valid_until <= now:
             raise APIError(422, "trade_evidence_expired", "资料已过有效期。")
@@ -305,22 +430,12 @@ def review(
         if not re.search(pattern, parsed.passage or ""):
             raise APIError(422, "trade_code_unsupported", "资料中找不到该商品编码，请核对后重试。")
         text = parsed.passage or ""
-        if re.search(r"\b(?:expired|revoked|withdrawn)\b|已过期|已吊销", text, re.I):
+        if TRADE_INACTIVE.search(text):
             raise APIError(422, "trade_evidence_expired", "资料标明已过期或撤销。")
-        try:
-            declared_expiry = [
-                datetime.combine(date.fromisoformat(value), time.max, UTC)
-                for value in re.findall(
-                    r"(?:valid until|expires on|expiry date|有效期至)\s*[:：]?\s*(\d{4}-\d{2}-\d{2})",
-                    text, re.I,
-                )
-            ]
-        except ValueError as exc:
-            raise APIError(422, "trade_evidence_expiry_invalid", "请核对文件中的有效期。") from exc
-        if declared_expiry:
-            valid_until = min([*declared_expiry, *([valid_until] if valid_until else [])])
-            if valid_until <= now:
-                raise APIError(422, "trade_evidence_expired", "资料已过有效期。")
+        if declared_expiry := _declared_expiry(text):
+            valid_until = min(declared_expiry, valid_until) if valid_until else declared_expiry
+        if valid_until and valid_until <= now:
+            raise APIError(422, "trade_evidence_expired", "资料已过有效期。")
         explanation = f"人工复核通过 · 商品编码 {code} · {reason}"
     else:
         explanation = f"人工复核未通过 · {reason}"

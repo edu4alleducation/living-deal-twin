@@ -328,8 +328,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
             if CHECK_LABELS[review.key] == task and review.filename:
                 if review.key == "counterparty_identity":
                     return "请核对登记资料中的买方名称和登记编号。"
-                return (f"已收到《{review.filename}》。请复核其中是否列明{fields}。\n"
-                        "有复核权限的成员可在对话里填写依据并记录结果。")
+                return "请确认从 PDF 提取的资料与本批货物一致。"
         guidance = f"上传{document}，列明{fields}。"
         reason = item.explanation if item else ""
         if len(reason) <= 160:
@@ -430,7 +429,7 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
             guidance = "" if details["finding_status"] == "met" else " 点击「买方身份核实」查看资料。"
             return AssistantReply(result.explanation + guidance, details)
         item = next(row for row in updated.trade_reviews if row.key == key)
-        return AssistantReply(f"已提交{task}资料，等待人工复核。", {
+        return AssistantReply(f"已收到{task}资料。请查看从 PDF 提取的核对信息。", {
             "deal_id": str(deal.id), "revision": updated.revision,
             "finding_status": "pending_review",
             "sources": [{"label": filename, "url": f"/api/v1/deals/{deal.id}/documents/{item.document_id}/file"}],

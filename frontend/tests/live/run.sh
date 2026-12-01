@@ -147,11 +147,11 @@ from tests.test_feishu import _text_pdf
 
 directory = Path(sys.argv[1])
 for name, text in {
-    "export": "Origin broker review of the equipment. Commodity code 841370.",
-    "import": "Destination broker review of the equipment. Commodity code 841370.",
-    "replacement": "Correction: importer still needs a licence. Commodity code 841370.",
+    "export": ["Exporter: Hualan Pump Systems Ltd.", "Review conclusion: Export filing reviewed."],
+    "import": ["Importer: Elbe Wassertechnik GmbH", "Review conclusion: Broker confirmed the importer."],
+    "replacement": ["Importer: Elbe Wassertechnik GmbH", "Correction: importer still needs a licence."],
 }.items():
-    (directory / f"{name}.pdf").write_bytes(_text_pdf([text]))
+    (directory / f"{name}.pdf").write_bytes(_text_pdf(["Commodity code: 841370", "Shipment: P100 pump", *text]))
 PY
 run_browser_tests --grep "$trade_test"
 

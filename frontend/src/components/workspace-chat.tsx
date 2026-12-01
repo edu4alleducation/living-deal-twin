@@ -11,7 +11,7 @@ import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { Icon } from "./ui";
 import { DealChatActions } from "./deal-chat-actions";
-import { TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
+import { ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
 import { RequirementReviewForm } from "./twin-detail-sections";
 import { useSession } from "./app-shell";
 import { ReplyBody, ReplyChoices, ReplySources, type ReplyChoice } from "./workspace-chat-reply";
@@ -256,9 +256,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const newsReview = selectedFinding && delivery?.waivable_risks?.[selectedFinding] ? selectedFinding : null;
   const requirementReview = requirementDetail?.requirements.find(item =>
     item.review_status === "proposed" && task === `买方要求待审核：${item.label}`);
-  const tradeReview = delivery?.trade_reviews?.find(item => item.document_id &&
-    item.key === tradeTaskKeys[task as keyof typeof tradeTaskKeys]);
+  const tradeKey = tradeTaskKeys[task as keyof typeof tradeTaskKeys];
+  const tradeReview = delivery?.trade_reviews?.find(item => item.document_id && item.key === tradeKey);
   const registrationDocument = tradeReview?.key === "counterparty_identity" ? tradeReview.document_id : null;
+  const shipmentDocument = tradeKey !== "counterparty_identity" ? tradeReview?.document_id : null;
   const canReviewTrade = session?.role === "owner" ||
     (session?.role === "editor" && session.user.id === delivery?.trade_reviewer_id);
   const advance = !deliveryError && session?.role && session.role !== "viewer" && delivery
@@ -277,7 +278,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
   const replying = busy || Boolean(feed?.items.some(item => item.pending));
   const fresh = !dealId && !savedId;
-  const tradeReviewForm = dealId && delivery && threadId && !reportDelay && tradeReview && canReviewTrade && (
+  const tradeReviewForm = dealId && delivery && threadId && !reportDelay && registrationDocument && tradeReview && canReviewTrade && (
     <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}
       revision={delivery.revision} canUpload={false} canReview inline
       onEvidence={id => window.open(`/api/v1/deals/${dealId}/documents/${id}/file`, "_blank", "noopener,noreferrer")}
@@ -291,13 +292,15 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
 
   async function approveTask() {
     if (!dealId || !delivery || !threadId || replying) return;
+    const tradeDocument = tradeReview?.document_id;
     const approval = screeningCheck
       ? () => productApi.approveScreening(dealId, { base_revision: delivery.revision, check: screeningCheck })
       : newsReview ? () => productApi.acceptDeliveryRisk(dealId, {
         base_revision: delivery.revision, finding_id: newsReview, reason: "在商机对话中批准继续。",
-      }) : registrationDocument && canReviewTrade ? () => productApi.decideTradeEvidence(dealId, "counterparty_identity", {
-        base_revision: delivery.revision, document_id: registrationDocument, decision: "accept",
-      }) : null;
+      }) : tradeReview && tradeDocument && canReviewTrade
+        ? () => productApi.decideTradeEvidence(dealId, tradeReview.key, {
+          base_revision: delivery.revision, document_id: tradeDocument, decision: "accept",
+        }) : null;
     if (!approval) return;
     setBusy(true);
     setError("");
@@ -436,7 +439,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       setDraft("");
       onEndInspectionReport?.();
       setFile(null);
-      setTask("");
+      if (!file || prompt || !tradeKey || tradeKey === "counterparty_identity") setTask("");
       request.current = null;
     } catch (reason) {
       setError(actionText(reason));
@@ -645,7 +648,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       }}>取消报告</button>
     </div>}
     <div className={styles.composer} role="group" aria-label="消息编辑器">
-      {task && threadId && !reportDelay && <SelectedTask key={task} threadId={threadId} task={task}
+      {task && threadId && !reportDelay && <SelectedTask key={`${task}:${shipmentDocument ?? ""}`} threadId={threadId} task={task}
         guidanceId={taskGuidanceId} disabled={replying}
         onViewFinding={openFinding(task)}
         onApprove={(screeningCheck || newsReview) && session?.role === "owner" ? () => void approveTask() : undefined}
@@ -658,6 +661,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           key={`${dealId}:${registrationDocument}`} dealId={dealId} documentId={registrationDocument}
           busy={replying} onApprove={canReviewTrade ? () => void approveTask() : undefined}
           onRemove={() => { request.current = null; setTask(""); }} fallback={tradeReviewForm} />}
+        {dealId && shipmentDocument && (tradeKey === "market_export" || tradeKey === "market_import") &&
+          <ShipmentTradeReview key={shipmentDocument} dealId={dealId}
+            check={tradeKey} documentId={shipmentDocument} filename={tradeReview?.filename}
+            busy={replying || Boolean(file) || Boolean(revision && delivery && delivery.revision < revision)}
+            onApprove={canReviewTrade ? () => void approveTask() : undefined} />}
       </SelectedTask>}
       <form className={styles.messageForm} onSubmit={event => { event.preventDefault(); void send(); }}>
         {file && <div className={styles.attachment}>{file.name}
@@ -699,7 +707,6 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </button>}
       </form>
     </div>
-    {!registrationDocument && tradeReviewForm && <div className={styles.taskReviewPanel}>{tradeReviewForm}</div>}
     {dealId && !reportDelay && (advance && onViewDeal || shortcut) && <div className={styles.shortcuts}>
       {advance && onViewDeal ? <button type="button" className={styles.advance}
         onClick={() => onViewDeal("delivery")}>{advance}</button>

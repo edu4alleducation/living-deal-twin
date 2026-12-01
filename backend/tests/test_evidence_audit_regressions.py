@@ -455,6 +455,10 @@ def test_trade_review_is_evidence_bound_and_reopens_approval(webhooks):
             review(db, ACTOR, twin.id, twin.revision, "market_export", candidate.document_id,
                    "accept", "Proof expired yesterday", "841370", utc_now() - timedelta(days=1))
         assert expired.value.code == "trade_evidence_expired"
+        with pytest.raises(APIError) as incomplete:
+            review(db, ACTOR, twin.id, twin.revision, "market_export", candidate.document_id,
+                   "accept", None, None, None)
+        assert incomplete.value.code == "trade_preview_incomplete"
         with pytest.raises(APIError) as wrong_scope:
             review(db, ACTOR, twin.id, twin.revision, "market_import", candidate.document_id,
                    "accept", "This was for export", "841370", None)
@@ -482,6 +486,10 @@ def test_trade_review_is_evidence_bound_and_reopens_approval(webhooks):
         assert result.phase == "review"
         assert result.blockers == ["进口合规"]
         candidate = next(item for item in result.trade_reviews if item.key == "market_import")
+        with pytest.raises(APIError) as permit:
+            review(db, ACTOR, twin.id, twin.revision, "market_import", candidate.document_id,
+                   "accept", None, None, None)
+        assert permit.value.code == "trade_preview_incomplete"
         rejected = review(db, ACTOR, twin.id, twin.revision, "market_import", candidate.document_id,
                           "reject", "Licence is still missing", None, None)
         assert rejected.blockers == ["进口合规"]
@@ -531,8 +539,11 @@ def test_trade_review_http_notifies_the_original_feishu_thread(webhooks):
     assert owner
     assert all(item["assignee_name"] == owner for item in current["packet"]["items"]
                if item["label"] in ("进口合规", "出口合规"))
-    for key, text in [("market_export", "Origin review"), ("market_import", "Destination review")]:
-        document = _text_pdf([f"{text}, P100 pump, commodity code 841370."])
+    for key, party in [("market_export", "Exporter"), ("market_import", "Importer")]:
+        document = _text_pdf([
+            "Shipment: P100 pump", "Commodity code: 8413.70",
+            f"{party}: Example Company Ltd.", "Review conclusion: Filing documents reviewed. No permit required.",
+        ])
         post = client.post(f"{path}/trade/{key}/evidence",
                            files={"file": (f"{key}.pdf", document, "application/pdf")},
                            data={"base_revision": current["revision"]})
@@ -540,11 +551,17 @@ def test_trade_review_http_notifies_the_original_feishu_thread(webhooks):
         assert_card("报价核验待完成", owner, "核对贸易资料", "?view=trade")
         current = post.json()
         item = next(item for item in current["trade_reviews"] if item["key"] == key)
-        decision = {
-            "base_revision": current["revision"], "document_id": item["document_id"],
-            "decision": "accept", "reason": f"{text} confirms applicable restrictions are resolved",
-            "commodity_code": "841370",
+        endpoint = f"{path}/trade/{key}/evidence/{item['document_id']}/preview"
+        preview = client.get(endpoint)
+        assert preview.status_code == 200
+        assert preview.json() == {
+            "commodity_code": "841370", "responsible_party": "Example Company Ltd.",
+            "shipment": "P100 pump", "review_basis": "Filing documents reviewed. No permit required.",
+            "page_indexes": [0], "valid_until": None, "can_accept": True, "warning": None,
         }
+        other = "market_export" if key == "market_import" else "market_import"
+        assert client.get(endpoint.replace(key, other)).status_code == 409
+        decision = {"base_revision": current["revision"], "document_id": item["document_id"], "decision": "accept"}
         stale = client.post(f"{path}/trade/{key}/decision", json={
             **decision, "base_revision": current["revision"] - 1,
         })

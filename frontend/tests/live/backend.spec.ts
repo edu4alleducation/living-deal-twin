@@ -379,9 +379,9 @@ test("quote opens after both trade reviews and closes on a new submission", asyn
     const review = page.locator("details").filter({ has: page.locator("summary").getByText(new RegExp(`^${label}`)) });
     await review.locator("summary").click();
     await review.getByLabel(`上传${label} PDF`).setInputFiles(path.join(fixtures, name));
-    await expect(review.getByRole("button", { name, exact: true })).toBeVisible();
-    await review.getByLabel("资料中的 HS 或商品编码").fill("841370");
-    await review.getByLabel("核对依据与结论").fill("已核对报关行对本票货物和适用限制的书面意见。");
+    await expect(review.getByRole("link", { name: "贸易资料 · 第 1 页" })).toBeVisible();
+    await expect(review.getByText("商品编码：841370")).toBeVisible();
+    await expect(review.getByRole("textbox")).toHaveCount(0);
     await review.getByRole("button", { name: "复核通过", exact: true }).click();
     await expect(review.locator("summary")).toContainText("已核对");
   }
@@ -389,7 +389,9 @@ test("quote opens after both trade reviews and closes on a new submission", asyn
   await expect(page.getByRole("button", { name: "确认买方已接受", exact: true })).toBeEnabled();
   await page.getByLabel("上传进口贸易资料 PDF").setInputFiles(path.join(fixtures, "replacement.pdf"));
   await expect(approve).toBeDisabled();
-  await expect(page.getByRole("button", { name: "replacement.pdf", exact: true })).toBeVisible();
+  await expect(page.getByText("replacement.pdf", { exact: true }).first()).toBeVisible();
+  await expect(page.getByText("资料提到尚待核对的事项或许可要求，请上传写明处理结果的资料。")).toBeVisible();
+  await expect(page.getByRole("button", { name: "复核通过", exact: true })).toHaveCount(0);
 });
 
 test("reviews a sourced buyer requirement and retains version history", async ({ page }) => {

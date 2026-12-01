@@ -364,6 +364,56 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
   </section>;
 }
 
+export function ShipmentTradeReview({ dealId, check, documentId, filename, busy, onApprove }: {
+  dealId: string;
+  check: "market_import" | "market_export";
+  documentId: string;
+  filename?: string | null;
+  busy: boolean;
+  onApprove?: () => void;
+}) {
+  const [preview, setPreview] = useState<Schemas["ShipmentTradePreview"] | null>();
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    void productApi.getShipmentTradePreview(dealId, check, documentId).then(result => {
+      if (current) setPreview(result);
+    }).catch(() => {
+      if (current) setPreview(null);
+    });
+    return () => { current = false; };
+  }, [dealId, check, documentId, attempt]);
+  if (preview === undefined) return <p role="status">正在读取贸易资料…</p>;
+
+  const fileUrl = `/api/v1/deals/${dealId}/documents/${documentId}/file`;
+  const pages = preview?.page_indexes.length ? preview.page_indexes : [null];
+  return <div className="mt-2 space-y-1 text-sm">
+    {preview?.commodity_code && <p>商品编码：{preview.commodity_code}</p>}
+    {preview?.responsible_party && <p>{check === "market_export" ? "出口方" : "进口申报方"}：{preview.responsible_party}</p>}
+    {preview?.shipment && <p>本批货物：{preview.shipment}</p>}
+    {preview?.review_basis && <p>文件中的复核依据：{preview.review_basis}</p>}
+    {preview?.valid_until && <p>资料有效期：{preview.valid_until.slice(0, 10)}</p>}
+    <div className="flex flex-wrap gap-x-3">
+      {pages.map(index => <a key={index ?? "document"}
+        className="text-sky-200 underline underline-offset-2" href={index === null ? fileUrl : `${fileUrl}#page=${index + 1}`}
+        target="_blank" rel="noreferrer">
+        {index === null ? filename || "查看贸易资料" : `贸易资料 · 第 ${index + 1} 页`}
+      </a>)}
+    </div>
+    {preview?.warning && <p role="status">{preview.warning}</p>}
+    {preview === null && <div className="flex flex-wrap items-center gap-2">
+      <p role="status">暂时无法读取贸易资料。</p>
+      <Button type="button" tone="quiet" disabled={busy} onClick={() => {
+        setPreview(undefined);
+        setAttempt(value => value + 1);
+      }}>重试</Button>
+    </div>}
+    {preview?.can_accept && onApprove && <div className="pt-1">
+      <Button type="button" tone="quiet" disabled={busy} onClick={onApprove}>复核通过</Button>
+    </div>}
+  </div>;
+}
+
 export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview, onEvidence, onChange, inline = false }: {
   item: Schemas["TradeReviewItem"];
   dealId: string;
@@ -405,8 +455,7 @@ export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview
     if (!documentId || busy || !reason.trim()) return;
     void run(() => productApi.decideTradeEvidence(dealId, item.key, {
       base_revision: revision, document_id: documentId, decision, reason: reason.trim(),
-      commodity_code: decision === "accept" && !buyerIdentity ? code.trim() : undefined,
-      registration_number: decision === "accept" && buyerIdentity ? code.trim() : undefined,
+      registration_number: decision === "accept" ? code.trim() : undefined,
       valid_until: decision === "accept" && expires ? `${expires}T23:59:59+08:00` : undefined,
     }));
   }
@@ -427,16 +476,22 @@ export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview
           if (file) void run(() => productApi.submitTradeEvidence(dealId, item.key, revision, file));
         }} />
     </div>
-    {documentId ? <button type="button" className={styles.documentButton}
+    {documentId && item.key !== "counterparty_identity" && <ShipmentTradeReview key={documentId} dealId={dealId} check={item.key}
+      documentId={documentId} filename={item.filename} busy={busy} onApprove={canReview ? () => {
+        void run(() => productApi.decideTradeEvidence(dealId, item.key, {
+          base_revision: revision, document_id: documentId, decision: "accept",
+        }));
+      } : undefined} />}
+    {documentId && buyerIdentity ? <button type="button" className={styles.documentButton}
       onClick={() => onEvidence(documentId)}>{item.filename || "查看已提交资料"}</button> : null}
-    {documentId && canReview ? <form className="mt-2 grid gap-2"
+    {documentId && buyerIdentity && canReview ? <form className="mt-2 grid gap-2"
       onSubmit={event => { event.preventDefault(); decide("accept"); }}>
-      <label>{buyerIdentity ? "资料中的登记编号或 LEI" : "资料中的 HS 或商品编码"}
-        <input className={fieldClass()} maxLength={buyerIdentity ? 80 : 24} value={code} onChange={event => setCode(event.target.value)} />
+      <label>资料中的登记编号或 LEI
+        <input className={fieldClass()} maxLength={80} value={code} onChange={event => setCode(event.target.value)} />
       </label>
       <label>核对依据与结论
         <textarea className={fieldClass()} rows={2} maxLength={500} value={reason}
-          placeholder={buyerIdentity ? "记录登记机关、法定名称、登记地及核对依据" : "记录商品、适用范围、限制或许可证，以及核对依据"}
+          placeholder="记录登记机关、法定名称、登记地及核对依据"
           onChange={event => setReason(event.target.value)} />
       </label>
       <label>有效期（选填，北京时间）
