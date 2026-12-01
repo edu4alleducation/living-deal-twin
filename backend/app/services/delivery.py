@@ -21,7 +21,12 @@ from app.db.models import (
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.services.mutations import lock_deal, require_editor, require_revision
-from app.services.news_evidence import NewsSearch, apply_news_translations, summarize_news_evidence
+from app.services.news_evidence import (
+    NewsSearch,
+    apply_news_translations,
+    news_finding_status,
+    summarize_news_evidence,
+)
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 
@@ -506,8 +511,14 @@ def quote_checks(
         ):
             # Preserve existing approvals that did not include optional completed searches.
             continue
-        if (finding and finding.status != "not_applicable") or (key in required and not finding):
-            checks.append((CHECK_LABELS[key], "applicable", finding))
+        if finding:
+            status = news_finding_status(key, finding.status, finding.explanation)
+            # Include legacy waivers in quote snapshots that relied on them.
+            previously_waived = finding.id in accepted_risks and finding.id in already_approved
+            if status != "not_applicable" or (status != finding.status and previously_waived):
+                checks.append((CHECK_LABELS[key], "applicable", finding))
+        elif key in required:
+            checks.append((CHECK_LABELS[key], "applicable", None))
     blockers, approved = pending, []
     blockers_with_report_action = set()
     for label, applicability, finding in checks:
@@ -695,13 +706,17 @@ def quotation_packet(
             followup_document = next((item for item in evidence_ids if item in pending_documents), None)
         assignee, assignee_name = owners.get(role, (None, None))
         expired = finding.valid_until and _utc(finding.valid_until) <= now
-        status = "stale" if finding.status == "met" and expired else finding.status
+        status = "stale" if finding.status == "met" and expired else news_finding_status(
+            finding.check_key, finding.status, finding.explanation
+        )
         review_pending = bool(pending_documents.intersection(evidence_ids))
         screening_decision = record.screening_decisions.get(finding.check_key)
         checklist_status = None
         if label in blocking_labels:
             checklist_status = "pending"
-        elif finding.id in exceptions or (screening_decision and screening_decision.finding_id == finding.id):
+        elif status != "not_applicable" and (
+            finding.id in exceptions or (screening_decision and screening_decision.finding_id == finding.id)
+        ):
             checklist_status = "approved_to_proceed"
         elif status == "met" and not review_pending and finding.kind != "compliance_research_coverage":
             checklist_status = "verified"

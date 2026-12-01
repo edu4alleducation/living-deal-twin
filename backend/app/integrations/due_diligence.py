@@ -27,7 +27,12 @@ from app.integrations.providers import (
     payload_hash,
 )
 from app.integrations.zhida import _bare_json
-from app.services.news_evidence import TranslatedNews, TranslationCache, translate_news
+from app.services.news_evidence import (
+    NO_NAMED_BUYER_CONTACT,
+    TranslatedNews,
+    TranslationCache,
+    translate_news,
+)
 
 OFFICIAL_DOMAINS = (
     "justice.gov",
@@ -805,12 +810,12 @@ def assess(
             official_people = None
         if people_news:
             people = people_news.result()
-        elif official_people:
+        elif official_people and official_people.source and official_people.source.items:
             people = official_people
         else:
             people = Check(
-                "people_adverse_news", "people_adverse_news", "not_applicable" if simulated else "unresolved",
-                "询盘未提供具名负责人，无法按人名检索。",
+                "people_adverse_news", "people_adverse_news", "not_applicable",
+                NO_NAMED_BUYER_CONTACT,
             )
         screening = [screened.result()]
         if contact_screen:

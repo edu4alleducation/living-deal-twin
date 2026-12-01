@@ -57,6 +57,7 @@ from app.db.session import get_db
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations.providers import API_RESPONSE_LOCATOR
+from app.services.news_evidence import news_finding_status
 from app.services.company_knowledge import visible_partner
 from app.services.purchase_schedule import purchase_schedule_payload
 
@@ -602,7 +603,9 @@ def _detail(
                 requirement_id=item.requirement_id,
                 kind=item.kind,
                 check_key=item.check_key,
-                status=FindingStatus(item.status),
+                status=FindingStatus(
+                    news_finding_status(item.check_key, item.status, item.explanation)
+                ),
                 explanation=item.explanation,
                 evaluated_at=_utc(item.evaluated_at),
                 created_revision=item.created_revision,

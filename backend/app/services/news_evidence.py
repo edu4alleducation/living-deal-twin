@@ -15,8 +15,19 @@ from app.db.models import Evidence, SourceSnapshot, Workspace
 from app.integrations.providers import API_RESPONSE_LOCATOR, ZHIDA_FAST, ProviderItem, UpstreamError, _plain, payload_hash
 from app.integrations.zhida import _bare_json
 
+NO_NAMED_BUYER_CONTACT = "询盘未提供具名负责人，无法按人名检索。"
 NEWS_TRANSLATION_CACHE = "news_translations_zh"
 TranslationCache = Mapping[str, Mapping[str, str | None]]
+
+
+def news_finding_status(check_key: str, status: str, explanation: str) -> str:
+    """Read preexisting missing-contact records with the current applicability rule."""
+    if check_key == "people_adverse_news" and status == "unresolved" and explanation in {
+        NO_NAMED_BUYER_CONTACT,
+        "管理层线索待查，请先核实人员身份及任职关系。",
+    }:
+        return "not_applicable"
+    return status
 
 
 class NewsLead(StrictModel):

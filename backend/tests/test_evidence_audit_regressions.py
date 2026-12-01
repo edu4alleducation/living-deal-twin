@@ -1687,3 +1687,28 @@ def test_discovery_persists_after_trade_pass_and_saves_its_jurisdiction(webhooks
                     if item.in_workspace and item.title == lead["topic"]]
         assert record.countries == {"EU"}
         assert any(item.url == url for item in record.sources)
+
+
+@pytest.mark.parametrize(("explanation", "expected"), [
+    ("询盘未提供具名负责人，无法按人名检索。", "not_applicable"),
+    ("管理层线索待查，请先核实人员身份及任职关系。", "not_applicable"),
+    ("检索对象：Alex Example（买方联系人）。知乎检索未完成，重新提交同一份询盘可重试。", "unresolved"),
+])
+def test_existing_buyer_contact_news_only_blocks_when_relevant(webhooks, explanation, expected):
+    from app.services.delivery import CHECK_LABELS
+
+    client, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check("people_adverse_news", "people_adverse_news", "unresolved", explanation),
+        ])
+        deal_id = deal.id
+    detail_path = f"/api/v1/deals/{deal_id}"
+    [finding] = [row for row in client.get(detail_path).json()["findings"]
+                 if row["check_key"] == "people_adverse_news"]
+    view = client.get(f"{detail_path}/delivery").json()
+    label = CHECK_LABELS["people_adverse_news"]
+    [item] = [row for row in view["packet"]["items"] if row["label"] == label]
+    assert item["status"] == finding["status"] == expected
+    assert (label in view["blockers"]) == (expected == "unresolved")
+    assert (finding["id"] in view["waivable_risks"]) == (expected == "unresolved")

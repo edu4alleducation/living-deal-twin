@@ -182,6 +182,9 @@ def test_market_and_screening_results_remain_independent():
     assert checks["counterparty_screening"].status == "met"
     assert "未发现匹配" in checks["counterparty_screening"].text
     assert checks["adverse_news"].status == "unresolved"
+    assert checks["people_adverse_news"].status == "not_applicable"
+    assert checks["people_adverse_news"].source is None
+    assert "counterparty_person_screening" not in checks
     assert checks["market_export"].source.provider == "china_customs"
     assert [item.external_id for item in checks["market_import"].source.items] == ["SG"]
     assert checks["market_import"].additional_sources[0].provider == "singapore_customs"
