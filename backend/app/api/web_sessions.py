@@ -17,7 +17,7 @@ import jwt
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import SecretStr, StringConstraints
-from sqlalchemy import and_, select
+from sqlalchemy import String, and_, cast, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -92,8 +92,22 @@ def current_session(
     context = read_browser_session_context(db, request, settings)
     if context.user is None:
         raise APIError(401, "unauthorised", "Authentication required")
+    from app.services.evidence_investigation import PILOT
+
+    # setup can contain multi-megabyte demo snapshots and document records.
+    # Evaluate the flags in SQL instead of transferring that payload on every check.
+    baseline = cast(Workspace.setup[BASELINE].as_string(), String)
     workspace_row = db.execute(
-        select(Workspace, Company.id)
+        select(
+            Workspace.id,
+            Workspace.name,
+            Company.id,
+            and_(
+                baseline.is_not(None),
+                baseline.not_in(("", "null", "false", "0", "0.0", "{}", "[]")),
+            ).label("has_demo_baseline"),
+            Workspace.setup[PILOT]["mode"].as_string().label("investigation_mode"),
+        )
         .outerjoin(
             Company,
             and_(Company.workspace_id == Workspace.id, Company.is_our_company),
@@ -102,25 +116,23 @@ def current_session(
     ).first()
     if workspace_row is None:
         raise APIError(401, "unauthorised", "Authentication required")
-    workspace, company_id = workspace_row
+    workspace_id, workspace_name, company_id, has_demo_baseline, investigation_mode = workspace_row
     response.headers["Cache-Control"] = "no-store"
     capabilities = (
         ["deal_write", "evidence_upload", "fact_review", "refresh"]
         if context.membership.role in {"owner", "editor"}
         else []
     )
-    if context.membership.role == "owner" and (workspace.setup or {}).get(BASELINE):
+    if context.membership.role == "owner" and has_demo_baseline:
         capabilities.append("demo_reset")
-    from app.services.evidence_investigation import policy as investigation_policy
-
-    if investigation_policy(workspace):
+    if investigation_mode in {"fixed", "zhida"}:
         capabilities.append("evidence_investigation")
     return WebSession(
         user=SessionUser(
             id=context.user.id, display_name=context.user.display_name or "工作区成员"
         ),
         workspace=SessionWorkspace(
-            id=workspace.id, name=workspace.name, primary_company_id=company_id
+            id=workspace_id, name=workspace_name, primary_company_id=company_id
         ),
         role=context.membership.role,
         capabilities=capabilities,

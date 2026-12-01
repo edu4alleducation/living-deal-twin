@@ -159,6 +159,49 @@ def test_session_endpoint_keeps_regular_session_with_two_selects(
     assert len(selects) == 2
 
 
+@pytest.mark.parametrize(
+    ("role", "baseline", "investigation", "expected"),
+    [
+        ("owner", {"snapshot": "large"}, {"mode": "fixed"}, {"demo_reset", "evidence_investigation"}),
+        ("owner", {}, {"mode": "unknown"}, set()),
+        ("owner", False, None, set()),
+        ("editor", {"snapshot": "large"}, {"mode": "zhida"}, {"evidence_investigation"}),
+        ("viewer", {"snapshot": "large"}, {"mode": "fixed"}, {"evidence_investigation"}),
+        ("owner", None, "fixed", set()),
+    ],
+)
+def test_session_reads_flags_without_fetching_workspace_snapshots(
+    browser_context: dict[str, Any], role, baseline, investigation, expected,
+) -> None:
+    with browser_context["factory"].begin() as db:
+        workspace = db.get(Workspace, WORKSPACE_ID)
+        workspace.setup = {
+            "demo_baseline": baseline,
+            "evidence_investigation": investigation,
+            "unrelated_document_records": "private-document-payload" * 100_000,
+        }
+        db.get(Membership, (WORKSPACE_ID, USER_ID)).role = role
+
+    columns: list[str] = []
+
+    def record_columns(_connection, cursor, _statement, _parameters, _context, _executemany):
+        if cursor.description:
+            columns.extend(column[0] for column in cursor.description)
+
+    event.listen(browser_context["engine"], "after_cursor_execute", record_columns)
+    try:
+        with TestClient(browser_context["app"]) as client:
+            response = client.get("/api/v1/session", cookies={COOKIE: TOKEN})
+    finally:
+        event.remove(browser_context["engine"], "after_cursor_execute", record_columns)
+
+    assert response.status_code == 200
+    assert set(response.json()["capabilities"]) & {"demo_reset", "evidence_investigation"} == expected
+    assert "setup" not in columns
+    assert "test_slots" not in columns
+    assert "unrelated_document_records" not in response.text
+
+
 def test_expired_session_is_rejected_with_one_select(browser_context: dict[str, Any]) -> None:
     with browser_context["factory"].begin() as db:
         session = db.get(BrowserSession, _session_digest())

@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
-const sessionTimeoutMs = 5_000;
+// Cold database connections can take longer than five seconds even for a valid
+// session. Keep this bounded without turning normal latency into a retry loop.
+const sessionTimeoutMs = 15_000;
 type SessionCheck = "valid" | "signed_out" | "unavailable";
 const publicComplianceFiles = new Set([
   "/compliance/blue-marble.jpg",

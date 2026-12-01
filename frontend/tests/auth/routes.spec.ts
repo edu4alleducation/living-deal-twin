@@ -16,6 +16,7 @@ const session = {
 let backend: Server;
 let sessionReads: string[] = [];
 let unavailableValidSession = false;
+let validSessionDelayMs = 0;
 
 test.beforeAll(async () => {
   backend = createServer((request, response) => {
@@ -27,6 +28,13 @@ test.beforeAll(async () => {
     if (request.url === "/api/v1/session") {
       const cookie = request.headers.cookie ?? "";
       sessionReads.push(cookie);
+      if (cookie.includes("ldt_session=" + validToken) && validSessionDelayMs) {
+        setTimeout(() => {
+          response.writeHead(200, { "Content-Type": "application/json" });
+          response.end(JSON.stringify(session));
+        }, validSessionDelayMs);
+        return;
+      }
       if (cookie.includes("ldt_session=" + "t".repeat(43))) return;
       if (cookie.includes("ldt_session=" + "x".repeat(43))) {
         request.socket.destroy();
@@ -66,6 +74,7 @@ test.afterAll(async () => {
 test.beforeEach(() => {
   sessionReads = [];
   unavailableValidSession = false;
+  validSessionDelayMs = 0;
 });
 
 const protectedPaths = [
@@ -170,6 +179,18 @@ test("authenticated requests are verified by the backend and cannot be publicly 
   const response = await request.get("/", { headers: { Cookie: `ldt_session=${validToken}` } });
   expect(response.status()).toBe(200);
   expect(response.headers()["cache-control"]).toContain("no-store");
+  expect(sessionReads).toEqual([`ldt_session=${validToken}`]);
+});
+
+test("a slow valid session opens its page instead of repeating the retry gate", async ({ request }) => {
+  validSessionDelayMs = 6_000;
+  const response = await request.get("/twins", {
+    headers: { Cookie: `ldt_session=${validToken}` }, maxRedirects: 0,
+  });
+  expect(response.status()).toBe(200);
+  const body = await response.text();
+  expect(body).not.toContain("暂时无法确认登录状态");
+  expect(body).toContain("正在确认登录状态");
   expect(sessionReads).toEqual([`ldt_session=${validToken}`]);
 });
 
