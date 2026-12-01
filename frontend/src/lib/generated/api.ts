@@ -662,6 +662,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/compliance/discovery": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Decide Compliance Discovery */
+        post: operations["decide_compliance_discovery_api_v1_deals__deal_id__delivery_compliance_discovery_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/delivery/decision": {
         parameters: {
             query?: never;
@@ -2330,6 +2347,40 @@ export interface components {
             /** Text */
             text?: string | null;
         };
+        /** ComplianceDiscovery */
+        ComplianceDiscovery: {
+            /** Detail */
+            detail: string;
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+            /**
+             * Finding Id
+             * Format: uuid
+             */
+            finding_id: string;
+            /** Label */
+            label: string;
+            /** Url */
+            url: string;
+        };
+        /** ComplianceDiscoveryDecision */
+        ComplianceDiscoveryDecision: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "accept" | "dismiss";
+            /**
+             * Evidence Id
+             * Format: uuid
+             */
+            evidence_id: string;
+        };
         /** ComplianceFiltersResponse */
         ComplianceFiltersResponse: {
             /** Companies */
@@ -2340,6 +2391,19 @@ export interface components {
             products: components["schemas"]["ComplianceOption"][];
             /** Twins */
             twins: components["schemas"]["ComplianceOption"][];
+        };
+        /** ComplianceFollowup */
+        ComplianceFollowup: {
+            /** Detail */
+            detail: string;
+            /** Documents */
+            documents?: string[];
+            /** Sources */
+            sources?: components["schemas"]["app__services__delivery__ComplianceSource"][];
+            /** Task */
+            task: string;
+            /** Title */
+            title: string;
         };
         /** ComplianceLibraryItem */
         ComplianceLibraryItem: {
@@ -2365,7 +2429,7 @@ export interface components {
                 [key: string]: unknown;
             } | null;
             /** Sources */
-            sources?: components["schemas"]["ComplianceSource"][];
+            sources?: components["schemas"]["app__api__compliance_search__ComplianceSource"][];
             /** Title */
             title: string;
             /** Twins */
@@ -2441,23 +2505,6 @@ export interface components {
             page_size: number;
             /** Total */
             total: number;
-        };
-        /** ComplianceSource */
-        ComplianceSource: {
-            /** Document Id */
-            document_id?: string | null;
-            /** Id */
-            id: string;
-            /** Label */
-            label: string;
-            /** Page Index */
-            page_index?: number | null;
-            /** Quote */
-            quote?: string | null;
-            /** Twin Id */
-            twin_id?: string | null;
-            /** Url */
-            url?: string | null;
         };
         /** ConnectDealRequest */
         ConnectDealRequest: {
@@ -3829,13 +3876,12 @@ export interface components {
             approved_by?: string | null;
             /** Blockers */
             blockers: string[];
+            /** Compliance Discoveries */
+            compliance_discoveries?: components["schemas"]["ComplianceDiscovery"][];
+            /** Compliance Followups */
+            compliance_followups?: components["schemas"]["ComplianceFollowup"][];
             /** Items */
             items: components["schemas"]["QuotePacketItem"][];
-            /**
-             * Needs Eori Confirmation
-             * @default false
-             */
-            needs_eori_confirmation: boolean;
             /** Questions De */
             questions_de?: string | null;
             /** Questions En */
@@ -4679,6 +4725,30 @@ export interface components {
             resource_type: "chat";
             /** Title */
             title: string;
+        };
+        /** ComplianceSource */
+        app__api__compliance_search__ComplianceSource: {
+            /** Document Id */
+            document_id?: string | null;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Page Index */
+            page_index?: number | null;
+            /** Quote */
+            quote?: string | null;
+            /** Twin Id */
+            twin_id?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /** ComplianceSource */
+        app__services__delivery__ComplianceSource: {
+            /** Label */
+            label: string;
+            /** Url */
+            url: string;
         };
     };
     responses: never;
@@ -6591,6 +6661,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DeliveryCompletion"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_compliance_discovery_api_v1_deals__deal_id__delivery_compliance_discovery_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ComplianceDiscoveryDecision"];
             };
         };
         responses: {

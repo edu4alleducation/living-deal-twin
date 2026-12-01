@@ -123,6 +123,32 @@ export function ReplySources({ details, linkedDeal }: { details: ReplyDetails; l
   </ul>;
 }
 
+
+export function ComplianceDiscoveryCards({ details, disabled, onDecision }: {
+  details: ReplyDetails;
+  disabled: boolean;
+  onDecision?: (evidenceId: string, decision: "accept" | "dismiss") => void;
+}) {
+  const candidates = Array.isArray(details?.compliance_discoveries) ? details.compliance_discoveries : [];
+  const entries = candidates.flatMap(entry => {
+    if (!record(entry) || !text(entry.evidence_id) || !text(entry.label) || !text(entry.detail)) return [];
+    const url = sourceUrl(entry.url);
+    return url?.startsWith("http") ? [{ id: entry.evidence_id, label: entry.label, detail: entry.detail, url }] : [];
+  });
+  if (!entries.length) return null;
+  return <section className={styles.replySection} aria-label="知乎发现 · 待采纳">
+    <h3>知乎发现 · 待采纳</h3>
+    {entries.map(entry => <div key={entry.id} className="mt-2 space-y-1">
+      <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
+      <p>{entry.detail}</p>
+      {onDecision && <div className={styles.replyActions}>
+        <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "accept")}>采纳并保存到合规库</button>
+        <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "dismiss")}>略过</button>
+      </div>}
+    </div>)}
+  </section>;
+}
+
 function recoveryChoice(choice: Record<string, unknown>): RecoveryDecision | undefined {
   const { decision, base_revision, current_start, new_start } = choice;
   const allowed = recoveryDecisions.find(item => item === decision);

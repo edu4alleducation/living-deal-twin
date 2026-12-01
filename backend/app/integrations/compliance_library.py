@@ -6,7 +6,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select
@@ -31,8 +31,8 @@ from app.db.models import (
 )
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
-from app.integrations.due_diligence import market_label
-from app.integrations.import_clearance import EU, TERM_LINE, TERMS, _is_eu
+from app.integrations.due_diligence import market_key, market_label
+from app.integrations.import_clearance import EU, TERM_LINE, TERMS, _is_eu, same_customs_market
 from app.integrations.providers import (
     API_RESPONSE_LOCATOR,
     ProviderClient,
@@ -43,6 +43,9 @@ from app.integrations.providers import (
 from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.findings import replace_finding
 from app.services.mutations import lock_deal
+
+if TYPE_CHECKING:
+    from app.services.delivery import DeliveryCase
 
 SUPPLIER_EVIDENCE = "supplier_compliance_evidence"
 DEMO_PROOF = "SIMULATED PACKING INSPECTION"
@@ -104,11 +107,9 @@ class Scan:
 
 
 def _applies(rule: dict[str, Any], origin: str, market: str) -> bool:
-    return (
-        rule["jurisdiction"] == "EU"
-        and _is_eu(market)
-        and (not rule["external_origin"] or bool(origin and not _is_eu(origin)))
-    )
+    jurisdiction = rule["jurisdiction"]
+    applies = _is_eu(market) if jurisdiction == "EU" else market_key(jurisdiction) == market_key(market)
+    return applies and (not rule["external_origin"] or bool(origin and not same_customs_market(origin, market)))
 
 
 def _check_key(rule: dict[str, Any]) -> str:
@@ -170,11 +171,12 @@ def scan(
     trade_terms = sorted(
         set(re.findall(r"\b[A-Z]{3}\b", " ".join(TERM_LINE.findall(passage)))) & TERMS.keys()
     )
+    topics = " ".join(dict.fromkeys(rule["title"] for rule, *_ in candidates))[:180]
     material = " ".join(quote for _, quote, _, _ in candidates)[:100]
     queries = (
-        f"{origin} 出口{destination} {product[:60]} 商用设备 运输包装 进口资料 合规",
-        f"{origin}出口{destination} 工业设备 包装 合规 出口商 {' '.join(trade_terms)} {material}",
-        f"{origin}工业机械设备出口{destination} 企业采购 运输包装 进口商 出口方 合规",
+        f"{origin} 出口 {destination} {product[:60]} {topics} 合规",
+        f"{destination} 进口 {topics} {' '.join(trade_terms)} {material}",
+        f"{destination} {topics} 出口商 进口商 需提供的证明资料",
     )
     pending = {rule["key"] for rule, _, _, _ in candidates if rule["key"] not in known}
     matches: dict[str, tuple[ProviderResult, ProviderItem]] = {}
@@ -214,25 +216,6 @@ def attach_scan(db: Session, deal: Deal, scan_result: Scan, enquiry: Evidence) -
         rule = gap.authority
         if _check_key(rule) in findings:
             continue
-        identifier = _learned_id(deal.workspace_id, rule)
-        stored = db.get(ComplianceLibrary, identifier)
-        learned_now = not stored and gap.search is not None and gap.lead is not None
-        if learned_now:
-            db.add(
-                ComplianceLibrary(
-                    id=identifier,
-                    workspace_id=deal.workspace_id,
-                    kind="learned",
-                    payload={
-                        **rule,
-                        "zhihu_url": gap.lead.source_url,
-                        "zhihu_title": gap.lead.title,
-                        "zhihu_excerpt": gap.lead.quote,
-                        "zhihu_result_id": gap.lead.external_id,
-                        "learned_at": utc_now().isoformat(),
-                    },
-                )
-            )
         official = ProviderItem(
             rule["key"],
             rule["source"][0],
@@ -281,7 +264,7 @@ def attach_scan(db: Session, deal: Deal, scan_result: Scan, enquiry: Evidence) -
             kind=SUPPLIER_EVIDENCE,
             explanation=rule["title"]
             + "｜"
-            + ("知乎发现，已核对官方来源。" if learned_now else "已引用合规库规则。")
+            + ("知乎发现，已核对官方来源。" if gap.lead else "已引用合规库规则。")
             + rule["evidence_prompt"]
             + "。",
             evidence=evidence_ids,
@@ -306,7 +289,7 @@ def attach_scan(db: Session, deal: Deal, scan_result: Scan, enquiry: Evidence) -
             deal,
             check=DISCOVERY_CHECK,
             kind="market_compliance_review",
-            explanation="仍有包装合规线索待核对，请重新上传此询盘重试。",
+            explanation="仍有合规线索待核对，请重新上传此询盘重试。",
         )
 
 
@@ -609,17 +592,86 @@ def official_pdfs(db: Session) -> dict:
     return {"items": items}
 
 
-def customs_document_required(db: Session, market: str, document: str) -> bool:
-    baseline = db.get(ComplianceLibrary, "baseline:v1")
-    if baseline is None:
-        return False
-    return any(
-        document in entry.get("documents", [])
-        for key, entries in baseline.payload["entries"].items()
-        if key.partition(":")[0] == market
-        for entry in entries
-        if entry.get("kind") == "customs"
+def review_discovery(
+    db: Session, actor: Identity, deal_id: UUID, revision: int, evidence_id: UUID,
+    decision: Literal["accept", "dismiss"],
+) -> DeliveryCase:
+    from app.integrations.feishu_documents import _record_event
+    from app.services import delivery
+    from app.services.mutations import require_revision
+
+    delivery.lock_workspace(db, actor)
+    deal = lock_deal(db, actor, deal_id)
+    require_revision(deal, revision)
+    case = delivery.case_view(db, deal)
+    candidate = next((item for item in case.packet.compliance_discoveries if item.evidence_id == evidence_id), None) if case.packet else None
+    if candidate is None:
+        raise APIError(409, "compliance_discovery_unavailable", "这条合规线索已处理或不再适用，请查看最新清单。")
+
+    if decision == "accept":
+        finding = db.get(Finding, candidate.finding_id)
+        evidence = db.get(Evidence, evidence_id)
+        opportunity = db.get(Opportunity, deal.opportunity_id) if deal.opportunity_id else None
+        authorities = db.scalars(select(ComplianceLibrary.payload).where(
+            ComplianceLibrary.kind == "authority", ComplianceLibrary.workspace_id.is_(None),
+        ))
+        rule = next((entry for entry in authorities if _check_key(entry) == finding.check_key), None)
+        identity = "learned:" + str(deal.workspace_id) + ":" + hashlib.sha256(candidate.url.encode()).hexdigest()
+        if rule and db.get(ComplianceLibrary, _learned_id(deal.workspace_id, rule)) is None:
+            identity = _learned_id(deal.workspace_id, rule)
+        payload = {
+            **(rule or {
+                "key": identity, "title": candidate.label, "scope": "", "responsibility": "",
+                "detail": candidate.detail, "documents": [], "standard": [candidate.label, candidate.url],
+                "source": [candidate.label, candidate.url],
+                "jurisdiction": market_key(opportunity.market or "").upper() if opportunity else "",
+            }),
+            "zhihu_url": candidate.url, "zhihu_title": candidate.label, "zhihu_excerpt": evidence.quote,
+            "learned_at": utc_now().isoformat(), "accepted_by": str(actor.user_id),
+        }
+        db.add(ComplianceLibrary(id=identity, workspace_id=deal.workspace_id, kind="learned", payload=payload))
+
+    deal.revision += 1
+    deal.updated_at = utc_now()
+    kind = "compliance.discovery_accepted" if decision == "accept" else "compliance.discovery_dismissed"
+    _record_event(db, deal, actor, kind, {"url": candidate.url, "evidence_id": str(evidence_id)})
+    db.flush()
+    case = delivery.case_view(db, deal)
+    delivery.record_checklist_turn(
+        db, actor, deal, case, kind, None,
+        prompt="采纳合规线索" if decision == "accept" else "略过合规线索",
+        reply=f"已保存到合规库 · {candidate.label}" if decision == "accept" else f"已略过 · {candidate.label}",
     )
+    return case
+
+
+def checklist_rules(
+    baseline: dict, market: str, industry: str | None, *, kind: str, direction: str,
+) -> list[dict]:
+    markets = {
+        key.partition(":")[2]: entries
+        for key, entries in baseline.get("entries", {}).items()
+        if key.partition(":")[0] == market
+    }
+    groups = [markets[industry]] if industry in markets else list(markets.values())
+    if not groups:
+        return []
+
+    def eligible(entry: dict) -> bool:
+        if entry.get("kind", "requirement") != kind or not entry.get("documents"):
+            return False
+        if directions := entry.get("directions"):
+            return direction in directions
+        if direction == "export":
+            # Older catalogue entries express export applicability in their title or scope.
+            return bool(re.search(r"出口|\bexports?\b", f"{entry.get('title', '')} {entry.get('scope', '')}", re.I))
+        return direction == ("import" if kind == "customs" else "market")
+
+    # With no recorded industry, use only rules shared by every industry for the market.
+    return [
+        entry for entry in groups[0]
+        if eligible(entry) and all(entry in group for group in groups[1:])
+    ]
 
 
 def catalog(db: Session, workspace_id: UUID, market: str, industry: str) -> dict:
@@ -636,7 +688,7 @@ def catalog(db: Session, workspace_id: UUID, market: str, industry: str) -> dict
         .order_by(ComplianceLibrary.id)
     ):
         rule = row.payload
-        if rule["jurisdiction"] == "EU" and market in EU:
+        if rule["jurisdiction"] == market or (rule["jurisdiction"] == "EU" and market in EU):
             entries.append(
                 {
                     **{

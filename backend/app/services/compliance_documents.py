@@ -271,7 +271,8 @@ def _reference_record(
     source_url = next(
         (source.url for source in _reference_sources(item_id, public) if source.url), None
     )
-    canonical_id = canonical_document_id(url=source_url, reference=public)
+    retained_url = payload.get("zhihu_url") if origin == "learned" and payload.get("accepted_by") else None
+    canonical_id = canonical_document_id(url=retained_url or source_url, reference=public)
     source_items = _reference_sources(alias, public)
     record = ComplianceDocument(
         id=canonical_id,
@@ -748,6 +749,8 @@ def _add_evidence_records(
         )
         title = row.filename or row.summary or row.source_system or str(row.evidence_id)
         record = records.get(document_id)
+        # Deal-linked research can be previewed without automatically saving the reference.
+        in_workspace = row.source_system not in {"zhihu", "zhihu_global"}
         if record is None:
             record = ComplianceDocument(
                 id=document_id,
@@ -755,13 +758,13 @@ def _add_evidence_records(
                 description=row.summary or "",
                 document_type=document_type,
                 aliases={document_id, str(row.evidence_id), str(row.source_snapshot_id)},
-                base_in_workspace=True,
+                base_in_workspace=in_workspace,
                 origins={"evidence"},
             )
             records[document_id] = record
         else:
             record.aliases.update({str(row.evidence_id), str(row.source_snapshot_id)})
-            record.base_in_workspace = True
+            record.base_in_workspace = record.base_in_workspace or in_workspace
             record.origins.add("evidence")
             if record.description == "" and row.summary:
                 record.description = row.summary

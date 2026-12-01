@@ -1482,6 +1482,72 @@
         "title": "CompletionReceipt",
         "type": "object"
       },
+      "ComplianceDiscovery": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "evidence_id": {
+            "format": "uuid",
+            "title": "Evidence Id",
+            "type": "string"
+          },
+          "finding_id": {
+            "format": "uuid",
+            "title": "Finding Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "url",
+          "evidence_id",
+          "finding_id",
+          "detail"
+        ],
+        "title": "ComplianceDiscovery",
+        "type": "object"
+      },
+      "ComplianceDiscoveryDecision": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "decision": {
+            "enum": [
+              "accept",
+              "dismiss"
+            ],
+            "title": "Decision",
+            "type": "string"
+          },
+          "evidence_id": {
+            "format": "uuid",
+            "title": "Evidence Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_revision",
+          "evidence_id",
+          "decision"
+        ],
+        "title": "ComplianceDiscoveryDecision",
+        "type": "object"
+      },
       "ComplianceFiltersResponse": {
         "additionalProperties": false,
         "properties": {
@@ -1521,6 +1587,44 @@
           "countries"
         ],
         "title": "ComplianceFiltersResponse",
+        "type": "object"
+      },
+      "ComplianceFollowup": {
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "documents": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Documents",
+            "type": "array"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/app__services__delivery__ComplianceSource"
+            },
+            "title": "Sources",
+            "type": "array"
+          },
+          "task": {
+            "title": "Task",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          }
+        },
+        "required": [
+          "task",
+          "title",
+          "detail"
+        ],
+        "title": "ComplianceFollowup",
         "type": "object"
       },
       "ComplianceLibraryItem": {
@@ -1582,7 +1686,7 @@
           },
           "sources": {
             "items": {
-              "$ref": "#/components/schemas/ComplianceSource"
+              "$ref": "#/components/schemas/app__api__compliance_search__ComplianceSource"
             },
             "title": "Sources",
             "type": "array"
@@ -1837,80 +1941,6 @@
           "page_size"
         ],
         "title": "ComplianceSearchResponse",
-        "type": "object"
-      },
-      "ComplianceSource": {
-        "additionalProperties": false,
-        "properties": {
-          "document_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Document Id"
-          },
-          "id": {
-            "title": "Id",
-            "type": "string"
-          },
-          "label": {
-            "title": "Label",
-            "type": "string"
-          },
-          "page_index": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Page Index"
-          },
-          "quote": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Quote"
-          },
-          "twin_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Twin Id"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url"
-          }
-        },
-        "required": [
-          "id",
-          "label"
-        ],
-        "title": "ComplianceSource",
         "type": "object"
       },
       "ConnectDealRequest": {
@@ -6127,17 +6157,26 @@
             "title": "Blockers",
             "type": "array"
           },
+          "compliance_discoveries": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceDiscovery"
+            },
+            "title": "Compliance Discoveries",
+            "type": "array"
+          },
+          "compliance_followups": {
+            "items": {
+              "$ref": "#/components/schemas/ComplianceFollowup"
+            },
+            "title": "Compliance Followups",
+            "type": "array"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/QuotePacketItem"
             },
             "title": "Items",
             "type": "array"
-          },
-          "needs_eori_confirmation": {
-            "default": false,
-            "title": "Needs Eori Confirmation",
-            "type": "boolean"
           },
           "questions_de": {
             "anyOf": [
@@ -8565,6 +8604,99 @@
           "enabled"
         ],
         "title": "WorkspaceResource",
+        "type": "object"
+      },
+      "app__api__compliance_search__ComplianceSource": {
+        "additionalProperties": false,
+        "properties": {
+          "document_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "page_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Index"
+          },
+          "quote": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quote"
+          },
+          "twin_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Twin Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "ComplianceSource",
+        "type": "object"
+      },
+      "app__services__delivery__ComplianceSource": {
+        "additionalProperties": false,
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "url"
+        ],
+        "title": "ComplianceSource",
         "type": "object"
       }
     }
@@ -13351,6 +13483,107 @@
           }
         },
         "summary": "Complete Delivery",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/compliance/discovery": {
+      "post": {
+        "operationId": "decide_compliance_discovery_api_v1_deals__deal_id__delivery_compliance_discovery_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ComplianceDiscoveryDecision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Decide Compliance Discovery",
         "tags": [
           "delivery"
         ]

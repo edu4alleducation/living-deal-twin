@@ -78,6 +78,11 @@ class ScreeningApproval(RevisionRequest):
     check: delivery.ScreeningCheck
 
 
+class ComplianceDiscoveryDecision(RevisionRequest):
+    evidence_id: UUID
+    decision: Literal["accept", "dismiss"]
+
+
 class TradeDecision(RevisionRequest):
     document_id: UUID
     decision: Literal["accept", "reject"]
@@ -176,6 +181,18 @@ def approve_screening(
     identity: Identity = Depends(get_current_identity), settings: Settings = Depends(get_settings),
 ) -> delivery.DeliveryCase:
     result = delivery.approve_screening(db, identity, deal_id, body.base_revision, body.check, settings=settings)
+    db.commit()
+    return result
+
+
+@router.post("/deals/{deal_id}/delivery/compliance/discovery", response_model=delivery.DeliveryCase)
+def decide_compliance_discovery(
+    deal_id: UUID, body: ComplianceDiscoveryDecision, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> delivery.DeliveryCase:
+    from app.integrations.compliance_library import review_discovery
+
+    result = review_discovery(db, identity, deal_id, body.base_revision, body.evidence_id, body.decision)
     db.commit()
     return result
 

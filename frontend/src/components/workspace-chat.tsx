@@ -14,7 +14,7 @@ import { DealChatActions } from "./deal-chat-actions";
 import { ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
 import { RequirementReviewForm } from "./twin-detail-sections";
 import { useSession } from "./app-shell";
-import { ReplyBody, ReplyChoices, ReplySources, type ReplyChoice } from "./workspace-chat-reply";
+import { ComplianceDiscoveryCards, ReplyBody, ReplyChoices, ReplySources, type ReplyChoice } from "./workspace-chat-reply";
 import styles from "./workspace-chat.module.css";
 
 type Feed = components["schemas"]["ConversationFeed"];
@@ -339,6 +339,25 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     return () => { current = false; };
   }, [dealId, task, delivery?.revision]);
 
+  async function reviewComplianceDiscovery(evidenceId: string, decision: "accept" | "dismiss") {
+    if (!dealId || !threadId || !delivery || replying) return;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await productApi.decideComplianceDiscovery(dealId, {
+        base_revision: delivery.revision, evidence_id: evidenceId, decision,
+      });
+      setDelivery(updated);
+      setFeed(await productApi.getConversation(threadId));
+      onMutation?.();
+    } catch (reason) {
+      setError(actionText(reason));
+      retryDelivery();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function reviewRequirement(requirement: Requirement, review: Omit<RequirementReview, "base_revision">) {
     if (!dealId || !threadId || !delivery || replying) return false;
     setBusy(true);
@@ -571,6 +590,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     } catch { setError("暂时无法使用麦克风，可以继续打字。"); }
   }
 
+  const complianceDecision = session?.role === "owner" || session?.role === "editor"
+    ? (id: string, decision: "accept" | "dismiss") => void reviewComplianceDiscovery(id, decision)
+    : undefined;
+  const checklistShowsDiscoveries = visibleItems?.some(item =>
+    Array.isArray(item.details?.compliance_discoveries) && item.details.compliance_discoveries.length > 0);
   const home = Boolean(welcome);
   const chatTitle = renamed && renamed.id === threadId ? renamed.title : feed?.title || "新对话";
   const empty = !dealId && !replying && (fresh || feed !== null) && !feed?.items.length;
@@ -629,6 +653,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               <p>登记时间 · {buyerRecordedTime.format(new Date(order.at))}（北京时间）</p>
               {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">打开采购确认</a>}
             </div>}
+            {assistant && dealId && <ComplianceDiscoveryCards details={item.details} disabled={replying || !delivery}
+              onDecision={complianceDecision} />}
             <ReplySources details={item.details} linkedDeal={linkedDeal} />
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
@@ -652,6 +678,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </div>
         </article>;
       })}
+      {dealId && !checklistShowsDiscoveries && Boolean(delivery?.packet?.compliance_discoveries?.length) &&
+        <div className={styles.reply}>
+          <ComplianceDiscoveryCards details={{ compliance_discoveries: delivery?.packet?.compliance_discoveries }}
+            disabled={replying} onDecision={complianceDecision} />
+        </div>}
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
         <MessageAuthor assistant slot={feed?.mascot_slot} deal={Boolean(dealId)} />

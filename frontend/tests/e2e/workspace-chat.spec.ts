@@ -614,3 +614,48 @@ for (const [check, label, partyLabel] of [
     await expect(page.getByText(`${label}已复核通过。`)).toBeVisible();
   });
 }
+
+test("the deal chat lets a reviewer save one Zhihu compliance discovery", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const threadId = "00000000-0000-4000-8000-000000000321";
+  const evidenceId = "00000000-0000-4000-8000-000000000347";
+  const otherId = "00000000-0000-4000-8000-000000000348";
+  const candidates = [
+    { evidence_id: evidenceId, label: "Importer filing guidance",
+      detail: "Ask the importer for the shipment filing.", url: "https://www.zhihu.com/question/1001" },
+    { evidence_id: otherId, label: "Supporting document guidance",
+      detail: "Ask the broker for the filing attachments.", url: "https://www.zhihu.com/question/1002" },
+  ];
+  let saved = false;
+  const packet = () => ({
+    revision: saved ? 2 : 1, phase: "review", blockers: ["进口合规"], record: {},
+    packet: { compliance_discoveries: saved ? candidates.slice(1) : candidates, items: [] },
+  });
+  const feed = () => ({ id: threadId, deal_id: dealId, next_cursor: null, items: [{
+    role: "assistant", position: saved ? 2 : 1, content: saved ? "已保存到合规库" : "仍需核对进口资料。",
+    details: {
+      checklist_revision: saved ? 2 : 1,
+      sections: [{ label: "待处理", text: "• 进口合规" }],
+      ...(saved ? { compliance_discoveries: candidates.slice(1) } : {}),
+    },
+  }] });
+  const root = `**/api/v1/deals/${dealId}/delivery`;
+  await page.route(root, route => route.fulfill({ json: packet() }));
+  await page.route(root + "/compliance/discovery", route => {
+    expect(route.request().postDataJSON()).toEqual({
+      base_revision: 1, evidence_id: evidenceId, decision: "accept",
+    });
+    saved = true;
+    return route.fulfill({ json: packet() });
+  });
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${threadId}`, route => route.fulfill({ json: feed() }));
+  await page.goto(`/?deal=${dealId}`);
+  const discoveries = page.getByRole("region", { name: "知乎发现 · 待采纳" });
+  await expect(discoveries.getByRole("link", { name: "Importer filing guidance" }))
+    .toHaveAttribute("href", candidates[0].url);
+  await discoveries.getByRole("button", { name: "采纳并保存到合规库" }).first().click();
+  await expect(page.getByText("已保存到合规库", { exact: true })).toBeVisible();
+  await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toHaveCount(0);
+  await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
+});

@@ -50,7 +50,7 @@ from app.integrations.providers import (
     UpstreamError,
 )
 from app.integrations.zhida import AnalysisEvidence, _bare_json, synthesize
-from app.services.delivery import DeliveryCase, ScheduledOrder, case_view, record_for, schedule
+from app.services.delivery import ComplianceFollowup, DeliveryCase, ScheduledOrder, case_view, record_for, schedule
 from app.services.documents import PrivateStorage, parse_pdf
 from app.services.workspace_chat_actions import ACTION_INTAKE, WorkspaceActionIntent
 
@@ -1773,8 +1773,23 @@ CHECKLIST_HEADINGS = {
 }
 LEGACY_CHECKLIST_REFERENCE = {True: "参考 · 待确认", False: "Reference · Unconfirmed"}
 
-EORI_CHECKLIST_HEADING = {True: "进口合规 · 清关确认", False: "Import compliance · customs confirmation"}
-EORI_UPLOAD_GUIDANCE = "请向买方或报关行确认本批货物的进口申报主体和清关所用的 EORI，并上传书面确认。"
+COMPLIANCE_CHECKLIST_HEADING = {True: "合规 · 待确认资料", False: "Compliance evidence to check"}
+LEGACY_EORI_HEADING = {True: "进口合规 · 清关确认", False: "Import compliance · customs confirmation"}
+
+
+def compliance_followup_text(item: ComplianceFollowup, *, chinese: bool = True) -> str:
+    documents = "、".join(item.documents) if chinese else ", ".join(item.documents)
+    request = (f"如适用，请向负责方确认并补充：{documents}。" if chinese else
+               f"If applicable, ask the responsible party to confirm and provide: {documents}.")
+    return f"{item.title} · {item.detail}" + (f" {request}" if documents else "")
+
+
+def compliance_checklist_sources(delivery: DeliveryCase) -> list[dict]:
+    return [
+        source.model_dump() for source in {
+            source.url: source for item in delivery.packet.compliance_followups for source in item.sources
+        }.values()
+    ] if delivery.packet else []
 
 
 def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple[tuple[str, str], ...]:
@@ -1810,16 +1825,12 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
             approved_heading,
             "\n".join(f"• {label}" for label in approved_to_proceed),
         ))
-    if delivery.packet and delivery.packet.needs_eori_confirmation:
-        received = any(item.key == "market_import" and item.document_id for item in delivery.trade_reviews)
-        if received:
-            guidance = ("请在已提交的进口资料中核对本批货物的进口申报主体和 EORI。" if chinese else
-                        "Check the submitted import evidence for the declarant and EORI used for this shipment.")
-        else:
-            guidance = (EORI_UPLOAD_GUIDANCE if chinese else
-                        "Ask the buyer or customs broker to confirm the declarant and EORI for this shipment, "
-                        "then upload the written confirmation.")
-        checklist = (*checklist, (EORI_CHECKLIST_HEADING[chinese], guidance))
+    if delivery.packet and delivery.packet.compliance_followups:
+        checklist = (*checklist, (
+            COMPLIANCE_CHECKLIST_HEADING[chinese],
+            "\n".join(f"• {compliance_followup_text(item, chinese=chinese)}"
+                      for item in delivery.packet.compliance_followups),
+        ))
     return checklist
 
 

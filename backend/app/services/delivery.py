@@ -15,8 +15,8 @@ from app.api.schemas import FEISHU_REPORT_ACTION, StrictModel
 from app.auth import Identity
 from app.config import Settings
 from app.db.models import (
-    Action, Company, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
-    SourceSnapshot, User, Workspace, utc_now,
+    Action, Company, ComplianceLibrary, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
+    Product, SourceSnapshot, User, Workspace, utc_now,
 )
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
@@ -171,6 +171,25 @@ class QuotePacketItem(StrictModel):
     news_search: NewsSearch | None = None
 
 
+class ComplianceSource(StrictModel):
+    label: str
+    url: str
+
+
+class ComplianceFollowup(StrictModel):
+    task: str
+    title: str
+    detail: str
+    documents: list[str] = Field(default_factory=list)
+    sources: list[ComplianceSource] = Field(default_factory=list)
+
+
+class ComplianceDiscovery(ComplianceSource):
+    evidence_id: UUID
+    finding_id: UUID
+    detail: str
+
+
 class QuotePacket(StrictModel):
     revision: int
     items: list[QuotePacketItem]
@@ -178,9 +197,18 @@ class QuotePacket(StrictModel):
     questions_zh: str | None = None
     questions_en: str | None = None
     questions_de: str | None = None
-    needs_eori_confirmation: bool = False
+    compliance_followups: list[ComplianceFollowup] = Field(default_factory=list)
+    compliance_discoveries: list[ComplianceDiscovery] = Field(default_factory=list)
     approved_by: UUID | None = None
     approved_at: datetime | None = None
+
+
+    @model_validator(mode="before")
+    @classmethod
+    def load_previous_snapshots(cls, value):
+        if isinstance(value, dict) and "needs_eori_confirmation" in value:
+            return {key: item for key, item in value.items() if key != "needs_eori_confirmation"}
+        return value
 
 
 NewsCheck = Literal["adverse_news", "people_adverse_news"]
@@ -309,7 +337,7 @@ CHECK_LABELS = {
     "market_product_compliance": "欧盟产品合规",
     "market_import_clearance": "进口清关资料",
     "market_import_research": "目的地进口要求",
-    "market_compliance_gap_scan": "包装合规",
+    "market_compliance_gap_scan": "合规线索待核对",
     "market_research_context": "市场调研",
     "document_coverage": "询盘页面核对",
 }
@@ -513,6 +541,26 @@ def review_owner_role(finding: Finding | None, requirement_type: str | None) -> 
     return "compliance"
 
 
+def _rule_followups(
+    baseline: dict, task: str, market: str, industry: str | None, *, kind: str, direction: str,
+) -> list[ComplianceFollowup]:
+    from app.integrations.compliance_library import checklist_rules
+
+    return [
+        ComplianceFollowup(
+            task=task, title=entry["title"],
+            detail=" ".join(part for part in (
+                f"适用范围：{entry['scope']}。" if entry.get("scope") else "",
+                f"责任方：{entry['responsibility']}。" if entry.get("responsibility") else "",
+                entry.get("detail", ""),
+            ) if part),
+            documents=entry["documents"],
+            sources=[ComplianceSource(label=entry["source"][0], url=entry["source"][1])] if entry.get("source") else [],
+        )
+        for entry in checklist_rules(baseline, market, industry, kind=kind, direction=direction)
+    ]
+
+
 def quotation_packet(
     db: Session,
     deal: Deal,
@@ -567,18 +615,30 @@ def quotation_packet(
         ids = references.setdefault(finding_id, [])
         if evidence_id not in ids:
             ids.append(evidence_id)
-    news_ids = {evidence_id for finding, _ in rows if finding.check_key in NEWS_CHECKS
-                for evidence_id in references.get(finding.id, [])}
-    news_evidence = {}
-    if news_ids:
-        news_evidence = {
+    from app.integrations.compliance_library import SUPPLIER_EVIDENCE
+
+    discovered_keys = {"market_import_clearance", "market_import_research", "market_product_compliance",
+                       "market_export", "market_import", "market_compliance_gap_scan"}
+    compliance_ids = {
+        finding.id for finding, _ in rows
+        if (finding.kind == SUPPLIER_EVIDENCE or finding.check_key in discovered_keys)
+        and (finding.status in {"unresolved", "not_met", "stale"}
+             or (finding.valid_until and _utc(finding.valid_until) <= utc_now()))
+    }
+    source_ids = {
+        evidence_id for finding, _ in rows if finding.check_key in NEWS_CHECKS or finding.id in compliance_ids
+        for evidence_id in references.get(finding.id, [])
+    }
+    linked_sources = {}
+    if source_ids:
+        linked_sources = {
             evidence.id: (evidence, source)
             for evidence, source in db.execute(select(Evidence, SourceSnapshot).join(
                 SourceSnapshot, (SourceSnapshot.id == Evidence.source_snapshot_id)
                 & (SourceSnapshot.workspace_id == Evidence.workspace_id),
             ).where(
                 Evidence.workspace_id == deal.workspace_id, Evidence.deal_id == deal.id,
-                Evidence.id.in_(news_ids), SourceSnapshot.source_system.in_(("zhihu", "zhihu_global")),
+                Evidence.id.in_(source_ids),
             ))
         }
     if owners is None:
@@ -591,6 +651,8 @@ def quotation_packet(
         EvidenceDocument.review_state == "pending",
     )))
     items = []
+    compliance_followups = []
+    discovery_candidates: dict[str, ComplianceDiscovery] = {}
     questions = []
     import_questions = []
     now = utc_now()
@@ -625,7 +687,8 @@ def quotation_packet(
         elif status == "met" and not review_pending:
             checklist_status = "verified"
         news = (
-            summarize_news_evidence([news_evidence[id] for id in evidence_ids if id in news_evidence])
+            summarize_news_evidence([linked_sources[id] for id in evidence_ids if id in linked_sources
+                                     and linked_sources[id][1].source_system in {"zhihu", "zhihu_global"}])
             if finding.check_key in NEWS_CHECKS else None
         )
         explanation = f"有效期已过。{finding.explanation}" if status == "stale" else finding.explanation
@@ -639,6 +702,36 @@ def quotation_packet(
             pending_evidence_review=review_pending,
             news_search=news,
         ))
+        if finding.id in compliance_ids:
+            sources = [
+                ComplianceSource(
+                    label=("知乎 · " if source.source_system in {"zhihu", "zhihu_global"} else "")
+                    + (evidence.locator or evidence.summary or label),
+                    url=source.source_url,
+                )
+                for evidence_id in evidence_ids
+                if evidence_id in linked_sources
+                for evidence, source in [linked_sources[evidence_id]]
+                if source.source_url
+            ]
+            discoveries = [
+                (evidence, source, evidence_id) for evidence_id in evidence_ids
+                if evidence_id in linked_sources
+                for evidence, source in [linked_sources[evidence_id]]
+                if source.source_system in {"zhihu", "zhihu_global"} and source.source_url
+                and source.source_url.startswith(("https://", "http://")) and evidence.quote
+            ]
+            for evidence, source, evidence_id in discoveries:
+                discovery_candidates.setdefault(source.source_url, ComplianceDiscovery(
+                    evidence_id=evidence_id, finding_id=finding.id, url=source.source_url,
+                    label=evidence.locator or evidence.summary or label,
+                    detail=explanation,
+                ))
+            if finding.kind == SUPPLIER_EVIDENCE or (label in blocking_labels and sources):
+                title = explanation.partition("｜")[0] if finding.kind == SUPPLIER_EVIDENCE else label
+                compliance_followups.append(ComplianceFollowup(
+                    task=label, title=title, detail=explanation.removeprefix(f"{title}｜"), sources=sources,
+                ))
         if (finding.check_key == "market_import" or
                 (finding.check_key == "market_import_clearance" and finding.kind == "buyer_import_clearance")
         ) and status in {"unresolved", "not_met", "stale"}:
@@ -660,38 +753,71 @@ def quotation_packet(
         zh.append("请贵方或报关行提供本批货物的商品编码、适用进口限制或许可证，以及相应的书面依据。")
         en.append("Could you or your customs broker provide the commodity code, any applicable import restrictions or licences, and the supporting documents for this shipment?")
         de.append("Könnten Sie oder Ihr Zollagent uns die Warennummer, etwaige Einfuhrbeschränkungen oder Genehmigungen sowie die entsprechenden Nachweise für diese Sendung mitteilen?")
-    from app.integrations.compliance_library import customs_document_required
     from app.integrations.due_diligence import market_key
-    from app.integrations.import_clearance import CHECK_KEY, crosses_into_eu
+    from app.integrations.import_clearance import CHECK_KEY, same_customs_market
 
-    import_pending = CHECK_LABELS["market_import"] in blocking_labels
-    market, origin = (None, None)
-    if deal.opportunity_id and (import_pending or de or CHECK_KEY in import_questions):
-        market, origin = db.execute(
-            select(Opportunity.market, Company.jurisdiction)
+    trade_pending = blocking_labels.intersection(
+        CHECK_LABELS[key] for key in ("market_import", "market_export", "market_product_compliance")
+    )
+    destination, origin, industry, baseline = "", "", None, {}
+    if deal.opportunity_id and (trade_pending or de or CHECK_KEY in import_questions):
+        facts = db.execute(
+            select(Opportunity.market, Company.jurisdiction, Product.attributes_json, ComplianceLibrary.payload)
             .select_from(Opportunity)
             .join(Company, Company.workspace_id == Opportunity.workspace_id)
+            .outerjoin(Product, (Product.id == deal.product_id) & (Product.workspace_id == Opportunity.workspace_id))
+            .outerjoin(ComplianceLibrary, ComplianceLibrary.id == "baseline:v1")
             .where(Opportunity.id == deal.opportunity_id, Company.id == deal.manufacturer_company_id)
-        ).one_or_none() or (None, None)
-    destination = market_key(market or "").upper()
-    has_clearance_check = any(
-        finding.check_key == CHECK_KEY and finding.status != "not_applicable"
-        for finding, _ in rows
-    )
-    needs_eori_confirmation = bool(
-        import_pending and not has_clearance_check and crosses_into_eu(origin or "", market or "")
-        and customs_document_required(db, destination, "EORI")
-    )
-    if CHECK_KEY in import_questions or needs_eori_confirmation:
+        ).one_or_none()
+        if facts:
+            market, jurisdiction, attributes, library = facts
+            baseline = library or {}
+            destination, origin = market_key(market or "").upper(), market_key(jurisdiction or "").upper()
+            industry = (attributes or {}).get("industry")
+            if not isinstance(industry, str):
+                industry = None
+
+    if destination and origin and not same_customs_market(origin, destination):
+        for key, market, direction in (("market_import", destination, "import"), ("market_export", origin, "export")):
+            if (task := CHECK_LABELS[key]) in trade_pending:
+                compliance_followups.extend(_rule_followups(baseline, task, market, industry, kind="customs", direction=direction))
+    product_task = CHECK_LABELS["market_product_compliance"]
+    if industry and product_task not in trade_pending:
+        product_task = CHECK_LABELS["market_import"]
+    if destination and product_task in trade_pending:
+        compliance_followups.extend(
+            _rule_followups(baseline, product_task, destination, industry, kind="requirement", direction="market")
+        )
+
+    if CHECK_KEY in import_questions:
         zh.append("请确认进口申报主体的公司全称、在本批货物清关中使用的 EORI，以及报关行的角色。")
         en.append("Could you confirm the legal name of the importer, whose EORI will be used for this shipment, and the customs broker's role?")
         de.append("Könnten Sie bitte den vollständigen Firmennamen des Einführers, die für diese Sendung verwendete EORI-Nummer und die Rolle des Zollagenten bestätigen?")
+    if discovery_candidates:
+        reviewed = {
+            payload.get("zhihu_url")
+            for payload in db.scalars(select(ComplianceLibrary.payload).where(
+                ComplianceLibrary.workspace_id == deal.workspace_id, ComplianceLibrary.kind == "learned",
+            ))
+        }
+        dismissed = {
+            payload.get("url") for payload in db.scalars(select(DealEvent.payload_json).where(
+                DealEvent.workspace_id == deal.workspace_id, DealEvent.deal_id == deal.id,
+                DealEvent.kind == "compliance.discovery_dismissed",
+            ))
+        }
+        discoveries = [value for url, value in discovery_candidates.items() if url not in reviewed | dismissed]
+        for item in compliance_followups:
+            item.sources = [source for source in item.sources if source.url not in dismissed]
+    else:
+        discoveries = []
     return QuotePacket(
         revision=deal.revision, items=items, blockers=blockers,
         questions_zh="\n\n".join(zh) or None,
         questions_en="\n\n".join(en) or None,
         questions_de="\n\n".join(de) if de and destination == "DE" else None,
-        needs_eori_confirmation=needs_eori_confirmation,
+        compliance_followups=compliance_followups,
+        compliance_discoveries=discoveries,
     )
 
 

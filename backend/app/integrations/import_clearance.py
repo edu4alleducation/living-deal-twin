@@ -181,6 +181,10 @@ def _is_eu(market: str) -> bool:
     return market_key(market).upper() in EU or name_key(market) in EU_NAMES
 
 
+def same_customs_market(origin: str, destination: str) -> bool:
+    return market_key(origin) == market_key(destination) or (_is_eu(origin) and _is_eu(destination))
+
+
 def crosses_into_eu(origin: str, market: str) -> bool:
     return bool(origin and not _is_eu(origin) and _is_eu(market))
 

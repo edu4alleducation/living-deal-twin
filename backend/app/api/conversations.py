@@ -139,7 +139,8 @@ def feed(db, row, actor, before=None):
 def _current_checklist_details(db, row, actor, messages):
     """Project the current deal onto the newest checklist. Stored replies are snapshots."""
     from app.integrations.feishu_workspace_answers import (
-        CHECKLIST_HEADINGS, EORI_CHECKLIST_HEADING, LEGACY_CHECKLIST_REFERENCE, progress_checklist,
+        CHECKLIST_HEADINGS, COMPLIANCE_CHECKLIST_HEADING, LEGACY_CHECKLIST_REFERENCE, LEGACY_EORI_HEADING,
+        compliance_checklist_sources, progress_checklist,
     )
     from app.services.delivery import case_view
 
@@ -157,12 +158,18 @@ def _current_checklist_details(db, row, actor, messages):
         view = case_view(db, deal)
         if view.packet is None:
             break
+        sources = item.details.get("sources", [])
+        known_urls = {source.get("url") for source in sources}
         return {item.position: {
             "checklist_revision": view.revision,
+            "sources": [*sources, *(source for source in compliance_checklist_sources(view)
+                                     if source["url"] not in known_urls)],
+            "compliance_discoveries": [entry.model_dump(mode="json") for entry in view.packet.compliance_discoveries],
             "sections": [
                 *({"label": label, "text": text} for label, text in progress_checklist(view, chinese=language)),
                 *(section for section in sections if section.get("label") not in (
-                    *CHECKLIST_HEADINGS[language], EORI_CHECKLIST_HEADING[language], LEGACY_CHECKLIST_REFERENCE[language],
+                    *CHECKLIST_HEADINGS[language], COMPLIANCE_CHECKLIST_HEADING[language],
+                    LEGACY_EORI_HEADING[language], LEGACY_CHECKLIST_REFERENCE[language],
                 )),
             ],
         }}

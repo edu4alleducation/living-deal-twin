@@ -201,7 +201,7 @@ def webhooks(tmp_path, monkeypatch):
                     return httpx.Response(200, json={
                         "Code": 0, "Data": {"Items": settings.workspace_research[query]},
                     })
-                if "运输包装" in query:
+                if "运输包装" in query or "木质包装" in query:
                     settings.packaging_queries.append(query)
                     if settings.packaging_lead:
                         return httpx.Response(200, json={"Code": 0, "Data": {"Items": [{
@@ -3163,6 +3163,16 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
     assert "登记库已核对" in current["market_import_clearance"]["explanation"]
     packing = next(row for row in current.values() if row["kind"] == SUPPLIER_EVIDENCE)
     assert packing["status"] == "unresolved" and packing["zhihu_discovery_evidence_id"]
+    assert client.get(baseline_path).json()["entries"] == [default_rule]
+    delivery_path = f"{path}/delivery"
+    state = client.get(delivery_path).json()
+    candidate = next(item for item in state["packet"]["compliance_discoveries"]
+                     if item["url"] == "https://example.test/packing")
+    saved = client.post(f"{delivery_path}/compliance/discovery", json={
+        "base_revision": state["revision"], "evidence_id": candidate["evidence_id"], "decision": "accept",
+    })
+    assert saved.status_code == 200, saved.text
+    assert candidate not in saved.json()["packet"]["compliance_discoveries"]
     assert client.get(baseline_path).json()["entries"][1]["discoveredBy"][1] == "https://example.test/packing"
 
     def proof(label, mark, crate="TEST-CRATE-001"):
@@ -3238,8 +3248,10 @@ def test_packing_gap_is_discovered_verified_reused_and_reset(webhooks):
         [foreign] = db.scalars(select(ComplianceLibrary).where(ComplianceLibrary.kind == "learned")).all()
         assert foreign.workspace_id == foreign_workspace
     settings.packaging_lead = True
-    intake("rediscovered_packing_demo")
-    assert len(client.get(baseline_path).json()["entries"]) == 2
+    rediscovered, _ = intake("rediscovered_packing_demo")
+    assert client.get(baseline_path).json()["entries"] == [default_rule]
+    suggestions = client.get(f"/api/v1/deals/{rediscovered}/delivery").json()["packet"]["compliance_discoveries"]
+    assert any(item["url"] == "https://example.test/packing" for item in suggestions)
 
 
 def test_feishu_workspace_questions_retrieve_visible_deals_and_product_documents(webhooks):
