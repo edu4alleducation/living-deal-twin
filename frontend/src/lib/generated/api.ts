@@ -3923,6 +3923,8 @@ export interface components {
             explanation: string;
             /** Finding Id */
             finding_id?: string | null;
+            /** Followup Document Id */
+            followup_document_id?: string | null;
             /** Label */
             label: string;
             news_search?: components["schemas"]["NewsSearch"] | null;

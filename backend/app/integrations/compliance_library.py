@@ -50,6 +50,8 @@ if TYPE_CHECKING:
     from app.services.delivery import DeliveryCase
 
 SUPPLIER_EVIDENCE = "supplier_compliance_evidence"
+DISCOVERY_FOLLOWUP = "compliance_discovery_followup"
+DISCOVERY_REPLY_SOURCE = "compliance_followup_pdf"
 DEMO_PROOF = "SIMULATED PACKING INSPECTION"
 DISCOVERY_CHECK = "market_compliance_gap_scan"
 NEW_REQUIREMENT = "待核实合规要求 · "
@@ -727,7 +729,7 @@ def review_discovery(
     db: Session, actor: Identity, deal_id: UUID, revision: int, evidence_id: UUID,
     decision: Literal["accept", "dismiss"],
 ) -> DeliveryCase:
-    from app.integrations.feishu_documents import _record_event
+    from app.integrations.feishu_documents import _new_finding, _record_event
     from app.services import delivery
     from app.services.mutations import require_revision
 
@@ -766,6 +768,18 @@ def review_discovery(
 
     deal.revision += 1
     deal.updated_at = utc_now()
+    if decision == "accept":
+        topic = " ".join(candidate.topic.split()).replace("｜", " ")
+        check = "compliance_followup_" + payload_hash(name_key(topic))[:24]
+        if not db.scalar(select(Finding.id).where(
+            Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
+            Finding.check_key == check, Finding.is_current.is_(True),
+        )):
+            _new_finding(
+                db, deal, check=check, kind=DISCOVERY_FOLLOWUP,
+                explanation=f"{topic}｜待确认本批货物的适用性、责任方及书面依据。",
+                evidence=[candidate.evidence_id],
+            )
     kind = "compliance.discovery_accepted" if decision == "accept" else "compliance.discovery_dismissed"
     _record_event(db, deal, actor, kind, {"url": candidate.url, "evidence_id": str(evidence_id)})
     db.flush()
@@ -777,6 +791,78 @@ def review_discovery(
         saved_library_title=saved_library_title,
     )
     return case
+
+
+def discovery_followup_label(finding: Finding) -> str:
+    return f"确认{finding.explanation.partition('｜')[0]}"
+
+
+def submit_discovery_reply(
+    db: Session, actor: Identity, deal: Deal, task: str, filename: str, data: bytes,
+) -> Deal:
+    from app.integrations.feishu_documents import _pdf, _record_event
+
+    deal = lock_deal(db, actor, deal.id)
+    finding = next((row for row in db.scalars(select(Finding).where(
+        Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
+        Finding.kind == DISCOVERY_FOLLOWUP, Finding.status == "unresolved", Finding.is_current.is_(True),
+    )) if discovery_followup_label(row) == task), None)
+    if finding is None:
+        raise APIError(409, "followup_closed", "这项待办已更新，请查看最新清单。")
+    pending = db.scalar(select(EvidenceDocument).join(
+        FindingEvidence, FindingEvidence.evidence_id == EvidenceDocument.id,
+    ).where(
+        EvidenceDocument.workspace_id == deal.workspace_id, EvidenceDocument.deal_id == deal.id,
+        FindingEvidence.finding_id == finding.id, EvidenceDocument.review_state == "pending",
+    ))
+    if pending:
+        if pending.digest == hashlib.sha256(data).hexdigest():
+            return deal
+        raise APIError(409, "followup_review_pending", "已有一份回复待复核，请先复核该文件。")
+    parsed = parse_enquiry_pdf(data)
+    if not parsed.passage:
+        raise APIError(422, "followup_pdf_unreadable", "请上传可读取文字的买方书面回复 PDF。")
+    document = _pdf(
+        db, deal, data, filename, parsed, quote=parsed.passage[:400],
+        summary=f"{task} · 买方书面回复", source_system=DISCOVERY_REPLY_SOURCE, review_state="pending",
+    )
+    db.add(FindingEvidence(
+        id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, finding_id=finding.id,
+        evidence_id=document.id, relation="context",
+    ))
+    deal.revision += 1
+    deal.updated_at = utc_now()
+    _record_event(db, deal, actor, "compliance.followup_reply_submitted", {"evidence_id": str(document.id)})
+    db.flush()
+    return deal
+
+
+def review_discovery_reply(
+    db: Session, actor: Identity, deal: Deal, document: EvidenceDocument, accept: bool,
+) -> None:
+    from app.services import delivery
+
+    finding = db.scalar(select(Finding).join(
+        FindingEvidence, FindingEvidence.finding_id == Finding.id,
+    ).where(
+        Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
+        Finding.kind == DISCOVERY_FOLLOWUP, Finding.is_current.is_(True),
+        FindingEvidence.evidence_id == document.id, FindingEvidence.relation == "context",
+    ))
+    if finding is None:
+        return
+    task = discovery_followup_label(finding)
+    title = finding.explanation.partition("｜")[0]
+    result = "已复核书面回复。" if accept else "复核未通过，请补交书面回复或支持资料。"
+    replace_finding(
+        db, deal, finding, status="met" if accept else "unresolved", explanation=f"{title}｜{result}",
+        added_evidence=(document.id, "supports" if accept else "contradicts"),
+    )
+    _sync_check_summary(db, deal)
+    delivery.record_checklist_turn(
+        db, actor, deal, delivery.case_view(db, deal), "compliance.followup_review", None,
+        prompt="复核合规回复", reply=f"{task} · {result}",
+    )
 
 
 def checklist_rules(

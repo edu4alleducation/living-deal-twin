@@ -106,7 +106,7 @@ class ResearchAnalysis(StrictModel):
 
 
 def _bare_json(content: str) -> str:
-    fence = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", content, flags=re.DOTALL)
+    fence = re.fullmatch(r"```(?:json)?\s*(\{.*\}|\[.*\])\s*```", content.strip(), flags=re.DOTALL)
     return fence[1] if fence else content
 
 

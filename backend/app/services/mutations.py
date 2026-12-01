@@ -599,11 +599,13 @@ def review_pdf(
     deal.revision += 1
     deal.updated_at = utc_now()
     db.flush()
-    from app.integrations.compliance_library import review_proof
+    from app.integrations.compliance_library import DISCOVERY_REPLY_SOURCE, review_discovery_reply, review_proof
     from app.integrations.feishu_documents import review_measurement
 
     packing_review = review_proof(db, deal, doc, decision == "accept")
     measurement_review = review_measurement(db, deal, doc, decision, review_reason)
+    if snapshot and snapshot.source_system == DISCOVERY_REPLY_SOURCE:
+        review_discovery_reply(db, identity, deal, doc, decision == "accept")
     changed = _update_quantity(db, deal, doc.id) if doc.units is not None else None
     _event(
         db,

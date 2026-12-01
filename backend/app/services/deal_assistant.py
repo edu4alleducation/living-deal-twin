@@ -21,6 +21,7 @@ from app.db.models import (
     Deal,
     DealEvent,
     Evidence,
+    Finding,
     Product,
     Requirement,
     SourceSnapshot,
@@ -311,12 +312,23 @@ def _task_requirements(db: Session, deal: Deal, task: str) -> list[Requirement]:
 
 
 def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str:
+    from app.integrations.compliance_library import DISCOVERY_FOLLOWUP
     from app.integrations.feishu_documents import DOCUMENT_RULE, RULE, DocumentClause, Measurement
     from app.services.delivery import CHECK_LABELS, NEWS_CHECKS, SCREENING_LABELS
 
     if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
         return "这项已不在当前待处理清单中。请查看最新清单。"
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
+    finding = db.get(Finding, item.finding_id) if item and item.finding_id else None
+    if finding and finding.kind == DISCOVERY_FOLLOWUP:
+        topic = finding.explanation.partition("｜")[0]
+        if item.followup_document_id:
+            return "请打开买方回复，核对它是否对应本批货物，是否写明责任方并附上适用的证明。"
+        return (
+            f"请问买方：请确认「{topic}」是否适用于本批货物。如适用，请提供负责公司的法定名称，"
+            "以及相关登记编号或证明文件。如不适用，请说明依据。\n"
+            "收到回复后，请将买方邮件和相关证明合并成一份 PDF，在此上传。"
+        )
     followups = [
         feishu_workspace_answers.compliance_followup_text(followup)
         for followup in (view.packet.compliance_followups if view.packet else []) if followup.task == task
@@ -416,6 +428,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
 
 
 def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> AssistantReply | None:
+    from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, submit_discovery_reply
     from app.services import delivery, trade_review
 
     view = delivery.case_view(db, deal)
@@ -426,6 +439,13 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     source = {"label": "查看核验事项", "url": f"/twins/{deal.id}?view=requirements"}
     if not attachment:
         return AssistantReply(task_guidance(db, deal, task, view), {"sources": [source]})
+    item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
+    finding = db.get(Finding, item.finding_id) if item and item.finding_id else None
+    if finding and finding.kind == DISCOVERY_FOLLOWUP:
+        filename, data = attachment
+        updated = submit_discovery_reply(db, actor, deal, task, filename, data)
+        details = attachment_result(db, updated, hashlib.sha256(data).hexdigest(), "pending_review", cite_page=True)
+        return AssistantReply("已收到买方书面回复，请打开 PDF 复核。", {**details, "discovery_followup_task": task})
     matches = _task_requirements(db, deal, task)
     if task.startswith("买方要求待审核：") and not matches:
         return AssistantReply("这份 PDF 尚未核验。请先在待处理事项中核对询盘原文并接受要求，再提交证据。", {

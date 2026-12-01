@@ -6380,6 +6380,18 @@
             ],
             "title": "Finding Id"
           },
+          "followup_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followup Document Id"
+          },
           "label": {
             "title": "Label",
             "type": "string"

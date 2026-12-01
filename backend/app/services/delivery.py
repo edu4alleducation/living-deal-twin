@@ -168,6 +168,7 @@ class QuotePacketItem(StrictModel):
     assignee_name: str | None = None
     exception: str | None = None
     pending_evidence_review: bool = False
+    followup_document_id: UUID | None = None
     news_search: NewsSearch | None = None
 
 
@@ -401,6 +402,8 @@ def quote_checks(
     current_findings: list[Finding] | None = None,
     open_actions: list[Action] | None = None,
 ) -> tuple[list[str], list[UUID]]:
+    from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, discovery_followup_label
+
     scope = (Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id)
     if requirements is None:
         requirement_rows = db.execute(
@@ -467,6 +470,10 @@ def quote_checks(
     ]
     if current_findings is None:
         current_findings = list(db.scalars(select(Finding).where(*scope, Finding.is_current.is_(True))))
+    checks.extend(
+        (discovery_followup_label(finding), "applicable", finding)
+        for finding in current_findings if finding.kind == DISCOVERY_FOLLOWUP
+    )
     compliance_findings = {
         finding.check_key: finding
         for finding in current_findings
@@ -618,7 +625,8 @@ def quotation_packet(
         if evidence_id not in ids:
             ids.append(evidence_id)
     from app.integrations.compliance_library import (
-        NEW_REQUIREMENT, SUPPLIER_EVIDENCE, compliance_rules_for_checks, matches_library_rule,
+        DISCOVERY_FOLLOWUP, NEW_REQUIREMENT, SUPPLIER_EVIDENCE, compliance_rules_for_checks,
+        discovery_followup_label, matches_library_rule,
     )
 
     discovered_keys = {"market_import_clearance", "market_import_research", "market_product_compliance",
@@ -678,6 +686,10 @@ def quotation_packet(
             finding.check_key, "其他核验记录",
         )
         evidence_ids = references.get(finding.id, [])
+        followup_document = None
+        if finding.kind == DISCOVERY_FOLLOWUP:
+            label = discovery_followup_label(finding)
+            followup_document = next((item for item in evidence_ids if item in pending_documents), None)
         assignee, assignee_name = owners.get(role, (None, None))
         expired = finding.valid_until and _utc(finding.valid_until) <= now
         status = "stale" if finding.status == "met" and expired else finding.status
@@ -704,6 +716,7 @@ def quotation_packet(
             evidence_ids=evidence_ids, assignee=assignee, assignee_name=assignee_name,
             exception=exceptions.get(finding.id),
             pending_evidence_review=review_pending,
+            followup_document_id=followup_document,
             news_search=news,
         ))
         if finding.id in compliance_ids:

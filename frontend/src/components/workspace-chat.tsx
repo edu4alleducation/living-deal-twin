@@ -48,7 +48,9 @@ function tradeUploadAnswer(feed: Feed, position: number | null) {
     item.role === "assistant" && item.details?.attachment_position === position);
 }
 
-function suggestedTradeTask(answer: Feed["items"][number] | undefined) {
+function suggestedReviewTask(answer: Feed["items"][number] | undefined) {
+  const followup = answer?.details?.discovery_followup_task;
+  if (typeof followup === "string") return followup;
   const label = answer?.details?.trade_review_task;
   return typeof label === "string" && Object.hasOwn(tradeTaskKeys, label) ? label : "";
 }
@@ -264,6 +266,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     return findingId && onViewDeal ? () => onViewDeal(undefined, findingId) : undefined;
   }
   const selectedFinding = findingTargets.get(task);
+  const followupDocument = delivery?.packet?.items.find(item => item.label === task)?.followup_document_id;
   const newsReview = selectedFinding && delivery?.waivable_risks?.[selectedFinding] ? selectedFinding : null;
   const requirementReview = requirementDetail?.requirements.find(item =>
     item.review_status === "proposed" && task === `买方要求待审核：${item.label}`);
@@ -358,6 +361,27 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     }
   }
 
+  async function reviewFollowup(decision: "accept" | "reject") {
+    if (!dealId || !delivery || !threadId || !followupDocument || replying) return;
+    setBusy(true);
+    setError("");
+    try {
+      await productApi.reviewDealDocument(dealId, followupDocument, delivery.revision, decision);
+      const [updated, conversation] = await Promise.all([
+        productApi.getDelivery(dealId), productApi.getConversation(threadId),
+      ]);
+      setDelivery(updated);
+      setFeed(conversation);
+      if (decision === "accept") setTask("");
+      onMutation?.();
+    } catch (reason) {
+      setError(actionText(reason));
+      retryDelivery();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function reviewRequirement(requirement: Requirement, review: Omit<RequirementReview, "base_revision">) {
     if (!dealId || !threadId || !delivery || replying) return false;
     setBusy(true);
@@ -412,7 +436,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const answer = tradeUploadAnswer(result, pendingTradeUpload.current);
         if (answer) {
           pendingTradeUpload.current = null;
-          const suggested = suggestedTradeTask(answer);
+          const suggested = suggestedReviewTask(answer);
           if (suggested) setTask(active => active || suggested);
         }
         setFeed(value => {
@@ -480,7 +504,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         item.role === "user" && item.details?.filename === file.name) : undefined;
       const answer = tradeUploadAnswer(result, uploaded?.position ?? null);
       pendingTradeUpload.current = answer ? null : uploaded?.position ?? null;
-      const suggested = suggestedTradeTask(answer);
+      const suggested = suggestedReviewTask(answer);
       if (suggested || !file || prompt || !tradeKey || tradeKey === "counterparty_identity") setTask(suggested);
       request.current = null;
     } catch (reason) {
@@ -702,7 +726,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       }}>取消报告</button>
     </div>}
     <div className={styles.composer} role="group" aria-label="消息编辑器">
-      {task && threadId && !reportDelay && <SelectedTask key={`${task}:${shipmentDocument ?? ""}`} threadId={threadId} task={task}
+      {task && threadId && !reportDelay && <SelectedTask key={`${task}:${shipmentDocument ?? followupDocument ?? ""}`} threadId={threadId} task={task}
         guidanceId={taskGuidanceId} disabled={replying}
         onViewFinding={openFinding(task)}
         onApprove={(screeningCheck || newsReview) && session?.role === "owner" ? () => void approveTask() : undefined}
@@ -715,6 +739,14 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           key={`${dealId}:${registrationDocument}`} dealId={dealId} documentId={registrationDocument}
           busy={replying} onApprove={canReviewTrade ? () => void approveTask() : undefined}
           onRemove={() => { request.current = null; setTask(""); }} fallback={tradeReviewForm} />}
+        {dealId && followupDocument && <>
+          <a className={styles.findingLink} href={`/api/v1/deals/${dealId}/documents/${followupDocument}/file`}
+            target="_blank" rel="noreferrer">查看买方回复 PDF</a>
+          {session && session.role !== "viewer" && <div className={styles.taskDecision}>
+            <button type="button" disabled={replying} onClick={() => void reviewFollowup("accept")}>复核通过</button>
+            <button type="button" disabled={replying} onClick={() => void reviewFollowup("reject")}>复核未通过</button>
+          </div>}
+        </>}
         {dealId && shipmentDocument && (tradeKey === "market_export" || tradeKey === "market_import") &&
           <ShipmentTradeReview key={shipmentDocument} dealId={dealId}
             check={tradeKey} documentId={shipmentDocument} filename={tradeReview?.filename}

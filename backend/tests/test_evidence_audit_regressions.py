@@ -1268,8 +1268,9 @@ def test_compliance_search_links_are_saved_only_when_selected(webhooks):
     from app.integrations.providers import ProviderItem, payload_hash
     from app.services.compliance_documents import collect_documents
     from app.services.conversations import open_conversation
+    from app.services.conversation_worker import process_one
 
-    client, *_, sessions = webhooks
+    client, settings, *_, sessions = webhooks
     keep = "https://www.zhihu.com/question/1001"
     skip = "https://www.zhihu.com/question/1002"
     with sessions.begin() as db:
@@ -1309,7 +1310,31 @@ def test_compliance_search_links_are_saved_only_when_selected(webhooks):
         assert url not in {item["url"] for item in state["packet"]["compliance_discoveries"]}
     assert state["packet"]["compliance_discoveries"] == []
     assert "进口合规" in state["blockers"]
+    task = "确认进口合规"
+    assert task in state["blockers"]
     assert client.get(chat).json()["items"][-1]["details"]["compliance_discoveries"] == []
+
+    guidance = client.get(f"{chat}/task-guidance", params={"task": task}).json()["text"]
+    assert "法定名称" in guidance and "PDF" in guidance
+    message = client.post(f"{chat}/messages", data={"request_id": str(uuid4()), "task": task},
+                          files={"file": ("Buyer-reply.pdf", _text_pdf(["Buyer written confirmation",
+                                  "Audit Buyer confirms responsibility for the import filing."]), "application/pdf")})
+    assert message.status_code == 202
+    with sessions() as db:
+        assert process_one(db, settings, object(), position=message.json()["items"][-1]["position"])
+    state = client.get(path).json()
+    pending = next(item for item in state["packet"]["items"] if item["label"] == task)
+    assert task in state["blockers"] and pending["followup_document_id"]
+    document = pending["followup_document_id"]
+    assert client.get(f"/api/v1/deals/{deal_id}/documents/{document}/file").status_code == 200
+    response = client.post(f"/api/v1/deals/{deal_id}/documents/{document}/review",
+                           json={"base_revision": state["revision"], "decision": "accept"})
+    assert response.status_code == 200, response.text
+    state = client.get(path).json()
+    assert task not in state["blockers"] and "进口合规" in state["blockers"]
+    completed = next(item for item in state["packet"]["items"] if item["label"] == task)
+    assert completed["checklist_status"] == "verified"
+    assert document in completed["evidence_ids"]
 
     with sessions.begin() as db:
         rows = db.scalars(select(ComplianceLibrary).where(ComplianceLibrary.kind == "learned")).all()
@@ -1405,11 +1430,11 @@ def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(we
 
     def evaluate(_model, _instructions, content):
         assert any("EORI" in rule["documents"] for rule in json.loads(content)["known"])
-        return json.dumps([
+        return "```json\n" + json.dumps([
             {"check": check.key, "source": 0, "passage": 0, "topic": "EORI"},
             {"check": check.key, "source": 0, "passage": 1, "topic": "货物备案"},
             {"check": check.key, "source": 0, "passage": 1, "topic": "专项进口凭证"},
-        ])
+        ]) + "\n```"
 
     provider = SimpleNamespace(analysis_ready=lambda: True, zhida_completion=evaluate)
     with sessions.begin() as db:
