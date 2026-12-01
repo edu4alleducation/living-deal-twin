@@ -9,6 +9,7 @@ import uuid
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
@@ -3797,4 +3798,23 @@ def test_new_web_deal_creates_one_thread_when_workspace_connected(webhooks):
     assert repeated.json()["id"] == created.json()["id"]
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert "Harbor demand" in deliveries[0]["content"]
-    assert client.get(f"/api/v1/chat/feishu/deals/{created.json()['id']}").json()["linked"]
+    root = "om_" + deliveries[0]["uuid"]
+    route = f"/api/v1/chat/feishu/deals/{created.json()['id']}"
+    assert client.get(route).json() == {"linked": True, "url": None}
+    settings.messages[root] = {
+        "message_id": root, "chat_id": CHAT, "thread_id": "omt_harbor",
+        "thread_message_position": "-1", "message_position": "123",
+    }
+    topic = urlsplit(client.get(route).json()["url"])
+    assert (topic.netloc, topic.path) == ("applink.feishu.cn", "/client/thread/open")
+    assert parse_qs(topic.query) == {
+        "openthreadid": ["omt_harbor"], "open_thread_id": ["omt_harbor"],
+        "openchatid": [CHAT], "open_chat_id": [CHAT], "thread_position": ["-1"],
+    }
+    del settings.messages[root]["thread_id"]
+    message = urlsplit(client.get(route).json()["url"])
+    assert message.path == "/client/chat/open"
+    assert parse_qs(message.query) == {"openChatId": [CHAT], "position": ["123"]}
+    settings.messages[root]["chat_id"] = "oc_different_group"
+    assert client.get(route).json()["url"] is None
+    assert len(deliveries) == 1

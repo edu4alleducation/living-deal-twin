@@ -3161,6 +3161,8 @@ export interface components {
         FeishuDealState: {
             /** Linked */
             linked: boolean;
+            /** Url */
+            url?: string | null;
         };
         /** FeishuLinkReceipt */
         FeishuLinkReceipt: {

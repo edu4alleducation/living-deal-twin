@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import re
 from types import SimpleNamespace
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 from sqlalchemy import select
@@ -206,6 +206,45 @@ def configured(settings: Settings, workspace_id: UUID) -> bool:
 
 def enabled(workspace: Workspace | None) -> bool:
     return bool(workspace and (workspace.setup or {}).get("feishu_connection_enabled", True))
+
+
+def discussion_url(settings: Settings, thread: FeishuInbox) -> str | None:
+    import httpx
+
+    from app.integrations.feishu import _identifier, open_feishu_http
+    from app.integrations.feishu_http import FeishuClient, FeishuUpstreamError
+
+    message_id = _identifier(thread.parameters.get("sent_message_id"))
+    if not message_id:
+        return None
+    try:
+        with open_feishu_http() as client:
+            message = FeishuClient(client, settings).get_message(message_id)
+    except (APIError, FeishuUpstreamError, httpx.HTTPError):
+        return None
+    if message.get("deleted") or message.get("chat_id") != thread.chat_id:
+        return None
+
+    def position(key: str, minimum: int = 0) -> str | None:
+        value = message.get(key)
+        if isinstance(value, (int, str)) and re.fullmatch(r"-?[0-9]{1,20}", str(value)):
+            return str(value) if int(value) >= minimum else None
+        return None
+
+    topic = _identifier(message.get("thread_id"))
+    # Feishu reports position -1 for the root of a topic.
+    topic_position = position("thread_message_position", minimum=-1)
+    if topic and topic_position is not None:
+        return "https://applink.feishu.cn/client/thread/open?" + urlencode({
+            "openthreadid": topic, "openchatid": thread.chat_id,
+            "open_thread_id": topic, "open_chat_id": thread.chat_id,
+            "thread_position": topic_position,
+        })
+    if (message_position := position("message_position")) is not None:
+        return "https://applink.feishu.cn/client/chat/open?" + urlencode({
+            "openChatId": thread.chat_id, "position": message_position,
+        })
+    return None
 
 
 def link(

@@ -308,15 +308,16 @@ a.messageFile {
   border: 1px solid #526981;
   border-radius: .85rem;
 }
-.feishuPopup button:not([role="combobox"]), .feishuPopup input {
+.feishuPopup button:not([role="combobox"]) {
   padding: .42rem .6rem;
   color: inherit;
   background: #293d55;
   border-radius: .4rem;
 }
 .feishuPopup button:disabled { opacity: .55; }
-.linkDeal, .linkDeal label { display: grid; gap: .5rem; }
-.linkDeal input { width: 100%; min-width: 0; }
+.feishuSettings { font-size: .8rem; }
+.feishuSettings summary { cursor: pointer; }
+.feishuSettings button { margin-top: .5rem; }
 .actions { font-size: .83rem; max-height: 58%; overflow: auto; padding: .45rem 1rem; border-block: 1px solid #314359; }
 .actions summary { cursor: pointer; color: #a8d2ff; }
 .actions p, .actions label, .actions button, .actions a { margin: .25rem .25rem .25rem 0; }

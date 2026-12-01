@@ -13,16 +13,13 @@ type Connection = components["schemas"]["FeishuChatConnection"];
 
 export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) {
   const pathname = usePathname();
-  const currentDeal = /^\/twins\/([0-9a-f-]{36})$/i.exec(pathname)?.[1] ?? "";
   const [connection, setConnection] = useState<Connection | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
-  const [selected, setSelected] = useState("");
   const [deals, setDeals] = useState<DealListItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
-  const [message, setMessage] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -33,17 +30,20 @@ export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) 
   }, [open]);
 
   useEffect(() => {
-    if (!open || !connection?.connected || role === "viewer") return;
+    if (!open || !connection?.connected) return;
     let active = true;
     const timer = window.setTimeout(() => {
-      const result = currentDeal && !search
-        ? productApi.getDeal(currentDeal).then(deal => [deal as unknown as DealListItem])
-        : productApi.listDeals({ q: search || undefined, limit: 20, status: "active" }).then(result => result.items);
-      void result.then(items => { if (active) setDeals(items); })
-        .catch(() => { if (active) setDeals([]); });
+      void productApi.listDeals({ q: search.trim().slice(0, 200) || undefined, limit: 25 })
+        .then(result => { if (active) setDeals(result.items); })
+        .catch(() => {
+          if (active) {
+            setDeals([]);
+            setNotice("暂时无法读取商机。");
+          }
+        });
     }, 175);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [open, connection?.connected, currentDeal, role, search]);
+  }, [open, connection?.connected, search]);
 
   const label = unavailable ? "连接异常" : !connection ? "正在检查连接" : connection.connected ? "已连接" : "未连接";
   const authorize = connection?.configured && !connection.connected && role === "owner";
@@ -82,16 +82,34 @@ export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) 
     finally { setBusy(false); }
   }
 
-  async function linkDeal() {
-    if (!selected) return;
+  async function openDiscussion(dealId: string) {
+    const tab = window.open("about:blank", "_blank");
+    if (tab) tab.opener = null;
     setBusy(true);
     setNotice("");
     try {
-      await productApi.linkChatFeishu(selected, message.trim());
-      setNotice("已提交商机关联，请查看飞书讨论或稍候刷新。");
-    } catch (error) {
-      setNotice(error instanceof ApiError ? error.message : "暂时无法关联商机。");
-    } finally { setBusy(false); }
+      const { linked, url } = await productApi.getChatFeishuDeal(dealId);
+      if (!url) {
+        setNotice(linked ? "暂时无法打开此飞书讨论。" : "此商机的飞书讨论尚未同步。");
+        tab?.close();
+        return;
+      }
+      const destination = new URL(url);
+      if (destination.origin !== "https://applink.feishu.cn" ||
+        !["/client/thread/open", "/client/chat/open"].includes(destination.pathname) ||
+        destination.username || destination.password) {
+        throw new Error("Unexpected Feishu discussion URL");
+      }
+      if (tab?.closed) return;
+      if (tab) tab.location.replace(destination.href);
+      else window.location.assign(destination.href);
+      setOpen(false);
+    } catch {
+      tab?.close();
+      setNotice("暂时无法打开此飞书讨论。");
+    } finally {
+      setBusy(false);
+    }
   }
 
   const logo = <Image src="/artwork/feishu-logo.svg" width={23} height={23} alt="" unoptimized />;
@@ -103,29 +121,28 @@ export function FeishuNavbar({ role }: { role: "viewer" | "owner" | "editor" }) 
       disabled={!connection && !unavailable}
       data-unavailable={unavailable || undefined} aria-label={`飞书 · ${label}`} title={`飞书 · ${label}`}
       aria-expanded={open} onClick={() => {
-        setOpen(value => !value); setNotice(""); setSearch(""); setSelected(currentDeal); setMessage("");
+        setOpen(value => !value); setNotice(""); setSearch("");
       }}>{logo}</button>}
     {open && <div className={styles.feishuPopup} aria-label="飞书集成" onKeyDown={event => {
       if (event.key === "Escape") setOpen(false);
     }}>
       <strong>飞书 · {label}</strong>
-      {connection?.connected && <small>{connection.group}</small>}
       {unavailable ? <small>暂时无法读取飞书连接状态。</small>
         : connection && !connection.configured ? <small>此工作区尚未配置飞书团队群。</small>
         : connection && !connection.connected && role !== "owner" ? <small>请由工作区所有者完成授权。</small> : null}
-      {connection?.connected && role === "owner" && <button type="button" disabled={busy} onClick={() => void disconnect()}>断开连接</button>}
-      {connection?.connected && role !== "viewer" && <div className={styles.linkDeal}>
-        <label>关联商机<input aria-label="搜索要关联的商机" value={search} onChange={event => {
-          setSearch(event.target.value); setSelected("");
-        }} placeholder="搜索商机" /></label>
-        <Dropdown label="选择要关联的商机" value={selected} onChange={setSelected}
-          options={[{ value: "", label: "选择商机" }, ...deals.map(deal => ({ value: deal.id, label: deal.title }))]} />
-        <details><summary>关联已有讨论</summary>
-          <input aria-label="飞书消息 ID" placeholder="飞书消息 ID" maxLength={160}
-            value={message} onChange={event => setMessage(event.target.value)} />
-        </details>
-        <button type="button" disabled={!selected || busy} onClick={() => void linkDeal()}>{message.trim() ? "关联飞书讨论" : "创建飞书讨论"}</button>
-      </div>}
+      {connection?.connected && <>
+        <Dropdown label="选择商机" value="" searchable disabled={busy} onSearch={value => {
+          if (value !== search) {
+            setDeals([]);
+            setSearch(value);
+          }
+        }} onChange={dealId => void openDiscussion(dealId)}
+          options={deals.map(deal => ({ value: deal.id, label: deal.title }))} />
+        {role === "owner" && <details className={styles.feishuSettings}>
+          <summary>连接设置</summary>
+          <button type="button" disabled={busy} onClick={() => void disconnect()}>断开连接</button>
+        </details>}
+      </>}
       {notice && <small role="status">{notice}</small>}
     </div>}
   </div>;

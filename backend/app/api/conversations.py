@@ -615,6 +615,7 @@ class ConnectDealRequest(StrictModel):
 
 class FeishuDealState(StrictModel):
     linked: bool
+    url: str | None = None
 
 
 def connection_state(db, settings, actor):
@@ -689,10 +690,14 @@ def get_feishu_deal(
     settings: Settings = Depends(get_settings),
 ):
     from app.integrations.feishu import _delivery_thread
+    from app.services.feishu_deal_links import discussion_url
 
     _get_deal(db, actor, deal_id)
+    thread = _delivery_thread(db, settings, actor.workspace_id, deal_id)
+    active = connection_state(db, settings, actor).connected
     return FeishuDealState(
-        linked=_delivery_thread(db, settings, actor.workspace_id, deal_id) is not None
+        linked=thread is not None,
+        url=discussion_url(settings, thread) if thread and active else None,
     )
 
 

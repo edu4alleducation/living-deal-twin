@@ -151,9 +151,8 @@ const uncachedProductApi = {
     getChatFeishu: () => request<Schemas["FeishuChatConnection"]>("/chat/feishu"),
     setChatFeishu: (connected: boolean) =>
         request<Schemas["FeishuChatConnection"]>("/chat/feishu", json("PUT", { connected })),
-    linkChatFeishu: (dealId: string, existingMessage?: string) =>
-        request<Schemas["FeishuLinkReceipt"]>(`/chat/feishu/deals/${id(dealId)}`,
-            json("POST", { existing_message: existingMessage || null })),
+    getChatFeishuDeal: (dealId: string) =>
+        request<Schemas["FeishuDealState"]>(`/chat/feishu/deals/${id(dealId)}`),
     confirmChatLead: (threadId: string, position: number) =>
         request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/lead-proposals/${position}/confirm`, { method: "POST" }),
     confirmChatAction: (threadId: string, position: number) =>

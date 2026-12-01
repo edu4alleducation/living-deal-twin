@@ -684,3 +684,50 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toHaveCount(0);
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
 });
+
+test("the Feishu picker opens an existing deal discussion without linking or posting", async ({ page, context }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const destination = "https://applink.feishu.cn/client/thread/open?openthreadid=omt_harbor&openchatid=oc_team";
+  await page.route("**/api/v1/session", async route => {
+    const session = await route.fetch();
+    await route.fulfill({ response: session, headers: {
+      ...session.headers(), "X-Data-Source": "backend",
+    } });
+  });
+  await page.route("**/api/v1/chat/feishu", route => route.fulfill({
+    json: { configured: true, connected: true, group: "团队群" },
+  }));
+  await page.route("**/api/v1/deals?*", route => {
+    const query = new URL(route.request().url()).searchParams.get("q");
+    return route.fulfill({ json: {
+      items: query === "Harbor" ? [{ id: dealId, title: "Harbor demand" }] : [],
+      next_cursor: null, total: 1,
+    } });
+  });
+  let linked = true;
+  await page.route(`**/api/v1/chat/feishu/deals/${dealId}`, route => {
+    expect(route.request().method()).toBe("GET");
+    return route.fulfill({ json: linked ? { linked, url: destination } : { linked, url: null } });
+  });
+  await context.route("https://applink.feishu.cn/**", route => route.fulfill({ body: "Feishu discussion" }));
+
+  await page.goto("/");
+  const menu = page.getByRole("button", { name: "飞书 · 已连接" });
+  await menu.click();
+  const picker = page.getByRole("combobox", { name: "选择商机" });
+  await picker.fill("Harbor");
+  const option = page.getByRole("option", { name: "Harbor demand" });
+  const opened = context.waitForEvent("page");
+  await option.click();
+  const discussion = await opened;
+  await expect(discussion).toHaveURL(destination);
+  await expect(picker).toHaveCount(0);
+  await discussion.close();
+
+  linked = false;
+  await menu.click();
+  await picker.fill("Harbor");
+  await option.click();
+  await expect(page.getByRole("status")).toHaveText("此商机的飞书讨论尚未同步。");
+  await expect(page.getByRole("button", { name: "创建飞书讨论" })).toHaveCount(0);
+});

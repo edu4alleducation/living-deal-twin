@@ -22,6 +22,7 @@ type DropdownProps = {
   onChange: (value: string) => void;
   className?: string;
   searchable?: boolean;
+  onSearch?: (query: string) => void;
   disabled?: boolean;
   required?: boolean;
   selectedValues?: readonly string[];
@@ -29,7 +30,7 @@ type DropdownProps = {
 };
 
 export function Dropdown({
-  id, label, value, options, onChange, className, searchable, disabled, required, selectedValues, customOption,
+  id, label, value, options, onChange, className, searchable, onSearch, disabled, required, selectedValues, customOption,
 }: DropdownProps) {
   const listId = useId();
   const root = useRef<HTMLSpanElement>(null);
@@ -42,7 +43,7 @@ export function Dropdown({
   const expanded = open && !disabled;
   const term = query.trim().toLowerCase();
   const selected = options.find(option => option.value === value) ?? (searchable ? undefined : options[0]);
-  const matches = term ? options.filter(option =>
+  const matches = term && !onSearch ? options.filter(option =>
     [option.label, option.value, ...(option.terms ?? [])].some(item => item.toLowerCase().includes(term))) : options;
   const custom = term && !options.some(option => option.value.toLowerCase() === term) ? customOption?.(query.trim()) : undefined;
   const visibleOptions = custom ? [...matches, custom] : matches;
@@ -51,6 +52,7 @@ export function Dropdown({
   function close() {
     setOpen(false);
     setQuery("");
+    onSearch?.("");
     setActiveValue(null);
     typeahead.current = { term: "", at: 0 };
   }
@@ -204,7 +206,12 @@ export function Dropdown({
     {searchable ? <input {...controlProps} aria-autocomplete="list" autoComplete="off" placeholder={label}
       value={expanded ? query : selectedLabel}
       onFocus={event => event.currentTarget.select()} onClick={openMenu}
-      onChange={event => { setQuery(event.target.value); setActiveValue(null); setOpen(true); }} />
+      onChange={event => {
+        setQuery(event.target.value);
+        onSearch?.(event.target.value);
+        setActiveValue(null);
+        setOpen(true);
+      }} />
       : <button {...controlProps} type="button" onClick={event => {
         event.currentTarget.focus();
         if (expanded) close();
