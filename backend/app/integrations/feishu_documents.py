@@ -1268,6 +1268,7 @@ def create_enquiry(
     simulated: bool = False,
     compliance_scan: compliance_library.Scan | None = None,
     workflow_key: WorkflowKey | None = None,
+    confirmed_in_website: bool = False,
 ) -> Deal:
     require_editor(actor)
     criteria = ([enquiry.criterion] if enquiry.criterion else []) + enquiry.additional_criteria
@@ -1378,7 +1379,10 @@ def create_enquiry(
             applicability="applicable",
             rule_type=RULE if is_measurement else DOCUMENT_RULE,
             rule_inputs_json=item.model_dump(),
-            review_status="proposed",
+            review_status=(
+                "accepted" if confirmed_in_website and isinstance(item, Measurement)
+                and not parsed.incomplete_pages and _supports(parsed, item, minimum=True) else "proposed"
+            ),
             clause_evidence_id=clause.id,
         )
         db.add(requirement)
@@ -2366,6 +2370,19 @@ def _apply_clearance(
     return twin, current
 
 
+def can_verify_initial_measurement(db: Session, requirement: Requirement) -> bool:
+    if (requirement.rule_type != RULE or requirement.review_status != "proposed"
+            or requirement.proposed_replacement_for is not None or requirement.supersedes_id is not None
+            or not requirement.clause_evidence_id):
+        return False
+    source = db.get(Evidence, requirement.clause_evidence_id)
+    if (source is None or source.deal_id != requirement.deal_id
+            or source.workspace_id != requirement.workspace_id or source.page_index is None or not source.quote):
+        return False
+    criterion = Measurement.model_validate(requirement.rule_inputs_json)
+    return _supports(ParsedEvidence(source.quote, source.page_index, None, None), criterion, minimum=True)
+
+
 def apply_report(
     db: Session,
     actor: Identity,
@@ -2376,6 +2393,7 @@ def apply_report(
     *,
     requirement_id: UUID | None = None,
     expected_revision: int | None = None,
+    verify_initial_measurement: bool = False,
 ) -> tuple[Deal, Finding]:
     require_editor(actor)
     parsed = parse_enquiry_pdf(data)
@@ -2411,7 +2429,8 @@ def apply_report(
             (finding, requirement)
             for finding, requirement in current_rows
             if requirement.id == requirement_id
-            and requirement.review_status != "proposed"
+            and (requirement.review_status != "proposed"
+                 or verify_initial_measurement and can_verify_initial_measurement(db, requirement))
             and requirement.applicability != "not_applicable"
         ]
         if not report_rows:
@@ -2471,6 +2490,10 @@ def apply_report(
     if len(matches) > 1:
         raise _as_text_error("这份报告对应多项要求。请注明要核验哪一项，本次未更新。")
     old, requirement = matches[0]
+    if verify_initial_measurement and requirement.review_status == "proposed":
+        if not can_verify_initial_measurement(db, requirement):
+            raise APIError(409, "requirement_unavailable", "买方要求已变更，请刷新清单后重试。")
+        requirement.review_status = "accepted"
     expires = None
     if isinstance(report, Measurement):
         criterion = Measurement.model_validate(requirement.rule_inputs_json)

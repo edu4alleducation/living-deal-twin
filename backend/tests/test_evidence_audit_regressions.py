@@ -962,23 +962,51 @@ def test_deal_checklists_merge_linked_report_actions_and_keep_standalone_evidenc
     assert history[-1]["details"]["steps"] == []
 
 
+def test_confirmed_website_enquiry_lists_grounded_measurement_as_an_evidence_task(webhooks):
+    _, _, _, _, sessions = webhooks
+    data, extracted = enquiry(105)
+    with sessions.begin() as db:
+        deal = create_enquiry(
+            db, ACTOR, uuid4(), "enquiry.pdf", data, parse_enquiry_pdf(data), extracted,
+            ProviderResult("zhihu", "no_results", "offline audit", utc_now(), []),
+            confirmed_in_website=True,
+        )
+        requirement = db.scalar(select(Requirement).where(Requirement.deal_id == deal.id))
+        assert requirement.review_status == "accepted"
+        blockers = case_view(db, deal).blockers
+        assert requirement.label in blockers
+        assert f"买方要求待审核：{requirement.label}" not in blockers
+
+
 @pytest.mark.parametrize(
-    ("value", "expected", "cleared"),
-    [(108, "核验通过", True), (101, "未达到买方要求", False), (None, "未能核验", False)],
+    ("value", "condition", "expected", "cleared"),
+    [(108, "30 m", "核验通过", True), (101, "30 m", "未达到买方要求", False),
+     (108, "20 m", "未能核验", False), (None, "30 m", "未能核验", False)],
 )
-def test_task_upload_reports_outcome_and_refreshes_the_deal_checklist(webhooks, value, expected, cleared):
+@pytest.mark.parametrize("already_accepted", [True, False])
+def test_task_upload_reports_outcome_and_refreshes_the_deal_checklist(
+    webhooks, value, condition, expected, cleared, already_accepted,
+):
     from app.services.conversation_worker import process_one
 
     client, settings, *_, sessions = webhooks
     with sessions.begin() as db:
         deal, _ = setup_deal(db)
         deal_id = str(deal.id)
-        task = next(label for label in case_view(db, deal).blockers if label.startswith("P100 ·"))
+        requirement = db.scalar(select(Requirement).where(Requirement.deal_id == deal.id))
+        label = requirement.label
+        if not already_accepted:
+            requirement.review_status = "proposed"
+            db.flush()
+        task = label if already_accepted else f"买方要求待审核：{label}"
+        assert task in case_view(db, deal).blockers
     route = "/api/v1/chat/conversations"
     chat = client.post(route, json={"deal_id": deal_id}).json()["id"]
-    quote = f"P100 measured water flow {value} m3/h at 30 m."
+    quote = f"P100 measured water flow {value} m3/h at {condition}."
     data = _text_pdf([quote]) if value is not None else b"%PDF-broken"
-    provider = FixedProposal(measure(value, quote)) if value is not None else None
+    provider = FixedProposal(
+        measure(value, quote).model_copy(update={"conditions": [condition]}),
+    ) if value is not None else None
     sent = client.post(f"{route}/{chat}/messages", data={
         "request_id": str(uuid4()), "task": task,
     }, files={"file": ("result.pdf", data, "application/pdf")})
@@ -988,8 +1016,8 @@ def test_task_upload_reports_outcome_and_refreshes_the_deal_checklist(webhooks, 
     reply = client.get(f"{route}/{chat}").json()["items"][-1]
     assert reply["content"].startswith(expected)
     checklist = {section["label"]: section["text"] for section in reply["details"]["sections"]}
-    assert (task in checklist["已核对"]) == cleared
-    assert (task in checklist["待处理"]) != cleared
+    assert (label in checklist["已核对"]) == cleared
+    assert (label in checklist["待处理"]) != cleared
 
 
 def test_buyer_identity_evidence_must_match_before_quote_can_proceed(webhooks):

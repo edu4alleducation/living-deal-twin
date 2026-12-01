@@ -282,7 +282,15 @@ def reply(
 
 
 def _task_requirements(db: Session, deal: Deal, task: str) -> list[Requirement]:
-    from app.integrations.feishu_documents import RULE, _current_requirements
+    from app.integrations.feishu_documents import RULE, _current_requirements, can_verify_initial_measurement
+
+    review_prefix = "买方要求待审核："
+    if task.startswith(review_prefix):
+        return [
+            requirement for _, requirement in _current_requirements(db, deal)
+            if requirement.label == task.removeprefix(review_prefix)
+            and can_verify_initial_measurement(db, requirement)
+        ]
 
     return [
         requirement for finding, requirement in _current_requirements(db, deal)
@@ -299,8 +307,6 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
 
     if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
         return "这项已不在当前待处理清单中。请查看最新清单。"
-    if task.startswith("买方要求待审核："):
-        return "请核对询盘原文中的要求。接受要求后，可提交对应证据核验。"
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
     if task in (CHECK_LABELS[key] for key in NEWS_CHECKS):
         if item is None:
@@ -360,6 +366,8 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
         guidance.extend((f"如需进一步核对，可查验{identifiers}。", decision))
         return "\n".join(guidance)
     matches = _task_requirements(db, deal, task)
+    if not matches and task.startswith("买方要求待审核："):
+        return "请核对询盘原文中的要求。接受要求后，可提交对应证据核验。"
     if len(matches) > 1:
         return "有多项要求符合。请选中具体型号或工况对应的待处理项。"
     if matches:
@@ -404,7 +412,8 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     source = {"label": "查看核验事项", "url": f"/twins/{deal.id}?view=requirements"}
     if not attachment:
         return AssistantReply(task_guidance(db, deal, task, view), {"sources": [source]})
-    if task.startswith("买方要求待审核："):
+    matches = _task_requirements(db, deal, task)
+    if task.startswith("买方要求待审核：") and not matches:
         return AssistantReply("这份 PDF 尚未核验。请先在待处理事项中核对询盘原文并接受要求，再提交证据。", {
             "sources": [source],
         })
@@ -426,7 +435,6 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
             "finding_status": "pending_review",
             "sources": [{"label": filename, "url": f"/api/v1/deals/{deal.id}/documents/{item.document_id}/file"}],
         })
-    matches = _task_requirements(db, deal, task)
     if len(matches) > 1:
         return AssistantReply("有多项要求符合，请选中具体型号或工况对应的待处理事项再提交。")
     if not matches:
@@ -434,9 +442,14 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     requirement = matches[0]
     require_editor(actor)
     filename, data = attachment
-    updated, finding = apply_report(db, actor, deal.id, data, filename, provider, requirement_id=requirement.id)
+    updated, finding = apply_report(
+        db, actor, deal.id, data, filename, provider, requirement_id=requirement.id,
+        verify_initial_measurement=requirement.review_status == "proposed",
+    )
     evidence_investigation.evidence_changed(db, actor, updated, finding)
-    return AssistantReply(finding.explanation, attachment_result(db, updated, hashlib.sha256(data).hexdigest(), finding.status))
+    return AssistantReply(finding.explanation, attachment_result(
+        db, updated, hashlib.sha256(data).hexdigest(), finding.status, cite_page=True,
+    ))
 
 
 def _workspace_reply(answer: feishu_workspace_answers.WorkspaceAnswer) -> AssistantReply:

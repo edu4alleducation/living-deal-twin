@@ -62,6 +62,7 @@ def _create(
         other_catalog_products=tuple(products[1:]), catalog_reports=inputs.catalog_reports,
         simulated=inputs.simulated, compliance_scan=inputs.compliance_scan,
         workflow_key=inputs.workflow_key,
+        confirmed_in_website=True,
     )
 
 
