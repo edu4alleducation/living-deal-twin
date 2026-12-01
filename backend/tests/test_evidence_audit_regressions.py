@@ -1695,6 +1695,7 @@ def test_discovery_persists_after_trade_pass_and_saves_its_jurisdiction(webhooks
     ("检索对象：Alex Example（买方联系人）。知乎检索未完成，重新提交同一份询盘可重试。", "unresolved"),
 ])
 def test_existing_buyer_contact_news_only_blocks_when_relevant(webhooks, explanation, expected):
+    from app.integrations.feishu_workspace_answers import progress_checklist
     from app.services.delivery import CHECK_LABELS
 
     client, *_, sessions = webhooks
@@ -1703,6 +1704,7 @@ def test_existing_buyer_contact_news_only_blocks_when_relevant(webhooks, explana
             Check("people_adverse_news", "people_adverse_news", "unresolved", explanation),
         ])
         deal_id = deal.id
+        checklist = dict(progress_checklist(case_view(db, deal)))
     detail_path = f"/api/v1/deals/{deal_id}"
     [finding] = [row for row in client.get(detail_path).json()["findings"]
                  if row["check_key"] == "people_adverse_news"]
@@ -1710,5 +1712,22 @@ def test_existing_buyer_contact_news_only_blocks_when_relevant(webhooks, explana
     label = CHECK_LABELS["people_adverse_news"]
     [item] = [row for row in view["packet"]["items"] if row["label"] == label]
     assert item["status"] == finding["status"] == expected
+    assert (f"{label}（未提供姓名）" in checklist["已核对"]) == (expected == "not_applicable")
+    assert (label in checklist["待处理"]) == (expected == "unresolved")
     assert (label in view["blockers"]) == (expected == "unresolved")
     assert (finding["id"] in view["waivable_risks"]) == (expected == "unresolved")
+
+
+@pytest.mark.parametrize(("provider_status", "completed"), [("no_results", True), ("unavailable", False)])
+def test_checklist_separates_completed_search_from_missing_coverage(webhooks, provider_status, completed):
+    from app.integrations.compliance_library import research_coverage
+    from app.integrations.feishu_workspace_answers import progress_checklist
+
+    _, *_, sessions = webhooks
+    result = ProviderResult("zhihu", provider_status, "", utc_now(), [])
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[research_coverage([result], [])])
+        checklist = dict(progress_checklist(case_view(db, deal)))
+
+    assert ("知乎合规检索" in checklist["已核对"]) is completed
+    assert ("覆盖不完整" in checklist.get("知乎合规检索", "")) is not completed

@@ -20,12 +20,16 @@ NEWS_TRANSLATION_CACHE = "news_translations_zh"
 TranslationCache = Mapping[str, Mapping[str, str | None]]
 
 
-def news_finding_status(check_key: str, status: str, explanation: str) -> str:
-    """Read preexisting missing-contact records with the current applicability rule."""
-    if check_key == "people_adverse_news" and status == "unresolved" and explanation in {
+def missing_buyer_contact_news(check_key: str, explanation: str) -> bool:
+    return check_key == "people_adverse_news" and explanation in {
         NO_NAMED_BUYER_CONTACT,
         "管理层线索待查，请先核实人员身份及任职关系。",
-    }:
+    }
+
+
+def news_finding_status(check_key: str, status: str, explanation: str) -> str:
+    """Read preexisting missing-contact records with the current applicability rule."""
+    if status == "unresolved" and missing_buyer_contact_news(check_key, explanation):
         return "not_applicable"
     return status
 

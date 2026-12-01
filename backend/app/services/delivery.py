@@ -24,6 +24,7 @@ from app.services.mutations import lock_deal, require_editor, require_revision
 from app.services.news_evidence import (
     NewsSearch,
     apply_news_translations,
+    missing_buyer_contact_news,
     news_finding_status,
     summarize_news_evidence,
 )
@@ -718,7 +719,12 @@ def quotation_packet(
             finding.id in exceptions or (screening_decision and screening_decision.finding_id == finding.id)
         ):
             checklist_status = "approved_to_proceed"
-        elif status == "met" and not review_pending and finding.kind != "compliance_research_coverage":
+        elif not review_pending and (
+            status == "met" or (
+                status == "not_applicable"
+                and missing_buyer_contact_news(finding.check_key, finding.explanation)
+            )
+        ):
             checklist_status = "verified"
         news = (
             summarize_news_evidence([linked_sources[id] for id in evidence_ids if id in linked_sources

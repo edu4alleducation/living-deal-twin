@@ -50,7 +50,15 @@ from app.integrations.providers import (
     UpstreamError,
 )
 from app.integrations.zhida import AnalysisEvidence, _bare_json, synthesize
-from app.services.delivery import ComplianceFollowup, DeliveryCase, ScheduledOrder, case_view, record_for, schedule
+from app.services.delivery import (
+    CHECK_LABELS,
+    ComplianceFollowup,
+    DeliveryCase,
+    ScheduledOrder,
+    case_view,
+    record_for,
+    schedule,
+)
 from app.services.documents import PrivateStorage, parse_pdf
 from app.services.workspace_chat_actions import ACTION_INTAKE, WorkspaceActionIntent
 
@@ -1834,12 +1842,19 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
     pending = delivery.exceptions if delivery.phase == "ongoing" else delivery.blockers
     labels = {item.removeprefix("买方要求待审核：") for item in pending}
     items = delivery.packet.items if delivery.packet else []
-    approved = dict.fromkeys(
-        item.label for item in items
-        if item.label not in labels and (item.checklist_status == "verified" or (
+    approved = {}
+    for item in items:
+        if item.label in labels or not (item.checklist_status == "verified" or (
             item.finding_id is None and item.status == "met" and not item.pending_evidence_review
-        ))
-    )
+        )):
+            continue
+        label = item.label
+        if label == CHECK_LABELS["people_adverse_news"] and item.status == "not_applicable":
+            label = (f"{label}（未提供姓名）" if chinese else
+                     "Zhihu adverse news · buyer contact (no name provided)")
+        elif label == RESEARCH_CHECKLIST_HEADING[True]:
+            label = RESEARCH_CHECKLIST_HEADING[chinese]
+        approved[label] = None
     pending = tuple(dict.fromkeys(pending))
     checklist = (
         (
