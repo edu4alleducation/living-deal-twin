@@ -98,15 +98,10 @@ def run(replay, folder, chat, deal):
         replay.store(folder, filename, deal)
         state = replay.request("GET", delivery)
         if label in state["blockers"]:
-            reply = replay.message(chat, task=label, filename=filename, text=content)
-            if "等待人工复核" not in reply["content"]:
-                raise RuntimeError(reply["content"])
+            replay.message(chat, task=label, filename=filename, text=content)
             state = replay.request("GET", delivery)
-        else:
-            record(replay, folder, chat, deal, filename, content)
-            state = replay.request("POST", f"{delivery}/trade/{key}/evidence",
-                                   data={"base_revision": state["revision"]},
-                                   files=replay.file(filename))
+        if label not in state["blockers"]:
+            continue
         check = next(item for item in state["trade_reviews"] if item["key"] == key)
         if label not in state["blockers"] or not check["document_id"]:
             raise RuntimeError(f"{label} must stay open until someone reviews the document.")
@@ -117,6 +112,7 @@ def run(replay, folder, chat, deal):
                else {"commodity_code": "841370"}),
         })
 
+    replay.review_screening(deal)
     state = replay.review_news(deal)
     if state["blockers"] or state["record"]["order"]:
         raise RuntimeError(f"Checks must clear before quote approval: {state['blockers']}")

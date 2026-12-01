@@ -1321,3 +1321,49 @@ def test_compliance_search_links_are_saved_only_when_selected(webhooks):
             for source in record.sources
         }
         assert keep in saved and skip not in saved
+
+
+def test_scoped_chat_research_offers_only_matching_library_evidence_as_discovery(webhooks):
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from app.db.models import ComplianceLibrary, Opportunity
+    from app.integrations.providers import ProviderItem, payload_hash
+    from app.services.conversation_worker import process_one
+
+    client, settings, *_, sessions = webhooks
+    baseline = json.loads((Path(__file__).parents[1] / "app/data/compliance-baseline.json").read_text())
+    with sessions.begin() as db:
+        db.add(ComplianceLibrary(id="baseline:v1", kind="baseline", payload=baseline))
+        deal, _ = setup_deal(db, catalog=True, checks=[Check("market_import", "import", "unresolved", "Import filing pending")])
+        db.get(Opportunity, deal.opportunity_id).market = "Singapore"
+        db.get(Company, deal.manufacturer_company_id).jurisdiction = "CN"
+        deal_id = str(deal.id)
+
+    good = "https://www.zhihu.com/question/9001"
+    unrelated = "https://www.zhihu.com/question/9002"
+
+    def research(topic, limit):
+        assert "TradeNet" in topic
+        return ProviderResult("zhihu", "ok", "", utc_now(), [
+            ProviderItem("9001", "新加坡 TradeNet 申报流程", payload_hash(good), good,
+                         quote="由进口商或申报代理在 TradeNet 提交本批货物的申请。"),
+            ProviderItem("9002", "仓库作业排班", payload_hash(unrelated), unrelated, quote="请将排班记录归档。"),
+        ])
+
+    provider = SimpleNamespace(analysis_ready=lambda: False, zhihu=research)
+    route = "/api/v1/chat/conversations"
+    thread = client.post(route, json={"deal_id": deal_id}).json()["id"]
+    for _ in range(2):
+        submitted = client.post(f"{route}/{thread}/messages", data={
+            "request_id": str(uuid4()), "task": "进口合规",
+            "text": "用知乎查：TradeNet 进口许可证 贸易单据",
+        })
+        assert submitted.status_code == 202
+        with sessions() as db:
+            assert process_one(db, settings, provider, position=submitted.json()["items"][-1]["position"])
+    state = client.get(f"/api/v1/deals/{deal_id}/delivery").json()
+    assert [item["url"] for item in state["packet"]["compliance_discoveries"]] == [good]
+    assert "进口合规" in state["blockers"]
+    with sessions() as db:
+        assert not db.scalar(select(ComplianceLibrary).where(ComplianceLibrary.kind == "learned"))

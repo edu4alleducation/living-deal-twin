@@ -442,7 +442,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     wasReplying.current = replying;
   }, [feed, replying]);
 
-  async function send(prompt?: string) {
+  async function send(prompt?: string, selectedTask?: string) {
     if ((!threadId && !fresh) || busy || recording || (!prompt && !sendable)) return;
     if (reportDelay && file) {
       setError("请移除附件，再用文字说明验收员无法到场的情况。");
@@ -470,7 +470,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         target = created.id;
       }
       const result = await productApi.sendConversationMessage(
-        target, id, text, file, reportDelay ? "report_delay" : "message", reportDelay || prompt ? undefined : task,
+        target, id, text, file, reportDelay ? "report_delay" : "message",
+        reportDelay ? undefined : selectedTask ?? (prompt ? undefined : task),
       );
       setFeed(result);
       setDraft("");
@@ -595,6 +596,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     : undefined;
   const checklistShowsDiscoveries = visibleItems?.some(item =>
     Array.isArray(item.details?.compliance_discoveries) && item.details.compliance_discoveries.length > 0);
+  const researchFollowup = delivery?.packet?.compliance_followups?.find(item =>
+    item.task === task && item.documents?.length);
   const home = Boolean(welcome);
   const chatTitle = renamed && renamed.id === threadId ? renamed.title : feed?.title || "新对话";
   const empty = !dealId && !replying && (fresh || feed !== null) && !feed?.items.length;
@@ -711,6 +714,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           <ChatRequirementReview key={`${dealId}:${requirementReview.id}:${requirementReview.clause_evidence_id}`}
             dealId={dealId} documents={requirementDetail.documents} requirement={requirementReview}
             busy={replying} onReview={reviewRequirement} />}
+        {researchFollowup && !tradeReview?.document_id && <div className={styles.taskDecision}>
+          <button type="button" disabled={replying || recording || Boolean(file) || Boolean(draft.trim())}
+            onClick={() => {
+              request.current = null;
+              void send(`用知乎查：${researchFollowup.title} ${researchFollowup.documents?.join(" ") ?? ""}`.slice(0, 104), task);
+            }}>用知乎查这项</button>
+        </div>}
         {dealId && registrationDocument && <ChatBuyerRegistration
           key={`${dealId}:${registrationDocument}`} dealId={dealId} documentId={registrationDocument}
           busy={replying} onApprove={canReviewTrade ? () => void approveTask() : undefined}

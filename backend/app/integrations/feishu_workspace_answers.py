@@ -350,6 +350,12 @@ def plan_workspace_question(
                 clarify=clarify, search_only=search is not None,
             )
     if has_thread and allow_workspace_action and not pending_workspace_action:
+        search = PUBLIC_SEARCH_CHOICE.fullmatch(question.strip())
+        if search:
+            return WorkspaceQuery(
+                sources=["research"], terms=[], refers_to_thread=True, portfolio=False,
+                date_order="updated", public_topic=search[1].strip(" ，,")[:100],
+            )
         if re.fullmatch(r"这单的执行计划是什么[？?。]?", question.strip()):
             return WorkspaceQuery(
                 sources=["deals"], terms=[], refers_to_thread=True, portfolio=False,

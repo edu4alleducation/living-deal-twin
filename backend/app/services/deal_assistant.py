@@ -126,7 +126,8 @@ def reply(
         routed = _reply_to_task(db, actor, provider, deal, task, text, attachment)
         if routed is not None:
             return routed
-        text = f"待处理事项：{task}\n{text}".strip()
+        if not feishu_workspace_answers.PUBLIC_SEARCH_CHOICE.fullmatch(text.strip()):
+            text = f"待处理事项：{task}\n{text}".strip()
     if attachment:
         require_editor(actor)
         if allow_workspace_action and not confirmed_enquiry:
@@ -275,10 +276,18 @@ def reply(
             return AssistantReply(
                 "工作区问答暂时不可用，请稍后重试。有买方询盘时可以直接上传 PDF。"
             )
-    return _workspace_reply(feishu_workspace_answers.answer_workspace(
+    answer = feishu_workspace_answers.answer_workspace(
         db, actor, provider, text, thread=deal, plan=plan,
         structured_progress=allow_workspace_action,
-    ))
+    )
+    response = _workspace_reply(answer)
+    if deal and plan and plan.public_topic and allow_workspace_action:
+        from app.integrations.compliance_library import link_research
+
+        if link_research(db, actor, deal, plan.public_topic, answer.sources, task=task):
+            response.details["revision"] = deal.revision
+            return evidence_checklist_reply(db, deal, response, uploaded=False)
+    return response
 
 
 def _task_requirements(db: Session, deal: Deal, task: str) -> list[Requirement]:

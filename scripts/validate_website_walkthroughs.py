@@ -544,6 +544,96 @@ def verify_singapore_manual(replay, deal_id):
     return {"document_id": document_id, "excerpt": quote, "manual_requirement": "met"}
 
 
+def verify_elbe_discovery(replay, chat, deal_id):
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+    checklist = replay.message(chat, text="这单还需要什么？")
+    sections = {item["label"]: item["text"] for item in checklist["details"]["sections"]}
+    if "进口合规" not in sections.get("待处理", "") or "EORI" not in sections.get("合规 · 待确认资料", ""):
+        raise RuntimeError("The checklist did not name the pending import check and its EORI evidence.")
+    state = replay.request("GET", route)
+    rule = next(item for item in state["packet"]["compliance_followups"]
+                if item["task"] == "进口合规" and "EORI" in item["documents"])
+    question = f"用知乎查：{rule['title']} {' '.join(rule['documents'])}"[:104]
+    answer = replay.message(chat, task="进口合规", text=question)
+    candidates = answer["details"].get("compliance_discoveries", [])
+    if not candidates:
+        raise RuntimeError(f"The Zhihu reply did not offer a sourced compliance candidate: {answer['content']}")
+    candidate = next((item for item in candidates if "申报" in item["label"]), candidates[0])
+    library = f"{PREFIX}/compliance/library/search"
+
+    def library_has_link():
+        items = replay.request("GET", library, params={"q": candidate["url"]})["items"]
+        return any(item["in_workspace"] and any(source["url"] == candidate["url"] for source in item["sources"])
+                   for item in items)
+
+    if library_has_link():
+        raise RuntimeError("The new research link was saved before review.")
+    state = replay.request("GET", route)
+    accepted = replay.request("POST", f"{route}/compliance/discovery", json={
+        "base_revision": state["revision"], "evidence_id": candidate["evidence_id"], "decision": "accept",
+    })
+    if not library_has_link() or "进口合规" not in accepted["blockers"]:
+        raise RuntimeError("Accepting the link must save it without clearing the shipment evidence requirement.")
+    if any(item["evidence_id"] == candidate["evidence_id"] for item in accepted["packet"]["compliance_discoveries"]):
+        raise RuntimeError("The accepted lead was still offered for review.")
+    return {"question": question, "saved_source": candidate["url"], "import_stays_pending": True}
+
+
+def verify_elbe_trade(replay, chat, deal_id):
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+
+    def current():
+        return replay.request("GET", route)
+
+    def preview(state, check):
+        item = next(row for row in state["trade_reviews"] if row["key"] == check)
+        url = f"{route}/trade/{check}/evidence/{item['document_id']}/preview"
+        return item, replay.request("GET", url)
+
+    replay.message(chat, filename="EL-26018-declarant-reply.pdf", task="进口合规")
+    state = current()
+    _, nomination = preview(state, "market_import")
+    if nomination["can_accept"] or "进口合规" not in state["blockers"]:
+        raise RuntimeError("The broker nomination lacks the confirmed customs evidence and must stay pending.")
+    blocked = replay.client.post(f"{route}/decision", json={
+        "base_revision": state["revision"], "decision": "approve_quote",
+    })
+    if blocked.status_code != 409 or blocked.json()["error"]["code"] != "quote_blocked":
+        raise RuntimeError("The broker nomination alone must leave quote approval blocked.")
+    for key, label, filename in (
+        ("counterparty_identity", "买方身份核实", "EL-26018-buyer-registration.pdf"),
+        ("market_export", "出口合规", "EL-26018-export-review.pdf"),
+        ("market_import", "进口合规", "EL-26018-import-review.pdf"),
+    ):
+        answer = replay.message(chat, filename=filename)
+        state = current()
+        if key == "counterparty_identity":
+            if label in state["blockers"] or answer["details"].get("finding_status") != "met":
+                raise RuntimeError(f"Matching buyer registration should clear automatically: {answer['content']}")
+            repeated = replay.message(chat, filename=filename)
+            if "已核对" not in repeated["content"] or repeated["details"].get("finding_status") != "met":
+                raise RuntimeError("Repeating verified registration must return the existing checklist result.")
+            continue
+        if answer["details"].get("trade_review_task") != label:
+            raise RuntimeError(f"The chat upload did not open {label}: {answer['content']}")
+        item, summary = preview(state, key)
+        if not summary["can_accept"] or summary["commodity_code"] != "841370":
+            raise RuntimeError(f"{label} did not show the sourced one-click preview: {summary}")
+        state = replay.request("POST", f"{route}/trade/{key}/decision", json={
+            "base_revision": state["revision"], "document_id": item["document_id"], "decision": "accept",
+        })
+        verified = next(entry for entry in reversed(replay.chat_feed(chat)["items"]) if entry["role"] == "assistant")
+        sections = {item["label"]: item["text"] for item in verified["details"]["sections"]}
+        if label in state["blockers"] or label not in sections.get("已核对", ""):
+            raise RuntimeError(f"{label} did not move to the chat's verified checklist.")
+    replay.review_screening(deal_id)
+    state = replay.review_news(deal_id)
+    if state["blockers"]:
+        raise RuntimeError("Quote requirements still pending: " + " | ".join(state["blockers"]))
+    return {"nomination_pending": True, "registration_auto_verified": True,
+            "trade_review": "one click per document", "remaining_quote_checks": state["blockers"]}
+
+
 def verify_elbe_schedule(replay, chat, deal_id):
     from le_havre_gated_replay import BENCH_WINDOWS, TITLE, run
     from replay_demo_portfolio import PROJECTS, ROOT_FOLDER
@@ -562,20 +652,6 @@ def verify_elbe_schedule(replay, chat, deal_id):
         )
         run(seeded, folder, other_chat, other)
 
-    evidence_file(
-        replay,
-        deal_id,
-        "EL-26018-declarant-reply.pdf",
-        "买方指定报关经纪；此信并未证明 EORI 已验证，也不能作为放行依据。",
-    )
-    before = replay.request("GET", f"{PREFIX}/deals/{deal_id}/delivery")
-    if "进口合规" in before["blockers"]:
-        response = replay.client.post(f"{PREFIX}/deals/{deal_id}/delivery/decision", json={
-            "base_revision": before["revision"], "decision": "approve_quote",
-        })
-        if response.status_code != 409 or response.json()["error"]["code"] != "quote_blocked":
-            raise RuntimeError("The broker nomination alone must leave quote approval blocked.")
-    review_trade_before_order(replay, deal_id, "EL-26018", "HRB 91842", "841370")
     delivery = confirm_order(replay, deal_id, "记录买方接受 EL-26018 的报价。")
     shared = replay.request("GET", schedule_url)
     tuesday, occupied, later = (datetime.fromisoformat(window["start"]) for window in BENCH_WINDOWS)
@@ -799,15 +875,8 @@ def validate_followup(replay, entry, checks):
             return {"wrong_pressure": wrong["content"], "correct_pressure": correct}
 
         record_check(checks, "pressure_evidence", pressure_evidence)
-        record_check(
-            checks,
-            "eori_zhihu",
-            verify_zhihu,
-            replay,
-            chat,
-            "请用知乎查一下欧盟进口报关 EORI 的作用，再给我一条实用建议。",
-            ("eori",),
-        )
+        record_check(checks, "eori_zhihu_and_selective_library_save", verify_elbe_discovery, replay, chat, deal_id)
+        record_check(checks, "trade_uploads_and_checklist", verify_elbe_trade, replay, chat, deal_id)
         record_check(
             checks,
             "website_schedule_and_video_recovery",

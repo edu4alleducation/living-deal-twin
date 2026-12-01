@@ -659,3 +659,37 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toHaveCount(0);
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
 });
+
+test("an open compliance task offers a scoped Zhihu search from its library guidance", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const threadId = "00000000-0000-4000-8000-000000000321";
+  const task = "进口合规";
+  const root = `**/api/v1/chat/conversations/${threadId}`;
+  const initial = {
+    id: threadId, deal_id: dealId, next_cursor: null, items: [{
+      role: "assistant", position: 1, content: "还需核对进口资料。",
+      details: { sections: [{ label: "待处理", text: `• ${task}` }] },
+    }],
+  };
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: {
+    revision: 1, phase: "review", blockers: [task], record: {},
+    packet: { items: [], compliance_followups: [{
+      task, title: "TradeNet 进口许可", documents: ["TradeNet 进口许可证", "贸易单据"],
+    }] },
+  } }));
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: initial }));
+  await page.route(root, route => route.fulfill({ json: initial }));
+  await page.route(root + "/task-guidance?*", route => route.fulfill({ json: { text: "请确认适用的进口许可证。" } }));
+  await page.route(root + "/messages", route => {
+    const body = route.request().postData() ?? "";
+    expect(body).toContain("用知乎查：TradeNet 进口许可 TradeNet 进口许可证 贸易单据");
+    expect(body).toContain(task);
+    return route.fulfill({ status: 202, json: initial });
+  });
+
+  await page.goto(`/?deal=${dealId}`);
+  await page.getByRole("button", { name: task, exact: true }).click();
+  const searched = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/messages"));
+  await page.getByRole("button", { name: "用知乎查这项" }).click();
+  await searched;
+});

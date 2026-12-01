@@ -75,22 +75,18 @@ Select a **待处理** item in the chat to carry it into your next message or PD
 
 ### 1. EL-26018 · Elbe flagship from intake to inspection recovery
 
-Opening “刚收到这份询盘，帮我建个商机，看看能不能报。” Alternate “Can we quote this as written? Open a deal and tell me what we still owe the buyer.”
-
-1. Attach the buyer RFQ. Read the product lines, delivery destination and **250 gpm minimum at 100 psi** requirement back from the deal. Check the separate technical and trade items.
-2. Confirm the buyer requirement first, then attach the matching report showing **258 gpm at 100 psi**. Send “请核验 HL-F160 的 water flow。报告是 258 gpm at 100 psi net pressure，请对照买方最低要求 250 gpm。” The result should apply to this requirement only.
-   Optional mismatch test before the matching report. Upload the **270 gpm at 80 psi** PDF and send “这份 80 psi 报告能证明 HL-F160 的 water flow ≥ 250 gpm at 100 psi net pressure 吗？” This report is optional and should leave the 100 psi requirement open.
-3. Open **合规** and inspect the actual 知乎 lead. Corroborate the EORI question and draft a request for the import declarant and identifier. Attach the simulated broker nomination. This letter leaves the buyer identity and export/import checks open. Stop this branch at the gate while those checks remain unresolved.
-4. Submit and review `EL-26018-buyer-registration.pdf`, `EL-26018-export-review.pdf`, and `EL-26018-import-review.pdf` under their respective checklist items. Select each pending Zhihu item in chat, check the named subject and coverage, then choose **批准继续** or **暂不批准**. Approve the quote and record buyer acceptance once the required checks are clear. Assign Elbe to **1 December, 09:00–11:00 Beijing time**, with the arrival deadline **4 December, 12:00**. Say “买方验收员无法按原时段到场，到货期限不变。” or “The buyer's inspector cannot attend the original slot. The delivery deadline is unchanged.” The **2 December, 13:00–15:00** alternative is occupied by Le Havre. The **3 December, 09:00–11:00** option arrives after the deadline with the walkthrough’s freight inputs. Use the original slot by video if buyer and QA consent.
-   Freight inputs for the collision use Beijing time. Set readiness to 1 December 09:00, testing to 60 minutes, and release preparation to 30 minutes.
+1. Upload **01 Buyer RFQ** in website chat and approve the intake. If **买方要求待审核** appears, choose **接受要求** for the HL-F160 flow target. Upload **02 Matching water flow test**. The checklist should show the 100 psi requirement under **已核对**. **02A** is an optional mismatch check. A result at 80 psi leaves the 100 psi requirement open.
+2. Open **进口合规**. The checklist gets the declarant and EORI question from the compliance library. Choose **用知乎查这项**. Open a relevant source under **知乎发现 · 待采纳** and choose **采纳并保存到合规库**. The article stays in the library and the shipment evidence is still pending.
+3. With **进口合规** selected, attach **03 Broker nomination**. The preview should explain that it lacks enough information to approve. Close the import preview, then attach **04 Buyer registration**. Elbe’s legal name and HRB 91842 should verify automatically and the chat should post the updated checklist.
+4. Attach **05 Export review** and choose **复核通过**. Do the same with **06 Import review**, which contains the broker’s EORI for this shipment. Check **已核对** after each upload. Review any OpenSanctions and Zhihu screening items separately. Select **批准报价** only when the checklist is clear, then record buyer acceptance.
+5. Plan Elbe for **1 December, 09:00–11:00 Beijing time**, due **4 December, 12:00**. Report that the buyer’s inspector can’t attend. The **2 December, 13:00–15:00** alternative is occupied by Le Havre, and the **3 December, 09:00–11:00** alternative misses the arrival deadline. Record buyer and QA agreement to move the original slot to video.
+   Use Beijing time. Readiness is 1 December at 09:00, testing takes 60 minutes, and release preparation takes 30 minutes.
 
    | Freight option | Cutoff | Departure | Arrival |
    |---|---|---|---|
    | Tuesday | 1 Dec 13:00 | 1 Dec 15:00 | 4 Dec 09:00 |
    | Wednesday | 2 Dec 17:00 | 2 Dec 19:00 | 5 Dec 13:00 |
    | Thursday | 3 Dec 13:00 | 3 Dec 15:00 | 6 Dec 09:00 |
-
-5. Inspect any relevant 知乎 scheduling lead. Confirm the video branch after recording buyer and QA agreement. Check the inspection mode, delivery estimate and decision history in the same deal.
 
 ### 2. MW-LIVE-26141 · Rotterdam PDF revision on the same deal
 

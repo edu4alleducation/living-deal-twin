@@ -1082,8 +1082,11 @@ def test_document_workflow(
     assert "finding=" not in deliveries[-1]["content"]
     assert "**提交方式**" in deliveries[-1]["content"]
     with sessions() as db:
-        intake = db.scalar(select(FeishuInbox).where(FeishuInbox.operation == "create_enquiry"))
-        assert "deal_id" in intake.parameters, settings.analysis_responses
+        intake = db.scalar(select(FeishuInbox).where(
+            FeishuInbox.operation == "create_enquiry",
+            FeishuInbox.parameters["sent_message_id"].as_string() == card,
+        ))
+        assert intake is not None and "deal_id" in intake.parameters, settings.analysis_responses
         twin_id = intake.parameters["deal_id"]
         assert intake.parameters["sent_message_id"] == card
     url = f"/api/v1/deals/{twin_id}"
@@ -1096,10 +1099,10 @@ def test_document_workflow(
     def findings(twin):
         return {row["check_key"]: row for row in twin["findings"]}
 
-    assert state()["requirements"][0]["review_status"] == "proposed"
-    assert "审核买方要求" in deliveries[-1]["content"]
-    _accept_buyer_proposals(sessions, twin_id)
     before = state()
+    requirement = next(row for row in before["requirements"] if row["rule_type"] == "documented_minimum_performance")
+    assert requirement["review_status"] == "accepted"
+    assert "上传资料" in deliveries[-1]["content"]
     assert before["product"]["sku"] == sku
     context_sources = [
         client.get(f"{url}/evidence/{item_id}").json()
@@ -2199,9 +2202,9 @@ def test_eu_market_check_and_performance_resolve_independently_from_upload(
             buttons = [item for item in card_elements if item["tag"] == "button"]
             assert len(buttons) == 1
             intaking = delivery is intake
-            assert buttons[0]["text"]["content"] == ("审核买方要求" if intaking else "在网页中查看")
+            assert buttons[0]["text"]["content"] == ("上传资料" if intaking else "在网页中查看")
             assert buttons[0]["behaviors"][0]["default_url"].endswith(
-                f"/twins/{twin}" + ("?view=requirements" if intaking else "")
+                f"/twins/{twin}" + ("?view=upload" if intaking else "")
             )
             assert "查看来源" not in delivery["content"]
             assert "仅核对询盘名称" not in delivery["content"]

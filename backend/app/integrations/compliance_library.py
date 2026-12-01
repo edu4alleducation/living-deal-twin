@@ -7,6 +7,7 @@ import json
 import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from sqlalchemy import or_, select
@@ -31,7 +32,7 @@ from app.db.models import (
 )
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
-from app.integrations.due_diligence import market_key, market_label
+from app.integrations.due_diligence import market_key, market_label, name_key
 from app.integrations.import_clearance import EU, TERM_LINE, TERMS, _is_eu, same_customs_market
 from app.integrations.providers import (
     API_RESPONSE_LOCATOR,
@@ -45,6 +46,7 @@ from app.services.findings import replace_finding
 from app.services.mutations import lock_deal
 
 if TYPE_CHECKING:
+    from app.integrations.feishu_workspace_answers import Source
     from app.services.delivery import DeliveryCase
 
 SUPPLIER_EVIDENCE = "supplier_compliance_evidence"
@@ -590,6 +592,90 @@ def official_pdfs(db: Session) -> dict:
             entry = {key: value for key, value in item.items() if key != "markets"}
             items.extend({**entry, "id": f"{entry['id']}:{market}", "market": market} for market in markets)
     return {"items": items}
+
+
+def _evidence_terms(documents: list[str]) -> set[str]:
+    terms = {name_key(document) for document in documents if len(document.strip()) >= 3}
+    for document in documents:
+        for word in re.findall(r"[A-Za-z][A-Za-z0-9-]{2,}", document):
+            if any(character.isupper() or character.isdigit() for character in word[1:]):
+                terms.add(name_key(word))
+    return terms - {""}
+
+
+def link_research(
+    db: Session, actor: Identity, deal: Deal, topic: str, sources: tuple[Source, ...],
+    *, task: str | None = None,
+) -> bool:
+    """Attach a cited public result to a pending check when it matches a library evidence term."""
+    from app.integrations.feishu_documents import _record_event
+    from app.services import delivery
+
+    if actor.role not in {"owner", "editor"} or not sources:
+        return False
+    public = []
+    for source in sources:
+        url = urlsplit(source.path)
+        quote = source.evidence.excerpt.removeprefix("External research lead: ").strip()
+        if (url.scheme == "https" and url.hostname and
+                (url.hostname == "zhihu.com" or url.hostname.endswith(".zhihu.com")) and quote):
+            public.append((source, quote))
+    if not public:
+        return False
+
+    deal = lock_deal(db, actor, deal.id)
+    view = delivery.case_view(db, deal)
+    if not view.packet:
+        return False
+    topic = name_key(topic)
+    matches = []
+    for followup in view.packet.compliance_followups:
+        if task and task != followup.task:
+            continue
+        terms = {term for term in _evidence_terms(followup.documents) if term in topic}
+        finding = next(
+            (item for item in view.packet.items if item.label == followup.task and item.checklist_status == "pending"),
+            None,
+        )
+        if not terms or not finding or not finding.finding_id:
+            continue
+        for source, quote in public:
+            if any(term in name_key(f"{source.label} {quote}") for term in terms):
+                matches.append((finding.finding_id, source, quote))
+    if not matches:
+        return False
+
+    existing = {
+        (finding_id, url) for finding_id, url in db.execute(
+            select(FindingEvidence.finding_id, SourceSnapshot.source_url)
+            .join(Evidence, Evidence.id == FindingEvidence.evidence_id)
+            .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
+            .where(FindingEvidence.deal_id == deal.id, FindingEvidence.workspace_id == deal.workspace_id)
+        )
+    }
+    added = []
+    for finding_id, source, quote in matches:
+        if (finding_id, source.path) in existing:
+            continue
+        title = source.label.removeprefix("知乎 · ")
+        item = ProviderItem(
+            str(source.evidence.id), title, payload_hash(quote), source.path,
+            quote=quote, summary=title, locator=title,
+        )
+        evidence = _research_evidence(db, deal, item, ProviderResult("zhihu", "ok", "", utc_now(), [item]))[0]
+        db.add(FindingEvidence(
+            id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, finding_id=finding_id,
+            evidence_id=evidence.id, relation="context",
+        ))
+        existing.add((finding_id, source.path))
+        added.append(str(evidence.id))
+    if not added:
+        return False
+    deal.revision += 1
+    deal.updated_at = utc_now()
+    _record_event(db, deal, actor, "compliance.discovery_suggested", {"evidence_ids": added})
+    db.flush()
+    return True
 
 
 def review_discovery(

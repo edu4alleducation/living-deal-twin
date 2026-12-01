@@ -488,6 +488,18 @@ class Replay:
             },
         )
 
+    def review_screening(self, deal_id):
+        route = f"{PREFIX}/deals/{deal_id}/delivery"
+        state = self.request("GET", route)
+        for label, check in state["screening_tasks"].items():
+            guidance = self.request("GET", f"{CHAT}/{self.chat(deal_id)}/task-guidance", params={"task": label})
+            if "是否批准" not in guidance["text"]:
+                raise RuntimeError(f"Pending screening did not explain the reviewer decision: {label}")
+            state = self.request("POST", f"{route}/screening/approve", json={
+                "base_revision": state["revision"], "check": check,
+            })
+        return state
+
     def review_news(self, deal_id):
         route = f"{PREFIX}/deals/{deal_id}/delivery"
         state = self.request("GET", route)
