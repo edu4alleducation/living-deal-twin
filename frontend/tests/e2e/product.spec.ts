@@ -334,7 +334,7 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
         check_key: key,
         requirement_id: null,
         status: 'met',
-        zhihu_search_evidence_id: key.endsWith('adverse_news') ? evidenceId : null,
+        zhihu_search_evidence_id: key === 'adverse_news' ? evidenceId : null,
       })),
     },
   }));
@@ -345,7 +345,8 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
   await buyerFile.locator('summary').filter({ hasText: '查看核验记录' }).click();
   await expect(buyerFile.getByText(/示例数据/).first()).toBeVisible();
   const news = risk.getByRole('button', { name: /知乎负面新闻 · 买方企业/ });
-  await expect(risk.getByRole('button', { name: /知乎负面新闻 · 买方联系人/ })).toBeVisible();
+  const contactNews = risk.getByRole('button', { name: /知乎负面新闻 · 买方联系人/ });
+  await expect(contactNews.locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
   await expect(risk.getByRole('button', { name: /OpenSanctions 筛查 · 买方企业/ })).toBeVisible();
   await expect(risk.getByRole('button', { name: /OpenSanctions 筛查 · 买方联系人/ })).toBeVisible();
   await expect(news.locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
@@ -355,6 +356,21 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
   await expect(receipt).toBeVisible();
   await receipt.click();
   await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
+});
+
+test('the risk panel explains a missing individual screening record', async ({ page }) => {
+  await page.goto('/twins');
+  const deal = await snapshot(page);
+  const template = deal.findings[0];
+  await page.route(dealDetailRoute, route => route.fulfill({ json: {
+    ...deal, findings: [{ ...template, check_key: 'counterparty_screening', kind: 'screening',
+      requirement_id: null, status: 'met', is_current: true }],
+  } }));
+  await page.goto(`/twins/${dealId}?finding=counterparty_screening`);
+  const risk = page.getByRole('region', { name: '风险', exact: true });
+  const contactScreen = risk.getByRole('article').filter({ hasText: 'OpenSanctions 筛查 · 买方联系人' });
+  await expect(contactScreen.getByText('未筛查', { exact: true })).toBeVisible();
+  await expect(contactScreen.getByRole('button')).toHaveCount(0);
 });
 
 test('the Twin risk panel shows the shared checklist status and retains the screening finding', async ({ page }) => {

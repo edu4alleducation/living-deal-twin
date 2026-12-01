@@ -656,7 +656,7 @@ function findingAppearance(deal: DealDetail, finding: Finding, demoIdentity: boo
       return { title: demoIdentity ? "买方档案" : "买方身份核实", icon: "file" };
     case "adverse_news":
     case "people_adverse_news":
-      return { title: findingKindLabels[finding.check_key], icon: "shield", asset: finding.zhihu_search_evidence_id ? "zhihu.png" : undefined };
+      return { title: findingKindLabels[finding.check_key], icon: "shield", asset: "zhihu.png" };
     case "market_import_clearance":
       return {
         title: "进口申报主体及 EORI",
@@ -785,6 +785,9 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
   );
   const secondary = section === "requirements" ? [] : other.filter((finding) => !attention.includes(finding));
   const demoIdentity = deal.findings.some((finding) => finding.is_current && finding.check_key === "hualan_elbe_demo_profile");
+  const missingContactScreen = section === "risks" &&
+    primary.some(finding => finding.check_key === screeningKey) &&
+    !primary.some(finding => finding.check_key === personScreeningKey);
 
   const packetByFinding = new Map(packet?.items.map(item => [item.finding_id, item]));
   function findingCard(finding: Finding) {
@@ -889,7 +892,25 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section }: Pic
 
   return <>
     {section === "risks" ? <p className={styles.riskDisclaimer}>筛查结果仅代表所列来源与查询范围，不等于交易方安全保证。</p> : null}
-    <div className={styles.riskGrid}>{(section === "requirements" ? findings : [...primary, ...attention]).map(findingCard)}</div>
+    <div className={styles.riskGrid}>
+      {(section === "requirements" ? findings : [...primary, ...attention]).flatMap(finding =>
+        finding.check_key === screeningKey && missingContactScreen ? [
+          findingCard(finding),
+          <article key={personScreeningKey} className={styles.riskCard}>
+            <div className={styles.riskToggle}>
+              <span className={styles.riskMark} data-light="true">
+                <Image src="/artwork/sources/opensanctions.png" alt="" width={32} height={32} unoptimized />
+              </span>
+              <span className={styles.riskLabel}>
+                <strong>OpenSanctions 筛查 · 买方联系人</strong>
+                <span className={styles.riskBadges}><StatusPill>未筛查</StatusPill></span>
+                <span className={styles.mutedNote}>提供具名买方联系人后，可按人名核验。</span>
+              </span>
+            </div>
+          </article>,
+        ] : [findingCard(finding)],
+      )}
+    </div>
     {secondary.length ? <details className={styles.riskBackground}
       open={secondary.some((finding) => finding.id === focusFinding?.id) || undefined}>
       <summary>其他{sectionCopy[section].title}记录（{secondary.length}）</summary>

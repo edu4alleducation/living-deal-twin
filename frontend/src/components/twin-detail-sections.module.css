@@ -299,6 +299,7 @@
   outline: 2px solid var(--mint, #70bdff);
   outline-offset: 2px;
 }
+div.riskToggle { cursor: default; }
 .riskMark {
   display: grid;
   place-items: center;
