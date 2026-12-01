@@ -17,7 +17,7 @@ import jwt
 from fastapi import APIRouter, Depends, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import SecretStr, StringConstraints
-from sqlalchemy import String, and_, cast, select
+from sqlalchemy import and_, case, func, literal, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -82,6 +82,18 @@ def _return_path(path: str) -> str:
     return path
 
 
+@router.head("/session", response_class=Response)
+def verify_session(
+    request: Request,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> Response:
+    context = read_browser_session_context(db, request, settings)
+    if context.user is None:
+        raise APIError(401, "unauthorised", "Authentication required")
+    return Response(headers={"Cache-Control": "no-store", "X-Session-Status": "valid"})
+
+
 @router.get("/session", response_model=WebSession)
 def current_session(
     request: Request,
@@ -94,18 +106,25 @@ def current_session(
         raise APIError(401, "unauthorised", "Authentication required")
     from app.services.evidence_investigation import PILOT
 
-    # setup can contain multi-megabyte demo snapshots and document records.
-    # Evaluate the flags in SQL instead of transferring that payload on every check.
-    baseline = cast(Workspace.setup[BASELINE].as_string(), String)
+    # A baseline contains large document snapshots. Inspect its keys rather than
+    # converting that whole object to text for repeated string comparisons.
+    baseline = Workspace.setup[BASELINE]
+    postgres = db.get_bind().dialect.name == "postgresql"
+    baseline_type = func.json_typeof(baseline) if postgres else func.json_type(baseline)
+    keys = (
+        func.json_object_keys(baseline).table_valued("key")
+        if postgres else func.json_each(baseline).table_valued("key")
+    )
+    has_demo_baseline = case(
+        (baseline_type == "object", select(literal(1)).select_from(keys).exists()),
+        else_=False,
+    )
     workspace_row = db.execute(
         select(
             Workspace.id,
             Workspace.name,
             Company.id,
-            and_(
-                baseline.is_not(None),
-                baseline.not_in(("", "null", "false", "0", "0.0", "{}", "[]")),
-            ).label("has_demo_baseline"),
+            has_demo_baseline.label("has_demo_baseline"),
             Workspace.setup[PILOT]["mode"].as_string().label("investigation_mode"),
         )
         .outerjoin(

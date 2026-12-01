@@ -19996,6 +19996,18 @@
         "tags": [
           "web session"
         ]
+      },
+      "head": {
+        "operationId": "verify_session_api_v1_session_head",
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Verify Session",
+        "tags": [
+          "web session"
+        ]
       }
     },
     "/api/v1/workspace/deals/reset": {

@@ -15,6 +15,7 @@ const session = {
 };
 let backend: Server;
 let sessionReads: string[] = [];
+let sessionMethods: string[] = [];
 let unavailableValidSession = false;
 let validSessionDelayMs = 0;
 
@@ -28,9 +29,10 @@ test.beforeAll(async () => {
     if (request.url === "/api/v1/session") {
       const cookie = request.headers.cookie ?? "";
       sessionReads.push(cookie);
+      sessionMethods.push(request.method ?? "GET");
       if (cookie.includes("ldt_session=" + validToken) && validSessionDelayMs) {
         setTimeout(() => {
-          response.writeHead(200, { "Content-Type": "application/json" });
+          response.writeHead(200, { "Content-Type": "application/json", "X-Session-Status": "valid" });
           response.end(JSON.stringify(session));
         }, validSessionDelayMs);
         return;
@@ -51,7 +53,7 @@ test.beforeAll(async () => {
         : cookie.includes("ldt_session=" + "u".repeat(43)) ? 503
         : cookie.includes("ldt_session=" + "r".repeat(43)) ? 302
         : cookie.includes("ldt_session=" + "b".repeat(43)) ? 403 : 401;
-      response.writeHead(status, { "Content-Type": "application/json", ...(status === 302 ? { Location: "/api/v1/auth/feishu/start" } : {}) });
+      response.writeHead(status, { "Content-Type": "application/json", ...(status === 200 && !malformed && !malformedNested ? { "X-Session-Status": "valid" } : {}), ...(status === 302 ? { Location: "/api/v1/auth/feishu/start" } : {}) });
       response.end(JSON.stringify(malformed ? {} : malformedNested ? { user: [], workspace: [] }
         : status === 200 ? session : { error: { code: "session_unavailable", message: "Sign in required" } }));
       return;
@@ -73,6 +75,7 @@ test.afterAll(async () => {
 
 test.beforeEach(() => {
   sessionReads = [];
+  sessionMethods = [];
   unavailableValidSession = false;
   validSessionDelayMs = 0;
 });
@@ -180,6 +183,7 @@ test("authenticated requests are verified by the backend and cannot be publicly 
   expect(response.status()).toBe(200);
   expect(response.headers()["cache-control"]).toContain("no-store");
   expect(sessionReads).toEqual([`ldt_session=${validToken}`]);
+  expect(sessionMethods).toEqual(["HEAD"]);
 });
 
 test("a slow valid session opens its page instead of repeating the retry gate", async ({ request }) => {

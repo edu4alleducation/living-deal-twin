@@ -159,6 +159,54 @@ def test_session_endpoint_keeps_regular_session_with_two_selects(
     assert len(selects) == 2
 
 
+def test_head_session_uses_one_auth_select_without_workspace_payload(
+    browser_context: dict[str, Any],
+) -> None:
+    with count_selects(browser_context["engine"]) as selects:
+        with TestClient(browser_context["app"]) as client:
+            response = client.head("/api/v1/session", cookies={COOKIE: TOKEN})
+
+    assert response.status_code == 200
+    assert response.content == b""
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["x-session-status"] == "valid"
+    assert len(selects) == 1
+    statement = selects[0].lower()
+    assert "from browser_sessions" in statement
+    assert "join memberships" in statement
+    assert "outer join users" in statement
+    assert "from workspaces" not in statement
+    assert "join workspaces" not in statement
+    assert "setup" not in statement
+    assert "capabilities" not in response.text
+
+
+@pytest.mark.parametrize("invalid_state", ["expired", "revoked", "missing_user"])
+def test_head_session_rejects_invalid_browser_context(
+    browser_context: dict[str, Any], invalid_state: str,
+) -> None:
+    with browser_context["factory"].begin() as db:
+        if invalid_state == "expired":
+            session = db.get(BrowserSession, _session_digest())
+            assert session is not None
+            session.expires_at = utc_now() - timedelta(seconds=1)
+        elif invalid_state == "revoked":
+            session = db.get(BrowserSession, _session_digest())
+            assert session is not None
+            db.delete(session)
+        else:
+            user = db.get(User, USER_ID)
+            assert user is not None
+            db.delete(user)
+
+    with count_selects(browser_context["engine"]) as selects:
+        with TestClient(browser_context["app"]) as client:
+            response = client.head("/api/v1/session", cookies={COOKIE: TOKEN})
+
+    assert response.status_code == 401
+    assert len(selects) == 1
+
+
 @pytest.mark.parametrize(
     ("role", "baseline", "investigation", "expected"),
     [

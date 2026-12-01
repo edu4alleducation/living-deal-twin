@@ -1535,7 +1535,8 @@ export interface paths {
         /** Logout */
         delete: operations["logout_api_v1_session_delete"];
         options?: never;
-        head?: never;
+        /** Verify Session */
+        head: operations["verify_session_api_v1_session_head"];
         patch?: never;
         trace?: never;
     };
@@ -9438,6 +9439,24 @@ export interface operations {
         responses: {
             /** @description Successful Response */
             204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    verify_session_api_v1_session_head: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };

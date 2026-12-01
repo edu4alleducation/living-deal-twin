@@ -52,19 +52,14 @@ async function checkSession(request: NextRequest): Promise<SessionCheck> {
     const endpoint = new URL("/api/v1/session", baseUrl);
     if (process.env.VERCEL && endpoint.protocol !== "https:") return "unavailable";
     const response = await fetch(endpoint, {
+      method: "HEAD",
       headers: { Accept: "application/json", Cookie: `ldt_session=${token}` },
       cache: "no-store",
       redirect: "manual",
       signal: AbortSignal.timeout(sessionTimeoutMs),
     });
     if (response.status === 401 || response.status === 403) return "signed_out";
-    if (response.status !== 200) return "unavailable";
-
-    const payload: unknown = await response.json().catch(() => null);
-    if (!payload || typeof payload !== "object") return "unavailable";
-    const session = payload as { user?: unknown; workspace?: unknown };
-    return session.user && typeof session.user === "object" && !Array.isArray(session.user)
-      && session.workspace && typeof session.workspace === "object" && !Array.isArray(session.workspace)
+    return response.status === 200 && response.headers.get("X-Session-Status") === "valid"
       ? "valid" : "unavailable";
   } catch {
     return "unavailable";
