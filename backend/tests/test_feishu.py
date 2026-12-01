@@ -3727,9 +3727,10 @@ def test_linked_feishu_chat_syncs_web_turn_once_with_sources(webhooks, monkeypat
 
     monkeypatch.setattr(deal_assistant, "reply", answer)
     path = f"{origin}/{thread}"
-    submitted = client.post(f"{path}/messages", data={
+    body = {
         "request_id": str(uuid.uuid4()), "text": "现在还缺什么",
-    })
+    }
+    submitted = client.post(f"{path}/messages", data=body)
     assert submitted.status_code == 202
     with sessions() as db:
         assert conversation_worker.process_one(db, settings, None)
@@ -3737,6 +3738,8 @@ def test_linked_feishu_chat_syncs_web_turn_once_with_sources(webhooks, monkeypat
     assert web_answer["content"] == reply.text
     assert client.post(f"{path}/messages/{web_answer['position']}/share").status_code == 202
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
+    assert client.post(f"{path}/messages", data=body).status_code in {200, 202}
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
     assert [item["reply_to"] for item in deliveries[-2:]] == [root, root]
     assert "现在还缺什么" in deliveries[-2]["content"]
     for value in (reply.text, "待处理", "提交实测报告", f"/twins/{deal}"):
@@ -3747,8 +3750,14 @@ def test_linked_feishu_chat_syncs_web_turn_once_with_sources(webhooks, monkeypat
     event = _message("shared-thread-followup", {"text": "那份报告要测什么？"})
     event["event"]["message"].update(root_id=root, parent_id=root)
     assert client.post(f"{ROOT}/events", json=event).status_code == 200
+    assert client.post(f"{ROOT}/events", json=event).status_code == 200
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
-    mirrored = client.get(path).json()["items"][-1]
+    entries = client.get(path).json()["items"]
+    assert [(item["role"], item["channel"]) for item in entries[-4:]] == [
+        ("user", "web"), ("assistant", "web"), ("user", "feishu"), ("assistant", "feishu"),
+    ]
+    assert len(entries) == 5
+    mirrored = entries[-1]
     assert mirrored["content"] == reply.text
     assert mirrored["details"]["sections"] == reply.details["sections"]
     assert mirrored["details"]["sources"] == reply.details["sources"]

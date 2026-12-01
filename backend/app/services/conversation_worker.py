@@ -98,6 +98,7 @@ def process_one(db, settings, provider, *, position=None):
                             deal.id,
                             deal.revision,
                             "delivery.recovery_research_updated",
+                            notify=False,
                         )
                 else:
                     history_rows = list(db.scalars(select(ConversationMessage).where(

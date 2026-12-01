@@ -309,7 +309,11 @@ def link(
 
 
 def mirror(db: Session, actor: Identity, job: FeishuInbox, deal_id: UUID | None) -> None:
-    if not deal_id or job.operation == "calendar_sync":
+    if not deal_id or job.operation in {"calendar_sync", SHARED_MESSAGE}:
+        return
+    # Delivery notifications are outbound status cards. A reset handoff carries
+    # an explicit website reply because it establishes the new chat's checklist.
+    if job.operation == "delivery_update" and not (job.response or {}).get("website_reply"):
         return
     row = open_conversation(db, actor, deal_id)
     if job.operation == HANDOFF and db.scalar(

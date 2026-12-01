@@ -836,7 +836,7 @@ def delivery_reply(
     )
     if kind == "delivery.inspector_unavailable" and job is not None:
         enqueue_recovery_research(db, job, deal.id, message_id)
-    enqueue_delivery_update(db, provider.settings, deal.workspace_id, deal.id, deal.revision, kind, notify=job is None)
+    enqueue_delivery_update(db, provider.settings, deal.workspace_id, deal.id, deal.revision, kind, notify=False)
     enqueue_changed_delivery_orders(db, provider.settings, deal.workspace_id, current, updated, exclude=deal.id)
     if refusal and refusal.party == "unknown":
         return _clarify_video_refusal()

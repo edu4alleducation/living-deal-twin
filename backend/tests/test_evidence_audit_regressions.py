@@ -533,6 +533,10 @@ def test_trade_review_http_notifies_the_original_feishu_thread(webhooks):
             ).order_by(FeishuInbox.finished_at.desc()).limit(1))
             assert sent.parameters["reply_to"] == "om_trade_thread"
 
+    chats = "/api/v1/chat/conversations"
+    chat_id = client.post(chats, json={"deal_id": str(twin.id)}).json()["id"]
+    chat_path = f"{chats}/{chat_id}"
+    original = client.get(chat_path).json()["items"]
     current = client.get(path).json()
     assert "Warennummer" in current["packet"]["questions_de"]
     owner = current["qa_owner"]
@@ -548,7 +552,9 @@ def test_trade_review_http_notifies_the_original_feishu_thread(webhooks):
                            files={"file": (f"{key}.pdf", document, "application/pdf")},
                            data={"base_revision": current["revision"]})
         assert post.status_code == 200, post.json()
+        before_notification = client.get(chat_path).json()["items"]
         assert_card("报价核验待完成", owner, "核对贸易资料", "?view=trade")
+        assert client.get(chat_path).json()["items"] == before_notification
         current = post.json()
         item = next(item for item in current["trade_reviews"] if item["key"] == key)
         endpoint = f"{path}/trade/{key}/evidence/{item['document_id']}/preview"
@@ -569,7 +575,14 @@ def test_trade_review_http_notifies_the_original_feishu_thread(webhooks):
         verified = client.post(f"{path}/trade/{key}/decision", json=decision)
         assert verified.status_code == 200, verified.json()
         current = verified.json()
+        review_turn = client.get(chat_path).json()["items"]
+        assert len(review_turn) == len(original) + 2
+        assert [(item["role"], item["channel"]) for item in review_turn[-2:]] == [
+            ("user", "web"), ("assistant", "web"),
+        ]
         assert_card("报价核验待完成" if current["blockers"] else "报价待审批")
+        assert client.get(chat_path).json()["items"] == review_turn
+        original = review_turn
     assert current["blockers"] == []
     approved = client.post(path + "/decision", json={
         "base_revision": current["revision"], "decision": "approve_quote",
