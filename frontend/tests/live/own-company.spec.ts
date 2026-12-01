@@ -10,25 +10,31 @@ test("edits the company profile in place and uploads to a company folder", async
   const profile = page.getByRole("complementary", { name: "公司档案" });
   await expect(profile.getByText("中国大陆", { exact: false })).toBeVisible();
   await expect(profile.getByText("已核对的字段与 PDF", { exact: true })).toHaveCount(0);
-  await profile.getByRole("button", { name: "编辑", exact: true }).click();
+  await profile.getByRole("button", { name: "编辑公司资料", exact: true }).click();
   const region = profile.getByRole("combobox", { name: "国家/地区" });
   await expect(region).toHaveText("中国大陆");
   await expect(profile.getByRole("img", { name: "中国大陆旗帜" })).toHaveText("🇨🇳");
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await profile.getByRole("checkbox", { name: "工业机械", exact: true }).check();
-  await profile.getByRole("checkbox", { name: "电气设备", exact: true }).check();
+  const industry = profile.getByRole("combobox", { name: "搜索或选择行业" });
+  await industry.click();
+  const options = page.getByRole("listbox", { name: "搜索或选择行业" });
+  for (const name of ["工业机械", "电气设备"]) {
+    const option = options.getByRole("option", { name, exact: true });
+    if (await option.getAttribute("aria-selected") !== "true") await option.click();
+  }
+  await industry.press("Escape");
   await profile.getByRole("textbox", { name: "官网" }).fill("https://example.com");
   await profile.getByRole("textbox", { name: "电话" }).fill("+86 21 5555 0100");
   await profile.getByRole("button", { name: "保存", exact: true }).click();
 
-  await expect(profile.getByRole("button", { name: "编辑", exact: true })).toBeVisible();
+  await expect(profile.getByRole("button", { name: "编辑公司资料", exact: true })).toBeVisible();
   await page.reload();
   await expect(profile.getByText(/工业机械/)).toBeVisible();
   await expect(profile.getByText(/电气设备/)).toBeVisible();
   await expect(profile.getByText("https://example.com", { exact: true })).toBeVisible();
   await expect(profile.getByText("+86 21 5555 0100", { exact: true })).toBeVisible();
 
-  const editProduct = page.getByRole("tabpanel", { name: "产品", exact: true }).getByRole("button", { name: /^编辑 / }).first();
+  const editProduct = page.getByRole("tabpanel", { name: "产品目录", exact: true }).getByRole("button", { name: /^编辑 / }).first();
   const pencil = editProduct.locator("svg");
   await expect(editProduct).toBeVisible();
   await expect(pencil).toBeVisible();

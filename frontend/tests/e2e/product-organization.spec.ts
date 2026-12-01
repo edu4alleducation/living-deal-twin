@@ -18,7 +18,7 @@ test("company folders stay in their own tab beside the company profile", async (
   await page.route("**/api/v1/files?folder_id=internal-risk", route => route.fulfill({ json: { files: [], folders: [] } }));
   await page.goto("/knowledge");
   const profile = page.getByRole("complementary", { name: "公司档案" });
-  const products = page.getByRole("tab", { name: "产品", exact: true });
+  const products = page.getByRole("tab", { name: "产品目录", exact: true });
   const files = page.getByRole("tab", { name: "公司文件", exact: true });
 
   await expect(profile).toBeVisible();
@@ -56,8 +56,8 @@ test("company folders stay in their own tab beside the company profile", async (
 test("company catalogue opens a drawer with product evidence and restores the filtered catalogue", async ({ page }) => {
   await page.request.get("/api/v1/session");
   await page.goto("/knowledge");
-  await expect(page.getByRole("heading", { name: "公司档案", exact: true })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "产品", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "华源流体设备", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "产品目录", exact: true })).toBeVisible();
 
   await expect(page.getByRole("searchbox", { name: "搜索产品" })).toBeVisible();
   await page.getByRole("searchbox", { name: "搜索产品" }).fill("zz-no-product");
@@ -66,10 +66,10 @@ test("company catalogue opens a drawer with product evidence and restores the fi
 
   const productLink = page.getByRole("link", { name: /打开 P100 .*产品详情/ });
   await expect(productLink).toBeVisible();
-  const profileName = page.getByRole("complementary", { name: "公司档案" })
-    .getByRole("heading", { level: 3 });
-  const profileSize = await profileName.evaluate(element => getComputedStyle(element).fontSize);
-  await expect(productLink.getByRole("heading")).toHaveCSS("font-size", profileSize);
+  const profileName = page.getByRole("heading", { name: "华源流体设备", exact: true });
+  const profileSize = await profileName.evaluate(element => parseFloat(getComputedStyle(element).fontSize));
+  const productSize = await productLink.getByRole("heading").evaluate(element => parseFloat(getComputedStyle(element).fontSize));
+  expect(profileSize).toBeGreaterThan(productSize);
   await productLink.click();
 
   const drawer = page.getByRole("dialog", { name: /P100 .*工业离心泵/ });
@@ -129,7 +129,7 @@ test("product detail supports direct URLs and reports unknown product IDs", asyn
   await expect(page.getByText(/不存在，或者已经不属于当前工作区/)).toBeVisible();
   await page.getByLabel("找不到这个产品").getByRole("link", { name: "返回公司总览", exact: true }).click();
   await expect(page).toHaveURL(/\/knowledge$/);
-  await expect(page.getByRole("heading", { name: "公司档案", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "华源流体设备", exact: true })).toBeVisible();
 });
 
 test("the company profile edits its description while keeping hidden fields intact", async ({ page }) => {
@@ -166,13 +166,12 @@ test("the company profile edits its description while keeping hidden fields inta
   const description = profile.getByText("生产工业泵与消防供水设备", { exact: true });
   await expect(description).toHaveCSS("font-weight", "400");
   await expect(profile.getByText("公司简介", { exact: true })).toHaveCSS("font-weight", "400");
-  await expect(profile.getByRole("heading", { name: "公司档案" })).toHaveCSS("font-weight", "650");
-  await profile.getByRole("button", { name: "编辑", exact: true }).click();
+  await profile.getByRole("button", { name: "编辑公司资料", exact: true }).click();
   await expect(profile.getByText(/主要市场|业务语言/)).toHaveCount(0);
   await profile.getByRole("textbox", { name: "公司简介" }).fill("生产工业泵、消防供水设备与控制柜");
   await profile.getByRole("textbox", { name: "官网" }).fill("https://example.test");
   await profile.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(profile.getByRole("button", { name: "编辑", exact: true })).toBeVisible();
+  await expect(profile.getByRole("button", { name: "编辑公司资料", exact: true })).toBeVisible();
   await expect(profile.getByText("生产工业泵、消防供水设备与控制柜")).toBeVisible();
 });
 
@@ -209,7 +208,7 @@ test("the industry multiselect starts with demo industries and can save a custom
   });
   await page.goto("/knowledge");
   const profile = page.getByRole("complementary", { name: "公司档案" });
-  const edit = profile.getByRole("button", { name: "编辑", exact: true });
+  const edit = profile.getByRole("button", { name: "编辑公司资料", exact: true });
   const picker = profile.getByRole("combobox", { name: "搜索或选择行业" });
   const clear = profile.getByRole("button", { name: "清空", exact: true });
   const save = profile.getByRole("button", { name: "保存", exact: true });
@@ -229,11 +228,90 @@ test("the industry multiselect starts with demo industries and can save a custom
   await picker.press("Enter");
   await picker.press("Escape");
   await save.click();
-  await expect(profile.getByText("航空航天、海底机器人维护")).toBeVisible();
+  await expect(profile.getByText("航空航天", { exact: true })).toBeVisible();
+  await expect(profile.getByText("海底机器人维护", { exact: true })).toBeVisible();
   await edit.click();
   await clear.click();
   await save.click();
   await edit.click();
   await picker.click();
   await expect(options.getByRole("option", { selected: true })).toHaveCount(0);
+});
+
+test("the company masthead retains populated contact fields and the complete searchable catalogue", async ({ page }, testInfo) => {
+  const pageErrors: string[] = [];
+  page.on("pageerror", error => pageErrors.push(error.message));
+  const session = await (await page.request.get("/api/v1/session")).json();
+  const knowledge = await (await page.request.get("/api/v1/knowledge")).json();
+  const company = {
+    ...knowledge.manufacturer,
+    legal_name: "Hualan Pump Systems Ltd.",
+    jurisdiction: "CN",
+    description: "虚构的宁波工业泵及消防泵组制造商，供应清水循环泵、电动及柴油消防泵、稳压泵与控制柜，负责选型、工况试验和出口资料交接。全部资料用于演示。",
+    profile_details: Object.fromEntries(Object.entries({
+      industry: "电气设备\n工业机械\n消防设备", website: "https://example.test",
+      phone: "+86 574 5555 0100", email: "sales@example.test", address: "宁波市工业园区", registration: "DEMO-COMPANY-123",
+    }).map(([field, value]) => [field, { value, sources: [] }])),
+  };
+  const products = [
+    ["DT-96", "工业离心泵"], ["HL-C90", "消防泵控制柜"], ["HL-F160", "电动立式消防泵"],
+    ["HL-F160D", "柴油驱动立式消防泵"], ["HL-J25", "消防稳压泵"], ["P100", "洁净水工业泵"],
+  ].map(([sku, name], index) => ({
+    ...knowledge.products[0], id: `00000000-0000-4000-8000-00000000010${index}`,
+    manufacturer_company_id: company.id, sku, name,
+  }));
+  let showContactDetails = true;
+  await page.route("**/api/v1/session", route => route.fulfill({
+    json: { ...session, role: "owner" }, headers: { "x-data-source": "backend" },
+  }));
+  await page.route("**/api/v1/knowledge", route => route.fulfill({
+    json: { ...knowledge, manufacturer: showContactDetails ? company : {
+      ...company, profile_details: { industry: company.profile_details.industry },
+    }, products }, headers: { "x-data-source": "backend" },
+  }));
+  await page.setViewportSize({ width: 1448, height: 1086 });
+  await page.goto("/knowledge");
+  const profile = page.getByRole("complementary", { name: "公司档案" });
+  await expect(profile.getByRole("heading", { name: company.legal_name, exact: true })).toBeVisible();
+  await expect(profile.getByText(company.description, { exact: true })).toBeVisible();
+  for (const field of ["website", "phone", "email", "address", "registration"]) {
+    await expect(profile.getByText(company.profile_details[field].value, { exact: true })).toBeVisible();
+  }
+  const panel = page.getByRole("tabpanel", { name: "产品目录", exact: true });
+  await expect(panel.getByRole("link", { name: /产品详情$/ })).toHaveCount(6);
+  await expect(panel.getByRole("button", { name: /^编辑 / })).toHaveCount(6);
+  await expect(profile.getByRole("button", { name: "编辑公司资料", exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("company-complete-profile-desktop.png"), fullPage: true, animations: "disabled" });
+  showContactDetails = false;
+  await page.reload();
+  await expect(panel.getByRole("link", { name: /产品详情$/ })).toHaveCount(6);
+  await page.screenshot({ path: testInfo.outputPath("company-approved-layout-owner.png"), fullPage: true, animations: "disabled" });
+  const search = page.getByRole("searchbox", { name: "搜索产品" });
+  await search.fill("hl-f160");
+  await expect(panel.getByRole("link", { name: /产品详情$/ })).toHaveCount(2);
+  await search.fill("稳压");
+  await expect(panel.getByRole("link", { name: /产品详情$/ })).toHaveCount(1);
+  await search.fill("no-such-product");
+  await expect(panel.getByText("没有匹配的产品。")).toBeVisible();
+  await search.fill("");
+  await panel.getByRole("button", { name: "添加产品", exact: true }).click();
+  const intake = page.getByRole("dialog", { name: "添加产品", exact: true });
+  await expect(intake.getByRole("textbox", { name: "产品名称", exact: true })).toBeVisible();
+  await expect(intake.getByRole("textbox", { name: "产品型号", exact: true })).toBeVisible();
+  await intake.getByRole("button", { name: "关闭", exact: true }).click();
+  await page.route(`**/api/v1/workspace/records/product/${products[0].id}`, route => route.fulfill({ json: {
+    id: products[0].id, revision: 1, name: products[0].name, sku: products[0].sku, manufacturer_id: company.id, fields: {},
+  } }));
+  await panel.getByRole("button", { name: "编辑 DT-96", exact: true }).click();
+  const editor = page.getByRole("dialog", { name: "编辑 DT-96", exact: true });
+  await expect(editor.getByRole("textbox", { name: "产品名称", exact: true })).toHaveValue("工业离心泵");
+  await expect(editor.getByRole("textbox", { name: "产品型号", exact: true })).toHaveValue("DT-96");
+  await editor.getByRole("button", { name: "关闭", exact: true }).click();
+  for (const width of [768, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
+    await expect(panel.getByRole("link", { name: /产品详情$/ })).toHaveCount(6);
+    await page.screenshot({ path: testInfo.outputPath(`company-complete-profile-${width}.png`), fullPage: true, animations: "disabled" });
+  }
+  expect(pageErrors).toEqual([]);
 });

@@ -19,12 +19,10 @@ import { FilesWorkspace } from "@/app/files/workspace";
 import styles from "./knowledge-workspace.module.css";
 import companyStyles from "./own-company.module.css";
 import drawerStyles from "./companies-workspace.module.css";
-import workspaceStyles from "@/app/compliance/workspace.module.css";
-import libraryStyles from "@/app/compliance/library.module.css";
 
 const MAX_UPLOAD_BYTES = 6_000_000;
 type ProductTab = "overview" | "specifications" | "documents" | "pending";
-const companyTabs = { products: "产品", files: "公司文件" } as const;
+const companyTabs = { products: "产品目录", files: "公司文件" } as const;
 type CompanyTab = keyof typeof companyTabs;
 
 function apiMessage(error: unknown, fallback: string) {
@@ -153,12 +151,10 @@ function evidenceLabel(evidence: Evidence | undefined, index: number) {
 
 export function KnowledgeWorkspace() {
   return <WorkspaceShell active="/knowledge">
-    <div className={workspaceStyles.workspace}>
-      <header className={workspaceStyles.heading}>
-        <div>
-          <h1>我们公司</h1>
-          <p>管理公司资料与产品目录</p>
-        </div>
+    <div className={companyStyles.companyWorkspace}>
+      <header className={companyStyles.pageHeader}>
+        <h1>我们公司</h1>
+        <p>管理公司资料与产品目录</p>
       </header>
       <CompanyOverview />
     </div>
@@ -279,13 +275,14 @@ function CompanyOverview() {
         {error ? <div className={styles.errorNotice}><span className={styles.noticeMessage}><Icon name="warning" size={15} />{error}</span><Button tone="quiet" className="signal-button min-h-8 px-2.5 py-1.5 text-[11px]" onClick={retryKnowledge}><Icon name="refresh" size={13} />刷新</Button></div> : null}
       </div> : null}
 
-      <div className={workspaceStyles.layout}>
+      <div className={companyStyles.companyFrame}>
         <OwnCompanyProfile key={manufacturer.id} manufacturer={manufacturer} company={companyDetails}
           canEdit={canEditCompany} onSaved={loadKnowledge} />
-        <section className={libraryStyles.library} aria-label="公司产品与文件">
-          <div className={`${libraryStyles.tabs} ${companyStyles.tabs}`} role="tablist" aria-label="公司资料">
+        <section className={companyStyles.catalogue} aria-label="公司产品与文件">
+          <div className={companyStyles.tabs} role="tablist" aria-label="公司资料">
             {(Object.entries(companyTabs) as [CompanyTab, string][]).map(([value, label]) => (
               <button key={value} type="button" role="tab" id={`${tabId}-${value}`}
+                aria-label={value === "products" ? "产品目录" : label}
                 aria-selected={tab === value} aria-controls={`${tabId}-${value}-panel`} tabIndex={tab === value ? 0 : -1}
                 onClick={() => selectTab(value)} onKeyDown={event => {
                   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
@@ -294,16 +291,16 @@ function CompanyOverview() {
                     : value === "products" ? "files" : "products";
                   selectTab(next);
                   document.getElementById(`${tabId}-${next}`)?.focus();
-                }}>{label}</button>
+                }}><span>{label}</span>{value === "products" ? <span className={companyStyles.tabCount} aria-hidden="true">{knowledge.products.length}</span> : null}</button>
             ))}
           </div>
           <div className={companyStyles.tabPanel} role="tabpanel" id={`${tabId}-products-panel`} aria-labelledby={`${tabId}-products`} tabIndex={0}
             hidden={tab !== "products"}>
             {tab === "products" && <>
               <div className={companyStyles.productToolbar}>
-                <label className={libraryStyles.search}>
+                <label className={companyStyles.search}>
                   <Icon name="search" size={16} />
-                  <input ref={searchRef} type="search" aria-label="搜索产品" placeholder="搜索产品" value={query} onChange={event => setQuery(event.target.value)} />
+                  <input ref={searchRef} type="search" aria-label="搜索产品" placeholder="搜索产品名称或型号" value={query} onChange={event => setQuery(event.target.value)} />
                 </label>
                 {canEditProducts ? <RecordIntakeButton kind="product" manufacturerId={manufacturer.id} label="添加产品"
                   primary triggerClassName={companyStyles.primaryButton} onSaved={() => { void loadKnowledge(); }} /> : null}
@@ -362,6 +359,11 @@ const productPhotos: Record<string, string> = {
   "HL-J25": "hl-j25",
 };
 
+function filteredProducts(products: ProductSummary[], query: string) {
+  const search = query.trim().toLocaleLowerCase();
+  return products.filter(product => `${product.sku} ${product.name}`.toLocaleLowerCase().includes(search));
+}
+
 function ProductCatalogue({ products, query, canEdit, onOpen, onSaved }: {
   products: ProductSummary[];
   query: string;
@@ -369,8 +371,7 @@ function ProductCatalogue({ products, query, canEdit, onOpen, onSaved }: {
   onOpen: (product: ProductSummary, trigger: HTMLAnchorElement) => void;
   onSaved: () => Promise<void>;
 }) {
-  const search = query.trim().toLocaleLowerCase();
-  const visible = products.filter(product => `${product.sku} ${product.name}`.toLocaleLowerCase().includes(search));
+  const visible = filteredProducts(products, query);
 
   if (!products.length) return <EmptyState icon="cube" title="还没有产品" description={canEdit ? "点击「添加产品」，可手工填写或从 PDF 核对字段。" : "产品资料将在完成复核后显示。"} />;
   if (!visible.length) return <p className={companyStyles.noProducts}>没有匹配的产品。</p>;
@@ -397,14 +398,19 @@ function ProductCard({ product, canEdit, onOpen, onSaved }: {
         event.preventDefault();
         onOpen(product, event.currentTarget);
       }}>
-      <div className={companyStyles.productPhoto} aria-hidden="true">
+      <div className={companyStyles.productPhoto} data-photo={photo} aria-hidden="true">
         {photo && failedPhoto !== photo ? <Image src={`/images/company-products/${photo}.webp`} alt="" fill unoptimized onError={() => setFailedPhoto(photo)} />
           : <Icon name="cube" size={40} stroke={1.2} />}
       </div>
-      <div className={companyStyles.productCopy}>
-        <h3>{name}</h3>
-        <span>{product.sku}</span>
-        {!photo && product.attributes.length ? <p>{product.attributes.map(attribute => attributeValue(attribute.value, attribute.unit)).join(" · ")}</p> : null}
+      <div className={companyStyles.productFooter}>
+        <div className={companyStyles.productCopy}>
+          <h3>{name}</h3>
+          <span>{product.sku}</span>
+          {!photo && product.attributes.length ? <p>{product.attributes.map(attribute => attributeValue(attribute.value, attribute.unit)).join(" · ")}</p> : null}
+        </div>
+        <div className={companyStyles.productActions} aria-hidden="true">
+          <Icon name="chevron" size={18} />
+        </div>
       </div>
     </Link>
     {canEdit ? <RecordIntakeButton kind="product" recordId={product.id} label={`编辑 ${product.sku}`}

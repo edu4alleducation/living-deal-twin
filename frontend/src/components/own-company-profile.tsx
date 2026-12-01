@@ -56,6 +56,19 @@ function industryValues(value: string) {
   return [...new Set(value.split(/[\n、,，]+/).map(item => item.trim()).filter(Boolean))];
 }
 
+function IdentifierList({ identifiers }: { identifiers: CompanyDetail["identifiers"] }) {
+  if (!identifiers.length) return null;
+  return <div className={styles.identifierSection}>
+    <span className={styles.detailLabel}>企业标识</span>
+    <ul className={styles.identifiers}>
+      {identifiers.map(identifier => <li key={`${identifier.scheme}:${identifier.value}`}>
+        <span>{identifier.scheme}</span><span aria-hidden="true"> · </span>{identifier.value}
+        {identifier.jurisdiction ? <><span aria-hidden="true"> · </span><RegionLabel value={identifier.jurisdiction} /></> : null}
+      </li>)}
+    </ul>
+  </div>;
+}
+
 export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
   manufacturer: CompanySummary;
   company: CompanyDetail | null;
@@ -129,32 +142,69 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
       : <span>{values[field] || "—"}</span>;
   }
 
-  return <aside className={styles.profileCard} aria-labelledby="company-profile-title">
-    <div className={styles.sectionHead}>
-      <h2 id="company-profile-title">公司档案</h2>
-      {canEdit && !edit ? <Button type="button" tone="quiet" className={styles.quietButton} disabled={busy} onClick={() => void startEdit()}>
-        <Icon name="edit" size={16} />{busy ? "读取中…" : "编辑"}
-      </Button> : null}
-    </div>
-    <form onSubmit={save} className={styles.profileForm}>
+  const detailItems = [
+    ["官网", values.website],
+    ["电话", values.phone],
+    ["电子邮箱", values.email],
+    ["公司地址", values.address],
+    ["注册编号", values.registration],
+  ] as const;
+  const hasDetails = detailItems.some(([, value]) => Boolean(value.trim())) || Boolean(company?.identifiers.length);
+
+  return <aside className={styles.profileCard} aria-label="公司档案">
+    {!edit ? <>
+      <div className={styles.masthead}>
+        <div className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={40} stroke={1.35} /></div>
+        <div className={styles.mastheadContent}>
+          <div className={styles.companyIdentity}>
+            <h2 className={styles.companyName}>{values.name || "未命名公司"}</h2>
+            {canEdit ? <Button type="button" tone="quiet" className={styles.editCompanyButton} disabled={busy} onClick={() => void startEdit()}>
+              <Icon name="edit" size={16} />{busy ? "读取中…" : "编辑公司资料"}
+            </Button> : null}
+          </div>
+          <div className={styles.companyMeta}>
+            {values.jurisdiction ? <span><RegionLabel value={values.jurisdiction} /></span> : null}
+            {selectedIndustries.map(industry => <span key={industry}>{industry}</span>)}
+            {!values.jurisdiction && !selectedIndustries.length ? <span className={styles.mutedValue}>未提供国家/地区或行业</span> : null}
+          </div>
+        </div>
+        <div className={styles.descriptionRow}>
+          <span className={styles.descriptionLabel}>公司简介</span>
+          <p>{values.description || "—"}</p>
+        </div>
+      </div>
+      {hasDetails ? <div className={styles.profileDetails}>
+        {detailItems.some(([, value]) => Boolean(value.trim())) ? <dl className={styles.detailsGrid}>
+          {detailItems.filter(([, value]) => Boolean(value.trim())).map(([label, value]) => <div key={label}>
+            <dt>{label}</dt><dd>{value}</dd>
+          </div>)}
+        </dl> : null}
+        {company?.identifiers.length ? <IdentifierList identifiers={company.identifiers} /> : null}
+      </div> : null}
+      {error ? <p role="alert" className={styles.formError}>{error}</p> : null}
+    </> : <form onSubmit={save} className={styles.profileForm}>
+      <div className={styles.editFormHeader}>
+        <div><h3>编辑公司资料</h3><p>更新公司名称、简介与可选联系信息。</p></div>
+        <Button type="button" tone="quiet" className={styles.quietButton} disabled={busy} onClick={() => { setEdit(null); setError(null); }}>取消</Button>
+      </div>
       <fieldset disabled={busy} className={styles.fields}>
         <div className={styles.field}>
-          <label htmlFor={edit ? "company-name" : undefined}>公司名称</label>
-          {edit ? textField("name", "公司名称") : <h3>{values.name}</h3>}
+          <label htmlFor="company-name">公司名称</label>
+          {textField("name", "公司名称")}
         </div>
         <div className={styles.field}>
-          <label htmlFor={edit ? "company-jurisdiction" : undefined}>国家/地区</label>
-          {edit ? <Dropdown id="company-jurisdiction" label="国家/地区" value={values.jurisdiction}
+          <label htmlFor="company-jurisdiction">国家/地区</label>
+          <Dropdown id="company-jurisdiction" label="国家/地区" value={values.jurisdiction}
             onChange={value => change("jurisdiction", value)}
             options={[
               { value: "", label: "未提供" },
               ...(values.jurisdiction && !countryCodes.includes(values.jurisdiction) ? [countryOption(values.jurisdiction)] : []),
               ...countryOptions,
-            ]} /> : <span><RegionLabel value={values.jurisdiction} /></span>}
+            ]} />
         </div>
         <fieldset className={styles.field}>
           <legend>行业</legend>
-          {edit ? <div className={styles.industryPicker}>
+          <div className={styles.industryPicker}>
             <Dropdown label="搜索或选择行业" value="" searchable disabled={busy} selectedValues={selectedIndustries}
               options={industryOptions.map(industry => ({
                 value: industry, label: industry,
@@ -170,45 +220,36 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
               <span>{selectedIndustries.join("、")}</span>
               <button type="button" onClick={() => change("industry", "")}>清空</button>
             </div>}
-          </div> : <span>{selectedIndustries.join("、") || "—"}</span>}
+          </div>
         </fieldset>
-        {edit || values.description ? <div className={styles.field}>
-          <label htmlFor={edit ? "company-description" : undefined}>公司简介</label>
-          {edit ? <textarea id="company-description" rows={3} maxLength={500} value={values.description}
-            onChange={event => change("description", event.target.value)} /> : <span>{values.description}</span>}
-        </div> : null}
-        {edit || values.website ? <div className={styles.field}>
-          <label htmlFor={edit ? "company-website" : undefined}>官网</label>
+        <div className={styles.field}>
+          <label htmlFor="company-description">公司简介</label>
+          <textarea id="company-description" rows={3} maxLength={500} value={values.description}
+            onChange={event => change("description", event.target.value)} />
+        </div>
+        <div className={styles.field}>
+          <label htmlFor="company-website">官网</label>
           {textField("website", "官网")}
-        </div> : null}
-        {edit || values.phone || values.email ? <fieldset className={styles.field}>
+        </div>
+        <fieldset className={styles.field}>
           <legend>联系方式</legend>
-          {edit ? <>
-            {textField("phone", "电话", "tel")}
-            {textField("email", "电子邮箱", "email")}
-          </> : <>
-            {values.phone ? <span>{values.phone}</span> : null}
-            {values.email ? <span>{values.email}</span> : null}
-          </>}
-        </fieldset> : null}
-        {edit || values.address ? <div className={styles.field}>
-          <label htmlFor={edit ? "company-address" : undefined}>公司地址</label>
+          {textField("phone", "电话", "tel")}
+          {textField("email", "电子邮箱", "email")}
+        </fieldset>
+        <div className={styles.field}>
+          <label htmlFor="company-address">公司地址</label>
           {textField("address", "公司地址")}
-        </div> : null}
-        {edit || values.registration ? <div className={styles.field}>
-          <label htmlFor={edit ? "company-registration" : undefined}>注册编号</label>
+        </div>
+        <div className={styles.field}>
+          <label htmlFor="company-registration">注册编号</label>
           {textField("registration", "注册编号")}
-        </div> : null}
+        </div>
       </fieldset>
+      {company?.identifiers.length ? <IdentifierList identifiers={company.identifiers} /> : null}
       {error ? <p role="alert" className={styles.formError}>{error}</p> : null}
-      {edit ? <div className={styles.formActions}>
-        <Button type="button" tone="quiet" className={styles.quietButton} disabled={busy} onClick={() => { setEdit(null); setError(null); }}>取消</Button>
+      <div className={styles.formActions}>
         <Button type="submit" className={styles.primaryButton} disabled={busy || !values.name.trim()}>{busy ? "正在保存…" : "保存"}</Button>
-      </div> : null}
-    </form>
-
-    {company?.identifiers.length ? <ul className={styles.identifiers}>
-      {company.identifiers.map(identifier => <li key={`${identifier.scheme}:${identifier.value}`}>{identifier.scheme} · {identifier.value}</li>)}
-    </ul> : null}
+      </div>
+    </form>}
   </aside>;
 }
