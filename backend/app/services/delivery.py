@@ -403,6 +403,7 @@ def quote_checks(
     open_actions: list[Action] | None = None,
 ) -> tuple[list[str], list[UUID]]:
     from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, discovery_followup_label
+    from app.integrations.import_clearance import CHECK_KEY as CLEARANCE_CHECK
 
     scope = (Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id)
     if requirements is None:
@@ -505,7 +506,7 @@ def quote_checks(
         if (finding and finding.status != "not_applicable") or (key in required and not finding):
             checks.append((CHECK_LABELS[key], "applicable", finding))
     blockers, approved = pending, []
-    blocked_requirements = set()
+    blockers_with_report_action = set()
     for label, applicability, finding in checks:
         if finding and finding.check_key in NEWS_CHECKS and finding.id in accepted_risks:
             approved.append(finding.id)
@@ -516,8 +517,8 @@ def quote_checks(
         if (needs_news_review or applicability != "applicable" or finding is None or finding.status != "met"
                 or (finding.valid_until and _utc(finding.valid_until) <= now)):
             blockers.append(label)
-            if finding and finding.requirement_id is not None:
-                blocked_requirements.add(finding.id)
+            if finding and (finding.requirement_id is not None or finding.check_key == CLEARANCE_CHECK):
+                blockers_with_report_action.add(finding.id)
         else:
             approved.append(finding.id)
     if open_actions is None:
@@ -533,7 +534,7 @@ def quote_checks(
             and action.action_type in ("provide_reference", FEISHU_REPORT_ACTION)
         ]
     blockers.extend(title for title, kind, finding_id in actions
-                    if kind != FEISHU_REPORT_ACTION or finding_id not in blocked_requirements)
+                    if kind != FEISHU_REPORT_ACTION or finding_id not in blockers_with_report_action)
     if not checks and not pending:
         blockers.append("尚无已核验的报价要求")
     return list(dict.fromkeys(blockers)), sorted(approved)

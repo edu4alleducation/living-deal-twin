@@ -177,9 +177,12 @@ def _current_checklist_details(db, row, actor, messages):
 
 
 def _report_aliases(db, row, titles):
+    from app.integrations.import_clearance import CHECK_KEY as CLEARANCE_CHECK
+    from app.services.delivery import CHECK_LABELS
+
     aliases = {}
-    for title, kind, label in db.execute(
-        select(Action.title, Action.action_type, Requirement.label)
+    for title, kind, label, check_key in db.execute(
+        select(Action.title, Action.action_type, Requirement.label, Finding.check_key)
         .outerjoin(Finding, and_(
             Action.workspace_id == Finding.workspace_id, Action.deal_id == Finding.deal_id,
             Action.finding_id == Finding.id,
@@ -190,6 +193,8 @@ def _report_aliases(db, row, titles):
         ))
         .where(Action.workspace_id == row.workspace_id, Action.deal_id == row.deal_id, Action.title.in_(titles))
     ):
+        if check_key == CLEARANCE_CHECK:
+            label = CHECK_LABELS[CLEARANCE_CHECK]
         aliases.setdefault(title, set()).add(label if kind == FEISHU_REPORT_ACTION else None)
     return aliases
 

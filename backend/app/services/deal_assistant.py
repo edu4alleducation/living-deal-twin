@@ -311,12 +311,30 @@ def _task_requirements(db: Session, deal: Deal, task: str) -> list[Requirement]:
     ]
 
 
+def _canonical_checklist_task(db: Session, deal: Deal, task: str, pending: list[str]) -> str:
+    from app.integrations.import_clearance import CHECK_KEY
+    from app.services.delivery import CHECK_LABELS
+
+    clearance = CHECK_LABELS[CHECK_KEY]
+    if task in pending or clearance not in pending:
+        return task
+    alias = db.scalar(select(Action.id).join(Finding, Finding.id == Action.finding_id).where(
+        Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
+        Action.state == "open", Action.title == task,
+        Finding.is_current.is_(True), Finding.check_key == CHECK_KEY,
+    ).limit(1))
+    return clearance if alias else task
+
+
 def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str:
     from app.integrations.compliance_library import DISCOVERY_FOLLOWUP
+    from app.integrations.import_clearance import BUYER, CHECK_KEY as CLEARANCE_CHECK
     from app.integrations.feishu_documents import DOCUMENT_RULE, RULE, DocumentClause, Measurement
     from app.services.delivery import CHECK_LABELS, NEWS_CHECKS, SCREENING_LABELS
 
-    if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
+    pending = view.exceptions if view.phase == "ongoing" else view.blockers
+    task = _canonical_checklist_task(db, deal, task, pending)
+    if task not in pending:
         return "这项已不在当前待处理清单中。请查看最新清单。"
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
     finding = db.get(Finding, item.finding_id) if item and item.finding_id else None
@@ -328,6 +346,13 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
             f"请问买方：请确认「{topic}」是否适用于本批货物。如适用，请提供负责公司的法定名称，"
             "以及相关登记编号或证明文件。如不适用，请说明依据。\n"
             "收到回复后，请将买方邮件和相关证明合并成一份 PDF，在此上传。"
+        )
+    if finding and finding.check_key == CLEARANCE_CHECK:
+        instruction = ("请买方或其报关行提供本批货物的书面确认。"
+                       if finding.kind == BUYER else "请向我方负责清关的团队索取本批货物的书面确认。")
+        return (
+            f"{instruction}\n上传 PDF，写明买方法定全称、本批货物的进口申报主体及对应的 EORI。"
+            "知球会查询欧盟登记库并核对申报主体名称。"
         )
     followups = [
         feishu_workspace_answers.compliance_followup_text(followup)
@@ -433,7 +458,9 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     from app.services import delivery, trade_review
 
     view = delivery.case_view(db, deal)
-    if task not in (view.exceptions if view.phase == "ongoing" else view.blockers):
+    pending = view.exceptions if view.phase == "ongoing" else view.blockers
+    task = _canonical_checklist_task(db, deal, task, pending)
+    if task not in pending:
         return AssistantReply("这项待处理事项已更新，请按当前商机清单继续。")
     if not attachment and text.strip() and not feishu_workspace_answers.short_requirements_question(text):
         return None
@@ -447,14 +474,7 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
         updated = submit_discovery_reply(db, actor, deal, task, filename, data)
         details = attachment_result(db, updated, hashlib.sha256(data).hexdigest(), "pending_review", cite_page=True)
         return AssistantReply("已收到买方书面回复，请打开 PDF 复核。", {**details, "discovery_followup_task": task})
-    clearance_task = task == delivery.CHECK_LABELS[CLEARANCE_CHECK] or db.scalar(
-        select(Action.id).join(Finding, Finding.id == Action.finding_id).where(
-            Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
-            Action.state == "open", Action.title == task,
-            Finding.is_current.is_(True), Finding.check_key == CLEARANCE_CHECK,
-        ).limit(1)
-    )
-    if clearance_task:
+    if task == delivery.CHECK_LABELS[CLEARANCE_CHECK]:
         from app.integrations.import_clearance import clearance_document
 
         filename, data = attachment
