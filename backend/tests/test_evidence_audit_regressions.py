@@ -1552,7 +1552,7 @@ def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(we
     novel = "受管制的测试设备须提交专项进口凭证，请先核对商品范围。"
     article = "https://www.zhihu.com/question/9041"
     search = ProviderResult("zhihu", "ok", "", utc_now(), [
-        ProviderItem("9041", "进口证明文件", "hash", article, quote=known + novel),
+        ProviderItem("9041", "欧盟进口证明文件", "hash", article, quote=known + novel),
     ])
     check = Check("market_import", "import", "unresolved", "Import evidence pending")
 
@@ -1561,7 +1561,7 @@ def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(we
         return "```json\n" + json.dumps([
             {"check": check.key, "ref": "R001", "topic": "EORI"},
             {"check": check.key, "ref": "R002", "topic": "货物备案"},
-            {"check": check.key, "ref": "R002", "topic": "专项进口凭证"},
+            {"check": check.key, "ref": "R002", "topic": "专项进口凭证", "jurisdiction": "EU"},
         ]) + "\n```"
 
     provider = SimpleNamespace(analysis_ready=lambda: True, zhida_completion=evaluate)
@@ -1574,6 +1574,7 @@ def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(we
         assert updated.status == check.status
         [result] = updated.additional_sources
         [candidate] = result.items
+        assert candidate.external_id.startswith("compliance:EU:")
         assert (candidate.source_url, candidate.summary, candidate.quote) == (
             article, NEW_REQUIREMENT + "专项进口凭证", novel,
         )

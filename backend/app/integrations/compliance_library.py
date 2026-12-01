@@ -791,7 +791,7 @@ def suggest_uncovered_requirements(
             'Use a listed check. Copy a ref (like R001) from the provided passages exactly. '
             'That passage must actually state the requirement. Copy a short requirement name or identifier '
             'verbatim from that same passage, without adding any explanation. '
-            'Use the market of the relevant check, or EU if the passage explicitly identifies an EU-wide rule. '
+            'Use the market of the relevant check, or EU when the passage or article title shows EU-wide scope. '
             'Exclude requirements already covered by known entries, including synonyms and duplicates, generic advice, '
             'requirements for other products or markets, and passages merely asking a question. '
             'Return at most one entry for each requirement, even when several sources discuss it. '
@@ -835,8 +835,9 @@ def suggest_uncovered_requirements(
         topics.add(normalized)
         country = market_key(origin if check == "market_export" else destination).upper()
         claimed_region = entry.get("jurisdiction")
-        is_eu_rule = (claimed_region == "EU" and country in EU
-                      and re.search(r"欧盟|欧洲联盟|\b(?:EU|European Union)\b", quote, re.I))
+        is_eu_rule = (claimed_region == "EU" and country in EU and re.search(
+            r"欧盟|欧洲联盟|\b(?:EU|European Union)\b", f"{item.title} {quote}", re.I,
+        ))
         jurisdiction = "EU" if is_eu_rule else country
         location = jurisdiction if re.fullmatch(r"[A-Z]{2}", jurisdiction) else ""
         additions.setdefault(check, []).append(replace(
