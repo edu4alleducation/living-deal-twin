@@ -631,7 +631,7 @@ def quotation_packet(
                        "market_export", "market_import", "market_compliance_gap_scan"}
     compliance_ids = {
         finding.id for finding, _ in rows
-        if (finding.kind == SUPPLIER_EVIDENCE or finding.check_key in discovered_keys)
+        if (finding.kind in {SUPPLIER_EVIDENCE, DISCOVERY_FOLLOWUP} or finding.check_key in discovered_keys)
         and (finding.status in {"unresolved", "not_met", "stale"}
              or (finding.valid_until and _utc(finding.valid_until) <= utc_now()))
     }
@@ -736,9 +736,9 @@ def quotation_packet(
                 if source.source_system in {"zhihu", "zhihu_global"} and source.source_url
                 and source.source_url.startswith(("https://", "http://")) and evidence.quote
             ]
-            title = explanation.partition("｜")[0] if finding.kind == SUPPLIER_EVIDENCE else label
+            title = explanation.partition("｜")[0] if finding.kind in {SUPPLIER_EVIDENCE, DISCOVERY_FOLLOWUP} else label
             for evidence, source, evidence_id in discoveries:
-                if finding.kind == SUPPLIER_EVIDENCE or finding.check_key in {
+                if finding.kind in {SUPPLIER_EVIDENCE, DISCOVERY_FOLLOWUP} or finding.check_key in {
                     "market_import_clearance", "market_import_research",
                 }:
                     continue

@@ -177,7 +177,11 @@ def prepare_enquiry(
                 f"{region}{market} 进口 {product_description or product} 包装 标签 运输 合规证明", 5,
             )
             researched = compliance_library.suggest_uncovered_requirements(*gap_context, adjacent)
-        checks = researched
+        checks = [*researched, *compliance_library.learned_rule_checks(
+            db, provider, identity.workspace_id, origin=origin, destination=enquiry.country,
+            industry=industry if isinstance(industry, str) else None,
+            product=product_description or product, enquiry=parsed.passage or "",
+        )]
         compliance_scan = compliance_library.scan(
             db,
             origin,

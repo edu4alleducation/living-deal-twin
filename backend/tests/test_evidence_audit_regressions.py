@@ -1491,6 +1491,53 @@ def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(we
     assert client.get(chat).json()["items"][-1]["details"]["finding_status"] == "met"
 
 
+def test_saved_rules_return_as_shipment_checks_without_rediscovery(webhooks):
+    from app.db.models import ComplianceLibrary
+    from app.integrations.compliance_library import learned_rule_checks
+    from app.integrations.feishu_documents import _persist_trade_check
+
+    _, _, _, _, sessions = webhooks
+    exact = "There is no battery in this shipment."
+    shipment = f"The shipment uses protective packaging.\n{exact}"
+
+    class Provider:
+        def analysis_ready(self):
+            return True
+
+        def zhida_completion(self, _model, _instructions, prompt):
+            context = json.loads(prompt)
+            assert [rule["topic"] for rule in context["rules"]] == ["Packaging", "Battery"]
+            return json.dumps([
+                {"index": 0, "reason_quote": "Unverified inference."},
+                {"index": 1, "reason_quote": exact},
+            ])
+
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db)
+        for index, (topic, jurisdiction) in enumerate([("Packaging", "DE"), ("Battery", "EU"), ("Other", "SG")]):
+            db.add(ComplianceLibrary(
+                id=f"reuse-test:{index}", workspace_id=deal.workspace_id, kind="learned",
+                payload={"topic": topic, "jurisdiction": jurisdiction,
+                         "zhihu_url": f"https://www.zhihu.com/question/{1000000 + index}",
+                         "zhihu_excerpt": f"{topic} documentation guidance"},
+            ))
+        db.flush()
+        checks = learned_rule_checks(
+            db, Provider(), deal.workspace_id, origin="China", destination="Germany",
+            industry="machinery", product="pump", enquiry=shipment,
+        )
+        assert len(checks) == 1
+        finding = _persist_trade_check(db, deal, checks[0])
+        db.flush()
+        view = case_view(db, deal)
+        assert "确认Packaging" in view.blockers
+        assert not view.packet.compliance_discoveries
+        item = next(item for item in view.packet.items if item.finding_id == finding.id)
+        assert item.evidence_ids
+        followup = next(item for item in view.packet.compliance_followups if item.task == "确认Packaging")
+        assert followup.sources[0].url == "https://www.zhihu.com/question/1000000"
+
+
 def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(webhooks):
     from pathlib import Path
     from types import SimpleNamespace
