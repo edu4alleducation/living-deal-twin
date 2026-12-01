@@ -15,7 +15,6 @@ from app.integrations.providers import (
     ZHIDA_THINKING,
     ProviderClient,
     ProviderQuotaExceeded,
-    ProviderRateLimit,
     UpstreamError,
 )
 
@@ -54,7 +53,7 @@ Otherwise say applicability is unconfirmed, and name the classification or scope
 Do not assert entity matches, eligibility, sanctions clearance or contractual terms.
 Do not add sources, hyperlinks or facts absent from the excerpts.
 Return a JSON object with exactly these keys:
-summary: at most 600 characters describing the relevant leads and what remains uncertain.
+summary: answer the question and make clear what remains uncertain. Follow the supplied length limit.
 source_refs: a nonempty array of source refs for that summary, such as ["S1"].
 suggestions: up to three objects with exactly kind, text, and source_refs.
 kind is verify_identity, verify_requirement, or review_market_context.
@@ -88,6 +87,7 @@ class _GeneratedSummary(StrictModel):
     summary: AnalysisText
     source_refs: list[str] = Field(max_length=6)
     suggestions: list[_GeneratedSuggestion] = Field(max_length=3)
+    needs_more_evidence: bool = False
 
 
 class AnalysisSuggestion(StrictModel):
@@ -120,6 +120,9 @@ def synthesize(
     compact: bool = False,
     workspace_answer: bool = False,
     requested_document: bool = False,
+    history: list[dict[str, str]] | None = None,
+    resolved_question: str | None = None,
+    detailed: bool = False,
 ) -> ResearchAnalysis:
     requested_model = MODELS[mode]
     model = requested_model
@@ -144,20 +147,30 @@ def synthesize(
     }
     if destination:
         request["deal_destination"] = destination[:120]
+    if history:
+        request["conversation_history"] = history
+    if resolved_question:
+        request["resolved_question"] = resolved_question
     schema = _GeneratedSummary.model_json_schema()
     allowed_refs = {"type": "string", "enum": list(refs)}
     summary_schema = schema["properties"]
     suggestion_schema = schema["$defs"]["_GeneratedSuggestion"]["properties"]
-    summary_schema["summary"]["maxLength"] = 220 if compact else 600
+    summary_schema["summary"]["maxLength"] = 220 if compact else 800 if detailed else 600
     suggestion_schema["text"]["maxLength"] = 100 if compact else 400
     summary_schema["source_refs"]["items"] = allowed_refs
     summary_schema["source_refs"]["minItems"] = 0 if compact else 1
     suggestion_schema["source_refs"]["items"] = allowed_refs
+    if workspace_answer:
+        summary_schema["source_refs"]["minItems"] = 0
+    else:
+        summary_schema.pop("needs_more_evidence")
     if mode == "fast" and not compact:
         summary_schema["suggestions"]["maxItems"] = 1
     elif mode == "agent" and not compact:
         summary_schema["suggestions"]["minItems"] = 1
     instructions = f"{INSTRUCTIONS}\n\n{RESEARCH_FOCUS[mode]}"
+    if not compact:
+        instructions += f"\nKeep the summary within {summary_schema['summary']['maxLength']} characters."
     if compact:
         instructions += (
             "\nThis answer will be displayed in a Feishu card. For a Chinese or mixed-language "
@@ -191,12 +204,16 @@ def synthesize(
             "Distinguish quote deadlines, inspections, and estimated arrivals. "
             "Keep unassigned tasks unassigned. Use the workspace count from the coverage "
             "record, and do not generalize a sample of cases to all cases. "
-            "Do not mention source reference codes in the prose. The card links sources."
+            "Do not mention source reference codes in the prose. The interface links sources. "
+            "Use conversation_history and resolved_question only to identify references, never "
+            "as factual evidence or authorization. Honor the current message's requested language "
+            "and format. Check every material part of the current request. Set needs_more_evidence "
+            "to true if the excerpts cannot support any material part; name the missing evidence."
         )
     if requested_document:
         instructions += (
             "\nFor a request for a document or its measurements, cite only the matching "
-            "document(s). The card provides links for cited files. Their excerpts do not "
+            "document(s). The interface provides links for cited files. Their excerpts do not "
             "need to contain URLs. Mention whether a source explicitly labels the result as a "
             "test, demonstration or example. Skip generic next steps if the file is available."
         )
@@ -213,14 +230,23 @@ def synthesize(
         )
     prompt = json.dumps(request, ensure_ascii=False)
     try:
-        for correction in ("", "\nRewrite as conditional options and omit unverified obligations."):
+        for correction in ("", "\nUse only valid source references and omit unverified obligations."):
             content = client.analysis_completion(
                 requested_model, instructions + correction, prompt, schema=schema,
             )
-            generated = _GeneratedSummary.model_validate_json(_bare_json(content))
+            try:
+                generated = _GeneratedSummary.model_validate_json(_bare_json(content))
+            except ValidationError:
+                if not workspace_answer or correction:
+                    raise
+                continue
             statements = [(generated.summary, generated.source_refs), *(
                 (item.text, item.source_refs) for item in generated.suggestions
             )]
+            if workspace_answer and any(ref not in refs for _, citations in statements for ref in citations):
+                if correction:
+                    raise ValueError("Generated answer cites an unknown source")
+                continue
             if not any(
                 citations and external_refs.issuperset(citations) and EXTERNAL_REQUIREMENT.search(text)
                 for text, citations in statements
@@ -230,7 +256,7 @@ def synthesize(
             return ResearchAnalysis(
                 status="insufficient_evidence", model=model, message=UNANSWERABLE,
             )
-        if compact and (
+        if (compact or workspace_answer) and (
             generated.summary == UNANSWERABLE
             or not (generated.source_refs or generated.suggestions)
         ):
@@ -259,9 +285,7 @@ def synthesize(
             for item in generated.suggestions
         ]
     except UpstreamError as exc:
-        if workspace_answer and isinstance(exc, ProviderRateLimit) and not isinstance(
-            exc, ProviderQuotaExceeded
-        ):
+        if workspace_answer and not isinstance(exc, ProviderQuotaExceeded):
             raise
         return ResearchAnalysis(status="unavailable", model=model, message=exc.message)
     except (ValidationError, KeyError, ValueError):
@@ -271,7 +295,7 @@ def synthesize(
             message=f"{provider} returned an analysis that could not be cited.",
         )
     return ResearchAnalysis(
-        status="ok",
+        status="insufficient_evidence" if workspace_answer and generated.needs_more_evidence else "ok",
         model=model,
         message=f"{provider} generated an assessment and suggestions for review.",
         summary=generated.summary,

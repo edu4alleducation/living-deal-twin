@@ -1,8 +1,119 @@
+import json
 from datetime import UTC, datetime
 from types import SimpleNamespace
+from uuid import uuid4
 
 from app.integrations import feishu_workspace_answers
 from app.services import conversation_worker, deal_assistant
+from tests.test_feishu import _text_pdf
+
+
+def test_attachment_question_reads_pdf_and_does_not_enter_intake(monkeypatch):
+    class Provider:
+        def analysis_ready(self):
+            return True
+
+        def analysis_completion(self, _model, _instructions, prompt, *, schema):
+            request = json.loads(prompt)
+            assert request["question"] == "How many units are specified?"
+            assert "Quantity: 12" in request["sources"][0]["excerpt"]
+            assert schema["properties"]["summary"]["maxLength"] == 600
+            return json.dumps({"summary": "The PDF specifies 12 units.", "source_refs": ["S1"], "suggestions": []})
+
+    def unexpected_intake(*args, **kwargs):
+        raise AssertionError("A question about an attachment must not start intake.")
+
+    monkeypatch.setattr(deal_assistant, "upload", unexpected_intake)
+    result = deal_assistant.reply(
+        None, None, SimpleNamespace(role="editor"), Provider(), deal=None,
+        text="How many units are specified?", request_id=uuid4(),
+        attachment=("sample.pdf", _text_pdf(["Quantity: 12"])), workspace=None,
+        allow_workspace_action=True,
+    )
+    assert result.text == "The PDF specifies 12 units."
+    assert result.details == {"sections": [{"label": "Attachment evidence", "text": "• sample.pdf · page 1"}]}
+
+
+def test_workspace_retrieval_uses_same_recovery_and_context_in_both_channels(monkeypatch):
+    from app.integrations.zhida import AnalysisEvidence
+
+    calls = []
+    source = feishu_workspace_answers.Source(
+        AnalysisEvidence(uuid4(), "Bench report", "The release unit recorded 36 L/min."),
+        "/files/bench", "Bench report",
+    )
+    history = [{"role": "user", "content": "We are discussing the release unit."}]
+    plan = feishu_workspace_answers.WorkspaceQuery(
+        sources=["knowledge"], terms=["release unit"], portfolio=False, date_order="updated",
+        resolved_question="What was the release unit's measured flow?",
+    )
+    monkeypatch.setattr(feishu_workspace_answers, "_named_products", lambda *args: ())
+    monkeypatch.setattr(feishu_workspace_answers, "_knowledge_sources", lambda *args, **kwargs: [])
+    monkeypatch.setattr(
+        feishu_workspace_answers, "_private_knowledge_sources",
+        lambda _db, _actor, _provider, question, *args, **kwargs: (calls.append(question) or [source]),
+    )
+
+    class Provider:
+        def analysis_ready(self):
+            return True
+
+        def analysis_completion(self, _model, instructions, prompt, *, schema):
+            request = json.loads(prompt)
+            assert request["conversation_history"] == history
+            assert request["resolved_question"] == plan.resolved_question
+            assert "Feishu card" not in instructions
+            assert schema["properties"]["summary"]["maxLength"] == 600
+            return json.dumps({"summary": "The release unit recorded 36 L/min.", "source_refs": ["S1"], "suggestions": []})
+
+    replies = [
+        feishu_workspace_answers.answer_workspace(
+            None, None, Provider(), "What was its measured flow?", plan=plan,
+            history=history, structured_progress=mode,
+        )
+        for mode in (True, False)
+    ]
+    assert calls == [plan.resolved_question, plan.resolved_question]
+    assert replies[0] == replies[1]
+    assert replies[0].sources == (source,)
+
+
+def test_workspace_can_replan_after_empty_retrieval_and_repair_bad_citations(monkeypatch):
+    from app.integrations.zhida import AnalysisEvidence
+
+    calls = []
+    source = feishu_workspace_answers.Source(
+        AnalysisEvidence(uuid4(), "Delivery note", "The expected transit time is 4 days."),
+        "/files/delivery-note", "Delivery note",
+    )
+    first = feishu_workspace_answers.WorkspaceQuery(
+        sources=["deals"], terms=["delivery"], portfolio=False, date_order="updated",
+    )
+    alternate = first.model_copy(update={"sources": ["knowledge"]})
+    monkeypatch.setattr(feishu_workspace_answers, "_deal_sources", lambda *a, **kw: [])
+    monkeypatch.setattr(feishu_workspace_answers, "_named_products", lambda *args: ())
+    monkeypatch.setattr(feishu_workspace_answers, "_knowledge_sources", lambda *a, **kw: [source])
+
+    class Provider:
+        def analysis_ready(self):
+            return True
+
+        def analysis_completion(self, _model, _instructions, prompt, *, schema):
+            request = json.loads(prompt)
+            if request.get("purpose") == "workspace_query":
+                assert request["previous_attempt"]["sources"] == ["deals"]
+                calls.append("replan")
+                return alternate.model_dump_json()
+            calls.append("synthesis")
+            ref = "S9" if calls.count("synthesis") == 1 else "S1"
+            return json.dumps({"summary": "Transit is expected to take 4 days.", "source_refs": [ref], "suggestions": []})
+
+    answer = feishu_workspace_answers.answer_workspace(
+        None, None, Provider(), "What transit time was provided?", plan=first,
+    )
+    assert calls == ["replan", "synthesis", "synthesis"]
+    assert answer.sources == (source,)
+    assert answer.text == "Transit is expected to take 4 days."
 
 
 def test_website_reply_preserves_steps_and_pdf_page(monkeypatch):
@@ -56,7 +167,7 @@ def test_delivery_choices_are_scoped_to_current_pending_checks():
 def test_website_keeps_live_search_links_when_synthesis_is_unavailable(monkeypatch):
     from uuid import uuid4
 
-    from app.integrations.zhida import AnalysisEvidence
+    from app.integrations.zhida import AnalysisEvidence, ResearchAnalysis
 
     lead = feishu_workspace_answers.Source(
         AnalysisEvidence(uuid4(), "Zhihu result", "External research lead: Ask who will be the declarant."),
@@ -64,7 +175,8 @@ def test_website_keeps_live_search_links_when_synthesis_is_unavailable(monkeypat
     )
     monkeypatch.setattr(feishu_workspace_answers, "_research_sources", lambda *args: [lead])
     monkeypatch.setattr(
-        feishu_workspace_answers, "synthesize", lambda *args, **kwargs: SimpleNamespace(status="unavailable"),
+        feishu_workspace_answers, "synthesize",
+        lambda *args, **kwargs: ResearchAnalysis(status="unavailable", message="Temporarily unavailable."),
     )
     plan = feishu_workspace_answers.WorkspaceQuery(
         sources=["research"], terms=[], portfolio=False, date_order="updated",

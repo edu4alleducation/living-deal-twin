@@ -89,6 +89,7 @@ def test_explicit_public_packing_lookup_uses_real_eligible_citations_only(test_d
             assert topic == "ISPM 15 胶合板 木质包装 底脚"
             assert limit == 3
             return SimpleNamespace(
+                retryable=False,
                 items=[
                     SimpleNamespace(
                         source_url="https://www.zhihu.com/answer/1",
@@ -123,7 +124,7 @@ def test_website_german_research_links_authority_and_relevant_zhihu_only(test_da
         def zhihu(self, topic, limit):
             assert topic == answers.DE_MACHINE_TOPIC
             assert limit == 5
-            return SimpleNamespace(items=[
+            return SimpleNamespace(retryable=False, items=[
                 SimpleNamespace(
                     source_url="https://www.zhihu.com/answer/1",
                     quote="EU 2023/1230 replaces the directive in 2027.",

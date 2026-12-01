@@ -323,7 +323,7 @@ def webhooks(tmp_path, monkeypatch):
                     {"kind": "verify_requirement", "text": item, "source_refs": ["S1"]}
                     for item in ("核对型号", "核对数量", "核对验收日期")
                 ]
-            if source_prompt.get("question") == "明天火星会下雨吗？":
+            if source_prompt.get("question") == "明天火星会下雨吗？" and "sources" in source_prompt:
                 answer = {
                     "summary": "抱歉，我无法回答这个问题。",
                     "source_refs": [],

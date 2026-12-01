@@ -42,6 +42,7 @@ from app.integrations.feishu_documents import (
     propose_revision,
 )
 from app.integrations.providers import ZHIDA_FAST, ProviderClient
+from app.integrations.zhida import AnalysisEvidence, synthesize
 from app.services import evidence_investigation, workspace_chat_actions
 from app.services.delivery import DeliveryCase
 from app.services.documents import parse_enquiry_pdf
@@ -55,6 +56,63 @@ from app.services.purchase_scope_revision import propose_scope_revision
 class AssistantReply:
     text: str
     details: dict = field(default_factory=dict)
+
+
+ATTACHMENT_WRITE = re.compile(
+    r"新建商机|创建商机|修订询盘|入库|(?:请|帮我)(?:上传|保存|提交|更新)|"
+    r"\b(?:create|open) (?:a |the )?(?:deal|opportunity)\b|"
+    r"\b(?:upload|save|submit|replace|update) (?:this|the|our|my)\b",
+    re.I,
+)
+ATTACHMENT_READ = re.compile(
+    r"[?？]|总结|概括|比较|对比|翻译|解释|提取|回答|(?:这个|这份|该)(?:文件|报告|PDF).{0,20}(?:什么|多少)|"
+    r"\b(?:summari[sz]e|compare|extract|translate|explain|what|which|when|how)\b",
+    re.I,
+)
+ATTACHMENT_STATUS = re.compile(r"已经.{0,14}(?:跟进|处理|建档)|\b(?:already|followed up)\b", re.I)
+
+
+def _answer_attachment(
+    provider: ProviderClient, question: str, attachment: tuple[str, bytes],
+    history: list[dict[str, str]] | None,
+) -> AssistantReply:
+    filename, data = attachment
+    parsed = parse_enquiry_pdf(data)
+    chinese = bool(re.search(r"[\u3400-\u9fff]", question))
+    if not parsed.pages:
+        return AssistantReply(
+            "这份 PDF 没有可读取的文字，请上传文字版。"
+            if chinese else "I couldn’t read text from this PDF. Please upload a text-readable copy."
+        )
+    terms = set(re.findall(r"\w+", question.casefold()))
+    pages = sorted(parsed.pages, key=lambda page: -len(terms.intersection(re.findall(
+        r"\w+", page[1].casefold(),
+    ))))[:6]
+    references = {
+        uuid4(): (index, passage)
+        for index, passage in pages
+    }
+    answer = synthesize(
+        provider, question,
+        [AnalysisEvidence(ref, f"{filename} · page {index + 1}", passage)
+         for ref, (index, passage) in references.items()],
+        mode="thinking", workspace_answer=True, requested_document=True, history=history,
+    )
+    if not answer.summary:
+        return AssistantReply(
+            "暂时无法根据附件确认答案，请指出要核对的页码或段落。"
+            if chinese else "I couldn’t establish an answer from the attachment. Which page or passage should I check?"
+        )
+    cited = set(answer.evidence_ids)
+    cited.update(ref for step in answer.suggestions for ref in step.evidence_ids)
+    pages_cited = [index + 1 for ref, (index, _) in references.items() if ref in cited]
+    page_labels = [f"{filename} · " + (f"第 {page} 页" if chinese else f"page {page}")
+                   for page in pages_cited]
+    return AssistantReply(answer.summary, {
+        **({"sections": [{"label": "附件依据" if chinese else "Attachment evidence",
+                         "text": "\n".join(f"• {page}" for page in page_labels)}]} if page_labels else {}),
+        **({"steps": [item.text for item in answer.suggestions]} if answer.suggestions else {}),
+    })
 
 
 def deal_checklist(db: Session, deal: Deal) -> AssistantReply:
@@ -130,6 +188,11 @@ def reply(
         if not feishu_workspace_answers.PUBLIC_SEARCH_CHOICE.fullmatch(text.strip()):
             text = f"待处理事项：{task}\n{text}".strip()
     if attachment:
+        if (
+            not task and not confirmed_enquiry and ATTACHMENT_READ.search(text)
+            and not ATTACHMENT_WRITE.search(text) and not ATTACHMENT_STATUS.search(text)
+        ):
+            return _answer_attachment(provider, text, attachment, history)
         require_editor(actor)
         if allow_workspace_action and not confirmed_enquiry:
             draft = workspace_chat_actions.prepare_pdf(db, actor, text, *attachment, deal=deal)
@@ -284,7 +347,7 @@ def reply(
             )
     answer = feishu_workspace_answers.answer_workspace(
         db, actor, provider, text, thread=deal, plan=plan,
-        structured_progress=allow_workspace_action,
+        structured_progress=allow_workspace_action, history=history,
     )
     response = _workspace_reply(answer)
     if deal and plan and plan.public_topic and allow_workspace_action:

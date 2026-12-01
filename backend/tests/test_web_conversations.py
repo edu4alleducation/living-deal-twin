@@ -503,7 +503,7 @@ def test_home_chat_keeps_private_deal_and_opportunity_titles_out_of_public_searc
 
         def zhihu(self, query, limit):
             queries.append(query)
-            return SimpleNamespace(items=[])
+            return SimpleNamespace(retryable=False, items=[])
 
     base = "/api/v1/chat/conversations"
     neutral = "Industrial pump import requirements"

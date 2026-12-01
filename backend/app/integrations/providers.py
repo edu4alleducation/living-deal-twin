@@ -99,6 +99,8 @@ class ProviderResult[Item: ProviderItem]:
     retrieved_at: datetime
     items: list[Item]
     response: JsonObject | None = None
+    retryable: bool = False
+    retry_after: int | None = None
 
 
 class UpstreamError(Exception):
@@ -387,7 +389,11 @@ class ProviderClient:
         )
 
     def unavailable(self, provider: ProviderName, error: UpstreamError) -> ProviderResult:
-        return ProviderResult(provider, "unavailable", error.message, datetime.now(UTC), [])
+        return ProviderResult(
+            provider, "unavailable", error.message, datetime.now(UTC), [],
+            retryable=not isinstance(error, ProviderQuotaExceeded),
+            retry_after=error.retry_after if isinstance(error, ProviderRateLimit) else None,
+        )
 
     def unconfigured(self, provider: ProviderName, message: str) -> ProviderResult:
         return ProviderResult(provider, "not_configured", message, datetime.now(UTC), [])

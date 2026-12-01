@@ -2379,12 +2379,12 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         if job.response is None:
             try:
                 response = _response_for(db, settings, upstream, job, identity)
-            except (APIError, ProviderRateLimit) as failure:
+            except (APIError, UpstreamError) as failure:
                 error = failure
-                if isinstance(failure, ProviderRateLimit):
+                if isinstance(failure, UpstreamError):
                     error = APIError(
                         503, WORKSPACE_REPLY_RETRY, "智能回复暂时繁忙，请稍后再试。",
-                        {"retry_after": failure.retry_after},
+                        {"retry_after": getattr(failure, "retry_after", None)},
                     )
                 db.rollback()
                 if error.status_code >= 500 and (
