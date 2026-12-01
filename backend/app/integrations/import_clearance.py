@@ -119,6 +119,7 @@ def validate_eori(client: httpx.Client, details: ClearanceDetails) -> ProviderRe
             timeout=8.0,
             headers={
                 "Content-Type": "text/xml; charset=utf-8",
+                "Accept-Encoding": "identity",
                 "SOAPAction": '""',
                 "User-Agent": "LivingDealTwin/1.0",
             },

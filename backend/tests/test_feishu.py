@@ -166,6 +166,7 @@ def webhooks(tmp_path, monkeypatch):
             candidates = settings.screening_results.get(subject["schema"], [])
             return httpx.Response(200, json={"responses": {"subject": {"results": candidates}}})
         if request.url.host == "ec.europa.eu" and request.method == "POST":
+            assert request.headers["Accept-Encoding"] == "identity"
             if settings.eori_timeouts:
                 settings.eori_timeouts -= 1
                 raise httpx.ReadTimeout("Fixture registry timeout", request=request)
