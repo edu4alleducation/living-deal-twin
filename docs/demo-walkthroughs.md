@@ -73,20 +73,17 @@ Ask “这单还需要什么？” to see the current checklist or closure reaso
 
 Select a **待处理** item in the chat to carry it into your next message or PDF upload. You can also describe the task and attach evidence in plain language. Read the upload result above the refreshed **已核对** and **待处理** sections. An unreadable PDF, a mismatched report or evidence pending human review leaves the item open. Work through the required checks, approve the quote, and record the buyer’s acceptance before arranging delivery.
 
-### 1. EL-26018 · Elbe flagship from intake to inspection recovery
+### 1. PCE-DEMO-2612 · Primary website demo from intake to scheduling
 
-1. Upload **01 Buyer RFQ** in website chat and approve the intake. If **买方要求待审核** appears, choose **接受要求** for the HL-F160 flow target. Upload **02 Matching water flow test**. The checklist should show the 100 psi requirement under **已核对**. **02A** is an optional mismatch check. A result at 80 psi leaves the 100 psi requirement open.
-2. The app researches pending compliance checks during intake. In the deal chat, open a relevant source under **知乎发现 · 待采纳** and choose **采纳并保存到合规库**. The checklist shows which evidence still needs confirmation, including the declarant and EORI under **进口合规**. Saving the article leaves the shipment evidence pending.
-3. With **进口合规** selected, attach **03 Broker nomination**. The preview should explain that it lacks enough information to approve. Close the import preview, then attach **04 Buyer registration**. Elbe’s legal name and HRB 91842 should verify automatically and the chat should post the updated checklist.
-4. Attach **05 Export review** and choose **复核通过**. Do the same with **06 Import review**, which contains the broker’s EORI for this shipment. Check **已核对** after each upload. Review any OpenSanctions and Zhihu screening items separately. Select **批准报价** only when the checklist is clear, then record buyer acceptance.
-5. Plan Elbe for **1 December, 09:00–11:00 Beijing time**, due **4 December, 12:00**. Report that the buyer’s inspector can’t attend. The **2 December, 13:00–15:00** alternative is occupied by Le Havre, and the **3 December, 09:00–11:00** alternative misses the arrival deadline. Record buyer and QA agreement to move the original slot to video.
-   Use Beijing time. Readiness is 1 December at 09:00, testing takes 60 minutes, and release preparation takes 30 minutes.
+This rehearsal uses PCE Deutschland GmbH's published identity and EORI. The shipment and its commercial decisions are simulated.
 
-   | Freight option | Cutoff | Departure | Arrival |
-   |---|---|---|---|
-   | Tuesday | 1 Dec 13:00 | 1 Dec 15:00 | 4 Dec 09:00 |
-   | Wednesday | 2 Dec 17:00 | 2 Dec 19:00 | 5 Dec 13:00 |
-   | Thursday | 3 Dec 13:00 | 3 Dec 15:00 | 6 Dec 09:00 |
+1. Build the PDF pack from the repo root with `python scripts/build_pce_happy_path.py output/pdf/pce-happy-path`. Click **新建商机**, upload **01 Buyer RFQ**, and select **确认创建商机** after reviewing the draft.
+2. Upload **02 Buyer registration** under **买方身份核实**. Under **进口清关资料**, upload **03 Declarant and EORI**. Check that the live EU registry matches the legal name and that the checklist moves the item to **已核对**.
+3. For **出口合规** and **进口合规**, upload **04 Export review** and **05 Import review** respectively, then review each result. If the HL-F160 duty point is still open, review the requirement and upload **06 Witness test**.
+4. Review the screening results. If Zhihu surfaces a relevant new compliance candidate, open its source before deciding whether to **采纳**. Review any shipment-specific follow-up on its own evidence. Once the checklist clears, select **批准报价** and record the simulated buyer acceptance.
+5. In **交付排程**, add a free future two-hour inspection slot if needed. Enter readiness one hour before the slot, a 60-minute inspection and 30-minute release preparation. Use a freight cutoff after release, a departure after the cutoff, and an arrival before the due date. Verify the saved inspection assignment and estimated arrival on the calendar.
+
+The public company details come from the [PCE imprint](https://www.pce-instruments.com/deutsch/impressum). The declarant check uses the [European Commission EORI registry](https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?Lang=en).
 
 ### 2. MW-LIVE-26141 · Rotterdam PDF revision on the same deal
 
