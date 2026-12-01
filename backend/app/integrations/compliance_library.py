@@ -727,7 +727,10 @@ def suggest_uncovered_requirements(
     candidates = list({
         item.source_url: item for item in search.items if item.quote and _public_zhihu_url(item.source_url)
     }.values())
-    pending = open_research_checks(checks)
+    pending = {
+        key for key in open_research_checks(checks)
+        if market_key(origin if key == "market_export" else destination)
+    }
     if not candidates or not pending:
         return checks
     baseline = db.get(ComplianceLibrary, "baseline:v1")
