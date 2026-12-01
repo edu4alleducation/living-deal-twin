@@ -1410,6 +1410,41 @@ def test_intake_creates_official_clearance_task_without_search():
     assert assess_clearance(provider, "FR", "Germany", "Delivery terms: FCA") is None
 
 
+def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(webhooks, monkeypatch):
+    from app.integrations import import_clearance
+    from app.integrations.feishu_documents import _persist_trade_check
+    from app.integrations.providers import ProviderItem
+    from app.services.conversation_worker import process_one
+    from app.services.conversations import open_conversation
+
+    client, settings, *_, sessions = webhooks
+    number = "DE123456789"
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, catalog=True)
+        check = import_clearance.assess_clearance(object(), "CN", "Germany", "Delivery terms: CIP")
+        _persist_trade_check(db, deal, check)
+        chat = f"/api/v1/chat/conversations/{open_conversation(db, ACTOR, deal.id).id}"
+        route = f"/api/v1/deals/{deal.id}/delivery"
+
+    def verify(_, details):
+        assert details.number == number and details.declarant == "Audit Buyer"
+        return ProviderResult("eu_trade", "ok", "Registry match", utc_now(), [
+            ProviderItem("eori-test", "Registry record", "hash", import_clearance.REGISTER),
+        ])
+
+    monkeypatch.setattr(import_clearance, "validate_eori", verify)
+    task = import_clearance.label(import_clearance.BUYER)
+    data = _text_pdf(["Buyer: Audit Buyer", "Import declarant: Audit Buyer", f"EORI: {number}"])
+    sent = client.post(f"{chat}/messages", data={"request_id": str(uuid4()), "task": task},
+                       files={"file": ("clearance.pdf", data, "application/pdf")})
+    assert sent.status_code == 202
+    from types import SimpleNamespace
+    with sessions() as db:
+        assert process_one(db, settings, SimpleNamespace(client=object()), position=sent.json()["items"][-1]["position"])
+    assert task not in client.get(route).json()["blockers"]
+    assert client.get(chat).json()["items"][-1]["details"]["finding_status"] == "met"
+
+
 def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(webhooks):
     from pathlib import Path
     from types import SimpleNamespace

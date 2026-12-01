@@ -429,6 +429,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
 
 def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> AssistantReply | None:
     from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, submit_discovery_reply
+    from app.integrations.import_clearance import CHECK_KEY as CLEARANCE_CHECK
     from app.services import delivery, trade_review
 
     view = delivery.case_view(db, deal)
@@ -446,6 +447,23 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
         updated = submit_discovery_reply(db, actor, deal, task, filename, data)
         details = attachment_result(db, updated, hashlib.sha256(data).hexdigest(), "pending_review", cite_page=True)
         return AssistantReply("已收到买方书面回复，请打开 PDF 复核。", {**details, "discovery_followup_task": task})
+    clearance_task = task == delivery.CHECK_LABELS[CLEARANCE_CHECK] or db.scalar(
+        select(Action.id).join(Finding, Finding.id == Action.finding_id).where(
+            Action.workspace_id == deal.workspace_id, Action.deal_id == deal.id,
+            Action.state == "open", Action.title == task,
+            Finding.is_current.is_(True), Finding.check_key == CLEARANCE_CHECK,
+        ).limit(1)
+    )
+    if clearance_task:
+        from app.integrations.import_clearance import clearance_document
+
+        filename, data = attachment
+        if not clearance_document(parse_enquiry_pdf(data).passage or ""):
+            return AssistantReply("请在本批货物的确认文件中注明进口申报主体及对应的 EORI。")
+        updated, checked = apply_report(db, actor, deal.id, data, filename, provider)
+        return AssistantReply(checked.explanation, attachment_result(
+            db, updated, hashlib.sha256(data).hexdigest(), checked.status, cite_page=True,
+        ))
     matches = _task_requirements(db, deal, task)
     if task.startswith("买方要求待审核：") and not matches:
         return AssistantReply("这份 PDF 尚未核验。请先在待处理事项中核对询盘原文并接受要求，再提交证据。", {
