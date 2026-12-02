@@ -1,0 +1,12 @@
+.day { color: #f1f6ff; }
+.controls { display: flex; align-items: center; justify-content: space-between; gap: 20px; color: #aabbd1; font-size: 13px; }
+.controls label { display: flex; align-items: center; gap: 12px; }
+.controls input { max-width: 100%; padding: 7px 10px; border: 1px solid #abbfd034; border-radius: 5px; background: transparent; color: #f1f6ff; color-scheme: dark; font: inherit; }
+.appointments { margin: 22px 0 0; padding: 0; list-style: none; }
+.appointments li { display: grid; grid-template-columns: 100px minmax(0, 1fr); gap: 16px; padding: 20px 0; border-top: 1px solid #abbfd034; }
+.appointments time { color: #aabbd1; font-size: 14px; font-variant-numeric: tabular-nums; }
+.appointments strong { font-size: 16px; font-weight: 500; overflow-wrap: anywhere; }
+.appointments p { margin: 7px 0 0; color: #aabbd1; font-size: 13px; line-height: 1.5; }
+.appointments li[data-current] time { color: #72baff; }
+.empty { margin: 30px 0; color: #aabbd1; font-size: 14px; }
+@media (max-width: 480px) { .appointments li { grid-template-columns: 1fr; gap: 8px; } }

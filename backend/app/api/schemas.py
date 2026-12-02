@@ -187,6 +187,12 @@ class DealDocument(StrictModel):
     units: int | None
 
 
+class EvidenceSourceMetadata(StrictModel):
+    id: uuid.UUID
+    document_version_id: uuid.UUID | None = None
+    provenance: ProvenanceResponse
+
+
 class DealHomeContext(StrictModel):
     buyer_name: str | None
     model: str
@@ -257,6 +263,7 @@ class DealDetail(StrictModel):
     manufacturer: DealCompany | None = None
     product: DealProduct | None = None
     documents: list[DealDocument] = Field(default_factory=list)
+    evidence_sources: list[EvidenceSourceMetadata] = Field(default_factory=list)
     purchase_schedule: list[PurchaseScheduleItem] = Field(default_factory=list)
     updated_at: datetime
     source_checked_at: datetime | None = None

@@ -5,12 +5,12 @@ import Image from "next/image";
 
 import { useWorkspaceChat } from "./workspace-chat";
 import styles from "./twin-dog.module.css";
-import type { TwinDogScene } from "./twin-dog-scene";
+import type { TwinDogScene, TwinDogTrackingMode } from "./twin-dog-scene";
 
 type TwinDogState = "loading" | "ready" | "unavailable";
 
 export function TwinDog({ trackingAreaRef, trackingMode = "local", fallbackSrc }: {
-  trackingAreaRef?: RefObject<HTMLElement | null>; trackingMode?: "local" | "page";
+  trackingAreaRef?: RefObject<HTMLElement | null>; trackingMode?: TwinDogTrackingMode;
   fallbackSrc?: string;
 }) {
   const root = useRef<HTMLSpanElement>(null);

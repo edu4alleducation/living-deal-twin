@@ -103,11 +103,13 @@ test("vertical touch scrolling passes through the live dog", async ({ browser })
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toBeVisible({ timeout: 60_000 });
     const dog = page.locator("[data-twin-dog]");
     await expect(dog).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
+    const tabScroll = page.locator('[data-twin-tab-content]');
+    await expect.poll(() => tabScroll.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
     await page.screenshot({ path: "/tmp/live-3d-dog-mobile.png", fullPage: true });
     const bounds = (await dog.locator("canvas").boundingBox())!;
     const x = bounds.x + bounds.width / 2;
     const y = bounds.y + bounds.height / 2;
-    const initial = await page.evaluate(() => scrollY);
+    const initial = await tabScroll.evaluate(element => element.scrollTop);
     const input = await context.newCDPSession(page);
     await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     for (let step = 1; step <= 6; step++) {
@@ -124,7 +126,7 @@ test("vertical touch scrolling passes through the live dog", async ({ browser })
       await page.waitForTimeout(16);
     }
     await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await expect.poll(() => page.evaluate(() => scrollY)).toBeGreaterThan(initial);
+    await expect.poll(() => tabScroll.evaluate(element => element.scrollTop)).toBeGreaterThan(initial);
     await input.detach();
   } finally {
     await context.close();

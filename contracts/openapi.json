@@ -2286,6 +2286,13 @@
             "title": "Documents",
             "type": "array"
           },
+          "evidence_sources": {
+            "items": {
+              "$ref": "#/components/schemas/EvidenceSourceMetadata"
+            },
+            "title": "Evidence Sources",
+            "type": "array"
+          },
           "findings": {
             "items": {
               "$ref": "#/components/schemas/FindingResponse"
@@ -4143,6 +4150,37 @@
           "provenance"
         ],
         "title": "EvidenceDetail",
+        "type": "object"
+      },
+      "EvidenceSourceMetadata": {
+        "additionalProperties": false,
+        "properties": {
+          "document_version_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Version Id"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "provenance": {
+            "$ref": "#/components/schemas/ProvenanceResponse"
+          }
+        },
+        "required": [
+          "id",
+          "provenance"
+        ],
+        "title": "EvidenceSourceMetadata",
         "type": "object"
       },
       "FeishuChatConnection": {

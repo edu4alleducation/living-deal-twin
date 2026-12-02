@@ -19,8 +19,7 @@ test("a delivery case opens on overview and retains separate commercial and prog
 test("delivery sign-in return preserves its selected tab", async ({ page }) => {
   const target = "/twins/10000000-0000-4000-8000-000000000002?view=delivery";
   await page.goto(`/sign-in?return_to=${encodeURIComponent(target)}`);
-  const href = await page.locator('a[href^="/api/v1/auth/local/start"]').getAttribute("href");
-  expect(new URL(href!, "http://localhost").searchParams.get("return_to")).toBe(target);
+  await expect(page.locator('input[name="return_to"]')).toHaveValue(target);
 });
 
 test("the complete Twin overview fits a laptop viewport with a long partner name", async ({ page }, testInfo) => {
@@ -42,6 +41,12 @@ test("the complete Twin overview fits a laptop viewport with a long partner name
   await expect(graph).toBeVisible();
   const partner = graph.getByRole("button", { name: "查看交易方资料", exact: true });
   await expect(partner).toContainText(partnerName);
+  await partner.click();
+  const companyDrawer = page.getByRole("dialog", { name: partnerName, exact: true });
+  await expect(companyDrawer).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/twins/${twinId}\\?view=overview`));
+  await page.keyboard.press("Escape");
+  await expect(companyDrawer).toBeHidden();
   for (const viewport of [{ width: 1366, height: 768 }, { width: 1440, height: 820 }, { width: 1280, height: 720 }]) {
     await page.setViewportSize(viewport);
     const box = (await graph.boundingBox())!;

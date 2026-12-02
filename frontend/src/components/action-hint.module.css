@@ -1,0 +1,32 @@
+.trigger {
+  position: relative;
+  display: inline-flex;
+  border-radius: 5px;
+}
+
+.trigger > button:disabled { pointer-events: none; }
+.trigger:focus-visible { outline: 1px solid #8ab3d5; outline-offset: 3px; }
+
+.hint {
+  display: none;
+  position: absolute;
+  z-index: 20;
+  right: 0;
+  bottom: calc(100% + 8px);
+  width: max-content;
+  max-width: min(280px, calc(100vw - 32px));
+  padding: 8px 11px;
+  border: 1px solid #b6c9df30;
+  border-radius: 6px;
+  background: #172130;
+  box-shadow: 0 4px 14px #0004;
+  color: #b9c5d5;
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: left;
+}
+
+.trigger:hover .hint,
+.trigger:focus-within .hint { display: block; }
+.trigger[data-dismissed="true"] .hint { display: none; }

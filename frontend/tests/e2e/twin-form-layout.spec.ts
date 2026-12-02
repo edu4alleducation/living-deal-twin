@@ -30,13 +30,13 @@ test("buyer confirmation fields have breathing room and preserve their submissio
   await expect.poll(() => decision).toMatchObject({ base_revision: 3, decision: "confirm_buyer", reason: "买方邮件已确认接受报价。" });
   await page.setViewportSize({ width: 1366, height: 768 });
   await page.goto("/twins/10000000-0000-4000-8000-000000000002?view=delivery");
-  const heading = page.getByRole("heading", { name: "交付时间线", exact: true });
+  const heading = page.getByRole("heading", { name: "验收与交付安排", exact: true });
   await expect(heading).toBeVisible();
   const header = page.locator("header").filter({ has: heading });
   for (const width of [1366, 390]) {
     await page.setViewportSize({ width, height: 844 });
     expect((await header.boundingBox())!.height).toBeLessThan(100);
-    expect(await heading.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThan(20);
+    expect(await heading.evaluate(element => parseFloat(getComputedStyle(element).fontSize))).toBeGreaterThanOrEqual(18);
     await header.screenshot({ path: `/tmp/twin-timeline-header-${width}.png` });
   }
 });

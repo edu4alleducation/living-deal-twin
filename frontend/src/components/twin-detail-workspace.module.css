@@ -1,6 +1,13 @@
 .page {
   position: relative;
 }
+/* Match the approved Chrome 110% composition at the browser's default zoom. */
+:global(.twin-detail-shell):has(.page:not(.embedded)) {
+  --twin-viewport-height: calc(100dvh / 1.1);
+  --twin-viewport-width: calc(100vw / 1.1);
+  min-height: var(--twin-viewport-height);
+  zoom: 1.1;
+}
 .toolbar {
   display: flex;
   align-items: center;
@@ -76,11 +83,6 @@
 .detailNav button { padding: 8px 0 10px; color: #aeb8c8; border-bottom: 2px solid transparent; font-size: 15px; }
 .detailNav button[aria-current="page"] { color: #edf3ff; border-color: #078aff; }
 .detailNav button:focus-visible { outline: 2px solid #078aff; outline-offset: 3px; }
-.tool:last-child {
-  background: linear-gradient(180deg,#078aff,#0065f7);
-  border-color: #087bfa;
-  color: #fff;
-}
 .tool:disabled {
   opacity: .4;
   cursor: not-allowed;
@@ -149,7 +151,7 @@
 
 .workflow[hidden] { display: none; }
 .workflow { max-width: 1000px; }
-.deliveryContent { min-width: 0; }
+.deliveryContent { min-width: 0; padding-top: 12px; }
 .calendarDisclosure { margin-top: 28px; border-block: 1px solid var(--line); }
 .calendarDisclosure > summary { padding: 17px 0; cursor: pointer; color: #dce4ef; font-size: 16px; }
 .scheduleLink { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; color: #47b6ff; font-size: 15px; }
@@ -159,3 +161,72 @@
 @media(max-width: 650px) {
   .detailNav { gap: 20px; }
 }
+
+/* Keep the Twin context in view; each active tab owns its scrolling. */
+:global(.signal-main):has(> .page:not(.embedded)) {
+  box-sizing: border-box;
+  height: var(--twin-viewport-height, 100dvh);
+  min-height: 0;
+  padding-bottom: 24px;
+  overflow: hidden;
+}
+.page:not(.embedded) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.page > .toolbar,
+.page > .heading,
+.page > .detailNav { flex: 0 0 auto; }
+.tabContent {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(138 162 190 / .45) transparent;
+  padding: 0 8px 20px 6px;
+  margin-left: -6px;
+  scroll-padding-block: 16px;
+}
+.embedded .tabContent { overflow: visible; }
+
+/* Every tab keeps the same buyer identity and Twin heading geometry. */
+.page > .heading { gap: 8px 20px; margin-bottom: 12px; padding-bottom: 15px; }
+.page > .detailNav { margin-bottom: 20px; }
+.overviewPage > .tabContent { padding: 0; margin-left: 0; }
+
+/* Overview owns the document flow; commercial and activity keep their tab scroll. */
+:global(.signal-main):has(> .overviewPage:not(.embedded)) {
+  width: calc(100% - var(--content-offset));
+  height: auto;
+  min-width: 0;
+  min-height: var(--twin-viewport-height, 100dvh);
+  overflow: visible;
+}
+.overviewPage:not(.embedded) {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: visible;
+}
+.overviewPage:not(.embedded) > .tabContent {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+@media (min-width: 1251px) {
+  :global(.signal-main):has(> .page:not(.embedded)) { padding-left: 44px; padding-right: 26px; padding-top: 18px; }
+}
+
+.page > .heading h1 { font-size: 24px; }
+.page > .detailNav button { font-size: 14px; }

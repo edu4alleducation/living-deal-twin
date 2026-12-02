@@ -1,0 +1,5 @@
+.frame {
+  position: relative;
+  min-width: 0;
+  filter: drop-shadow(0 0 4px rgb(74 159 218 / .16));
+}

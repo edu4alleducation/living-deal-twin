@@ -1,0 +1,194 @@
+.editor {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.editorHeader {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.editorTitle {
+  margin: 0;
+  color: #f1f6ff;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.editorTitle span {
+  margin-left: 8px;
+  color: #aabbd1;
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.editorFieldset {
+  display: grid;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: 14px;
+}
+
+.fieldGrid,
+.freightRow {
+  display: grid;
+  min-width: 0;
+  gap: 12px 14px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.field {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: #c6d2e2;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.freightList {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+}
+
+.freightRow {
+  align-items: end;
+  padding-top: 14px;
+  border-top: 1px solid #abbfd034;
+}
+
+.calculatedField {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+  color: #c6d2e2;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.calculatedValue {
+  min-height: 42px;
+  padding: 10px 12px;
+  border: 1px solid rgb(255 255 255 / .1);
+  border-radius: 7px;
+  background: rgb(255 255 255 / .03);
+  color: #a9e1ff;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.editorActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.saveButton,
+.cancelButton,
+.addButton,
+.removeButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 7px 11px;
+  border-radius: 6px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.25;
+}
+
+.saveButton {
+  border: 1px solid #82c6ffb8;
+  background: #2e84d833;
+  color: #dff2ff;
+}
+
+.saveButton:hover,
+.saveButton:focus-visible {
+  border-color: #b6e2ff;
+  background: #3e9ce34d;
+  outline: none;
+}
+
+.cancelButton,
+.addButton,
+.removeButton {
+  border: 1px solid #abbfd054;
+  background: transparent;
+  color: #c9d7e9;
+}
+
+.cancelButton:hover,
+.cancelButton:focus-visible,
+.addButton:hover,
+.addButton:focus-visible,
+.removeButton:hover,
+.removeButton:focus-visible {
+  border-color: #d7e6f8;
+  color: #f1f6ff;
+  outline: none;
+}
+
+.addButton {
+  justify-self: start;
+}
+
+.removeButton {
+  justify-self: start;
+  border-color: #f0bd5255;
+  color: #f0bd52;
+}
+
+.removeButton:hover,
+.removeButton:focus-visible {
+  border-color: #f0bd52;
+  color: #ffe3a4;
+}
+
+.missingContext {
+  display: grid;
+  gap: 5px;
+  padding: 11px 12px;
+  border: 1px solid #f0bd5245;
+  border-radius: 7px;
+  color: #d5ddeb;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.missingContext strong {
+  color: #f0bd52;
+  font-weight: 600;
+}
+
+.error {
+  margin: 0;
+  color: #ffb7c1;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.editor button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+@media (max-width: 640px) {
+  .fieldGrid,
+  .freightRow {
+    grid-template-columns: 1fr;
+  }
+}
