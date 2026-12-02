@@ -550,7 +550,8 @@
 
 @media (min-width: 801px) {
   .masterDetail {
-    height: clamp(320px, calc(var(--twin-viewport-height, 100dvh) - 360px), 720px);
+    /* Reserve space for the stage pill below the card and the approval controls. */
+    height: clamp(320px, calc(var(--twin-viewport-height, 100dvh) - 360px - 44px), 720px);
   }
 
   .taskPane,

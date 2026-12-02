@@ -6,6 +6,7 @@ import { useState, type ReactNode } from "react";
 import { useSession } from "@/components/app-shell";
 import { Icon } from "@/components/ui";
 import { DeliveryStageEditor } from "@/components/delivery-stage-editor";
+import { PlanEditor } from "@/components/delivery-workspace";
 import { displayBusinessText } from "@/lib/deal-presentation";
 import type { components } from "@/lib/generated/api";
 
@@ -212,6 +213,7 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
 }) {
   const { session } = useSession();
   const [editingStage, setEditingStage] = useState<StageKey | null>(null);
+  const [editingPlan, setEditingPlan] = useState<boolean | null>(null);
   const [expandedStage, setExpandedStage] = useState<StageKey | null>(null);
   const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
   const record = order?.record ?? delivery?.record;
@@ -241,6 +243,8 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
   }
 
   const inputs = record.inputs;
+  const canEditStage = canWrite && Boolean(inputs);
+  const editPlan = canWrite && !completed && !inputs && (editingPlan ?? true);
   const held = Boolean(order.infeasible_slot || assignment?.mode === "remote_pending" || assignment?.mode === "remote_declined" || (record.disruption && assignment?.mode !== "remote"));
   const departure = held ? null : assignment?.freight.departure;
   const arrival = held ? null : assignment?.freight.arrival;
@@ -342,19 +346,24 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
         <span>{issue.reason}</span>
       </p> : null}
 
+      {editPlan ? <PlanEditor order={order} close={() => setEditingPlan(false)} refresh={refresh} /> : null}
+      {!inputs && canWrite && !completed && !editPlan ? <div className={styles.detailActions}>
+        <button type="button" className={styles.detailLink} onClick={() => setEditingPlan(true)}>填写交付条件</button>
+      </div> : null}
+
       {expandedStage === "inspection" ? <section id={detailId} className={styles.stageDetail} aria-label="验收详情">
         <div className={styles.detailHeadingRow}>
           <h3 className={styles.detailHeading}>验收详情</h3>
-          {canWrite ? <button type="button" className={styles.editButton} aria-label="编辑验收详情" title="编辑验收详情"
+          {canEditStage ? <button type="button" className={styles.editButton} aria-label="编辑验收详情" title="编辑验收详情"
             onClick={event => { event.stopPropagation(); setEditingStage(current => current === "inspection" ? null : "inspection"); }}><Icon name="edit" size={14} /></button> : null}
         </div>
         <dl className={styles.detailFacts}>
           <div className={styles.detailFact}><dt>时间窗口</dt><dd>{held ? `原时段暂留 · ${timeWindowLabel(inspectionSlot) ?? "待重新确认"}` : timeWindowLabel(inspectionSlot) ?? (inputs ? "待安排" : "待填写")}</dd></div>
           <div className={styles.detailFact}><dt>验收方式</dt><dd>{inspectionMode}</dd></div>
         </dl>
-        {editingStage === "inspection" && canWrite ? <DeliveryStageEditor key={`inspection-${order.revision}`} scope="inspection" order={order}
+        {editingStage === "inspection" && canEditStage ? <DeliveryStageEditor key={`inspection-${order.revision}`} scope="inspection" order={order}
           close={() => setEditingStage(null)} refresh={refresh} /> : null}
-        {editingStage === "inspection" && canWrite ? <div className={styles.detailActions}>
+        {editingStage === "inspection" && canEditStage ? <div className={styles.detailActions}>
           {inspectionAction?.action === "manage" && onShowCalendar ? <button type="button" className={styles.detailLink} onClick={() => onShowCalendar("manage", dayKey(inspectionAction.date) ?? inspectionDay)}>{inspectionAction.actionLabel}</button> : null}
           {!inspectionAction && onShowCalendar && inspectionDay ? <button type="button" className={styles.detailLink} onClick={() => onShowCalendar("manage", inspectionDay)}>编辑验收安排</button> : null}
           {canReportInspection ? <Link className={styles.detailLink} href={`/?deal=${order.deal_id}&inspection_report=1`} onClick={onInspectionReport}>报告验收员无法到场 · 交给知球</Link> : null}
@@ -366,7 +375,7 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
       {expandedStage === "dispatch" ? <section id={detailId} className={styles.stageDetail} aria-label="发运详情">
         <div className={styles.detailHeadingRow}>
           <h3 className={styles.detailHeading}>发运详情</h3>
-          {canWrite ? <button type="button" className={styles.editButton} aria-label="编辑发运详情" title="编辑发运详情"
+          {canEditStage ? <button type="button" className={styles.editButton} aria-label="编辑发运详情" title="编辑发运详情"
             onClick={event => { event.stopPropagation(); setEditingStage(current => current === "dispatch" ? null : "dispatch"); }}><Icon name="edit" size={14} /></button> : null}
         </div>
         <dl className={styles.detailFacts}>
@@ -374,7 +383,7 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
           <div className={styles.detailFact}><dt>截货</dt><dd>{cutoffValue}</dd></div>
           <div className={styles.detailFact}><dt>计划发运</dt><dd>{departureDetailValue}</dd></div>
         </dl>
-        {editingStage === "dispatch" && canWrite ? <DeliveryStageEditor key={`dispatch-${order.revision}`} scope="dispatch" order={order}
+        {editingStage === "dispatch" && canEditStage ? <DeliveryStageEditor key={`dispatch-${order.revision}`} scope="dispatch" order={order}
           close={() => setEditingStage(null)} refresh={refresh} /> : null}
       </section> : null}
 

@@ -423,6 +423,59 @@ test("delivery stage details stay inline and completion waits for human receipt 
   expect(completeAttempts).toBe(2);
 });
 
+test("newly accepted delivery opens blank conditions and saves its first plan", async ({ page }) => {
+  const { delivery, order } = await scenario(page, "delivery", true);
+  let inputs: Schemas["DeliveryRecord"]["inputs"] = null;
+  let saves = 0;
+  const currentRecord = () => ({ ...delivery.record, inputs, disruption: null });
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}/delivery`, async route => {
+    if (route.request().method() === "PUT") {
+      const edit = route.request().postDataJSON() as Schemas["DeliveryPlanEdit"];
+      expect(edit.base_revision).toBe(8);
+      inputs = edit.inputs;
+      saves += 1;
+    }
+    return route.fulfill({ json: { ...delivery, revision: inputs ? 9 : 8, record: currentRecord() } });
+  });
+  await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: {
+    slots: [original], orders: [{ ...order, revision: inputs ? 9 : 8, record: currentRecord(), assignment: inputs ? order.assignment : null }],
+  } }));
+  await page.goto(`/twins/${dealId}?view=delivery`);
+  for (const label of ["可开始验收", "买方到货期限", "验收时长（分钟）", "验收后到可交运（分钟）", "预计运输时长（小时）"]) {
+    await expect(page.getByLabel(label, { exact: true })).toHaveValue("");
+  }
+  await page.getByRole("button", { name: "查看验收详情", exact: true }).click();
+  await expect(page.getByRole("button", { name: "编辑验收详情", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await page.getByRole("button", { name: "填写交付条件", exact: true }).click();
+  await page.getByLabel("可开始验收", { exact: true }).fill("2026-12-03T09:00");
+  await page.getByLabel("买方到货期限", { exact: true }).fill("2026-12-06T17:00");
+  await page.getByLabel("验收时长（分钟）", { exact: true }).fill("120");
+  await page.getByLabel("验收后到可交运（分钟）", { exact: true }).fill("120");
+  await page.getByLabel("运输方式", { exact: true }).fill("常规运输");
+  await page.getByLabel("截货", { exact: true }).fill("2026-12-03T13:00");
+  await page.getByLabel("计划发运", { exact: true }).fill("2026-12-03T15:00");
+  await page.getByLabel("预计运输时长（小时）", { exact: true }).fill("47");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await expect.poll(() => saves).toBe(1);
+  expect(inputs).toMatchObject({ freight: [{ label: "常规运输" }] });
+  await expect(page.getByLabel("可开始验收", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("list", { name: "验收与交付里程碑", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "编辑验收详情", exact: true })).toBeVisible();
+});
+
+test("archived delivery without a plan never offers the initial condition form", async ({ page }) => {
+  const { deal, delivery, order } = await scenario(page, "delivery", true);
+  const record = { ...delivery.record, inputs: null, disruption: null };
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}`, route => route.fulfill({ json: { ...deal, status: "archived" } }));
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: { ...delivery, record } }));
+  await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: { slots: [], orders: [{ ...order, record, assignment: null }] } }));
+  await page.goto(`/twins/${dealId}?view=delivery`);
+  await expect(page.getByRole("list", { name: "验收与交付里程碑", exact: true })).toBeVisible();
+  await expect(page.getByLabel("可开始验收", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "填写交付条件", exact: true })).toHaveCount(0);
+});
+
 test("future delivery milestones cannot be manually completed", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-12-02T12:00:00+08:00"));
   const { deal, delivery } = await scenario(page, "delivery", true);
