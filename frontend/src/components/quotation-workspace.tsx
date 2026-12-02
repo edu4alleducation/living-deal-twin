@@ -418,8 +418,8 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
           })}
         </section>
         <section className={styles.detailPane} aria-label="核验详情" aria-live="polite">{selectedTask ? <TaskDetail key={selectedTask.id} task={selectedTask} deal={deal} data={data} state={state} canReview={canReview} canUpload={canUpload} canTradeReview={canTradeReview} canApprove={canScreeningApprove} canReject={canApprove} canAcceptRisk={canAcceptRisk} busyAction={busyAction} localBusy={localBusy} onEvidence={onEvidence} onReviewRequirement={onReviewRequirement} onUploadRequirement={onUploadRequirement} onTransition={onTransition} onScreeningApprove={approveScreening} onRiskAccept={acceptRisk} onRejectDeal={rejectDeal} /> : <div className={styles.emptyDetail}><p className={styles.muted}>{tasks.length ? "选择一项查看详情。" : "当前没有报价事项。"}</p></div>}</section>
-        <footer className={styles.stageFooter}><span className={styles.phase}>{data.phase === "review" ? "报价阶段" : data.phase === "awaiting_buyer" ? "待买方确认" : data.phase === "ongoing" ? "履约中" : data.phase === "completed" ? "已完成" : "已结束"}</span></footer>
       </div></div>
+      <footer className={styles.stageFooter}><span className={styles.phase}>{data.phase === "review" ? "报价阶段" : data.phase === "awaiting_buyer" ? "待买方确认" : data.phase === "ongoing" ? "履约中" : data.phase === "completed" ? "已完成" : "已结束"}</span></footer>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
     </section>
     <ApprovalRow data={data} documents={deal.documents} sessionId={session?.user.id} displayName={session?.user.display_name} canApprove={canApprove} canConfirm={canConfirm} busy={localBusy !== null} onApprove={approveQuote} onConfirm={confirmBuyer} error={error} />
