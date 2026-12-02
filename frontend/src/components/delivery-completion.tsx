@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { useSession } from "@/components/app-shell";
+import { ActionHint } from "@/components/action-hint";
 import { Button, fieldClass, Icon } from "@/components/ui";
 import type { components } from "@/lib/generated/api";
 import { ApiError, invalidateApiRead, productApi } from "@/lib/product-api/client";
@@ -436,13 +437,14 @@ export function DeliveryCompletion({
   />;
 
   const footer = <footer className={styles.footer} aria-label="交付完成">
+    <ActionHint label="确认交付完成" reason={disabledReason}>
     <Button
       type="button"
       className={styles.confirmButton}
       disabled={!canComplete}
       onClick={() => void complete()}
     >确认交付完成</Button>
-    {disabledReason ? <span className={styles.disabledReason}>{disabledReason}</span> : null}
+    </ActionHint>
     {completionError ? <p className={styles.error} role="alert">{completionError}</p> : null}
     {!completionError && state.error ? <p className={styles.error} role="alert">{state.error}</p> : null}
   </footer>;

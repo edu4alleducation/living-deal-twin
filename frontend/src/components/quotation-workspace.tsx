@@ -3,6 +3,7 @@
 import { useId, useMemo, useState, type ReactNode, type SyntheticEvent } from "react";
 
 import { useSession } from "@/components/app-shell";
+import { ActionHint } from "@/components/action-hint";
 import { useDeliveryCase } from "@/components/delivery-workspace";
 import { QuotationDocumentReview } from "@/components/quotation-document-review";
 import { RequirementReviewForm } from "@/components/twin-detail-sections";
@@ -334,7 +335,7 @@ function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canC
   const approvalMeta = approvedAt ? <span className={styles.approvalMeta}>批准人 {approverText(approvedBy, sessionId, displayName)} · {dateText(approvedAt)}</span> : null;
   const reviewedDocuments = (documents ?? []).filter(document => document.review_state === "accepted");
   const approvalDisabledReason = !canApprove ? "无审批权限" : data.blockers.length ? `仍有 ${data.blockers.length} 项阻碍` : null;
-  if (data.phase === "review") return <div className={styles.approvalBar}><button type="button" className={styles.button} disabled={!canApprove || busy || data.blockers.length > 0} onClick={onApprove}>{busy ? "正在批准…" : "批准报价"}</button>{approvalDisabledReason ? <span className={styles.approvalMeta}>{approvalDisabledReason}</span> : null}{error ? <p className={styles.error} role="alert">{error}</p> : null}</div>;
+  if (data.phase === "review") return <div className={styles.approvalBar}><ActionHint label="批准报价" reason={approvalDisabledReason}><button type="button" className={styles.button} disabled={!canApprove || busy || data.blockers.length > 0} onClick={onApprove}>{busy ? "正在批准…" : "批准报价"}</button></ActionHint>{error ? <p className={styles.error} role="alert">{error}</p> : null}</div>;
   if (data.phase === "awaiting_buyer") return <section className={`${styles.approvalBar} ${styles.buyerConfirmation}`} aria-label="等待买方确认">
     <div><strong>报价已批准</strong>{approvalMeta}</div>
     {canConfirm ? <form className={styles.confirmForm} onSubmit={event => { event.preventDefault(); onConfirm(buyerReply.trim(), acceptedOn, confirmationDocumentId || undefined); }}>

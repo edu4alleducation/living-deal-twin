@@ -177,12 +177,6 @@
   opacity: 1;
 }
 
-.disabledReason {
-  color: #98a9be;
-  font-size: 12px;
-  line-height: 1.4;
-}
-
 .error {
   flex-basis: 100%;
   margin: 0;

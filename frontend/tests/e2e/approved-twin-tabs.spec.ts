@@ -121,6 +121,20 @@ async function chooseReceipt(page: Page, filename: string) {
   await expect(picker).toBeHidden();
 }
 
+async function checkActionHint(page: Page, label: string, reason: string) {
+  const action = page.getByRole("group", { name: label, exact: true });
+  const hint = action.getByText(reason, { exact: true });
+  await expect(hint).toBeHidden();
+  await action.hover();
+  await expect(hint).toBeVisible();
+  await page.mouse.move(0, 0);
+  await expect(hint).toBeHidden();
+  await action.focus();
+  await expect(hint).toBeVisible();
+  await action.press("Escape");
+  await expect(hint).toBeHidden();
+}
+
 test("quotation selects task details, preserves risk decisions and uses clear controls", async ({ page }, testInfo) => {
   const { deal } = await scenario(page, "quotation");
   await page.goto(`/twins/${dealId}?view=delivery`);
@@ -161,7 +175,7 @@ test("quotation selects task details, preserves risk decisions and uses clear co
   await expect(page.getByRole("button", { name: "批准报价", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "批准报价", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "批准报价", exact: true })).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText("仍有 4 项阻碍", { exact: true })).toBeVisible();
+  await checkActionHint(page, "批准报价", "仍有 4 项阻碍");
   await expect(page.getByText("完成必要核验后可批准", { exact: true })).toHaveCount(0);
   await expect(page.getByText(/沟通草稿/)).toHaveCount(0);
   await expect(tasks).toContainText("风险保留");
@@ -418,6 +432,7 @@ test("future delivery milestones cannot be manually completed", async ({ page })
   await chooseReceipt(page, "签收单.pdf");
   await page.getByLabel("交付确认依据", { exact: true }).fill("已核对签收单。");
   await expect(page.getByRole("button", { name: "确认交付完成", exact: true })).toBeDisabled();
+  await checkActionHint(page, "确认交付完成", "尚未到达预计到货时间");
   expect(writes).toBe(0);
 });
 
