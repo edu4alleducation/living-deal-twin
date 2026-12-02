@@ -59,7 +59,7 @@ test("the homepage mascot follows the desktop pointer without intercepting click
 test("keyboard focus lights the whole homepage composer", async ({ page }) => {
   await page.goto("/");
   const input = page.getByRole("textbox", { name: "输入消息" });
-  const composer = page.locator("form").filter({ has: input });
+  const composer = page.getByRole("group", { name: "消息编辑器" }).filter({ has: input });
   const idle = await composer.evaluate(element => getComputedStyle(element).boxShadow);
   await page.getByRole("button", { name: "添加 PDF" }).focus();
   await page.keyboard.press("Tab");

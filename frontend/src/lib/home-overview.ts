@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useSession } from "@/components/app-shell";
 import { ApiError, getApiSource, invalidateApiRead, productApi } from "@/lib/product-api/client";
 import type { DealDetail, DealListItem } from "@/lib/product-api/types";
-import { buildHomeAttention, buildHomeDeliveries, selectHomeAttention,
+import { buildHomeAttention, buildHomeDeliveries, homeAttentionOrders, selectHomeAttention,
   type HomeAttention, type HomeCommercial, type HomeDelivery, type HomeSchedule } from "./home-overview-data";
 
 type TaskErrors = Partial<Record<"deals" | "attention" | "schedule", string>>;
@@ -40,7 +40,7 @@ async function withRetry<T>(read: () => Promise<T>): Promise<T> {
 
 async function readAttention(deals: DealListItem[], schedule: HomeSchedule | null, active: () => boolean) {
   const candidates = selectHomeAttention(deals, schedule);
-  const orders = new Map(schedule?.orders.map(order => [order.deal_id, order]));
+  const orders = homeAttentionOrders(schedule);
   const details = new Map<string, DealDetail>();
   const checks = new Map<string, HomeCommercial>();
   let failed = false;

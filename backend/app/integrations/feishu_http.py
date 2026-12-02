@@ -188,6 +188,17 @@ class FeishuClient:
         message_id = json_object(result.get("data")).get("message_id")
         return message_id if isinstance(message_id, str) else None
 
+    def replace_card(self, message_id: str, content: dict[str, Any]) -> bool:
+        response = self.client.patch(
+            f"/open-apis/im/v1/messages/{quote(message_id, safe='')}",
+            headers=self._headers(),
+            json={"content": json.dumps(content, ensure_ascii=False)},
+        )
+        code = parse_json(response.content).get("code")
+        if response.status_code == 429 or response.status_code >= 500 or code == 99991400:
+            raise FeishuUpstreamError()
+        return response.is_success and code == 0
+
     def put_calendar_event(
         self, calendar_id: str, event_id: str | None, create_key: uuid.UUID,
         title: str, description: str, start: datetime, end: datetime, *, busy: bool = True,

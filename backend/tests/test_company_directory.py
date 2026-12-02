@@ -140,6 +140,7 @@ def test_company_directory_is_workspace_scoped_and_page_queries_are_batched(webh
     foreign_workspace = uuid4()
     with sessions.begin() as db:
         db.add(Workspace(id=foreign_workspace, name="Foreign workspace"))
+        db.flush()
         foreign_manufacturer = Company(
             id=uuid4(), workspace_id=foreign_workspace,
             legal_name="Foreign manufacturer", is_our_company=True,
@@ -153,7 +154,9 @@ def test_company_directory_is_workspace_scoped_and_page_queries_are_batched(webh
             id=uuid4(), workspace_id=foreign_workspace,
             legal_name="Directory page foreign", jurisdiction="US",
         )
-        db.add_all([foreign_manufacturer, foreign_product, foreign_company])
+        db.add_all([foreign_manufacturer, foreign_company])
+        db.flush()
+        db.add(foreign_product)
         db.flush()
         foreign_deal = Deal(
             id=uuid4(), workspace_id=foreign_workspace, opportunity_id=None,

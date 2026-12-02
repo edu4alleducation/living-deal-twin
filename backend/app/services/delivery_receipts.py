@@ -53,6 +53,7 @@ class OrderScope:
     reference: str
     quantities: dict[str, int]
     accepted_on: date | None
+    releases: tuple[dict[str, int], ...] = ()
 
 
 def reviewed_document(
@@ -173,6 +174,7 @@ def _order_scope(lines: list[str], buyer: str) -> OrderScope | None:
     if None in order_dates or len(order_dates) > 1:
         return None
     accepted_on = order_dates.pop() if order_dates else None
+    releases: tuple[dict[str, int], ...] = ()
     if "purchase release confirmation" in lines:
         references = {
             match[1]
@@ -183,19 +185,22 @@ def _order_scope(lines: list[str], buyer: str) -> OrderScope | None:
             return None
         if reference is None and len(references) == 1:
             reference = references.pop()
-        accepted = [
-            (match[2], int(match[1]))
+        entries = [
+            (match[2], int(match[1]), 2 if match[3] == "two" else int(match[3]), int(match[4]))
             for line in lines
-            if (
-                match := re.fullmatch(
-                    rf"accepted order: {ITEM} in (two|{COUNT}) releases of ({COUNT}) each\."
-                    r"(?: .* excluded\.)?",
-                    line,
-                    re.I,
-                )
-            )
-            and int(match[1]) == (2 if match[3] == "two" else int(match[3])) * int(match[4])
+            if (match := re.fullmatch(
+                rf"accepted order: {ITEM} in (two|{COUNT}) releases of ({COUNT}) each\."
+                r"(?: .* excluded\.)?", line, re.I,
+            ))
         ]
+        if not entries or any(quantity != count * each for _, quantity, count, each in entries):
+            return None
+        accepted = [(model, quantity) for model, quantity, _, _ in entries]
+        counts = {count for _, _, count, _ in entries}
+        if len(counts) == 1:
+            count = counts.pop()
+            if 2 <= count <= 100:
+                releases = tuple({model: each for model, _, _, each in entries} for _ in range(count))
     else:
         accepted = _quantity_lines(lines, "ordered")
         if "accepted equipment order" in lines:
@@ -210,7 +215,15 @@ def _order_scope(lines: list[str], buyer: str) -> OrderScope | None:
     quantities = _unique_quantities(accepted)
     if not reference or not re.fullmatch(ORDER_ID, reference, re.I) or not quantities:
         return None
-    return OrderScope(reference, quantities, accepted_on)
+    return OrderScope(reference, quantities, accepted_on, releases)
+
+
+def _release_labels(raw: set[str], count: int) -> tuple[str, ...]:
+    ordinal = tuple(str(number) for number in range(1, count + 1))
+    if raw == set(ordinal):
+        return ordinal
+    letters = tuple(chr(97 + index) for index in range(count)) if count <= 26 else ()
+    return letters if raw == set(letters) else ()
 
 
 def _actual_receipt(
@@ -248,7 +261,27 @@ def _actual_receipt(
             {(release, model) for release, _, model, _, _ in rows}
         ) != len(rows):
             return []
-        dates = [_read_date(day) for _, day, *_ in rows]
+        if order.releases:
+            by_release: dict[str, dict[str, int]] = {}
+            release_dates: dict[str, set[date | None]] = {}
+            count = len(order.releases)
+            for release, day, model, quantity, _ in rows:
+                label = release.removeprefix("release ") if release != "final release" else "final"
+                by_release.setdefault(label, {})[model] = int(quantity.split()[0])
+                release_dates.setdefault(label, set()).add(_read_date(day))
+            labels = _release_labels(set(by_release), count)
+            if not labels and "final" in by_release:
+                earlier = _release_labels(set(by_release) - {"final"}, count - 1)
+                if earlier:
+                    labels = (*earlier, "final")
+            if not labels or any(
+                by_release[label] != items or len(release_dates[label]) != 1
+                for label, items in zip(labels, order.releases, strict=True)
+            ):
+                return []
+            dates = [next(iter(release_dates[label])) for label in labels]
+        else:
+            dates = [_read_date(day) for _, day, *_ in rows]
         closed_on = _read_date(_field(lines, "close-out date"))
         return dates if dates and all(dates) and closed_on == max(dates) else []
 
@@ -257,7 +290,7 @@ def _actual_receipt(
         return []
     explicit = _quantity_lines(lines, "received")
     received = _read_date(_field(lines, "received on", "receipt date"))
-    if _unique_quantities(explicit) == order.quantities and received:
+    if not order.releases and _unique_quantities(explicit) == order.quantities and received:
         return [received]
     return []
 
@@ -300,6 +333,17 @@ def _consolidated_receipt(lines: list[str], order: OrderScope) -> list[date]:
         or len({row[2] for row in rows}) != len(rows)
     ):
         return []
+    # Release labels, rather than the order in which the PDF prints the rows,
+    # associate each recorded receipt with its release plan.
+    if order.releases:
+        release_labels = {row[0].split(" / ")[0] for row in rows}
+        count = len(order.releases)
+        labels = _release_labels(release_labels, count)
+        if not labels:
+            return []
+        rows.sort(key=lambda row: labels.index(row[0].split(" / ")[0]))
+        if any({model: int(row[3])} != expected for row, expected in zip(rows, order.releases, strict=True)):
+            return []
     dates = [_read_date(day) for _, day, _, _ in rows]
     signatures = [
         _read_date(match[1])
@@ -311,13 +355,7 @@ def _consolidated_receipt(lines: list[str], order: OrderScope) -> list[date]:
     return dates
 
 
-def verify_receipt(
-    db: Session,
-    deal: Deal,
-    confirmation_id: UUID | None,
-    receipt: EvidenceDocument,
-    settings: Settings,
-) -> tuple[OrderScope, list[date]]:
+def _order_buyer(db: Session, deal: Deal) -> str | None:
     buyer = db.scalar(
         select(Company.legal_name)
         .join(
@@ -337,6 +375,25 @@ def verify_receipt(
                 Opportunity.id == deal.opportunity_id,
             )
         )
+    return buyer
+
+
+def read_order_releases(
+    db: Session, deal: Deal, document: EvidenceDocument, settings: Settings,
+) -> tuple[dict[str, int], ...]:
+    buyer = _order_buyer(db, deal)
+    scope = _order_scope(_lines(document, settings), buyer) if buyer else None
+    return scope.releases if scope else ()
+
+
+def verify_receipt(
+    db: Session,
+    deal: Deal,
+    confirmation_id: UUID | None,
+    receipt: EvidenceDocument,
+    settings: Settings,
+) -> tuple[OrderScope, list[date]]:
+    buyer = _order_buyer(db, deal)
     confirmation = (
         reviewed_document(db, deal, confirmation_id) if confirmation_id != receipt.id else None
     )

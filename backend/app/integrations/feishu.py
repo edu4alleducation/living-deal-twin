@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
@@ -508,11 +509,11 @@ def enqueue_recovery_research(db: Session, job: FeishuInbox, deal_id: uuid.UUID,
     })
 
 
-def _delivery_thread(
+def delivery_threads(
     db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID,
-) -> FeishuInbox | None:
+) -> Iterator[FeishuInbox]:
     if not settings.feishu_app_id or workspace_id != settings.feishu_workspace_id:
-        return None
+        return
     cards = db.scalars(select(FeishuInbox).where(
         FeishuInbox.workspace_id == workspace_id,
         FeishuInbox.app_id == settings.feishu_app_id,
@@ -527,9 +528,25 @@ def _delivery_thread(
         case((FeishuInbox.operation.in_(INTAKE_OPERATIONS), 0), else_=1),
         FeishuInbox.finished_at.desc(), FeishuInbox.event_key,
     ))
-    return next((card for card in cards if (
+    yield from (card for card in cards if (
         _identifier(card.parameters.get("sent_message_id")) and _identity(db, settings, card)
-    )), None)
+    ))
+
+
+def _delivery_thread(
+    db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID,
+) -> FeishuInbox | None:
+    return next(delivery_threads(db, settings, workspace_id, deal_id), None)
+
+
+def reset_card_target(thread: FeishuInbox) -> dict[str, str]:
+    if (thread.response or {}).get("msg_type") != "interactive":
+        return {}
+    # A handoff may route to a human-authored message. Patch only the bot's response.
+    card_id = _identifier(thread.parameters.get("sent_card_id"))
+    if not card_id and not thread.parameters.get("linked_root"):
+        card_id = _identifier(thread.parameters.get("sent_message_id"))
+    return {"replace_card_id": card_id} if card_id else {}
 
 
 def enqueue_delivery_update(
@@ -564,7 +581,8 @@ def enqueue_delivery_update(
     if kind == "calendar_updated":
         parameters["calendar_event"] = str(uuid.uuid4())
     if notify:
-        _enqueue_outbound(db, card, "delivery_update", parameters)
+        target = reset_card_target(card) if kind == "seed_restored" else {}
+        _enqueue_outbound(db, card, "delivery_update", {**parameters, **target})
     if settings.feishu_calendar_id:
         _enqueue_outbound(db, card, CALENDAR_SYNC, {
             **parameters, "calendar_id": settings.feishu_calendar_id, **reset_marker,
@@ -575,17 +593,18 @@ def enqueue_changed_delivery_orders(
     db: Session, settings: Settings, workspace_id: uuid.UUID,
     before: SharedSchedule, after: SharedSchedule, *, exclude: uuid.UUID | None = None,
 ) -> None:
-    previous = {order.deal_id: order.assignment for order in before.orders}
+    previous = {order.key: (order.assignment, order.infeasible_slot) for order in before.orders}
+    current = {order.key: (order.assignment, order.infeasible_slot) for order in after.orders}
     remaining = {order.deal_id for order in after.orders}
-    for order in before.orders:
-        if order.deal_id != exclude and order.deal_id not in remaining:
-            enqueue_delivery_update(
-                db, settings, workspace_id, order.deal_id, order.revision,
-                "calendar_updated", notify=False,
-            )
-    for order in after.orders:
-        if order.deal_id != exclude and previous.get(order.deal_id) != order.assignment:
-            enqueue_delivery_update(db, settings, workspace_id, order.deal_id, order.revision, "calendar_updated")
+    changed = {key[0] for key in previous.keys() | current.keys() if previous.get(key) != current.get(key)}
+    for order in [*after.orders, *before.orders]:
+        if order.deal_id != exclude and order.deal_id in changed:
+            changed.remove(order.deal_id)
+            if order.assignment or order.infeasible_slot or order.key in previous:
+                enqueue_delivery_update(
+                    db, settings, workspace_id, order.deal_id, order.revision,
+                    "calendar_updated", notify=order.deal_id in remaining,
+                )
 
 
 def _ack_callback(
@@ -1858,7 +1877,10 @@ def _response_for(
     intake_enabled = getattr(settings, "feishu_document_agent", False) or getattr(
         settings, "feishu_p100_demo", False
     )
-    if job.operation == RESET_THREAD_NOTICE and not feishu_enabled(db.get(Workspace, identity.workspace_id)):
+    if (
+        job.operation == RESET_THREAD_NOTICE
+        or (job.operation == "delivery_update" and job.parameters.get("kind") == "seed_restored")
+    ) and not feishu_enabled(db.get(Workspace, identity.workspace_id)):
         return None
     if job.operation == RESET_THREAD_NOTICE or _reset_thread(db, job, identity.workspace_id):
         return _text(f"此讨论关联的商机已清空。请从工作区开始新商机：{settings.web_base_url}/twins")
@@ -2450,7 +2472,17 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         if workspace and (workspace.setup or {}).get("generation") != job.parameters.get("workspace_generation"):
             _finish_job(db, job, "workspace_cleared")
             return "skipped"
+        if card_id := _identifier(job.parameters.get("replace_card_id")):
+            card = (
+                _card("商机已清空", job.response["content"]["text"], template="grey")
+                if job.operation == RESET_THREAD_NOTICE else job.response
+            )
+            if card["msg_type"] == "interactive" and upstream.replace_card(card_id, card["content"]):
+                _finish_job(db, job)
+                return "delivered"
         message_id = upstream.send(job.chat_id, job.event_key, job.response, reply_to=reply_to)
+        if job.response["msg_type"] == "interactive" and _identifier(message_id):
+            job.parameters = {**job.parameters, "sent_card_id": message_id}
         if job.operation in {"enquiry_prompt", "investigation_update"} or job.parameters.get("document_context") or (
             job.response.get("delivery_context") and job.parameters.get("deal_id")
         ) or (

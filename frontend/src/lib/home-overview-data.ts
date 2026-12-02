@@ -41,14 +41,27 @@ function needsReplan(order?: Order) {
     || (order?.record.disruption && !order.assignment));
 }
 
+function schedulePriority(order?: Order) {
+  if (needsReplan(order)) return 0;
+  if (order?.assignment?.mode === "remote_pending") return 1;
+  if (order?.assignment?.lateness_seconds || (order?.release_number && !order.assignment)) return 2;
+  return 3;
+}
+
+export function homeAttentionOrders(schedule: HomeSchedule | null) {
+  const orders = new Map<string, Order>();
+  for (const order of schedule?.orders ?? []) {
+    const previous = orders.get(order.deal_id);
+    if (!previous || schedulePriority(order) < schedulePriority(previous)) orders.set(order.deal_id, order);
+  }
+  return orders;
+}
+
 export function selectHomeAttention(deals: DealListItem[], schedule: HomeSchedule | null) {
-  const orders = new Map(schedule?.orders.map(order => [order.deal_id, order]) ?? []);
-  const priority = (deal: DealListItem) => {
-    const order = orders.get(deal.id);
-    return needsReplan(order) ? 0
-      : order?.assignment?.mode === "remote_pending" ? 1
-      : order?.assignment?.lateness_seconds || deal.active_jobs.some(job => job.status === "needs_review") ? 2 : 3;
-  };
+  const orders = homeAttentionOrders(schedule);
+  const priority = (deal: DealListItem) => Math.min(
+    schedulePriority(orders.get(deal.id)), deal.active_jobs.some(job => job.status === "needs_review") ? 2 : 3,
+  );
   return activeHomeDeals(deals).filter(deal => !finished(deal) && (Boolean(deal.next_action)
     || deal.recommendation_state === "clarify_and_prepare" || priority(deal) < 3))
     .sort((a, b) => priority(a) - priority(b) || Date.parse(b.updated_at) - Date.parse(a.updated_at));
@@ -70,18 +83,20 @@ export function buildHomeAttention(deal: DealListItem, detail: DealDetail | unde
   const disruption = order?.record.disruption;
   const replan = needsReplan(order);
   const explanation = displayActionText(deal.home_context?.action_explanation ?? finding?.explanation);
+  const waitingForRelease = Boolean(order?.release_number && !order.assignment);
   const action = replan
     ? disruption?.buyer_video_declined ? "确认新的现场验收时段" : "选择新的验收安排"
-    : explanation || getListNextStep(deal);
+    : waitingForRelease ? "安排本批次验收与运输" : explanation || getListNextStep(deal);
   const blockingLabel = replan ? "待重排" : order?.assignment?.mode === "remote_pending" ? "待确认"
-    : order?.assignment?.lateness_seconds ? "交期风险"
+    : waitingForRelease ? "待排程" : order?.assignment?.lateness_seconds ? "交期风险"
     : deal.active_jobs.some(job => job.status === "needs_review") ? "待复核"
     : commercial?.phase === "awaiting_buyer" ? "待买方确认" : null;
   const hasOrder = commercial && ("record" in commercial ? commercial.record.order : commercial.has_order);
   const label = blockingLabel ?? (hasOrder ? "待处理" : "待核验");
   return { id: deal.id, title: deal.title, company: deal.home_context?.buyer_name || buyer(deal, detail),
     model: deal.home_context?.model ?? homeModel(detail), label,
-    action, blocksExecution: Boolean(blockingLabel) };
+    action: order?.release_number && schedulePriority(order) < 3 ? `第 ${order.release_number} 批 · ${action}` : action,
+    blocksExecution: Boolean(blockingLabel) };
 }
 
 export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, details: Map<string, DealDetail>, deals: DealListItem[] = []) {
@@ -111,8 +126,9 @@ export function buildHomeDeliveries(schedule: HomeSchedule | null, details: Map<
     const add = (kind: HomeDelivery["kind"], at: string, title: string, status: string, end?: string) => {
       if (!validDate(at)) return;
       const key = homeDayKey(at);
-      deliveries.push({ id: `${order.deal_id}:${kind}`, dealId: order.deal_id, dealTitle: order.title, buyer: company,
-        kind, title, model: context?.model ?? homeModel(detail), dateKey: key, timeLabel: `${timeFormat.format(new Date(at))}${end && validDate(end) ? `—${timeFormat.format(new Date(end))}` : ""}`,
+      const release = order.release_number;
+      deliveries.push({ id: `${order.deal_id}:${release ? `${release}:` : ""}${kind}`, dealId: order.deal_id, dealTitle: order.title, buyer: company,
+        kind, title: release ? `第 ${release} 批 · ${title}` : title, model: context?.model ?? homeModel(detail), dateKey: key, timeLabel: `${timeFormat.format(new Date(at))}${end && validDate(end) ? `—${timeFormat.format(new Date(end))}` : ""}`,
         sortAt: at, status });
     };
     if (slot) {

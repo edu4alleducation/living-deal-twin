@@ -143,7 +143,8 @@ def test_fulfillment_flags_exceptions_not_normal_delivery(mode, late, expected):
     deal, requirement, checks = ready_deal()
     deal.commercial_stage = "won"
     order = SimpleNamespace(
-        assignment=SimpleNamespace(mode=mode, lateness_seconds=late), infeasible_slot=None
+        assignment=SimpleNamespace(mode=mode, lateness_seconds=late), infeasible_slot=None,
+        record=SimpleNamespace(disruption=None),
     )
     state = summary(deal, requirement, checks, order=order)
     assert state["list_stage"] == "fulfillment"

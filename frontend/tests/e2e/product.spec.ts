@@ -171,8 +171,10 @@ test('local logout and re-entry preserve the workspace without claiming Feishu a
   await page.getByRole('menuitem', { name: '退出登录', exact: true }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   expect((await page.request.get('/api/v1/session')).status()).toBe(401);
-  await expect(page.getByText('本地样例工作区，未连接真实飞书认证。', { exact: true })).toBeVisible();
-  await page.getByRole('link', { name: '继续本地工作区', exact: true }).click();
+  const localEntry = page.getByRole('link', { name: '继续本地工作区', exact: true });
+  const fixtureReentry = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/auth/local/start');
+  await localEntry.click();
+  expect((await fixtureReentry).headers()['x-data-source']).toBe('fixtures');
   await expect(page).toHaveURL('/');
   await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '商机分身' }).click();
   await expect(page.locator(`a[href="/twins/${dealId}"]`)).toContainText(title);
@@ -566,18 +568,16 @@ test('motion keeps navigation responsive and respects reduced-motion preferences
   await expect.poll(() => page.locator('main').evaluate(element =>
     element.getAnimations({ subtree: true }).filter(animation => animation.playState === 'running').length
   )).toBe(0);
-  const restingBox = await card.boundingBox();
-  if (!restingBox) throw new Error('Expected visible Twin card');
+  const row = page.locator('.signal-card').filter({ has: card });
+  const restingBackground = await row.evaluate(element => getComputedStyle(element).backgroundColor);
   await card.hover();
-  await expect.poll(async () => (await card.boundingBox())?.y ?? Infinity).toBeLessThan(restingBox.y - 1);
-  await page.mouse.down();
-  await expect.poll(async () => (await card.boundingBox())?.width ?? Infinity).toBeLessThan(restingBox.width - 1);
-  await page.mouse.up();
-  await page.waitForURL(`/twins/${dealId}`);
+  await expect(row).not.toHaveCSS('background-color', restingBackground);
+  await card.click();
+  await expect(page).toHaveURL(`/twins/${dealId}`);
   await page.goto('/twins');
   await expect(card).toBeVisible();
   await page.mouse.move(0, 0);
-  await expect.poll(async () => Math.abs(((await card.boundingBox())?.y ?? Infinity) - restingBox.y)).toBeLessThan(.5);
+  await expect(row).toHaveCSS('background-color', restingBackground);
 
   const menuButton = page.getByRole('button', { name: '用户菜单', exact: true });
   await menuButton.click();
@@ -673,8 +673,10 @@ test('an open Twin refreshes when another channel posts a new revision', async (
   await expect(page.getByRole('button', { name: '编辑', exact: true })).toBeEnabled();
   revised = true;
   await page.clock.fastForward(30_000);
-  await expect(page.getByText(explanation, { exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '产品适配', exact: true })).toBeVisible();
+  const requirements = page.getByRole('region', { name: '产品适配', exact: true });
+  const report = requirements.getByRole('button', { name: /提供 P100 型号专项测试报告/ });
+  await expect(requirements.getByText(explanation, { exact: true })).toBeVisible();
+  await expect(report).toHaveCount(1);
 });
 
 test('owner workspace reset requires confirmation and retries cleanup only', async ({ page }) => {
@@ -982,11 +984,27 @@ test('editing working hours refreshes the offered inspection windows', async ({ 
   });
   await page.goto('/schedule');
   await expect(page.getByRole('button', { name: /12\/03.*1 个可用时段/ })).toBeVisible();
-  await page.getByRole('button', { name: '编辑工作时间' }).click();
-  await page.getByRole('checkbox', { name: '周四' }).uncheck();
-  await page.getByLabel('开始时间').fill('10:00');
-  await page.getByRole('button', { name: '保存工作时间' }).click();
-  await expect(page.getByText('周一、周二、周三、周五 · 10:00–19:00 · Asia/Shanghai')).toBeVisible();
+  const heading = page.locator('header').filter({ has: page.getByRole('heading', { name: '交付排程', exact: true }) });
+  const edit = heading.getByRole('button', { name: '验收工作时间', exact: true });
+  const editor = page.getByRole('dialog', { name: '验收工作时间' });
+  await expect(edit).toBeVisible();
+  await expect(page.getByText('周一、周二、周三、周四、周五 · 09:00–19:00 · Asia/Shanghai')).toBeHidden();
+  await edit.click();
+  await expect(editor).toBeVisible();
+  await editor.getByRole('checkbox', { name: '周四' }).uncheck();
+  await editor.getByLabel('开始时间').fill('10:00');
+  await page.keyboard.press('Escape');
+  await expect(editor).toBeHidden();
+  await edit.click();
+  await expect(editor.getByRole('checkbox', { name: '周四' })).toBeChecked();
+  await editor.getByRole('checkbox', { name: '周四' }).uncheck();
+  await editor.getByLabel('开始时间').fill('10:00');
+  await editor.getByRole('button', { name: '保存工作时间' }).click();
+  await expect(editor).toBeHidden();
+  await edit.click();
+  await expect(editor.getByLabel('开始时间')).toHaveValue('10:00');
+  await expect(editor.getByRole('checkbox', { name: '周四' })).not.toBeChecked();
+  await editor.getByRole('button', { name: '取消' }).click();
   await expect(page.getByRole('button', { name: /12\/03.*无排程/ })).toBeVisible();
 });
 

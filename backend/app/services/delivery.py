@@ -278,7 +278,19 @@ class ScreeningDecision(StrictModel):
     receipt: Receipt
 
 
-class DeliveryRecord(StrictModel):
+class DeliveryPlan(StrictModel):
+    inputs: DeliveryInputs | None = None
+    disruption: Disruption | None = None
+    reschedules: list[Reschedule] = Field(default_factory=list)
+    onsite_restorations: list[OnsiteRestoration] = Field(default_factory=list)
+
+
+class DeliveryRelease(DeliveryPlan):
+    number: int = Field(ge=1, le=100)
+    items: dict[str, int]
+
+
+class DeliveryRecord(DeliveryPlan):
     quote: Receipt | None = None
     approved_findings: list[UUID] = Field(default_factory=list)
     quote_history: list[QuotePacket] = Field(default_factory=list)
@@ -287,10 +299,7 @@ class DeliveryRecord(StrictModel):
     order: BuyerAcceptanceReceipt | None = None
     completion: CompletionReceipt | None = None
     rejected: Receipt | None = None
-    inputs: DeliveryInputs | None = None
-    disruption: Disruption | None = None
-    reschedules: list[Reschedule] = Field(default_factory=list)
-    onsite_restorations: list[OnsiteRestoration] = Field(default_factory=list)
+    releases: list[DeliveryRelease] = Field(default_factory=list)
     latest_update: Receipt | None = None
 
     @field_validator("order", mode="before")
@@ -347,11 +356,17 @@ class ScheduledOrder(StrictModel):
     title: str
     revision: int
     record: DeliveryRecord
+    release_number: int | None = None
+    release_items: dict[str, int] | None = None
     assignment: Assignment | None = None
     latest_on_time_slot: TestSlot | None = None
     recovery_windows: list[RecoveryWindow] = Field(default_factory=list)
     recommended_recovery: Literal["video", "onsite"] | None = None
     infeasible_slot: TestSlot | None = None
+
+    @property
+    def key(self) -> tuple[UUID, int | None]:
+        return self.deal_id, self.release_number
 
     def best_onsite_alternative(self) -> Assignment | None:
         return min(
@@ -1181,6 +1196,7 @@ def decide_quote(
     *,
     accepted_on: date | None = None,
     confirmation_document_id: UUID | None = None,
+    settings: Settings | None = None,
 ) -> tuple[DeliveryCase, str | None]:
     lock_workspace(db, identity)
     deal = lock_deal(db, identity, deal_id)
@@ -1228,11 +1244,14 @@ def decide_quote(
             raise APIError(409, "quote_approval_required", "请先批准当前版本报价。")
         if accepted_on and accepted_on > receipt.at.astimezone(ZoneInfo("Asia/Shanghai")).date():
             raise APIError(422, "future_buyer_acceptance", "买方接受日期不能晚于今天。")
-        if confirmation_document_id and not db.scalar(select(EvidenceDocument.id).where(
-            EvidenceDocument.id == confirmation_document_id, EvidenceDocument.workspace_id == deal.workspace_id,
-            EvidenceDocument.deal_id == deal.id, EvidenceDocument.review_state == "accepted",
-        )):
-            raise APIError(422, "confirmation_document_unavailable", "请选择本商机已核对的采购确认文件。")
+        if confirmation_document_id:
+            from app.services.delivery_receipts import reviewed_document
+
+            document = reviewed_document(db, deal, confirmation_document_id)
+            if document is None:
+                raise APIError(422, "confirmation_document_unavailable", "请选择本商机已核对的采购确认文件。")
+            if settings:
+                record.releases = release_records(db, deal, document, settings)
         receipt.text = "团队已记录买方接受"
         if reason and reason.strip():
             receipt.text += " · " + reason.strip()
@@ -1245,9 +1264,20 @@ def decide_quote(
     return case_view(db, deal), kind
 
 
+def release_records(
+    db: Session, deal: Deal, document: EvidenceDocument, settings: Settings,
+) -> list[DeliveryRelease]:
+    from app.services.delivery_receipts import read_order_releases
+
+    return [
+        DeliveryRelease(number=number, items={model.upper(): qty for model, qty in items.items()})
+        for number, items in enumerate(read_order_releases(db, deal, document, settings), start=1)
+    ]
+
+
 def complete_order(
     db: Session, actor: Identity, deal: Deal, revision: int, document_id: UUID, reason: str,
-    *, settings: Settings, scheduled_order: ScheduledOrder | None,
+    *, settings: Settings, scheduled_orders: list[ScheduledOrder],
     confirmation_document_id: UUID | None = None,
 ) -> DeliveryCase:
     from app.services.delivery_receipts import reviewed_document, verify_receipt
@@ -1271,15 +1301,27 @@ def complete_order(
     )
     if min(received_dates) < accepted_on or max(received_dates) > now.astimezone(zone).date():
         raise APIError(422, "delivery_receipt_date_invalid", "签收日期须在买方接受订单之后，且不得晚于今天。")
-    if scheduled_order:
-        assignment = scheduled_order.assignment
-        if fixed_slot(scheduled_order) and (
+    if record.releases:
+        if len(received_dates) != len(record.releases):
+            raise APIError(422, "delivery_receipt_scope_mismatch", "签收单须列明每批实际签收日期。")
+        if len(scheduled_orders) != len(record.releases) or any(
+            not item.assignment for item in scheduled_orders
+        ):
+            raise APIError(409, "delivery_milestones_pending", "请先安排订单中各批的验收及运输。")
+    for item in scheduled_orders:
+        assignment = item.assignment
+        if (record.releases or fixed_slot(item)) and (
             not assignment or assignment.mode in {"remote_pending", "remote_declined"}
         ):
             raise APIError(409, "delivery_milestones_pending", "请先解决当前验收安排。")
         if assignment:
             milestone = max(assignment.test_end, assignment.freight.departure, assignment.freight.arrival)
-            if now < milestone or max(received_dates) < milestone.astimezone(zone).date():
+            local_zone = (
+                ZoneInfo(item.record.inputs.buyer_timezone)
+                if item.record.inputs and item.record.inputs.buyer_timezone else zone
+            )
+            received = received_dates[item.release_number - 1] if item.release_number else max(received_dates)
+            if now < milestone or received < milestone.astimezone(local_zone).date():
                 raise APIError(409, "delivery_milestones_pending", "请在当前排程的验收和运输里程碑之后核对最终签收。")
     record.order.confirmation_document_id = confirmation_id
     receipt = CompletionReceipt(actor=actor.user_id, at=now, document_id=document.id, text=reason.strip())
@@ -1413,6 +1455,32 @@ def fixed_slot(order: ScheduledOrder) -> TestSlot | None:
     return None
 
 
+def release_plan(record: DeliveryRecord, number: int | None) -> DeliveryPlan:
+    if number is None and not record.releases:
+        return record
+    for release in record.releases:
+        if release.number == number:
+            return release
+    raise APIError(422, "delivery_release_required", "请选择当前订单中的交付批次。")
+
+
+def scheduled_items(deal: Deal, record: DeliveryRecord) -> list[ScheduledOrder]:
+    if not record.releases:
+        return [ScheduledOrder(deal_id=deal.id, title=deal.title, record=record, revision=deal.revision)]
+    return [
+        ScheduledOrder(
+            deal_id=deal.id, title=f"{deal.title} · 第 {release.number} 批", revision=deal.revision,
+            release_number=release.number, release_items=release.items,
+            record=record.model_copy(update={
+                "inputs": release.inputs, "disruption": release.disruption,
+                "reschedules": release.reschedules, "onsite_restorations": release.onsite_restorations,
+                "releases": [],
+            }),
+        )
+        for release in record.releases
+    ]
+
+
 def _overlaps(left: TestSlot, right: TestSlot) -> bool:
     return left.start < right.end and right.start < left.end
 
@@ -1428,15 +1496,13 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
     ).order_by(Deal.id)):
         record = record_for(deal)
         if record.order and not record.completion:
-            orders.append(ScheduledOrder(
-                deal_id=deal.id, title=deal.title, record=record, revision=deal.revision
-            ))
-    fixed_slots = {order.deal_id: slot for order in orders if (slot := fixed_slot(order))}
+            orders.extend(scheduled_items(deal, record))
+    fixed_slots = {order.key: slot for order in orders if (slot := fixed_slot(order))}
     held = list(fixed_slots.values())
     # Reserve explicitly confirmed windows before optimizing the remaining slots.
     plans = {0: ((0, 0, 0, 0, 0), [])}
     for order in orders:
-        if fixed := fixed_slots.get(order.deal_id):
+        if fixed := fixed_slots.get(order.key):
             order.assignment = next(
                 (candidate(order, slot, hours=hours) for slot in slots if fixed.same_window(slot)), None
             )
@@ -1468,15 +1534,15 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                     following[mask | bit] = next_score, [*assignments, result]
         plans = following
     _, assignments = min(plans.values(), key=lambda plan: plan[0])
-    movable = (order for order in orders if order.deal_id not in fixed_slots)
+    movable = (order for order in orders if order.key not in fixed_slots)
     for order, assignment in zip(movable, assignments, strict=True):
         order.assignment = assignment
     occupied = [
         (slot, order) for order in orders
-        if (slot := (order.assignment.slot if order.assignment else fixed_slots.get(order.deal_id)))
+        if (slot := (order.assignment.slot if order.assignment else fixed_slots.get(order.key)))
     ]
     for order in orders:
-        previous = order.assignment.slot if order.assignment else fixed_slots.get(order.deal_id)
+        previous = order.assignment.slot if order.assignment else fixed_slots.get(order.key)
         if not previous:
             continue
         onsite = order.model_copy(update={"record": order.record.model_copy(update={"disruption": None})})
@@ -1484,7 +1550,7 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
             if slot.same_window(previous):
                 continue
             other = next((item for reserved, item in occupied
-                          if item.deal_id != order.deal_id and _overlaps(slot, reserved)), None)
+                          if item.key != order.key and _overlaps(slot, reserved)), None)
             order.recovery_windows.append(RecoveryWindow(
                 slot=slot, occupied_by=other.title if other else None,
                 assignment=None if other else candidate(onsite, slot, fastest=True, hours=hours),

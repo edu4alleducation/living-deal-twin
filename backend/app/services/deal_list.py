@@ -89,7 +89,10 @@ def list_states(db: Session, workspace_id: UUID, deals: list[Deal]) -> dict[UUID
     ):
         workspace = db.get(Workspace, workspace_id)
         if workspace:
-            orders = {order.deal_id: order for order in delivery.schedule(db, workspace).orders}
+            for order in delivery.schedule(db, workspace).orders:
+                previous = orders.get(order.deal_id)
+                if previous is None or (_delivery_issue(order) and not _delivery_issue(previous)):
+                    orders[order.deal_id] = order
     return {
         deal.id: summarize(
             db,
@@ -104,6 +107,17 @@ def list_states(db: Session, workspace_id: UUID, deals: list[Deal]) -> dict[UUID
         )
         for deal in deals
     }
+
+
+def _delivery_issue(order: delivery.ScheduledOrder | None) -> bool:
+    if order is None or order.assignment is None:
+        return True
+    return (
+        order.infeasible_slot is not None
+        or order.assignment.lateness_seconds > 0
+        or order.assignment.mode in {"remote_pending", "remote_declined"}
+        or bool(order.record.disruption and order.record.disruption.qa_blocked)
+    )
 
 
 def summarize(
@@ -144,17 +158,8 @@ def summarize(
     )
     if record.order or deal.commercial_stage == "won":
         stage = DealListStage.fulfillment
-        assignment = order.assignment if order else None
-        delivery_issue = (
-            not order
-            or not assignment
-            or bool(order.infeasible_slot)
-            or assignment.lateness_seconds > 0
-            or assignment.mode in {"remote_pending", "remote_declined"}
-            or bool(record.disruption and record.disruption.qa_blocked)
-        )
         quote_issues = bool(blockers and (findings or requirements or actions or deal.workflow))
-        if delivery_issue or quote_issues or screening:
+        if _delivery_issue(order) or quote_issues or screening:
             result.update(needs_attention=True, attention_context="commercial")
     elif blockers or screening:
         stage = DealListStage.verification

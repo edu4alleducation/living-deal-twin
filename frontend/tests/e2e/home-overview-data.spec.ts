@@ -37,6 +37,18 @@ test('calendar uses seven Shanghai dates and distinguishes acceptance from plann
   ]);
 });
 
+test('home distinguishes split delivery events and keeps a blocked release in attention', () => {
+  const won = { ...deal, commercial_stage: 'won' as const, next_action: null, recommendation_state: 'ready_for_next_step' as const };
+  const order = schedule.orders[0];
+  const first = { ...order, release_number: 1, title: `${order.title} · 第 1 批` };
+  const second = { ...order, release_number: 2, title: `${order.title} · 第 2 批` };
+  const split = { ...schedule, orders: [first, second] };
+  const { deliveries } = buildHomeCalendar(new Date('2026-11-26T20:00:00Z'), split, new Map([[deal.id, detail]]));
+  expect(new Set(deliveries.map(event => event.id)).size).toBe(4);
+  const waiting = { ...split, orders: [{ ...first, assignment: null }, second] };
+  expect(selectHomeAttention([won], waiting).map(item => item.id)).toEqual([deal.id]);
+});
+
 test('a provenance tag is not treated as a geographic market', () => {
   const tagged = { ...detail, opportunity: { ...detail.opportunity!, market: 'synthetic' } };
   expect(buildHomeMarkets([deal], new Map([[deal.id, tagged]])).marketDistribution)

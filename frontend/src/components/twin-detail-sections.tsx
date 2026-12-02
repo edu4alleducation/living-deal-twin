@@ -383,9 +383,9 @@ export function TwinSection({
     <div className={styles.content}>
       {section === "requirements" && Boolean(deal.purchase_schedule?.length) &&
         <PurchaseSchedule deal={deal} onEvidence={onEvidence} />}
-      {section === "requirements" ? <RequirementsSection key={initialFinding} deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} onEvaluate={onEvaluateRequirement} nativeEvidence={nativeEvidence} canUpload={canUpload} initialFinding={initialFinding} /> : null}
+      {section === "requirements" ? <RequirementsSection key={`requirements:${initialFinding ?? ""}`} deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} onEvaluate={onEvaluateRequirement} nativeEvidence={nativeEvidence} canUpload={canUpload} initialFinding={initialFinding} /> : null}
       {section === "requirements" || section === "risks" || section === "compliance" ? (
-        <FindingCards key={initialFinding} deal={deal} packet={packet} onEvidence={onEvidence} initialFinding={initialFinding} section={section} />
+        <FindingCards key={`findings:${initialFinding ?? ""}`} deal={deal} packet={packet} onEvidence={onEvidence} initialFinding={initialFinding} section={section} />
       ) : null}
       {section === "evidence" ? (
         <EvidenceSection

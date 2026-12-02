@@ -435,10 +435,20 @@ def verify_singapore_receipts(replay, deal_id, checks):
                 "remaining_blockers": state["blockers"]}
 
     def confirm():
-        return confirm_order(
+        confirmed = confirm_order(
             replay, deal_id, "按 PO-118 记录买方接受；单独报价的继电器包不订购。",
             confirmation_document_id=scope_document,
-        )["phase"]
+        )
+        if confirmed["phase"] != "ongoing":
+            raise RuntimeError("The buyer confirmation did not advance the order to delivery.")
+        if [(row["number"], row["items"]) for row in confirmed["record"]["releases"]] != [
+            (1, {"HL-C90": 3}), (2, {"HL-C90": 3}),
+        ]:
+            raise RuntimeError("PO-118 must create two distinct releases of three cabinets.")
+        schedule = replay.request("GET", f"{PREFIX}/delivery/schedule")
+        if {row["release_number"] for row in schedule["orders"] if row["deal_id"] == deal_id} != {1, 2}:
+            raise RuntimeError("Both order releases must appear in the shared schedule.")
+        return confirmed["phase"]
 
     record_check(checks, "website_singapore_order_confirmation", confirm)
     first = evidence_file(

@@ -95,6 +95,12 @@ class TradeDecision(RevisionRequest):
 
 class DeliveryPlanEdit(RevisionRequest):
     inputs: delivery.DeliveryInputs
+    release_number: int | None = Field(default=None, ge=1, le=100)
+
+
+class ReleaseScheduleSetup(RevisionRequest):
+    confirmation_document_id: UUID | None = None
+    replace_draft: bool = False
 
 
 class CalendarEdit(delivery.BenchCalendar):
@@ -113,6 +119,7 @@ class RecoveryDecision(RevisionRequest):
     ]
     current_start: AwareDatetime
     new_start: AwareDatetime | None = None
+    release_number: int | None = Field(default=None, ge=1, le=100)
 
 
 @router.get("/deals/{deal_id}/delivery", response_model=delivery.DeliveryCase)
@@ -135,10 +142,10 @@ def complete_delivery(
     workspace = delivery.lock_workspace(db, identity)
     deal = lock_deal(db, identity, deal_id)
     before = delivery.schedule(db, workspace)
-    scheduled_order = next((order for order in before.orders if order.deal_id == deal.id), None)
+    scheduled_orders = [order for order in before.orders if order.deal_id == deal.id]
     result = delivery.complete_order(
         db, identity, deal, body.base_revision, body.document_id, body.reason,
-        settings=settings, scheduled_order=scheduled_order,
+        settings=settings, scheduled_orders=scheduled_orders,
         confirmation_document_id=body.confirmation_document_id,
     )
     kind = "delivery.completed"
@@ -167,7 +174,7 @@ def apply_delivery_decision(
 ) -> delivery.DeliveryCase:
     result, kind = delivery.decide_quote(
         db, identity, deal_id, body.base_revision, body.decision, body.reason,
-        accepted_on=body.accepted_on, confirmation_document_id=body.confirmation_document_id,
+        accepted_on=body.accepted_on, confirmation_document_id=body.confirmation_document_id, settings=settings,
     )
     if kind:
         enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
@@ -326,7 +333,9 @@ def apply_recovery_decision(
     deal = lock_deal(db, identity, deal_id)
     require_revision(deal, body.base_revision)
     schedule = delivery.schedule(db, workspace)
-    order = next((item for item in schedule.orders if item.deal_id == deal_id), None)
+    record = delivery.record_for(deal)
+    plan = delivery.release_plan(record, body.release_number)
+    order = next((item for item in schedule.orders if item.key == (deal_id, body.release_number)), None)
     previous = (
         order.assignment.slot if order and order.assignment else
         delivery.fixed_slot(order) if order and body.decision == "reschedule" else None
@@ -365,8 +374,13 @@ def apply_recovery_decision(
         )
         kind = f"delivery.remote_{party}_{'declined' if decline_qa else 'confirmed'}"
     if changed:
-        order.record.latest_update = receipt
-        delivery.save(db, deal, order.record, receipt, kind)
+        plan.disruption = order.record.disruption
+        plan.reschedules = order.record.reschedules
+        plan.onsite_restorations = order.record.onsite_restorations
+        record.latest_update = receipt
+        if body.release_number:
+            receipt.text = f"第 {body.release_number} 批 · {receipt.text}"
+        delivery.save(db, deal, record, receipt, kind)
         updated = delivery.schedule(db, workspace)
         enqueue_delivery_update(db, settings, workspace.id, deal.id, deal.revision, kind)
         enqueue_changed_delivery_orders(db, settings, workspace.id, schedule, updated, exclude=deal.id)
@@ -390,22 +404,72 @@ def update_delivery(
         raise APIError(409, "delivery_completed", "订单已交付。")
     if not record.order or case.commercial_stage != "won":
         raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
-    if record.inputs is None:
+    plan = delivery.release_plan(record, body.release_number)
+    if plan.inputs is None:
         pending = delivery.case_view(db, case).exceptions
         if pending:
             raise APIError(409, "delivery_checks_pending", "请先完成待处理的核验事项，再安排验收。", {
                 "items": pending,
             })
-    if record.inputs == body.inputs:
+    if plan.inputs == body.inputs:
         return delivery.case_view(db, case)
     before = delivery.schedule(db, workspace)
-    record.inputs = body.inputs
-    receipt = delivery.Receipt(actor=identity.user_id, at=utc_now(), text="已更新交付条件")
+    plan.inputs = body.inputs
+    receipt = delivery.Receipt(
+        actor=identity.user_id, at=utc_now(), text=(
+            f"已更新第 {body.release_number} 批交付条件" if body.release_number else "已更新交付条件"
+        ),
+    )
     record.latest_update = receipt
     delivery.save(db, case, record, receipt, "delivery.inputs_updated")
     enqueue_delivery_update(db, settings, workspace.id, case.id, case.revision, "delivery.inputs_updated")
     enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace), exclude=case.id)
     result = delivery.case_view(db, case)
+    db.commit()
+    return result
+
+
+@router.post("/deals/{deal_id}/delivery/releases", response_model=delivery.DeliveryCase)
+def enable_release_schedule(
+    deal_id: UUID,
+    body: ReleaseScheduleSetup,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> delivery.DeliveryCase:
+    from app.services.delivery_receipts import reviewed_document
+
+    workspace = delivery.lock_workspace(db, identity)
+    deal = lock_deal(db, identity, deal_id)
+    require_revision(deal, body.base_revision)
+    record = delivery.record_for(deal)
+    if record.completion or deal.commercial_stage != "won" or not record.order:
+        raise APIError(409, "release_schedule_order_required", "只能为尚未交付的已确认订单设置分批验收。")
+    if record.releases:
+        return delivery.case_view(db, deal)
+    if any((record.disruption, record.reschedules, record.onsite_restorations)):
+        raise APIError(409, "release_schedule_confirmed", "已有已确认或暂留的时段，须先核对原排程。")
+    if record.inputs and not body.replace_draft:
+        raise APIError(409, "release_schedule_draft_exists", "请确认使用分批交付条件替换现有排程。")
+    document = reviewed_document(
+        db, deal, record.order.confirmation_document_id or body.confirmation_document_id,
+    )
+    if not document:
+        raise APIError(422, "confirmation_document_unavailable", "请选择本商机已核对的采购确认文件。")
+    releases = delivery.release_records(db, deal, document, settings)
+    if not releases:
+        raise APIError(422, "release_schedule_scope_required", "买方确认单须列明已接受的分批数量。")
+    before = delivery.schedule(db, workspace)
+    record.order.confirmation_document_id = document.id
+    record.releases = releases
+    record.inputs = None
+    receipt = delivery.Receipt(actor=identity.user_id, at=utc_now(), text="已按买方确认单设置分批交付")
+    record.latest_update = receipt
+    kind = "delivery.releases_configured"
+    delivery.save(db, deal, record, receipt, kind)
+    enqueue_delivery_update(db, settings, workspace.id, deal.id, deal.revision, kind)
+    enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace), exclude=deal.id)
+    result = delivery.case_view(db, deal)
     db.commit()
     return result
 

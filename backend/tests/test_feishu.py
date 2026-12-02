@@ -84,6 +84,8 @@ def webhooks(tmp_path, monkeypatch):
         job_secret="mock-job-secret",
         local_fixture_access=True,
         mock_delivery_failures=0,
+        card_updates=[],
+        card_update_denied=set(),
         calendar_calls=[],
         eori_timeouts=0,
         delivery_rate_limits=0,
@@ -365,6 +367,14 @@ def webhooks(tmp_path, monkeypatch):
             return httpx.Response(
                 200, json={"code": 0, "data": {"items": [message] if message else []}}
             )
+        if request.method == "PATCH":
+            message_id = request.url.path.rsplit("/", 1)[-1]
+            assert request.url.path == f"/open-apis/im/v1/messages/{message_id}"
+            payload = json.loads(request.content)
+            settings.card_updates.append((message_id, json.loads(payload["content"])))
+            if message_id in settings.card_update_denied:
+                return httpx.Response(400, json={"code": 230099})
+            return httpx.Response(200, json={"code": 0})
         assert request.url.path == "/open-apis/im/v1/messages" or request.url.path.endswith(
             "/reply"
         )

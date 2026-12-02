@@ -110,7 +110,8 @@ def test_demo_reset_restores_seed_and_allows_identical_feishu_pdfs(webhooks):
 
     first = upload("Atlantic Components", "first_atlantic")
     second = upload("Rhine Equipment", "first_rhine")
-    assert upload("Atlantic Components", "repeat_atlantic")[0] == first[0]
+    repeated = upload("Atlantic Components", "repeat_atlantic")
+    assert repeated[0] == first[0]
     with sessions.begin() as db:
         seed = db.get(Deal, SYNTHETIC_DEAL_ID)
         seed.title = "Rehearsal title"
@@ -139,9 +140,20 @@ def test_demo_reset_restores_seed_and_allows_identical_feishu_pdfs(webhooks):
         assert db.get(ComplianceLibrary, "test-official-rule")
         assert db.get(ComplianceLibrary, "test-rehearsal-rule") is None
 
+    # A second reset before the worker drains must not drop the first reset's notices.
+    assert client.post(RESET, json=CONFIRMATION).json()["deleted_deals"] == 0
+    settings.card_update_denied.add(second[1])
+    deliveries_before = len(deliveries)
     notices = client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
-    assert notices.json()["delivered"] == 2
-    assert all("商机已清空" in message["content"] for message in deliveries[-2:])
+    thread_ids = {first[1], second[1], repeated[1]}
+    assert notices.json()["delivered"] == len(thread_ids)
+    archived_cards = dict(settings.card_updates)
+    assert archived_cards.keys() == thread_ids
+    assert archived_cards[first[1]]["header"]["title"]["content"] == "商机已清空"
+    assert all(item["tag"] != "button" for item in archived_cards[first[1]]["body"]["elements"])
+    assert len(deliveries) == deliveries_before + 1
+    assert deliveries[-1]["reply_to"] == second[1]
+    assert "商机已清空" in deliveries[-1]["content"]
 
     stale = _message("old_rehearsal_thread", {"text": "这单还缺什么？"})
     stale["event"]["message"]["parent_id"] = first[1]
@@ -247,6 +259,40 @@ def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webho
     assert client.post(RESET, json=CONFIRMATION).status_code == 200
     assert client.get(f"{route}/delivery").json()["phase"] == "completed"
     assert client.get("/api/v1/delivery/schedule").json()["orders"] == []
+
+
+def test_demo_reset_updates_the_bot_card_without_editing_the_linked_team_message(webhooks, monkeypatch):
+    from app.integrations import feishu, feishu_http
+
+    monkeypatch.setattr(feishu_http, "open_feishu_http", feishu.open_feishu_http)
+    client, settings, deliveries, _, sessions = webhooks
+    root = "om_linked_team_message"
+    settings.messages[root] = {"chat_id": settings.feishu_test_chat_id, "message_id": root}
+    with sessions.begin() as db:
+        seed = db.get(Deal, SYNTHETIC_DEAL_ID)
+        original_title = seed.title
+        capture_baseline(db, DEMO_WORKSPACE_ID, [seed.id])
+        seed = db.get(Deal, SYNTHETIC_DEAL_ID)
+        seed.title = "Temporary seed title"
+        seed.revision += 1
+
+    response = client.post(
+        f"/api/v1/chat/feishu/deals/{SYNTHETIC_DEAL_ID}", json={"existing_message": root}
+    )
+    assert response.status_code == 202, response.text
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    card_id = "om_" + deliveries[-1]["uuid"]
+    assert deliveries[-1]["reply_to"] == root
+    assert "Temporary seed title" in deliveries[-1]["content"]
+
+    assert client.post(RESET, json=CONFIRMATION).status_code == 200
+    assert client.post(RESET, json=CONFIRMATION).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert len(deliveries) == 1
+    assert len(settings.card_updates) == 1
+    updated_id, card = settings.card_updates[0]
+    assert updated_id == card_id
+    assert card["header"]["title"]["content"] == original_title
 
 
 def test_demo_reset_restores_seed_chats_and_reference_links(webhooks):

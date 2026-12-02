@@ -121,7 +121,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, docu
   onEvidence: (id: string) => void; readOnly?: boolean;
   documents: DocumentSummary[]; onReceiptEvidence: () => void;
 }) {
-  const { session } = useSession();
+  const { session, source } = useSession();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [rejecting, setRejecting] = useState(false);
@@ -132,6 +132,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, docu
   const [receiptId, setReceiptId] = useState("");
   const [receiptReason, setReceiptReason] = useState("");
   const [receiptError, setReceiptError] = useState("");
+  const [releaseError, setReleaseError] = useState("");
   const tradeSection = useRef<HTMLElement>(null);
   const hasTradeReviews = Boolean(state.data?.trade_reviews?.length);
   useEffect(() => {
@@ -173,6 +174,28 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, docu
     }
   }
 
+  async function configureReleases(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!data || !canWrite || busy) return;
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setReleaseError("");
+    try {
+      const result = await productApi.configureDeliveryReleases(dealId, {
+        base_revision: data.revision,
+        confirmation_document_id: String(form.get("confirmation") || "") || undefined,
+        replace_draft: form.has("replace-draft"),
+      });
+      setData(result);
+      invalidateApiRead("getSchedule");
+      onTransition(result.phase);
+    } catch (failure) {
+      setReleaseError(errorText(failure));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function advance(decision: Schemas["QuoteDecision"]["decision"]) {
     if (!data || busy) return;
     setBusy(true);
@@ -184,6 +207,7 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, docu
         reason: decision === "reject_deal" ? rejectionReason.trim() :
           decision === "confirm_buyer" ? buyerReply.trim() || undefined : undefined,
         accepted_on: decision === "confirm_buyer" && buyerAcceptedOn ? buyerAcceptedOn : undefined,
+        confirmation_document_id: decision === "confirm_buyer" ? selectedConfirmation?.id : undefined,
       });
       setData(result);
       onTransition(result.phase);
@@ -270,6 +294,22 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, docu
           {data.exceptions.map(item => <li key={item}>{item}</li>)}
         </ul> : null}
       </div>
+      {source === "backend" && canWrite && reviewedDocuments.length > 0 && !data.record.releases?.length ? <details className={styles.quoteHistory}>
+        <summary className={styles.quoteHistorySummary}>设置分批交付</summary>
+        <form className={`${styles.quoteHistoryBody} grid gap-3`} onSubmit={configureReleases}>
+          {needsConfirmation ? <label>已审核的买方确认单
+            <select className={fieldClass()} name="confirmation" required>
+              <option value="">选择买方确认 PDF</option>
+              {reviewedDocuments.map(document => <option key={document.id} value={document.id}>{document.title}</option>)}
+            </select>
+          </label> : null}
+          {data.record.inputs ? <label className="flex items-center gap-2">
+            <input type="checkbox" name="replace-draft" required />按批次重新填写现有交付条件
+          </label> : null}
+          <div><Button type="submit" disabled={busy}>按确认单设置批次</Button></div>
+          {releaseError ? <p className="text-sm text-rose-200" role="alert">{releaseError}</p> : null}
+        </form>
+      </details> : null}
       {canWrite ? <form onSubmit={complete} className={`${styles.quoteStage} grid gap-3`}>
         <div className={styles.stageHeader}>
           <h3 className={styles.stageTitle}>交付签收</h3>
@@ -379,7 +419,13 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, docu
           买方接受日期（选填）
           <input type="date" className={fieldClass()} value={buyerAcceptedOn}
             onChange={event => setBuyerAcceptedOn(event.target.value)} />
-        </label></div> : <p className={styles.stageText}>等待有权限的成员记录买方回复。</p>}
+        </label>{reviewedDocuments.length ? <label className="block text-sm">
+          已审核的买方确认单（分批交付时请关联）
+          <select className={fieldClass()} value={confirmationId} onChange={event => setConfirmationId(event.target.value)}>
+            <option value="">选择买方确认 PDF</option>
+            {reviewedDocuments.map(document => <option key={document.id} value={document.id}>{document.title}</option>)}
+          </select>
+        </label> : null}</div> : <p className={styles.stageText}>等待有权限的成员记录买方回复。</p>}
         {canWrite ? <div className={styles.stageActions}>
           <Button disabled={busy || data.blockers.length > 0} onClick={() => void advance("confirm_buyer")}>确认买方已接受</Button>
           {data.screening_hold && !rejecting ? <Button tone="quiet" disabled={busy} onClick={() => setRejecting(true)}>拒绝商机</Button> : null}
@@ -688,7 +734,7 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar, onInsp
   const currentLabel = currentHeld ? "原时段暂留" : assignment?.mode === "remote" ? "视频验收" : assignment ? "工厂验收" : "待安排";
   const currentStatus = awaitingReplacement ? "待重新确认" : order.infeasible_slot ? "待改期" : assignment ? "已确认" : "待安排";
   const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
-  const canReportInspection = canWrite && assignment?.mode === "onsite" && !record.disruption && !record.completion;
+  const canReportInspection = canWrite && assignment?.mode === "onsite" && !record.disruption && !record.completion && !order.release_number;
   const editPlan = canWrite && (editing ?? !record.inputs);
   const nextAction = !record.inputs ? canWrite ? "填写验收、到货期限与运输时间" : "等待负责人填写交付条件" :
     awaitingReplacement ? "确认新的验收方案" : order.infeasible_slot ? "在共享验收排程中选择符合条件的时段" :
@@ -848,8 +894,8 @@ function compareRecoveryPlans(a: Schemas["Assignment"], b: Schemas["Assignment"]
     Date.parse(a.test_end) - Date.parse(b.test_end) || a.freight.cost - b.freight.cost;
 }
 
-export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdate, readOnly = false }: {
-  schedule: Schedule; dealId: string; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean;
+export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectCurrent, onUpdate, readOnly = false }: {
+  schedule: Schedule; dealId: string; releaseNumber?: number | null; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean;
 }) {
   const { session } = useSession();
   const [view, setView] = useState<RecoveryView | null>(null);
@@ -857,7 +903,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-  const focus = schedule.orders.find(order => order.deal_id === dealId);
+  const focus = schedule.orders.find(order => order.deal_id === dealId && (order.release_number ?? null) === (releaseNumber ?? null));
   const assignment = focus?.assignment;
   const currentSlot = assignment?.slot ?? focus?.infeasible_slot;
   const disruption = focus?.record.disruption;
@@ -888,11 +934,12 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const preview = moving ? target?.assignment : activeView === "video" ? assignment : undefined;
   const occupied = reservedOrdersByStart(schedule);
   const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
+  const canMoveRelease = Boolean(releaseNumber && assignment && !disruption);
 
   async function recordDecision(decision: Schemas["RecoveryDecision"]["decision"]) {
     if (!focus || !currentSlot || busy) return;
-    const replacement = focus.infeasible_slot ? selectedOnsite ?? defaultWindow : target;
-    if (decision === "reschedule" && (!replacement?.assignment || (!focus.infeasible_slot && activeView !== "onsite"))) return;
+    const replacement = focus.infeasible_slot || canMoveRelease ? selectedOnsite ?? defaultWindow : target;
+    if (decision === "reschedule" && (!replacement?.assignment || (!focus.infeasible_slot && !canMoveRelease && activeView !== "onsite"))) return;
     setBusy(true);
     setNotice("");
     setError("");
@@ -900,6 +947,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
       const updated = await productApi.decideRecovery(dealId, {
         base_revision: focus.revision, decision, current_start: currentSlot.start,
         new_start: decision === "reschedule" ? replacement?.slot.start : null,
+        release_number: releaseNumber ?? undefined,
       });
       onUpdate(updated);
       if (decision === "reschedule" || decision === "restore_onsite") {
@@ -911,7 +959,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         setNotice("已记录买方拒绝视频验收。");
       } else {
         if (decision === "reopen_video") setView("video");
-        const mode = updated.orders.find(order => order.deal_id === dealId)?.assignment?.mode;
+        const mode = updated.orders.find(order => order.deal_id === dealId && (order.release_number ?? null) === (releaseNumber ?? null))?.assignment?.mode;
         setNotice(mode === "remote" ? "视频验收已确认。" : "已记录本方确认。");
       }
     } catch (reason) {
@@ -937,8 +985,9 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
       <span className="text-xs text-slate-300">北京时间</span>
       <Link href="/schedule" className="ml-auto text-sm text-teal-200 hover:underline">查看完整排程 →</Link>
     </header>
-    {focus?.infeasible_slot ? <div className="mb-5 grid gap-3 rounded-xl border border-amber-200/25 p-4">
-      <h3 className="font-semibold text-amber-100">原验收时段已不可行 · {shortDate(focus.infeasible_slot.start)}</h3>
+    {focus && (focus.infeasible_slot || canMoveRelease) ? <div className="mb-5 grid gap-3 rounded-xl border border-amber-200/25 p-4">
+      <h3 className="font-semibold text-amber-100">{focus.infeasible_slot
+        ? `原验收时段已不可行 · ${shortDate(focus.infeasible_slot.start)}` : `第 ${releaseNumber} 批改期`}</h3>
       {defaultWindow ? <label>选择新的现场验收时段
         <Dropdown label="选择新的现场验收时段" disabled={!canWrite} value={selectedOnsite?.slot.start ?? defaultWindow.slot.start}
           onChange={value => setTargetStarts({ ...targetStarts, onsite: value })}
@@ -1066,7 +1115,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
               <div className="space-y-2 break-words p-1 sm:p-2">
                 {slots.map(slot => {
                   const order = occupied.get(Date.parse(slot.start));
-                  const current = order?.deal_id === dealId;
+                  const current = order?.deal_id === dealId && (order?.release_number ?? null) === (releaseNumber ?? null);
                   const proposed = preview && Date.parse(preview.slot.start) === Date.parse(slot.start) &&
                     (awaitingReplacement || moving);
                   const collision = moving && target?.occupied_by && target.slot.start === slot.start;
@@ -1096,7 +1145,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
                   const restored = restoration && focus?.record.latest_update?.at === restoration.receipt.at;
                   const label = order.infeasible_slot ? "原时段暂留" : current ? (assignment?.mode === "remote" ? "视频验收已确认" :
                     restored ? "现场验收已恢复" : "当前安排") : "已占用";
-                  return <Link key={slot.start} href={current ? "#delivery-timeline-heading" : `/twins/${order.deal_id}?view=delivery`}
+                  return <Link key={slot.start} href={current ? "#delivery-timeline-heading" : deliveryLink(order)}
                     onClick={current ? onSelectCurrent : undefined}
                     aria-current={current ? "true" : undefined}
                     className={`block rounded-lg border px-2.5 py-2 hover:brightness-125 ${current && !order.infeasible_slot ?
@@ -1158,7 +1207,7 @@ function CalendarEditor({ slots, save, close }: {
   const [rows, setRows] = useState<({ key: string; slot?: Slot })[]>(() =>
     slots.length ? slots.map((slot, index) => ({ key: String(index), slot })) : [{ key: "first" }],
   );
-  return <Editor title="全部验收时段" onClose={close} onSave={data => save(rows.map(({ key }) => ({
+  return <Editor title="验收台可用时段" onClose={close} onSave={data => save(rows.map(({ key }) => ({
     label: String(data.get(`label-${key}`)), start: fromLocal(data.get(`start-${key}`)),
     end: fromLocal(data.get(`end-${key}`)),
   })))}>
@@ -1192,7 +1241,7 @@ function FreightTiming({ rowKey, option }: { rowKey: string; option?: Schemas["F
   </>;
 }
 
-export function PlanEditor({ order, close, refresh }: { order: Pick<Order, "deal_id" | "revision" | "record">; close: () => void; refresh: () => Promise<void> }) {
+export function PlanEditor({ order, close, refresh }: { order: Pick<Order, "deal_id" | "release_number" | "revision" | "record">; close: () => void; refresh: () => Promise<void> }) {
   const saved = order.record.inputs;
   const [rows, setRows] = useState(() => saved?.freight.map((option, index) => ({ key: String(index), option })) ?? [{ key: "first" }]);
   async function save(data: FormData) {
@@ -1210,7 +1259,9 @@ export function PlanEditor({ order, close, refresh }: { order: Pick<Order, "deal
         };
       }),
     };
-    await productApi.updateDelivery(order.deal_id, { base_revision: order.revision, inputs });
+    await productApi.updateDelivery(order.deal_id, {
+      base_revision: order.revision, inputs, release_number: order.release_number ?? undefined,
+    });
     await refresh();
   }
   return <Editor title="交付条件" onClose={close} onSave={save}>
@@ -1269,6 +1320,14 @@ function buyerLabel(title: string) {
   return separator >= 0 ? title.slice(separator + 3).trim() || title : title;
 }
 
+function scheduleRowKey(order: Order) {
+  return `${order.deal_id}:${order.release_number ?? ""}`;
+}
+
+function deliveryLink(order: Order) {
+  return `/twins/${order.deal_id}?view=delivery${order.release_number ? `&release=${order.release_number}` : ""}`;
+}
+
 function reservedOrdersByStart(schedule: Schedule) {
   return new Map(schedule.orders.flatMap(order => {
     const slot = order.assignment?.slot ?? order.infeasible_slot;
@@ -1283,19 +1342,14 @@ function calendarWindows(schedule: Schedule): Slot[] {
   return schedule.slots.filter(slot => visible.has(Date.parse(slot.start)) || held.has(Date.parse(slot.start)));
 }
 
-function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
+function DeliveryCalendar({ schedule, canWrite, refresh }: {
   schedule: Schedule; canWrite: boolean; refresh: () => Promise<void>;
-  updateCalendar: (slots: Slot[], previousSlots: Slot[]) => Promise<void>;
 }) {
   const [today] = useState(() => benchDay.format(new Date()));
   const [monthStart, setMonthStart] = useState(() => `${today.slice(0, 7)}-01`);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editingOrder, setEditingOrder] = useState<string | null>(null);
-  const [calendarDraft, setCalendarDraft] = useState<Slot[] | null>(null);
-  const [calendarSaving, setCalendarSaving] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
-  const editor = useRef<HTMLDivElement>(null);
-  const manageButtonId = useId();
   const titleId = useId();
   const rangeId = useId();
   const nextMonth = shiftMonth(monthStart, 1);
@@ -1314,28 +1368,9 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
   }
   const selectedSlots = selectedDay ? slotsByDay.get(selectedDay) ?? [] : [];
 
-  useEffect(() => {
-    if (calendarDraft) editor.current?.querySelector("input")?.focus();
-  }, [calendarDraft]);
-
   function openDay(day: string) {
     setSelectedDay(day);
     dialog.current?.showModal();
-  }
-
-  function closeCalendarEditor() {
-    setCalendarDraft(null);
-    requestAnimationFrame(() => document.getElementById(manageButtonId)?.focus());
-  }
-
-  async function saveCalendar(slots: Slot[]) {
-    if (!calendarDraft) return;
-    setCalendarSaving(true);
-    try {
-      await updateCalendar(slots, calendarDraft);
-    } finally {
-      setCalendarSaving(false);
-    }
   }
 
   return <div className={styles.calendar}>
@@ -1377,7 +1412,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
               return <span key={slot.start} title={order.title} aria-label={`${order.title} · ${status.label}`}
                 className={`${styles.appointmentChip} ${status.tone === "warn" ? styles.appointmentWarn : styles.appointmentGood}`}>
                 <span className={styles.appointmentTime}>{benchTime.format(new Date(slot.start))}</span>
-                <span className={styles.appointmentBuyer}>买方 · {buyer}</span>
+                <span className={styles.appointmentBuyer}>{order.release_number ? buyer : `买方 · ${buyer}`}</span>
               </span>;
             })}
             {bookings.length > 2 ? <span className={styles.cellNote}>+{bookings.length - 2} 项</span> : null}
@@ -1387,12 +1422,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
       </div>
     </div>
     <dialog ref={dialog} aria-labelledby={titleId}
-      onCancel={event => {
-        if (!calendarDraft) return;
-        event.preventDefault();
-        if (!calendarSaving) closeCalendarEditor();
-      }}
-      onClose={() => { setSelectedDay(null); setEditingOrder(null); setCalendarDraft(null); }} className={styles.dayDialog}>
+      onClose={() => { setSelectedDay(null); setEditingOrder(null); }} className={styles.dayDialog}>
       <div className={styles.dayDialogFrame}>
         <header className={styles.dayDialogHeader}>
           <h3 id={titleId} className="text-lg font-semibold text-white">
@@ -1400,8 +1430,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
           </h3>
         </header>
         <div className={styles.dayDialogBody}>
-          {calendarDraft ? <div ref={editor}><CalendarEditor slots={calendarDraft} close={closeCalendarEditor} save={saveCalendar} /></div>
-            : !selectedSlots.length ? <p className="text-sm text-slate-300">当天没有验收时段。</p> : <ul className="space-y-2">
+          {!selectedSlots.length ? <p className="text-sm text-slate-300">当天没有验收时段。</p> : <ul className="space-y-2">
             {selectedSlots.map(slot => {
               const order = ordersByStart.get(Date.parse(slot.start));
               const assignment = order?.assignment;
@@ -1412,7 +1441,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
                   <StatusPill tone={status.tone}>{status.label}</StatusPill>
                 </div>
                 {order ? <>
-                  <Link href={`/twins/${order.deal_id}?view=delivery`} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
+                  <Link href={deliveryLink(order)} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
                     {assignment && assignment.mode !== "remote_declined" ? <>
                       <span>截货 {shortDate(assignment.freight.cutoff)}</span>
@@ -1420,35 +1449,63 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
                     </> : null}
                     {order.record.inputs ? <span>到货期限 {shortDate(order.record.inputs.due_at)}</span> : null}
                   </div>
-                  {canWrite && editingOrder !== order.deal_id ? <Button tone="quiet" className="justify-self-start"
-                    onClick={() => setEditingOrder(order.deal_id)}>编辑交付条件</Button> : null}
-                  {editingOrder === order.deal_id ? <PlanEditor order={order} close={() => setEditingOrder(null)} refresh={refresh} /> : null}
+                  {canWrite && editingOrder !== scheduleRowKey(order) ? <Button tone="quiet" className="justify-self-start"
+                    onClick={() => setEditingOrder(scheduleRowKey(order))}>编辑交付条件</Button> : null}
+                  {editingOrder === scheduleRowKey(order) ? <PlanEditor order={order} close={() => setEditingOrder(null)} refresh={refresh} /> : null}
                 </> : <span className="text-xs text-slate-300">可用验收时段</span>}
               </li>;
             })}
           </ul>}
         </div>
         <footer className={styles.dayDialogFooter}>
-          {canWrite && !calendarDraft && !editingOrder ? <Button id={manageButtonId} type="button" tone="quiet"
-            onClick={() => setCalendarDraft(schedule.slots)}>管理时段</Button> : null}
-          <Button type="button" tone="quiet" disabled={calendarSaving} onClick={() => dialog.current?.close()}>关闭</Button>
+          <Button type="button" tone="quiet" onClick={() => dialog.current?.close()}>关闭</Button>
         </footer>
       </div>
     </dialog>
   </div>;
 }
 
-function WorkingHoursSettings({ current, save }: {
-  current: WorkingHours; save: (hours: WorkingHours, previous: WorkingHours) => Promise<void>;
+function WorkingHoursSettings({ current, slots, save, updateCalendar }: {
+  current: WorkingHours;
+  slots: Slot[];
+  save: (hours: WorkingHours, previous: WorkingHours) => Promise<void>;
+  updateCalendar: (slots: Slot[], previousSlots: Slot[]) => Promise<void>;
 }) {
   const [editing, setEditing] = useState<{ previous: WorkingHours } | null>(null);
+  const [calendarDraft, setCalendarDraft] = useState<Slot[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const defaults = editing?.previous ?? current;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  const availabilityId = useId();
+  const calendarEditor = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (editing && !dialog.current?.open) dialog.current?.showModal();
+  }, [editing]);
+
+  useEffect(() => {
+    if (calendarDraft) calendarEditor.current?.querySelector("input")?.focus();
+  }, [calendarDraft]);
+
+  function closeCalendarEditor() {
+    setCalendarDraft(null);
+    requestAnimationFrame(() => document.getElementById(availabilityId)?.focus());
+  }
+
+  async function saveCalendar(nextSlots: Slot[]) {
+    if (!calendarDraft) return;
+    setSaving(true);
+    try {
+      await updateCalendar(nextSlots, calendarDraft);
+    } finally {
+      setSaving(false);
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editing) return;
+    if (!editing || saving) return;
     const data = new FormData(event.currentTarget);
     const weekdays = data.getAll("weekday").map(Number);
     if (!weekdays.length || String(data.get("starts_at")) >= String(data.get("ends_at"))) {
@@ -1462,7 +1519,7 @@ function WorkingHoursSettings({ current, save }: {
         timezone: String(data.get("timezone")).trim(), weekdays,
         starts_at: String(data.get("starts_at")), ends_at: String(data.get("ends_at")),
       }, editing.previous);
-      setEditing(null);
+      dialog.current?.close();
     } catch (failure) {
       setError(errorText(failure));
     } finally {
@@ -1470,35 +1527,49 @@ function WorkingHoursSettings({ current, save }: {
     }
   }
 
-  return <section className={`${workspaceStyles.panel} space-y-3`} aria-label="验收工作时间">
-    <div className="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <h2 className="text-lg font-semibold text-white">验收工作时间</h2>
-        <p className="text-sm text-slate-300">{`${current.weekdays.map(day => workweekLabels[day]).join("、")} · ${current.starts_at}–${current.ends_at} · ${current.timezone}`}</p>
-      </div>
-      {!editing && <Button type="button" tone="quiet" onClick={() => { setEditing({ previous: current }); setError(""); }}>编辑工作时间</Button>}
-    </div>
-    {editing && <form className="grid gap-3" onSubmit={submit}>
-      <fieldset>
-        <legend className="mb-2 text-sm">工作日</legend>
-        <div className="flex flex-wrap gap-3">
-          {workweekLabels.map((day, index) => <label key={day} className="flex items-center gap-1.5 text-sm">
-            <input type="checkbox" name="weekday" value={index} defaultChecked={defaults.weekdays.includes(index)} />{day}
-          </label>)}
+  return <>
+    <Button type="button" tone="quiet" className="shrink-0" aria-haspopup="dialog"
+      onClick={() => { setEditing({ previous: current }); setError(""); }}>验收工作时间</Button>
+    <dialog ref={dialog} className={styles.dayDialog} aria-labelledby={titleId}
+      onCancel={event => {
+        if (saving || calendarDraft) event.preventDefault();
+        if (calendarDraft && !saving) closeCalendarEditor();
+      }}
+      onClose={() => { setEditing(null); setCalendarDraft(null); }}>
+      {editing && <div className={styles.dayDialogFrame}>
+        <div className={styles.dayDialogHeader}>
+          <h2 id={titleId} className="text-lg font-semibold text-white">验收工作时间</h2>
         </div>
-      </fieldset>
-      <div className="grid gap-3 sm:grid-cols-3">
-        <Input label="验收时区"><input name="timezone" required maxLength={100} defaultValue={defaults.timezone} className={fieldClass()} /></Input>
-        <Input label="开始时间"><input type="time" name="starts_at" required defaultValue={defaults.starts_at} className={fieldClass()} /></Input>
-        <Input label="结束时间"><input type="time" name="ends_at" required defaultValue={defaults.ends_at} className={fieldClass()} /></Input>
-      </div>
-      {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
-      <div className="flex gap-2">
-        <Button type="submit" disabled={saving}>保存工作时间</Button>
-        <Button type="button" tone="quiet" disabled={saving} onClick={() => setEditing(null)}>取消</Button>
-      </div>
-    </form>}
-  </section>;
+        {calendarDraft && <div ref={calendarEditor} className={styles.dayDialogBody}>
+          <CalendarEditor slots={calendarDraft} close={closeCalendarEditor} save={saveCalendar} />
+        </div>}
+        <form className={calendarDraft ? "hidden" : "contents"} onSubmit={submit}>
+          <div className={`${styles.dayDialogBody} grid gap-3`}>
+            <fieldset>
+              <legend className="mb-2 text-sm">工作日</legend>
+              <div className="flex flex-wrap gap-3">
+                {workweekLabels.map((day, index) => <label key={day} className="flex items-center gap-1.5 text-sm">
+                  <input type="checkbox" name="weekday" value={index} defaultChecked={editing.previous.weekdays.includes(index)} />{day}
+                </label>)}
+              </div>
+            </fieldset>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <Input label="验收时区"><input name="timezone" required maxLength={100} defaultValue={editing.previous.timezone} className={fieldClass()} /></Input>
+              <Input label="开始时间"><input type="time" name="starts_at" required defaultValue={editing.previous.starts_at} className={fieldClass()} /></Input>
+              <Input label="结束时间"><input type="time" name="ends_at" required defaultValue={editing.previous.ends_at} className={fieldClass()} /></Input>
+            </div>
+            {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
+          </div>
+          <div className={`${styles.dayDialogFooter} flex-wrap`}>
+            <Button id={availabilityId} type="button" tone="quiet" className="mr-auto" disabled={saving}
+              onClick={() => setCalendarDraft(slots)}>可用时段</Button>
+            <Button type="button" tone="quiet" disabled={saving} onClick={() => dialog.current?.close()}>取消</Button>
+            <Button type="submit" disabled={saving}>保存工作时间</Button>
+          </div>
+        </form>
+      </div>}
+    </dialog>
+  </>;
 }
 
 export function DeliverySchedule() {
@@ -1510,33 +1581,35 @@ export function DeliverySchedule() {
   const refresh = async () => setSchedule(await productApi.getSchedule());
   return <div className={styles.workspace}>
     <div className={workspaceStyles.workspace}>
-      <header className={workspaceStyles.heading}><div>
-        <h1>交付排程</h1>
-        <p>查看验收安排与可用时段。</p>
-      </div></header>
-      {schedule ? <div className={styles.scheduleWorkspace}>
-        {canWrite && schedule.working_hours && <WorkingHoursSettings current={schedule.working_hours}
+      <header className={workspaceStyles.heading}>
+        <div>
+          <h1>交付排程</h1>
+          <p>查看验收安排与可用时段。</p>
+        </div>
+        {canWrite && schedule?.working_hours && <WorkingHoursSettings current={schedule.working_hours} slots={schedule.slots}
+          updateCalendar={async (slots, previousSlots) => setSchedule(await productApi.updateCalendar({ slots, previous_slots: previousSlots }))}
           save={async (workingHours, previous) => {
             const result = await productApi.updateWorkingHours({
               working_hours: workingHours, previous_working_hours: previous,
             });
             setSchedule(result);
           }} />}
+      </header>
+      {schedule ? <div className={styles.scheduleWorkspace}>
         <section className={workspaceStyles.panel} aria-label="共享验收台">
-          <DeliveryCalendar schedule={schedule} canWrite={canWrite} refresh={refresh}
-            updateCalendar={async (slots, previousSlots) => setSchedule(await productApi.updateCalendar({ slots, previous_slots: previousSlots }))} />
+          <DeliveryCalendar schedule={schedule} canWrite={canWrite} refresh={refresh} />
         </section>
         {unscheduled.length ? <section className={`${workspaceStyles.panel} ${styles.unscheduledPanel}`}>
           <h2 className="text-lg font-semibold text-white">待安排</h2>
-          {unscheduled.map(order => <div key={order.deal_id} className={`${styles.unscheduledRow} space-y-2`}>
+          {unscheduled.map(order => <div key={scheduleRowKey(order)} className={`${styles.unscheduledRow} space-y-2`}>
             <div className="flex flex-wrap items-center gap-2">
-              <Link href={`/twins/${order.deal_id}?view=delivery`} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
+              <Link href={deliveryLink(order)} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
               <StatusPill tone="warn">{order.record.inputs ? "暂无可用时段" : "待填写交付条件"}</StatusPill>
-              {canWrite && draftOrder !== order.deal_id ? <Button onClick={() => setDraftOrder(order.deal_id)}>
+              {canWrite && draftOrder !== scheduleRowKey(order) ? <Button onClick={() => setDraftOrder(scheduleRowKey(order))}>
                 {order.record.inputs ? "编辑交付条件" : "填写交付条件"}
               </Button> : null}
             </div>
-            {draftOrder === order.deal_id ? <PlanEditor order={order} close={() => setDraftOrder(null)} refresh={refresh} /> : null}
+            {draftOrder === scheduleRowKey(order) ? <PlanEditor order={order} close={() => setDraftOrder(null)} refresh={refresh} /> : null}
           </div>)}
         </section> : null}
         {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : null}

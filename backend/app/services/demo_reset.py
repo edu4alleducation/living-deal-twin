@@ -195,7 +195,14 @@ def capture_baseline(db: Session, workspace_id: UUID, deal_ids: list[UUID]) -> N
 
 
 def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
-    from app.integrations.feishu import CALENDAR_SYNC, RESET_THREAD_NOTICE, _delivery_thread, _enqueue_outbound, enqueue_delivery_update
+    from app.integrations.feishu import (
+        CALENDAR_SYNC,
+        RESET_THREAD_NOTICE,
+        _enqueue_outbound,
+        delivery_threads,
+        enqueue_delivery_update,
+        reset_card_target,
+    )
     from app.services.feishu_deal_links import enabled
     from app.services.delivery import WORKING_HOURS_KEY
 
@@ -248,8 +255,10 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
     retired_threads = {}
     if enabled(workspace):
         for deal_id in sorted(rehearsal):
-            if thread := _delivery_thread(db, settings, ws, deal_id):
-                retired_threads[thread.parameters["sent_message_id"]] = thread
+            for thread in delivery_threads(db, settings, ws, deal_id):
+                retired_threads.setdefault(
+                    thread.parameters["sent_message_id"], (thread, reset_card_target(thread)),
+                )
     changed = {
         deal_id
         for deal_id, row in seed.items()
@@ -363,6 +372,7 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
 
     # Preserve webhook replay protection and mark old threads closed. Calendar
     # receipts are needed to update or remove only the events created by the app.
+    generation = str(uuid4())
     seed_keys = {str(value) for value in seed}
     for job in db.scalars(
         select(FeishuInbox).where(
@@ -378,6 +388,12 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
             ),
         )
     ):
+        if job.operation == RESET_THREAD_NOTICE or (
+            job.operation == "delivery_update" and job.parameters.get("kind") == "seed_restored"
+        ):
+            if job.finished_at is None:
+                job.parameters = {**job.parameters, "workspace_generation": generation}
+            continue
         identifiers = {
             key: job.parameters[key]
             for key in ("sent_message_id", "message_id", "parent_id")
@@ -400,14 +416,14 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
     setup.pop(WORKING_HOURS_KEY, None)
     workspace.setup = {
         **setup,
-        "generation": str(uuid4()),
+        "generation": generation,
         "reset_at_ms": int(now.timestamp() * 1000),
         "demo_reset_revisions": revisions,
     }
     workspace.test_slots = baseline["test_slots"]
     db.flush()
-    for message_id, thread in retired_threads.items():
-        _enqueue_outbound(db, thread, RESET_THREAD_NOTICE, {"reply_to": message_id})
+    for message_id, (thread, target) in retired_threads.items():
+        _enqueue_outbound(db, thread, RESET_THREAD_NOTICE, {"reply_to": message_id, **target})
     for deal_id in changed:
         enqueue_delivery_update(
             db, settings, ws, deal_id, revisions[str(deal_id)], "seed_restored",

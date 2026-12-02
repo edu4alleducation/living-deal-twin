@@ -290,6 +290,8 @@ const uncachedProductApi = {
     },
     decideDelivery: (dealId: string, body: Schemas["QuoteDecision"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/decision`, json("POST", body)),
+    configureDeliveryReleases: (dealId: string, body: Schemas["ReleaseScheduleSetup"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/releases`, json("POST", body)),
     completeDelivery: (dealId: string, body: Schemas["DeliveryCompletion"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/complete`, json("POST", body)),
     acceptDeliveryRisk: (dealId: string, body: Schemas["RiskDecision"]) =>

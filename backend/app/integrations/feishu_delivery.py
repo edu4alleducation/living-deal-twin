@@ -677,6 +677,10 @@ def delivery_reply(
         return describe_schedule(snapshot, deal.id)
     if not allow_changes:
         return None
+    if record.releases:
+        return "请按批次更新验收安排", (
+            ("下一步", "请在网页打开商机的报价与交付，选择要更新的批次。"),
+        ), []
     if intent == "restoration_pending":
         return "待确认验收员能否到场", (
             ("下一步", "验收员确认能按原时段到场后，请在本讨论回复。"),
@@ -855,6 +859,10 @@ def apply_recovery_action(
     workspace = delivery.lock_workspace(db, actor)
     deal = lock_deal(db, actor, deal.id)
     before = delivery.schedule(db, workspace)
+    if delivery.record_for(deal).releases:
+        return "请按批次更新验收安排", (
+            ("下一步", "请在网页打开商机的报价与交付，选择要更新的批次。"),
+        ), []
     order = next((item for item in before.orders if item.deal_id == deal.id), None)
     if not order or not order.record.disruption or (
         proposal_key(order.record.disruption) != job.parameters["proposal"]
@@ -901,10 +909,28 @@ def _arrival_impact(plan: delivery.Assignment) -> str:
     return f"比买方要求晚 {duration}"
 
 
+def _release_schedule_text(order: delivery.ScheduledOrder) -> str:
+    if order.infeasible_slot:
+        return f"原时段 {_card_time(order.infeasible_slot.start)} 暂留，待改期。"
+    plan = order.assignment
+    if not plan:
+        return "暂无可用时段。" if order.record.inputs else "待填写交付条件。"
+    if plan.mode in {"remote_declined", "remote_pending"}:
+        return f"原时段 {_card_time(plan.slot.start)} 暂留，待确认新方案。"
+    kind = "视频验收" if plan.mode == "remote" else "现场验收"
+    return f"{kind} {_card_time(plan.slot.start)}。预计 {_card_time(plan.freight.arrival)} 到货，{_arrival_impact(plan)}。"
+
+
 def describe_schedule(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_move: bool = False) -> tuple[
     str, tuple[tuple[str, str], ...], list[delivery.RecoveryLead]
 ]:
-    order = next((item for item in schedule.orders if item.deal_id == deal_id), None)
+    orders = [item for item in schedule.orders if item.deal_id == deal_id]
+    if any(order.release_number for order in orders):
+        return "订单分批验收排程", tuple(
+            (f"第 {order.release_number} 批（北京时间）", _release_schedule_text(order))
+            for order in orders
+        ), []
+    order = orders[0] if orders else None
     if order and order.infeasible_slot:
         alternative = order.best_onsite_alternative()
         return "原验收时段已不可行", (

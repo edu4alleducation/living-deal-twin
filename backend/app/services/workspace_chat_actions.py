@@ -570,6 +570,8 @@ def _prepare_inspection(db, actor, workspace, deal, target, intent):
     decision = intent.inspection_decision
     if not decision:
         raise APIError(422, "action_needs_details", "请说明要记录的验收变更。")
+    if delivery.record_for(row).releases:
+        raise APIError(422, "action_needs_details", "请在商机的报价与交付中选择要更新的批次。")
     schedule = delivery.schedule(db, workspace)
     order = next((item for item in schedule.orders if item.deal_id == row.id), None)
     previous = (

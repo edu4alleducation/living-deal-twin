@@ -3166,6 +3166,19 @@
           },
           "inputs": {
             "$ref": "#/components/schemas/DeliveryInputs"
+          },
+          "release_number": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Number"
           }
         },
         "required": [
@@ -3277,6 +3290,13 @@
               }
             ]
           },
+          "releases": {
+            "items": {
+              "$ref": "#/components/schemas/DeliveryRelease"
+            },
+            "title": "Releases",
+            "type": "array"
+          },
           "reschedules": {
             "items": {
               "$ref": "#/components/schemas/Reschedule"
@@ -3299,6 +3319,64 @@
           }
         },
         "title": "DeliveryRecord",
+        "type": "object"
+      },
+      "DeliveryRelease": {
+        "additionalProperties": false,
+        "properties": {
+          "disruption": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Disruption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryInputs"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Items",
+            "type": "object"
+          },
+          "number": {
+            "maximum": 100.0,
+            "minimum": 1.0,
+            "title": "Number",
+            "type": "integer"
+          },
+          "onsite_restorations": {
+            "items": {
+              "$ref": "#/components/schemas/OnsiteRestoration"
+            },
+            "title": "Onsite Restorations",
+            "type": "array"
+          },
+          "reschedules": {
+            "items": {
+              "$ref": "#/components/schemas/Reschedule"
+            },
+            "title": "Reschedules",
+            "type": "array"
+          }
+        },
+        "required": [
+          "number",
+          "items"
+        ],
+        "title": "DeliveryRelease",
         "type": "object"
       },
       "DemoResetRequest": {
@@ -6778,6 +6856,19 @@
               }
             ],
             "title": "New Start"
+          },
+          "release_number": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Number"
           }
         },
         "required": [
@@ -6934,6 +7025,38 @@
           "title"
         ],
         "title": "RelationshipDeal",
+        "type": "object"
+      },
+      "ReleaseScheduleSetup": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "confirmation_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Document Id"
+          },
+          "replace_draft": {
+            "default": false,
+            "title": "Replace Draft",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "base_revision"
+        ],
+        "title": "ReleaseScheduleSetup",
         "type": "object"
       },
       "RenameConversation": {
@@ -7686,6 +7809,31 @@
             },
             "title": "Recovery Windows",
             "type": "array"
+          },
+          "release_items": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Items"
+          },
+          "release_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Number"
           },
           "revision": {
             "title": "Revision",
@@ -14077,6 +14225,107 @@
           }
         },
         "summary": "Update Recovery",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/releases": {
+      "post": {
+        "operationId": "enable_release_schedule_api_v1_deals__deal_id__delivery_releases_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseScheduleSetup"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Enable Release Schedule",
         "tags": [
           "delivery"
         ]

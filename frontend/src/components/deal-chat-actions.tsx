@@ -36,7 +36,7 @@ export function DealChatActions({ dealId, onMutation }: { dealId: string; onMuta
     setDetails(deal);
     setInvestigations(runs?.items ?? []);
     setDelivery(status);
-    setOrder(schedule.orders.find(item => item.deal_id === dealId));
+    setOrder(schedule.orders.find(item => item.deal_id === dealId && !item.release_number));
     setWritable(session.role !== "viewer" && deal.status === "active");
   }, [dealId]);
 
@@ -114,8 +114,10 @@ export function DealChatActions({ dealId, onMutation }: { dealId: string; onMuta
           label: "确认已收到买方接受报价的回复？",
           action: () => productApi.decideDelivery(dealId, { base_revision: delivery.revision, decision: "confirm_buyer" }),
         })}>记录买方接受</button>}
-      {writable && delivery.phase === "ongoing" &&
+      {writable && delivery.phase === "ongoing" && !delivery.record.releases?.length &&
         <button type="button" onClick={() => setEditing(true)}>填写交付条件</button>}
+      {delivery.phase === "ongoing" && Boolean(delivery.record.releases?.length) &&
+        <a href={`/twins/${dealId}?view=delivery`}>查看与安排各交付批次</a>}
       {editing && <PlanEditor order={{ deal_id: dealId, revision: delivery.revision, record: delivery.record }}
         close={() => setEditing(false)} refresh={async () => { onMutation?.(); await read(); }} />}
       {delivery.record.completion && <a

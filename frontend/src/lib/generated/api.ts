@@ -713,6 +713,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enable Release Schedule */
+        post: operations["enable_release_schedule_api_v1_deals__deal_id__delivery_releases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/delivery/risk": {
         parameters: {
             query?: never;
@@ -2917,6 +2934,8 @@ export interface components {
             /** Base Revision */
             base_revision: number;
             inputs: components["schemas"]["DeliveryInputs"];
+            /** Release Number */
+            release_number?: number | null;
         };
         /** DeliveryRecord */
         DeliveryRecord: {
@@ -2935,12 +2954,29 @@ export interface components {
             /** Quote History */
             quote_history?: components["schemas"]["QuotePacket"][];
             rejected?: components["schemas"]["Receipt"] | null;
+            /** Releases */
+            releases?: components["schemas"]["DeliveryRelease"][];
             /** Reschedules */
             reschedules?: components["schemas"]["Reschedule"][];
             /** Screening Decisions */
             screening_decisions?: {
                 [key: string]: components["schemas"]["ScreeningDecision"];
             };
+        };
+        /** DeliveryRelease */
+        DeliveryRelease: {
+            disruption?: components["schemas"]["Disruption"] | null;
+            inputs?: components["schemas"]["DeliveryInputs"] | null;
+            /** Items */
+            items: {
+                [key: string]: number;
+            };
+            /** Number */
+            number: number;
+            /** Onsite Restorations */
+            onsite_restorations?: components["schemas"]["OnsiteRestoration"][];
+            /** Reschedules */
+            reschedules?: components["schemas"]["Reschedule"][];
         };
         /** DemoResetRequest */
         DemoResetRequest: {
@@ -4085,6 +4121,8 @@ export interface components {
             decision: "buyer" | "qa" | "qa_time" | "qa_video" | "decline_qa_time" | "decline_qa_video" | "reschedule" | "restore_onsite" | "decline_video" | "reopen_video";
             /** New Start */
             new_start?: string | null;
+            /** Release Number */
+            release_number?: number | null;
         };
         /** RecoveryLead */
         RecoveryLead: {
@@ -4133,6 +4171,18 @@ export interface components {
             id: string;
             /** Title */
             title: string;
+        };
+        /** ReleaseScheduleSetup */
+        ReleaseScheduleSetup: {
+            /** Base Revision */
+            base_revision: number;
+            /** Confirmation Document Id */
+            confirmation_document_id?: string | null;
+            /**
+             * Replace Draft
+             * @default false
+             */
+            replace_draft: boolean;
         };
         /** RenameConversation */
         RenameConversation: {
@@ -4375,6 +4425,12 @@ export interface components {
             record: components["schemas"]["DeliveryRecord"];
             /** Recovery Windows */
             recovery_windows?: components["schemas"]["RecoveryWindow"][];
+            /** Release Items */
+            release_items?: {
+                [key: string]: number;
+            } | null;
+            /** Release Number */
+            release_number?: number | null;
             /** Revision */
             revision: number;
             /** Title */
@@ -6875,6 +6931,45 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SharedSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    enable_release_schedule_api_v1_deals__deal_id__delivery_releases_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReleaseScheduleSetup"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
                 };
             };
             /** @description Validation Error */

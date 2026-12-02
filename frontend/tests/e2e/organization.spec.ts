@@ -104,13 +104,11 @@ test('an archived Twin does not count as an active country relationship', async 
   await expect(page.getByText('显示 1–1 条，共 1 条')).toBeVisible();
   await expect(page.getByRole('link', { name: 'P100 工业泵 · 德国供货合作', exact: false })).toHaveCount(0);
   await expect(page.getByRole('combobox', { name: '按状态筛选' })).toHaveCount(0);
-  const stage = page.getByRole('combobox', { name: '按商业阶段筛选' });
+  const stage = page.getByRole('combobox', { name: '按阶段筛选' });
   await stage.click();
-  await expect(page.getByRole('option', { name: '售前' })).toHaveCSS('color', 'rgb(247, 206, 120)');
-  await expect(page.getByRole('option', { name: '履约中' })).toHaveCSS('color', 'rgb(139, 223, 169)');
-  await page.getByRole('option', { name: '已结束' }).click();
+  await page.getByRole('option', { name: '已关闭', exact: true }).click();
   const ended = page.getByRole('link', { name: /P100 工业泵 · 德国供货合作/ });
-  await expect(ended.getByText('已结束', { exact: true })).toHaveCSS('color', 'rgb(178, 186, 199)');
+  await expect(ended).toHaveAccessibleName(/阶段：已关闭/);
 
 });
 

@@ -56,13 +56,14 @@ type TwinDetailProps = {
   feishuUpload?: boolean;
   initialWorkflow?: boolean;
   initialDelivery?: boolean;
+  initialRelease?: number;
 };
 
 export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery, embedded = false, onInspectionReport }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void }) {
+export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery, initialRelease, embedded = false, onInspectionReport }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -82,7 +83,9 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const historyRequest = useRef(0);
   const { schedule, setSchedule, error: scheduleError, retry: retrySchedule } = useSchedule((activeTab === "commercial" || activeTab === "activity") && ongoing);
-  const currentOrder = schedule?.orders.find(order => order.deal_id === dealId);
+  const [selectedRelease, setSelectedRelease] = useState(initialRelease);
+  const deliveryOrders = schedule?.orders.filter(order => order.deal_id === dealId) ?? [];
+  const currentOrder = deliveryOrders.find(order => order.release_number === selectedRelease) ?? deliveryOrders[0];
   const panel = selectedPanel ?? "requirements";
   const currentTab = activeTab;
   const [editing, setEditing] = useState(false);
@@ -578,14 +581,21 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     </TwinOverview> : null}
     {currentTab === "commercial" ? <section className={styles.deliveryContent} aria-label="报价与交付">
       {ongoing ? <>
+        {deliveryOrders.length > 1 ? <div className="flex flex-wrap gap-2" role="group" aria-label="交付批次">
+          {deliveryOrders.map(order => <Button key={order.release_number}
+            tone={currentOrder === order ? "default" : "quiet"} aria-pressed={currentOrder === order}
+            onClick={() => { setSelectedRelease(order.release_number ?? undefined); setCalendarOpen(false); }}>
+            第 {order.release_number} 批{Object.entries(order.release_items ?? {}).map(([model, count]) => ` · ${model} × ${count}`)}
+          </Button>)}
+        </div> : null}
         {scheduleError && !schedule ? <ErrorState message={scheduleError} onRetry={retrySchedule} />
           : schedule && !currentOrder ? <EmptyState icon="calendar" title="暂无交付安排" description="这里将显示此商机的验收与运输安排。" />
-          : <DeliveryTimeline order={currentOrder} error={scheduleError} readOnly={deal.status === "archived"} onInspectionReport={onInspectionReport}
+          : <DeliveryTimeline key={currentOrder?.release_number} order={currentOrder} error={scheduleError} readOnly={deal.status === "archived"} onInspectionReport={onInspectionReport}
             refresh={async () => setSchedule(await productApi.getSchedule())}
             onShowCalendar={() => { setCalendarOpen(true); window.requestAnimationFrame(() => reveal(calendarRef.current)); }} />}
         {calendarOpen && schedule && currentOrder?.record.inputs ? <div ref={calendarRef} className={styles.calendarDisclosure}>
           <div className={styles.calendarHeading}><Button tone="quiet" aria-label="收起共享验收排程" onClick={() => setCalendarOpen(false)}>收起</Button></div>
-          <SharedBenchCalendar schedule={schedule} dealId={deal.id} onUpdate={setSchedule} readOnly={deal.status === "archived"} onSelectCurrent={() => reveal(document.getElementById("delivery-timeline-heading"))} />
+          <SharedBenchCalendar schedule={schedule} dealId={deal.id} releaseNumber={currentOrder?.release_number} onUpdate={setSchedule} readOnly={deal.status === "archived"} onSelectCurrent={() => reveal(document.getElementById("delivery-timeline-heading"))} />
         </div> : null}
       </> : null}
       {!deliveryCase.data && !deliveryCase.error ? <LoadingBlock lines={4} /> : null}

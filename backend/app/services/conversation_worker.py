@@ -311,7 +311,7 @@ def _schedule_reply(response, db=None, actor=None, workspace=None, deal=None):
         from app.services import delivery
 
         order = next(
-            (item for item in delivery.schedule(db, workspace).orders if item.deal_id == deal.id),
+            (item for item in delivery.schedule(db, workspace).orders if item.deal_id == deal.id and not item.release_number),
             None,
         )
         if order and order.assignment:
