@@ -1494,9 +1494,12 @@ function WorkingHoursSettings({ current, save }: {
   const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const titleId = useId();
+  const title = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
-    if (editing && !dialog.current?.open) dialog.current?.showModal();
+    if (!editing || !dialog.current || dialog.current.open) return;
+    dialog.current.showModal();
+    title.current?.focus({ preventScroll: true });
   }, [editing]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -1531,15 +1534,16 @@ function WorkingHoursSettings({ current, save }: {
       onClose={() => setEditing(null)}>
       {editing && <div className={styles.dayDialogFrame}>
         <div className={styles.dayDialogHeader}>
-          <h2 id={titleId} className="text-lg font-semibold text-white">验收工作时间</h2>
+          <h2 id={titleId} ref={title} tabIndex={-1} className="text-lg font-semibold text-white">验收工作时间</h2>
         </div>
         <form className="contents" onSubmit={submit}>
           <div className={`${styles.dayDialogBody} grid gap-3`}>
             <fieldset>
               <legend className="mb-2 text-sm">工作日</legend>
-              <div className="flex flex-wrap gap-3">
-                {workweekLabels.map((day, index) => <label key={day} className="flex items-center gap-1.5 text-sm">
-                  <input type="checkbox" name="weekday" value={index} defaultChecked={editing.previous.weekdays.includes(index)} />{day}
+              <div className="flex flex-wrap gap-2">
+                {workweekLabels.map((day, index) => <label key={day} className={styles.workdayOption}>
+                  <input type="checkbox" name="weekday" value={index} defaultChecked={editing.previous.weekdays.includes(index)} />
+                  <span><span aria-hidden="true">✓</span>{day}</span>
                 </label>)}
               </div>
             </fieldset>

@@ -967,7 +967,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(page.getByRole('dialog').getByText('当天没有验收时段。')).toBeVisible();
 });
 
-test('editing working hours refreshes the offered inspection windows', async ({ page }) => {
+test('editing working hours refreshes the offered inspection windows', async ({ page, browserName }) => {
   await page.clock.install({ time: new Date('2026-12-02T09:00:00+08:00') });
   const evening = { label: '傍晚', start: '2026-12-03T18:00:00+08:00', end: '2026-12-03T19:00:00+08:00' };
   const defaults = { timezone: 'Asia/Shanghai', weekdays: [0, 1, 2, 3, 4], starts_at: '09:00', ends_at: '19:00' };
@@ -991,6 +991,11 @@ test('editing working hours refreshes the offered inspection windows', async ({ 
   await expect(page.getByText('周一、周二、周三、周四、周五 · 09:00–19:00 · Asia/Shanghai')).toBeHidden();
   await edit.click();
   await expect(editor).toBeVisible();
+  await expect(editor.getByRole('heading', { name: '验收工作时间' })).toBeFocused();
+  await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
+  const monday = editor.getByRole('checkbox', { name: '周一' });
+  await expect(monday).toBeFocused();
+  await expect(monday.locator('..').getByText('周一')).toHaveCSS('outline-style', 'solid');
   await editor.getByRole('checkbox', { name: '周四' }).uncheck();
   await editor.getByLabel('开始时间').fill('10:00');
   await page.keyboard.press('Escape');

@@ -874,6 +874,52 @@
   border-bottom: 1px solid var(--line);
 }
 
+.workdayOption {
+  position: relative;
+  display: inline-flex;
+  font-size: .875rem;
+}
+
+.workdayOption > input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.workdayOption > span {
+  display: flex;
+  min-height: 2.25rem;
+  align-items: center;
+  gap: .25rem;
+  padding-inline: .55rem;
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+  color: var(--muted);
+}
+
+.workdayOption > span > span {
+  visibility: hidden;
+}
+
+.workdayOption > input:checked + span {
+  border-color: #58b1ff70;
+  background: #58b1ff20;
+  color: #e2f1ff;
+}
+
+.workdayOption > input:checked + span > span {
+  visibility: visible;
+}
+
+.workdayOption > input:focus-visible + span {
+  outline: 2px solid var(--blue, #58b1ff);
+  outline-offset: 2px;
+}
+
 .dayDialogFooter {
   justify-content: flex-end;
   border-top: 1px solid var(--line);
