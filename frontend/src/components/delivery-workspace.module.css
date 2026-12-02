@@ -743,30 +743,21 @@
   outline-offset: -2px;
 }
 
-.dayHeading,
-.availabilityLegend,
+.dayCell[data-muted="true"]:not([aria-current="date"]) {
+  background: rgb(176 185 198 / 0.06);
+}
+
+.dayCell[data-muted="true"]:not([aria-current="date"]):hover {
+  background: rgb(176 185 198 / 0.12);
+}
+
+.dayCell[data-muted="true"] .dayDate {
+  color: #a1a9b6;
+}
+
 .dayAvailability {
   display: flex;
   align-items: center;
-  gap: .35rem;
-}
-
-.availabilityDot {
-  flex: 0 0 .4rem;
-  width: .4rem;
-  height: .4rem;
-  border-radius: 50%;
-  background: #80cdb0;
-}
-
-.availabilityLegend {
-  margin-inline-start: auto;
-  color: var(--muted);
-  font-size: .75rem;
-  white-space: nowrap;
-}
-
-.dayAvailability {
   flex-wrap: wrap;
   gap: .35rem .6rem;
   margin: 0;
@@ -774,7 +765,7 @@
 }
 
 .dayAvailability:has(+ ul) { margin-bottom: .75rem; }
-.dayAvailability > span:not(.availabilityDot) { color: var(--muted); }
+.dayAvailability > span { color: var(--muted); }
 
 .dayDate {
   padding: .125rem .25rem;

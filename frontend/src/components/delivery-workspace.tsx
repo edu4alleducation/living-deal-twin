@@ -1421,7 +1421,6 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
       <p id={rangeId} className={styles.monthTitle} role="status">{monthName.format(new Date(monthStart))}</p>
       <Button type="button" tone="quiet" aria-label="下个月" onClick={() => setMonthStart(day => shiftMonth(day, 1))}>→</Button>
       {timeZone !== "Asia/Shanghai" && <span className="text-xs text-slate-300">{timeZone}</span>}
-      {hours && <span className={styles.availabilityLegend}><span className={styles.availabilityDot} />可排程</span>}
     </div>
     <div className={styles.calendarGrid}>
       <div className={styles.dayGrid} role="group" aria-label="月度验收日历" aria-describedby={rangeId}
@@ -1442,11 +1441,9 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
           const summary = [confirmed ? `${confirmed} 项验收` : "", held ? `${held} 个暂留时段` : "", status].filter(Boolean).join("，");
           return <button key={day} type="button" aria-current={day === today ? "date" : undefined}
             aria-haspopup="dialog" aria-label={summary ? `${dateLabel}，${summary}` : `${dateLabel}，无排程`} onClick={() => openDay(day)}
+            data-muted={day < today || Boolean(status && status !== "可排程") || undefined}
             className={styles.dayCell}>
-            <span className={styles.dayHeading}>
-              <time dateTime={day} className={styles.dayDate}>{date}</time>
-              {status === "可排程" && <span aria-hidden="true" className={styles.availabilityDot} />}
-            </span>
+            <time dateTime={day} className={styles.dayDate}>{date}</time>
             {bookings.slice(0, 2).map(({ slot, order }) => {
               const status = scheduleStatus(order);
               const buyer = buyerLabel(order.title);
@@ -1472,7 +1469,6 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
         </header>
         <div className={styles.dayDialogBody}>
           {selectedAvailability && <p role="status" className={styles.dayAvailability}>
-            {selectedAvailability === "可排程" && <span aria-hidden="true" className={styles.availabilityDot} />}
             {selectedAvailability}
             {hours && selectedAvailability !== "休息日" && !selectedUnavailable &&
               <span>工作时间 {hours.starts_at}–{hours.ends_at}</span>}

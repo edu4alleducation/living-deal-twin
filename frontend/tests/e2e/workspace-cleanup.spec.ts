@@ -121,13 +121,12 @@ test("calendar highlights today and uses the available screen height", async ({ 
   expect((await previous.boundingBox())!.x - (await grid.boundingBox())!.x).toBeLessThan(15);
   const today = grid.locator('button[aria-current="date"]');
   await expect(today).toHaveCount(1);
-  const colors = await grid.locator("button").evaluateAll(buttons => buttons.map(button => ({
-    today: button.getAttribute("aria-current") === "date", color: getComputedStyle(button).backgroundColor,
-  })));
-  const normal = colors.filter(day => !day.today).map(day => day.color);
-  expect(new Set(normal).size).toBe(1);
-  const brightness = (color: string) => (color.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number).reduce((a, b) => a + b, 0);
-  expect(brightness(colors.find(day => day.today)!.color)).toBeGreaterThan(brightness(normal[0]) + 10);
+  const openDay = grid.getByRole("button", { name: /11\/30.*可排程/ });
+  const restDay = grid.getByRole("button", { name: /11\/28.*休息日/ });
+  const background = (locator: typeof today) => locator.evaluate(element => getComputedStyle(element).backgroundColor);
+  expect(await background(restDay)).not.toBe(await background(openDay));
+  expect(await background(today)).not.toBe(await background(openDay));
+  await expect(page.getByText("可排程", { exact: true })).toHaveCount(0);
   const gridBounds = (await grid.boundingBox())!;
   expect(gridBounds.height).toBeGreaterThan(540);
   expect(gridBounds.y + gridBounds.height).toBeLessThan(884);
