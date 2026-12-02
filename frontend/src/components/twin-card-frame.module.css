@@ -1,0 +1,26 @@
+.frame {
+  position: relative;
+  min-width: 0;
+  filter: drop-shadow(0 0 4px rgb(74 159 218 / .32));
+}
+
+.frame::before,
+.frame::after {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: -10px;
+  left: -10px;
+  width: 80px;
+  height: 80px;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 80' fill='none'%3E%3Cpath d='M6 56V22A16 16 0 0 1 22 6H56' stroke='%23309ce5' stroke-width='2.5' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat;
+}
+
+.frame::after {
+  top: auto;
+  left: auto;
+  right: -10px;
+  bottom: -10px;
+  transform: rotate(180deg);
+}

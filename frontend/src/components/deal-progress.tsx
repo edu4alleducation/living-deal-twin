@@ -10,6 +10,7 @@ import type { components } from "@/lib/generated/api";
 import type { Activity, DealDetail } from "@/lib/product-api/types";
 
 import styles from "./deal-progress.module.css";
+import frameStyles from "./twin-card-frame.module.css";
 
 type Schemas = components["schemas"];
 type Milestone = ProgressNode & { groupedActivities?: Activity[] };
@@ -48,18 +49,18 @@ function ProgressConnections({ path, groups }: { path: ProgressNode[]; groups: T
     const buttons = new Map(Array.from(root.querySelectorAll<HTMLElement>("[data-progress-id]")).map(button => [button.dataset.progressId, button]));
     const lines = root.querySelectorAll<SVGPathElement>("[data-progress-edge]");
     const measure = () => {
-      const bounds = layer.getBoundingClientRect();
+      // Marker rectangles include CSS zoom; SVG paths use their local coordinates.
+      const transform = layer.getScreenCTM()?.inverse();
+      if (!transform) return;
       const positions = new Map(Array.from(buttons, ([id, button]) => {
         const marker = button.querySelector<HTMLElement>("[data-progress-dot]");
         if (!marker) return [id, null] as const;
         const markerBounds = marker.getBoundingClientRect();
         const parentBounds = button.closest<HTMLElement>("[data-progress-body]")?.getBoundingClientRect()
           ?? button.getBoundingClientRect();
-        return [id, {
-          x: markerBounds.x + markerBounds.width / 2 - bounds.x,
-          y: markerBounds.y + markerBounds.height / 2 - bounds.y,
-          bottom: parentBounds.bottom - bounds.y,
-        }] as const;
+        const center = new DOMPoint(markerBounds.x + markerBounds.width / 2, markerBounds.y + markerBounds.height / 2).matrixTransform(transform);
+        const bottom = new DOMPoint(0, parentBounds.bottom).matrixTransform(transform);
+        return [id, { x: center.x, y: center.y, bottom: bottom.y }] as const;
       }).filter((entry): entry is [string | undefined, { x: number; y: number; bottom: number }] => Boolean(entry[0] && entry[1])));
       lines.forEach((line, index) => {
         const edge = edges[index];
@@ -325,7 +326,7 @@ export function DealProgress({
   return <section aria-labelledby={headingId} className={styles.progress}>
     <h2 id={headingId} className={styles.heading}>商机进展</h2>
     {error ? <ErrorState message={error} onRetry={onRetry} /> : null}
-    {loading && items.length === 0 ? <LoadingBlock lines={4} /> : <div className={styles.route}>
+    {loading && items.length === 0 ? <LoadingBlock lines={4} /> : <div className={frameStyles.frame}><div className={styles.route}>
       <ProgressConnections path={path} groups={groups} />
       {groups.length > 0 ? <ol className={styles.path} aria-label="时间日志" role="list">
         {visibleGroups.map(group => {
@@ -342,7 +343,7 @@ export function DealProgress({
         })}
       </ol> : <p className={styles.empty}>暂时没有进展记录。</p>}
       {hasMore ? <div className={styles.loadMore}><Button tone="quiet" disabled={loading} onClick={onLoadMore}>{loading ? "正在读取…" : "加载更早记录"}</Button></div> : null}
-    </div>}
+    </div></div>}
   </section>;
 }
 

@@ -1,6 +1,13 @@
 .page {
   position: relative;
 }
+/* Match the approved Chrome 110% composition at the browser's default zoom. */
+:global(.twin-detail-shell):has(.page:not(.embedded)) {
+  --twin-viewport-height: calc(100dvh / 1.1);
+  --twin-viewport-width: calc(100vw / 1.1);
+  min-height: var(--twin-viewport-height);
+  zoom: 1.1;
+}
 .toolbar {
   display: flex;
   align-items: center;
@@ -158,7 +165,7 @@
 /* Keep the Twin context in view; each active tab owns its scrolling. */
 :global(.signal-main):has(> .page:not(.embedded)) {
   box-sizing: border-box;
-  height: 100dvh;
+  height: var(--twin-viewport-height, 100dvh);
   min-height: 0;
   padding-bottom: 24px;
   overflow: hidden;
@@ -180,22 +187,23 @@
   overscroll-behavior-y: contain;
   scrollbar-width: thin;
   scrollbar-color: rgb(138 162 190 / .45) transparent;
-  padding: 0 8px 20px 0;
+  padding: 0 8px 20px 6px;
+  margin-left: -6px;
   scroll-padding-block: 16px;
 }
 .embedded .tabContent { overflow: visible; }
 
-/* The approved overview keeps its buyer identity with the Twin heading. */
-.overviewPage > .heading { gap: 8px 20px; margin-bottom: 12px; padding-bottom: 15px; }
-.overviewPage > .detailNav { margin-bottom: 20px; }
-.overviewPage > .tabContent { padding-right: 0; padding-bottom: 0; }
+/* Every tab keeps the same buyer identity and Twin heading geometry. */
+.page > .heading { gap: 8px 20px; margin-bottom: 12px; padding-bottom: 15px; }
+.page > .detailNav { margin-bottom: 20px; }
+.overviewPage > .tabContent { padding: 0; margin-left: 0; }
 
 /* Overview owns the document flow; commercial and activity keep their tab scroll. */
 :global(.signal-main):has(> .overviewPage:not(.embedded)) {
   width: calc(100% - var(--content-offset));
   height: auto;
   min-width: 0;
-  min-height: 100dvh;
+  min-height: var(--twin-viewport-height, 100dvh);
   overflow: visible;
 }
 .overviewPage:not(.embedded) {
@@ -217,8 +225,8 @@
   overscroll-behavior: auto;
 }
 @media (min-width: 1251px) {
-  :global(.signal-main):has(> .overviewPage:not(.embedded)) { padding-left: 44px; padding-right: 26px; padding-top: 18px; }
+  :global(.signal-main):has(> .page:not(.embedded)) { padding-left: 44px; padding-right: 26px; padding-top: 18px; }
 }
 
-.overviewPage > .heading h1 { font-size: 24px; }
-.overviewPage > .detailNav button { font-size: 14px; }
+.page > .heading h1 { font-size: 24px; }
+.page > .detailNav button { font-size: 14px; }

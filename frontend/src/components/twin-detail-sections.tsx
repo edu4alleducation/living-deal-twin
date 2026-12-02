@@ -586,7 +586,7 @@ function usePreviewCapacity(maximum: number, rowHeight: number, reservedHeight: 
     if (!element) return;
     const measure = () => {
       const compact = window.matchMedia("(max-width: 960px)").matches;
-      const available = element.getBoundingClientRect().height;
+      const available = element.clientHeight;
       const allFit = maximum * rowHeight <= available;
       setLimit(compact ? Math.min(maximum, 3) : allFit ? maximum : Math.max(1, Math.min(maximum, Math.floor((available - reservedHeight) / rowHeight))));
       setMeasurement(current => current + 1);
@@ -733,15 +733,16 @@ function useCircleFlow(ref: RefObject<HTMLDivElement | null>, version: string, s
       const circle = hub.getBoundingClientRect();
       const centerX = circle.left + circle.width / 2;
       const centerY = circle.top + circle.height / 2;
-      const radius = circle.width / 2 + 14;
       const rootBounds = root.getBoundingClientRect();
+      const scale = rootBounds.width / Math.max(root.offsetWidth, 1);
+      const radius = circle.width / 2 + 14 * scale;
       const desktop = window.matchMedia("(min-width: 961px)").matches;
       for (const row of rows) {
         const bounds = row.getBoundingClientRect();
         const distanceY = Math.max(bounds.top - centerY, centerY - bounds.bottom, 0);
         const extent = Math.sqrt(Math.max(0, radius * radius - distanceY * distanceY));
         const inset = desktop && distanceY < radius
-          ? Math.max(0, Math.ceil(side === "left" ? centerX + extent + 10 - rootBounds.left : rootBounds.right - (centerX - extent - 10))) : 0;
+          ? Math.max(0, Math.ceil((side === "left" ? centerX + extent + 10 * scale - rootBounds.left : rootBounds.right - (centerX - extent - 10 * scale)) / scale)) : 0;
         row.style.setProperty("--circle-inset", `${inset}px`);
       }
     };

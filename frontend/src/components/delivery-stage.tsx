@@ -11,6 +11,7 @@ import { displayBusinessText } from "@/lib/deal-presentation";
 import type { components } from "@/lib/generated/api";
 
 import styles from "./delivery-stage.module.css";
+import frameStyles from "./twin-card-frame.module.css";
 
 type Schemas = components["schemas"];
 type Order = Schemas["ScheduledOrder"];
@@ -237,10 +238,10 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
   if (!order || !record) {
     return <div className={styles.stage}>
       {heading}
-      <section className={styles.panel} aria-labelledby="delivery-timeline-heading">
+      <div className={frameStyles.frame}><section className={styles.panel} aria-labelledby="delivery-timeline-heading">
         <h2 id="delivery-timeline-heading" className={styles.panelTitle}>验收与交付安排</h2>
         <p className={error ? styles.error : styles.emptyState} role={error ? "alert" : undefined}>{error || "正在读取交付安排…"}</p>
-      </section>
+      </section></div>
     </div>;
   }
 
@@ -287,7 +288,7 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
 
   return <div className={styles.stage}>
     {heading}
-    <section className={styles.panel} aria-labelledby="delivery-timeline-heading">
+    <div className={frameStyles.frame}><section className={styles.panel} aria-labelledby="delivery-timeline-heading">
       <header className={styles.panelHeader}>
         <div>
           <h2 id="delivery-timeline-heading" className={styles.panelTitle}>验收与交付安排</h2>
@@ -393,6 +394,6 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
         {arrivalContent ? <div className={styles.detailSlot}>{arrivalContent}</div> : null}
         {constraintIssue?.action === "manage" && onShowCalendar ? <div className={styles.detailActions}><button type="button" className={styles.detailLink} onClick={() => onShowCalendar("manage", dayKey(constraintIssue.date))}>{constraintIssue.actionLabel}</button></div> : null}
       </section> : null}
-    </section>
+    </section></div>
   </div>;
 }

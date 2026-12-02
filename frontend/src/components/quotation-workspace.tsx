@@ -16,6 +16,7 @@ import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealDetail, Finding, Job, Requirement, RequirementReview } from "@/lib/product-api/types";
 
 import styles from "./quotation-workspace.module.css";
+import frameStyles from "./twin-card-frame.module.css";
 
 type Schemas = components["schemas"];
 type DeliveryCase = Schemas["DeliveryCase"];
@@ -403,7 +404,7 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
   return <>
     <section className={styles.workspace} aria-label="报价与交付">
       <header className={styles.workspaceHeader}><h2>报价与交付</h2><span className={styles.phase}>{data.phase === "review" ? "报价阶段" : data.phase === "awaiting_buyer" ? "待买方确认" : data.phase === "ongoing" ? "履约中" : data.phase === "completed" ? "已完成" : "已结束"}</span></header>
-      <div className={styles.masterDetail}>
+      <div className={frameStyles.frame}><div className={styles.masterDetail}>
         <section className={styles.taskPane} aria-label="报价核验任务">
           {(["pending", "processing", "completed"] as TaskGroup[]).map(group => {
             const groupTasks = tasks.filter(task => task.group === group);
@@ -419,7 +420,7 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
           })}
         </section>
         <section className={styles.detailPane} aria-label="核验详情" aria-live="polite">{selectedTask ? <TaskDetail key={selectedTask.id} task={selectedTask} deal={deal} data={data} state={state} canReview={canReview} canUpload={canUpload} canTradeReview={canTradeReview} canApprove={canScreeningApprove} canReject={canApprove} canAcceptRisk={canAcceptRisk} busyAction={busyAction} localBusy={localBusy} onEvidence={onEvidence} onReviewRequirement={onReviewRequirement} onUploadRequirement={onUploadRequirement} onTransition={onTransition} onScreeningApprove={approveScreening} onRiskAccept={acceptRisk} onRejectDeal={rejectDeal} /> : <div className={styles.emptyDetail}><p className={styles.muted}>{tasks.length ? "选择一项查看详情。" : "当前没有报价事项。"}</p></div>}</section>
-      </div>
+      </div></div>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
     </section>
     <ApprovalRow data={data} documents={deal.documents} sessionId={session?.user.id} displayName={session?.user.display_name} canApprove={canApprove} canConfirm={canConfirm} busy={localBusy !== null} onApprove={approveQuote} onConfirm={confirmBuyer} error={error} />

@@ -490,7 +490,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       <header className={styles.heading}>
         <h1>{deal.title}</h1>
         <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
-        {currentTab === "overview" ? <TwinCounterparty deal={deal} /> : null}
+        <TwinCounterparty deal={deal} />
       </header>
     </>}
     <nav className={styles.detailNav} aria-label="商机详情">
