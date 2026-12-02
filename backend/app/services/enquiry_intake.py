@@ -140,7 +140,7 @@ def evaluate_rules(
                 industries=industries,
             )
         checks = researched
-    for industry in (None,) if scope_incomplete or not industries else sorted(industries):
+    for industry in sorted(industries) or [None]:
         for check in compliance_library.learned_rule_checks(
             db,
             provider,
@@ -276,7 +276,8 @@ def reassess_deal_rules(
             _persist_trade_check(db, deal, check, input_evidence=evidence)
             changed = True
             continue
-        if check.kind == compliance_library.RESEARCH_COVERAGE or parsed is not None:
+        retry_updates_scope = check.key == compliance_library.SCOPE_CHECK and finding.status == "unresolved"
+        if check.key == compliance_library.RESEARCH_COVERAGE or retry_updates_scope or parsed is not None:
             if finding.status != check.status or finding.explanation != check.text:
                 changed = True
                 finding = replace_finding(
@@ -310,22 +311,19 @@ def reassess_deal_rules(
                         )
                     )
     check_keys = {check.key for check in checks}
-    if parsed and evidence and compliance_library.SCOPE_CHECK not in check_keys:
+    scope_key = compliance_library.SCOPE_CHECK
+    scope_confirmed = scope_key not in check_keys and db.get(ComplianceLibrary, "baseline:v1") is not None
+    scope = current.get(scope_key)
+    if scope_confirmed and scope and scope.status != "met":
+        changed = True
+        replace_finding(
+            db, deal, scope, status="met", explanation="合规适用范围｜已按当前供货和产品资料核对。",
+            added_evidence=(evidence.id, "supports") if evidence else None,
+        )
+    if parsed and evidence and scope_confirmed:
         for key, previous in current.items():
-            if key in check_keys:
-                continue
-            if key == compliance_library.SCOPE_CHECK and previous.status != "met":
-                changed = True
-                replace_finding(
-                    db,
-                    deal,
-                    previous,
-                    status="met",
-                    explanation="合规适用范围｜已根据修订文件确认。",
-                    added_evidence=(evidence.id, "supports"),
-                )
-            elif (
-                key.startswith(compliance_library.CATALOGUE_CHECK_PREFIX)
+            if (
+                key not in check_keys and key.startswith(compliance_library.CATALOGUE_CHECK_PREFIX)
                 and previous.status != "not_applicable"
             ):
                 title = previous.explanation.partition("｜")[0]

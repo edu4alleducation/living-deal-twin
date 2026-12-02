@@ -1898,3 +1898,72 @@ def test_worker_recovers_incomplete_deals_without_a_website_upload(webhooks, mon
         [job] = db.scalars(select(CaseJob).where(CaseJob.kind == compliance_retry.KIND))
         assert job.status == "completed" and job.related_document_id is None
         assert db.get(Deal, checked_id).revision == 1
+
+
+@pytest.mark.parametrize(("industry", "expected"), [
+    (None, {"Location rule"}), ("machinery", {"Location rule", "Machinery rule"}),
+    ("electrical", {"Location rule", "Electrical rule"}),
+])
+def test_compliance_intake_links_saved_rules_to_supported_scope(webhooks, industry, expected):
+    from app.db.models import ComplianceLibrary, Company
+    from app.services.enquiry_intake import evaluate_rules
+
+    *_, sessions = webhooks
+
+    class OfflineClassifier:
+        def analysis_ready(self):
+            return False
+
+    with sessions.begin() as db:
+        _seed_compliance_baseline(db)
+        deal, product = setup_deal(db)
+        db.get(Company, deal.manufacturer_company_id).jurisdiction = "CN"
+        product.attributes_json = {"industry": industry} if industry else {}
+        for index, (topic, country, sector) in enumerate([
+            ("Location rule", "DE", None), ("Machinery rule", "DE", "machinery"),
+            ("Electrical rule", "DE", "electrical"), ("Other market rule", "SG", None),
+        ]):
+            db.add(ComplianceLibrary(
+                id=f"scope-selection:{index}", workspace_id=deal.workspace_id, kind="learned",
+                payload={"topic": topic, "jurisdiction": country, "industry": sector,
+                         "zhihu_url": f"https://www.zhihu.com/question/{1002000 + index}"},
+            ))
+        db.flush()
+        checks = evaluate_rules(
+            db, OfflineClassifier(), deal.workspace_id, [], None, origin="China", destination="Germany",
+            models=[product], scope_incomplete=False, product=product.name, passage="P100 industrial pump",
+        )
+        linked = {check.text.partition("｜")[0] for check in checks if check.key.startswith("compliance_followup_")}
+        assert linked == expected
+        assert ("合规适用范围" in {check.text.partition("｜")[0] for check in checks}) is (industry is None)
+
+
+def test_compliance_retry_updates_scope_after_catalogue_industry_becomes_known(webhooks):
+    from app.db.models import Company, Opportunity
+    from app.integrations.compliance_library import RESEARCH_COVERAGE, SCOPE_CHECK
+    from app.services.enquiry_intake import reassess_deal_rules
+
+    *_, sessions = webhooks
+
+    class Provider:
+        def analysis_ready(self):
+            return False
+
+        def zhihu(self, *_args):
+            return ProviderResult("zhihu", "no_results", "", utc_now(), [])
+
+    with sessions.begin() as db:
+        _seed_compliance_baseline(db)
+        deal, product = setup_deal(db, checks=[
+            Check(RESEARCH_COVERAGE, RESEARCH_COVERAGE, "unresolved", "Retry research"),
+            Check(SCOPE_CHECK, "compliance_discovery_followup", "unresolved", "合规适用范围｜待确认行业。"),
+        ])
+        deal.product_id = product.id
+        db.get(Company, deal.manufacturer_company_id).jurisdiction = "CN"
+        db.get(Opportunity, deal.opportunity_id).market = "Germany"
+        product.attributes_json = {"industry": "machinery"}
+        db.flush()
+        assert reassess_deal_rules(db, deal, Provider(), enquiry_text="P100 pump", retry_incomplete_only=True)
+        view = case_view(db, deal)
+        assert "确认合规适用范围" not in view.blockers
+        assert any("进口申报与 EORI" in label for label in view.blockers)

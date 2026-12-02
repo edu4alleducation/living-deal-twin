@@ -659,7 +659,7 @@ def learned_rule_checks(
         jurisdiction = market_key(rule.get("jurisdiction") or "").upper()
         if not jurisdiction or (jurisdiction not in markets and not (jurisdiction == "EU" and markets & EU)):
             continue
-        if rule.get("industry") and industry and name_key(rule["industry"]) != name_key(industry):
+        if rule.get("industry") and name_key(rule["industry"]) != name_key(industry or ""):
             continue
         title = " ".join((rule.get("topic") or rule.get("title") or "").split()).replace("｜", " ")
         url = rule.get("zhihu_url")
