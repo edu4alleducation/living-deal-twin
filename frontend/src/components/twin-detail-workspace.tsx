@@ -4,12 +4,11 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 
-import { Dropdown } from "@/components/dropdown";
 import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { DeliveryWorkflow, useDeliveryCase, useSchedule } from "@/components/delivery-workspace";
 import { ApiError, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
-import type { Action, Claim, DealDetail, Evidence, Job, Requirement, RequirementReview, Stage, VersionedSubject } from "@/lib/product-api/types";
+import type { Action, Claim, DealDetail, Evidence, Job, Requirement, RequirementReview, VersionedSubject } from "@/lib/product-api/types";
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
 import { DeliveryStage } from "@/components/delivery-stage";
@@ -18,9 +17,9 @@ import { InspectionScheduleDrawer } from "@/components/inspection-schedule-drawe
 import { DeliveryCompletion } from "@/components/delivery-completion";
 
 import { DealProgress } from "@/components/deal-progress";
-import { TwinOverview, type TwinPanel } from "@/components/twin-overview";
-import { getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
-import { displayBusinessText, getDetailNextStep } from "@/lib/deal-presentation";
+import { TwinCounterparty, TwinOverview, type TwinPanel } from "@/components/twin-overview";
+import { getTwinOverviewCounts, sectionForFinding, TwinSection, type TwinPreviewSelection } from "@/components/twin-detail-sections";
+import { getDetailNextStep } from "@/lib/deal-presentation";
 import { useWorkspaceChat } from "@/components/workspace-chat";
 import styles from "./twin-detail-workspace.module.css";
 
@@ -34,20 +33,6 @@ function reveal(element: HTMLElement | null) {
 
 function claimKindLabel(kind: Claim["kind"]) {
   return ({ legal_identifier: "法律标识", product_spec: "产品规格", test_result: "测试结果", certification: "认证证书", delivery_reference: "交付记录" } as Record<Claim["kind"], string>)[kind];
-}
-
-function jobStatusLabel(status: Job["status"]) {
-  return ({ queued: "排队中", running: "处理中", needs_review: "待复核", succeeded: "已完成", failed: "失败" } as Record<Job["status"], string>)[status];
-}
-
-function stageOptions(): Array<{ value: Stage; label: string }> {
-  return [
-    { value: "evaluating", label: "评估中" },
-    { value: "preparing_quote", label: "准备报价" },
-    { value: "negotiating", label: "谈判中" },
-    { value: "won", label: "已赢单" },
-    { value: "lost", label: "已失单" },
-  ];
 }
 
 type TwinDetailProps = {
@@ -94,14 +79,8 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const currentOrder = deliveryOrders.find(order => order.release_number === selectedRelease) ?? deliveryOrders[0];
   const panel = selectedPanel ?? "requirements";
   const currentTab = activeTab;
-  const [editing, setEditing] = useState(false);
-  const [draftTitle, setDraftTitle] = useState("");
-  const [draftStage, setDraftStage] = useState<Stage>("evaluating");
-  const [saving, setSaving] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [toast, setToast] = useState<string | null>(null);
   const [job, setJob] = useState<Job | null>(null);
-  const [jobMessage, setJobMessage] = useState<string | null>(null);
   const [claims, setClaims] = useState<Claim[]>([]);
   const [claimsLoading, setClaimsLoading] = useState(false);
   const [reviewClaimId, setReviewClaimId] = useState<string | null>(null);
@@ -118,7 +97,9 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const tabBodyRef = useRef<HTMLDivElement>(null);
   const [calendarRequest, setCalendarRequest] = useState<{ mode: "day" | "manage"; date?: string } | null>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
-  const selectSection = useCallback((section: TwinPanel, options?: { reveal?: boolean }) => {
+  const [sectionSelection, setSectionSelection] = useState<TwinPreviewSelection>();
+  const selectSection = useCallback((section: TwinPanel, options?: { reveal?: boolean; selection?: TwinPreviewSelection }) => {
+    setSectionSelection(options?.selection);
     setPanel(section === "actions" ? "evidence" : section);
     setActiveTab(section === "activity" ? "activity" : section === "delivery" ? "commercial" : "overview");
     if (options?.reveal !== false && window.matchMedia("(max-width: 960px)").matches) {
@@ -128,7 +109,6 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       });
     }
   }, []);
-
   useEffect(() => {
     if (tabBodyRef.current) tabBodyRef.current.scrollTop = 0;
   }, [activeTab]);
@@ -140,8 +120,6 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       setDeal(current => current?.id === result.id && current.revision > result.revision ? current : result);
       const findingSection = initialEvidence ? "evidence" : initialRequirements ? "requirements" : sectionForFinding(result, initialFinding);
       if (findingSection) selectSection(findingSection);
-      setDraftTitle(result.title);
-      setDraftStage(result.commercial_stage);
       setError(null);
       setLoading(false);
     }).catch((reason: unknown) => {
@@ -153,7 +131,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   }, [dealId, initialFinding, initialEvidence, initialRequirements, reloadToken, selectSection, dealCacheVersion]);
 
   useEffect(() => {
-    if (!sessionState.session || editing || saving || busyAction !== null) return;
+    if (!sessionState.session || busyAction !== null) return;
     let cancelled = false;
     let checking = false;
     async function checkRevision() {
@@ -180,7 +158,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       window.removeEventListener("focus", checkRevision);
       document.removeEventListener("visibilitychange", checkRevision);
     };
-  }, [dealId, deal?.revision, sessionState.session, editing, saving, busyAction]);
+  }, [dealId, deal?.revision, sessionState.session, busyAction]);
 
   const historyRevision = deal?.revision;
   useEffect(() => {
@@ -221,21 +199,19 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     }
   }
 
-  const loadDeal = useCallback(async () => {
+  const loadDeal = useCallback(async (showError = true) => {
     try {
       const result = await productApi.getDeal(dealId);
       setDeal(current => current?.id === result.id && current.revision > result.revision ? current : result);
-      setDraftTitle(result.title);
-      setDraftStage(result.commercial_stage);
       setError(null);
       return result;
     } catch (reason) {
-      setError(apiMessage(reason, "Twin 暂时无法读取，请重试。"));
+      if (showError) setError(apiMessage(reason, "Twin 暂时无法读取，请重试。"));
       return null;
     } finally {
       setLoading(false);
     }
-  }, [dealId, setDraftTitle, setDraftStage]);
+  }, [dealId]);
 
   const loadClaims = useCallback(async () => {
     setClaimsLoading(true);
@@ -244,92 +220,68 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       setClaims(result.items);
       if (result.items.length) window.requestAnimationFrame(() => reveal(reviewRef.current));
     } catch (reason) {
-      setToast(apiMessage(reason, "待复核事实暂时无法读取。"));
+      setError(apiMessage(reason, "待复核事实暂时无法读取。"));
     } finally {
       setClaimsLoading(false);
     }
-  }, [dealId, setClaims, setToast]);
+  }, [dealId]);
 
-  const refreshAfterJob = useCallback(async (message: string) => {
-    const result = await loadDeal();
+  const refreshAfterJob = useCallback(async () => {
+    await loadDeal();
     setJob(null);
-    setJobMessage(null);
     setReviewClaimId(null);
     setClaims([]);
-    if (result) setToast(message);
-  }, [loadDeal, setReviewClaimId, setClaims, setToast]);
+  }, [loadDeal]);
 
-  const pollJob = useCallback(async (jobId: string, completed = "Twin 已更新，相关判断与行动已重新读取。", stayInDelivery = false) => {
+  const pollJob = useCallback(async (jobId: string, stayInDelivery = false, quiet = false) => {
     setJob(null);
-    setJobMessage("正在处理最新变化…");
     for (let attempt = 0; attempt < 24; attempt += 1) {
       if (document.hidden) { await new Promise<void>((resolve) => window.setTimeout(resolve, 2000)); attempt -= 1; continue; }
       try {
         const next = await productApi.getJob(jobId);
-        setJob(next);
+        if (!quiet) setJob(next);
         if (next.status === "needs_review") {
           if (next.document_id || nativeEvidence) {
             const result = await loadDeal();
             setJob(null);
-            setJobMessage(null);
-            if (result) {
-              setReviewDocumentId(next.document_id ?? null);
-              if (stayInDelivery) {
-                setActiveTab("commercial");
-                setToast("PDF 已上传，可在到货详情中复核。");
-              } else {
-                selectSection("evidence");
-                setToast("PDF 已上传，请在证据档案中复核。");
-              }
-            }
+            if (!result) return;
+            setReviewDocumentId(next.document_id ?? null);
+            if (stayInDelivery) setActiveTab("commercial");
+            else selectSection("evidence");
             return;
           }
-          setJobMessage("解析完成，等待你复核一条提议事实。");
           selectSection("actions");
           await loadClaims();
           return;
         }
         if (next.status === "succeeded") {
-          await refreshAfterJob(completed);
+          await refreshAfterJob();
           return;
         }
         if (next.status === "failed") {
-          setJobMessage(next.error ?? "后台任务未能完成，请查看错误后重试。");
+          setJob(null);
+          setError(next.error ?? "后台任务未能完成，请查看错误后重试。");
           return;
         }
       } catch (reason) {
-        setJobMessage(apiMessage(reason, "暂时无法读取任务状态。"));
+        setJob(null);
+        setError(apiMessage(reason, "暂时无法读取任务状态。"));
         return;
       }
       await new Promise<void>((resolve) => window.setTimeout(resolve, 2000));
     }
-    setJobMessage("任务仍在后台处理，稍后可以再次打开本 Twin 查看结果。");
-  }, [loadClaims, loadDeal, nativeEvidence, refreshAfterJob, selectSection, setReviewDocumentId, setToast]);
-
-  async function saveEdits() {
-    if (!deal || !draftTitle.trim()) return;
-    setSaving(true);
-    setError(null);
-    try {
-      const updated = await productApi.updateDeal(deal.id, { base_revision: deal.revision, title: draftTitle.trim(), commercial_stage: draftStage });
-      setDeal(updated);
-      setEditing(false);
-      setToast("Twin 已保存，版本已前进。");
-    } catch (reason) {
-      setError(apiMessage(reason, "保存失败。若 Twin 已被更新，请先刷新后再试。"));
-    } finally {
-      setSaving(false);
-    }
-  }
+    if (quiet) setJob(null);
+  }, [loadClaims, loadDeal, nativeEvidence, refreshAfterJob, selectSection]);
 
   async function requestRefresh() {
     if (!deal || deal.status !== "active" || busyAction || !deal.allowed_commands.includes("refresh") ||
         !sessionState.session?.capabilities.includes("refresh")) return;
     setBusyAction("refresh");
     setError(null);
+    setJob(null);
     try {
       const accepted = await productApi.refreshDeal(deal.id, deal.revision);
-      await pollJob(accepted.job_id);
+      await pollJob(accepted.job_id, false, true);
     } catch (reason) {
       setError(apiMessage(reason, "刷新未能提交。"));
     } finally {
@@ -344,7 +296,6 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     try {
       const updated = await productApi.resolveAction(deal.id, action.id, deal.revision, command, command === "acknowledge" ? "已在工作台确认此行动。" : "当前不再推进此行动。");
       setDeal(updated);
-      setToast(command === "acknowledge" ? "行动已确认。" : "行动已关闭。未改变判断结果。");
     } catch (reason) {
       setError(apiMessage(reason, "行动状态未能更新。"));
     } finally {
@@ -359,7 +310,6 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     try {
       const subject: VersionedSubject = { type: "deal", id: deal.id, base_revision: deal.revision };
       const accepted = await productApi.reviewClaim(claim.id, subject, decision, reviewReason.trim() || "完成事实复核。");
-      setJobMessage(decision === "accept" ? "事实已接受，正在更新相关判断…" : "事实已拒绝，正在更新 Twin…");
       setReviewClaimId(null);
       await pollJob(accepted.job_id);
     } catch (reason) {
@@ -378,7 +328,6 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         ...review, base_revision: deal.revision,
       });
       setDeal(updated);
-      setJobMessage("买方要求已审核。");
       return true;
     } catch (reason) {
       setError(apiMessage(reason, "要求复核未能提交。"));
@@ -389,7 +338,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   }
 
   function beginUpload(actionId?: string, feishu = false, requirementId?: string, deliveryReceipt = false) {
-    if (!deal || busyAction || saving || !sessionState.session?.capabilities.includes("evidence_upload") || !deal.allowed_commands.includes("upload_evidence")) return;
+    if (!deal || busyAction || !sessionState.session?.capabilities.includes("evidence_upload") || !deal.allowed_commands.includes("upload_evidence")) return;
     uploadIntent.current = { actionId, feishu, requirementId, deliveryReceipt };
     fileInputRef.current?.click();
   }
@@ -410,12 +359,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   }
 
   async function submitFile(resolveFile: () => Promise<File>, intent: UploadRequest) {
-    if (!deal || busyAction || saving || !sessionState.session?.capabilities.includes("evidence_upload") || !deal.allowed_commands.includes("upload_evidence")) return false;
+    if (!deal || busyAction || !sessionState.session?.capabilities.includes("evidence_upload") || !deal.allowed_commands.includes("upload_evidence")) return false;
 
     setBusyAction(intent.requirementId ?? intent.actionId ?? "evidence-upload");
     setError(null);
     setJob(null);
-    setJobMessage("正在上传 PDF…");
     try {
       const file = await resolveFile();
       if (file.size === 0 || (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"))) {
@@ -425,32 +373,23 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         throw new ApiError(422, "file_too_large", "请选择 3 MB 以内的 PDF 文件。");
       }
       if (intent.requirementId) {
-        setJobMessage("正在上传并核验 PDF…");
         const updated = await productApi.evaluateRequirementDocument(deal.id, intent.requirementId, deal.revision, file);
         setDeal(updated);
-        const finding = updated.findings.find(item => item.is_current && item.requirement_id === intent.requirementId);
-        setToast(displayBusinessText(finding?.explanation) ?? "文件核验已完成。");
-        setJobMessage(null);
         return true;
       }
       if (intent.feishu) {
         const { job_id: jobId } = await productApi.submitFeishuEvidence(deal.id, file);
-        setJobMessage("文件已提交，正在核验…");
         for (let attempt = 0; attempt < 24; attempt += 1) {
           const receipt = await productApi.getFeishuUploadReceipt(deal.id, jobId);
           if (receipt.status !== "queued") {
             invalidateApiRead("getDeal", deal.id);
             const updated = await loadDeal();
             if (updated && receipt.finding_status === "unresolved") selectSection("evidence");
-            if (receipt.status === "checked") setToast(receipt.message || "核验已完成。");
-            else setError(receipt.message || "文件未通过核验。");
-            setJobMessage(null);
+            if (receipt.status !== "checked") setError(receipt.message || "文件未通过核验。");
             return true;
           }
           await new Promise<void>((resolve) => window.setTimeout(resolve, 2000));
         }
-        setJobMessage(null);
-        setToast("文件仍在后台核验。完成后会通知原飞书讨论。");
         return true;
       }
       const accepted = await productApi.uploadDocument({
@@ -458,12 +397,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         file,
         actionId: intent.actionId,
       });
-      await pollJob(accepted.job_id, intent.deliveryReceipt ? "PDF 已上传，可在到货详情中复核。" : nativeEvidence ? "PDF 已上传，处理结果可在证据档案中查看。" : undefined, intent.deliveryReceipt);
+      await pollJob(accepted.job_id, intent.deliveryReceipt);
       if (nativeEvidence && !intent.deliveryReceipt) selectSection("evidence");
       return true;
     } catch (reason) {
       setError(apiMessage(reason, "文件上传未能完成。"));
-      setJobMessage(null);
       return false;
     } finally {
       setBusyAction(null);
@@ -471,13 +409,13 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   }
 
   async function reviewDocument(documentId: string, decision: "accept" | "reject", referenceId?: string, units?: number, reason?: string, stayInDelivery = false) {
-    if (!deal || busyAction || saving || !nativeEvidence ||
+    if (!deal || busyAction || !nativeEvidence ||
         !sessionState.session?.capabilities.includes("fact_review") || !deal.allowed_commands.includes("review")) return;
     setError(null);
     setBusyAction(documentId);
     try {
       const accepted = await productApi.reviewDealDocument(deal.id, documentId, deal.revision, decision, referenceId, units, reason);
-      await pollJob(accepted.job_id, decision === "accept" ? "文件已采纳，当前判断已重新读取。" : "文件已拒绝。", stayInDelivery);
+      await pollJob(accepted.job_id, stayInDelivery);
     } catch (reason) {
       setError(apiMessage(reason, "文件复核未能提交。"));
     } finally {
@@ -528,7 +466,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         window.open(file.url, "_blank", "noopener,noreferrer");
       }
     } catch (reason) {
-      setToast(apiMessage(reason, "文件链接暂时无法生成。"));
+      setError(apiMessage(reason, "文件链接暂时无法生成。"));
     }
   }
 
@@ -540,19 +478,19 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const nextStep = getDetailNextStep(deal, deliveryCase.data, currentOrder);
 
 
-  return <div className={embedded ? `${styles.page} ${styles.embedded}` : styles.page}>
+  return <div className={[styles.page, embedded ? styles.embedded : "", currentTab === "overview" ? styles.overviewPage : ""].filter(Boolean).join(" ")}>
     {!embedded && <>
       <div className={styles.toolbar}>
         <Link href={companyBack ?? "/twins"} className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>{companyBack ? "返回公司资料" : "全部商机"}</Link>
         <div className={styles.tools}>
           {currentTab !== "overview" && <button type="button" className={styles.tool} onClick={openChat}>问这笔商机</button>}
           <button type="button" className={styles.tool} disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} title="检查来源更新与证据有效期；不会重新运行全部风险调查" aria-label="刷新" onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />刷新</button>
-          <button type="button" className={styles.tool} disabled={busyAction !== null || !deal.allowed_commands.includes("edit") || !sessionState.session?.capabilities.includes("deal_write")} onClick={() => { setDraftTitle(deal.title); setDraftStage(deal.commercial_stage); setEditing(true); }}><Icon name="edit" size={14} />编辑</button>
         </div>
       </div>
       <header className={styles.heading}>
         <h1>{deal.title}</h1>
         <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+        {currentTab === "overview" ? <TwinCounterparty deal={deal} /> : null}
       </header>
     </>}
     <nav className={styles.detailNav} aria-label="商机详情">
@@ -563,7 +501,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     <div ref={tabBodyRef} className={styles.tabContent} data-twin-tab-content>
     {feishuUpload ? <div className={styles.notice}>
       <span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span>
-      <Button disabled={!nativeEvidence || busyAction !== null || saving ||
+      <Button disabled={!nativeEvidence || busyAction !== null ||
         !sessionState.session?.capabilities.includes("evidence_upload") ||
         !deal.allowed_commands.includes("upload_evidence")}
       onClick={() => beginUpload(undefined, true)}>
@@ -573,13 +511,16 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
     {currentTab === "overview" ? <TwinOverview
       deal={deal}
-      selected={panel === "actions" || panel === "activity" ? "requirements" : panel}
-      ongoing={ongoing}
+      selected={selectedPanel === "actions" ? "evidence" : selectedPanel}
+      packet={deliveryCase.data?.packet}
+      onClose={() => setPanel(null)}
       counts={getTwinOverviewCounts(deal, deliveryCase.data?.packet)}
       onSelect={selectSection}
       panelRef={panelRef}
     >
         <TwinSection
+          key={panel + JSON.stringify(sectionSelection ?? {})}
+          initialSelection={sectionSelection}
           section={panel === "actions" || panel === "activity" || panel === "delivery" || panel === "counterparty" ? "requirements" : panel}
           initialFinding={initialFinding}
           deal={deal}
@@ -668,18 +609,10 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       onOpenContext={context => { if (context === "commercial") setActiveTab("commercial"); else selectSection(context); }}
     /> : null}
 
-    {jobMessage ? <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{displayBusinessText(jobMessage) ?? "商机正在更新"}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{!nativeEvidence && job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("evidence"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
-
     </div>
     <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(event) => void onFileSelected(event)} />
-    {editing ? <EditPanel title={draftTitle} stage={draftStage} saving={saving} onTitle={setDraftTitle} onStage={setDraftStage} onSave={() => void saveEdits()} onClose={() => setEditing(false)} /> : null}
     {selectedEvidence || evidenceLoading || evidenceError ? <EvidenceDrawer evidence={selectedEvidence} loading={evidenceLoading} error={evidenceError} onClose={closeEvidence} onDocument={nativeEvidence && !companyEvidence ? openDocument : undefined} /> : null}
-    {toast ? <div className="fixed bottom-5 right-5 z-50 max-w-sm rounded-xl border border-teal-200/20 bg-[#0c2728] px-4 py-3 text-xs text-teal-50 shadow-2xl shadow-black/30" role="status"><div className="flex items-start gap-3"><Icon name="check" size={15} /><span>{toast}</span><button className="text-teal-100/50 hover:text-teal-50" onClick={() => setToast(null)} aria-label="关闭提示"><Icon name="close" size={14} /></button></div></div> : null}
   </div>;
-}
-
-function EditPanel({ title, stage, saving, onTitle, onStage, onSave, onClose }: { title: string; stage: Stage; saving: boolean; onTitle: (value: string) => void; onStage: (value: Stage) => void; onSave: () => void; onClose: () => void }) {
-  return <div className="motion-overlay fixed inset-0 z-40 flex items-end justify-center bg-black/55 p-4 backdrop-blur-sm sm:items-center"><div className="motion-dialog signal-panel w-full max-w-lg p-6"><div className="flex items-start justify-between gap-4"><h2 className="text-xl font-semibold text-white">更新商业信息</h2><button onClick={onClose} className="text-slate-500 hover:text-slate-100" aria-label="关闭编辑"><Icon name="close" size={18} /></button></div><label className="mt-6 block text-xs font-medium text-slate-400">机会标题<input value={title} onChange={(event) => onTitle(event.target.value)} className={`${fieldClass()} mt-2`} /></label><label className="mt-4 block text-xs font-medium text-slate-400">商业阶段<Dropdown label="商业阶段" value={stage} onChange={value => onStage(value as Stage)} className="mt-2" options={stageOptions()} /></label><div className="mt-6 flex justify-end gap-2"><Button tone="quiet" onClick={onClose}>取消</Button><Button onClick={onSave} disabled={saving || !title.trim()}>{saving ? "保存中…" : "保存更新"}</Button></div></div></div>;
 }
 
 function ReviewPanel({ canReview, claims, loading, reviewClaimId, reason, busyAction, onReason, onStart, onReview, onEvidence, onClose }: { canReview: boolean; claims: Claim[]; loading: boolean; reviewClaimId: string | null; reason: string; busyAction: string | null; onReason: (value: string) => void; onStart: (id: string | null) => void; onReview: (claim: Claim, decision: "accept" | "reject") => void; onEvidence: (id: string) => void; onClose: () => void }) {

@@ -351,7 +351,7 @@ div.riskToggle { cursor: default; }
 }
 .riskChevron {
   color: #9cbdb1;
-  transition: transform 160ms ease;
+  transition: transform 220ms ease;
 }
 .riskToggle[aria-expanded="true"] .riskChevron {
   transform: rotate(90deg);
@@ -1432,6 +1432,13 @@ div.riskToggle { cursor: default; }
   overflow-wrap: anywhere;
 }
 
+.panelBodyReveal,
+.detailsBodyReveal {
+  height: 0;
+  overflow: hidden;
+  transition: height 220ms ease;
+}
+
 .panelBody[hidden] {
   display: none;
 }
@@ -1803,11 +1810,11 @@ div.riskToggle { cursor: default; }
   container-type: inline-size;
   box-sizing: border-box;
   min-width: 0;
-  padding: 24px 28px 22px;
-  border: 1px solid rgb(121 146 172 / .23);
-  border-radius: 10px;
-  background: linear-gradient(124deg, rgb(30 48 69 / .43), rgb(16 27 43 / .57) 72%);
-  box-shadow: 0 10px 20px rgb(0 6 15 / .22);
+  padding: 24px 0 22px;
+  border: 1px solid transparent;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
   color: #f1f6ff;
 }
 .assessment .heading { flex: 0 0 auto; align-items: center; min-width: 0; margin: 0 0 18px; padding: 0; background: none; border: 0; clip-path: none; }
@@ -1868,7 +1875,7 @@ div.riskToggle { cursor: default; }
 .requirementVerdict[data-verdict="met"] { color: #6da9a4; }
 .requirementVerdict[data-verdict="unmet"] { color: #f2f4f8; }
 .requirementVerdict :global(svg) { width: 20px; height: 20px; stroke-width: 1.8; }
-.requirementMatchToggle .panelChevron { display: grid; width: 18px; height: 18px; place-items: center; justify-self: end; color: #d3dce9; transform: none; transition: transform 160ms ease, color 160ms ease; }
+.requirementMatchToggle .panelChevron { display: grid; width: 18px; height: 18px; place-items: center; justify-self: end; color: #d3dce9; transform: none; transition: transform 220ms ease, color 220ms ease; }
 .requirementMatchToggle[aria-expanded="true"] .panelChevron { transform: rotate(90deg); }
 
 .assessment .panelBody { min-width: 0; padding: 13px 0 16px 32px; border-top: 1px solid rgb(143 166 193 / .16); background: transparent; color: #b4c2d4; font-size: 14px; line-height: 21px; }
@@ -1923,7 +1930,7 @@ div.riskToggle { cursor: default; }
 .evidenceTitle :global(svg) { width: 18px; height: 18px; flex: 0 0 18px; color: #d9e2ee; }
 .evidenceKind,
 .evidenceAreas { min-width: 0; color: #b2bfd0; font-size: 14px; line-height: 20px; overflow-wrap: anywhere; }
-.evidenceChevron { display: grid; width: 18px; height: 18px; place-items: center; justify-self: end; color: #d3dce9; transition: transform 160ms ease, color 160ms ease; }
+.evidenceChevron { display: grid; width: 18px; height: 18px; place-items: center; justify-self: end; color: #d3dce9; transition: transform 220ms ease, color 220ms ease; }
 .evidenceToggle:hover .evidenceChevron { color: #f1f6ff; }
 .evidenceToggle[aria-expanded="true"] .evidenceChevron { transform: rotate(90deg); }
 
@@ -1960,17 +1967,36 @@ div.riskToggle { cursor: default; }
   .assessment .incompleteChecks > summary { align-items: flex-start; flex-wrap: wrap; }
   .assessment .incompleteChecks > summary span:last-child { margin-left: 24px; text-align: left; }
 }
-@media (max-width: 760px) {
-  .assessment { padding-inline: 20px; }
-}
 @media (max-width: 560px) {
-  .assessment { padding: 19px 14px 16px; }
+  .assessment { padding: 19px 0 16px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  .panelBodyReveal,
   .requirementMatchToggle .panelChevron,
   .evidenceChevron { transition: none; }
 }
 
 @media (max-width: 960px) {
   .assessment { max-height: 70dvh; }
+}
+
+/* Keep the arrow movement in time with the detail's height transition. */
+.panelChevron { transition: transform 220ms ease; }
+.panelToggle[aria-expanded="true"] .panelChevron { transform: translateY(calc(-50% + 3px)) rotate(90deg); }
+.requirementMatchToggle[aria-expanded="true"] .panelChevron,
+.evidenceToggle[aria-expanded="true"] .evidenceChevron { transform: translateY(3px) rotate(90deg); }
+.assessment .panelGroup .panelGroupSummary[aria-expanded="false"] .panelChevron,
+.assessment .panelGroup .panelGroupSummary[aria-expanded="false"]::after { transform: none; }
+.assessment .panelGroup .panelGroupSummary[aria-expanded="true"] .panelChevron,
+.assessment .panelGroup .panelGroupSummary[aria-expanded="true"]::after { transform: translateY(3px) rotate(90deg); }
+.assessment .panelGroupSummary::after,
+.assessment .incompleteChecks > summary span:last-child :global(svg) { transition: transform 220ms ease; }
+.assessment .incompleteChecks > summary[aria-expanded="true"] span:last-child :global(svg) { transform: translateY(3px) rotate(90deg); }
+.assessment .panelMark[data-panel-icon="check"],
+.assessment .panelGroupSummary > :global(svg) { color: #6da9a4; }
+@media (prefers-reduced-motion: reduce) {
+  .detailsBodyReveal,
+  .panelChevron,
+  .assessment .panelGroupSummary::after,
+  .assessment .incompleteChecks > summary span:last-child :global(svg) { transition: none; }
 }

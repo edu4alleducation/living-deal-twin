@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { useTwinDrawerReady } from "@/components/twin-drawer-motion";
 import { Dropdown } from "@/components/dropdown";
 import { RegionLabel } from "@/components/region-label";
 import { Button, Icon, StatusPill, formatDate, fieldClass } from "@/components/ui";
@@ -17,6 +18,7 @@ import { BuyerClearanceEmail } from "@/components/buyer-clearance-email";
 import { TwinDocumentReview } from "@/components/twin-document-review";
 
 import styles from "./twin-detail-sections.module.css";
+import previewStyles from "./twin-section-preview.module.css";
 
 type ReviewInput = Omit<RequirementReview, "base_revision">;
 type ReviewRequirement = (requirement: Requirement, review: ReviewInput) => Promise<boolean>;
@@ -25,7 +27,10 @@ type TwinSectionName = "requirements" | "risks" | "compliance" | "evidence" | "a
 type ActionContext = "requirements" | "risks" | "compliance" | "evidence" | "commercial";
 type QuotePacket = components["schemas"]["QuotePacket"];
 
+export type TwinPreviewSelection = { requirementId?: string; findingId?: string; sourceKey?: string; group?: "clean" | "incomplete" };
+
 export type TwinSectionProps = {
+  initialSelection?: TwinPreviewSelection;
   section: TwinSectionName;
   initialFinding?: string;
   deal: DealDetail;
@@ -242,6 +247,38 @@ function evidenceSources(deal: DealDetail, resolved: Map<string, EvidenceMetadat
   return Array.from(sources.values());
 }
 
+function useEvidenceSourceMetadata(deal: DealDetail) {
+  const idsKey = citedEvidenceIds(deal).join(",");
+  const metadataKey = deal.id + ":" + deal.revision + ":" + idsKey;
+  const [metadata, setMetadata] = useState<{ key: string; resolved: Map<string, EvidenceMetadata> } | null>(null);
+  const sourceIndex = deal.evidence_sources;
+  const indexedIds = new Set(sourceIndex?.map(item => item.id));
+  const fallbackIdsKey = idsKey.split(",").filter(id => id && !indexedIds.has(id) && !documentForEvidence(deal, id)).join(",");
+
+  useEffect(() => {
+    if (!fallbackIdsKey) return;
+    let active = true;
+    const ids = fallbackIdsKey.split(",");
+    // Older responses can still enrich their rows without blocking the document list.
+    void Promise.allSettled(ids.map(id => productApi.getEvidence(deal.id, id))).then(results => {
+      if (!active) return;
+      const resolved = new Map<string, EvidenceMetadata>();
+      results.forEach((result, index) => { if (result.status === "fulfilled") resolved.set(ids[index], result.value); });
+      setMetadata({ key: metadataKey, resolved });
+    });
+    return () => { active = false; };
+  }, [deal.id, fallbackIdsKey, metadataKey]);
+
+  const resolved = new Map<string, EvidenceMetadata>(sourceIndex?.map(item => [item.id, item]) ?? []);
+  if (metadata?.key === metadataKey) for (const [id, item] of metadata.resolved) resolved.set(id, item);
+  for (const id of idsKey.split(",").filter(Boolean)) {
+    if (resolved.has(id)) continue;
+    const cached = peekApiRead("getEvidence", deal.id, id);
+    if (cached) resolved.set(id, cached);
+  }
+  return { resolved };
+}
+
 export function getTwinOverviewCounts(deal: DealDetail, packet?: QuotePacket | null) {
   const { pendingRequirements, pendingRisks, pendingCompliance } = getAssessmentCounts(deal, packet);
   const metadata = new Map<string, EvidenceMetadata>(deal.evidence_sources?.map(item => [item.id, item]) ?? []);
@@ -271,8 +308,9 @@ function PanelToggle({ id, title, description, icon, state, status, expanded, on
   id: string; title: string; description?: string | null; icon: string | null; state?: string;
   status?: ReactNode; expanded: boolean; onToggle: () => void; children?: ReactNode;
 }) {
+  const drawerReady = useTwinDrawerReady();
   return <div className={styles.panelRow}>
-    <button type="button" className={styles.panelToggle} data-panel-toggle aria-expanded={expanded}
+    <button type="button" className={styles.panelToggle} data-panel-toggle aria-expanded={expanded && drawerReady}
       aria-controls={id} onClick={onToggle}>
       <PanelMark icon={icon} state={state} />
       <span className={styles.panelLabel}><strong>{title}</strong>{description ? <small>{description}</small> : null}</span>
@@ -285,6 +323,128 @@ function PanelToggle({ id, title, description, icon, state, status, expanded, on
 
 function EmptySection({ icon, children }: { icon: string; children: string }) {
   return <div className={styles.panelEmpty}><Icon name={icon} size={19} /><p>{children}</p></div>;
+}
+
+function useAnimatedReveal(requestedExpanded: boolean, unmountOnClose = false) {
+  const drawerReady = useTwinDrawerReady();
+  const expanded = requestedExpanded && drawerReady;
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const previousExpanded = useRef(false);
+  const [hidden, setHidden] = useState(!expanded);
+  const [open, setOpen] = useState(expanded);
+  const [renderContent, setRenderContent] = useState(!unmountOnClose || expanded);
+
+  useLayoutEffect(() => {
+    const element = bodyRef.current;
+    if (!element || expanded === previousExpanded.current) {
+      if (element && expanded) element.style.height = "auto";
+      return;
+    }
+    previousExpanded.current = expanded;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let frame: number | null = null;
+    let frame2: number | null = null;
+    let timeout: number | null = null;
+    const finish = () => {
+      element.style.height = expanded ? "auto" : "0px";
+      if (expanded) {
+        setHidden(false);
+        setOpen(true);
+        setRenderContent(true);
+      } else {
+        setHidden(true);
+        setOpen(false);
+        if (unmountOnClose) setRenderContent(false);
+      }
+    };
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target === element && event.propertyName === "height") finish();
+    };
+
+    if (expanded) {
+      element.style.height = "0px";
+      if (reduced) {
+        timeout = window.setTimeout(() => {
+          setHidden(false);
+          setOpen(true);
+          setRenderContent(true);
+          element.style.height = "auto";
+        }, 0);
+      } else {
+        element.addEventListener("transitionend", onTransitionEnd);
+        frame = window.requestAnimationFrame(() => {
+          setHidden(false);
+          setOpen(true);
+          setRenderContent(true);
+          frame2 = window.requestAnimationFrame(() => { element.style.height = `${element.scrollHeight}px`; });
+        });
+        timeout = window.setTimeout(finish, 260);
+      }
+    } else {
+      element.style.height = `${element.getBoundingClientRect().height}px`;
+      if (reduced) {
+        timeout = window.setTimeout(finish, 0);
+      } else {
+        element.addEventListener("transitionend", onTransitionEnd);
+        frame = window.requestAnimationFrame(() => { element.style.height = "0px"; });
+        timeout = window.setTimeout(finish, 260);
+      }
+    }
+
+    return () => {
+      if (frame !== null) window.cancelAnimationFrame(frame);
+      if (frame2 !== null) window.cancelAnimationFrame(frame2);
+      if (timeout !== null) window.clearTimeout(timeout);
+      element.removeEventListener("transitionend", onTransitionEnd);
+    };
+  }, [expanded, unmountOnClose]);
+
+  return { bodyRef, hidden, open, renderContent };
+}
+
+function AnimatedPanelBody({ id, expanded, children }: { id: string; expanded: boolean; children: ReactNode }) {
+  const { bodyRef, hidden, renderContent } = useAnimatedReveal(expanded, true);
+  return <div
+    ref={bodyRef}
+    id={id}
+    className={styles.panelBodyReveal}
+    hidden={hidden}
+    aria-hidden={!expanded}
+    inert={!expanded ? true : undefined}
+  >
+    {renderContent ? children : null}
+  </div>;
+}
+
+function AnimatedDetails({ className, summaryClassName, requestedOpen = false, summary, children }: {
+  className: string;
+  summaryClassName?: string;
+  requestedOpen?: boolean;
+  summary: ReactNode;
+  children: ReactNode;
+}) {
+  const drawerReady = useTwinDrawerReady();
+  const previousRequestedOpen = useRef(requestedOpen);
+  const [expanded, setExpanded] = useState(requestedOpen);
+
+  useEffect(() => {
+    if (requestedOpen === previousRequestedOpen.current) return;
+    previousRequestedOpen.current = requestedOpen;
+    const frame = window.requestAnimationFrame(() => setExpanded(requestedOpen));
+    return () => window.cancelAnimationFrame(frame);
+  }, [requestedOpen]);
+
+  const { bodyRef, open } = useAnimatedReveal(expanded);
+
+  return <details className={className} open={open}>
+    <summary className={summaryClassName} aria-expanded={expanded && drawerReady} onClick={event => {
+      event.preventDefault();
+      setExpanded(current => !current);
+    }}>{summary}</summary>
+    <div ref={bodyRef} className={styles.detailsBodyReveal} aria-hidden={!expanded} inert={!expanded ? true : undefined}>
+      {children}
+    </div>
+  </details>;
 }
 
 function isOpenContextAction(deal: DealDetail, action: Action, context: ActionContext, nativeEvidence: boolean) {
@@ -340,7 +500,7 @@ function PurchaseSchedule({ deal, onEvidence }: Pick<TwinSectionProps, "deal" | 
 export function TwinSection({
   section, deal, busyAction, capabilities, onEvidence, onDocument, onUpload, onResolve,
   onReviewRequirement, onEvaluateRequirement, onShowReviews, nativeEvidence, reviewDocumentId,
-  onSelectDocumentReview, onReviewDocument, initialFinding, packet,
+  onSelectDocumentReview, onReviewDocument, initialFinding, initialSelection, packet,
 }: TwinSectionProps) {
   const copy = sectionCopy[section];
   const [sourceCount, setSourceCount] = useState<number | null>(null);
@@ -354,7 +514,7 @@ export function TwinSection({
     <div className={styles.heading}>
       <div className={styles.headingText}>
         <h2 id={`${section}-heading`} className={styles.title}>
-          <span className={styles.headingIcon}><Icon name={{ requirements: "target", risks: "shield", compliance: "file", evidence: "layers", actions: "arrow" }[section]} size={18} /></span>
+          <span className={styles.headingIcon}><Icon name={{ requirements: "cube", risks: "warning", compliance: "shield", evidence: "layers", actions: "arrow" }[section]} size={18} /></span>
           {copy.title}
           {section === "evidence" && sourceCount !== null ? <span className={styles.headerMeta}>{sourceCount} 个来源</span> : null}
         </h2>
@@ -366,12 +526,13 @@ export function TwinSection({
     <div className={styles.content} data-assessment-scroll={section !== "actions" ? "" : undefined}>
       {section === "requirements" && Boolean(deal.purchase_schedule?.length) &&
         <PurchaseSchedule deal={deal} onEvidence={onEvidence} />}
-      {section === "requirements" ? <RequirementsSection key={"requirements:" + (initialFinding ?? "")} deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} onEvaluate={onEvaluateRequirement} nativeEvidence={nativeEvidence} canUpload={canUpload} initialFinding={initialFinding} /> : null}
+      {section === "requirements" ? <RequirementsSection key={"requirements:" + (initialFinding ?? "")} deal={deal} busyAction={busyAction} capabilities={capabilities} onEvidence={onEvidence} onReview={onReviewRequirement} onUpload={onUpload} onEvaluate={onEvaluateRequirement} nativeEvidence={nativeEvidence} canUpload={canUpload} initialFinding={initialFinding} initialSelection={initialSelection} /> : null}
       {section === "requirements" || section === "risks" || section === "compliance" ? (
-        <FindingCards key={"findings:" + (initialFinding ?? "")} deal={deal} packet={packet} onEvidence={onEvidence} initialFinding={initialFinding} section={section} busyAction={busyAction} capabilities={capabilities} onUpload={onUpload} onResolve={onResolve} />
+        <FindingCards key={"findings:" + (initialFinding ?? "")} deal={deal} packet={packet} onEvidence={onEvidence} initialFinding={initialFinding} initialSelection={initialSelection} section={section} busyAction={busyAction} capabilities={capabilities} onUpload={onUpload} onResolve={onResolve} />
       ) : null}
       {section === "evidence" ? (
         <EvidenceSection
+          initialSelection={initialSelection}
           onSourceCount={setSourceCount}
           deal={deal}
           nativeEvidence={nativeEvidence}
@@ -400,15 +561,234 @@ export function TwinSection({
   </section>;
 }
 
+export type TwinSectionPreviewProps = {
+  section: "requirements" | "risks" | "compliance" | "evidence";
+  deal: DealDetail;
+  packet?: QuotePacket | null;
+  onOpen: (selection?: TwinPreviewSelection) => void;
+  onSourceCount?: (count: number) => void;
+};
+
+export function TwinSectionPreview({ section, deal, packet, onOpen, onSourceCount }: TwinSectionPreviewProps) {
+  return <div className={previewStyles.preview} data-preview-section={section}>
+    {section === "requirements" ? <RequirementsPreview deal={deal} onOpen={onOpen} /> : null}
+    {section === "risks" || section === "compliance" ? <AssessmentPreview deal={deal} packet={packet} section={section} onOpen={onOpen} /> : null}
+    {section === "evidence" ? <EvidencePreview deal={deal} onOpen={onOpen} onSourceCount={onSourceCount} /> : null}
+  </div>;
+}
+
+function usePreviewCapacity(maximum: number, rowHeight: number, reservedHeight: number, contentVersion: string) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [limit, setLimit] = useState(1);
+  const [measurement, setMeasurement] = useState(0);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => {
+      const compact = window.matchMedia("(max-width: 960px)").matches;
+      const available = element.getBoundingClientRect().height;
+      const allFit = maximum * rowHeight <= available;
+      setLimit(compact ? Math.min(maximum, 3) : allFit ? maximum : Math.max(1, Math.min(maximum, Math.floor((available - reservedHeight) / rowHeight))));
+      setMeasurement(current => current + 1);
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    measure();
+    return () => observer.disconnect();
+  }, [maximum, rowHeight, reservedHeight]);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element || limit <= 1) return;
+    const check = () => {
+      if (element.lastElementChild && element.lastElementChild.getBoundingClientRect().bottom > element.getBoundingClientRect().bottom + 1) {
+        setLimit(current => current === limit ? Math.max(1, current - 1) : current);
+      }
+    };
+    check();
+    const observer = new ResizeObserver(check);
+    for (const child of element.children) observer.observe(child);
+    return () => observer.disconnect();
+  }, [limit, measurement, contentVersion]);
+  return { ref, limit };
+}
+
+function PreviewEmpty({ children }: { children: string }) {
+  return <p className={previewStyles.empty} role="status">{children}</p>;
+}
+
+function PreviewFlag() {
+  return <span className={previewStyles.flag} aria-hidden="true">
+    <svg width="22" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M5 21V4m0 0c5-5 9 5 14 0v10c-5-5-9-5-14 0" />
+    </svg>
+  </span>;
+}
+
+function PreviewPurchaseSchedule({ deal, onOpen }: Pick<TwinSectionPreviewProps, "deal" | "onOpen">) {
+  const schedule = deal.purchase_schedule ?? [];
+  if (!schedule.length) return null;
+  return <section className={previewStyles.purchase} aria-label="采购明细">
+    <ul>
+      {schedule.slice(0, 1).map((item, index) => <li key={`${item.evidence_id}:${index}`} className={previewStyles.purchaseRow}>
+        <span className={previewStyles.purchaseModel}>{item.model} × {item.quantity} {/^units?$/i.test(item.unit) ? "件" : item.unit}</span>
+        <button type="button" className={previewStyles.openLink} onClick={() => onOpen()}>采购原文 <Icon name="arrow" size={14} /></button>
+      </li>)}
+    </ul>
+    {schedule.length > 1 ? <button type="button" className={previewStyles.more} onClick={() => onOpen()}>+ {schedule.length - 1} 项采购明细 <Icon name="arrow" size={14} /></button> : null}
+  </section>;
+}
+
+function RequirementsPreview({ deal, onOpen }: Pick<TwinSectionPreviewProps, "deal" | "onOpen">) {
+  const rows = deal.requirements.filter(requirement => !isRequirementHistory(requirement) && requirement.applicability !== "not_applicable")
+    .map(requirement => {
+      const finding = findingForRequirement(deal, requirement.id);
+      const verdict = requirementVerdict(requirement, finding);
+      return { requirement, finding, verdict, needsAttention: verdict !== "met" };
+    })
+    .sort((a, b) => Number(b.needsAttention) - Number(a.needsAttention));
+  const { ref, limit } = usePreviewCapacity(Math.max(1, rows.length), 54, 24, `${deal.revision}:${rows.length}`);
+  const visibleRows = rows.slice(0, limit);
+  const hiddenCount = Math.max(0, rows.length - visibleRows.length);
+
+  return <div className={previewStyles.requirementsPreview}>
+    <PreviewPurchaseSchedule deal={deal} onOpen={onOpen} />
+    {visibleRows.length ? <div className={previewStyles.table}>
+      <div className={previewStyles.tableHead} aria-hidden="true"><span>买方要求</span><span>我方依据</span><span>判断</span><span /></div>
+      <div ref={ref} className={previewStyles.requirementRows}>
+      <ol className={previewStyles.list} aria-label="产品适配要求">
+        {visibleRows.map(({ requirement, finding, verdict }) => {
+          const label = requirementLabel(deal, requirement);
+          const status = requirementStatusLabel(requirement, finding, verdict);
+          const state = verdict === "met" ? "supported" : finding?.status === "not_met" ? "flagged" : "needs_info";
+          const sources = Array.from(new Set([...(requirement.clause_evidence_id ? [requirement.clause_evidence_id] : []), ...(finding?.evidence_ids ?? [])]));
+          return <li key={requirement.id} className={previewStyles.row} data-state={state}>
+            <button type="button" className={previewStyles.requirement} aria-label={`${label} · ${verdict === "met" ? "满足" : verdict === "unmet" ? "未满足" : status ?? "未确认"}`} onClick={() => onOpen({ requirementId: requirement.id })}>
+              <span className={previewStyles.requirementBuyer}><strong>{label}</strong>{requirement.test_conditions?.length ? <small>条件：{requirement.test_conditions.join("、")}</small> : null}</span>
+              <span className={previewStyles.requirementEvidence}><span>{requirementObservation(finding)}</span><small><Icon name="file" size={13} />依据 {sources.length}</small></span>
+              <span className={previewStyles.verdict} data-verdict={verdict} aria-hidden="true">{verdict === "met" ? <Icon name="check" size={20} stroke={2} /> : verdict === "unmet" ? <Icon name="close" size={19} stroke={1.8} /> : <span>{status}</span>}</span>
+              <span className={previewStyles.chevron}><Icon name="chevron" size={15} stroke={1.5} /></span>
+            </button>
+          </li>;
+        })}
+      </ol>
+      {hiddenCount > 0 ? <button type="button" className={previewStyles.more} onClick={() => onOpen()}>+ {hiddenCount} 项要求 <Icon name="arrow" size={14} /></button> : null}
+      </div>
+    </div> : <PreviewEmpty>{deal.requirements.length ? "暂无适用的结构化要求。" : "还没有结构化要求。"}</PreviewEmpty>}
+  </div>;
+}
+
+function findingPreviewSecondary(deal: DealDetail, finding: Finding, item: ReturnType<typeof getAssessmentGroups>["all"][number]["item"], section: "risks" | "compliance") {
+  const explanation = displayBusinessText(item?.explanation ?? finding.explanation);
+  if (section === "compliance") return compliancePreviewSummary(finding, explanation ?? "");
+  const subject = item?.news_search?.subject?.trim() || [item?.explanation, finding.explanation]
+    .map(value => (value?.match(/检索对象[：:]\s*([^。；\n]+)/u)?.[1] || value?.match(/发现候选匹配[：:]\s*([^（(。；\n]+)/u)?.[1])?.replace(/（[^）]*）$/u, "").trim())
+    .find((value): value is string => Boolean(value));
+  if (subject) return "检索对象：" + subject;
+  if (finding.check_key === "adverse_news") return "检索对象：" + (deal.parties.find(party => party.role === "buyer")?.company_name ?? deal.opportunity?.buyer_label ?? "买方企业");
+  return findingSummary(explanation);
+}
+
+function compliancePreviewSummary(finding: Finding, explanation: string) {
+  return conciseText(complianceSummary(finding, explanation)
+    .replace(/(^| · )请(?:补充|确认|提供)\s*/u, "$1")
+    .replace(/\s*[，,]\s*以核对出口限制.*$/u, ""), 70);
+}
+
+function AssessmentPreview({ deal, packet, section, onOpen }: Pick<TwinSectionPreviewProps, "deal" | "packet" | "onOpen"> & { section: "risks" | "compliance" }) {
+  const groups = getAssessmentGroups(deal, packet, section);
+  const showingClean = groups.main.length === 0 && groups.clean.length > 0;
+  const rows = groups.main.length ? groups.main : showingClean ? groups.clean : groups.incomplete;
+  const cleanCount = groups.main.length > 0 && section === "risks" ? groups.clean.length : 0;
+  const { ref, limit } = usePreviewCapacity(Math.max(1, rows.length), 54, 24, `${deal.revision}:${rows.length}`);
+  useCircleFlow(ref, `${deal.id}:${section}:${limit}:${rows.length}:${cleanCount}`, section === "compliance" ? "right" : "left");
+  const visibleRows = rows.slice(0, limit);
+  const hiddenCount = rows.length - visibleRows.length;
+
+  return <div ref={ref} className={previewStyles.fitted}>
+    {visibleRows.length ? <div className={previewStyles.findingList}>
+      {visibleRows.map(({ finding, item, display }) => {
+        const secondary = showingClean ? null : findingPreviewSecondary(deal, finding, item, section);
+        const status = findingStatusLabel(section, finding, display);
+        return <button key={finding.id} type="button" className={previewStyles.finding} data-circle-flow data-state={display.state} aria-label={`${findingTitle(deal, finding)} · ${status}`} onClick={() => onOpen({ findingId: finding.id })}>
+          {showingClean ? <span className={previewStyles.completedIcon}><Icon name="check" size={21} /></span> : <PreviewFlag />}
+          <span className={previewStyles.findingCopy}><strong>{findingTitle(deal, finding)}</strong>{secondary ? <small>{secondary}</small> : null}</span>
+          <span className={previewStyles.findingStatus}>{status}</span>
+          <span className={previewStyles.chevron}><Icon name="chevron" size={15} stroke={1.5} /></span>
+        </button>;
+      })}
+    </div> : <PreviewEmpty>{section === "risks" ? "暂无待核对风险。" : "暂无待处理合规项。"}</PreviewEmpty>}
+    {hiddenCount > 0 ? <button type="button" className={previewStyles.more} data-circle-flow onClick={() => onOpen(showingClean ? { group: "clean" } : undefined)}>+ {hiddenCount} 项{showingClean ? "已完成检查" : section === "risks" ? "检查" : "合规检查"} <Icon name="arrow" size={14} /></button> : null}
+    {cleanCount > 0 ? <button type="button" className={previewStyles.disclosure} data-circle-flow onClick={() => onOpen({ group: "clean" })}>未发现风险 · {cleanCount} 项检查 <Icon name="chevron" size={14} /></button> : null}
+  </div>;
+}
+
+function useCircleFlow(ref: RefObject<HTMLDivElement | null>, version: string, side: "left" | "right" = "left") {
+  useLayoutEffect(() => {
+    const root = ref.current;
+    const hub = root?.closest("[data-twin-overview-grid]")?.querySelector<HTMLElement>("[data-overview-dog]");
+    if (!root || !hub) return;
+    const rows = Array.from(root.querySelectorAll<HTMLElement>("[data-circle-flow]"));
+    let frame = 0;
+    const update = () => {
+      const circle = hub.getBoundingClientRect();
+      const centerX = circle.left + circle.width / 2;
+      const centerY = circle.top + circle.height / 2;
+      const radius = circle.width / 2 + 14;
+      const rootBounds = root.getBoundingClientRect();
+      const desktop = window.matchMedia("(min-width: 961px)").matches;
+      for (const row of rows) {
+        const bounds = row.getBoundingClientRect();
+        const distanceY = Math.max(bounds.top - centerY, centerY - bounds.bottom, 0);
+        const extent = Math.sqrt(Math.max(0, radius * radius - distanceY * distanceY));
+        const inset = desktop && distanceY < radius
+          ? Math.max(0, Math.ceil(side === "left" ? centerX + extent + 10 - rootBounds.left : rootBounds.right - (centerX - extent - 10))) : 0;
+        row.style.setProperty("--circle-inset", `${inset}px`);
+      }
+    };
+    const observer = new ResizeObserver(() => {
+      window.cancelAnimationFrame(frame);
+      frame = window.requestAnimationFrame(update);
+    });
+    for (const element of [root, hub, ...rows]) observer.observe(element);
+    update();
+    return () => { observer.disconnect(); window.cancelAnimationFrame(frame); };
+  }, [ref, version, side]);
+}
+
+function EvidencePreview({ deal, onOpen, onSourceCount }: Pick<TwinSectionPreviewProps, "deal" | "onOpen" | "onSourceCount">) {
+  const { resolved } = useEvidenceSourceMetadata(deal);
+  const sources = evidenceSources(deal, resolved);
+  const { ref, limit } = usePreviewCapacity(Math.max(1, sources.length), 54, 24, `${deal.revision}:${sources.length}`);
+  useCircleFlow(ref, `${deal.id}:${limit}:${sources.length}`);
+  const visibleSources = sources.slice(0, limit);
+  const hiddenCount = Math.max(0, sources.length - visibleSources.length);
+  useEffect(() => { onSourceCount?.(sources.length); }, [onSourceCount, sources.length]);
+
+  return sources.length ? <div ref={ref} className={previewStyles.fitted}>
+    <div className={previewStyles.evidenceList} aria-label="证据来源">
+      {visibleSources.map(source => {
+        const areas = evidenceAreas(deal, source.ids).filter(area => area !== "evidence").map(area => sectionCopy[area].title).join(" · ") || "未关联";
+        return <button key={source.key} type="button" className={previewStyles.evidence} data-circle-flow aria-label={`打开证据来源：${source.title}`} onClick={() => onOpen({ sourceKey: source.key })}>
+          <span className={previewStyles.evidenceIcon}><Icon name={source.icon} size={17} stroke={1.5} /></span>
+          <span className={previewStyles.evidenceCopy}><strong>{source.title}</strong><small>{source.kind} · {areas}</small></span>
+          <span className={previewStyles.chevron}><Icon name="chevron" size={15} stroke={1.5} /></span>
+        </button>;
+      })}
+    </div>
+    {hiddenCount > 0 ? <button type="button" className={previewStyles.more} data-circle-flow onClick={() => onOpen()}>+ {hiddenCount} 个来源 <Icon name="arrow" size={14} /></button> : null}
+  </div> : <div ref={ref} className={previewStyles.fitted}><PreviewEmpty>还没有来源。</PreviewEmpty></div>;
+}
+
 function RequirementsSection({
-  deal, busyAction, capabilities, canUpload, nativeEvidence, onEvidence, onReview, onUpload, onEvaluate, initialFinding,
+  deal, busyAction, capabilities, canUpload, nativeEvidence, onEvidence, onReview, onUpload, onEvaluate, initialFinding, initialSelection,
 }: {
   deal: DealDetail; busyAction: string | null; capabilities: Capability[]; canUpload: boolean;
-  nativeEvidence: boolean; initialFinding?: string; onEvidence: (id: string) => void;
+  nativeEvidence: boolean; initialFinding?: string; initialSelection?: TwinPreviewSelection; onEvidence: (id: string) => void;
   onReview: ReviewRequirement; onEvaluate: (id: string) => void; onUpload: (id: string) => void;
 }) {
+  const drawerReady = useTwinDrawerReady();
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => {
-    const id = currentFinding(deal, initialFinding)?.requirement_id;
+    const id = initialSelection?.requirementId ?? currentFinding(deal, initialFinding)?.requirement_id;
     return new Set(id ? [id] : []);
   });
   const canReview = deal.status === "active" && capabilities.includes("fact_review") && deal.allowed_commands.includes("review");
@@ -435,17 +815,14 @@ function RequirementsSection({
         const sources = Array.from(new Set([...(requirement.clause_evidence_id ? [requirement.clause_evidence_id] : []), ...(finding?.evidence_ids ?? [])]));
         const state = supported ? "supported" : finding?.status === "not_met" ? "flagged"
           : requirement.applicability === "not_applicable" ? "not_applicable" : "needs_info";
-        const status = supported ? undefined : requirement.applicability === "not_applicable" ? "不适用"
-          : isProposed ? "待审核" : requirement.applicability === "unresolved" ? "确认适用性"
-            : finding && finding.freshness !== "current" ? "需重新核验"
-              : finding?.status === "not_met" ? "未满足" : canEvaluate || uploadAction ? "需补资料" : "未确认";
+        const status = requirementStatusLabel(requirement, finding, requirementVerdict(requirement, finding), canEvaluate, Boolean(uploadAction));
         const comparison = finding?.comparison;
         const explanation = displayActionText(finding?.explanation);
         const verdict = requirementVerdict(requirement, finding);
-        const label = requirement.label.replace(deal.product?.sku ? deal.product.sku + " · " : "\u0000", "").replace(/water flow/ig, "流量");
+        const label = requirementLabel(deal, requirement);
         return <li key={requirement.id} className={`${styles.panelItem} ${styles.requirementMatch}`} data-panel-item
           data-requirement-id={requirement.id} data-supported={supported} data-state={state}>
-          <button type="button" className={styles.requirementMatchToggle} data-panel-toggle aria-expanded={expanded}
+          <button type="button" className={styles.requirementMatchToggle} data-panel-toggle aria-expanded={expanded && drawerReady}
             aria-controls={"requirement-" + requirement.id} aria-label={label + " · " + (verdict === "met" ? "满足" : verdict === "unmet" ? "未满足" : status ?? "未确认")}
             onClick={() => setExpandedIds(current => {
               const next = new Set(current);
@@ -457,38 +834,43 @@ function RequirementsSection({
             <span className={styles.requirementVerdict} data-verdict={verdict} aria-hidden="true">{verdict === "met" ? <Icon name="check" size={25} stroke={2} /> : verdict === "unmet" ? <Icon name="close" size={23} stroke={1.8} /> : <span>{status}</span>}</span>
             <span className={styles.panelChevron}><Icon name="chevron" size={16} stroke={1.5} /></span>
           </button>
-          <div id={"requirement-" + requirement.id} className={styles.panelBody} hidden={!expanded}>
-            {canEvaluate || uploadAction ? <div className={styles.panelActions}><button type="button" className={styles.panelAction} disabled={busyAction !== null}
-              onClick={() => canEvaluate ? onEvaluate(requirement.id) : uploadAction && onUpload(uploadAction.id)}>{canEvaluate ? "上传资料核验" : "补充报告"}</button></div> : null}
-            <dl className={styles.panelFacts}>
-              <dt>买方要求</dt><dd>{comparison ? (comparison.operator === "gte" ? "≥" : comparison.operator === "lte" ? "≤" : "=") + " " + comparison.required + (comparison.unit ? " " + comparison.unit : "") : requirement.label}</dd>
-              {comparison ? <><dt>已有结果</dt><dd>{comparison.observed ?? "未提供"}{comparison.unit ? " " + comparison.unit : ""}</dd></> : null}
-              {explanation ? <><dt>核验说明</dt><dd>{explanation}</dd></> : null}
-              {requirement.jurisdiction ? <><dt>适用地区</dt><dd><RegionLabel value={requirement.jurisdiction} /></dd></> : null}
-              {requirement.applicability !== "applicable" ? <><dt>适用性</dt><dd>{applicabilityLabel(requirement.applicability)}</dd></> : null}
-              {isProposed && requirement.proposed_replacement_for ? <><dt>拟修订</dt><dd>{deal.requirements.find(item => item.id === requirement.proposed_replacement_for)?.label ?? "现有要求"}</dd></> : null}
-            </dl>
-            <div className={styles.panelSources}>
-              <span className={styles.panelMeta}>来源</span>
-              {sources.length ? sources.map((id, index) => <SourceButton key={id} id={id}
-                label={evidenceReferenceLabel(deal, id) + (sources.length > 2 && id !== requirement.clause_evidence_id ? " " + (index + 1) : "")}
-                onClick={onEvidence} />) : <span className={styles.panelMeta}>尚未绑定来源</span>}
+          <AnimatedPanelBody id={"requirement-" + requirement.id} expanded={expanded}>
+            <div className={styles.panelBody}>
+              {canEvaluate || uploadAction ? <div className={styles.panelActions}><button type="button" className={styles.panelAction} disabled={busyAction !== null}
+                onClick={() => canEvaluate ? onEvaluate(requirement.id) : uploadAction && onUpload(uploadAction.id)}>{canEvaluate ? "上传资料核验" : "补充报告"}</button></div> : null}
+              <dl className={styles.panelFacts}>
+                <dt>买方要求</dt><dd>{comparison ? (comparison.operator === "gte" ? "≥" : comparison.operator === "lte" ? "≤" : "=") + " " + comparison.required + (comparison.unit ? " " + comparison.unit : "") : requirement.label}</dd>
+                {comparison ? <><dt>已有结果</dt><dd>{comparison.observed ?? "未提供"}{comparison.unit ? " " + comparison.unit : ""}</dd></> : null}
+                {explanation ? <><dt>核验说明</dt><dd>{explanation}</dd></> : null}
+                {requirement.jurisdiction ? <><dt>适用地区</dt><dd><RegionLabel value={requirement.jurisdiction} /></dd></> : null}
+                {requirement.applicability !== "applicable" ? <><dt>适用性</dt><dd>{applicabilityLabel(requirement.applicability)}</dd></> : null}
+                {isProposed && requirement.proposed_replacement_for ? <><dt>拟修订</dt><dd>{deal.requirements.find(item => item.id === requirement.proposed_replacement_for)?.label ?? "现有要求"}</dd></> : null}
+              </dl>
+              <div className={styles.panelSources}>
+                <span className={styles.panelMeta}>来源</span>
+                {sources.length ? sources.map((id, index) => <SourceButton key={id} id={id}
+                  label={evidenceReferenceLabel(deal, id) + (sources.length > 2 && id !== requirement.clause_evidence_id ? " " + (index + 1) : "")}
+                  onClick={onEvidence} />) : <span className={styles.panelMeta}>尚未绑定来源</span>}
+              </div>
+              {canReview ? <div className={styles.panelReview}>
+                <RequirementReviewForm requirement={requirement} busy={busyAction !== null} onReview={onReview} />
+              </div> : null}
             </div>
-            {canReview ? <div className={styles.panelReview}>
-              <RequirementReviewForm requirement={requirement} busy={busyAction !== null} onReview={onReview} />
-            </div> : null}
-          </div>
+          </AnimatedPanelBody>
         </li>;
       })}
     </ol></div> : null}
-    {history.length ? <details className={styles.panelGroup}>
-      <summary className={styles.panelGroupSummary}>要求历史<span>{history.length} 项</span></summary>
+    {history.length ? <AnimatedDetails
+      className={styles.panelGroup}
+      summaryClassName={styles.panelGroupSummary}
+      summary={<>要求历史<span>{history.length} 项</span></>}
+    >
       <ul className={styles.panelGroupBody}>{history.map(item => <li key={item.id} className={styles.panelBody}>
         <strong>{item.label}</strong><span className={styles.panelMeta}> · {reviewLabel(item.review_status)}</span>
         {item.test_conditions?.length ? <p className={styles.panelMeta}>测试条件 · {item.test_conditions.join("、")}</p> : null}
         {item.clause_evidence_id ? <div className={styles.panelSources}><SourceButton id={item.clause_evidence_id} label="买方原文" onClick={onEvidence} /></div> : null}
       </li>)}</ul>
-    </details> : null}
+    </AnimatedDetails> : null}
   </>;
 }
 
@@ -559,11 +941,36 @@ function findingSummary(explanation: string | null | undefined) {
   return sentence && sentence.length > 80 ? sentence.slice(0, 80) + "…" : sentence;
 }
 
-function FindingCards({ deal, packet, onEvidence, initialFinding, section, busyAction, capabilities, onUpload, onResolve }: Pick<TwinSectionProps,
-  "deal" | "packet" | "onEvidence" | "initialFinding" | "busyAction" | "capabilities" | "onUpload" | "onResolve"> & {
+function requirementLabel(deal: DealDetail, requirement: Requirement) {
+  return requirement.label.replace(deal.product?.sku ? deal.product.sku + " · " : "\u0000", "").replace(/water flow/ig, "流量");
+}
+
+function requirementStatusLabel(
+  requirement: Requirement,
+  finding: Finding | undefined,
+  verdict: ReturnType<typeof requirementVerdict>,
+  canEvaluate = false,
+  hasUploadAction = false,
+) {
+  if (verdict === "met") return undefined;
+  return requirement.applicability === "not_applicable" ? "不适用"
+    : requirement.review_status === "proposed" ? "待审核"
+      : requirement.applicability === "unresolved" ? "确认适用性"
+        : finding && finding.freshness !== "current" ? "需重新核验"
+          : finding?.status === "not_met" ? "未满足" : canEvaluate || hasUploadAction ? "需补资料" : "未确认";
+}
+
+function findingStatusLabel(section: "requirements" | "risks" | "compliance", finding: Finding, display: { state: string; label: string }) {
+  const confirmation = section === "compliance" && ["needs_info", "not_checked"].includes(display.state) &&
+    (finding.check_key === "compliance_scope_confirmation" || /^(?:进出口货物申报|机械产品符合性)[｜|]/u.test(finding.explanation));
+  return confirmation ? "待确认" : display.label;
+}
+
+function FindingCards({ deal, packet, onEvidence, initialFinding, initialSelection, section, busyAction, capabilities, onUpload, onResolve }: Pick<TwinSectionProps,
+  "deal" | "packet" | "onEvidence" | "initialFinding" | "initialSelection" | "busyAction" | "capabilities" | "onUpload" | "onResolve"> & {
   section: "requirements" | "risks" | "compliance";
 }) {
-  const focus = currentFinding(deal, initialFinding);
+  const focus = currentFinding(deal, initialSelection?.findingId ?? initialFinding);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set(focus ? [focus.id] : []));
   const focusId = focus?.id;
   useEffect(() => {
@@ -582,9 +989,7 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section, busyA
     const expanded = expandedIds.has(finding.id);
     const evidenceIds = findingEvidenceIds(finding);
     const explanation = displayBusinessText(item?.explanation ?? finding.explanation);
-    const confirmation = section === "compliance" && ["needs_info", "not_checked"].includes(display.state) &&
-      (finding.check_key === "compliance_scope_confirmation" || /^(?:进出口货物申报|机械产品符合性)[｜|]/u.test(finding.explanation));
-    const status = confirmation ? "待确认" : display.label;
+    const status = findingStatusLabel(section, finding, display);
     const approved = item?.checklist_status === "approved_to_proceed";
     const actions = deal.actions.filter(action => action.state === "open" &&
       (action.finding_id === finding.id || (!action.finding_id && finding === main[0]?.finding && actionSection(deal, action) === section)));
@@ -599,8 +1004,8 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section, busyA
           if (expanded) next.delete(finding.id); else next.add(finding.id);
           return next;
         })} />
-      <div id={"finding-detail-" + finding.id} className={styles.panelBody} hidden={!expanded}>
-        {expanded ? <>
+      <AnimatedPanelBody id={"finding-detail-" + finding.id} expanded={expanded}>
+        {expanded ? <div className={styles.panelBody}>
           <dl className={styles.panelFacts}>
             {explanation ? <><dt>{section === "risks" ? "发现" : "当前结论"}</dt><dd>{explanation}</dd></> : null}
             {approved ? <><dt>复核决定</dt><dd>已批准继续{item?.exception ? " · " + item.exception : ""}。{display.state === "flagged" ? "该决定不代表已排除相关线索。" : ""}</dd></> : null}
@@ -644,23 +1049,25 @@ function FindingCards({ deal, packet, onEvidence, initialFinding, section, busyA
           {finding.check_key === "market_import_clearance" && finding.kind === "buyer_import_clearance" &&
             finding.status === "unresolved" && finding.freshness === "current" ? <BuyerClearanceEmail deal={deal} /> : null}
           {finding.evaluated_at ? <p className={styles.panelMeta}>核验于 {formatDate(finding.evaluated_at)}</p> : null}
-        </> : null}
-      </div>
+        </div> : null}
+      </AnimatedPanelBody>
     </article>;
   }
 
   return <>
     {main.length ? <div className={styles.panelList} data-panel-list={section}>{main.map(renderFinding)}</div> : null}
-    {clean.length ? <details className={styles.panelGroup} open={clean.some(row => row.finding.id === focusId) || undefined}>
-      <summary className={styles.panelGroupSummary}>{section === "compliance" ? <Icon name="check" size={20} /> : null}<span>{section === "compliance" ? "已完成检查" : "未发现风险"}</span><span>{clean.length} {section === "compliance" ? "项" : "项检查"}</span><span className={styles.panelChevron}><Icon name="chevron" size={14} /></span></summary>
+    {clean.length ? <AnimatedDetails className={styles.panelGroup} summaryClassName={styles.panelGroupSummary}
+      requestedOpen={!main.length || initialSelection?.group === "clean" || clean.some(row => row.finding.id === focusId)}
+      summary={<>{section === "compliance" ? <Icon name="check" size={20} /> : null}<span>{section === "compliance" ? "已完成检查" : "未发现风险"}</span><span>{clean.length} {section === "compliance" ? "项" : "项检查"}</span><span className={styles.panelChevron}><Icon name="chevron" size={14} /></span></>}>
       <div className={styles.panelGroupBody} data-panel-list={section === "compliance" ? "completed-compliance" : "clean-risks"}>{clean.map(renderFinding)}</div>
-    </details> : null}
-    {incomplete.length || missingContactScreen ? <details className={styles.incompleteChecks} open={incomplete.some(row => row.finding.id === focusId) || undefined}>
-      <summary><span>部分检查未完成{incomplete.some(row => row.display.label === "缺登记号") || missingContactScreen ? " · " + [incomplete.some(row => row.display.label === "缺登记号") ? "缺少买方登记号" : "", missingContactScreen ? "尚无联系人名单筛查记录" : ""].filter(Boolean).join("；") : ""}</span><span>查看原因 <Icon name="arrow" size={16} /></span></summary>
+    </AnimatedDetails> : null}
+    {incomplete.length || missingContactScreen ? <AnimatedDetails className={styles.incompleteChecks}
+      requestedOpen={!main.length || initialSelection?.group === "incomplete" || incomplete.some(row => row.finding.id === focusId)}
+      summary={<><span>部分检查未完成{incomplete.some(row => row.display.label === "缺登记号") || missingContactScreen ? " · " + [incomplete.some(row => row.display.label === "缺登记号") ? "缺少买方登记号" : "", missingContactScreen ? "尚无联系人名单筛查记录" : ""].filter(Boolean).join("；") : ""}</span><span>查看原因 <Icon name="arrow" size={16} /></span></>}>
       <div className={styles.panelGroupBody}>{incomplete.map(renderFinding)}
         {missingContactScreen ? <div className={styles.panelBody}><strong>联系人名单筛查</strong><p className={styles.panelMeta}>提供具名买方联系人后，可按人名核验。</p></div> : null}
       </div>
-    </details> : null}
+    </AnimatedDetails> : null}
   </>;
 }
 
@@ -707,37 +1114,16 @@ function SourceExcerpt({ deal, source, onEvidence }: {
 }
 
 function EvidenceSection({
-  deal, nativeEvidence, canReview, busyAction, reviewDocumentId, onEvidence, onDocument, onSelectDocumentReview, onReviewDocument, onSourceCount,
-}: Pick<TwinSectionProps, "deal" | "nativeEvidence" | "busyAction" | "reviewDocumentId" | "onEvidence" | "onDocument" | "onSelectDocumentReview" | "onReviewDocument"> & { canReview: boolean; onSourceCount: (count: number) => void }) {
-  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set());
-  const idsKey = citedEvidenceIds(deal).join(",");
-  const metadataKey = deal.id + ":" + deal.revision + ":" + idsKey;
-  const [metadata, setMetadata] = useState<{ key: string; resolved: Map<string, EvidenceMetadata> } | null>(null);
-  const sourceIndex = deal.evidence_sources;
-  const indexedIds = new Set(sourceIndex?.map(item => item.id));
-  const fallbackIdsKey = idsKey.split(",").filter(id => id && !indexedIds.has(id) && !documentForEvidence(deal, id)).join(",");
-  useEffect(() => {
-    if (!fallbackIdsKey) return;
-    let active = true;
-    const ids = fallbackIdsKey.split(",");
-    // Older responses can still enrich their rows without blocking the document list.
-    void Promise.allSettled(ids.map(id => productApi.getEvidence(deal.id, id))).then(results => {
-      if (!active) return;
-      const resolved = new Map<string, EvidenceMetadata>();
-      results.forEach((result, index) => { if (result.status === "fulfilled") resolved.set(ids[index], result.value); });
-      setMetadata({ key: metadataKey, resolved });
-    });
-    return () => { active = false; };
-  }, [deal.id, fallbackIdsKey, metadataKey]);
-  const resolved = new Map<string, EvidenceMetadata>(sourceIndex?.map(item => [item.id, item]) ?? []);
-  if (metadata?.key === metadataKey) for (const [id, item] of metadata.resolved) resolved.set(id, item);
-  for (const id of idsKey.split(",").filter(Boolean)) {
-    if (resolved.has(id)) continue;
-    const cached = peekApiRead("getEvidence", deal.id, id);
-    if (cached) resolved.set(id, cached);
-  }
+  deal, nativeEvidence, canReview, busyAction, reviewDocumentId, onEvidence, onDocument, onSelectDocumentReview, onReviewDocument, onSourceCount, initialSelection,
+}: Pick<TwinSectionProps, "deal" | "nativeEvidence" | "busyAction" | "reviewDocumentId" | "onEvidence" | "onDocument" | "onSelectDocumentReview" | "onReviewDocument" | "initialSelection"> & { canReview: boolean; onSourceCount: (count: number) => void }) {
+  const drawerReady = useTwinDrawerReady();
+  const [expandedKeys, setExpandedKeys] = useState<Set<string>>(() => new Set(initialSelection?.sourceKey ? [initialSelection.sourceKey] : []));
+  const { resolved } = useEvidenceSourceMetadata(deal);
   const sources = evidenceSources(deal, resolved);
   useEffect(() => { onSourceCount(sources.length); }, [sources.length, onSourceCount]);
+  useEffect(() => {
+    if (initialSelection?.sourceKey) document.querySelector(`[data-twin-overview-drawer] [data-source-key="${CSS.escape(initialSelection.sourceKey)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [initialSelection?.sourceKey, sources.length]);
   const hasQuantityRule = deal.requirements.some(requirement => requirement.rule_type === "minimum_quantity");
   const packingIds = new Set(deal.findings.filter(finding => finding.is_current && finding.kind === "supplier_compliance_evidence")
     .flatMap(finding => finding.evidence_ids ?? []));
@@ -760,7 +1146,7 @@ function EvidenceSection({
       const detailId = "source-" + encodeURIComponent(source.key);
       return <article key={source.key} className={styles.panelItem} data-panel-item data-source-key={source.key}
         data-state={pending ? "needs_review" : parse === "failed" ? "failed" : "source"}>
-        <button type="button" className={styles.evidenceToggle} data-panel-toggle aria-expanded={expanded} aria-controls={detailId} onClick={() => {
+        <button type="button" className={styles.evidenceToggle} data-panel-toggle aria-expanded={expanded && drawerReady} aria-controls={detailId} onClick={() => {
             if (reviewOpen) onSelectDocumentReview(null);
             setExpandedKeys(current => {
               const next = new Set(current);
@@ -773,8 +1159,8 @@ function EvidenceSection({
           <span className={styles.evidenceAreas}>{evidenceAreas(deal, source.ids).filter(area => area !== "evidence").map(area => sectionCopy[area].title).join(" · ") || "未关联"}</span>
           <span className={styles.evidenceChevron}><Icon name="chevron" size={16} /></span>
         </button>
-        <div id={detailId} className={styles.panelBody} hidden={!expanded}>
-          {expanded ? <>
+        <AnimatedPanelBody id={detailId} expanded={expanded}>
+          {expanded ? <div className={styles.panelBody}>
             <SourceExcerpt key={deal.id + ":" + source.key + ":" + source.ids.join(",") + ":" + deal.revision}
               deal={deal} source={source} onEvidence={onEvidence} />
             {document && document.latest_version.version_no > 1 ? <p className={styles.panelMeta}>版本 {document.latest_version.version_no}</p> : null}
@@ -789,8 +1175,8 @@ function EvidenceSection({
                 packing={packingIds.has(document.id)} measurement={measurementIds.has(document.id)}
                 onSubmit={(decision, referenceId, units, reason) => onReviewDocument(document.id, decision, referenceId, units, reason)}
                 onCancel={() => onSelectDocumentReview(null)} /> : null}
-          </> : null}
-        </div>
+          </div> : null}
+        </AnimatedPanelBody>
       </article>;
     })}
   </div></div></>;

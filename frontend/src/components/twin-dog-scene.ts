@@ -8,11 +8,13 @@ export type TwinDogScene = {
   dispose: () => void;
 };
 
+export type TwinDogTrackingMode = "local" | "page" | "screen";
+
 type TwinDogSceneOptions = {
   host: HTMLElement;
   loading?: boolean;
   trackingArea?: HTMLElement;
-  trackingMode?: "local" | "page";
+  trackingMode?: TwinDogTrackingMode;
   onReady: () => void;
   onUnavailable: () => void;
 };
@@ -169,7 +171,8 @@ function featureCenterForReferencedVertices(geometry: THREE.BufferGeometry) {
 
 export function createTwinDogScene({ host, loading = false, trackingArea = host, trackingMode = "local", onReady, onUnavailable }: TwinDogSceneOptions): TwinDogScene {
   const onHomepage = trackingMode === "page";
-  const pointerArea = onHomepage ? document.documentElement : trackingArea;
+  const onScreenTracking = trackingMode === "screen";
+  const pointerArea = onHomepage || onScreenTracking ? document.documentElement : trackingArea;
   const restPitch = onHomepage ? HOME_REST_PITCH : REST_PITCH;
   const restDirection = new THREE.Vector3(0, Math.sin(restPitch), Math.cos(restPitch)).multiplyScalar(10);
   let renderer: THREE.WebGLRenderer | null = null;
@@ -250,8 +253,13 @@ export function createTwinDogScene({ host, loading = false, trackingArea = host,
 
   function onPointerMove(event: PointerEvent) {
     if ((event.pointerType !== "mouse" && event.pointerType !== "pen") || event.buttons || dragging) return;
-    if (onHomepage && (reducedMotion.matches || !window.matchMedia("(hover: hover) and (pointer: fine)").matches)) return;
-    const bounds = host.getBoundingClientRect();
+    if ((onHomepage || onScreenTracking) && (reducedMotion.matches || !window.matchMedia("(hover: hover) and (pointer: fine)").matches)) return;
+    const bounds = onScreenTracking ? {
+      left: 0,
+      top: 0,
+      width: document.documentElement.clientWidth || window.innerWidth,
+      height: document.documentElement.clientHeight || window.innerHeight,
+    } : host.getBoundingClientRect();
     if (!bounds.width || !bounds.height) return;
     pointerInside = true;
     // Aim from the dog's center, even when the cursor is over the partner below it.
@@ -675,7 +683,7 @@ export function createTwinDogScene({ host, loading = false, trackingArea = host,
   if (loading) controls.autoRotateSpeed = 8;
   controls.enableZoom = false;
   controls.enablePan = false;
-  controls.enableRotate = !loading && trackingMode === "local";
+  controls.enableRotate = !loading && trackingMode !== "page";
   controls.addEventListener("change", onControlsChange);
   controls.addEventListener("start", onDragStart);
   controls.addEventListener("end", onDragEnd);

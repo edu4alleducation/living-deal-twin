@@ -76,11 +76,6 @@
 .detailNav button { padding: 8px 0 10px; color: #aeb8c8; border-bottom: 2px solid transparent; font-size: 15px; }
 .detailNav button[aria-current="page"] { color: #edf3ff; border-color: #078aff; }
 .detailNav button:focus-visible { outline: 2px solid #078aff; outline-offset: 3px; }
-.tool:last-child {
-  background: linear-gradient(180deg,#078aff,#0065f7);
-  border-color: #087bfa;
-  color: #fff;
-}
 .tool:disabled {
   opacity: .4;
   cursor: not-allowed;
@@ -189,3 +184,41 @@
   scroll-padding-block: 16px;
 }
 .embedded .tabContent { overflow: visible; }
+
+/* The approved overview keeps its buyer identity with the Twin heading. */
+.overviewPage > .heading { gap: 8px 20px; margin-bottom: 12px; padding-bottom: 15px; }
+.overviewPage > .detailNav { margin-bottom: 20px; }
+.overviewPage > .tabContent { padding-right: 0; padding-bottom: 0; }
+
+/* Overview owns the document flow; commercial and activity keep their tab scroll. */
+:global(.signal-main):has(> .overviewPage:not(.embedded)) {
+  width: calc(100% - var(--content-offset));
+  height: auto;
+  min-width: 0;
+  min-height: 100dvh;
+  overflow: visible;
+}
+.overviewPage:not(.embedded) {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: visible;
+}
+.overviewPage:not(.embedded) > .tabContent {
+  flex: 0 0 auto;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 0;
+  height: auto;
+  overflow: visible;
+  overscroll-behavior: auto;
+}
+@media (min-width: 1251px) {
+  :global(.signal-main):has(> .overviewPage:not(.embedded)) { padding-left: 44px; padding-right: 26px; padding-top: 18px; }
+}
+
+.overviewPage > .heading h1 { font-size: 24px; }
+.overviewPage > .detailNav button { font-size: 14px; }
