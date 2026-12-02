@@ -742,6 +742,97 @@ def test_detail_joins_keep_product_documents_and_all_finding_links(read_api) -> 
     assert len(actual["findings"]) == 2
 
 
+def test_detail_indexes_evidence_sources_with_document_versions_and_workspace_scope(
+    read_api,
+) -> None:
+    from app.db.workflows import EvidenceDocument
+
+    client, engine, first_deal_id, _deal_ids = read_api
+    first_evidence_id = uuid.UUID("83000000-0000-4000-8000-000000000001")
+    second_evidence_id = uuid.uuid4()
+    second_snapshot_id = uuid.uuid4()
+    second_document_id = second_evidence_id
+    with Session(engine) as db:
+        db.add(
+            SourceSnapshot(
+                id=second_snapshot_id,
+                workspace_id=WORKSPACE_A,
+                source_system="reference",
+                external_id="reference-2",
+                source_url="https://example.test/reference-2",
+                published_at=datetime(2025, 12, 1, tzinfo=UTC),
+                retrieved_at=datetime(2026, 1, 2, tzinfo=UTC),
+                provenance="provided",
+            )
+        )
+        db.add(
+            Evidence(
+                id=second_evidence_id,
+                workspace_id=WORKSPACE_A,
+                deal_id=first_deal_id,
+                source_snapshot_id=second_snapshot_id,
+                quote="must not be copied into the index",
+                summary="second source",
+            )
+        )
+        db.add(
+            EvidenceDocument(
+                id=second_document_id,
+                workspace_id=WORKSPACE_A,
+                deal_id=first_deal_id,
+                digest="e" * 64,
+                filename="reference-2.pdf",
+                local_bytes=b"reference-2",
+                review_state="accepted",
+                reference_id="reference-2",
+            )
+        )
+        db.commit()
+
+    with _queries(engine) as statements:
+        response = client.get(f"/api/v1/deals/{first_deal_id}?include_activity=false")
+    assert response.status_code == 200, response.text
+    assert len(statements) == 6
+    detail = response.json()
+    sources = {item["id"]: item for item in detail["evidence_sources"]}
+    assert set(sources) == {str(first_evidence_id), str(second_evidence_id)}
+    assert all(
+        set(item) == {"id", "document_version_id", "provenance"} for item in sources.values()
+    )
+
+    for evidence_id in (first_evidence_id, second_evidence_id):
+        evidence_response = client.get(f"/api/v1/deals/{first_deal_id}/evidence/{evidence_id}")
+        assert evidence_response.status_code == 200, evidence_response.text
+        evidence = evidence_response.json()
+        assert sources[str(evidence_id)] == {
+            "id": evidence["id"],
+            "document_version_id": evidence["document_version_id"],
+            "provenance": evidence["provenance"],
+        }
+    assert sources[str(first_evidence_id)]["document_version_id"] is None
+    assert sources[str(second_evidence_id)]["document_version_id"] == str(second_document_id)
+    assert "quote" not in sources[str(second_evidence_id)]
+    assert "summary" not in sources[str(second_evidence_id)]
+
+    app.dependency_overrides[get_current_identity] = lambda: Identity(
+        user_id=USER_ID,
+        workspace_id=WORKSPACE_B,
+        role="owner",
+        auth_subject="read-pagination-user",
+    )
+    try:
+        denied = client.get(f"/api/v1/deals/{first_deal_id}?include_activity=false")
+        assert denied.status_code == 404
+        assert denied.json()["error"]["code"] == "not_found"
+    finally:
+        app.dependency_overrides[get_current_identity] = lambda: Identity(
+            user_id=USER_ID,
+            workspace_id=WORKSPACE_A,
+            role="owner",
+            auth_subject="read-pagination-user",
+        )
+
+
 def test_list_next_action_is_first_open_action_for_that_deal_and_hidden_when_archived(read_api):
     client, engine, first_deal_id, deal_ids = read_api
     with Session(engine) as db:

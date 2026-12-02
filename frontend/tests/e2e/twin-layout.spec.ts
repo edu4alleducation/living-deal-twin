@@ -42,6 +42,12 @@ test("the complete Twin overview fits a laptop viewport with a long partner name
   await expect(graph).toBeVisible();
   const partner = graph.getByRole("button", { name: "查看交易方资料", exact: true });
   await expect(partner).toContainText(partnerName);
+  await partner.click();
+  const companyDrawer = page.getByRole("dialog", { name: partnerName, exact: true });
+  await expect(companyDrawer).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/twins/${twinId}\\?view=overview`));
+  await page.keyboard.press("Escape");
+  await expect(companyDrawer).toBeHidden();
   for (const viewport of [{ width: 1366, height: 768 }, { width: 1440, height: 820 }, { width: 1280, height: 720 }]) {
     await page.setViewportSize(viewport);
     const box = (await graph.boundingBox())!;

@@ -251,54 +251,125 @@
 .orbitTooltip[data-placement="stage-top"]::after { bottom: -12px; }
 
 .buyer {
-  position: relative;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  column-gap: 14px;
+  row-gap: 2px;
+  align-items: center;
+  align-content: center;
   width: 100%;
-  min-height: 84px;
-  padding: 12px 0 0 54px;
-  border: 0;
-  border-top: 1px solid var(--line);
-  background: none;
+  min-height: 92px;
+  padding: 12px 14px;
+  border: 1px solid #536d86;
+  border-radius: 8px;
+  background: linear-gradient(125deg, rgba(22, 139, 255, .02) 0%, rgba(22, 139, 255, .15) 38%, rgba(22, 139, 255, .08) 63%, rgba(22, 139, 255, 0) 100%), rgba(16, 25, 39, .18);
   color: #edf0f5;
   text-align: left;
-  display: grid;
-  gap: 2px;
-  align-content: start;
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: inset 0 0 5px 2px rgba(3, 8, 16, .6), inset 0 -2px 3px rgba(3, 8, 16, .3), 0 7px 16px rgba(3, 7, 14, .25);
+  transition: transform 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .buyerIcon {
-  position: absolute;
-  top: 18px;
-  left: 8px;
-  color: #f0f2f6;
+  grid-column: 1;
+  grid-row: 1 / -1;
+  align-self: center;
+  display: grid;
+  place-items: center;
 }
 
 .buyerIcon svg {
-  width: 32px;
-  height: 32px;
+  display: block;
+  width: 40px;
+  height: 44px;
+  overflow: visible;
 }
 
-.buyerMeta { color: #d0d5de; font-size: 13px; }
+.buyerMeta {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  gap: 10px;
+  color: #a9bdd0;
+  font-size: 14px;
+  line-height: 1.25;
+}
+
+.buyerRole {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.buyerRegion {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: flex-end;
+  min-width: 0;
+  color: #91a9bd;
+  white-space: nowrap;
+  text-align: right;
+  font-size: 18px;
+}
 
 .buyer strong {
+  grid-column: 2;
+  grid-row: 2;
+  min-width: 0;
   overflow-wrap: anywhere;
-  font-size: 16px;
-  font-weight: 400;
-  line-height: 1.4;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.3;
 }
 
 .buyerAction {
+  grid-column: 2;
+  grid-row: 3;
+  display: inline-flex;
+  align-items: center;
   justify-self: start;
+  gap: 6px;
+  min-width: 0;
   margin-top: 0;
-  color: #47b6ff;
-  font-size: 14px;
-  text-decoration: underline;
-  text-underline-offset: 5px;
+  color: #9fc8e8;
+  font-size: 15px;
+  line-height: 1.3;
+  text-decoration: none;
+}
+
+.buyerAction svg {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+}
+
+.buyer:hover {
+  border-color: #6888a5;
+  transform: translateY(-1px);
+  box-shadow: inset 0 0 5px 2px rgba(3, 8, 16, .6), inset 0 -2px 3px rgba(3, 8, 16, .3), 0 9px 18px rgba(3, 7, 14, .3);
+}
+
+.buyer[aria-pressed="true"] {
+  border-color: #6888a5;
+}
+
+.buyer:active {
+  border-color: #536d86;
+  transform: translateY(1px);
+  box-shadow: inset 0 0 4px 2px rgba(3, 8, 16, .65), 0 3px 8px rgba(3, 7, 14, .2);
 }
 
 .inspector {
   position: relative;
   min-width: 0;
+  min-height: 0;
   padding: 4px 0 0;
+  overflow: visible;
   scroll-margin-top: 30px;
 }
 
@@ -341,8 +412,10 @@
     padding-right: 0;
   }
 
-  .buyer { width: 100%; }
-  .inspector { padding-top: 0; border-top: 1px solid var(--line); }
+  .inspector {
+    padding-top: 0;
+    border-top: 1px solid var(--line);
+  }
 }
 
 @media (max-width: 480px) {
@@ -361,13 +434,114 @@
 
   .nodeCounter > svg { width: 24px; height: 24px; }
   .nodeBadge { min-width: 20px; height: 20px; padding: 0 4px; font-size: 11px; }
-  .buyer { padding-left: 54px; }
-  .buyerIcon { left: 8px; }
-  .buyer strong { font-size: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .orbitRotor,
   .node { animation: none; }
   .orbitRipple { display: none; animation: none; }
+  .buyer,
+  .buyer:hover,
+  .buyer:active { transform: none; transition: none; }
+}
+
+/* Buyer card material and child layout. */
+.buyer {
+  min-height: 92px;
+  border: 1px solid rgb(121 146 172 / .23);
+  border-radius: 10px;
+  background: linear-gradient(124deg, rgb(30 48 69 / .62), rgb(16 27 43 / .82) 72%);
+  box-shadow: 0 10px 20px rgb(0 6 15 / .22);
+  grid-template-columns: 40px minmax(0, 1fr) auto;
+  grid-template-rows: auto;
+}
+
+.buyerText {
+  display: grid;
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  align-content: center;
+  gap: 2px;
+}
+
+.buyerRole {
+  min-width: 0;
+  color: #a9bdd0;
+  font-size: 14px;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+
+.buyerName {
+  min-width: 0;
+  color: #edf0f5;
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.buyerLink {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  justify-self: start;
+  gap: 6px;
+  color: #9fc8e8;
+  font-size: 15px;
+  line-height: 1.3;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.buyerLink:hover {
+  color: #c4e4ff;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.buyerLink :global(svg) {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+}
+
+.buyerFlag {
+  display: inline-flex;
+  align-self: start;
+  justify-content: flex-end;
+  min-width: 0;
+  color: #dbe5f0;
+  font-size: 18px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.buyerAside {
+  display: inline-flex;
+  grid-column: 3;
+  grid-row: 1;
+  align-self: start;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  color: #9fc8e8;
+}
+
+.buyer:hover {
+  border-color: rgb(121 146 172 / .23);
+  box-shadow: 0 12px 24px rgb(0 6 15 / .28);
+}
+
+.buyer[aria-disabled="true"] { cursor: default; }
+
+.buyer[aria-pressed="true"] {
+  border-color: rgb(121 146 172 / .23);
+}
+
+.buyer:active {
+  border-color: rgb(121 146 172 / .23);
+  box-shadow: 0 6px 12px rgb(0 6 15 / .24);
 }

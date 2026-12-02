@@ -2600,6 +2600,8 @@ export interface components {
             delivery_completed: boolean;
             /** Documents */
             documents?: components["schemas"]["DealDocument"][];
+            /** Evidence Sources */
+            evidence_sources?: components["schemas"]["EvidenceSourceMetadata"][];
             /** Findings */
             findings: components["schemas"]["FindingResponse"][];
             /**
@@ -3150,6 +3152,17 @@ export interface components {
             source_url?: string | null;
             /** Summary */
             summary?: string | null;
+        };
+        /** EvidenceSourceMetadata */
+        EvidenceSourceMetadata: {
+            /** Document Version Id */
+            document_version_id?: string | null;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            provenance: components["schemas"]["ProvenanceResponse"];
         };
         /** FeishuChatConnection */
         FeishuChatConnection: {

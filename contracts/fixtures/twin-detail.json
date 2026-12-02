@@ -37,6 +37,7 @@
   "commercial_stage": "evaluating",
   "delivery_completed": false,
   "documents": [],
+  "evidence_sources": [],
   "findings": [
     {
       "check_key": "qualifying_reference_units",

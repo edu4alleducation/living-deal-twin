@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { CompanyProfileContent } from "@/components/company-profile-workspace";
+import { CompanyProfileDrawer } from "@/components/company-profile-drawer";
 import { Dropdown } from "@/components/dropdown";
 import { PageEntrance } from "@/components/page-entrance";
 import { RecordIntakeButton } from "@/components/workspace-record-intake";
@@ -62,7 +62,6 @@ function CompaniesContent() {
   const [navigationError, setNavigationError] = useState<string | null>(null);
   const [selectedCompany, setSelectedCompany] = useState<CompanyListItem | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const drawerRef = useRef<HTMLDialogElement>(null);
   const returnFocusRef = useRef<HTMLButtonElement | null>(null);
   const requestIdRef = useRef(0);
   const lastRequestRef = useRef<CompanyPageRequest | null>(null);
@@ -166,11 +165,6 @@ function CompaniesContent() {
   useEffect(() => {
     listRef.current?.scrollTo({ top: 0 });
   }, [country, pageIndex, query]);
-
-  useEffect(() => {
-    const drawer = drawerRef.current;
-    if (selectedCompany && drawer && !drawer.open) drawer.showModal();
-  }, [selectedCompany]);
 
   function openCompany(company: CompanyListItem, trigger: HTMLButtonElement) {
     returnFocusRef.current = trigger;
@@ -307,22 +301,11 @@ function CompaniesContent() {
           />
         </div> : null}
       </section>
-      {selectedCompany ? <dialog ref={drawerRef} className={styles.drawer} aria-label={selectedCompany.legal_name}
-        onClose={event => {
-          if (event.target === event.currentTarget) finishClosingCompany();
-        }}
-        onClick={event => {
-          if (event.target === event.currentTarget) event.currentTarget.close();
-        }}>
-        <header className={styles.drawerHeader}>
-          <span>伙伴详情</span>
-          <button type="button" className={styles.drawerClose} aria-label="关闭伙伴详情"
-            onClick={() => drawerRef.current?.close()}><Icon name="close" size={19} /></button>
-        </header>
-        <div className={styles.drawerBody}>
-          <CompanyProfileContent key={selectedCompany.id} companyId={selectedCompany.id} compact />
-        </div>
-      </dialog> : null}
+      {selectedCompany ? <CompanyProfileDrawer
+        companyId={selectedCompany.id}
+        companyName={selectedCompany.legal_name}
+        onClose={finishClosingCompany}
+      /> : null}
     </div></PageEntrance>
   );
 }
