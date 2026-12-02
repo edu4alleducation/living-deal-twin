@@ -87,3 +87,100 @@ def test_full_inspection_skips_closed_hours_and_does_not_miss_freight_cutoff(web
     closure = client.put("/api/v1/delivery/availability-day", json={"day": "2026-12-07", "unavailable": True})
     assert closure.status_code == 200, closure.text
     assert closure.json()["orders"][0]["assignment"] is None
+
+
+def test_elbe_walkthrough_shows_collision_and_confirms_video(webhooks, monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    from app.db.models import Deal
+    from app.integrations import feishu, feishu_delivery
+    from app.integrations.providers import ProviderClient
+    from app.services.conversation_worker import process_one
+    from tests.test_demo_document_pack import _load_builder
+
+    client, settings, _, _, sessions = webhooks
+    walkthrough = _load_builder("validate_website_walkthroughs")
+    le_havre = _load_builder("le_havre_gated_replay")
+    for module in (delivery, delivery_api, feishu_delivery):
+        monkeypatch.setattr(module, "utc_now", lambda: at(2, 10, 45))
+    monkeypatch.setattr(delivery, "quote_checks", lambda *args, **kwargs: ([], []))
+    monkeypatch.setattr(delivery, "_screening_checks", lambda *args, **kwargs: ({}, [], {}))
+
+    class LocalReplay(walkthrough.Replay):
+        def wait_for_reply(self, chat, position):
+            with sessions() as db:
+                assert process_one(db, settings, self.provider, position=position)
+            return next(
+                row for row in self.chat_feed(chat)["items"]
+                if row["position"] > position and row["role"] == "assistant" and not row["pending"]
+            )
+
+    with sessions.begin() as db:
+        elbe = start_order(db)
+        elbe_id = str(elbe.id)
+        elbe.commercial_stage = "evaluating"
+        elbe.delivery = {}
+        workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
+        workspace.test_slots = list(le_havre.BENCH_WINDOWS)
+        slot = le_havre.BENCH_WINDOWS[1]
+        receipt = {"actor": str(elbe.created_by), "at": at(1, 10).isoformat()}
+        db.add(Deal(
+            id=uuid4(), workspace_id=elbe.workspace_id,
+            manufacturer_company_id=elbe.manufacturer_company_id,
+            created_by=elbe.created_by, title=le_havre.TITLE, commercial_stage="won",
+            delivery={
+                "order": receipt,
+                "inputs": {
+                    "ready_at": slot["start"], "due_at": at(5, 9).isoformat(),
+                    "test_minutes": 90, "release_minutes": 30,
+                    "freight": [{
+                        "label": "预留交接计划", "cutoff": at(2, 15, 30).isoformat(),
+                        "departure": at(2, 17).isoformat(), "arrival": at(5, 9).isoformat(),
+                    }],
+                },
+                "reschedules": [{"previous": slot, "confirmed": slot, "receipt": receipt}],
+            },
+        ))
+
+    with feishu.open_feishu_http() as http:
+        replay = LocalReplay(client, ProviderClient(http, settings), tmp_path, 0)
+        chat = replay.chat(elbe_id)
+        result = walkthrough.verify_elbe_schedule(replay, chat, elbe_id)
+        feed = replay.chat_feed(chat)["items"]
+        schedule = replay.request("GET", "/api/v1/delivery/schedule")
+
+    assert result["mode"] == "remote"
+    assert result["occupied_by"] == le_havre.TITLE
+    assert datetime.fromisoformat(result["slot"]["start"]) == at(2, 11)
+    assert datetime.fromisoformat(result["occupied_window_rejected"]["start"]) == at(2, 13)
+    assert datetime.fromisoformat(result["onsite_alternative"]["slot"]["start"]) == at(3, 11)
+    assert result["onsite_alternative"]["lateness_seconds"] == 24 * 3600
+    recovery = next(row for row in feed if row["content"] == "建议改为视频验收")
+    sections = {row["label"]: row["text"] for row in recovery["details"]["sections"]}
+    assert f"买方首选的 12-02（周三）13:00–15:00 已由「{le_havre.TITLE}」占用" in sections[
+        "现场时段冲突（北京时间）"
+    ]
+    assert "当天没有其他" in sections["现场时段冲突（北京时间）"]
+    assert "11:00–15:00" in sections["现场时段冲突（北京时间）"]
+    assert "11:00–13:00" in sections["原时段视频验收（北京时间）"]
+    assert "预计按时" in sections["原时段视频验收（北京时间）"]
+    assert "12-03（周四）11:00" in sections["现场备选（北京时间）"]
+    assert "晚 24 小时" in sections["现场备选（北京时间）"]
+    assert any("视频验收已确认" in row["content"] for row in feed)
+    reserved = next(order for order in schedule["orders"] if order["title"] == le_havre.TITLE)
+    assert reserved["assignment"]["mode"] == "onsite"
+    assert datetime.fromisoformat(reserved["assignment"]["slot"]["start"]) == at(2, 13)
+    confirmed = next(order for order in schedule["orders"] if order["deal_id"] == elbe_id)
+    assert datetime.fromisoformat(confirmed["assignment"]["freight"]["arrival"]) == at(4, 9)
+    assert confirmed["assignment"]["lateness_seconds"] == 0
+
+    # If the parties later opt for on-site instead, the booking records the late freight.
+    alternative = result["onsite_alternative"]
+    moved = replay.request("POST", f"/api/v1/deals/{elbe_id}/delivery/recovery", json={
+        "base_revision": confirmed["revision"], "decision": "reschedule",
+        "current_start": confirmed["assignment"]["slot"]["start"],
+        "new_start": alternative["slot"]["start"],
+    })
+    order = next(row for row in moved["orders"] if row["deal_id"] == elbe_id)
+    assert order["assignment"] == alternative
+    assert datetime.fromisoformat(order["assignment"]["freight"]["arrival"]) == at(5, 9)

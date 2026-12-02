@@ -650,7 +650,7 @@ def verify_elbe_trade(replay, chat, deal_id):
 
 
 def verify_elbe_schedule(replay, chat, deal_id):
-    from le_havre_gated_replay import BENCH_WINDOWS, TITLE, run
+    from le_havre_gated_replay import BENCH_WINDOWS, TITLE, run, window
     from replay_demo_portfolio import PROJECTS, ROOT_FOLDER
 
     schedule_url = f"{PREFIX}/delivery/schedule"
@@ -671,28 +671,43 @@ def verify_elbe_schedule(replay, chat, deal_id):
 
     delivery = confirm_order(replay, deal_id, "记录买方接受 EL-26018 的报价。")
     shared = replay.request("GET", schedule_url)
-    tuesday, occupied, later = (datetime.fromisoformat(window["start"]) for window in BENCH_WINDOWS)
-    slots = [
-        {
-            "label": label,
-            "start": start.isoformat(),
-            "end": (start + timedelta(hours=2)).isoformat(),
-        }
-        for label, start in (("周二验收", tuesday), ("周三验收", occupied), ("周四备选", later))
-    ]
-    new_slots = [
-        slot for slot in slots if not any(
-            datetime.fromisoformat(old["start"]) == datetime.fromisoformat(slot["start"])
-            for old in shared["slots"]
-        )
-    ]
-    if new_slots and not configured_hours:
+    _, occupied_slot, _ = BENCH_WINDOWS
+    occupied = datetime.fromisoformat(occupied_slot["start"])
+    original_slot, fallback_slot = window(occupied.day, 11), window(occupied.day + 1, 11)
+    original = datetime.fromisoformat(original_slot["start"])
+    later = datetime.fromisoformat(fallback_slot["start"])
+    if not configured_hours:
+        # Only this disposable rehearsal uses a shortened bench day. The two
+        # inspections consume all of Wednesday's bench time.
         replay.request(
-            "PUT",
-            f"{PREFIX}/delivery/calendar",
-            json={"slots": [*shared["slots"], *new_slots], "previous_slots": shared["slots"]},
+            "PUT", f"{PREFIX}/delivery/working-hours",
+            json={
+                "previous_working_hours": shared["working_hours"],
+                "working_hours": {**shared["working_hours"], "starts_at": "11:00", "ends_at": "15:00"},
+            },
         )
-    if configured_hours:
+        slots = {datetime.fromisoformat(slot["start"]): slot for slot in shared["slots"]}
+        for slot in (*BENCH_WINDOWS, original_slot, fallback_slot):
+            slots.setdefault(datetime.fromisoformat(slot["start"]), slot)
+        replay.request(
+            "PUT", f"{PREFIX}/delivery/calendar",
+            json={"slots": list(slots.values()), "previous_slots": shared["slots"]},
+        )
+        due = original.replace(hour=9) + timedelta(days=2)
+        test_minutes = 90
+        freight = [
+            {
+                "label": label,
+                "cutoff": start.replace(hour=13).isoformat(),
+                "departure": start.replace(hour=17).isoformat(),
+                "arrival": arrival.isoformat(),
+            }
+            for label, start, arrival in (
+                ("周三班次", original, due),
+                ("周四班次", later, due + timedelta(days=1)),
+            )
+        ]
+    else:
         policy = shared["working_hours"]
         zone = ZoneInfo(policy["timezone"])
         today = datetime.now(zone).date()
@@ -706,16 +721,18 @@ def verify_elbe_schedule(replay, chat, deal_id):
         ][:3]
         if len(starts) < 3:
             return {"mode": "awaiting_available_inspection", "working_hours": policy}
-        tuesday, occupied, later = starts
-    freight = [
-        {
-            "label": f"演练班次 {start:%m-%d}" if configured_hours else label,
-            "cutoff": (start + timedelta(hours=4)).isoformat(),
-            "departure": (start + timedelta(hours=6)).isoformat(),
-            "arrival": (start + timedelta(days=3)).isoformat(),
-        }
-        for label, start in (("周二班次", tuesday), ("周三班次", occupied), ("周四班次", later))
-    ]
+        original, occupied, later = starts
+        due = original + timedelta(days=3, hours=3)
+        test_minutes = 60
+        freight = [
+            {
+                "label": f"演练班次 {start:%m-%d}",
+                "cutoff": (start + timedelta(hours=4)).isoformat(),
+                "departure": (start + timedelta(hours=6)).isoformat(),
+                "arrival": (start + timedelta(days=3)).isoformat(),
+            }
+            for start in starts
+        ]
     delivery_url = f"{PREFIX}/deals/{deal_id}/delivery"
     replay.request(
         "PUT",
@@ -723,9 +740,9 @@ def verify_elbe_schedule(replay, chat, deal_id):
         json={
             "base_revision": delivery["revision"],
             "inputs": {
-                "ready_at": tuesday.isoformat(),
-                "due_at": (tuesday + timedelta(days=3, hours=3)).isoformat(),
-                "test_minutes": 60,
+                "ready_at": original.isoformat(),
+                "due_at": due.isoformat(),
+                "test_minutes": test_minutes,
                 "release_minutes": 30,
                 "freight": freight,
                 "buyer_timezone": "Europe/Berlin",
@@ -740,9 +757,10 @@ def verify_elbe_schedule(replay, chat, deal_id):
         return {"mode": "awaiting_available_inspection", "working_hours": shared["working_hours"]}
     if not assignment or assignment["mode"] != "onsite":
         raise RuntimeError("Expected an original onsite assignment.")
-    answer = replay.message(
-        chat, text="买方验收员无法按原时段到场，到货期限不变。", action="report_delay"
-    )
+    report = "买方验收员无法按原时段到场，到货期限不变。"
+    if not configured_hours:
+        report += f"买方首选改到 {occupied:%Y-%m-%d %H:%M}（北京时间）。"
+    answer = replay.message(chat, text=report, action="report_delay")
     order = next(
         row for row in replay.request("GET", schedule_url)["orders"] if row["deal_id"] == deal_id
     )
@@ -753,6 +771,21 @@ def verify_elbe_schedule(replay, chat, deal_id):
     )), None)
     if not configured_hours and (not collision or collision["occupied_by"] != TITLE):
         raise RuntimeError("Expected the alternative bench window to be occupied by Le Havre.")
+    onsite_alternative = None
+    if not configured_hours:
+        available = [row["assignment"] for row in order["recovery_windows"] if row["assignment"]]
+        if any(datetime.fromisoformat(row["slot"]["start"]).astimezone(original.tzinfo).date()
+               == original.date() for row in available):
+            raise RuntimeError("An unexpected same-day onsite alternative is still open.")
+        onsite_alternative = next((row for row in available if datetime.fromisoformat(
+            row["slot"]["start"]
+        ) == later), None)
+        if not onsite_alternative or onsite_alternative["lateness_seconds"] != 24 * 3600:
+            raise RuntimeError("The next-day onsite alternative should arrive exactly one day late.")
+        if (datetime.fromisoformat(order["assignment"]["slot"]["start"]) != original
+                or order["assignment"]["lateness_seconds"] != 0
+                or order["recommended_recovery"] != "video"):
+            raise RuntimeError("The original video inspection should preserve on-time arrival.")
     if collision:
         denied = replay.client.post(f"{delivery_url}/recovery", json={
             "base_revision": order["revision"],
@@ -803,6 +836,7 @@ def verify_elbe_schedule(replay, chat, deal_id):
         "mode": assignment["mode"], "slot": assignment["slot"],
         "occupied_window_rejected": collision["slot"] if collision else None,
         "occupied_by": collision["occupied_by"] if collision else None,
+        "onsite_alternative": onsite_alternative,
     }
 
 

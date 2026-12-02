@@ -61,10 +61,11 @@ _DIRECT_MOVE = re.compile(
     r"[。！!.]*"
 )
 _EXPLICIT_WEB_DELAY = re.compile(
-    r"(?:买方验收员(?:无法|不能)按原(?:定)?(?:时间|时段)到场[,;。.]\s*"
+    r"(?P<report>买方验收员(?:无法|不能)按原(?:定)?(?:时间|时段)到场[,;。.]\s*"
     r"(?:到货|交付)期限不变[。.]?"
     r"|the buyer['’]s inspector cannot attend the original slot\.\s*"
-    r"the delivery deadline is unchanged\.?)",
+    r"the delivery deadline is unchanged\.?)(?:\s*买方首选改到 "
+    r"(?P<preferred>\d{4}-\d{2}-\d{2} \d{2}:\d{2})\(北京时间\)[。.]?)?",
     re.I,
 )
 
@@ -176,9 +177,12 @@ class UpdateInterpretation(StrictModel):
 
 
 def _explicit_web_delay(text: str) -> UpdateInterpretation | None:
-    if not _EXPLICIT_WEB_DELAY.fullmatch(unicodedata.normalize("NFKC", text).strip()):
+    match = _EXPLICIT_WEB_DELAY.fullmatch(unicodedata.normalize("NFKC", text).strip())
+    if not match:
         return None
-    return UpdateInterpretation(intent="delay", quote=text.strip(), slot_reference="matches")
+    # The replacement time refers to a different slot than the delay report.
+    quote = match.group("report") if match.group("preferred") else text.strip()
+    return UpdateInterpretation(intent="delay", quote=quote, slot_reference="matches")
 
 
 class RestorationReview(StrictModel):
@@ -988,16 +992,48 @@ def describe_schedule(schedule: delivery.SharedSchedule, deal_id: UUID, *, show_
                 needs.append(f"• {label}已确认 ✅")
             else:
                 needs.append(f"• {label}待确认 ⚠️")
-        alternative = order.best_onsite_alternative() if order.recommended_recovery == "onsite" else None
+        onsite = order.best_onsite_alternative()
+        alternative = onsite if order.recommended_recovery == "onsite" else None
+        zone = ZoneInfo(schedule.working_hours.timezone)
+        original_day = plan.slot.start.astimezone(zone).date()
+        same_day = [
+            window for window in order.recovery_windows
+            if window.slot.start.astimezone(zone).date() == original_day
+        ]
+        report = _EXPLICIT_WEB_DELAY.fullmatch(
+            unicodedata.normalize("NFKC", disruption.reported.text or "").strip()
+        )
+        preferred = report.group("preferred") if report else None
+        collisions = []
+        for window in same_day:
+            if window.occupied_by:
+                start = window.slot.start.astimezone(_SHANGHAI)
+                label = "买方首选的 " if start.strftime("%Y-%m-%d %H:%M") == preferred else ""
+                end = window.slot.end.astimezone(_SHANGHAI)
+                collisions.append(
+                    f"{label}{_card_time(start)}–{end:%H:%M} 已由「{window.occupied_by}」占用。"
+                )
+        if collisions and not any(window.assignment for window in same_day):
+            hours = schedule.working_hours
+            collisions.append(
+                "当天没有其他符合验收与运输条件的现场时段。"
+                f"验收台工作时间为 {hours.starts_at}–{hours.ends_at}（工厂当地时间）。"
+            )
+        held_end = plan.slot.end.astimezone(_SHANGHAI)
         title = (
             "建议改期现场验收" if alternative else "质检暂无法配合" if disruption.qa_blocked
             else "待质检确认" if disruption.buyer else "建议改为视频验收"
         )
         return title, (
-            ("本单安排（北京时间）", f"验收先保留 {time}。\n若按此时段验收，预计 {arrival} 到货，{impact}。"),
-            ("建议时段（北京时间）", (
-                f"{_card_time(alternative.slot.start)} 现场验收，预计 {_card_time(alternative.freight.arrival)} 到货。"
-            ) if alternative else ""),
+            ("现场时段冲突（北京时间）", "\n".join(collisions)),
+            ("原时段视频验收（北京时间）", (
+                f"验收先保留 {time}–{held_end:%H:%M}。"
+                f"若视频验收获确认，预计 {arrival} 到货，{impact}。"
+            )),
+            ("现场备选（北京时间）", (
+                f"{_card_time(onsite.slot.start)} 现场验收。"
+                f"预计 {_card_time(onsite.freight.arrival)} 到货，{_arrival_impact(onsite)}。"
+            ) if onsite else ""),
             ("确认进度", "\n".join(needs)),
             ("下一步", "请买方和我方质检确认新时段，再记录改期。" if alternative else
              "请核对质检可用时段，或选择其他验收方案。" if disruption.qa_blocked else ""),

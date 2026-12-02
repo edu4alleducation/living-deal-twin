@@ -13,7 +13,21 @@ Generate the [portfolio packet](../scripts/build_portfolio_replay.py) and the [w
 
 All commercial documents are for fictional transactions. The screening cases use a real public name in a simulated contact field to exercise the lookup. Never present the match as evidence of a real transaction or send demo correspondence to external recipients.
 
-Set factory workdays, opening hours, and time zone in **交付排程 → 验收工作时间**. Enter the order’s delivery conditions and the scheduler will look for a window between readiness and the freight cutoff, taking bench bookings and factory hours into account. Select a date on the calendar to mark a holiday or maintenance day unavailable. Confirmed reservations on an unavailable day stay held for review. Clearing demo data restores the saved demo calendar and Monday to Friday, 09:00–19:00 Beijing time. The Elbe replay starts with the saved Le Havre collision and records the recovery options the schedule actually offers.
+Set factory workdays, opening hours, and time zone in **交付排程 → 验收工作时间**. Enter the order’s delivery conditions and the scheduler will look for a window between readiness and the freight cutoff, taking bench bookings and factory hours into account. Select a date on the calendar to mark a holiday or maintenance day unavailable. Confirmed reservations on an unavailable day stay held for review. Clearing demo data restores the saved demo calendar and Monday to Friday, 09:00–19:00 Beijing time.
+
+## Elbe · Inspection conflict with the seeded Le Havre booking
+
+Use a fresh disposable rehearsal workspace with the saved Le Havre deal. The Elbe website replay sets the shared bench to 11:00–15:00 for this simulated schedule. Resetting the demo restores the regular working hours. All times below are Beijing time.
+
+| Option | Inspection | Result |
+|---|---|---|
+| Keep the original time and switch to video | Wed 2 Dec, 11:00 | Arrives Fri 4 Dec, 09:00, at the buyer’s deadline. |
+| Buyer’s preferred replacement | Wed 2 Dec, 13:00–15:00 | Already booked by **勒阿弗尔罐区柴油消防泵交付 · HL-F160D**. Elbe’s original block and Le Havre’s booking fill Wednesday’s bench hours. |
+| Move to the next available on-site inspection | Thu 3 Dec, 11:00 | Arrives Sat 5 Dec, 09:00, 24 hours late. |
+
+1. After approving the Elbe quote and recording buyer acceptance, open **交付排程**. Check the original Elbe reservation and the existing Le Havre booking on 2 December.
+2. Select **报告验收员无法到场** and send “买方验收员无法按原时段到场，到货期限不变。买方首选改到 2026-12-02 13:00（北京时间）。” The reply names the conflicting booking and compares the two alternatives.
+3. Record buyer consent to video and both QA confirmations for time and video capability. Check the chat and schedule agree that video is confirmed for the original time, with the same estimated arrival.
 
 ## When Zhihu finds a new compliance requirement
 
