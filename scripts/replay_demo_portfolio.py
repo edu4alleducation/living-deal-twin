@@ -126,7 +126,7 @@ def initialize_catalog(catalog, documents):
         publish_catalog_knowledge,
         select_manufacturer,
     )
-    from seed_demo_catalog import PRODUCTS
+    from seed_demo_catalog import PRODUCT_INDUSTRIES, PRODUCTS
     from sqlalchemy import update
 
     from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity
@@ -198,6 +198,7 @@ def initialize_catalog(catalog, documents):
                 )
                 db.add(product)
                 db.flush()
+            product.attributes_json = {"industry": PRODUCT_INDUSTRIES[model], **(product.attributes_json or {})}
             paths = sorted(catalog.glob(f"{model}-*-rev-*.pdf"))
             if not paths:
                 raise RuntimeError(f"Company catalog is missing the {model} PDFs.")

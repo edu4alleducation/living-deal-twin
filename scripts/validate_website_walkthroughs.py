@@ -23,6 +23,7 @@ from replay_demo_portfolio import (
 )
 
 DEFAULT_DOCUMENTS = ROOT / "output" / "pdf" / "website-demo" / "live"
+PCE_DOCUMENTS = ROOT / "output" / "pdf" / "pce-happy-path"
 
 
 @dataclass(frozen=True)
@@ -33,10 +34,22 @@ class Walkthrough:
     opening: str
     alternate: str
     models: tuple[tuple[str, int], ...]
+    rfq_filename: str | None = None
 
     @property
     def filename(self):
-        return f"{self.reference}-{self.pdf_suffix}.pdf"
+        return self.rfq_filename or f"{self.reference}-{self.pdf_suffix}.pdf"
+
+
+PCE = Walkthrough(
+    "PCE-DEMO-2612",
+    "rfq",
+    "DE",
+    "新建商机，评估这份询盘并核对报价前还缺什么。",
+    "Please open this enquiry and check what we still need before quoting.",
+    (("HL-F160", 2),),
+    rfq_filename="01-Buyer-RFQ.pdf",
+)
 
 
 WALKTHROUGHS = (
@@ -577,6 +590,103 @@ def verify_singapore_manual(replay, deal_id):
     return {"document_id": document_id, "excerpt": quote, "manual_requirement": "met"}
 
 
+def verify_pce_trade(replay, chat, deal_id):
+    from app.integrations.import_clearance import CHECK_KEY
+
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+    replay.approve_requirements(deal_id)
+    review_keys = {"出口合规": "market_export", "进口合规": "market_import"}
+    for task, filename in (
+        ("买方身份核实", "02-Buyer-registration.pdf"),
+        ("进口清关资料", "03-Declarant-and-EORI.pdf"),
+        ("出口合规", "04-Export-review.pdf"),
+        ("进口合规", "05-Import-review.pdf"),
+        ("确认进出口货物申报", "07-China-customs-records.pdf"),
+        ("确认机械产品符合性", "08-Machinery-conformity-records.pdf"),
+        ("确认现行机械指令及声明", "09-Machinery-directive-records.pdf"),
+    ):
+        state = replay.request("GET", route)
+        if task != "进口清关资料" and task not in state["blockers"]:
+            continue
+        if task == "进口清关资料" and any(
+            row["is_current"] and row["status"] == "met" and row["check_key"] == CHECK_KEY
+            for row in replay.read_deal(deal_id)["findings"]
+        ):
+            continue
+        key = review_keys.get(task)
+        review = next((row for row in state["trade_reviews"] if row["key"] == key), None)
+        if not review or not review["document_id"]:
+            answer = replay.message(chat, filename=filename, task=task)
+            if answer["details"].get("finding_status") == "met":
+                continue
+        if key is None:
+            raise RuntimeError(f"{task} did not verify from {filename}.")
+        state = replay.request("GET", route)
+        row = next(item for item in state["trade_reviews"] if item["key"] == key)
+        preview = replay.request("GET", f"{route}/trade/{key}/evidence/{row['document_id']}/preview")
+        if not preview["can_accept"] or preview["commodity_code"] != "841370":
+            raise RuntimeError(f"{task} did not return a reviewable PCE record.")
+        replay.request("POST", f"{route}/trade/{key}/decision", json={
+            "base_revision": state["revision"], "document_id": row["document_id"], "decision": "accept",
+        })
+
+    current = replay.read_deal(deal_id)["findings"]
+    expected = {"counterparty_identity", CHECK_KEY, "enquiry_performance", "market_export", "market_import"}
+    verified = {row["check_key"] for row in current if row["is_current"] and row["status"] == "met"}
+    if expected - verified:
+        raise RuntimeError(f"PCE checks still missing: {sorted(expected - verified)}.")
+    state = replay.request("GET", route)
+    return {"verified": sorted(expected), "remaining_quote_checks": state["blockers"]}
+
+
+def verify_pce_schedule(replay, deal_id):
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+    state = replay.request("GET", route)
+    if state["blockers"]:
+        denied = replay.client.post(f"{route}/decision", json={
+            "base_revision": state["revision"], "decision": "approve_quote",
+        })
+        if denied.status_code != 409 or denied.json()["error"]["code"] != "quote_blocked":
+            raise RuntimeError("PCE quote approval did not preserve the pending checks.")
+        raise RuntimeError("PCE quote approval is blocked: " + " | ".join(state["blockers"]))
+    source = evidence_file(
+        replay, deal_id, "10-Buyer-order-acceptance.pdf",
+        "演练：已核对买方书面确认、商机编号和两台 HL-F160 的供货范围。",
+    )
+    state = confirm_order(
+        replay, deal_id, "演练：记录买方接受 PCE-DEMO-2612 报价。", confirmation_document_id=source,
+    )
+    if state["phase"] != "ongoing":
+        raise RuntimeError("PCE buyer acceptance did not advance to scheduling.")
+    schedule_url = f"{PREFIX}/delivery/schedule"
+    schedule = replay.request("GET", schedule_url)
+    order = next(row for row in schedule["orders"] if row["deal_id"] == deal_id)
+    if not order["assignment"]:
+        policy = schedule["working_hours"]
+        zone = ZoneInfo(policy["timezone"])
+        day = datetime.now(zone).date() + timedelta(days=1)
+        while day.weekday() not in policy["weekdays"] or day.isoformat() in schedule["unavailable_days"]:
+            day += timedelta(days=1)
+        ready = datetime.combine(day, time.fromisoformat(policy["starts_at"]), zone)
+        replay.request("PUT", route, json={
+            "base_revision": state["revision"],
+            "inputs": {
+                "ready_at": ready.isoformat(), "due_at": (ready + timedelta(days=4)).isoformat(),
+                "test_minutes": 60, "release_minutes": 30, "buyer_timezone": "Europe/Berlin",
+                "freight": [{
+                    "label": "演练班次", "cutoff": (ready + timedelta(days=1, hours=4)).isoformat(),
+                    "departure": (ready + timedelta(days=1, hours=6)).isoformat(),
+                    "arrival": (ready + timedelta(days=3)).isoformat(),
+                }],
+            },
+        })
+        order = next(row for row in replay.request("GET", schedule_url)["orders"] if row["deal_id"] == deal_id)
+    assignment = order["assignment"]
+    if not assignment or assignment["mode"] != "onsite" or assignment["lateness_seconds"]:
+        raise RuntimeError("PCE did not receive an on-time, in-hours on-site assignment.")
+    return {"phase": state["phase"], "buyer_confirmation": source, "assignment": assignment}
+
+
 def verify_elbe_discovery(replay, chat, deal_id):
     route = f"{PREFIX}/deals/{deal_id}/delivery"
     feed = replay.chat_feed(chat)["items"]
@@ -649,7 +759,7 @@ def verify_elbe_trade(replay, chat, deal_id):
             "trade_review": "one click per document", "remaining_quote_checks": state["blockers"]}
 
 
-def verify_elbe_schedule(replay, chat, deal_id):
+def verify_inspection_collision(replay, chat, deal_id, reference):
     from le_havre_gated_replay import BENCH_WINDOWS, TITLE, run, window
     from replay_demo_portfolio import PROJECTS, ROOT_FOLDER
 
@@ -669,7 +779,7 @@ def verify_elbe_schedule(replay, chat, deal_id):
         )
         run(seeded, folder, other_chat, other)
 
-    delivery = confirm_order(replay, deal_id, "记录买方接受 EL-26018 的报价。")
+    delivery = confirm_order(replay, deal_id, f"记录买方接受 {reference} 的报价。")
     shared = replay.request("GET", schedule_url)
     _, occupied_slot, _ = BENCH_WINDOWS
     occupied = datetime.fromisoformat(occupied_slot["start"])
@@ -925,6 +1035,11 @@ def validate_followup(replay, entry, checks):
             raise RuntimeError("The reviewer decision was not saved.")
         return "screening_hold_and_reviewer_decision"
 
+    if reference == PCE.reference:
+        record_check(checks, "pce_live_eori_and_shipment_evidence", verify_pce_trade, replay, chat, deal_id)
+        record_check(checks, "pce_buyer_acceptance_and_scheduling", verify_pce_schedule, replay, deal_id)
+        return "pce_happy_path"
+
     if reference == "EL-26018":
 
         def pressure_evidence():
@@ -958,10 +1073,11 @@ def validate_followup(replay, entry, checks):
         record_check(
             checks,
             "website_schedule_and_video_recovery",
-            verify_elbe_schedule,
+            verify_inspection_collision,
             replay,
             chat,
             deal_id,
+            reference,
         )
         record_check(
             checks,
@@ -972,7 +1088,7 @@ def validate_followup(replay, entry, checks):
             "请用知乎查一下工厂验收的远程见证有哪些实用建议，并给我可打开的来源。",
             ("远程", "遠程", "视频", "視像", "witness"),
         )
-        return "flagship_checks"
+        return "elbe_pressure_and_collision_regression"
 
     if reference == "EA-26113":
         from app.services.purchase_scope_revision import SCOPE_RULE
@@ -1107,7 +1223,7 @@ def resume_followups(replay, source, report, cases):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("--documents", type=Path, default=DEFAULT_DOCUMENTS)
+    parser.add_argument("--documents", type=Path)
     parser.add_argument("--catalog", type=Path, default=DEFAULT_CATALOG)
     parser.add_argument("--portfolio-pdfs", type=Path, default=DEFAULT_PDFS)
     parser.add_argument("--provider-env", type=Path)
@@ -1118,7 +1234,7 @@ def main():
     parser.add_argument("--retry-seconds", type=int, default=60)
     parser.add_argument("--without-zhida", action="store_true")
     parser.add_argument(
-        "--case", choices=[case.reference for case in WALKTHROUGHS], action="append"
+        "--case", choices=[case.reference for case in (PCE, *WALKTHROUGHS)], action="append"
     )
     parser.add_argument(
         "--alternate", action="store_true", help="Use alternate openings in a fresh database."
@@ -1129,10 +1245,15 @@ def main():
         help="Check PDF text locally. No database or provider calls.",
     )
     args = parser.parse_args()
-    documents = args.documents.resolve()
+    if args.case and PCE.reference in args.case and len(set(args.case)) != 1:
+        parser.error("Run PCE separately so it uses its own document folder.")
+    pce_only = set(args.case or ()) == {PCE.reference}
+    documents = (args.documents or (PCE_DOCUMENTS if pce_only else DEFAULT_DOCUMENTS)).resolve()
     report = args.report.resolve()
     resume = args.resume_intake.resolve() if args.resume_intake else None
-    cases = [case for case in WALKTHROUGHS if not args.case or case.reference in args.case]
+    cases = [PCE] if pce_only else [
+        case for case in WALKTHROUGHS if not args.case or case.reference in args.case
+    ]
     if args.dry_run:
         return record_runs(cases, documents, report)
 

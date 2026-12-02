@@ -35,6 +35,14 @@ PRODUCTS = {
     "HL-J25": ("消防稳压泵", "Pressure maintenance", "Electric"),
     "HL-C90": ("消防泵控制柜", "Electric driver control", "Controller"),
 }
+PRODUCT_INDUSTRIES = {
+    "HL-F160": "machinery",
+    "HL-F160D": "machinery",
+    "DT-96": "machinery",
+    "P100": "machinery",
+    "HL-J25": "machinery",
+    "HL-C90": "electrical",
+}
 STAGES = (
     "待审核买方要求",
     "实测证据待复核",
@@ -109,6 +117,7 @@ def seed(workspace_id, manufacturer_id, identifiers, library, *, apply):
                 )
                 db.add(row)
                 db.flush()
+            row.attributes_json = {"industry": PRODUCT_INDUSTRIES[sku], **(row.attributes_json or {})}
             files = sorted(library.glob(f"{sku}-*-rev-*.pdf"))
             if not files:
                 raise ValueError(f"Missing PDF for {sku}.")

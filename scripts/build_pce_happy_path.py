@@ -1,7 +1,13 @@
 """Build the primary website rehearsal pack using public identity evidence."""
 
+import json
 from argparse import ArgumentParser
 from pathlib import Path
+
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.platypus import Preformatted
 
 from demo_pdf import make_pdf, table
 
@@ -13,9 +19,10 @@ SOURCE = "https://www.pce-instruments.com/deutsch/impressum"
 REGISTRY = "https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?Lang=en"
 CASE = "PCE-DEMO-2612"
 NOTICE = (
-    "Workflow rehearsal created by the demo team. The shipment, purchasing scenario, "
+    "SIMULATION ONLY. The shipment, purchasing scenario, "
     "and review notes are simulated. Public company identifiers are included for live registry verification."
 )
+CATALOGUE = Path(__file__).resolve().parents[1] / "backend/app/data/compliance-baseline.json"
 
 
 def build(output: Path) -> None:
@@ -102,6 +109,47 @@ def build(output: Path) -> None:
             "The record applies only to the stated model and test condition.",
         )),
     ), style="inspection")
+
+
+    catalogue = json.loads(CATALOGUE.read_text(encoding="utf-8"))["entries"]
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    records_style = ParagraphStyle("PCEShipmentRecord", fontName="STSong-Light", fontSize=10, leading=14)
+    for number, filename, market, rule_title in (
+        (7, "China-customs-records", "CN", "进出口货物申报"),
+        (8, "Machinery-conformity-records", "DE", "机械产品符合性"),
+        (9, "Machinery-directive-records", "DE", "现行机械指令及声明"),
+    ):
+        rule = next(item for item in catalogue[f"{market}:machinery"] if item["title"] == rule_title)
+        records = (
+            Preformatted(
+                "\n".join((
+                    f"Document type: {document}",
+                    "Issuer: Zhiqiu rehearsal records office",
+                    f"Record number: DEMO-{CASE}-{number:02}-{index:02}",
+                    "Status: Issued",
+                    "Simulated record for the two identified HL-F160 assemblies.",
+                )),
+                records_style,
+            )
+            for index, document in enumerate(rule["documents"], 1)
+        )
+        write(f"{number:02}-{filename}", filename.replace("-", " "), (
+            ("Shipment", (
+                NOTICE, f"Buyer legal name: {BUYER}", f"Shipment reference: {CASE}",
+                "Equipment: 2 HL-F160", "Route: China to Germany (Meschede).",
+                "For workflow rehearsal. Unusable for customs or product release.",
+            )),
+            ("Evidence register", tuple(records)),
+            ("Rule source", (rule["source"][1],)),
+        ), style="broker")
+
+    write("10-Buyer-order-acceptance", "Buyer order acceptance", (
+        ("Order confirmation", (
+            NOTICE, f"Buyer legal name: {BUYER}", f"Shipment reference: {CASE}",
+            f"Purchase order: DEMO-PO-{CASE}",
+            "The buyer accepts the quotation for two HL-F160 electric vertical turbine fire pump assemblies.",
+        )),
+    ), style="buyer")
 
 
 if __name__ == "__main__":

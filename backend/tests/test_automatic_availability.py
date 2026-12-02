@@ -145,7 +145,7 @@ def test_elbe_walkthrough_shows_collision_and_confirms_video(webhooks, monkeypat
     with feishu.open_feishu_http() as http:
         replay = LocalReplay(client, ProviderClient(http, settings), tmp_path, 0)
         chat = replay.chat(elbe_id)
-        result = walkthrough.verify_elbe_schedule(replay, chat, elbe_id)
+        result = walkthrough.verify_inspection_collision(replay, chat, elbe_id, "EL-26018")
         feed = replay.chat_feed(chat)["items"]
         schedule = replay.request("GET", "/api/v1/delivery/schedule")
 

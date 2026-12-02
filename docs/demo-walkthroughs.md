@@ -15,20 +15,6 @@ All commercial documents are for fictional transactions. The screening cases use
 
 Set factory workdays, opening hours, and time zone in **交付排程 → 验收工作时间**. Enter the order’s delivery conditions and the scheduler will look for a window between readiness and the freight cutoff, taking bench bookings and factory hours into account. Select a date on the calendar to mark a holiday or maintenance day unavailable. Confirmed reservations on an unavailable day stay held for review. Clearing demo data restores the saved demo calendar and Monday to Friday, 09:00–19:00 Beijing time.
 
-## Elbe · Inspection conflict with the seeded Le Havre booking
-
-Use a fresh disposable rehearsal workspace with the saved Le Havre deal. The Elbe website replay sets the shared bench to 11:00–15:00 for this simulated schedule. Resetting the demo restores the regular working hours. All times below are Beijing time.
-
-| Option | Inspection | Result |
-|---|---|---|
-| Keep the original time and switch to video | Wed 2 Dec, 11:00 | Arrives Fri 4 Dec, 09:00, at the buyer’s deadline. |
-| Buyer’s preferred replacement | Wed 2 Dec, 13:00–15:00 | Already booked by **勒阿弗尔罐区柴油消防泵交付 · HL-F160D**. Elbe’s original block and Le Havre’s booking fill Wednesday’s bench hours. |
-| Move to the next available on-site inspection | Thu 3 Dec, 11:00 | Arrives Sat 5 Dec, 09:00, 24 hours late. |
-
-1. After approving the Elbe quote and recording buyer acceptance, open **交付排程**. Check the original Elbe reservation and the existing Le Havre booking on 2 December.
-2. Select **报告验收员无法到场** and send “买方验收员无法按原时段到场，到货期限不变。买方首选改到 2026-12-02 13:00（北京时间）。” The reply names the conflicting booking and compares the two alternatives.
-3. Record buyer consent to video and both QA confirmations for time and video capability. Check the chat and schedule agree that video is confirmed for the original time, with the same estimated arrival.
-
 ## When Zhihu finds a new compliance requirement
 
 Known requirements should appear in **待处理** automatically when the route and product make them relevant. Look in **待采纳** for a new Zhihu lead. Open the source and check the requirement, location, and any evidence named in the excerpt. Select **采纳** to save the rule and link in **全球合规** and create a shipment follow-up.
@@ -99,11 +85,13 @@ Select a **待处理** item in the chat to carry it into your next message or PD
 
 This rehearsal uses PCE Deutschland GmbH's published identity and EORI. The shipment and its commercial decisions are simulated.
 
-1. Build the PDF pack from the repo root with `python scripts/build_pce_happy_path.py output/pdf/pce-happy-path`. Click **新建商机**, upload **01 Buyer RFQ**, and select **确认创建商机** after reviewing the draft.
+1. Build the PDF pack from the repo root with `python scripts/build_pce_happy_path.py output/pdf/pce-happy-path`. Use the isolated demo workspace for simulated shipment evidence. Click **新建商机**, upload the regenerated **01 Buyer RFQ**, and select **确认创建商机** after reviewing the draft.
 2. Upload **02 Buyer registration** under **买方身份核实**. Under **进口清关资料**, upload **03 Declarant and EORI**. Check that the live EU registry matches the legal name and that the checklist moves the item to **已核对**.
 3. For **出口合规** and **进口合规**, upload **04 Export review** and **05 Import review** respectively, then review each result. If the HL-F160 duty point is still open, review the requirement and upload **06 Witness test**.
-4. Review the screening results. If Zhihu surfaces a relevant new compliance candidate, open its source before deciding whether to **采纳**. Review any shipment-specific follow-up on its own evidence. Once the checklist clears, select **批准报价** and record the simulated buyer acceptance.
+4. Upload **07 China customs records**, **08 Machinery conformity records**, and **09 Machinery directive records** against their matching checklist items when shown. Each file cites the rule and identifies the shipment and product. Review the screening results and any relevant Zhihu discovery on their own sources. Once the checklist clears, select **批准报价** and record the simulated buyer acceptance with **10 Buyer order acceptance**.
 5. Enter a future readiness time, a 60-minute inspection and 30-minute release preparation. The app finds an available window within the factory’s working hours. Use a freight cutoff after release, a departure after the cutoff, and an arrival before the due date. Verify the saved inspection assignment and estimated arrival on the calendar.
+
+For a repeatable website API run, pass `--case PCE-DEMO-2612` to `scripts/validate_website_walkthroughs.py` and save the intake report. Use `--resume-intake` with that report to run the evidence and scheduling checks in the same isolated database. The replay reports any pending live screening items.
 
 The public company details come from the [PCE imprint](https://www.pce-instruments.com/deutsch/impressum). The declarant check uses the [European Commission EORI registry](https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?Lang=en).
 
@@ -168,3 +156,17 @@ For each run, record the deal ID, intake reference, expected and observed stage,
 Reopen every seeded conversation after capturing the baseline. Verify its opening message, relevant attachments, subsequent ordinary messages, decisions and final stage from the website. Test at least one alternate opening per live case from its own fresh chat. Complete the [general-chat tutorial](demo-general-chat-tutorial.md) before cleanup.
 
 After all trials, use the workspace reset control **清空新增数据**. Verify the seven seeded deals, conversations, source files, decisions and reserved slots remain. Confirm the live and general-chat trial records and rehearsal-only uploads are gone. Record the before and after deal references in the run sheet.
+
+## Optional scheduling exercise · Inspection conflict with the seeded Le Havre booking
+
+Use a fresh disposable rehearsal workspace with the saved Le Havre deal. The Elbe website replay sets the shared bench to 11:00–15:00 for this simulated schedule. Resetting the demo restores the regular working hours. All times below are Beijing time.
+
+| Option | Inspection | Result |
+|---|---|---|
+| Keep the original time and switch to video | Wed 2 Dec, 11:00 | Arrives Fri 4 Dec, 09:00, at the buyer’s deadline. |
+| Buyer’s preferred replacement | Wed 2 Dec, 13:00–15:00 | Already booked by **勒阿弗尔罐区柴油消防泵交付 · HL-F160D**. Elbe’s original block and Le Havre’s booking fill Wednesday’s bench hours. |
+| Move to the next available on-site inspection | Thu 3 Dec, 11:00 | Arrives Sat 5 Dec, 09:00, 24 hours late. |
+
+1. After approving the Elbe quote and recording buyer acceptance, open **交付排程**. Check the original Elbe reservation and the existing Le Havre booking on 2 December.
+2. Select **报告验收员无法到场** and send “买方验收员无法按原时段到场，到货期限不变。买方首选改到 2026-12-02 13:00（北京时间）。” The reply names the conflicting booking and compares the two alternatives.
+3. Record buyer consent to video and both QA confirmations for time and video capability. Check the chat and schedule agree that video is confirmed for the original time, with the same estimated arrival.

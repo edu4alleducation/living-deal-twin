@@ -186,3 +186,28 @@ def test_replay_outcome_report_is_checked_without_rebuilding_pdfs(
         # Keep this shared session fixture usable by the primary integration
         # tests that may run after this focused mutation test.
         report_path.write_text(json.dumps(rows), encoding="utf-8")
+
+
+def test_pce_pack_has_a_recognized_demo_rfq_and_shipment_records(tmp_path: Path) -> None:
+    pytest.importorskip("reportlab")
+    from app.integrations.import_clearance import proposed_declarant
+    from app.services.shipment_compliance import DOCUMENT_TYPE, SHIPMENT_REFERENCE, SIMULATED_ENQUIRY
+
+    builder = _load_builder("build_pce_happy_path")
+    builder.build(tmp_path)
+    rfq = PdfReader(tmp_path / "01-Buyer-RFQ.pdf").pages[0].extract_text()
+    assert SIMULATED_ENQUIRY.search(rfq)
+    assert SHIPMENT_REFERENCE.findall(rfq) == [builder.CASE]
+    details = proposed_declarant(rfq)
+    assert details and (details.declarant, details.number) == (builder.BUYER, builder.EORI)
+
+    for filename, documents in (
+        ("07-China-customs-records.pdf", {"报关单", "商业及运输单证", "适用的许可证件"}),
+        ("08-Machinery-conformity-records.pdf", {"符合性声明", "技术文件及风险评估", "适用时加贴 CE 标志"}),
+        ("09-Machinery-directive-records.pdf", {"EC 符合性声明", "技术文件", "使用说明"}),
+    ):
+        text = PdfReader(tmp_path / filename).pages[0].extract_text()
+        assert SIMULATED_ENQUIRY.search(text)
+        assert SHIPMENT_REFERENCE.findall(text) == [builder.CASE]
+        assert builder.BUYER in text and "2 HL-F160" in text
+        assert set(DOCUMENT_TYPE.findall(text)) == documents
