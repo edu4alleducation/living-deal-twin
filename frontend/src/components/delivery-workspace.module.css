@@ -897,10 +897,6 @@
   background: rgb(174 191 218 / 0.06) !important;
 }
 
-.dayDialog .calendarRow {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-
 .unscheduledPanel {
   display: grid;
   gap: 14px;
@@ -928,20 +924,17 @@
 }
 
 .editorGrid,
-.freightRow,
-.calendarRow {
+.freightRow {
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
 }
 
 .workspace .editorGrid,
-.workspace .freightRow,
-.workspace .calendarRow {
+.workspace .freightRow {
   gap: 14px 16px;
 }
 
-.freightRow,
-.calendarRow {
+.freightRow {
   align-items: end;
 }
 
@@ -996,10 +989,6 @@
   .freightRow {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-
-  .calendarRow {
-    grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
-  }
 }
 
 @media (max-width: 640px) {
@@ -1048,7 +1037,6 @@
   .dayCell > span { max-width: 100%; }
   .dayDate { padding-inline: 0; font-size: .75rem; }
   .cellNote { font-size: .5625rem; }
-  .dayDialog .calendarRow { grid-template-columns: minmax(0, 1fr); }
 
   .appointmentChip {
     font-size: 10px;

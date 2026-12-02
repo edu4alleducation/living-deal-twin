@@ -4,7 +4,7 @@ Use the website for all seven seeded cases and all seven live rehearsals. Singap
 
 ## Before the run
 
-1. Open the demo workspace as an editor or owner. Verify the supplier catalog, document packet and demo calendar are loaded. Reserve unused inspection slots and shift all dates and cutoffs in a scheduling case together if the example dates have passed.
+1. Open the demo workspace as an editor or owner. Verify the supplier catalog, document packet and demo calendar are loaded. Shift all dates and cutoffs in a scheduling case together if the example dates have passed.
 2. Start a fresh **新建商机** for each case. Use the reference printed on the first document and a distinct live reference for a live variant. Use the suggested phrasing or its alternate. Read back the buyer, destination and items, then confirm the app's proposed deal when prompted.
 3. Keep subsequent files and replies in that deal's chat. Use attachments only when the story calls for evidence. An attachment without a clear purpose is a separate test case.
 4. For each checkpoint, check the chat, the linked source and the resulting deal state. Use the deal ID to verify that clarification, revision and follow-up stay in the original deal. Record observed outcomes in the run sheet below.
@@ -13,7 +13,7 @@ Generate the [portfolio packet](../scripts/build_portfolio_replay.py) and the [w
 
 All commercial documents are for fictional transactions. The screening cases use a real public name in a simulated contact field to exercise the lookup. Never present the match as evidence of a real transaction or send demo correspondence to external recipients.
 
-Set the factory's workdays, start and end times, and time zone in **交付排程 → 验收工作时间**. Use **可用时段** in the same settings dialog to publish specific bench windows. The scheduler filters those windows and checks that each inspection fits before closing. The default is Monday to Friday, 09:00–19:00 Beijing time. Clearing demo data restores this default and the saved demo calendar. In the Elbe replay, the default demo calendar exercises Le Havre's occupied window. With custom hours, the replay uses the workspace's published windows and current bookings. It records the conflict when one exists and follows the actual result, which can be a video inspection, a proposed on-site reschedule, or a wait for availability. An existing reservation outside revised hours is held for review.
+Set factory workdays, opening hours, and time zone in **交付排程 → 验收工作时间**. Enter the order’s delivery conditions and the scheduler will look for a window between readiness and the freight cutoff, taking bench bookings and factory hours into account. Select a date on the calendar to mark a holiday or maintenance day unavailable. Confirmed reservations on an unavailable day stay held for review. Clearing demo data restores the saved demo calendar and Monday to Friday, 09:00–19:00 Beijing time. The Elbe replay starts with the saved Le Havre collision and records the recovery options the schedule actually offers.
 
 ## When Zhihu finds a new compliance requirement
 
@@ -89,7 +89,7 @@ This rehearsal uses PCE Deutschland GmbH's published identity and EORI. The ship
 2. Upload **02 Buyer registration** under **买方身份核实**. Under **进口清关资料**, upload **03 Declarant and EORI**. Check that the live EU registry matches the legal name and that the checklist moves the item to **已核对**.
 3. For **出口合规** and **进口合规**, upload **04 Export review** and **05 Import review** respectively, then review each result. If the HL-F160 duty point is still open, review the requirement and upload **06 Witness test**.
 4. Review the screening results. If Zhihu surfaces a relevant new compliance candidate, open its source before deciding whether to **采纳**. Review any shipment-specific follow-up on its own evidence. Once the checklist clears, select **批准报价** and record the simulated buyer acceptance.
-5. In **交付排程**, publish a free future two-hour inspection window within the configured working hours if needed. Enter readiness one hour before the slot, a 60-minute inspection and 30-minute release preparation. Use a freight cutoff after release, a departure after the cutoff, and an arrival before the due date. Verify the saved inspection assignment and estimated arrival on the calendar.
+5. Enter a future readiness time, a 60-minute inspection and 30-minute release preparation. The app finds an available window within the factory’s working hours. Use a freight cutoff after release, a departure after the cutoff, and an arrival before the due date. Verify the saved inspection assignment and estimated arrival on the calendar.
 
 The public company details come from the [PCE imprint](https://www.pce-instruments.com/deutsch/impressum). The declarant check uses the [European Commission EORI registry](https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?Lang=en).
 

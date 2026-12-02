@@ -3,11 +3,12 @@
 import json
 from argparse import ArgumentParser
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from hashlib import sha256
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from replay_demo_portfolio import (
     CHAT,
@@ -654,7 +655,7 @@ def verify_elbe_schedule(replay, chat, deal_id):
 
     schedule_url = f"{PREFIX}/delivery/schedule"
     initial_schedule = replay.request("GET", schedule_url)
-    configured_hours = initial_schedule.get("working_hours_configured", False)
+    configured_hours = bool(initial_schedule.get("working_hours_configured") or initial_schedule.get("unavailable_days"))
     if not configured_hours and not any(item["title"] == TITLE for item in initial_schedule["orders"]):
         seeded = Replay(replay.client, replay.provider, replay.portfolio_documents, replay.retry_seconds)
         seeded.catalog = replay.catalog
@@ -692,11 +693,20 @@ def verify_elbe_schedule(replay, chat, deal_id):
             json={"slots": [*shared["slots"], *new_slots], "previous_slots": shared["slots"]},
         )
     if configured_hours:
-        starts = sorted(datetime.fromisoformat(slot["start"]) for slot in shared["available_slots"])
-        if starts:
-            tuesday = starts[0]
-            occupied = starts[len(starts) // 2]
-            later = starts[-1]
+        policy = shared["working_hours"]
+        zone = ZoneInfo(policy["timezone"])
+        today = datetime.now(zone).date()
+        opening = time.fromisoformat(policy["starts_at"])
+        unavailable = set(shared.get("unavailable_days", []))
+        workdays = (today + timedelta(days=offset) for offset in range(1, 31))
+        starts = [
+            datetime.combine(day, opening, zone)
+            for day in workdays
+            if day.weekday() in policy["weekdays"] and day.isoformat() not in unavailable
+        ][:3]
+        if len(starts) < 3:
+            return {"mode": "awaiting_available_inspection", "working_hours": policy}
+        tuesday, occupied, later = starts
     freight = [
         {
             "label": f"演练班次 {start:%m-%d}" if configured_hours else label,

@@ -857,9 +857,23 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
             return finish(clone(state.onboarding));
         }
         if (key === 'delivery/schedule' && method === 'GET') {
-            if (state.deliveryDeal.status !== 'active')
-                return finish({ slots: orderedSlots(state.schedule.slots), orders: [] });
-            return finish(scheduleView(state.schedule, state.deliveryDeal.id, state.deliveryDeal.title, state.deliveryDeal.revision));
+            const schedule = scheduleView(state.schedule, state.deliveryDeal.id, state.deliveryDeal.title, state.deliveryDeal.revision);
+            return finish(state.deliveryDeal.status === 'active' ? schedule : { ...schedule, orders: [] });
+        }
+        if (key === 'delivery/availability-day' && method === 'PUT') {
+            rejectUnknown(body, ['day', 'unavailable'], '验收日期设置');
+            const { day, unavailable } = body;
+            if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || typeof unavailable !== 'boolean')
+                fail(422, 'validation_error', '请提供有效的验收日期和状态。');
+            const date = new Date(`${day}T00:00:00Z`);
+            if (!Number.isFinite(date.valueOf()) || date.toISOString().slice(0, 10) !== day)
+                fail(422, 'validation_error', '请提供有效的验收日期。');
+            const days = new Set(state.schedule.unavailableDays);
+            if (unavailable) days.add(day);
+            else days.delete(day);
+            state.schedule.unavailableDays = [...days].sort();
+            const schedule = scheduleView(state.schedule, state.deliveryDeal.id, state.deliveryDeal.title, state.deliveryDeal.revision);
+            return finish(state.deliveryDeal.status === 'active' ? schedule : { ...schedule, orders: [] });
         }
         if (path[0] === 'delivery' && path[1] === 'calendar' && method === 'PUT') {
             rejectUnknown(body, ['slots', 'previous_slots'], '共享验收台设置');

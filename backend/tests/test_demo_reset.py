@@ -445,7 +445,12 @@ def test_simulation_identity_document_must_match_the_seeded_enquiry(webhooks):
         assert "SYN-KYB-001" in finding.explanation
 
 
-def test_clear_restores_default_inspection_hours_and_seed_windows(webhooks):
+def test_clear_restores_default_inspection_hours_and_seed_windows(webhooks, monkeypatch):
+    from datetime import datetime
+
+    from app.api import delivery as delivery_api
+
+    monkeypatch.setattr(delivery_api, "utc_now", lambda: datetime.fromisoformat("2026-12-02T12:00:00+08:00"))
     client, _, _, _, sessions = webhooks
     schedule = "/api/v1/delivery/schedule"
     settings = "/api/v1/delivery/working-hours"
@@ -467,8 +472,12 @@ def test_clear_restores_default_inspection_hours_and_seed_windows(webhooks):
     })
     assert changed.status_code == 200, changed.text
     assert changed.json()["available_slots"] == []
+    unavailable = client.put("/api/v1/delivery/availability-day", json={"day": "2026-12-02", "unavailable": True})
+    assert unavailable.status_code == 200, unavailable.text
+    assert unavailable.json()["unavailable_days"] == ["2026-12-02"]
     assert client.post(RESET, json=CONFIRMATION).status_code == 200
     restored = client.get(schedule).json()
     assert restored["working_hours"] == defaults
     assert restored["working_hours_configured"] is False
+    assert restored["unavailable_days"] == []
     assert restored["available_slots"][0]["label"] == seed_slot["label"]

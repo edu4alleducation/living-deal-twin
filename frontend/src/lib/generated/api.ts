@@ -1123,6 +1123,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/delivery/availability-day": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Availability Day */
+        put: operations["update_availability_day_api_v1_delivery_availability_day_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/delivery/calendar": {
         parameters: {
             query?: never;
@@ -2022,6 +2039,16 @@ export interface components {
              * Format: date-time
              */
             test_end: string;
+        };
+        /** AvailabilityDayEdit */
+        AvailabilityDayEdit: {
+            /**
+             * Day
+             * Format: date
+             */
+            day: string;
+            /** Unavailable */
+            unavailable: boolean;
         };
         /** Body_evaluate_requirement_document_api_v1_deals__deal_id__requirements__requirement_id__evaluate_document_post */
         Body_evaluate_requirement_document_api_v1_deals__deal_id__requirements__requirement_id__evaluate_document_post: {
@@ -2943,6 +2970,8 @@ export interface components {
             accepted_risks?: components["schemas"]["RiskAcceptance"][];
             /** Approved Findings */
             approved_findings?: string[];
+            /** Automatic From */
+            automatic_from?: string | null;
             completion?: components["schemas"]["CompletionReceipt"] | null;
             disruption?: components["schemas"]["Disruption"] | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
@@ -2965,6 +2994,8 @@ export interface components {
         };
         /** DeliveryRelease */
         DeliveryRelease: {
+            /** Automatic From */
+            automatic_from?: string | null;
             disruption?: components["schemas"]["Disruption"] | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
             /** Items */
@@ -4505,6 +4536,8 @@ export interface components {
             orders: components["schemas"]["ScheduledOrder"][];
             /** Slots */
             slots: components["schemas"]["TestSlot"][];
+            /** Unavailable Days */
+            unavailable_days?: string[];
             working_hours?: components["schemas"]["WorkingHours"];
             /**
              * Working Hours Configured
@@ -8449,6 +8482,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    update_availability_day_api_v1_delivery_availability_day_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AvailabilityDayEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

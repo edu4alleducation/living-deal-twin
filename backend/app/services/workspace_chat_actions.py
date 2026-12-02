@@ -585,7 +585,10 @@ def _prepare_inspection(db, actor, workspace, deal, target, intent):
         raise APIError(409, "action_needs_details", "这笔商机暂无可更新的验收时段。")
     values = [f"当前验收：{_beijing_time(previous.start)}（北京时间）"]
     if decision == "reschedule":
-        slot = next((item for item in schedule.slots if item.start == intent.new_start), None)
+        slot = next(
+            (window.slot for window in order.recovery_windows if window.slot.start == intent.new_start),
+            previous if previous.start == intent.new_start else None,
+        )
         if slot is None:
             raise APIError(422, "action_needs_details", "请提供双方同意的共享排程日期和开始时间。")
         values.append(f"新时段：{_beijing_time(slot.start)}（北京时间）")

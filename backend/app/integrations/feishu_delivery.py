@@ -329,7 +329,9 @@ def _confirm_reschedule(
     ):
         target_text = target_clause
     buyer_zone = order.record.inputs.buyer_timezone if order.record.inputs else None
-    matching = _reschedule_matches(target_text, current.slots, reference=reference or receipt.at,
+    known = {slot.start: slot for slot in [*current.slots, old]}
+    known.update({window.slot.start: window.slot for window in order.recovery_windows})
+    matching = _reschedule_matches(target_text, list(known.values()), reference=reference or receipt.at,
                                    buyer_zone=buyer_zone)
     eligible = [
         window.slot for window in order.recovery_windows

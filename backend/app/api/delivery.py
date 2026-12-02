@@ -3,6 +3,7 @@
 from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
 from pydantic import AwareDatetime, Field
@@ -110,6 +111,11 @@ class CalendarEdit(delivery.BenchCalendar):
 class WorkingHoursEdit(StrictModel):
     working_hours: delivery.WorkingHours
     previous_working_hours: delivery.WorkingHours
+
+
+class AvailabilityDayEdit(StrictModel):
+    day: date
+    unavailable: bool
 
 
 class RecoveryDecision(RevisionRequest):
@@ -344,7 +350,10 @@ def apply_recovery_decision(
         raise APIError(409, "delivery_plan_changed", "验收排程已变更，请刷新后再确认。")
     receipt = delivery.Receipt(actor=identity.user_id, at=utc_now())
     if body.decision == "reschedule":
-        target = next((slot for slot in schedule.slots if slot.start == body.new_start), None)
+        target = next(
+            (window.slot for window in order.recovery_windows if window.slot.start == body.new_start),
+            previous if previous.start == body.new_start else None,
+        )
         if target is None:
             raise APIError(422, "delivery_new_window_required", "请选择共享排程中的新时段。")
         receipt.text = "已记录买方和我方质检同意改期现场验收"
@@ -411,7 +420,7 @@ def update_delivery(
             raise APIError(409, "delivery_checks_pending", "请先完成待处理的核验事项，再安排验收。", {
                 "items": pending,
             })
-    if plan.inputs == body.inputs:
+    if plan.inputs == body.inputs and plan.automatic_from is not None:
         return delivery.case_view(db, case)
     before = delivery.schedule(db, workspace)
     plan.inputs = body.inputs
@@ -420,6 +429,7 @@ def update_delivery(
             f"已更新第 {body.release_number} 批交付条件" if body.release_number else "已更新交付条件"
         ),
     )
+    plan.automatic_from = plan.automatic_from or receipt.at
     record.latest_update = receipt
     delivery.save(db, case, record, receipt, "delivery.inputs_updated")
     enqueue_delivery_update(db, settings, workspace.id, case.id, case.revision, "delivery.inputs_updated")
@@ -463,6 +473,7 @@ def enable_release_schedule(
     record.order.confirmation_document_id = document.id
     record.releases = releases
     record.inputs = None
+    record.automatic_from = None
     receipt = delivery.Receipt(actor=identity.user_id, at=utc_now(), text="已按买方确认单设置分批交付")
     record.latest_update = receipt
     kind = "delivery.releases_configured"
@@ -499,7 +510,9 @@ def update_calendar(
     before = delivery.schedule(db, workspace)
     for order in before.orders:
         if fixed := delivery.fixed_slot(order):
-            if not any(slot.same_window(fixed) for slot in body.slots):
+            if any(slot.same_window(fixed) for slot in current.slots) and not any(
+                slot.same_window(fixed) for slot in body.slots
+            ):
                 raise APIError(409, "confirmed_window", "请先为订单确认新的验收时段。")
     workspace.test_slots = body.model_dump(mode="json")["slots"]
     result = delivery.schedule(db, workspace)
@@ -522,6 +535,35 @@ def update_working_hours(
     workspace.setup = {
         **(workspace.setup or {}),
         delivery.WORKING_HOURS_KEY: body.working_hours.model_dump(mode="json"),
+    }
+    result = delivery.schedule(db, workspace)
+    enqueue_changed_delivery_orders(db, settings, workspace.id, before, result)
+    db.commit()
+    return result
+
+
+@router.put("/delivery/availability-day", response_model=delivery.SharedSchedule)
+def update_availability_day(
+    body: AvailabilityDayEdit,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> delivery.SharedSchedule:
+    workspace = delivery.lock_workspace(db, identity)
+    days = delivery.unavailable_days_for(workspace)
+    if (body.day in days) == body.unavailable:
+        return delivery.schedule(db, workspace)
+    zone = ZoneInfo(delivery.working_hours_for(workspace).timezone)
+    if body.unavailable and body.day < utc_now().astimezone(zone).date():
+        raise APIError(422, "inspection_day_in_past", "请选择今天或之后的日期。")
+    before = delivery.schedule(db, workspace)
+    if body.unavailable:
+        days.add(body.day)
+    else:
+        days.discard(body.day)
+    workspace.setup = {
+        **(workspace.setup or {}),
+        delivery.UNAVAILABLE_DAYS_KEY: [day.isoformat() for day in sorted(days)],
     }
     result = delivery.schedule(db, workspace)
     enqueue_changed_delivery_orders(db, settings, workspace.id, before, result)

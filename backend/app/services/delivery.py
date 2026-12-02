@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import islice
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -32,6 +34,7 @@ from app.services.news_evidence import (
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WallTime = Annotated[str, StringConstraints(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 WORKING_HOURS_KEY = "inspection_working_hours"
+UNAVAILABLE_DAYS_KEY = "inspection_unavailable_days"
 
 
 class TestSlot(StrictModel):
@@ -94,6 +97,13 @@ def default_working_hours() -> WorkingHours:
 def working_hours_for(workspace: Workspace) -> WorkingHours:
     config = (getattr(workspace, "setup", None) or {}).get(WORKING_HOURS_KEY)
     return WorkingHours.model_validate(config) if config is not None else default_working_hours()
+
+
+def unavailable_days_for(workspace: Workspace) -> set[date]:
+    return {
+        date.fromisoformat(day)
+        for day in (getattr(workspace, "setup", None) or {}).get(UNAVAILABLE_DAYS_KEY, [])
+    }
 
 
 class Freight(StrictModel):
@@ -279,6 +289,7 @@ class ScreeningDecision(StrictModel):
 
 
 class DeliveryPlan(StrictModel):
+    automatic_from: AwareDatetime | None = None
     inputs: DeliveryInputs | None = None
     disruption: Disruption | None = None
     reschedules: list[Reschedule] = Field(default_factory=list)
@@ -381,6 +392,7 @@ class SharedSchedule(StrictModel):
     orders: list[ScheduledOrder]
     working_hours: WorkingHours = Field(default_factory=default_working_hours)
     working_hours_configured: bool = False
+    unavailable_days: list[date] = Field(default_factory=list)
     available_slots: list[TestSlot] | None = None
 
 
@@ -1472,7 +1484,8 @@ def scheduled_items(deal: Deal, record: DeliveryRecord) -> list[ScheduledOrder]:
             deal_id=deal.id, title=f"{deal.title} · 第 {release.number} 批", revision=deal.revision,
             release_number=release.number, release_items=release.items,
             record=record.model_copy(update={
-                "inputs": release.inputs, "disruption": release.disruption,
+                "inputs": release.inputs, "automatic_from": release.automatic_from,
+                "disruption": release.disruption,
                 "reschedules": release.reschedules, "onsite_restorations": release.onsite_restorations,
                 "releases": [],
             }),
@@ -1485,10 +1498,53 @@ def _overlaps(left: TestSlot, right: TestSlot) -> bool:
     return left.start < right.end and right.start < left.end
 
 
+def _automatic_windows(
+    order: ScheduledOrder, hours: WorkingHours, unavailable: set[date],
+    reserved: list[TestSlot], not_before: datetime,
+) -> Iterator[TestSlot]:
+    inputs = order.record.inputs
+    if inputs is None:
+        return
+    zone = ZoneInfo(hours.timezone)
+    earliest = max(not_before, inputs.ready_at).astimezone(UTC)
+    if earliest.second or earliest.microsecond:
+        earliest = earliest.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    duration = timedelta(minutes=inputs.test_minutes)
+    latest = max(item.cutoff for item in inputs.freight).astimezone(UTC) - duration - timedelta(
+        minutes=inputs.release_minutes
+    )
+    start_day = earliest.astimezone(zone).date()
+    if latest < earliest:
+        return
+    occupied = sorted(reserved, key=lambda slot: slot.start)
+    opening = time.fromisoformat(hours.starts_at)
+    closing = time.fromisoformat(hours.ends_at)
+    for offset in range(min(366, (latest.astimezone(zone).date() - start_day).days + 1)):
+        day = start_day + timedelta(days=offset)
+        if day in unavailable or day.weekday() not in hours.weekdays:
+            continue
+        start = max(earliest, datetime.combine(day, opening, zone).astimezone(UTC))
+        end = datetime.combine(day, closing, zone).astimezone(UTC)
+        for slot in occupied:
+            if slot.end <= start:
+                continue
+            if slot.start >= start + duration:
+                break
+            start = slot.end.astimezone(UTC)
+        if start <= latest and start + duration <= end and hours.contains(start, start + duration):
+            yield TestSlot(label="共享验收台", start=start, end=start + duration)
+
+
 def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
     slots = BenchCalendar(slots=workspace.test_slots or []).slots
     hours = working_hours_for(workspace)
-    available = [slot for slot in slots if hours.contains(slot.start, slot.start)]
+    unavailable = unavailable_days_for(workspace)
+    zone = ZoneInfo(hours.timezone)
+    now = utc_now()
+    available = [
+        slot for slot in slots
+        if hours.contains(slot.start, slot.start) and slot.start.astimezone(zone).date() not in unavailable
+    ]
     orders = []
     for deal in db.scalars(select(Deal).where(
         Deal.workspace_id == workspace.id, Deal.lifecycle_state == "active",
@@ -1503,9 +1559,9 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
     plans = {0: ((0, 0, 0, 0, 0), [])}
     for order in orders:
         if fixed := fixed_slots.get(order.key):
-            order.assignment = next(
-                (candidate(order, slot, hours=hours) for slot in slots if fixed.same_window(slot)), None
-            )
+            if fixed.start.astimezone(zone).date() not in unavailable:
+                window = next((slot for slot in slots if fixed.same_window(slot)), fixed)
+                order.assignment = candidate(order, window, hours=hours)
             if order.assignment is None:
                 order.infeasible_slot = fixed
                 order.recommended_recovery = "onsite"
@@ -1541,6 +1597,25 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
         (slot, order) for order in orders
         if (slot := (order.assignment.slot if order.assignment else fixed_slots.get(order.key)))
     ]
+    unscheduled = [
+        order for order in orders if not order.assignment and order.key not in fixed_slots
+        and order.record.inputs and order.record.automatic_from
+    ]
+    # Give batches with the tightest freight cutoff first choice of the remaining bench time.
+    unscheduled.sort(key=lambda order: (
+        max(freight.cutoff for freight in order.record.inputs.freight)
+        - timedelta(minutes=order.record.inputs.test_minutes + order.record.inputs.release_minutes),
+        order.record.inputs.due_at,
+    ))
+    for order in unscheduled:
+        windows = _automatic_windows(
+            order, hours, unavailable, [*slots, *(slot for slot, _ in occupied)],
+            order.record.automatic_from,
+        )
+        if slot := next(windows, None):
+            order.assignment = candidate(order, slot, hours=hours)
+            if order.assignment:
+                occupied.append((slot, order))
     for order in orders:
         previous = order.assignment.slot if order.assignment else fixed_slots.get(order.key)
         if not previous:
@@ -1555,6 +1630,14 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                 slot=slot, occupied_by=other.title if other else None,
                 assignment=None if other else candidate(onsite, slot, fastest=True, hours=hours),
             ))
+        if order.record.automatic_from or not any(window.assignment for window in order.recovery_windows):
+            options = _automatic_windows(
+                onsite, hours, unavailable, [*slots, *(slot for slot, _ in occupied)],
+                max(now, order.record.automatic_from) if order.record.automatic_from else now,
+            )
+            for slot in islice(options, 8):
+                if assignment := candidate(onsite, slot, fastest=True, hours=hours):
+                    order.recovery_windows.append(RecoveryWindow(slot=slot, assignment=assignment))
         if order.record.disruption and order.assignment:
             current = order.assignment
             alternative = order.best_onsite_alternative()
@@ -1566,5 +1649,6 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                 ) else "video"
     return SharedSchedule(
         slots=slots, orders=orders, working_hours=hours, available_slots=available,
+        unavailable_days=sorted(unavailable),
         working_hours_configured=WORKING_HOURS_KEY in (getattr(workspace, "setup", None) or {}),
     )

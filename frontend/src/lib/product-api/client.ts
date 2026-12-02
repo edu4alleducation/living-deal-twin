@@ -323,8 +323,8 @@ const uncachedProductApi = {
     decideRecovery: (dealId: string, body: Schemas["RecoveryDecision"]) =>
         request<Schemas["SharedSchedule"]>(`/deals/${id(dealId)}/delivery/recovery`, json("POST", body)),
     getSchedule: () => request<Schemas["SharedSchedule"]>("/delivery/schedule"),
-    updateCalendar: (body: Schemas["CalendarEdit"]) =>
-        request<Schemas["SharedSchedule"]>("/delivery/calendar", json("PUT", body)),
+    updateAvailabilityDay: (body: Schemas["AvailabilityDayEdit"]) =>
+        request<Schemas["SharedSchedule"]>("/delivery/availability-day", json("PUT", body)),
     updateWorkingHours: (body: Schemas["WorkingHoursEdit"]) =>
         request<Schemas["SharedSchedule"]>("/delivery/working-hours", json("PUT", body)),
     async updateDeal(dealId: string, body: {

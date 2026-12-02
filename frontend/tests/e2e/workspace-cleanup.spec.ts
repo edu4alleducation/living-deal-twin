@@ -101,7 +101,7 @@ test("calendar highlights today and uses the available screen height", async ({ 
   await page.clock.setFixedTime(new Date("2026-11-27T06:00:00Z"));
   await page.setViewportSize({ width: 1366, height: 900 });
   const workingHours = { timezone: "Asia/Shanghai", weekdays: [0, 1, 2, 3, 4], starts_at: "09:00", ends_at: "19:00" };
-  await page.route(/\/api\/v1\/delivery\/(?:schedule|calendar)$/, async route => {
+  await page.route(/\/api\/v1\/delivery\/schedule$/, async route => {
     const response = await route.fetch();
     await route.fulfill({ response, json: { ...await response.json(), working_hours: workingHours } });
   });
@@ -138,25 +138,31 @@ test("calendar highlights today and uses the available screen height", async ({ 
   const mobileGrid = (await grid.locator("..").boundingBox())!;
   expect(Math.round(sunday.x + sunday.width)).toBeLessThanOrEqual(Math.round(mobileGrid.x + mobileGrid.width));
   await page.screenshot({ path: "/tmp/calendar-clean-mobile.png" });
-  await today.click();
-  const day = page.getByRole("dialog");
-  await expect(day).toBeVisible();
-  await expect(day.getByRole("button", { name: "管理时段", exact: true })).toHaveCount(0);
-  await day.getByRole("button", { name: "关闭", exact: true }).click();
-  await expect(day).toBeHidden();
   await page.getByRole("button", { name: "验收工作时间", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "验收工作时间" });
-  const availability = settings.getByRole("button", { name: "可用时段", exact: true });
-  await availability.click();
-  await expect(settings.getByRole("heading", { name: /验收台可用时段/ })).toBeVisible();
-  const saved = page.waitForResponse(response =>
-    new URL(response.url()).pathname === "/api/v1/delivery/calendar" && response.request().method() === "PUT");
-  await settings.getByRole("button", { name: "保存", exact: true }).click();
-  const calendarUpdate = await saved;
-  expect(calendarUpdate.ok()).toBe(true);
-  const body = calendarUpdate.request().postDataJSON();
-  expect(body.slots).toHaveLength(body.previous_slots.length);
-  await expect(availability).toBeFocused();
+  await expect(settings.getByRole("button", { name: "可用时段", exact: true })).toHaveCount(0);
   await settings.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(settings).toBeHidden();
+
+  const bookedDay = grid.getByRole("button", { name: /11\/30.*1 项验收/ });
+  await bookedDay.click();
+  const day = page.getByRole("dialog");
+  await expect(day.getByRole("button", { name: "管理时段", exact: true })).toHaveCount(0);
+  const bookedDelivery = day.getByRole("link", { name: /德国交付订单/ });
+  await expect(bookedDelivery).toBeVisible();
+
+  const blocked = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/v1/delivery/availability-day" && response.request().method() === "PUT");
+  await day.getByRole("button", { name: "设为不可用", exact: true }).click();
+  const blockResponse = await blocked;
+  expect(blockResponse.ok()).toBe(true);
+  expect(blockResponse.request().postDataJSON()).toEqual({ day: "2026-11-30", unavailable: true });
+  await expect(bookedDelivery).toBeVisible();
+  await expect(grid.getByRole("button", { name: /11\/30.*当天不可用/ })).toBeVisible();
+
+  await day.getByRole("button", { name: "恢复可用", exact: true }).click();
+  await expect(day.getByRole("button", { name: "设为不可用", exact: true })).toBeVisible();
+  await expect(bookedDelivery).toBeVisible();
+  await expect(grid.getByRole("button", { name: /11\/30.*当天不可用/ })).toHaveCount(0);
+  await day.getByRole("button", { name: "关闭", exact: true }).click();
+  await expect(day).toBeHidden();
 });

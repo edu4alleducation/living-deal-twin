@@ -204,7 +204,7 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
         reset_card_target,
     )
     from app.services.feishu_deal_links import enabled
-    from app.services.delivery import WORKING_HOURS_KEY
+    from app.services.delivery import UNAVAILABLE_DAYS_KEY, WORKING_HOURS_KEY
 
     if actor.role != "owner":
         raise APIError(403, "owner_required", "只有工作区所有者可以重置演示。")
@@ -414,6 +414,7 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
         **baseline.get("workspace_records", {}),
     }
     setup.pop(WORKING_HOURS_KEY, None)
+    setup.pop(UNAVAILABLE_DAYS_KEY, None)
     workspace.setup = {
         **setup,
         "generation": generation,

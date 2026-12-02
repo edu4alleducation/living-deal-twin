@@ -370,6 +370,26 @@
         "title": "Assignment",
         "type": "object"
       },
+      "AvailabilityDayEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "day": {
+            "format": "date",
+            "title": "Day",
+            "type": "string"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "day",
+          "unavailable"
+        ],
+        "title": "AvailabilityDayEdit",
+        "type": "object"
+      },
       "Body_evaluate_requirement_document_api_v1_deals__deal_id__requirements__requirement_id__evaluate_document_post": {
         "properties": {
           "base_revision": {
@@ -3206,6 +3226,18 @@
             "title": "Approved Findings",
             "type": "array"
           },
+          "automatic_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic From"
+          },
           "completion": {
             "anyOf": [
               {
@@ -3324,6 +3356,18 @@
       "DeliveryRelease": {
         "additionalProperties": false,
         "properties": {
+          "automatic_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic From"
+          },
           "disruption": {
             "anyOf": [
               {
@@ -8048,6 +8092,14 @@
               "$ref": "#/components/schemas/TestSlot"
             },
             "title": "Slots",
+            "type": "array"
+          },
+          "unavailable_days": {
+            "items": {
+              "format": "date",
+              "type": "string"
+            },
+            "title": "Unavailable Days",
             "type": "array"
           },
           "working_hours": {
@@ -17521,6 +17573,97 @@
         "summary": "Screen Deal",
         "tags": [
           "live sources"
+        ]
+      }
+    },
+    "/api/v1/delivery/availability-day": {
+      "put": {
+        "operationId": "update_availability_day_api_v1_delivery_availability_day_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AvailabilityDayEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedSchedule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Availability Day",
+        "tags": [
+          "delivery"
         ]
       }
     },

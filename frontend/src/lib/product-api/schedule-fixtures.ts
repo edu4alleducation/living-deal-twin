@@ -5,9 +5,13 @@ type Schemas = components["schemas"];
 export type ScheduleFixtureState = {
     slots: Schemas["TestSlot"][];
     record: Schemas["DeliveryRecord"];
+    unavailableDays: string[];
 };
 
 const clone = <T,>(value: T): T => structuredClone(value);
+const factoryDay = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
+});
 
 function receipt(actor: string, at: string, text: string): Schemas["Receipt"] {
     return { actor, at, message_id: null, text };
@@ -79,7 +83,7 @@ function recoveryWindows(
 ): Schemas["RecoveryWindow"][] {
     const currentSlot = current?.slot ?? fixedSlot(state.record);
     if (!currentSlot) return [];
-    return state.slots.filter(testSlot => !sameWindow(testSlot, currentSlot)).map(testSlot => ({
+    return availableFixtureSlots(state).filter(testSlot => !sameWindow(testSlot, currentSlot)).map(testSlot => ({
         slot: clone(testSlot),
         occupied_by: null,
         assignment: candidate(state.record, testSlot, true),
@@ -96,7 +100,7 @@ function currentAssignment(state: ScheduleFixtureState): {
             .find(Boolean) ?? null;
         return { assignment, infeasibleSlot: assignment ? null : fixed };
     }
-    const options = state.slots.map(testSlot => candidate(state.record, testSlot)).filter(
+    const options = availableFixtureSlots(state).map(testSlot => candidate(state.record, testSlot)).filter(
         (value): value is Schemas["Assignment"] => value !== null,
     );
     options.sort((left, right) => left.lateness_seconds - right.lateness_seconds
@@ -133,13 +137,16 @@ export function scheduleView(
     const { assignment, infeasibleSlot } = currentAssignment(state);
     const windows = recoveryWindows(state, assignment);
     const fixed = fixedSlot(state.record);
-    const onTime = state.slots.map(testSlot => candidate(state.record, testSlot, Boolean(state.record.disruption)))
+    const available = availableFixtureSlots(state);
+    const onTime = available.map(testSlot => candidate(state.record, testSlot, Boolean(state.record.disruption)))
         .filter((value): value is Schemas["Assignment"] => value !== null && value.lateness_seconds === 0);
     const latestOnTime = fixed
         ? assignment && assignment.mode !== "remote_declined" && assignment.lateness_seconds === 0 ? assignment.slot : null
         : onTime.at(-1)?.slot ?? null;
     return {
         slots: orderedSlots(state.slots),
+        available_slots: orderedSlots(available),
+        unavailable_days: [...state.unavailableDays],
         working_hours_configured: false,
         orders: [{
             deal_id: dealId,
@@ -153,6 +160,10 @@ export function scheduleView(
             infeasible_slot: infeasibleSlot,
         }],
     };
+}
+
+function availableFixtureSlots(state: ScheduleFixtureState) {
+    return state.slots.filter(slot => !state.unavailableDays.includes(factoryDay.format(new Date(slot.start))));
 }
 
 export function deliveryView(
@@ -231,6 +242,7 @@ export function createScheduleFixture(actor: string): ScheduleFixtureState {
     };
     return {
         slots,
+        unavailableDays: [],
         record: {
             quote: receipt(actor, orderAt, "已批准报价"),
             approved_findings: [],

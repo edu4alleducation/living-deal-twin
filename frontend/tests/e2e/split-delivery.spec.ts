@@ -14,7 +14,9 @@ test("shared calendar links to each delivery release and edits only the selected
   let secondInputs = { ...base.record.inputs, test_minutes: 90 };
   let revision = base.revision;
   await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: {
-    ...initial, slots, available_slots: slots, orders: slots.map((slot, index) => ({
+    ...initial, slots: [], available_slots: [],
+    working_hours: { timezone: "America/Los_Angeles", weekdays: [0, 1, 2, 3, 4], starts_at: "09:00", ends_at: "19:00" },
+    orders: slots.map((slot, index) => ({
       ...base, revision, title: `${base.title} · 第 ${index + 1} 批`,
       release_number: index + 1, release_items: { "HL-C90": 3 },
       assignment: { ...base.assignment, slot, test_end: slot.end },
@@ -35,8 +37,9 @@ test("shared calendar links to each delivery release and edits only the selected
   });
 
   await page.goto("/schedule");
-  const firstDay = page.getByRole("button", { name: /12\/08.*1 项验收/ });
-  const secondDay = page.getByRole("button", { name: /12\/15.*1 项验收/ });
+  const firstDay = page.getByRole("button", { name: /12\/07.*1 项验收/ });
+  const secondDay = page.getByRole("button", { name: /12\/14.*1 项验收/ });
+  await expect(page.getByText("America/Los_Angeles", { exact: true })).toBeVisible();
   await expect(firstDay).toBeVisible();
   await firstDay.click();
   await expect(page.getByRole("dialog").getByRole("link", { name: /第 1 批/ }))

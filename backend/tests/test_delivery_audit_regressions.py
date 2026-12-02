@@ -79,8 +79,11 @@ def test_explicit_london_instruction_matches_london_wall_time():
     assert [slot.label for slot in matches] == ["11 London"]
 
 
-def test_working_hours_change_the_recovery_options_without_releasing_a_booking():
+def test_working_hours_change_the_recovery_options_without_releasing_a_booking(monkeypatch):
+    from app.services import delivery
     from app.services.delivery import WORKING_HOURS_KEY, WorkingHours
+
+    monkeypatch.setattr(delivery, "utc_now", lambda: at(2, 12))
 
     original = Slot(label="original", start=at(1, 9), end=at(1, 11))
     occupied = Slot(label="occupied", start=at(2, 13), end=at(2, 15))
@@ -108,7 +111,7 @@ def test_working_hours_change_the_recovery_options_without_releasing_a_booking()
     workspace = SimpleNamespace(id=uuid4(), test_slots=[
         slot.model_dump(mode="json") for slot in (original, occupied, later, night)
     ])
-    for weekdays, expected in [([0, 1, 2, 3, 4], later), ([1, 2], None)]:
+    for weekdays, expected in [([0, 1, 2, 3, 4], later.start), ([1, 2], at(2, 12))]:
         policy = WorkingHours(timezone="Asia/Shanghai", weekdays=weekdays, starts_at="09:00", ends_at="18:00")
         workspace.setup = {WORKING_HOURS_KEY: policy.model_dump(mode="json")}
         result = schedule(FakeDB(), workspace)
@@ -117,7 +120,7 @@ def test_working_hours_change_the_recovery_options_without_releasing_a_booking()
         assert le_havre.assignment.slot == occupied
         assert next(window for window in elbe.recovery_windows if window.slot == occupied).occupied_by == "Le Havre"
         alternative = elbe.best_onsite_alternative()
-        assert (alternative.slot if alternative else None) == expected
+        assert alternative and alternative.slot.start == expected
 
 
 def test_working_hours_updates_are_saved_and_reject_stale_edits(webhooks):
