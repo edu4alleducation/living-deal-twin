@@ -13,8 +13,6 @@ import type { Action, Claim, DealDetail, Evidence, Job, Requirement, Requirement
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
 import { DealProgress } from "@/components/deal-progress";
-import { EvidenceInvestigations } from "@/components/evidence-investigations";
-import { CounterpartyPanel } from "@/components/twin-context-panels";
 import { TwinOverview, type TwinPanel } from "@/components/twin-overview";
 import { ContextualActions, getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
 import { displayBusinessText, getDetailNextStep } from "@/lib/deal-presentation";
@@ -53,6 +51,7 @@ type TwinDetailProps = {
   initialFinding?: string;
   initialEvidence?: boolean;
   initialRequirements?: boolean;
+  initialPanel?: "requirements" | "risks" | "compliance" | "evidence";
   feishuUpload?: boolean;
   initialWorkflow?: boolean;
   initialDelivery?: boolean;
@@ -63,7 +62,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, feishuUpload, initialWorkflow, initialDelivery, initialRelease, embedded = false, onInspectionReport }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void }) {
+export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialRelease, embedded = false, onInspectionReport }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -73,7 +72,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const [loading, setLoading] = useState(() => !peekApiRead("getDeal", dealId));
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
-  const [selectedPanel, setPanel] = useState<TwinPanel | null>(null);
+  const [selectedPanel, setPanel] = useState<TwinPanel | null>(initialPanel ?? null);
   const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" : "overview");
   const deliveryCase = useDeliveryCase(dealId, deal?.revision, true);
   const ongoing = !deal?.delivery_completed && (deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won");
@@ -109,6 +108,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const evidenceRequest = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
+  const tabBodyRef = useRef<HTMLDivElement>(null);
   const calendarRef = useRef<HTMLDivElement>(null);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const reviewRef = useRef<HTMLDivElement>(null);
@@ -122,6 +122,10 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       });
     }
   }, []);
+
+  useEffect(() => {
+    if (tabBodyRef.current) tabBodyRef.current.scrollTop = 0;
+  }, [activeTab]);
 
   useEffect(() => {
     let cancelled = false;
@@ -534,6 +538,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       <button type="button" aria-current={currentTab === "commercial" ? "page" : undefined} onClick={() => setActiveTab("commercial")}>报价与交付</button>
       <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => setActiveTab("activity")}>商机进展</button>
     </nav>
+    <div ref={tabBodyRef} className={styles.tabContent} data-twin-tab-content>
     {feishuUpload ? <div className={styles.notice}>
       <span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span>
       <Button disabled={!nativeEvidence || busyAction !== null || saving ||
@@ -552,11 +557,8 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       onSelect={selectSection}
       panelRef={panelRef}
     >
-      {panel === "counterparty" ? (
-        <CounterpartyPanel deal={deal} onEvidence={(companyId, evidenceId) => void openEvidence(evidenceId, companyId)} />
-      ) : (
         <TwinSection
-          section={panel === "actions" || panel === "activity" || panel === "delivery" ? "requirements" : panel}
+          section={panel === "actions" || panel === "activity" || panel === "delivery" || panel === "counterparty" ? "requirements" : panel}
           initialFinding={initialFinding}
           deal={deal}
           packet={deliveryCase.data?.packet}
@@ -574,7 +576,6 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
           onReviewRequirement={reviewRequirement}
           onShowReviews={() => { selectSection("evidence"); void loadClaims(); }}
         />
-      )}
       {panel === "evidence" && !nativeEvidence && (claims.length > 0 || claimsLoading) ? <div ref={reviewRef} className={styles.review}>
         <ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} />
       </div> : null}
@@ -618,13 +619,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       onLoadMore={() => void loadMoreHistory()}
       onEvidence={openEvidence}
       onOpenContext={context => { if (context === "commercial") setActiveTab("commercial"); else selectSection(context); }}
-    >
-      {sessionState.session?.capabilities.includes("evidence_investigation") && <EvidenceInvestigations
-        deal={deal} editable={sessionState.session.role !== "viewer"} onChanged={loadDeal} />}
-    </DealProgress> : null}
+    /> : null}
 
     {jobMessage ? <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{displayBusinessText(jobMessage) ?? "商机正在更新"}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{!nativeEvidence && job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("evidence"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
 
+    </div>
     <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(event) => void onFileSelected(event)} />
     {editing ? <EditPanel title={draftTitle} stage={draftStage} saving={saving} onTitle={setDraftTitle} onStage={setDraftStage} onSave={() => void saveEdits()} onClose={() => setEditing(false)} /> : null}
     {selectedEvidence || evidenceLoading || evidenceError ? <EvidenceDrawer evidence={selectedEvidence} loading={evidenceLoading} error={evidenceError} onClose={closeEvidence} onDocument={nativeEvidence && !companyEvidence ? openDocument : undefined} /> : null}

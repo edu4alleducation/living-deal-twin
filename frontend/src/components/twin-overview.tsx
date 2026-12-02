@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
 
+import { CompanyProfileDrawer } from "@/components/company-profile-drawer";
 import { Icon } from "@/components/ui";
 import { TwinDog } from "@/components/twin-dog";
 import type { TwinOverviewCounts } from "@/components/twin-detail-sections";
-import { RegionLabel } from "@/components/region-label";
+import { regionFlag, regionLabel } from "@/lib/display-format";
 import type { DealDetail } from "@/lib/product-api/types";
 
 import styles from "./twin-overview.module.css";
@@ -64,17 +65,60 @@ export function TwinOverview({ deal, selected, counts, onSelect, panelRef, child
   const [tooltipPosition, setTooltipPosition] = useState<TooltipPosition | null>(null);
   const [touchTooltip, setTouchTooltip] = useState<GraphNode | null>(null);
   const [focusedNode, setFocusedNode] = useState<GraphNode | null>(null);
+  const buyerButtonRef = useRef<HTMLButtonElement>(null);
+  const [companyDrawerOpen, setCompanyDrawerOpen] = useState(false);
   const counterparty = getCounterparties(deal)[0];
   const partySummary = counterparty?.company_name ?? deal.opportunity?.buyer_label ?? "交易方待确认";
   const market = deal.opportunity?.market;
   const role = { buyer: "买方", distributor: "经销伙伴", partner: "合作伙伴", counterparty: "交易方" }[counterparty?.role ?? ""] ?? "交易方";
   const nodes: readonly OrbitNode[] = [
     { id: "requirements", icon: "cube", label: "产品适配", accessibleLabel: "查看产品适配判断", count: counts.pendingRequirements, status: pendingStatus(counts.pendingRequirements), warn: counts.pendingRequirements > 0 },
-    { id: "risks", icon: "warning", label: "风险", accessibleLabel: "查看风险", count: counts.pendingRisks, status: pendingStatus(counts.pendingRisks), warn: counts.pendingRisks > 0 },
+    { id: "risks", icon: "warning", label: "风险", accessibleLabel: "查看风险", count: counts.pendingRisks, status: counts.pendingRisks ? `${counts.pendingRisks} 项待核对` : "暂无待核对", warn: counts.pendingRisks > 0 },
     { id: "compliance", icon: "shield", label: "合规", accessibleLabel: "查看合规", count: counts.pendingCompliance, status: pendingStatus(counts.pendingCompliance), warn: counts.pendingCompliance > 0 },
     { id: "evidence", icon: "layers", label: "证据", accessibleLabel: "查看证据", count: counts.sources, status: `${counts.sources} 个来源`, warn: false },
   ];
   const activeNode = activeTooltip ? nodes.find((node) => node.id === activeTooltip) : undefined;
+  const companyId = counterparty?.company_id?.trim() || null;
+
+  function closeCompanyDrawer() {
+    setCompanyDrawerOpen(false);
+    window.requestAnimationFrame(() => buyerButtonRef.current?.focus({ preventScroll: true }));
+  }
+
+  useEffect(() => {
+    const inspector = panelRef.current;
+    if (!inspector) return;
+
+    inspector.scrollTop = 0;
+    let frame = 0;
+    let lastHeight = "";
+    const measure = () => {
+      frame = 0;
+      const main = inspector.closest("main");
+      const bottomSpace = Math.max(24, main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0);
+      const availableHeight = Math.max(0, window.innerHeight - inspector.getBoundingClientRect().top - bottomSpace);
+      const nextHeight = `${availableHeight}px`;
+      if (nextHeight === lastHeight) return;
+      lastHeight = nextHeight;
+      inspector.style.setProperty("--twin-inspector-available-height", nextHeight);
+    };
+    const scheduleMeasure = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(measure);
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleMeasure);
+    observer?.observe(inspector);
+    if (inspector.parentElement) observer?.observe(inspector.parentElement);
+    const main = inspector.closest("main");
+    if (main) observer?.observe(main);
+    scheduleMeasure();
+    window.addEventListener("resize", scheduleMeasure);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("resize", scheduleMeasure);
+    };
+  }, [panelRef, selected]);
 
   useEffect(() => {
     const dismissOutside = (event: PointerEvent) => {
@@ -282,19 +326,58 @@ export function TwinOverview({ deal, selected, counts, onSelect, panelRef, child
           ) : null}
         </div>
 
-        <button
+        {companyId ? <button
           type="button"
+          ref={buyerButtonRef}
           className={styles.buyer}
           aria-label="查看交易方资料"
-          aria-pressed={selected === "counterparty"}
-          aria-controls="twin-inspector"
-          onClick={() => onSelect("counterparty")}
+          aria-haspopup="dialog"
+          aria-expanded={companyDrawerOpen}
+          onClick={() => setCompanyDrawerOpen(true)}
         >
-          <span className={styles.buyerIcon}><Icon name="building" size={40} stroke={1.3} /></span>
-          <span className={styles.buyerMeta}>{role}{market ? <> · <RegionLabel value={market} /></> : null}</span>
-          <strong>{partySummary}</strong>
-          <span className={styles.buyerAction}>查看交易方资料</span>
-        </button>
+          <span className={styles.buyerIcon} aria-hidden="true">
+            <svg viewBox="0 0 48 56" aria-hidden="true" focusable="false">
+              <ellipse cx="24" cy="52" rx="15" ry="2" fill="#07111d" opacity=".56" />
+              <polygon points="7,13 24,5 41,14 24,23" fill="#80a8c5" />
+              <polygon points="7,13 24,23 24,49 7,39" fill="#4e7293" />
+              <polygon points="24,23 41,14 41,40 24,49" fill="#293e56" />
+              <path d="M7 13 24 23 41 14M24 23v26M7 39l17 10 17-9" fill="none" stroke="#a6c2d7" strokeWidth="1" opacity=".68" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="m12 25 4 2v4l-4-2zm7 4 3 1.5v4l-3-1.5z" fill="#a4c1d6" opacity=".7" />
+              <path d="m28 27 4-2v4l-4 2zm0 7 4-2v4l-4 2z" fill="#91aec4" opacity=".52" />
+            </svg>
+          </span>
+          <span className={styles.buyerText}>
+            <span className={styles.buyerRole}>{role}</span>
+            <span className={styles.buyerName}>{partySummary}</span>
+          </span>
+          <span className={styles.buyerAside}>
+            {market ? <span className={styles.buyerFlag} role="img" aria-label={regionLabel(market)} title={regionLabel(market)}>{regionFlag(market) || regionLabel(market)}</span> : null}
+            <Icon name="chevron" size={15} />
+          </span>
+        </button> : <div
+          className={styles.buyer}
+          aria-disabled="true"
+          aria-label="交易方资料待确认"
+        >
+          <span className={styles.buyerIcon} aria-hidden="true">
+            <svg viewBox="0 0 48 56" aria-hidden="true" focusable="false">
+              <ellipse cx="24" cy="52" rx="15" ry="2" fill="#07111d" opacity=".56" />
+              <polygon points="7,13 24,5 41,14 24,23" fill="#80a8c5" />
+              <polygon points="7,13 24,23 24,49 7,39" fill="#4e7293" />
+              <polygon points="24,23 41,14 41,40 24,49" fill="#293e56" />
+              <path d="M7 13 24 23 41 14M24 23v26M7 39l17 10 17-9" fill="none" stroke="#a6c2d7" strokeWidth="1" opacity=".68" strokeLinecap="round" strokeLinejoin="round" />
+              <path d="m12 25 4 2v4l-4-2zm7 4 3 1.5v4l-3-1.5z" fill="#a4c1d6" opacity=".7" />
+              <path d="m28 27 4-2v4l-4 2zm0 7 4-2v4l-4 2z" fill="#91aec4" opacity=".52" />
+            </svg>
+          </span>
+          <span className={styles.buyerText}>
+            <span className={styles.buyerRole}>{role}</span>
+            <span className={styles.buyerName}>{partySummary}</span>
+          </span>
+          <span className={styles.buyerAside}>
+            {market ? <span className={styles.buyerFlag} role="img" aria-label={regionLabel(market)} title={regionLabel(market)}>{regionFlag(market) || regionLabel(market)}</span> : null}
+          </span>
+        </div>}
       </div>
 
       <section
@@ -308,6 +391,12 @@ export function TwinOverview({ deal, selected, counts, onSelect, panelRef, child
           {children}
         </div>
       </section>
+
+      {companyId && companyDrawerOpen ? <CompanyProfileDrawer
+        companyId={companyId}
+        companyName={partySummary}
+        onClose={closeCompanyDrawer}
+      /> : null}
     </div>
   );
 }

@@ -159,3 +159,33 @@
 @media(max-width: 650px) {
   .detailNav { gap: 20px; }
 }
+
+/* Keep the Twin context in view; each active tab owns its scrolling. */
+:global(.signal-main):has(> .page:not(.embedded)) {
+  box-sizing: border-box;
+  height: 100dvh;
+  min-height: 0;
+  padding-bottom: 24px;
+  overflow: hidden;
+}
+.page:not(.embedded) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.page > .toolbar,
+.page > .heading,
+.page > .detailNav { flex: 0 0 auto; }
+.tabContent {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scrollbar-width: thin;
+  scrollbar-color: rgb(138 162 190 / .45) transparent;
+  padding: 0 8px 20px 0;
+  scroll-padding-block: 16px;
+}
+.embedded .tabContent { overflow: visible; }

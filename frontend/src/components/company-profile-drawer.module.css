@@ -1,0 +1,80 @@
+.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(100%, 37.3vw);
+  min-width: 480px;
+  max-width: 640px;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-left: 1px solid #8390a04d;
+  border-radius: 0;
+  background: #1b2431;
+  color: #edf0f6;
+  box-shadow: -16px 0 48px #0003;
+}
+
+.drawer[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  animation: slideIn 200ms ease-out;
+}
+
+.drawer::backdrop { background: #070c1440; }
+
+.drawerHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 60px;
+  border-bottom: 1px solid #b4bfce3d;
+  padding-inline: 32px 22px;
+  color: #c3cbd7;
+  font-size: 16px;
+}
+
+.drawerClose {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #edf0f6;
+  cursor: pointer;
+}
+
+.drawerClose:hover { background: #ffffff12; }
+.drawerClose:focus-visible { outline: 2px solid #2784f6; outline-offset: 2px; }
+
+.drawerBody {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 24px 32px 0;
+}
+
+@keyframes slideIn {
+  from { transform: translateX(100%); }
+  to { transform: translateX(0); }
+}
+
+@media (max-width: 700px) {
+  .drawer {
+    width: min(100%, 560px);
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .drawerHeader { padding-inline: 20px 12px; }
+  .drawerBody { padding: 24px 20px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .drawer[open] { animation: none; }
+}

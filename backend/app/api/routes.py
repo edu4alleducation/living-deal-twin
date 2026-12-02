@@ -27,6 +27,7 @@ from app.api.schemas import (
     DealStatus,
     ErrorEnvelope,
     EvidenceDetail,
+    EvidenceSourceMetadata,
     FindingResponse,
     FindingStatus,
     OpportunitySummary,
@@ -509,6 +510,15 @@ def _detail(
         ],
         key=lambda row: (-_utc(row[0].created_at).timestamp(), row[0].id),
     )
+    evidence_sources = [
+        EvidenceSourceMetadata(
+            id=item.id,
+            document_version_id=document.id if document is not None else None,
+            provenance=_provenance(snapshot),
+        )
+        for item, snapshot, document, _size in evidence_rows
+        if snapshot is not None
+    ]
 
     purchase_schedule = (party_company_rows[0][2] or {}).get("items", []) if party_company_rows else []
     return DealDetail(
@@ -546,6 +556,7 @@ def _detail(
             )
             for document, size, snapshot in documents
         ],
+        evidence_sources=evidence_sources,
         updated_at=_utc(deal.updated_at),
         source_checked_at=_utc(deal.source_checked_at) if deal.source_checked_at else None,
         source_check_status=deal.source_check_status,
