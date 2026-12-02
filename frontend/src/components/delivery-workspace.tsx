@@ -1484,6 +1484,8 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
                 </div>
                 <Link href={deliveryLink(order)} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+                  {assignment && Date.parse(slot.end) > Date.parse(assignment.test_end) &&
+                    <span>验收台占用至 {factory.time.format(new Date(slot.end))}</span>}
                   {assignment && assignment.mode !== "remote_declined" ? <>
                     <span>截货 {factory.dateTime.format(new Date(assignment.freight.cutoff))}</span>
                     <span>{assignment.mode === "remote_pending" ? "按原时段预计到货" : "预计到货"} {factory.dateTime.format(new Date(assignment.freight.arrival))}</span>

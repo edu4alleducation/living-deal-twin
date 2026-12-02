@@ -103,7 +103,15 @@ test("calendar highlights today and uses the available screen height", async ({ 
   const workingHours = { timezone: "Asia/Shanghai", weekdays: [0, 1, 2, 3, 4], starts_at: "09:00", ends_at: "19:00" };
   await page.route(/\/api\/v1\/delivery\/schedule$/, async route => {
     const response = await route.fetch();
-    await route.fulfill({ response, json: { ...await response.json(), working_hours: workingHours } });
+    const schedule = await response.json();
+    const orders = schedule.orders.map((order: { assignment?: { slot: { start: string } } }) => ({
+      ...order,
+      assignment: order.assignment ? {
+        ...order.assignment,
+        test_end: new Date(Date.parse(order.assignment.slot.start) + 30 * 60_000).toISOString(),
+      } : order.assignment,
+    }));
+    await route.fulfill({ response, json: { ...schedule, orders, working_hours: workingHours } });
   });
   await page.goto("/schedule");
   const grid = page.getByRole("group", { name: "月度验收日历" });
@@ -152,6 +160,7 @@ test("calendar highlights today and uses the available screen height", async ({ 
   await expect(day.getByRole("button", { name: "管理时段", exact: true })).toHaveCount(0);
   const bookedDelivery = day.getByRole("link", { name: /德国交付订单/ });
   await expect(bookedDelivery).toBeVisible();
+  await expect(day.getByText(/验收台占用至/)).toBeVisible();
 
   const blocked = page.waitForResponse(response =>
     new URL(response.url()).pathname === "/api/v1/delivery/availability-day" && response.request().method() === "PUT");

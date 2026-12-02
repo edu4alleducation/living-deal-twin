@@ -236,6 +236,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [resolvedChoice, setResolvedChoice] = useState<number | null>(null);
   const reportDelay = Boolean(dealId && onEndInspectionReport);
   const messageInput = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (reportDelay) messageInput.current?.focus({ preventScroll: true });
+  }, [reportDelay]);
   const [openingAttempt, setOpeningAttempt] = useState(0);
   const speech = useRef<SpeechInput | null>(null);
   const upload = useRef<HTMLInputElement>(null);
@@ -293,7 +296,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     ? `/api/v1/deals/${dealId}/documents/${order.confirmation_document_id}/file`
     : null;
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
-  const replying = busy || Boolean(feed?.items.some(item => item.pending));
+  const replying = busy || Boolean(feed?.items.some(item =>
+    item.pending && item.details?.action !== "recovery_research"));
   const fresh = !dealId && !savedId;
   const tradeReviewForm = dealId && delivery && threadId && !reportDelay && registrationDocument && tradeReview && canReviewTrade && (
     <TradeEvidenceForm key={tradeReview.document_id} item={tradeReview} dealId={dealId}

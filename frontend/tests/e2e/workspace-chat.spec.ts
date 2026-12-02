@@ -404,7 +404,7 @@ test("a structured general-chat reply keeps evidence, next steps, and choices vi
   await expect(draft).toHaveValue("这是另一段草稿。");
 });
 
-test("an inspection choice records its current proposal and refreshes the matching chat", async ({ page }) => {
+test("an inspection choice stays usable during research and refreshes the matching chat", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const conversationId = "00000000-0000-4000-8000-000000000321";
   const currentStart = "2026-12-01T01:00:00+00:00";
@@ -416,13 +416,17 @@ test("an inspection choice records its current proposal and refreshes the matchi
     position: 2, role: "assistant", channel: "web",
     content: "建议按原时间进行视频验收。", details: { choices: [choice] },
   };
+  const research = {
+    position: 1, role: "assistant", channel: "web", content: "知乎调研中", pending: true,
+    details: { action: "recovery_research" },
+  };
   let recorded = 0;
   const conversation = () => ({
     id: conversationId, deal_id: dealId, next_cursor: null,
-    items: recorded ? [assistantMessage, {
+    items: recorded ? [research, assistantMessage, {
       position: 3, role: "assistant", channel: "web", content: "已记录买方同意视频验收。",
       details: { choices: [{ ...choice, label: "确认质检档期", value: "qa_time", decision: "qa_time", base_revision: 5 }] },
-    }] : [assistantMessage],
+    }] : [research, assistantMessage],
   });
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: conversation() }));
   await page.route(`**/api/v1/chat/conversations/${conversationId}`, route => route.fulfill({ json: conversation() }));
@@ -437,6 +441,7 @@ test("an inspection choice records its current proposal and refreshes the matchi
   await page.goto(`/?deal=${dealId}`);
   const chat = page.getByRole("main");
   const approve = chat.getByRole("button", { name: "记录买方同意" });
+  await expect(approve).toBeEnabled();
   await approve.click();
   await expect(chat.getByText("已记录买方同意视频验收。", { exact: true })).toBeVisible();
   await expect(approve).toHaveCount(0);
