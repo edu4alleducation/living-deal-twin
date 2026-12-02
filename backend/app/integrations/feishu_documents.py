@@ -1206,6 +1206,9 @@ def review_catalog_documents(
                 text, re.I,
             ) and not re.search(r"measured|实测", text, re.I):
                 return None
+            manual = _explicit_manual(excerpt, requested_documents)
+            if manual is not None:
+                return manual
             return extract_report(
                 client, excerpt, criteria=criteria, requested_documents=requested_documents,
             )
@@ -1409,6 +1412,12 @@ def create_enquiry(
             certificates = [_certificate_check(catalog_certificates[evidence_id], item) for evidence_id, _ in matches]
             supported = all(status == "met" for status, _, _ in certificates)
             expiry = min((expires for _, expires, _ in certificates if expires), default=None)
+        if (
+            confirmed_in_website and supported and isinstance(item, DocumentClause)
+            and item.kind == "manual" and not parsed.incomplete_pages
+            and _supports_document(parsed, item, requested=True)
+        ):
+            requirement.review_status = "accepted"
         explanation = (
             f"我方现有资料支持买方要求：{label}。" if supported else f"请在飞书补充：{label}。"
         )
