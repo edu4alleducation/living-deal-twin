@@ -85,13 +85,15 @@ RECORD_NUMBER = re.compile(
     r"(?im)^\s*(?:record number|document number|单证编号|文件编号)\s*[:：]\s*([^\n]+)"
 )
 STATUS = re.compile(r"(?im)^[ \t]*(?:status|状态)[ \t]*[:：][ \t]*([^\n]+)$")
+INTERNAL_COPY = r"internal review copy\.[ \t]+not for filing\."
 SIMULATION = re.compile(
-    r"\b(?:simulation|simulated|rehearsal|fictional|mock|demo-|training only|sample only|"
-    r"example only|demo only)\b|仅供演练|仅供示例|模拟件|样本",
+    rf"\b(?:simulation|simulated|rehearsal|fictional|mock|demo-|training only|sample only|"
+    rf"example only|demo only)\b|仅供演练|仅供示例|模拟件|样本|{INTERNAL_COPY}",
     re.I,
 )
 SIMULATED_ENQUIRY = re.compile(
-    r"(?im)^[ \t]*(?:simulation only|fictional transaction|demo only|仅供演练)\b"
+    rf"(?im)^[ \t]*(?:(?:simulation only|fictional transaction|demo only|仅供演练)\b"
+    rf"|{INTERNAL_COPY}[ \t]*$)"
 )
 TYPE_ALIASES = {
     "技术文件": ("Technical file",),
@@ -334,7 +336,7 @@ def _approved_issuer(
 ) -> bool:
     key = name_key(issuer)
     if simulation:
-        return key == REHEARSAL_ISSUER
+        return key in {REHEARSAL_ISSUER, "zhiqiu document control office"}
     if rule.get("title") != TRADE_NET:
         return bool(key and key not in {"issuer", "unknown", "n a", "tbd", "待确认"})
     if name_key(document) in _type_labels("贸易单据"):

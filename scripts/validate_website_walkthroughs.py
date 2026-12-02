@@ -36,6 +36,7 @@ class Walkthrough:
     alternate: str
     models: tuple[tuple[str, int], ...]
     rfq_filename: str | None = None
+    document_reference: str | None = None
 
     @property
     def filename(self):
@@ -50,6 +51,7 @@ PCE = Walkthrough(
     "Please open this enquiry and check what we still need before quoting.",
     (("HL-F160", 2),),
     rfq_filename="01-Buyer-RFQ.pdf",
+    document_reference="PCE-2612",
 )
 
 
@@ -122,7 +124,7 @@ def inspect_pdf(documents, case):
     passage = parse_enquiry_pdf(data).passage or ""
     missing = [
         term
-        for term in (case.reference, *(model for model, _ in case.models))
+        for term in (case.document_reference or case.reference, *(model for model, _ in case.models))
         if term not in passage
     ]
     if len(data) > 3 * 1024 * 1024 or not data.startswith(b"%PDF-") or missing:
@@ -444,7 +446,7 @@ def verify_singapore_receipts(replay, chat, deal_id, checks):
 
     state = review_trade_before_order(replay, deal_id, "PP-26073")
     for task, filename, reason in (
-        ("确认合规适用范围", "PP-26073-demo-compliance-scope.pdf",
+        ("确认合规适用范围", "PP-26073-shipment-scope.pdf",
          "演练：核对路线、工业用途、适用依据及另行报价的范围。"),
         ("确认受管制家用产品与 SAFETY Mark", "PP-26073-safety-mark-scope-review.pdf",
          "演练：核对工业控制柜的用途及新加坡受管制家用产品清单。"),
@@ -454,11 +456,11 @@ def verify_singapore_receipts(replay, chat, deal_id, checks):
             evidence_file(replay, deal_id, filename, reason)
             state = replay.request("GET", delivery_url)
     state = submit_demo_followups(replay, chat, deal_id, (
-        ("确认进出口货物申报", "PP-26073-demo-compliance-01.pdf"),
-        ("确认TradeNet 进口许可证", "PP-26073-demo-compliance-02.pdf"),
+        ("确认进出口货物申报", "PP-26073-customs-declaration-register.pdf"),
+        ("确认TradeNet 进口许可证", "PP-26073-tradenet-permit-register.pdf"),
     ))
     if "进口合规" in state["blockers"]:
-        replay.message(chat, task="进口合规", filename="PP-26073-demo-import-release.pdf")
+        replay.message(chat, task="进口合规", filename="PP-26073-import-release-review.pdf")
         state = review_trade_before_order(replay, deal_id, "PP-26073")
     for task in ("知乎负面新闻 · 买方企业", "知乎负面新闻 · 买方联系人"):
         if task in state["blockers"]:
@@ -826,7 +828,7 @@ def verify_pce_schedule(replay, deal_id):
         "演练：已核对买方书面确认、商机编号和两台 HL-F160 的供货范围。",
     )
     state = confirm_order(
-        replay, deal_id, "演练：记录买方接受 PCE-DEMO-2612 报价。", confirmation_document_id=source,
+        replay, deal_id, "演练：记录买方接受 PCE-2612 报价。", confirmation_document_id=source,
     )
     if state["phase"] != "ongoing":
         raise RuntimeError("PCE buyer acceptance did not advance to scheduling.")

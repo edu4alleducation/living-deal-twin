@@ -235,7 +235,8 @@ def screening_rfq(folder, filename, ref, buyer, market, site, contact):
             "HL-F160 must deliver water flow of at least 250 gpm at 100 psi net pressure.",
         ),
         (
-            "Contact name appears on the enquiry. Buyer registration and the contact's purchasing authority remain unverified.",
+            "Internal review copy. Not for filing.",
+            "Contact name appears on the intake worksheet. Buyer registration and the contact's purchasing authority remain unverified.",
         ),
     )
 
@@ -384,7 +385,7 @@ def write_elbe(folder):
             "Identify the model, fitted configuration and serial in the witnessed test record. List the jockey pump selection separately.",
         ),
         (
-            "Simulation only — fictional transaction for workflow training.",
+            "Internal review copy. Not for filing.",
             "Quote CIP Hamburg freight terminal. Provide a factory witness slot before despatch. Buyer to confirm import declarant before release.",
         ),
     )
@@ -495,14 +496,14 @@ def write_rotterdam(folder):
 
 def write_singapore_compliance(folder, ref):
     scenario = (
-        "Simulation only — fictional transaction for workflow training.",
+        "Internal review copy. Not for filing.",
         f"Buyer legal name: {SINGAPORE_BUYER}",
         f"Shipment reference: {ref}",
         "Equipment: 6 HL-C90, 3 per release",
         "Route: China to Singapore (Pandan Loop).",
     )
     letter(
-        folder, f"{ref}-demo-compliance-scope", f"{ref} / PO-118 / SC-01",
+        folder, f"{ref}-shipment-scope", f"{ref} / PO-118 / SC-01",
         "Equipment and trade scope", SUPPLIER, "Order configuration",
         (*scenario,
          "Electrical equipment: industrial 400 V HL-C90 control cabinets for building alarm systems.",
@@ -511,13 +512,13 @@ def write_singapore_compliance(folder, ref):
          "Rule basis: industrial electrical scope and customs entry via TradeNet."),
     )
     letter(
-        folder, f"{ref}-demo-import-release", f"{ref} / PO-118 / IM-02",
+        folder, f"{ref}-import-release-review", f"{ref} / PO-118 / IM-02",
         "Import release review", SINGAPORE_BUYER, "Declaring agent's release register",
         (*scenario,
          f"Importer: {SINGAPORE_BUYER}", "Destination country: Singapore",
          "Commodity code: 853710",
          f"Shipment: {ref}, six HL-C90 control cabinets under PO-118 in batches A and B.",
-         f"Review conclusion: Simulated TradeNet approvals DEMO-{ref}-A and DEMO-{ref}-B issued.",
+         f"Review conclusion: TradeNet outcome references {ref}-A and {ref}-B recorded on the release register.",
          "The declaring desk reconciled both approvals against the invoice and packing lists."),
     )
 
@@ -534,8 +535,8 @@ def write_singapore_compliance(folder, ref):
             XPreformatted(
                 "\n".join((
                     f'Document type: <font name="STSong-Light">{escape(document)}</font>',
-                    "Issuer: Zhiqiu rehearsal records office",
-                    f"Record number: DEMO-{ref}-{number:02}-{index:02}",
+                    "Issuer: Zhiqiu Document Control Office",
+                    f"Record number: {ref}-{number:02}-{index:02}",
                     "Status: Issued",
                     "Coverage: PO-118, releases A and B, three HL-C90 cabinets each.",
                 )), style,
@@ -543,7 +544,7 @@ def write_singapore_compliance(folder, ref):
             for index, document in enumerate(rule["documents"], 1)
         )
         write_doc(
-            folder, f"{ref}-demo-compliance-{number:02}", f"{ref} / REG-{number:02}",
+            folder, f"{ref}-customs-declaration-register" if market == "CN" else f"{ref}-tradenet-permit-register", f"{ref} / REG-{number:02}",
             "Customs declaration register" if market == "CN" else "TradeNet permit register",
             SUPPLIER, (("Consignment", scenario), ("Source records", records),
                        ("Authority reference", (rule["source"][1],))), style="broker",
@@ -570,7 +571,7 @@ def write_singapore(folder):
             "Please provide the English operating manual for model HL-C90.",
         ),
         (
-            "Simulation only — fictional transaction for workflow training.",
+            "Internal review copy. Not for filing.",
             "Delivery in two releases, three cabinets per release. Provide a terminal schedule and a separate price for optional kits.",
         ),
     )
@@ -598,14 +599,14 @@ def write_singapore(folder):
         f"{ref} / PO-118",
         "SAFETY Mark applicability review",
         SINGAPORE_BUYER,
-        "Shipment-specific training record",
+        "Equipment scope and applicability",
         (
-            "Simulation only — fictional transaction for workflow training.",
+            "Internal review copy. Not for filing.",
             "PO-118 covers six HL-C90 industrial 400 V control cabinets. The units are hard-wired "
             "for a commercial building alarm system. Optional relay kits are excluded.",
             "Scope review: compare this equipment with the household Controlled Goods categories "
             "listed by the Singapore Consumer Product Safety Office. The commercial cabinets in "
-            "this exercise are outside those household categories.",
+            "this order are outside those household categories.",
             "Source: https://www.consumerproductsafety.gov.sg/suppliers/cpsr/overview-of-cpsr/",
             "This review records the case-specific basis. It does not certify the product.",
         ),

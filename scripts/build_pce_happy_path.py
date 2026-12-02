@@ -20,12 +20,9 @@ EORI = "DE7222203"
 REGISTRATION = "HRB 8430"
 SOURCE = "https://www.pce-instruments.com/deutsch/impressum"
 REGISTRY = "https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?Lang=en"
-CASE = "PCE-DEMO-2612"
+CASE = "PCE-2612"
 DEMO_RECEIPT_DATE = date(2026, 12, 6)
-NOTICE = (
-    "SIMULATION ONLY. The shipment, purchasing scenario, "
-    "and review notes are simulated. Public company identifiers are included for live registry verification."
-)
+NOTICE = "Internal review copy. Not for filing."
 CATALOGUE = Path(__file__).resolve().parents[1] / "backend/app/data/compliance-baseline.json"
 
 
@@ -35,7 +32,7 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
     def write(file: str, title: str, sections: tuple, *, style: str = "verification") -> None:
         make_pdf(
             output / f"{file}.pdf", CASE, title, sections,
-            organization="Zhiqiu | SIMULATION ONLY", footer=CASE,
+            organization="Zhiqiu Procurement Records", footer=CASE,
             style=style, page_breaks=False,
         )
 
@@ -44,7 +41,7 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
             NOTICE,
             f"Buyer legal name: {BUYER} | Delivery country: Germany",
             f"Buyer contact: {CONTACT} / Purchasing coordinator",
-            "The coordinator is a fictional scenario participant.",
+            "Contact listed for document routing. Purchasing authority remains unconfirmed.",
             "Issue: 02 December 2026 | Revision: 01 | Purchasing file: Fire-water renewal",
             "Delivery terms: DAP Meschede, Germany.",
             f"Packing unit reference: {CASE}",
@@ -75,7 +72,7 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
         )),
     ), style="buyer")
 
-    write("02-Buyer-registration", "Buyer identity | Public-source extract", (
+    write("02-Buyer-registration", "Buyer identification record", (
         ("Published company information", (
             f"Legal name: {BUYER}",
             f"Registration number: {REGISTRATION}",
@@ -85,8 +82,8 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
         ("Record scope", (NOTICE,)),
     ))
 
-    write("03-Declarant-and-EORI", "Import declarant | Registry exercise", (
-        ("Shipment scenario", (
+    write("03-Declarant-and-EORI", "Import declarant confirmation", (
+        ("Consignment and declarant", (
             NOTICE,
             f"Buyer: {BUYER}",
             f"Legal name: {BUYER}",
@@ -95,30 +92,30 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
             f"Import declarant: {BUYER}",
             f"EORI: {EORI}",
             f"Shipment reference: {CASE}",
-            "The scenario assigns the buyer the declarant role for the two HL-F160 assemblies.",
+            "The buyer is designated as declarant for the two HL-F160 assemblies on the referenced consignment.",
         )),
         ("Sources for identity", (SOURCE, REGISTRY)),
     ))
 
-    write("04-Export-review", "Export review | Desk exercise", (
+    write("04-Export-review", "Export classification and dispatch review", (
         ("Scope", (
             NOTICE,
             f"Shipment: {CASE}, two HL-F160 electric fire pump assemblies.",
             "Exporter: Hualan Pump Systems Ltd.",
             "Commodity code: 841370",
-            "Review conclusion: The exercise uses this code as the review input. "
+            "Review conclusion: The classification worksheet uses this heading for the listed configuration. "
             "Review the product description and origin-side filing requirements before any real shipment.",
         )),
     ), style="broker")
 
-    write("05-Import-review", "Import review | Desk exercise", (
+    write("05-Import-review", "Import classification and filing review", (
         ("Scope", (
             NOTICE,
             f"Shipment: {CASE}, two HL-F160 electric fire pump assemblies.",
             f"Importer: {BUYER}",
             "Commodity code: 841370",
             "Review conclusion: Review responsibility and destination-side filing requirements "
-            "for the scenario. Validate the published declarant identifier through the separate EORI task.",
+            "for the identified consignment. Retain the declarant identifier confirmation with the broker instruction.",
         )),
         ("Broker handover register", (
             table(("Item", "Review entry"), (
@@ -133,12 +130,12 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
         ("Public company source", (SOURCE,)),
     ), style="broker")
 
-    write("06-Witness-test-if-requested", "Factory witness test report | Example readings", (
+    write("06-Witness-test-if-requested", "Factory acceptance report", (
         ("Test record", (
             NOTICE,
-            "Serial: PCE-DEMO-HL-F160-01",
+            "Serial: PCE-160-01",
             "HL-F160 at 100 psi net pressure: measured water flow was 258 gpm.",
-            "This controlled reading exercises the buyer's 250 gpm threshold. "
+            "The recorded result meets the buyer's 250 gpm threshold. "
             "The record applies only to the stated model and test condition.",
         )),
     ), style="inspection")
@@ -157,10 +154,10 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
             XPreformatted(
                 "\n".join((
                     f'Document type: <font name="STSong-Light">{escape(document)}</font>',
-                    "Issuer: Zhiqiu rehearsal records office",
-                    f"Record number: DEMO-{CASE}-{number:02}-{index:02}",
+                    "Issuer: Zhiqiu Document Control Office",
+                    f"Record number: {CASE}-{number:02}-{index:02}",
                     "Status: Issued",
-                    "Simulated record for the two identified HL-F160 assemblies.",
+                    "Controlled reference for the two identified HL-F160 assemblies.",
                 )),
                 records_style,
             )
@@ -170,7 +167,7 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
             ("Shipment", (
                 NOTICE, f"Buyer legal name: {BUYER}", f"Shipment reference: {CASE}",
                 "Equipment: 2 HL-F160", "Route: China to Germany (Meschede).",
-                "For workflow rehearsal. Unusable for customs or product release.",
+                "Retain with the internal consignment file. Issuing documents remain with their custodians.",
             )),
             ("Evidence register", tuple(records)),
             ("Rule source", (rule["source"][1],)),
@@ -179,7 +176,7 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
     write("10-Buyer-order-acceptance", "Purchase order confirmation", (
         ("Order confirmation", (
             NOTICE, f"Buyer: {BUYER}", f"Shipment reference: {CASE}",
-            f"Purchase order: DEMO-PO-{CASE}",
+            f"Purchase order: PO-{CASE}",
             "Ordered: 2 HL-F160 pumps",
             "The buyer accepts the quotation for two HL-F160 electric vertical turbine fire pump assemblies.",
             table(("Line", "Description", "Quantity", "Delivery term"), (
@@ -187,21 +184,21 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
             ), (0.5, 2.6, 0.7, 1.1)),
             "Dispatch conditions: reconcile the final serials with the inspection report and packing list. "
             "Return the inspection and freight schedule against this purchase order.",
-            "Purchasing acknowledgement: Mara Feldwick, scenario coordinator. Copy to supplier order administration.",
+            "Purchasing acknowledgement: Mara Feldwick, procurement coordinator. Copy to supplier order administration.",
         )),
     ), style="buyer")
 
     write("11-Delivery-receipt", "Goods receipt", (
         ("Receipt details", (
             NOTICE, f"Buyer: {BUYER}", f"Shipment reference: {CASE}",
-            f"Purchase order: DEMO-PO-{CASE}",
+            f"Purchase order: PO-{CASE}",
             "Received: 2 HL-F160 pumps",
             f"Received on: {receipt_date.isoformat()}",
-            "Received by: Zhiqiu rehearsal receiving desk",
-            "The simulated receiving desk recorded both pumps in full, with no shortages or damage.",
+            "Received by: Site receiving desk",
+            "The receiving desk recorded both pumps in full, with no shortages or visible damage.",
             table(("PO line", "Model", "Unit tag", "Received", "Condition on arrival"), (
-                ("001", "HL-F160", "PCE-DEMO-160-A", "1 EA", "Packaging intact"),
-                ("001", "HL-F160", "PCE-DEMO-160-B", "1 EA", "Packaging intact"),
+                ("001", "HL-F160", "PCE-160-A", "1 EA", "Packaging intact"),
+                ("001", "HL-F160", "PCE-160-B", "1 EA", "Packaging intact"),
             ), (0.6, 0.9, 1.5, 0.8, 1.8)),
             "Quantity check: two ordered and two received. No shortages, visible transit damage or packaging exceptions were recorded.",
             "Receipt establishes physical receipt and count. Commissioning and final site acceptance are tracked separately.",
