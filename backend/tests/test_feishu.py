@@ -1471,6 +1471,37 @@ def test_natural_language_followup_uses_old_case_thread_and_fast_router(webhooks
     assert deliveries[-1]["reply_in_thread"] is True
 
 
+@pytest.mark.parametrize("scope, language, valid", [
+    ("DT-93 electric pump", "English", True),
+    ("DT-930 electric pump", "English", False),
+    ("DT-93 electric pump", "German", False),
+])
+def test_catalog_manual_with_separate_cover_scope(scope, language, valid):
+    from app.integrations.feishu_documents import (
+        DocumentClause, _document_descriptor, _explicit_manual, parse_enquiry_pdf,
+    )
+
+    cover = _text_pdf([
+        "Installation and handover manual",
+        "Document control, contents, and safety",
+        "Document number", "OM-93",
+        "Status", "Controlled",
+        "Equipment scope", scope,
+        "This manual describes the equipment covered by the order.",
+        "Commissioning and operation",
+        "Maintenance and inspection",
+    ])
+    requested = DocumentClause(
+        kind="manual", model="DT-93", language=language,
+        quote=f"Please provide the {language} installation and operating manual for model DT-93.",
+    )
+    evidence = _explicit_manual(parse_enquiry_pdf(cover), (requested,))
+    assert (evidence is not None) is valid
+    if evidence:
+        assert "Equipment scope" in evidence.quote
+        assert _document_descriptor(requested) <= _document_descriptor(evidence)
+
+
 def test_multiple_performance_requirements_explain_each_mismatch(webhooks):
     from app.services.documents import parse_enquiry_pdf
     from app.services.product_documents import ingest_product_document

@@ -83,16 +83,23 @@ Select a **待处理** item in the chat to carry it into your next message or PD
 
 ### 1. PCE-DEMO-2612 · Primary website demo from intake to delivery
 
-This rehearsal uses PCE Deutschland GmbH's published identity and EORI. The shipment and its commercial decisions are simulated.
+This rehearsal uses PCE Deutschland GmbH's published identity and EORI. The purchase, named coordinator and shipment are fictional.
 
-1. Build the PDF pack from the repo root with `python scripts/build_pce_happy_path.py output/pdf/pce-happy-path`. Use the isolated demo workspace for simulated shipment evidence. Click **新建商机**, upload the regenerated **01 Buyer RFQ**, and select **确认创建商机** after reviewing the draft.
-2. Upload **02 Buyer registration** under **买方身份核实**. Under **进口清关资料**, upload **03 Declarant and EORI**. Check that the live EU registry matches the legal name and that the checklist moves the item to **已核对**.
-3. For **出口合规** and **进口合规**, upload **04 Export review** and **05 Import review** respectively, then review each result. If the HL-F160 duty point is still open, review the requirement and upload **06 Witness test**.
-4. Upload **07 China customs records**, **08 Machinery conformity records**, and **09 Machinery directive records** against their matching checklist items when shown. Each file cites the rule and identifies the shipment and product. Review the screening results and any relevant Zhihu discovery on their own sources. Once the checklist clears, select **批准报价** and record the simulated buyer acceptance with **10 Buyer order acceptance**.
-5. Enter a future readiness time, a 60-minute inspection and 30-minute release preparation. The app finds an available window within the factory’s working hours. Use a freight cutoff after release, a departure after the cutoff, and an arrival before the due date. Verify the saved inspection assignment and estimated arrival on the calendar.
-6. After the simulated inspection and freight milestones have passed, upload and review **11 Delivery receipt**. In **交付签收**, select it, record the basis for reconciling both HL-F160 pumps against the purchase order, and confirm delivery. If you use different rehearsal dates, generate the pack with `--receipt-date YYYY-MM-DD` for the simulated arrival date.
+**Two-upload judge walkthrough**
 
-For a repeatable website API run, pass `--case PCE-DEMO-2612` to `scripts/validate_website_walkthroughs.py` and save the intake report. Use `--resume-intake` with that report to run the evidence and scheduling checks in the same isolated database. The replay reports any pending live screening items.
+1. Open **新建商机**, attach **01-Buyer-RFQ.pdf**, and send “新建商机，评估这份询盘并核对报价前还缺什么。” Confirm creation. With the current company catalog, **HL-F160 · water flow ≥ 250 gpm at 100 psi net pressure** and **安装或操作手册 · HL-F160 · English** should both show **已核对**. Open their sources to see the factory report and the installation manual. The absence of the updated manual from the catalog is a setup failure.
+2. Ask “请用知乎查一下胶合板运输木箱如果用了实木底座，ISPM 15 有什么区别？请给我可打开的来源，并说这单下一步要核对什么。” Open **来源** and inspect the returned Zhihu article and the official IPPC reference. The next step is to confirm the material in the runners and check the treatment marks if they are solid wood. Keep packing open until that evidence exists.
+3. Select **进口清关资料**, attach **03-Declarant-and-EORI.pdf**, and send “请核对本批货物进口申报主体与 EORI。” The registry lookup and the consignment confirmation should move that item to **已核对**.
+
+**Continue through scheduling and receipt**
+
+1. Build the full packet with `python scripts/build_pce_happy_path.py output/pdf/pce-happy-path --receipt-date YYYY-MM-DD`. Set the receipt date after the planned arrival. Keep this run in an isolated demo workspace.
+2. Upload **02-Buyer-registration.pdf** under **买方身份核实** and **04-Export-review.pdf** / **05-Import-review.pdf** under their matching tasks. Submit **07-China-customs-records.pdf**, **08-Machinery-conformity-records.pdf**, and **09-Machinery-directive-records.pdf** for the corresponding compliance-library tasks when shown. **06-Witness-test-if-requested.pdf** is a fallback when the specific duty-point evidence is needed.
+3. Open any pending screening. A successful no-match can clear automatically. A provider failure must hold the quote until the demo owner explicitly records **批准继续**. Inspect any actual candidate before deciding. If Zhihu reports partial coverage, retry the pending search and use the ordinary owner review if it remains incomplete. The live packaging question above is separate from adverse-news coverage.
+4. Once the checklist permits quotation, select **批准报价**. Record the buyer's simulated acceptance with **10-Buyer-order-acceptance.pdf**. In **交付排程**, enter a future readiness time, a 60-minute inspection and a 30-minute release buffer. Use a freight cutoff after release, a departure after the cutoff, and an arrival before the buyer's deadline. Verify the on-site assignment.
+5. After the scheduled inspection and freight milestones have passed, upload and review **11-Delivery-receipt.pdf**. Confirm delivery against the order and both received pumps. The local replay checks that an early submission is rejected, then advances its clock to test the normal completion endpoint.
+
+Start the repeatable website API run with `--case PCE-DEMO-2612` in `scripts/validate_website_walkthroughs.py`, then use `--resume-intake` against its report on the same isolated database. The replay checks the seeded manual before any review or upload.
 
 The public company details come from the [PCE imprint](https://www.pce-instruments.com/deutsch/impressum). The declarant check uses the [European Commission EORI registry](https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?Lang=en).
 
@@ -112,7 +119,7 @@ Opening “先登记这份询盘，报价前查一下联系人。” Alternate �
 
 1. Attach the simulated enquiry in a fresh website chat. Check that the contact and the fictional buyer entity are represented independently.
 2. Open the live OpenSanctions response. Read its actual category labels and references. Compare the distinctions in any 知乎 follow-up about public screening, identity and role with the actual provider response.
-3. Record a review or decline decision and its reason. Check that a screening result did not silently create quote approval. [OpenSanctions entity record](https://www.opensanctions.org/entities/Q22686/)
+3. Record a review or decline decision and its reason when the API has returned a candidate. When the API returns no response, confirm quote approval stays blocked and leave the live match checkpoint open. [OpenSanctions entity record](https://www.opensanctions.org/entities/Q22686/)
 
 ### 4. PP-26073 · Singapore website equivalent of the Feishu tutorial
 
@@ -151,6 +158,8 @@ Opening “Bitte legen Sie für diese Anfrage ein neues Projekt an. Zunächst be
 ## Validation and cleanup
 
 The local website replay scripts accept `--without-zhida`, which sets `ZHIDA_ENABLED=false`. Zhihu Search, Question Discovery and the workspace-scoped Knowledge Base retain their own configuration. OpenSanctions screening still requires available API credits.
+
+The five core runs are PCE, Rotterdam, Kinetic, Singapore, and Bergen. Generate the full website packet before the Singapore replay so it includes the separately identified scope, declaration, TradeNet, and release evidence.
 
 For each run, record the deal ID, intake reference, expected and observed stage, one representative source link, the last conversation position, and any observed control or reply issue. For a 知乎 step, also record the actual available result, corroboration and the question or decision added to the deal. An official source reached directly verifies the factual point, while the live 知乎 checkpoint remains open.
 

@@ -925,6 +925,39 @@ def _explicit_report(
     return candidates[0] if len(candidates) == 1 else None
 
 
+# Controlled manuals can place their title, model scope and language evidence
+# in separate cover fields. Match the whole scope and never infer it from a filename.
+_CONTROLLED_MANUAL_COVER = re.compile(
+    r"(?im)^installation and handover manual[ \t]*\n"
+    r"(?:(?!(?:issuer|section)\b)[^\n]*\n){1,14}?"
+    r"equipment scope[ \t]*\n(?P<scope>[^\n]+)",
+)
+
+
+def _controlled_english_manual(parsed: ParsedEvidence, clause: DocumentClause) -> DocumentClause | None:
+    if not clause.model or _normalized(clause.language or "") != "english":
+        return None
+    cover = next((text for page, text in parsed.pages if page == 0), "")
+    match = _CONTROLLED_MANUAL_COVER.search(cover)
+    if not match or not re.match(
+        rf"{re.escape(clause.model)}(?![\w.-])", match["scope"].strip(), re.I,
+    ):
+        return None
+    if not all(
+        re.search(pattern, cover, re.M | re.I)
+        for pattern in (
+            r"^This manual describes the\b",
+            r"^Commissioning and operation[ \t]*$",
+            r"^Maintenance and inspection[ \t]*$",
+        )
+    ):
+        return None
+    quote = match.group().strip()
+    if len(quote) > 650 or re.search(r"\b(?:draft|sample|not issued)\b", quote, re.I):
+        return None
+    return clause.model_copy(update={"quote": quote})
+
+
 def _explicit_manual(
     parsed: ParsedEvidence, requested: tuple[DocumentClause, ...]
 ) -> DocumentClause | None:
@@ -947,6 +980,9 @@ def _explicit_manual(
                 found = clause.model_copy(update={"quote": quote})
                 if _supports_document(parsed, found, requested=False):
                     matches.setdefault((clause.model.casefold(), clause.language.casefold()), found)
+        scope_key = (clause.model.casefold(), clause.language.casefold())
+        if scope_key not in matches and (cover := _controlled_english_manual(parsed, clause)):
+            matches[scope_key] = cover
     return next(iter(matches.values())) if len(matches) == 1 else None
 
 
@@ -1956,6 +1992,8 @@ def apply_demo_profile(db: Session, actor: Identity, twin: Deal, *, initial: boo
 
 
 def _document_descriptor(item: DocumentClause) -> frozenset[str]:
+    if item.kind == "manual" and _CONTROLLED_MANUAL_COVER.fullmatch(item.quote):
+        return frozenset({"installation", "and", "operating"})
     text = re.sub(r"^(?:critical )?buyer requirements?\s*:\s*", "", _normalized(item.quote))
     if item.kind == "manual" and re.search(
         r"\b(?:packing list|test report|declaration document|certificate)\b", text

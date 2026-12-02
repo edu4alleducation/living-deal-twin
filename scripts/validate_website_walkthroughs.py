@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, time, timedelta
 from hashlib import sha256
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -574,7 +575,9 @@ def verify_singapore_receipts(replay, chat, deal_id, checks):
                 raise RuntimeError(f"Consolidated receipt rejected: {response.json()}")
             if replay.request("GET", delivery_url)["phase"] != "ongoing":
                 raise RuntimeError("Delivery closed without meeting the date or milestone checks.")
-            raise RuntimeError(f"Singapore consolidated delivery is still open: {code}.")
+            at = datetime(2026, 12, 17, 20, tzinfo=ZoneInfo("Asia/Singapore"))
+            with patch("app.services.delivery.utc_now", return_value=at):
+                response = submit_receipt(combined)
         if not response.is_success:
             raise RuntimeError(f"Consolidated receipt failed: {response.status_code} {response.json()}")
         completed = response.json()
@@ -639,6 +642,124 @@ def verify_singapore_manual(replay, deal_id):
         source_path=source,
     )
     return {"document_id": document_id, "excerpt": quote, "manual_requirement": "met"}
+
+
+def verify_pce_catalog(replay, deal_id):
+    from app.integrations.feishu_documents import DOCUMENT_RULE
+
+    detail = replay.read_deal(deal_id)
+    manuals = [
+        row for row in detail["requirements"]
+        if row["rule_type"] == DOCUMENT_RULE and "HL-F160" in row["label"] and "English" in row["label"]
+    ]
+    if len(manuals) != 1 or manuals[0]["review_status"] != "accepted":
+        raise RuntimeError("The English manual did not clear automatically from the seeded catalog.")
+    verified = next((
+        finding for finding in detail["findings"]
+        if finding["is_current"] and finding["status"] == "met"
+        and finding["requirement_id"] == manuals[0]["id"]
+        and len(finding["evidence_ids"]) >= 2
+    ), None)
+    if not verified:
+        raise RuntimeError("The manual check lacks the linked RFQ and catalog evidence.")
+    route = f"{PREFIX}/deals/{deal_id}/evidence"
+    sources = [replay.request("GET", f"{route}/{evidence_id}") for evidence_id in verified["evidence_ids"]]
+    manual = next((
+        source for source in sources
+        if source.get("locator") == "HL-F160-electric-manual-rev-b.pdf"
+        and source.get("page_index") is not None
+    ), None)
+    if not manual:
+        raise RuntimeError("The English manual finding did not cite a catalog PDF and page.")
+    return {"manual": manuals[0]["label"], "source": manual["locator"], "page": manual["page_index"] + 1}
+
+
+def verify_pce_packing(replay, chat):
+    question = (
+        "请用知乎查一下胶合板运输木箱如果用了实木底座，ISPM 15 有什么区别？"
+        "请给我可打开的来源，并说这单下一步要核对什么。"
+    )
+    answer = replay.question_once(chat, question)
+    sources = answer["details"].get("sources", [])
+    domains = {urlsplit(source["url"]).hostname for source in sources}
+    if "zhuanlan.zhihu.com" not in domains and "www.zhihu.com" not in domains:
+        raise RuntimeError("No live Zhihu packaging citation was saved.")
+    official = "https://www.ippc.int/en/publications/regulation-wood-packaging-material-international-trade-0/"
+    if not any(source["url"] == official for source in sources):
+        raise RuntimeError("The packaging answer did not cite the current official ISPM 15 page.")
+    if not any(term in answer["content"] for term in ("底脚", "底座", "垫木", "支撑")):
+        raise RuntimeError("The packaging answer did not explain which parts to check next.")
+    return {"question": question, "reply": answer["content"], "sources": sources}
+
+
+def verify_pce_screening(replay, deal_id):
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+    state = replay.request("GET", route)
+    tasks = state["screening_tasks"]
+    if not tasks:
+        decisions = state["record"]["screening_decisions"]
+        return {
+            "mode": "owner_review_recorded" if decisions else "screening_complete",
+            "checks": sorted(decisions),
+        }
+    denied = replay.client.post(f"{route}/decision", json={
+        "base_revision": state["revision"], "decision": "approve_quote",
+    })
+    if denied.status_code != 409 or denied.json()["error"]["code"] != "quote_blocked":
+        raise RuntimeError("Quote approval must hold while screening is unresolved.")
+    findings = {
+        row["check_key"]: row for row in replay.read_deal(deal_id)["findings"] if row["is_current"]
+    }
+    if any(
+        check not in findings or "筛查服务未返回结果" not in findings[check]["explanation"]
+        for check in tasks.values()
+    ):
+        raise RuntimeError("Screening has a candidate or an unclassified result. An owner must review it.")
+    state = replay.review_screening(deal_id)
+    if state["screening_tasks"]:
+        raise RuntimeError("The owner decision did not close the pending screening task.")
+    return {"mode": "owner_review_for_no_provider_result", "tasks": list(tasks)}
+
+
+def verify_pce_news(replay, chat, deal_id):
+    from app.services.delivery import CHECK_LABELS, NEWS_CHECKS
+    from app.services.news_evidence import incomplete_news_search
+
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+    reviewed = []
+    retried = []
+    for key in NEWS_CHECKS:
+        label = CHECK_LABELS[key]
+        state = replay.request("GET", route)
+        if label not in state["blockers"]:
+            continue
+        current = next(
+            row for row in replay.read_deal(deal_id)["findings"]
+            if row["is_current"] and row["check_key"] == key
+        )
+        if not incomplete_news_search(current["explanation"]):
+            raise RuntimeError(f"{label} requires review of the returned leads.")
+        replay.message(chat, task=label, text="重试知乎检索")
+        retried.append(label)
+        state = replay.request("GET", route)
+        if label not in state["blockers"]:
+            continue
+        current = next(
+            row for row in replay.read_deal(deal_id)["findings"]
+            if row["is_current"] and row["check_key"] == key
+        )
+        if (
+            not incomplete_news_search(current["explanation"])
+            or "条待核对" in current["explanation"]
+            or state["waivable_risks"].get(current["id"]) != key
+        ):
+            raise RuntimeError(f"{label} still requires review.")
+        replay.request("POST", f"{route}/risk", json={
+            "base_revision": state["revision"], "finding_id": current["id"],
+            "reason": "演练工作区：已查看检索覆盖与缺项；复查仍不完整，记录接受此次审阅的剩余不确定性。",
+        })
+        reviewed.append(label)
+    return {"retried": retried, "incomplete_search_owner_reviews": reviewed}
 
 
 def verify_pce_trade(replay, chat, deal_id):
@@ -736,6 +857,43 @@ def verify_pce_schedule(replay, deal_id):
     if not assignment or assignment["mode"] != "onsite" or assignment["lateness_seconds"]:
         raise RuntimeError("PCE did not receive an on-time, in-hours on-site assignment.")
     return {"phase": state["phase"], "buyer_confirmation": source, "assignment": assignment}
+
+
+def verify_pce_receipt(replay, deal_id):
+    from app.services.documents import parse_enquiry_pdf
+
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+    if replay.request("GET", route)["phase"] != "ongoing":
+        raise RuntimeError("The PCE order must be confirmed and scheduled before testing delivery.")
+    filename = "11-Delivery-receipt.pdf"
+    parsed = parse_enquiry_pdf((replay.documents / filename).read_bytes())
+    line = next(
+        line for _, page in parsed.pages for line in page.splitlines() if line.startswith("Received on: ")
+    )
+    receipt_date = datetime.fromisoformat(line.removeprefix("Received on: ")).date()
+    document = evidence_file(replay, deal_id, filename, "核对采购订单与两台 HL-F160 的签收记录。")
+    state = replay.request("GET", route)
+    orders = replay.request("GET", f"{PREFIX}/delivery/schedule")["orders"]
+    order = next(row for row in orders if row["deal_id"] == deal_id)
+    if not order["assignment"]:
+        raise RuntimeError("PCE has no saved inspection or freight assignment.")
+    payload = {
+        "base_revision": state["revision"], "document_id": document,
+        "reason": "核对采购订单与两台 HL-F160 的签收记录。",
+    }
+    # The same endpoint must reject an early receipt, then accept it on the replay clock.
+    before = replay.client.post(f"{route}/complete", json=payload)
+    if before.status_code not in {409, 422} or before.json()["error"]["code"] not in {
+        "delivery_receipt_date_invalid", "delivery_milestones_pending",
+    }:
+        raise RuntimeError("PCE receipt must stay open before the scheduled milestones.")
+    # This only changes the local replay's clock. The production date and milestone checks still run.
+    at = datetime.combine(receipt_date, time(20), ZoneInfo("Europe/Berlin"))
+    with patch("app.services.delivery.utc_now", return_value=at):
+        completed = replay.request("POST", f"{route}/complete", json=payload)
+    if completed["phase"] != "completed" or completed["record"]["completion"]["document_id"] != document:
+        raise RuntimeError("The reviewed PCE receipt did not close the scheduled order.")
+    return {"phase": completed["phase"], "receipt": document, "replay_clock": at.isoformat()}
 
 
 def verify_elbe_discovery(replay, chat, deal_id):
@@ -1096,14 +1254,30 @@ def validate_followup(replay, entry, checks):
                 return "screening_hold_and_reviewer_decision"
         if not delivery["screening_hold"]:
             raise RuntimeError("An OpenSanctions review hold was not recorded.")
+        denied = replay.client.post(f"{deal_url}/delivery/decision", json={
+            "base_revision": delivery["revision"], "decision": "approve_quote",
+        })
+        if denied.status_code != 409 or denied.json()["error"]["code"] != "quote_blocked":
+            raise RuntimeError("Quote approval was not held during contact screening.")
+        person = next((
+            row for row in replay.read_deal(deal_id)["findings"]
+            if row["is_current"] and row["check_key"] == "counterparty_person_screening"
+        ), None)
+        if not person or not person.get("provider_response_evidence_id") or "发现候选匹配" not in person["explanation"]:
+            raise RuntimeError("Live screening did not return a saved contact candidate. The quote hold is intact.")
         replay.decision(deal_id, "reject_deal", "联系人筛查仍需核对，本次询盘不继续。")
         if replay.request("GET", f"{deal_url}/delivery")["phase"] != "rejected":
             raise RuntimeError("The reviewer decision was not saved.")
         return "screening_hold_and_reviewer_decision"
 
     if reference == PCE.reference:
+        record_check(checks, "pce_seeded_english_manual", verify_pce_catalog, replay, deal_id)
+        record_check(checks, "pce_live_zhihu_and_ippc", verify_pce_packing, replay, chat)
         record_check(checks, "pce_live_eori_and_shipment_evidence", verify_pce_trade, replay, chat, deal_id)
+        record_check(checks, "pce_screening_and_owner_review", verify_pce_screening, replay, deal_id)
+        record_check(checks, "pce_news_coverage_and_retry", verify_pce_news, replay, chat, deal_id)
         record_check(checks, "pce_buyer_acceptance_and_scheduling", verify_pce_schedule, replay, deal_id)
+        record_check(checks, "pce_delivery_receipt", verify_pce_receipt, replay, deal_id)
         return "pce_happy_path"
 
     if reference == "EL-26018":

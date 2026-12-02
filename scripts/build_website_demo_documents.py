@@ -1,14 +1,16 @@
 """Build the web rehearsal documents and supplementary seed evidence."""
 
 from argparse import ArgumentParser
+import json
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from demo_pdf import make_pdf, table
+from demo_pdf import BODY_FONT, evidence_image, make_pdf, table
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.platypus import Image, Paragraph
+from reportlab.platypus import Image, Paragraph, XPreformatted
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "output" / "pdf" / "website-demo"
@@ -210,9 +212,7 @@ def photo_record(folder, filename, crate, photo, ref, package, observation, stat
             (
                 "Photographic record",
                 (
-                    Image(
-                        str(PHOTOS / (photo + ".jpg")), 445, 295, kind="proportional"
-                    ),
+                    evidence_image(str(PHOTOS / (photo + ".jpg")), 445, 295),
                     f"Frame {photo}. Image records the visible attributes for this package only.",
                 ),
             ),
@@ -493,8 +493,66 @@ def write_rotterdam(folder):
         )
 
 
+def write_singapore_compliance(folder, ref):
+    scenario = (
+        "Simulation only — fictional transaction for workflow training.",
+        f"Buyer legal name: {SINGAPORE_BUYER}",
+        f"Shipment reference: {ref}",
+        "Equipment: 6 HL-C90, 3 per release",
+        "Route: China to Singapore (Pandan Loop).",
+    )
+    letter(
+        folder, f"{ref}-demo-compliance-scope", f"{ref} / PO-118 / SC-01",
+        "Equipment and trade scope", SUPPLIER, "Order configuration",
+        (*scenario,
+         "Electrical equipment: industrial 400 V HL-C90 control cabinets for building alarm systems.",
+         "Excluded model: HL-C90 spare relays",
+         "The separately quoted relay kits are optional and excluded from PO-118.",
+         "Rule basis: industrial electrical scope and customs entry via TradeNet."),
+    )
+    letter(
+        folder, f"{ref}-demo-import-release", f"{ref} / PO-118 / IM-02",
+        "Import release review", SINGAPORE_BUYER, "Declaring agent's release register",
+        (*scenario,
+         f"Importer: {SINGAPORE_BUYER}", "Destination country: Singapore",
+         "Commodity code: 853710",
+         f"Shipment: {ref}, six HL-C90 control cabinets under PO-118 in batches A and B.",
+         f"Review conclusion: Simulated TradeNet approvals DEMO-{ref}-A and DEMO-{ref}-B issued.",
+         "The declaring desk reconciled both approvals against the invoice and packing lists."),
+    )
+
+    catalogue = json.loads(
+        (ROOT / "backend/app/data/compliance-baseline.json").read_text(encoding="utf-8")
+    )["entries"]
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    style = ParagraphStyle("SingaporeTradeRecord", fontName=BODY_FONT, fontSize=10, leading=14)
+    for number, market, title in (
+        (1, "CN", "进出口货物申报"), (2, "SG", "TradeNet 进口许可证"),
+    ):
+        rule = next(row for row in catalogue[f"{market}:electrical"] if row["title"] == title)
+        records = tuple(
+            XPreformatted(
+                "\n".join((
+                    f'Document type: <font name="STSong-Light">{escape(document)}</font>',
+                    "Issuer: Zhiqiu rehearsal records office",
+                    f"Record number: DEMO-{ref}-{number:02}-{index:02}",
+                    "Status: Issued",
+                    "Coverage: PO-118, releases A and B, three HL-C90 cabinets each.",
+                )), style,
+            )
+            for index, document in enumerate(rule["documents"], 1)
+        )
+        write_doc(
+            folder, f"{ref}-demo-compliance-{number:02}", f"{ref} / REG-{number:02}",
+            "Customs declaration register" if market == "CN" else "TradeNet permit register",
+            SUPPLIER, (("Consignment", scenario), ("Source records", records),
+                       ("Authority reference", (rule["source"][1],))), style="broker",
+        )
+
+
 def write_singapore(folder):
     ref = "PP-26073"
+    write_singapore_compliance(folder, ref)
     rfq(
         folder,
         f"{ref}-rfq",

@@ -4,16 +4,18 @@ import json
 from argparse import ArgumentParser
 from datetime import date
 from pathlib import Path
+from xml.sax.saxutils import escape
 
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
-from reportlab.platypus import Preformatted
+from reportlab.platypus import XPreformatted
 
-from demo_pdf import make_pdf, table
+from demo_pdf import BODY_FONT, make_pdf, table
 
 
 BUYER = "PCE Deutschland GmbH"
+CONTACT = "Mara Feldwick"
 EORI = "DE7222203"
 REGISTRATION = "HRB 8430"
 SOURCE = "https://www.pce-instruments.com/deutsch/impressum"
@@ -41,6 +43,9 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
         ("Enquiry details", (
             NOTICE,
             f"Buyer legal name: {BUYER} | Delivery country: Germany",
+            f"Buyer contact: {CONTACT} / Purchasing coordinator",
+            "The coordinator is a fictional scenario participant.",
+            "Issue: 02 December 2026 | Revision: 01 | Purchasing file: Fire-water renewal",
             "Delivery terms: DAP Meschede, Germany.",
             f"Packing unit reference: {CASE}",
             f"Proposed import declarant: {BUYER}",
@@ -52,8 +57,21 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
                 ("1", "HL-F160", "2 units", "Electric vertical turbine fire pump assembly"),
             ), (0.45, 1, 0.8, 2.6)),
             "HL-F160 must deliver water flow of at least 250 gpm at 100 psi net pressure.",
-            "The hypothetical shipment uses protective transport packaging. Confirm which party "
-            "would handle registration or reporting if applicable.",
+            "Please provide the English installation and operating manual for model HL-F160.",
+            "Packing proposal: plywood side panels on a base with load-bearing runners. "
+            "The packing supplier will confirm runner material and treatment markings.",
+        )),
+        ("Quotation return and inspection schedule", (
+            table(("Return item", "Supplier response required"), (
+                ("Commercial offer", "Net unit and extended prices in EUR, currency, validity and payment terms."),
+                ("Offered assembly", "Identify driver, controller, base assembly and all included accessories."),
+                ("Performance evidence", "State the source, report number and page for the stated duty point."),
+                ("Documents", "Identify drawing revision and English manual revision and format."),
+                ("Delivery", "Provide production lead time, proposed test date, dispatch plan and exceptions."),
+            ), (1.2, 3.7)),
+            "Inspection is to be witnessed at the supplier works. In the written offer identify the "
+            "test serials, calibration references, attendees and the record that will support release.",
+            "Purchasing record. Written acceptance and an order reference are required before commitments are made.",
         )),
     ), style="buyer")
 
@@ -71,6 +89,9 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
         ("Shipment scenario", (
             NOTICE,
             f"Buyer: {BUYER}",
+            f"Legal name: {BUYER}",
+            f"Registration number: {REGISTRATION}",
+            "Register court: Arnsberg",
             f"Import declarant: {BUYER}",
             f"EORI: {EORI}",
             f"Shipment reference: {CASE}",
@@ -99,6 +120,16 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
             "Review conclusion: Review responsibility and destination-side filing requirements "
             "for the scenario. Validate the published declarant identifier through the separate EORI task.",
         )),
+        ("Broker handover register", (
+            table(("Item", "Review entry"), (
+                ("Importer and route", f"{BUYER} / China to Meschede, Germany"),
+                ("Order lines", "Two HL-F160 electric vertical turbine fire pump assemblies"),
+                ("Tariff worksheet", "Working heading 841370. Keep the classification basis in the consignment record."),
+                ("Document reconciliation", "Match buyer, seller, line counts and package references across invoice and packing list."),
+                ("Outstanding evidence", "Confirm runner material and treatment markings before release of affected packaging."),
+            ), (1.4, 3.5)),
+            "Scope of record: evidence register for internal checks. The statutory filing remains with the appointed declarant.",
+        )),
         ("Public company source", (SOURCE,)),
     ), style="broker")
 
@@ -115,7 +146,7 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
 
     catalogue = json.loads(CATALOGUE.read_text(encoding="utf-8"))["entries"]
     pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
-    records_style = ParagraphStyle("PCEShipmentRecord", fontName="STSong-Light", fontSize=10, leading=14)
+    records_style = ParagraphStyle("PCEShipmentRecord", fontName=BODY_FONT, fontSize=10, leading=14)
     for number, filename, market, rule_title in (
         (7, "China-customs-records", "CN", "进出口货物申报"),
         (8, "Machinery-conformity-records", "DE", "机械产品符合性"),
@@ -123,9 +154,9 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
     ):
         rule = next(item for item in catalogue[f"{market}:machinery"] if item["title"] == rule_title)
         records = (
-            Preformatted(
+            XPreformatted(
                 "\n".join((
-                    f"Document type: {document}",
+                    f'Document type: <font name="STSong-Light">{escape(document)}</font>',
                     "Issuer: Zhiqiu rehearsal records office",
                     f"Record number: DEMO-{CASE}-{number:02}-{index:02}",
                     "Status: Issued",
@@ -151,6 +182,12 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
             f"Purchase order: DEMO-PO-{CASE}",
             "Ordered: 2 HL-F160 pumps",
             "The buyer accepts the quotation for two HL-F160 electric vertical turbine fire pump assemblies.",
+            table(("Line", "Description", "Quantity", "Delivery term"), (
+                ("001", "HL-F160 electric vertical turbine assembly", "2 EA", "DAP Meschede"),
+            ), (0.5, 2.6, 0.7, 1.1)),
+            "Dispatch conditions: reconcile the final serials with the inspection report and packing list. "
+            "Return the inspection and freight schedule against this purchase order.",
+            "Purchasing acknowledgement: Mara Feldwick, scenario coordinator. Copy to supplier order administration.",
         )),
     ), style="buyer")
 
@@ -162,6 +199,12 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
             f"Received on: {receipt_date.isoformat()}",
             "Received by: Zhiqiu rehearsal receiving desk",
             "The simulated receiving desk recorded both pumps in full, with no shortages or damage.",
+            table(("PO line", "Model", "Unit tag", "Received", "Condition on arrival"), (
+                ("001", "HL-F160", "PCE-DEMO-160-A", "1 EA", "Packaging intact"),
+                ("001", "HL-F160", "PCE-DEMO-160-B", "1 EA", "Packaging intact"),
+            ), (0.6, 0.9, 1.5, 0.8, 1.8)),
+            "Quantity check: two ordered and two received. No shortages, visible transit damage or packaging exceptions were recorded.",
+            "Receipt establishes physical receipt and count. Commissioning and final site acceptance are tracked separately.",
         )),
     ))
 

@@ -9,17 +9,19 @@ from __future__ import annotations
 
 from io import BytesIO
 from pathlib import Path
+import os
 from typing import Sequence
 from xml.sax.saxutils import escape
 
 from reportlab.graphics.shapes import Drawing, Line, Polygon, Rect, String
-from reportlab.lib.colors import HexColor, white
+from reportlab.lib.colors import HexColor, black, toColor, white
 from reportlab.lib.enums import TA_CENTER, TA_LEFT
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
-from reportlab.pdfbase.pdfmetrics import stringWidth
+from reportlab.pdfbase.pdfmetrics import registerFont, registerFontFamily, stringWidth
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
-from reportlab.platypus import Flowable, Paragraph, Table, TableStyle
+from reportlab.platypus import Flowable, Image, Paragraph, Table, TableStyle
 
 PAGE_WIDTH, PAGE_HEIGHT = A4
 MARGIN_X = 46
@@ -69,11 +71,53 @@ STYLE_PALETTES = {
 }
 
 
+FORMAL = os.getenv("DEMO_PDF_STYLE") == "formal"
+SECTION_HEIGHT = 36 if FORMAL else 48
+FIRST_SECTION_Y = PAGE_HEIGHT - (127 if FORMAL else 143)
+BODY_FONT = "TimesNewRoman" if FORMAL else "Helvetica"
+BOLD_FONT = "TimesNewRoman-Bold" if FORMAL else "Helvetica-Bold"
+
+if FORMAL:
+    font_dir = Path(os.getenv("DEMO_PDF_FONT_DIR", "/System/Library/Fonts/Supplemental"))
+    for suffix, filename in (("", "Times New Roman.ttf"), ("-Bold", "Times New Roman Bold.ttf")):
+        registerFont(TTFont("TimesNewRoman" + suffix, str(font_dir / filename)))
+    registerFontFamily(BODY_FONT, normal=BODY_FONT, bold=BOLD_FONT)
+
+
+class MonochromeCanvas(Canvas):
+    """Keep authored type, rules, line art and backgrounds on the black and white palette."""
+
+    @staticmethod
+    def _ink(value):
+        color = toColor(value)
+        return white if min(color.red, color.green, color.blue) > 0.88 else black
+
+    def setFillColor(self, aColor, alpha=None):
+        super().setFillColor(self._ink(aColor), alpha)
+
+    def setStrokeColor(self, aColor, alpha=None):
+        super().setStrokeColor(self._ink(aColor), alpha)
+
+
+def evidence_image(path, width, height):
+    if FORMAL:
+        from PIL import Image as PillowImage, ImageOps
+
+        buffer = BytesIO()
+        with PillowImage.open(path) as photo:
+            ImageOps.grayscale(photo).convert("1", dither=PillowImage.Dither.FLOYDSTEINBERG).save(
+                buffer, format="PNG"
+            )
+        buffer.seek(0)
+        path = buffer
+    return Image(path, width, height, kind="proportional")
+
+
 def _style(name: str, **overrides) -> ParagraphStyle:
     base = getSampleStyleSheet()["BodyText"]
     defaults = {
         "parent": base,
-        "fontName": "Helvetica",
+        "fontName": BODY_FONT,
         "fontSize": 9.2,
         "leading": 12.3,
         "textColor": STYLE_PALETTES["supplier"]["ink"],
@@ -85,10 +129,10 @@ def _style(name: str, **overrides) -> ParagraphStyle:
 
 _TABLE_HEAD = _style(
     "DemoTableHead",
-    fontName="Helvetica-Bold",
+    fontName=BOLD_FONT,
     fontSize=8.1,
     leading=9.5,
-    textColor=white,
+    textColor=black if FORMAL else white,
     alignment=TA_LEFT,
 )
 _TABLE_CELL = _style(
@@ -154,15 +198,15 @@ def table(headers, rows, widths=None):
     result.setStyle(
         TableStyle(
             [
-                ("BACKGROUND", (0, 0), (-1, 0), STYLE_PALETTES["supplier"]["ink"]),
-                ("TEXTCOLOR", (0, 0), (-1, 0), white),
-                ("GRID", (0, 0), (-1, -1), 0.35, HexColor("#B9CBD1")),
+                ("BACKGROUND", (0, 0), (-1, 0), white if FORMAL else STYLE_PALETTES["supplier"]["ink"]),
+                ("TEXTCOLOR", (0, 0), (-1, 0), black if FORMAL else white),
+                ("GRID", (0, 0), (-1, -1), 0.35, black if FORMAL else HexColor("#B9CBD1")),
                 ("VALIGN", (0, 0), (-1, -1), "TOP"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 6),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 6),
                 ("TOPPADDING", (0, 0), (-1, -1), 5),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [white, HexColor("#F4F8F8")]),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [white] if FORMAL else [white, HexColor("#F4F8F8")]),
             ]
         )
     )
@@ -224,7 +268,7 @@ def pump_schematic(label: str, *, vertical: bool = False) -> Drawing:
                 70,
                 26,
                 "suction / bowl assembly",
-                fontName="Helvetica",
+                fontName=BODY_FONT,
                 fontSize=8,
                 fillColor=HexColor("#3D5660"),
             )
@@ -234,7 +278,7 @@ def pump_schematic(label: str, *, vertical: bool = False) -> Drawing:
                 304,
                 77,
                 "driver / controller",
-                fontName="Helvetica",
+                fontName=BODY_FONT,
                 fontSize=8,
                 fillColor=HexColor("#3D5660"),
             )
@@ -244,7 +288,7 @@ def pump_schematic(label: str, *, vertical: bool = False) -> Drawing:
                 437,
                 66,
                 "discharge",
-                fontName="Helvetica",
+                fontName=BODY_FONT,
                 fontSize=8,
                 fillColor=HexColor("#3D5660"),
             )
@@ -301,7 +345,7 @@ def pump_schematic(label: str, *, vertical: bool = False) -> Drawing:
                 98,
                 45,
                 "driver",
-                fontName="Helvetica",
+                fontName=BODY_FONT,
                 fontSize=8,
                 fillColor=HexColor("#3D5660"),
             )
@@ -311,7 +355,7 @@ def pump_schematic(label: str, *, vertical: bool = False) -> Drawing:
                 226,
                 48,
                 "pump casing",
-                fontName="Helvetica",
+                fontName=BODY_FONT,
                 fontSize=8,
                 fillColor=HexColor("#3D5660"),
             )
@@ -321,7 +365,7 @@ def pump_schematic(label: str, *, vertical: bool = False) -> Drawing:
                 359,
                 45,
                 "discharge",
-                fontName="Helvetica",
+                fontName=BODY_FONT,
                 fontSize=8,
                 fillColor=HexColor("#3D5660"),
             )
@@ -331,7 +375,7 @@ def pump_schematic(label: str, *, vertical: bool = False) -> Drawing:
                 52,
                 13,
                 "suction",
-                fontName="Helvetica",
+                fontName=BODY_FONT,
                 fontSize=8,
                 fillColor=HexColor("#3D5660"),
             )
@@ -341,7 +385,7 @@ def pump_schematic(label: str, *, vertical: bool = False) -> Drawing:
             4,
             92,
             label,
-            fontName="Helvetica-Bold",
+            fontName=BOLD_FONT,
             fontSize=9,
             fillColor=HexColor("#113044"),
         )
@@ -352,7 +396,7 @@ def pump_schematic(label: str, *, vertical: bool = False) -> Drawing:
 def _body_style(palette, *, label=False):
     return ParagraphStyle(
         "DemoLabel" if label else "DemoBody",
-        fontName="Helvetica-Bold" if label else "Helvetica",
+        fontName=BOLD_FONT if label else BODY_FONT,
         fontSize=9.3 if label else 9.2,
         leading=12.2 if label else 12.6,
         textColor=palette["accent"] if label else palette["ink"],
@@ -376,6 +420,20 @@ def _as_flowable(item, palette):
 def _draw_header(canvas: Canvas, code: str, title: str, organization: str, style: str):
     palette = STYLE_PALETTES[style]
     ink = palette["ink"]
+    if FORMAL:
+        canvas.setFillColor(black)
+        canvas.setFont(BOLD_FONT, 12)
+        canvas.drawString(MARGIN_X, PAGE_HEIGHT - 36, organization)
+        canvas.setFont(BODY_FONT, 8.5)
+        canvas.drawString(MARGIN_X, PAGE_HEIGHT - 53, code)
+        canvas.drawRightString(PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 53, palette["label"])
+        title_size = min(18, 18 * CONTENT_WIDTH / max(stringWidth(title, BOLD_FONT, 18), 1))
+        canvas.setFont(BOLD_FONT, title_size)
+        canvas.drawString(MARGIN_X, PAGE_HEIGHT - 86, title)
+        canvas.setStrokeColor(black)
+        canvas.setLineWidth(0.55)
+        canvas.line(MARGIN_X, PAGE_HEIGHT - 106, PAGE_WIDTH - MARGIN_X, PAGE_HEIGHT - 106)
+        return
     # Company manuals, test sheets, buyer letters, trade forms and internal
     # memoranda use distinct document conventions while retaining stable margins.
     if style == "supplier":
@@ -443,7 +501,7 @@ def _draw_header(canvas: Canvas, code: str, title: str, organization: str, style
         title_y, title_size = PAGE_HEIGHT - 77, 15
     title_style = ParagraphStyle(
         "DemoHeaderTitle",
-        fontName="Helvetica-Bold",
+        fontName=BOLD_FONT,
         fontSize=title_size,
         leading=title_size + 2,
         textColor=ink,
@@ -472,15 +530,15 @@ def _draw_footer(
     canvas.setLineWidth(0.6)
     canvas.line(MARGIN_X, 59, PAGE_WIDTH - MARGIN_X, 59)
     canvas.setFillColor(palette["ink"])
-    canvas.setFont("Helvetica", 7.2)
+    canvas.setFont(BODY_FONT, 7.2)
     max_width = CONTENT_WIDTH - 48
-    if stringWidth(footer_text, "Helvetica", 7.2) > max_width:
+    if stringWidth(footer_text, BODY_FONT, 7.2) > max_width:
         words = footer_text.split()
         lines = []
         current = ""
         for word in words:
             candidate = f"{current} {word}".strip()
-            if stringWidth(candidate, "Helvetica", 7.2) <= max_width:
+            if stringWidth(candidate, BODY_FONT, 7.2) <= max_width:
                 current = candidate
             else:
                 lines.append(current)
@@ -496,10 +554,15 @@ def _draw_footer(
 
 def _draw_section_heading(canvas: Canvas, section, palette, y):
     canvas.setFillColor(palette["accent"])
-    canvas.setFont("Helvetica-Bold", 14.5)
+    canvas.setFont(BOLD_FONT, 13 if FORMAL else 14.5)
     canvas.drawString(MARGIN_X, y - 14, str(section))
-    canvas.rect(MARGIN_X, y - 26, 34, 2.2, fill=1, stroke=0)
-    return y - 48
+    if FORMAL:
+        canvas.setStrokeColor(black)
+        canvas.setLineWidth(0.35)
+        canvas.line(MARGIN_X, y - 22, PAGE_WIDTH - MARGIN_X, y - 22)
+    else:
+        canvas.rect(MARGIN_X, y - 26, 34, 2.2, fill=1, stroke=0)
+    return y - SECTION_HEIGHT
 
 
 def _content_items(content, palette):
@@ -512,7 +575,7 @@ def _natural_pages(page_specs, palette):
 
     pages = []
     current = []
-    y = PAGE_HEIGHT - 143
+    y = FIRST_SECTION_Y
     current_section = None
 
     def flush():
@@ -520,7 +583,7 @@ def _natural_pages(page_specs, palette):
         if current:
             pages.append(current)
         current = []
-        y = PAGE_HEIGHT - 143
+        y = FIRST_SECTION_Y
         current_section = None
 
     for section, content in page_specs:
@@ -529,7 +592,7 @@ def _natural_pages(page_specs, palette):
         flowables = _content_items(content, palette)
         for item_index, flowable in enumerate(flowables):
             heading_needed = section_first or current_section != section
-            heading_space = 48 if heading_needed else 0
+            heading_space = SECTION_HEIGHT if heading_needed else 0
             probe_available = max(1, y - 76 - heading_space)
             _, height = flowable.wrap(CONTENT_WIDTH, probe_available)
             if (
@@ -556,7 +619,7 @@ def _natural_pages(page_specs, palette):
                 if current and any(item[1] is not None for item in current):
                     flush()
                     current.append((section, None))
-                    y -= 48
+                    y -= SECTION_HEIGHT
                     current_section = section
                     available = y - 76
                     _, height = flowable.wrap(CONTENT_WIDTH, available)
@@ -571,7 +634,7 @@ def _natural_pages(page_specs, palette):
                         if part_index and y - 76 < part.wrap(CONTENT_WIDTH, y - 76)[1]:
                             flush()
                             current.append((section, None))
-                            y -= 48
+                            y -= SECTION_HEIGHT
                             current_section = section
                         _, part_height = part.wrap(CONTENT_WIDTH, y - 76)
                         current.append((section, part))
@@ -596,7 +659,7 @@ def _render_page(
 ):
     palette = STYLE_PALETTES[style]
     _draw_header(canvas, str(code), str(title), str(organization), style)
-    y = PAGE_HEIGHT - 143
+    y = FIRST_SECTION_Y
     for section, flowable in items:
         if flowable is None:
             y = _draw_section_heading(canvas, section, palette, y)
@@ -679,7 +742,8 @@ def make_pdf_bytes(
     if style not in STYLE_PALETTES:
         raise ValueError(f"unknown document style {style!r}")
     buffer = BytesIO()
-    canvas = Canvas(buffer, pagesize=A4, invariant=1)
+    canvas_type = MonochromeCanvas if FORMAL else Canvas
+    canvas = canvas_type(buffer, pagesize=A4, invariant=1, initialFontName=BODY_FONT)
     canvas.setTitle(str(title))
     canvas.setAuthor(str(organization))
     canvas.setSubject("Procurement and supplier records")

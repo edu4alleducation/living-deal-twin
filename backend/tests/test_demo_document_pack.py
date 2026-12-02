@@ -128,9 +128,16 @@ def test_website_pack_preserves_live_revision_localized_text_and_photo_evidence(
     pytest.importorskip("reportlab")
     builder = _load_builder("build_website_demo_documents")
     builder.build(tmp_path)
+    disclosed_simulations = {
+        "EL-26018-rfq.pdf", "PP-26073-rfq.pdf", "PP-26073-safety-mark-scope-review.pdf",
+        "PP-26073-demo-compliance-scope.pdf", "PP-26073-demo-import-release.pdf",
+        "PP-26073-demo-compliance-01.pdf", "PP-26073-demo-compliance-02.pdf",
+    }
     for path in tmp_path.rglob("*.pdf"):
         visible = "\n".join(page.extract_text() for page in PdfReader(path).pages)
-        if path.name not in {"EL-26018-rfq.pdf", "PP-26073-rfq.pdf", "PP-26073-safety-mark-scope-review.pdf"}:
+        if path.name in disclosed_simulations:
+            assert "Simulation only" in visible, path.name
+        else:
             assert not VISIBLE_FIXTURE_LABEL.search(visible), path.name
 
     def read(folder: str, filename: str) -> PdfReader:
