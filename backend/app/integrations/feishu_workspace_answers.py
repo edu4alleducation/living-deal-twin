@@ -2914,6 +2914,9 @@ def _research_excerpt_answer(question: str, sources: Sequence[Source]) -> Worksp
 
 
 def _official_research_source(label: str, url: str) -> Source:
+    # Existing workspaces may retain this previous IPPC link in the library.
+    if url == "https://www.ippc.int/en/publications/regulation-wood-packaging-material-in-international-trade-0/":
+        url = "https://www.ippc.int/en/publications/regulation-wood-packaging-material-international-trade-0/"
     evidence = AnalysisEvidence(uuid5(NAMESPACE_URL, url), label, "")
     return Source(evidence, url, label)
 

@@ -117,8 +117,8 @@ def test_explicit_public_packing_lookup_uses_real_eligible_citations_only(test_d
         response = answers.answer_workspace(db, actor, provider, question, plan=plan)
     assert "底脚材质未确认" in response.text
     assert [source.path for source in response.sources] == [
-        "https://www.ippc.int/en/publications/regulation-wood-packaging-material-in-international-trade-0/",
         "https://www.zhihu.com/answer/1",
+        "https://www.ippc.int/en/publications/regulation-wood-packaging-material-international-trade-0/",
     ]
 
 

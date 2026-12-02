@@ -7,7 +7,7 @@
     "detail": "受管制实木木箱、托盘和垫木须按 ISPM 15 处理、去皮并加施官方 IPPC 标识。完全由经加工木材制成的包装及厚度不超过 6 毫米的木材适用豁免。",
     "documents": ["本批包装单元编号", "同一包装单元上可读的 IPPC 标识及处理代码"],
     "source": ["欧盟委员会 · 木质包装和垫木", "https://food.ec.europa.eu/plants/plant-health-and-biosecurity/trade-plants-plant-products-non-eu-countries/requirements-wood-packaging-dunnage_en"],
-    "standard": ["IPPC · ISPM 15", "https://www.ippc.int/en/publications/regulation-wood-packaging-material-in-international-trade-0/"],
+    "standard": ["IPPC · ISPM 15", "https://www.ippc.int/en/publications/regulation-wood-packaging-material-international-trade-0/"],
     "official_excerpt": "EU requirements for wood packaging material are based on the 2002 FAO International Standard for Phytosanitary Measures (ISPM) n° 15.",
     "jurisdiction": "EU",
     "external_origin": true,
