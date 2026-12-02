@@ -42,8 +42,16 @@ from app.db.models import (
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations import compliance_library, import_clearance
-from app.integrations.due_diligence import MARKETS, Check, market_key, zhihu_risk_search
+from app.integrations.due_diligence import (
+    MARKETS,
+    OFFICIAL_RECORDS_CHECKED,
+    Check,
+    market_key,
+    prior_zhihu_searches,
+    zhihu_risk_search,
+)
 from app.integrations.providers import (
+    API_RESPONSE_LOCATOR,
     ZHIDA_FAST,
     ZHIDA_THINKING,
     ProviderClient,
@@ -1651,49 +1659,93 @@ def retry_clearance_research(
 
 def retry_risk_searches(
     db: Session, actor: Identity, twin: Deal, provider: ProviderClient,
-    buyer_contact: str | None,
-) -> None:
-    from app.services.news_evidence import NEWS_TRANSLATION_CACHE
+    buyer_contact: str | None = None, *, only: str | None = None,
+) -> bool:
+    from app.services.news_evidence import (
+        NEWS_TRANSLATION_CACHE,
+        incomplete_news_search,
+        news_query_receipts,
+    )
+    from app.services.screening_retry import follow_finding
 
-    def retryable(current: Finding | None) -> bool:
-        return bool(current and (
-            current.explanation.startswith("知乎检索未完成")
-            or "部分查询未完成" in current.explanation
-        ))
-
-    opportunity = db.get(Opportunity, twin.opportunity_id) if twin.opportunity_id else None
-    findings = _current_findings(db, twin)
-    searches = [
-        (name, person) for key, name, person in (
-            ("adverse_news", opportunity.buyer_label if opportunity else None, False),
-            ("people_adverse_news", buyer_contact, True),
-        ) if name and retryable(findings.get(key))
-    ]
-    workspace = db.get(Workspace, twin.workspace_id) if searches else None
-    translation_cache = (workspace.setup or {}).get(NEWS_TRANSLATION_CACHE) if workspace else None
-    results = [
-        result for name, person in searches
-        if (result := zhihu_risk_search(
-            provider, name, person=person, translation_cache=translation_cache,
-        )).source
-        and "部分查询未完成" not in result.text
-    ]
-    if not results:
-        return
+    if provider is None:
+        return False
+    workspace = db.scalar(select(Workspace).where(Workspace.id == twin.workspace_id).with_for_update())
     twin = lock_deal(db, actor, twin.id)
-    current_findings = _current_findings(db, twin)
+    opportunity = db.get(Opportunity, twin.opportunity_id) if twin.opportunity_id else None
+    if opportunity and opportunity.workspace_id != twin.workspace_id:
+        opportunity = None
+    translation_cache = (workspace.setup or {}).get(NEWS_TRANSLATION_CACHE) if workspace else None
     updated = []
-    for result in results:
-        current = current_findings.get(result.key)
-        if current is None or not retryable(current):
+    findings = _current_findings(db, twin)
+    for key in ("adverse_news", "people_adverse_news"):
+        current = findings.get(key)
+        if (
+            (only is not None and only != key) or current is None
+            or current.status != "unresolved" or not incomplete_news_search(current.explanation)
+        ):
+            continue
+        links = db.execute(
+            select(FindingEvidence, Evidence, SourceSnapshot)
+            .join(Evidence, Evidence.id == FindingEvidence.evidence_id)
+            .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
+            .where(FindingEvidence.finding_id == current.id,
+                   FindingEvidence.workspace_id == twin.workspace_id, FindingEvidence.deal_id == twin.id)
+        ).all()
+        receipts = [
+            receipt for _, evidence, source in links
+            if evidence.locator == API_RESPONSE_LOCATOR and source.source_system in {"zhihu", "zhihu_global"}
+            for receipt in news_query_receipts(evidence.quote)
+        ]
+        person = key == "people_adverse_news"
+        subject = next(
+            (match[1] for receipt in receipts
+             if (match := re.match(r'^"([^"]+)"', str(receipt.get("query", ""))))),
+            None,
+        )
+        if not subject and person:
+            contact = re.search(r"检索对象：([^。]+)（买方联系人）。", current.explanation)
+            subject = contact[1] if contact else buyer_contact
+        elif not subject and opportunity:
+            subject = opportunity.buyer_label
+        if not subject:
+            continue
+
+        result = zhihu_risk_search(
+            provider, subject, person=person, translation_cache=translation_cache,
+            prior_searches=prior_zhihu_searches(receipts),
+        )
+        if result.source is None:
+            continue
+        completed_before = sum(receipt.get("status") in ("ok", "no_results") for receipt in receipts)
+        completed_after = sum(
+            receipt.get("status") in ("ok", "no_results")
+            for receipt in news_query_receipts(result.source.items[0].quote)
+        )
+        if incomplete_news_search(result.text) and completed_after <= completed_before:
             continue
         if not updated:
             twin.revision += 1
             twin.updated_at = utc_now()
+        official_review = current.explanation.partition("。 ")[2] if not person else ""
+        if official_review:
+            result = replace(
+                result, text=f"{result.text} {official_review}",
+                status=result.status if official_review == OFFICIAL_RECORDS_CHECKED else "unresolved",
+            )
         current.is_current = False
-        updated.append(str(_persist_trade_check(db, twin, result).id))
+        finding = _persist_trade_check(db, twin, result)
+        follow_finding(db, current, finding)
+        for link, _, source in links:
+            if source.source_system not in {"zhihu", "zhihu_global"}:
+                db.add(FindingEvidence(
+                    id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id, finding_id=finding.id,
+                    evidence_id=link.evidence_id, relation=link.relation,
+                ))
+        updated.append(str(finding.id))
     if updated:
         _record_event(db, twin, actor, "deal.risk_search_retried", {"finding_ids": updated})
+    return bool(updated)
 
 
 def clearance_labels(db: Session, twin: Deal) -> list[str]:

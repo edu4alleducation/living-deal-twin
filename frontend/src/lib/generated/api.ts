@@ -1157,6 +1157,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/delivery/working-hours": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Working Hours */
+        put: operations["update_working_hours_api_v1_delivery_working_hours_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/discover/search": {
         parameters: {
             query?: never;
@@ -2861,6 +2878,8 @@ export interface components {
         DeliveryCompletion: {
             /** Base Revision */
             base_revision: number;
+            /** Confirmation Document Id */
+            confirmation_document_id?: string | null;
             /**
              * Document Id
              * Format: uuid
@@ -4424,10 +4443,18 @@ export interface components {
         };
         /** SharedSchedule */
         SharedSchedule: {
+            /** Available Slots */
+            available_slots?: components["schemas"]["TestSlot"][] | null;
             /** Orders */
             orders: components["schemas"]["ScheduledOrder"][];
             /** Slots */
             slots: components["schemas"]["TestSlot"][];
+            working_hours?: components["schemas"]["WorkingHours"];
+            /**
+             * Working Hours Configured
+             * @default false
+             */
+            working_hours_configured: boolean;
         };
         /** ShipmentTradePreview */
         ShipmentTradePreview: {
@@ -4624,6 +4651,22 @@ export interface components {
              * @default false
              */
             require_adverse_news: boolean;
+        };
+        /** WorkingHours */
+        WorkingHours: {
+            /** Ends At */
+            ends_at: string;
+            /** Starts At */
+            starts_at: string;
+            /** Timezone */
+            timezone: string;
+            /** Weekdays */
+            weekdays: number[];
+        };
+        /** WorkingHoursEdit */
+        WorkingHoursEdit: {
+            previous_working_hours: components["schemas"]["WorkingHours"];
+            working_hours: components["schemas"]["WorkingHours"];
         };
         /** WorkspaceConnection */
         WorkspaceConnection: {
@@ -8399,6 +8442,43 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_working_hours_api_v1_delivery_working_hours_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkingHoursEdit"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

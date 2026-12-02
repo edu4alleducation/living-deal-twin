@@ -66,6 +66,7 @@ class QuoteDecision(RevisionRequest):
 
 class DeliveryCompletion(RevisionRequest):
     document_id: UUID
+    confirmation_document_id: UUID | None = None
     reason: str = Field(min_length=1, max_length=500)
 
 
@@ -100,6 +101,11 @@ class CalendarEdit(delivery.BenchCalendar):
     previous_slots: list[delivery.TestSlot]
 
 
+class WorkingHoursEdit(StrictModel):
+    working_hours: delivery.WorkingHours
+    previous_working_hours: delivery.WorkingHours
+
+
 class RecoveryDecision(RevisionRequest):
     decision: Literal[
         "buyer", "qa", "qa_time", "qa_video", "decline_qa_time", "decline_qa_video",
@@ -129,7 +135,12 @@ def complete_delivery(
     workspace = delivery.lock_workspace(db, identity)
     deal = lock_deal(db, identity, deal_id)
     before = delivery.schedule(db, workspace)
-    result = delivery.complete_order(db, identity, deal, body.base_revision, body.document_id, body.reason)
+    scheduled_order = next((order for order in before.orders if order.deal_id == deal.id), None)
+    result = delivery.complete_order(
+        db, identity, deal, body.base_revision, body.document_id, body.reason,
+        settings=settings, scheduled_order=scheduled_order,
+        confirmation_document_id=body.confirmation_document_id,
+    )
     kind = "delivery.completed"
     enqueue_delivery_update(db, settings, workspace.id, deal.id, deal.revision, kind)
     enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace),
@@ -427,6 +438,27 @@ def update_calendar(
             if not any(slot.same_window(fixed) for slot in body.slots):
                 raise APIError(409, "confirmed_window", "请先为订单确认新的验收时段。")
     workspace.test_slots = body.model_dump(mode="json")["slots"]
+    result = delivery.schedule(db, workspace)
+    enqueue_changed_delivery_orders(db, settings, workspace.id, before, result)
+    db.commit()
+    return result
+
+
+@router.put("/delivery/working-hours", response_model=delivery.SharedSchedule)
+def update_working_hours(
+    body: WorkingHoursEdit,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> delivery.SharedSchedule:
+    workspace = delivery.lock_workspace(db, identity)
+    if body.previous_working_hours != delivery.working_hours_for(workspace):
+        raise APIError(409, "working_hours_changed", "验收工作时间已更新，请重新打开编辑。")
+    before = delivery.schedule(db, workspace)
+    workspace.setup = {
+        **(workspace.setup or {}),
+        delivery.WORKING_HOURS_KEY: body.working_hours.model_dump(mode="json"),
+    }
     result = delivery.schedule(db, workspace)
     enqueue_changed_delivery_orders(db, settings, workspace.id, before, result)
     db.commit()

@@ -93,6 +93,7 @@ INTAKE_OPERATIONS = ("p100_demo", "create_enquiry", "revise_enquiry")
 THREAD_OPERATIONS = (*INTAKE_OPERATIONS, HANDOFF, "open_deal", "status")
 RECOVERY_RESEARCH = "delivery_research"
 CALENDAR_SYNC = "calendar_sync"
+RESET_THREAD_NOTICE = "reset_thread_notice"
 RECOVERY_ACTIONS = {"buyer", "qa_time", "qa_video", "decline_qa_time", "decline_qa_video"}
 WEB_REPORT = "web_report"
 HELP = (
@@ -1857,7 +1858,9 @@ def _response_for(
     intake_enabled = getattr(settings, "feishu_document_agent", False) or getattr(
         settings, "feishu_p100_demo", False
     )
-    if _reset_thread(db, job, identity.workspace_id):
+    if job.operation == RESET_THREAD_NOTICE and not feishu_enabled(db.get(Workspace, identity.workspace_id)):
+        return None
+    if job.operation == RESET_THREAD_NOTICE or _reset_thread(db, job, identity.workspace_id):
         return _text(f"此讨论关联的商机已清空。请从工作区开始新商机：{settings.web_base_url}/twins")
     if job.operation == "enquiry_approval":
         from app.db.workspace_files import WorkspaceFile

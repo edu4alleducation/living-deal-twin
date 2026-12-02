@@ -1038,10 +1038,21 @@ def discovery_followup_label(finding: Finding) -> str:
     return f"确认{finding.explanation.partition('｜')[0]}"
 
 
+@dataclass(frozen=True)
+class FollowupSubmission:
+    deal: Deal
+    message: str
+    verified: bool = False
+    citations: tuple[tuple[UUID, int], ...] = ()
+    needs_review: bool = False
+
+
 def submit_discovery_reply(
     db: Session, actor: Identity, deal: Deal, task: str, filename: str, data: bytes,
-) -> Deal:
+    *, provider: ProviderClient | None = None, allow_simulation: bool = False,
+) -> FollowupSubmission:
     from app.integrations.feishu_documents import _pdf, _record_event
+    from app.services.shipment_compliance import RECORDS_VERIFIED_EVENT, verify
 
     deal = lock_deal(db, actor, deal.id)
     finding = next((row for row in db.scalars(select(Finding).where(
@@ -1056,26 +1067,77 @@ def submit_discovery_reply(
         EvidenceDocument.workspace_id == deal.workspace_id, EvidenceDocument.deal_id == deal.id,
         FindingEvidence.finding_id == finding.id, EvidenceDocument.review_state == "pending",
     ))
-    if pending:
-        if pending.digest == hashlib.sha256(data).hexdigest():
-            return deal
-        raise APIError(409, "followup_review_pending", "已有一份回复待复核，请先复核该文件。")
     parsed = parse_enquiry_pdf(data)
     if not parsed.passage:
         raise APIError(422, "followup_pdf_unreadable", "请上传可读取文字的书面回复 PDF。")
-    document = _pdf(
-        db, deal, data, filename, parsed, quote=parsed.passage[:400],
-        summary=f"{task} · 书面回复", source_system=DISCOVERY_REPLY_SOURCE, review_state="pending",
+    digest = hashlib.sha256(data).hexdigest()
+    verification = verify(
+        db, deal, finding, parsed, provider, filename=filename, data=data,
+        digest=digest, allow_simulation=allow_simulation,
     )
-    db.add(FindingEvidence(
-        id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, finding_id=finding.id,
-        evidence_id=document.id, relation="context",
+    accepted = bool(verification.records)
+    duplicate = pending is not None and pending.digest == digest
+    if pending and not accepted:
+        if duplicate:
+            return FollowupSubmission(deal, verification.message, needs_review=True)
+        raise APIError(409, "followup_review_pending", "已有一份回复待复核，请先复核该文件。")
+    existing = db.scalar(select(EvidenceDocument).where(
+        EvidenceDocument.workspace_id == deal.workspace_id, EvidenceDocument.deal_id == deal.id,
+        EvidenceDocument.digest == digest,
     ))
+    if existing and not duplicate and (existing.review_state != "accepted" or not accepted):
+        return FollowupSubmission(deal, "原文件已保存，请查看已有复核记录。")
+
+    current_records = [record for record in verification.records if not record.evidence_id]
+    document = db.get(Evidence, existing.id) if existing else _pdf(
+        db, deal, data, filename, parsed,
+        quote=current_records[0].citation.quote if current_records else parsed.passage[:400],
+        summary=f"{task} · {verification.message}", source_system=DISCOVERY_REPLY_SOURCE,
+        review_state="accepted" if accepted else "pending",
+    )
+    citations = tuple(dict.fromkeys(
+        (record.evidence_id or document.id, record.citation.page) for record in verification.records
+    ))
+    relation = "supports" if accepted else "context"
+    linked = db.scalar(select(FindingEvidence.id).where(
+        FindingEvidence.workspace_id == deal.workspace_id, FindingEvidence.deal_id == deal.id,
+        FindingEvidence.finding_id == finding.id, FindingEvidence.evidence_id == document.id,
+        FindingEvidence.relation == relation,
+    ))
+    if linked and not verification.complete:
+        return FollowupSubmission(deal, verification.message, citations=citations)
+
+    superseded = None
+    if duplicate:
+        pending.review_state = "accepted"
+    elif pending and verification.complete:
+        pending.review_state = "rejected"
+        superseded = str(pending.id)
     deal.revision += 1
     deal.updated_at = utc_now()
-    _record_event(db, deal, actor, "compliance.followup_reply_submitted", {"evidence_id": str(document.id)})
+    if verification.complete:
+        title = finding.explanation.partition("｜")[0]
+        current = replace_finding(
+            db, deal, finding, status="met", explanation=f"{title}｜{verification.message}",
+            added_evidence=(document.id, relation),
+        )
+        current.valid_until = verification.valid_until
+        _sync_check_summary(db, deal)
+        event = "compliance.followup_verified"
+    else:
+        db.add(FindingEvidence(
+            id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, finding_id=finding.id,
+            evidence_id=document.id, relation=relation,
+        ))
+        event = RECORDS_VERIFIED_EVENT if accepted else "compliance.followup_reply_submitted"
+    _record_event(db, deal, actor, event, {
+        "evidence_id": str(document.id),
+        "check_key": finding.check_key,
+        "records": [record.audit(document.id) for record in verification.records],
+        **({"superseded_evidence_id": superseded} if superseded else {}),
+    })
     db.flush()
-    return deal
+    return FollowupSubmission(deal, verification.message, verification.complete, citations, not accepted)
 
 
 def review_discovery_reply(

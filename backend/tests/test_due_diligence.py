@@ -93,16 +93,15 @@ def test_zhihu_risk_search_records_search_without_attributing_results(status, ti
     finding = zhihu_risk_search(Search(), "Example Buyer", person=True)
     assert finding.status == expected
     assert "Example Buyer（买方联系人）" in finding.text
+    receipt = finding.source.items[0]
+    assert receipt.source_url is None
+    assert "知乎全网检索" in receipt.summary
+    match_count = 1 if title and expected == "unresolved" else 0
+    assert f"标题同名 {match_count} 条" in receipt.summary
+    assert "政治关联" in receipt.summary
+    assert len(finding.source.items) == 1 + match_count
     if status == "unavailable":
-        assert finding.source is None
-    else:
-        receipt = finding.source.items[0]
-        assert receipt.source_url is None
-        assert "知乎全网检索" in receipt.summary
-        match_count = 1 if expected == "unresolved" else 0
-        assert f"标题同名 {match_count} 条" in receipt.summary
-        assert "政治关联" in receipt.summary
-        assert len(finding.source.items) == 1 + match_count
+        assert "完成 0/2 个查询" in receipt.summary
 
 
 @pytest.mark.parametrize("cached_excerpt", [None, "有待人工核对的报道。"])

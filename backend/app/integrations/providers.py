@@ -719,6 +719,9 @@ class ProviderClient:
         data = _object(payload.get("Data"))
         return payload if include_envelope else data
 
+    def zhihu_search_ready(self) -> bool:
+        return bool(self._zhihu_keys())
+
     def zhihu(
         self, query: str, limit: int, *, global_search: bool = False,
         defer_rate_limit: bool = False,
@@ -760,7 +763,8 @@ class ProviderClient:
             response=payload,
         )
 
-    def _zhihu_result(self, record: JsonObject, global_search: bool) -> ProviderItem:
+    @staticmethod
+    def _zhihu_result(record: JsonObject, global_search: bool) -> ProviderItem:
         title = _plain(record.get("Title"))
         source_url = _web_url(record.get("Url"))
         identifier = _text(record.get("ContentID")) or payload_hash(source_url or record)

@@ -4,6 +4,7 @@ type Session = { csrf_token: string; user: { id: string } };
 type Slot = { label: string; start: string; end: string };
 
 test("schedule links to its ongoing delivery Twin", async ({ page }) => {
+  await page.clock.setFixedTime(new Date("2026-11-30T12:00:00+08:00"));
   await page.goto('/schedule');
   await page.getByRole('button', { name: /11\/30.*1 项验收/ }).click();
   const order = page.locator('dialog a[href="/twins/10000000-0000-4000-8000-000000000002?view=delivery"]');

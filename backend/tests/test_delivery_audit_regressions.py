@@ -79,6 +79,69 @@ def test_explicit_london_instruction_matches_london_wall_time():
     assert [slot.label for slot in matches] == ["11 London"]
 
 
+def test_working_hours_change_the_recovery_options_without_releasing_a_booking():
+    from app.services.delivery import WORKING_HOURS_KEY, WorkingHours
+
+    original = Slot(label="original", start=at(1, 9), end=at(1, 11))
+    occupied = Slot(label="occupied", start=at(2, 13), end=at(2, 15))
+    later = Slot(label="later", start=at(3, 9), end=at(3, 11))
+    night = Slot(label="night", start=at(3, 22), end=at(3, 23))
+    receipt = Receipt(actor=uuid4(), at=at(1, 8))
+    inputs = DeliveryInputs(ready_at=at(1, 8), due_at=at(6, 12), test_minutes=60, freight=[
+        Freight(label="ship", cutoff=at(4, 12), departure=at(4, 14), arrival=at(5, 12)),
+    ])
+    records = [
+        DeliveryRecord(order=receipt, inputs=inputs, disruption=Disruption(slot=original, reported=receipt)),
+        DeliveryRecord(order=receipt, inputs=inputs, reschedules=[
+            Reschedule(previous=original, confirmed=occupied, receipt=receipt),
+        ]),
+    ]
+    deals = [
+        SimpleNamespace(id=uuid4(), title=title, revision=2, delivery=record.model_dump(mode="json"))
+        for title, record in zip(("Elbe", "Le Havre"), records, strict=True)
+    ]
+
+    class FakeDB:
+        def scalars(self, *args):
+            return deals
+
+    workspace = SimpleNamespace(id=uuid4(), test_slots=[
+        slot.model_dump(mode="json") for slot in (original, occupied, later, night)
+    ])
+    for weekdays, expected in [([0, 1, 2, 3, 4], later), ([1, 2], None)]:
+        policy = WorkingHours(timezone="Asia/Shanghai", weekdays=weekdays, starts_at="09:00", ends_at="18:00")
+        workspace.setup = {WORKING_HOURS_KEY: policy.model_dump(mode="json")}
+        result = schedule(FakeDB(), workspace)
+        elbe, le_havre = result.orders
+        assert night not in result.available_slots
+        assert le_havre.assignment.slot == occupied
+        assert next(window for window in elbe.recovery_windows if window.slot == occupied).occupied_by == "Le Havre"
+        alternative = elbe.best_onsite_alternative()
+        assert (alternative.slot if alternative else None) == expected
+
+
+def test_working_hours_updates_are_saved_and_reject_stale_edits(webhooks):
+    client, *_ = webhooks
+    route = "/api/v1/delivery/working-hours"
+    schedule_route = "/api/v1/delivery/schedule"
+    previous = client.get(schedule_route).json()["working_hours"]
+    hours = {"timezone": "Europe/Berlin", "weekdays": [0, 2, 4], "starts_at": "08:00", "ends_at": "16:00"}
+    response = client.put(route, json={"working_hours": hours, "previous_working_hours": previous})
+    assert response.status_code == 200, response.text
+    assert client.get(schedule_route).json()["working_hours"] == hours
+    stale = client.put(route, json={"working_hours": {**hours, "ends_at": "17:00"}, "previous_working_hours": previous})
+    assert stale.status_code == 409
+
+
+def test_working_hours_check_the_entire_inspection_in_factory_local_time():
+    from app.services.delivery import WorkingHours
+
+    policy = WorkingHours(timezone="Europe/Berlin", weekdays=[1], starts_at="09:00", ends_at="17:00")
+    assert policy.contains(at(1, 22), at(2, 0))
+    assert not policy.contains(at(1, 23), at(2, 1))
+    assert not policy.contains(at(2, 22), at(3, 0))
+
+
 def test_archiving_synced_order_enqueues_calendar_cleanup(webhooks):
     from sqlalchemy import select
 

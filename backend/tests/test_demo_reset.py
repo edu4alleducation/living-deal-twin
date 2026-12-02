@@ -139,6 +139,10 @@ def test_demo_reset_restores_seed_and_allows_identical_feishu_pdfs(webhooks):
         assert db.get(ComplianceLibrary, "test-official-rule")
         assert db.get(ComplianceLibrary, "test-rehearsal-rule") is None
 
+    notices = client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
+    assert notices.json()["delivered"] == 2
+    assert all("商机已清空" in message["content"] for message in deliveries[-2:])
+
     stale = _message("old_rehearsal_thread", {"text": "这单还缺什么？"})
     stale["event"]["message"]["parent_id"] = first[1]
     assert client.post(f"{ROOT}/events", json=stale).status_code == 200
@@ -155,10 +159,25 @@ def test_demo_reset_restores_seed_and_allows_identical_feishu_pdfs(webhooks):
         assert db.get(Deal, SYNTHETIC_DEAL_ID).revision == initial_revision + 2
 
 
-def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webhooks):
+def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webhooks, monkeypatch):
+    from datetime import datetime
+
+    from app.services import delivery as delivery_service
+    from app.db.models import Opportunity
+    from tests.test_delivery_receipt_verification import attach
+
+    monkeypatch.setattr(
+        delivery_service, "utc_now", lambda: datetime.fromisoformat("2026-12-02T10:00:00+08:00"),
+    )
     client, _, _, _, sessions = webhooks
     with sessions.begin() as db:
         deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        buyer = "Receiving Test Buyer Ltd."
+        db.get(Opportunity, deal.opportunity_id).buyer_label = buyer
+        confirmation = attach(db, deal, "purchase-confirmation.pdf", _text_pdf([
+            "Purchase confirmation", f"Buyer: {buyer}", "Order reference: PO-101",
+            "Order date: 2026-11-24", "Ordered: 6 HL-C90 control cabinets",
+        ]))
         buyer_receipt = {
             "actor": str(deal.created_by),
             "at": "2026-11-24T15:20:00+08:00",
@@ -166,7 +185,11 @@ def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webho
         deal.commercial_stage = "won"
         deal.delivery = {"order": buyer_receipt}
         evidence = db.get(Evidence, SYNTHETIC_EVIDENCE_ID)
-        data = _text_pdf(["Goods receiving note", "Six cabinets received in full."])
+        data = _text_pdf([
+            "Goods receipt", f"Buyer: {buyer}", "Purchase order: PO-101",
+            "Received on: 2026-11-25", "Received by: K. Zhao / site receiving",
+            "Received: 6 HL-C90 control cabinets",
+        ])
         db.add(
             EvidenceDocument(
                 id=evidence.id,
@@ -196,6 +219,7 @@ def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webho
         json={
             "base_revision": revision,
             "document_id": str(SYNTHETIC_EVIDENCE_ID),
+            "confirmation_document_id": str(confirmation),
             "reason": "六台已签收",
         },
     )
@@ -205,6 +229,7 @@ def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webho
     delivery = client.get(f"{route}/delivery").json()
     assert delivery["phase"] == "completed"
     assert delivery["record"]["completion"]["text"] == "六台已签收"
+    assert delivery["record"]["order"]["confirmation_document_id"] == str(confirmation)
     assert client.get("/api/v1/delivery/schedule").json()["orders"] == []
     assert client.get(route).json()["delivery_completed"]
     assert client.get("/api/v1/deals?status=active").json()["items"][0]["delivery_completed"]
@@ -372,3 +397,32 @@ def test_simulation_identity_document_must_match_the_seeded_enquiry(webhooks):
         assert finding.status == "met"
         assert finding.check_key == "counterparty_identity"
         assert "SYN-KYB-001" in finding.explanation
+
+
+def test_clear_restores_default_inspection_hours_and_seed_windows(webhooks):
+    client, _, _, _, sessions = webhooks
+    schedule = "/api/v1/delivery/schedule"
+    settings = "/api/v1/delivery/working-hours"
+    defaults = {"timezone": "Asia/Shanghai", "weekdays": [0, 1, 2, 3, 4], "starts_at": "09:00", "ends_at": "19:00"}
+    seed_slot = {
+        "start": "2026-12-02T18:00:00+08:00",
+        "end": "2026-12-02T19:00:00+08:00",
+        "label": "验收",
+    }
+    with sessions.begin() as db:
+        db.get(Workspace, DEMO_WORKSPACE_ID).test_slots = [seed_slot]
+        db.flush()
+        capture_baseline(db, DEMO_WORKSPACE_ID, [SYNTHETIC_DEAL_ID])
+    before = client.get(schedule).json()
+    assert before["working_hours"] == defaults
+    assert before["available_slots"][0]["label"] == seed_slot["label"]
+    changed = client.put(settings, json={
+        "previous_working_hours": defaults, "working_hours": {**defaults, "ends_at": "17:00"},
+    })
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["available_slots"] == []
+    assert client.post(RESET, json=CONFIRMATION).status_code == 200
+    restored = client.get(schedule).json()
+    assert restored["working_hours"] == defaults
+    assert restored["working_hours_configured"] is False
+    assert restored["available_slots"][0]["label"] == seed_slot["label"]

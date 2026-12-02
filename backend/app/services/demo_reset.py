@@ -195,7 +195,9 @@ def capture_baseline(db: Session, workspace_id: UUID, deal_ids: list[UUID]) -> N
 
 
 def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
-    from app.integrations.feishu import CALENDAR_SYNC, enqueue_delivery_update
+    from app.integrations.feishu import CALENDAR_SYNC, RESET_THREAD_NOTICE, _delivery_thread, _enqueue_outbound, enqueue_delivery_update
+    from app.services.feishu_deal_links import enabled
+    from app.services.delivery import WORKING_HOURS_KEY
 
     if actor.role != "owner":
         raise APIError(403, "owner_required", "只有工作区所有者可以重置演示。")
@@ -243,6 +245,11 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
     if seed.keys() - current.keys():
         raise APIError(409, "demo_baseline_missing", "预置商机缺失，请联系管理员。")
     rehearsal = current.keys() - seed.keys()
+    retired_threads = {}
+    if enabled(workspace):
+        for deal_id in sorted(rehearsal):
+            if thread := _delivery_thread(db, settings, ws, deal_id):
+                retired_threads[thread.parameters["sent_message_id"]] = thread
     changed = {
         deal_id
         for deal_id, row in seed.items()
@@ -390,6 +397,7 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
         **{key: value for key, value in setup.items() if key not in WORKSPACE_RECORD_KEYS},
         **baseline.get("workspace_records", {}),
     }
+    setup.pop(WORKING_HOURS_KEY, None)
     workspace.setup = {
         **setup,
         "generation": str(uuid4()),
@@ -398,6 +406,8 @@ def reset_demo(db: Session, actor: Identity, settings: Settings) -> int:
     }
     workspace.test_slots = baseline["test_slots"]
     db.flush()
+    for message_id, thread in retired_threads.items():
+        _enqueue_outbound(db, thread, RESET_THREAD_NOTICE, {"reply_to": message_id})
     for deal_id in changed:
         enqueue_delivery_update(
             db, settings, ws, deal_id, revisions[str(deal_id)], "seed_restored",

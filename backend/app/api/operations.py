@@ -15,8 +15,14 @@ from app.integrations.feishu import drain_pending
 from app.integrations.providers import ProviderClient
 from app.services.compliance_retry import process_one as process_compliance_retry
 from app.services.conversation_worker import process_one as process_chat
-from app.services.monitoring import apply_observations, due_deals, enqueue_readiness_escalations, fetch_notice
+from app.services.monitoring import (
+    apply_observations,
+    due_deals,
+    enqueue_readiness_escalations,
+    fetch_notice,
+)
 from app.services.product_documents import reassess_catalog_jobs
+from app.services.screening_retry import process_one as process_screening_retry
 
 router = APIRouter(tags=["operations"])
 
@@ -56,5 +62,11 @@ def cron_recheck(
     deliveries = drain_pending(db, settings, limit=3)
     deliveries["assistant_processed"] = int(process_chat(db, settings, providers))
     deliveries["compliance_retry_processed"] = int(process_compliance_retry(db, providers))
-    return {"cases_checked": len(ids), "cases_changed": changed, "catalog_reassessed": reassessed,
-            "escalations_queued": escalated, **deliveries}
+    deliveries["screening_retry_processed"] = int(process_screening_retry(db, providers))
+    return {
+        "cases_checked": len(ids),
+        "cases_changed": changed,
+        "catalog_reassessed": reassessed,
+        "escalations_queued": escalated,
+        **deliveries,
+    }

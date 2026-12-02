@@ -46,6 +46,8 @@ OFFICIAL_DOMAINS = (
     "canada.ca",
     "samr.gov.cn",
 )
+OFFICIAL_RECORDS_CHECKED = "本次检索的官方来源中未发现可归属记录，检索范围有限。"
+COMPLETED_SEARCH = {"ok", "no_results"}
 MARKETS = {
     "CN": ("China", "中华人民共和国", "中国"),
     "SG": ("Singapore", "新加坡"),
@@ -228,6 +230,7 @@ def _authority_excerpt(provider: ProviderClient, url: str, subject: str) -> tupl
 def zhihu_risk_search(
     provider: ProviderClient, name: str, *, person: bool = False,
     translation_cache: TranslationCache | None = None,
+    prior_searches: dict[str, ProviderResult[ProviderItem]] | None = None,
 ) -> Check:
     key = "people_adverse_news" if person else "adverse_news"
     role = "买方联系人" if person else "买方企业"
@@ -242,11 +245,12 @@ def zhihu_risk_search(
         "politically exposed beneficial owner state ownership government ties 公职 政治关联"
     )
     queries = (f'"{name}" {legal_terms}', f'"{name}" {political_terms}')
-    searches = [provider.zhihu(query, 6, global_search=True) for query in queries]
-    completed = [result for result in searches if result.status in {"ok", "no_results"}]
+    searches = [
+        (prior_searches or {}).get(query) or provider.zhihu(query, 6, global_search=True)
+        for query in queries
+    ]
+    completed = [result for result in searches if result.status in COMPLETED_SEARCH]
     subject_note = f"检索对象：{name}（买方联系人）。" if person else ""
-    if not completed:
-        return Check(key, key, "unresolved", subject_note + "知乎检索未完成，重新提交同一份询盘可重试。")
 
     titles = {item.source_url or item.external_id: item for result in completed
               for item in result.items if _title_contains(item.title, name)}
@@ -269,10 +273,13 @@ def zhihu_risk_search(
         if leads else f"知乎本次未发现同名线索（{role}）。"
     )
     partial = len(completed) != len(queries)
-    if partial:
-        message += "部分查询未完成，重新提交同一份询盘可重试。"
-    message += subject_note
-    latest = max(completed, key=lambda result: result.retrieved_at)
+    if not completed:
+        message = subject_note + "知乎检索未完成，待补查。"
+    else:
+        if partial:
+            message += "部分查询未完成，待补查。"
+        message += subject_note
+    latest = max(completed or searches, key=lambda result: result.retrieved_at)
     receipt = (
         f"知乎全网检索：{name}。范围：黑名单、刑事与监管记录、负面新闻、政治关联。"
         f"完成 {len(completed)}/{len(queries)} 个查询，返回 "
@@ -305,6 +312,35 @@ def zhihu_risk_search(
         key, key, "unresolved" if partial or leads else "met", message, source,
         news_translations=tuple(translations.values()),
     )
+
+
+def prior_zhihu_searches(receipts: list[dict]) -> dict[str, ProviderResult[ProviderItem]]:
+    searches = {}
+    for receipt in receipts:
+        query, status = receipt.get("query"), receipt.get("status")
+        if not isinstance(query, str) or status not in ("ok", "no_results"):
+            continue
+        try:
+            retrieved_at = datetime.fromisoformat(receipt.get("retrieved_at"))
+        except (TypeError, ValueError):
+            continue
+        if retrieved_at.tzinfo is None:
+            retrieved_at = retrieved_at.replace(tzinfo=UTC)
+        response = receipt.get("response")
+        data = response.get("Data") if isinstance(response, dict) else None
+        records = data.get("Items") if isinstance(data, dict) else None
+        if not isinstance(records, list):
+            if status == "ok":
+                continue
+            records = []
+        items = [
+            ProviderClient._zhihu_result(record, True) for record in records[:6]
+            if isinstance(record, dict) and _plain(record.get("Title"))
+        ]
+        searches[query] = ProviderResult(
+            "zhihu_global", status, "", retrieved_at, items, response=response,
+        )
+    return searches
 
 
 def adverse_records(provider: ProviderClient, name: str, jurisdiction: str) -> tuple[Check, Check]:
@@ -411,7 +447,7 @@ def adverse_records(provider: ProviderClient, name: str, jurisdiction: str) -> t
             else "部分线索无法确认主体与出处，请人工核对。",
             ProviderResult(key, "ok", "", now, list(sources.values())),
         ), people
-    return Check(key, key, "met", "本次检索的官方来源中未发现可归属记录，检索范围有限。"), people
+    return Check(key, key, "met", OFFICIAL_RECORDS_CHECKED), people
 
 
 def _title_contains(title: str, value: str) -> bool:

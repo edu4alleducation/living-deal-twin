@@ -69,7 +69,7 @@ def enquiry(value):
     )
 
 
-def setup_deal(db, *, catalog=False, checks=None):
+def setup_deal(db, *, catalog=False, checks=None, reference=None):
     product = Product(
         id=uuid4(),
         workspace_id=DEMO_WORKSPACE_ID,
@@ -91,6 +91,8 @@ def setup_deal(db, *, catalog=False, checks=None):
         )
         reports[doc.id] = measure(108, quote)
     data, proposal = enquiry(105)
+    if reference:
+        data = _text_pdf([proposal.market_quote, proposal.criterion.quote, reference, "1 | P100 | 1 unit | Pump"])
     result = ProviderResult("zhihu", "no_results", "offline audit", utc_now(), [])
     twin = create_enquiry(
         db,
@@ -1967,3 +1969,223 @@ def test_compliance_retry_updates_scope_after_catalogue_industry_becomes_known(w
         view = case_view(db, deal)
         assert "确认合规适用范围" not in view.blockers
         assert any("进口申报与 EORI" in label for label in view.blockers)
+
+
+@pytest.mark.parametrize("evidence_kind", [
+    "complete", "structured_without_provider", "missing_second_record", "wrong_buyer", "wrong_shipment", "invented_quote",
+    "reviewed_optional_exclusion", "unreviewed_optional_exclusion", "required_item_exclusion",
+    "simulation_optional_exclusion",
+])
+def test_catalogue_compliance_pdf_clears_only_with_grounded_shipment_documents(webhooks, evidence_kind):
+    from app.db.models import Company, FindingEvidence, Opportunity
+    from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, SCOPE_CHECK, catalogue_rule_checks
+    from app.integrations.feishu_documents import _pdf, _persist_trade_check
+    from app.services.conversation_worker import process_one
+    from app.services.purchase_scope_revision import _current_schedule
+
+    client, settings, *_, sessions = webhooks
+    with sessions.begin() as db:
+        _seed_compliance_baseline(db)
+        if evidence_kind == "structured_without_provider":
+            from copy import deepcopy
+            from app.db.models import ComplianceLibrary
+
+            baseline = db.get(ComplianceLibrary, "baseline:v1")
+            payload = deepcopy(baseline.payload)
+            for entry in payload["entries"]["DE:electrical"]:
+                if entry["title"] == "电磁兼容性":
+                    entry["documents"] = ["Technical file", "Conformity assessment"]
+            baseline.payload = payload
+        reference_label = "Packing unit reference" if evidence_kind == "structured_without_provider" else "RFQ reference"
+        deal, product = setup_deal(db, catalog=True, reference=f"{reference_label}: AUDIT-RFQ-781")
+        db.get(Company, deal.manufacturer_company_id).jurisdiction = "CN"
+        db.get(Opportunity, deal.opportunity_id).market = "DE"
+        deal.product_id = product.id
+        checks = catalogue_rule_checks(db, origin="CN", destination="DE",
+                                        industries={"electrical"}, scope_incomplete=False)
+        rule = next(check for check in checks if check.text.startswith("电磁兼容性｜"))
+        _persist_trade_check(db, deal, rule)
+        if evidence_kind.endswith("_exclusion"):
+            shipment = _current_schedule(db, deal)
+            requested = shipment.payload_json["items"]
+            shipment.payload_json = {
+                **shipment.payload_json,
+                "items": [*requested, {
+                    **requested[0], "model": "KIT-20 relays",
+                    "description": "Optional spare kit" if evidence_kind != "required_item_exclusion" else "Spare kit",
+                }],
+            }
+            accepted = evidence_kind != "unreviewed_optional_exclusion"
+            scope = Finding(
+                id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, check_key=SCOPE_CHECK,
+                kind=DISCOVERY_FOLLOWUP, status="met" if accepted else "unresolved",
+                explanation="合规适用范围｜已提交供货范围", is_current=True, created_revision=deal.revision,
+                evaluated_at=utc_now(),
+            )
+            db.add(scope)
+            exclusion = "The separately quoted KIT-20 relay kits are optional and excluded from the order."
+            scope_text = ["Audit Buyer P100", "RFQ reference: AUDIT-RFQ-781", exclusion]
+            if evidence_kind == "simulation_optional_exclusion":
+                scope_text.insert(0, "SIMULATION ONLY")
+            pdf = _text_pdf(scope_text)
+            doc = _pdf(db, deal, pdf, "scope.pdf", parse_enquiry_pdf(pdf),
+                       quote=exclusion,
+                       summary="Shipment scope", review_state="accepted" if accepted else "pending")
+            db.add(FindingEvidence(
+                id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, finding_id=scope.id,
+                evidence_id=doc.id, relation="supports" if accepted else "context",
+            ))
+        deal_id = str(deal.id)
+
+    first = "Technical file TF-011 issued by Valence Labs for Audit Buyer P100."
+    second = "Conformity assessment EMC-012 issued by Valence Labs for Audit Buyer P100."
+    evidence = [first, second]
+    if evidence_kind == "missing_second_record":
+        evidence.pop()
+    elif evidence_kind == "wrong_buyer":
+        evidence = [line.replace("Audit Buyer", "Other Buyer") for line in evidence]
+    elif evidence_kind == "structured_without_provider":
+        evidence = ["Audit Buyer P100", "Document type: Technical file", "Issuer: Valence Labs",
+                    "Record number: TF-011", "Status: Issued", "Document type: Conformity assessment",
+                    "Issuer: Valence Labs", "Record number: EMC-012", "Status: Issued"]
+    evidence.append("RFQ reference: AUDIT-RFQ-781" if evidence_kind != "wrong_shipment" else "RFQ reference: AUDIT-RFQ-782")
+
+    class EvidenceReader:
+        def analysis_ready(self):
+            return True
+
+        def analysis_completion(self, model, instructions, content, *, schema):
+            return json.dumps({"records": [
+                {"requirement": 0, "page": 0, "quote": first, "issuer": "Valence Labs", "reference": "TF-011"},
+                {"requirement": 1, "page": 0, "quote": (
+                    second if evidence_kind != "invented_quote" else second.replace("012", "999")
+                ), "issuer": "Valence Labs", "reference": "EMC-012"},
+            ]})
+
+    task = "确认电磁兼容性"
+    base = "/api/v1/chat/conversations"
+    chat = client.post(base, json={"deal_id": deal_id}).json()["id"]
+    sent = client.post(f"{base}/{chat}/messages", data={"request_id": str(uuid4()), "task": task},
+                       files={"file": ("proof.pdf", _text_pdf(evidence), "application/pdf")})
+    assert sent.status_code == 202
+    with sessions() as db:
+        provider = None if evidence_kind == "structured_without_provider" else EvidenceReader()
+        assert process_one(db, settings, provider, position=sent.json()["items"][-1]["position"])
+    reply = client.get(f"{base}/{chat}").json()["items"][-1]
+    checklist = {section["label"]: section["text"] for section in reply["details"]["sections"]}
+    verified = evidence_kind in {"complete", "structured_without_provider", "reviewed_optional_exclusion"}
+    assert (task in checklist["待处理"]) is not verified
+    if verified:
+        assert reply["details"]["finding_status"] == "met"
+        assert reply["details"]["sources"][0]["page_index"] == 0
+        assert "TF-011" in reply["content"]
+    else:
+        assert reply["details"]["finding_status"] == "pending_review"
+
+
+@pytest.mark.parametrize("case", [
+    "unrelated", "wrong_issuer", "simulation", "simulation_metadata", "split", "split_duplicate",
+])
+def test_tradenet_evidence_requires_the_right_records_and_issuers(webhooks, case):
+    from copy import deepcopy
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    from app.db.models import Company, ComplianceLibrary, DealEvent, FindingEvidence, Opportunity
+    from app.integrations.compliance_library import catalogue_rule_checks
+    from app.integrations.feishu_documents import _persist_trade_check
+    from app.services.conversation_worker import process_one
+
+    client, settings, *_, sessions = webhooks
+    task = "确认TradeNet 进口许可证"
+    types = ["TradeNet import permit", "Trade documents", "Competent authority approval"]
+    with sessions.begin() as db:
+        _seed_compliance_baseline(db)
+        baseline = db.get(ComplianceLibrary, "baseline:v1")
+        payload = deepcopy(baseline.payload)
+        for entry in payload["entries"]["SG:electrical"]:
+            if entry["title"] == "TradeNet 进口许可证":
+                entry["documents"] = types
+        baseline.payload = payload
+        deal, product = setup_deal(db, catalog=True, reference="RFQ reference: AUDIT-RFQ-781")
+        db.get(Company, deal.manufacturer_company_id).jurisdiction = "CN"
+        db.get(Opportunity, deal.opportunity_id).market = "SG"
+        deal.product_id = product.id
+        rule = next(check for check in catalogue_rule_checks(
+            db, origin="CN", destination="SG", industries={"electrical"}, scope_incomplete=False,
+        ) if check.text.startswith("TradeNet 进口许可证｜"))
+        _persist_trade_check(db, deal, rule)
+        deal_id = deal.id
+        check_key = rule.key
+
+    issuers = ["Singapore Customs", "Audit Buyer", "Singapore Customs"]
+    references = ["TN-111", "IN-222", "CA-333"]
+    if case == "wrong_issuer":
+        issuers[0] = "Valence Labs"
+    unrelated = [f"Meeting agenda reference {ref} shared by {issuer}."
+                 for issuer, ref in zip(issuers, references, strict=True)]
+
+    class Reader:
+        def analysis_ready(self):
+            return True
+
+        def analysis_completion(self, *args, **kwargs):
+            return json.dumps({"records": [
+                {"requirement": index, "page": 0, "quote": quote, "issuer": issuers[index],
+                 "reference": references[index]}
+                for index, quote in enumerate(unrelated)
+            ] if case == "unrelated" else []})
+
+    header = ["Audit Buyer P100", "RFQ reference: AUDIT-RFQ-781"]
+    if case == "simulation":
+        header.insert(0, "SIMULATION ONLY")
+    records = [
+        [f"Document type: {kind}", f"Issuer: {issuer}", f"Record number: {ref}", "Status: Issued"]
+        for kind, issuer, ref in zip(types, issuers, references, strict=True)
+    ]
+    if case == "unrelated":
+        uploads = [unrelated]
+    elif case in {"split", "split_duplicate"}:
+        uploads = [records[0], records[0] if case == "split_duplicate" else records[1] + records[2]]
+    else:
+        uploads = [sum(records, [])]
+
+    base = "/api/v1/chat/conversations"
+    chat = client.post(base, json={"deal_id": str(deal_id)}).json()["id"]
+    for index, lines in enumerate(uploads):
+        pdf = _text_pdf(header + lines)
+        if case == "simulation_metadata":
+            writer = PdfWriter(clone_from=BytesIO(pdf))
+            writer.add_metadata({"/Title": "SIMULATION ONLY"})
+            output = BytesIO()
+            writer.write(output)
+            pdf = output.getvalue()
+        sent = client.post(f"{base}/{chat}/messages", data={"request_id": str(uuid4()), "task": task},
+                           files={"file": (f"proof-{index}.pdf", pdf, "application/pdf")})
+        assert sent.status_code == 202
+        with sessions() as db:
+            assert process_one(db, settings, Reader(), position=sent.json()["items"][-1]["position"])
+        reply = client.get(f"{base}/{chat}").json()["items"][-1]
+        should_clear = case == "split" and index == 1
+        assert (reply["details"]["finding_status"] == "met") is should_clear
+
+    with sessions() as db:
+        current = db.scalar(select(Finding).where(
+            Finding.deal_id == deal_id, Finding.check_key == check_key, Finding.is_current.is_(True),
+        ))
+        assert (current.status == "met") is (case == "split")
+        if case == "split":
+            sources = reply["details"]["sources"]
+            assert {(source["label"], source["page_index"]) for source in sources} == {
+                ("proof-0.pdf", 0), ("proof-1.pdf", 0),
+            }
+            linked = set(db.scalars(select(FindingEvidence.evidence_id).where(
+                FindingEvidence.finding_id == current.id, FindingEvidence.relation == "supports",
+            )))
+            event = db.scalar(select(DealEvent).where(
+                DealEvent.deal_id == deal_id, DealEvent.kind == "compliance.followup_verified",
+            ))
+            audited = {record["evidence_id"] for record in event.payload_json["records"]}
+            assert len(audited) == 2
+            assert audited <= {str(evidence_id) for evidence_id in linked}

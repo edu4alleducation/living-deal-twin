@@ -369,7 +369,7 @@ def verify_hong_kong_clarification(replay, deal_id):
     return {"document_id": document_id, "unresolved_findings_retained": len(before)}
 
 
-def confirm_order(replay, deal_id, reason):
+def confirm_order(replay, deal_id, reason, *, confirmation_document_id=None):
     route = f"{PREFIX}/deals/{deal_id}/delivery"
     delivery = replay.request("GET", route)
     if delivery["record"]["order"]:
@@ -378,7 +378,9 @@ def confirm_order(replay, deal_id, reason):
         raise RuntimeError("Quote and order are still blocked: " + " | ".join(delivery["blockers"]))
     if delivery["phase"] == "review":
         replay.decision(deal_id, "approve_quote")
-    return replay.decision(deal_id, "confirm_buyer", reason)
+    return replay.decision(
+        deal_id, "confirm_buyer", reason, confirmation_document_id=confirmation_document_id,
+    )
 
 
 def review_trade_before_order(replay, deal_id, reference):
@@ -433,9 +435,10 @@ def verify_singapore_receipts(replay, deal_id, checks):
                 "remaining_blockers": state["blockers"]}
 
     def confirm():
-        return confirm_order(replay, deal_id, "按 PO-118 记录买方接受；单独报价的继电器包不订购。")[
-            "phase"
-        ]
+        return confirm_order(
+            replay, deal_id, "按 PO-118 记录买方接受；单独报价的继电器包不订购。",
+            confirmation_document_id=scope_document,
+        )["phase"]
 
     record_check(checks, "website_singapore_order_confirmation", confirm)
     first = evidence_file(
@@ -468,37 +471,51 @@ def verify_singapore_receipts(replay, deal_id, checks):
                 f"The received quantity or order reference is missing from {filename}."
             )
     state = replay.request("GET", delivery_url)
-    if first_phase == "completed" and state["record"]["completion"]["document_id"] != combined:
-        raise RuntimeError("The first three cabinets incorrectly closed the order.")
+    if first_phase != "ongoing" or state["record"]["completion"]:
+        raise RuntimeError("Uploading the first three cabinets incorrectly closed the order.")
+
+    def submit_receipt(document_id):
+        return replay.client.post(
+            f"{delivery_url}/complete",
+            json={
+                "base_revision": state["revision"],
+                "document_id": document_id,
+                "reason": "核对 PO-118 签收记录。",
+            },
+        )
 
     def complete():
-        completed = state
-        if first_phase != "ongoing" and not completed["record"]["completion"]:
-            raise RuntimeError("No confirmed order was in place for the first receipt.")
-        if not completed["record"]["completion"]:
-            completed = replay.request(
-                "POST",
-                f"{delivery_url}/complete",
-                json={
-                    "base_revision": completed["revision"],
-                    "document_id": combined,
-                    "reason": "PO-118 两批累计六台，签收完成。",
-                },
-            )
-        if (
-            completed["phase"] != "completed"
-            or completed["record"]["completion"]["document_id"] != combined
-        ):
+        for document_id in (first, second):
+            response = submit_receipt(document_id)
+            if (
+                response.status_code != 422
+                or response.json()["error"]["code"] != "delivery_receipt_scope_mismatch"
+            ):
+                raise RuntimeError("The delivery endpoint must reject each partial receipt.")
+        response = submit_receipt(combined)
+        if response.status_code in (409, 422):
+            code = response.json()["error"]["code"]
+            if code not in {"delivery_receipt_date_invalid", "delivery_milestones_pending"}:
+                raise RuntimeError(f"Consolidated receipt rejected: {response.json()}")
+            if replay.request("GET", delivery_url)["phase"] != "ongoing":
+                raise RuntimeError("Delivery closed without meeting the date or milestone checks.")
+            return code
+        if not response.is_success:
+            raise RuntimeError(f"Consolidated receipt failed: {response.status_code} {response.json()}")
+        completed = response.json()
+        if completed["phase"] != "completed" or completed["record"]["completion"]["document_id"] != combined:
             raise RuntimeError("The reviewed consolidated receipt did not close this order.")
         return completed["phase"]
 
     record_check(checks, "website_singapore_consolidated_completion", complete)
+    closing_result = checks[-1].get("result")
     return {
         "accepted_scope_source": scope_document,
         "first_receipt": first,
         "second_receipt": second,
         "consolidated_receipt": combined,
         "phase_after_first": first_phase,
+        "consolidated_completion": closing_result,
     }
 
 
@@ -626,7 +643,9 @@ def verify_elbe_schedule(replay, chat, deal_id):
     from replay_demo_portfolio import PROJECTS, ROOT_FOLDER
 
     schedule_url = f"{PREFIX}/delivery/schedule"
-    if not any(item["title"] == TITLE for item in replay.request("GET", schedule_url)["orders"]):
+    initial_schedule = replay.request("GET", schedule_url)
+    configured_hours = initial_schedule.get("working_hours_configured", False)
+    if not configured_hours and not any(item["title"] == TITLE for item in initial_schedule["orders"]):
         seeded = Replay(replay.client, replay.provider, replay.portfolio_documents, replay.retry_seconds)
         seeded.catalog = replay.catalog
         project = next(item for item in PROJECTS if item.reference == "LP-26-063")
@@ -656,15 +675,21 @@ def verify_elbe_schedule(replay, chat, deal_id):
             for old in shared["slots"]
         )
     ]
-    if new_slots:
+    if new_slots and not configured_hours:
         replay.request(
             "PUT",
             f"{PREFIX}/delivery/calendar",
             json={"slots": [*shared["slots"], *new_slots], "previous_slots": shared["slots"]},
         )
+    if configured_hours:
+        starts = sorted(datetime.fromisoformat(slot["start"]) for slot in shared["available_slots"])
+        if starts:
+            tuesday = starts[0]
+            occupied = starts[len(starts) // 2]
+            later = starts[-1]
     freight = [
         {
-            "label": label,
+            "label": f"演练班次 {start:%m-%d}" if configured_hours else label,
             "cutoff": (start + timedelta(hours=4)).isoformat(),
             "departure": (start + timedelta(hours=6)).isoformat(),
             "arrival": (start + timedelta(days=3)).isoformat(),
@@ -691,6 +716,8 @@ def verify_elbe_schedule(replay, chat, deal_id):
         row for row in replay.request("GET", schedule_url)["orders"] if row["deal_id"] == deal_id
     )
     assignment = before.get("assignment")
+    if not assignment and configured_hours:
+        return {"mode": "awaiting_available_inspection", "working_hours": shared["working_hours"]}
     if not assignment or assignment["mode"] != "onsite":
         raise RuntimeError("Expected an original onsite assignment.")
     answer = replay.message(
@@ -701,18 +728,27 @@ def verify_elbe_schedule(replay, chat, deal_id):
     )
     if not order["record"]["disruption"] or not answer["details"].get("choices"):
         raise RuntimeError(f"The website did not offer recovery choices: {answer['content']}")
-    collision = next((row for row in order["recovery_windows"]
-                      if datetime.fromisoformat(row["slot"]["start"]) == occupied), None)
-    if not collision or collision["occupied_by"] != TITLE:
+    collision = next((row for row in order["recovery_windows"] if (
+        row["occupied_by"] if configured_hours else datetime.fromisoformat(row["slot"]["start"]) == occupied
+    )), None)
+    if not configured_hours and (not collision or collision["occupied_by"] != TITLE):
         raise RuntimeError("Expected the alternative bench window to be occupied by Le Havre.")
-    denied = replay.client.post(f"{delivery_url}/recovery", json={
-        "base_revision": order["revision"],
-        "decision": "reschedule",
-        "current_start": order["assignment"]["slot"]["start"],
-        "new_start": occupied.isoformat(),
-    })
-    if denied.status_code != 409 or denied.json()["error"]["code"] != "feishu_delivery_window_taken":
-        raise RuntimeError("The app did not reject the occupied inspection window.")
+    if collision:
+        denied = replay.client.post(f"{delivery_url}/recovery", json={
+            "base_revision": order["revision"],
+            "decision": "reschedule",
+            "current_start": order["assignment"]["slot"]["start"],
+            "new_start": collision["slot"]["start"],
+        })
+        if denied.status_code != 409 or denied.json()["error"]["code"] != "feishu_delivery_window_taken":
+            raise RuntimeError("The app did not reject the occupied inspection window.")
+    if configured_hours and order.get("recommended_recovery") == "onsite":
+        return {
+            "mode": "onsite_reschedule_proposed",
+            "working_hours": shared["working_hours"],
+            "alternative_windows": [row["slot"] for row in order["recovery_windows"] if row.get("assignment")],
+            "occupied_window_rejected": collision["slot"] if collision else None,
+        }
     for decision in ("buyer", "qa_time", "qa_video"):
         choice = next(
             (
@@ -745,7 +781,8 @@ def verify_elbe_schedule(replay, chat, deal_id):
         raise RuntimeError("The confirmed chat still offered old recovery decisions.")
     return {
         "mode": assignment["mode"], "slot": assignment["slot"],
-        "occupied_window_rejected": collision["slot"], "occupied_by": TITLE,
+        "occupied_window_rejected": collision["slot"] if collision else None,
+        "occupied_by": collision["occupied_by"] if collision else None,
     }
 
 

@@ -590,7 +590,8 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       </> : null}
       {!deliveryCase.data && !deliveryCase.error ? <LoadingBlock lines={4} /> : null}
       {deliveryCase.error && !deliveryCase.data ? <ErrorState message={deliveryCase.error} onRetry={deliveryCase.retry} />
-        : <DeliveryWorkflow key={deal.id} dealId={deal.id} readOnly={deal.status === "archived"}
+        : <DeliveryWorkflow key={deal.id} dealId={deal.id} readOnly={deal.status === "archived"} documents={deal.documents}
+          onReceiptEvidence={() => { setActiveTab("overview"); selectSection("evidence"); }}
           onEvidence={(id) => { void openEvidence(id); }} state={deliveryCase} onTransition={() => { void loadDeal(); }} />}
       <ContextualActions {...actionProps} context="commercial" />
     </section> : null}

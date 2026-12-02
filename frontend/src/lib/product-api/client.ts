@@ -290,6 +290,8 @@ const uncachedProductApi = {
     },
     decideDelivery: (dealId: string, body: Schemas["QuoteDecision"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/decision`, json("POST", body)),
+    completeDelivery: (dealId: string, body: Schemas["DeliveryCompletion"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/complete`, json("POST", body)),
     acceptDeliveryRisk: (dealId: string, body: Schemas["RiskDecision"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/risk`, json("POST", body)),
     approveScreening: (dealId: string, body: Schemas["ScreeningApproval"]) =>
@@ -321,6 +323,8 @@ const uncachedProductApi = {
     getSchedule: () => request<Schemas["SharedSchedule"]>("/delivery/schedule"),
     updateCalendar: (body: Schemas["CalendarEdit"]) =>
         request<Schemas["SharedSchedule"]>("/delivery/calendar", json("PUT", body)),
+    updateWorkingHours: (body: Schemas["WorkingHoursEdit"]) =>
+        request<Schemas["SharedSchedule"]>("/delivery/working-hours", json("PUT", body)),
     async updateDeal(dealId: string, body: {
         base_revision: number;
         title?: string;

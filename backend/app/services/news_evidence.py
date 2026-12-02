@@ -20,6 +20,18 @@ NEWS_TRANSLATION_CACHE = "news_translations_zh"
 TranslationCache = Mapping[str, Mapping[str, str | None]]
 
 
+def incomplete_news_search(explanation: str) -> bool:
+    return bool(re.search(r"(?:^|。)知乎检索未完成|部分查询未完成", explanation))
+
+
+def news_query_receipts(quote: str | None) -> list[dict]:
+    try:
+        parsed = json.loads(quote or "null")
+    except ValueError:
+        return []
+    return [entry for entry in parsed if isinstance(entry, dict)] if isinstance(parsed, list) else []
+
+
 def missing_buyer_contact_news(check_key: str, explanation: str) -> bool:
     return check_key == "people_adverse_news" and explanation in {
         NO_NAMED_BUYER_CONTACT,
@@ -159,15 +171,10 @@ def _excerpt(quote: str | None, subject: str | None) -> str | None:
 def summarize_news_evidence(records: list[tuple[Evidence, SourceSnapshot]]) -> NewsSearch | None:
     if not records:
         return None
-    responses = []
-    for evidence, _ in records:
-        if evidence.locator == API_RESPONSE_LOCATOR:
-            try:
-                parsed = json.loads(evidence.quote or "null")
-            except ValueError:
-                continue
-            if isinstance(parsed, list):
-                responses.extend(entry for entry in parsed if isinstance(entry, dict))
+    responses = [
+        receipt for evidence, _ in records if evidence.locator == API_RESPONSE_LOCATOR
+        for receipt in news_query_receipts(evidence.quote)
+    ]
     subject = None
     titles = {}
     for result in responses:

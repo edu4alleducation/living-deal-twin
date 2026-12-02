@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -30,6 +30,8 @@ from app.services.news_evidence import (
 )
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+WallTime = Annotated[str, StringConstraints(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
+WORKING_HOURS_KEY = "inspection_working_hours"
 
 
 class TestSlot(StrictModel):
@@ -56,6 +58,42 @@ class BenchCalendar(StrictModel):
         if any(a.end > b.start for a, b in zip(self.slots, self.slots[1:])):
             raise ValueError("共享验收台的时段不能重叠")
         return self
+
+
+class WorkingHours(StrictModel):
+    timezone: Label
+    weekdays: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)
+    starts_at: WallTime
+    ends_at: WallTime
+
+    @model_validator(mode="after")
+    def validate_hours(self):
+        try:
+            ZoneInfo(self.timezone)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError("请输入有效时区，例如 Asia/Shanghai。") from error
+        if self.starts_at >= self.ends_at or len(set(self.weekdays)) != len(self.weekdays):
+            raise ValueError("请核对工作日和同一天内的开始、结束时间。")
+        self.weekdays.sort()
+        return self
+
+    def contains(self, start: datetime, end: datetime) -> bool:
+        zone = ZoneInfo(self.timezone)
+        start, end = start.astimezone(zone), end.astimezone(zone)
+        opening, closing = time.fromisoformat(self.starts_at), time.fromisoformat(self.ends_at)
+        return (
+            start.date() == end.date() and start.weekday() in self.weekdays
+            and opening <= start.time() < closing and end.time() <= closing
+        )
+
+
+def default_working_hours() -> WorkingHours:
+    return WorkingHours(timezone="Asia/Shanghai", weekdays=[0, 1, 2, 3, 4], starts_at="09:00", ends_at="19:00")
+
+
+def working_hours_for(workspace: Workspace) -> WorkingHours:
+    config = (getattr(workspace, "setup", None) or {}).get(WORKING_HOURS_KEY)
+    return WorkingHours.model_validate(config) if config is not None else default_working_hours()
 
 
 class Freight(StrictModel):
@@ -326,6 +364,9 @@ class ScheduledOrder(StrictModel):
 class SharedSchedule(StrictModel):
     slots: list[TestSlot]
     orders: list[ScheduledOrder]
+    working_hours: WorkingHours = Field(default_factory=default_working_hours)
+    working_hours_configured: bool = False
+    available_slots: list[TestSlot] | None = None
 
 
 def record_for(deal: Deal) -> DeliveryRecord:
@@ -1206,33 +1247,57 @@ def decide_quote(
 
 def complete_order(
     db: Session, actor: Identity, deal: Deal, revision: int, document_id: UUID, reason: str,
+    *, settings: Settings, scheduled_order: ScheduledOrder | None,
+    confirmation_document_id: UUID | None = None,
 ) -> DeliveryCase:
+    from app.services.delivery_receipts import reviewed_document, verify_receipt
+
     require_revision(deal, revision)
     record = record_for(deal)
     if record.completion:
         raise APIError(409, "delivery_completed", "订单已交付。")
     if not record.order or deal.commercial_stage != "won":
         raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
-    document = db.scalar(select(EvidenceDocument).where(
-        EvidenceDocument.id == document_id, EvidenceDocument.workspace_id == deal.workspace_id,
-        EvidenceDocument.deal_id == deal.id, EvidenceDocument.review_state == "accepted",
-    ))
+    document = reviewed_document(db, deal, document_id)
     if document is None or not reason.strip():
         raise APIError(422, "delivery_receipt_required", "请关联已审核的签收单并填写确认依据。")
-    receipt = CompletionReceipt(actor=actor.user_id, at=utc_now(), document_id=document.id, text=reason.strip())
+    confirmation_id = record.order.confirmation_document_id or confirmation_document_id
+    order, received_dates = verify_receipt(db, deal, confirmation_id, document, settings)
+    now = utc_now()
+    zone = ZoneInfo((record.inputs.buyer_timezone if record.inputs else None) or "Asia/Shanghai")
+    accepted_on = max(
+        (day for day in (record.order.accepted_on, order.accepted_on) if day is not None),
+        default=record.order.at.astimezone(zone).date(),
+    )
+    if min(received_dates) < accepted_on or max(received_dates) > now.astimezone(zone).date():
+        raise APIError(422, "delivery_receipt_date_invalid", "签收日期须在买方接受订单之后，且不得晚于今天。")
+    if scheduled_order:
+        assignment = scheduled_order.assignment
+        if fixed_slot(scheduled_order) and (
+            not assignment or assignment.mode in {"remote_pending", "remote_declined"}
+        ):
+            raise APIError(409, "delivery_milestones_pending", "请先解决当前验收安排。")
+        if assignment:
+            milestone = max(assignment.test_end, assignment.freight.departure, assignment.freight.arrival)
+            if now < milestone or max(received_dates) < milestone.astimezone(zone).date():
+                raise APIError(409, "delivery_milestones_pending", "请在当前排程的验收和运输里程碑之后核对最终签收。")
+    record.order.confirmation_document_id = confirmation_id
+    receipt = CompletionReceipt(actor=actor.user_id, at=now, document_id=document.id, text=reason.strip())
     record.completion = receipt
     record.latest_update = receipt
     save(db, deal, record, receipt, "delivery.completed")
     return case_view(db, deal)
 
 
-def candidate(order: ScheduledOrder, slot: TestSlot, *, fastest: bool = False) -> Assignment | None:
+def candidate(
+    order: ScheduledOrder, slot: TestSlot, *, fastest: bool = False, hours: WorkingHours | None = None,
+) -> Assignment | None:
     record = order.record
     inputs = record.inputs
     if inputs is None or slot.start < inputs.ready_at:
         return None
     end = slot.start + timedelta(minutes=inputs.test_minutes)
-    if end > slot.end:
+    if end > slot.end or (hours and not hours.contains(slot.start, end)):
         return None
     available = end + timedelta(minutes=inputs.release_minutes)
     freight = [option for option in inputs.freight if available <= option.cutoff]
@@ -1354,6 +1419,8 @@ def _overlaps(left: TestSlot, right: TestSlot) -> bool:
 
 def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
     slots = BenchCalendar(slots=workspace.test_slots or []).slots
+    hours = working_hours_for(workspace)
+    available = [slot for slot in slots if hours.contains(slot.start, slot.start)]
     orders = []
     for deal in db.scalars(select(Deal).where(
         Deal.workspace_id == workspace.id, Deal.lifecycle_state == "active",
@@ -1371,7 +1438,7 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
     for order in orders:
         if fixed := fixed_slots.get(order.deal_id):
             order.assignment = next(
-                (candidate(order, slot) for slot in slots if fixed.same_window(slot)), None
+                (candidate(order, slot, hours=hours) for slot in slots if fixed.same_window(slot)), None
             )
             if order.assignment is None:
                 order.infeasible_slot = fixed
@@ -1381,8 +1448,8 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                 order.latest_on_time_slot = order.assignment.slot
             continue
         candidates = [
-            (1 << index, result) for index, slot in enumerate(slots)
-            if not any(_overlaps(slot, reserved) for reserved in held) and (result := candidate(order, slot))
+            (1 << index, result) for index, slot in enumerate(available)
+            if not any(_overlaps(slot, reserved) for reserved in held) and (result := candidate(order, slot, hours=hours))
         ]
         order.latest_on_time_slot = next(
             (result.slot for _, result in reversed(candidates) if not result.lateness_seconds), None
@@ -1413,14 +1480,14 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
         if not previous:
             continue
         onsite = order.model_copy(update={"record": order.record.model_copy(update={"disruption": None})})
-        for slot in slots:
+        for slot in available:
             if slot.same_window(previous):
                 continue
             other = next((item for reserved, item in occupied
                           if item.deal_id != order.deal_id and _overlaps(slot, reserved)), None)
             order.recovery_windows.append(RecoveryWindow(
                 slot=slot, occupied_by=other.title if other else None,
-                assignment=None if other else candidate(onsite, slot, fastest=True),
+                assignment=None if other else candidate(onsite, slot, fastest=True, hours=hours),
             ))
         if order.record.disruption and order.assignment:
             current = order.assignment
@@ -1431,4 +1498,7 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                 order.recommended_recovery = "onsite" if alternative and (
                     alternative.recovery_priority() < current.recovery_priority()
                 ) else "video"
-    return SharedSchedule(slots=slots, orders=orders)
+    return SharedSchedule(
+        slots=slots, orders=orders, working_hours=hours, available_slots=available,
+        working_hours_configured=WORKING_HOURS_KEY in (getattr(workspace, "setup", None) or {}),
+    )

@@ -1,0 +1,305 @@
+"""Completing an order requires evidence of actual receipt for its entire scope."""
+
+import hashlib
+from datetime import datetime
+from uuid import uuid4
+
+import pytest
+
+from app.db.models import Deal, Evidence, Opportunity, Workspace
+from app.db.workflows import EvidenceDocument
+from app.seed import SYNTHETIC_DEAL_ID, SYNTHETIC_EVIDENCE_ID
+from app.services import delivery
+from tests.test_demo_document_pack import _load_builder
+from tests.test_feishu import _text_pdf, webhooks
+
+__all__ = ["webhooks"]
+
+ROUTE = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/delivery"
+BUYER = "Pandan Plant Controls Pte. Ltd."
+
+
+def attach(db, deal, filename, data, review_state="accepted"):
+    example = db.get(Evidence, SYNTHETIC_EVIDENCE_ID)
+    evidence_id = uuid4()
+    db.add(
+        Evidence(
+            id=evidence_id,
+            workspace_id=deal.workspace_id,
+            deal_id=deal.id,
+            source_snapshot_id=example.source_snapshot_id,
+            summary=filename,
+        )
+    )
+    db.flush()
+    db.add(
+        EvidenceDocument(
+            id=evidence_id,
+            workspace_id=deal.workspace_id,
+            deal_id=deal.id,
+            filename=filename,
+            digest=hashlib.sha256(data).hexdigest(),
+            local_bytes=data,
+            review_state=review_state,
+        )
+    )
+    return evidence_id
+
+
+def start_order(db, confirmation=None, **record):
+    deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+    db.get(Opportunity, deal.opportunity_id).buyer_label = BUYER
+    deal.commercial_stage = "won"
+    deal.delivery = {
+        "order": {
+            "actor": str(deal.created_by),
+            "at": "2026-12-02T10:00:00+08:00",
+            "confirmation_document_id": str(confirmation) if confirmation else None,
+        },
+        **record,
+    }
+    return deal
+
+
+@pytest.fixture
+def singapore_pdfs(tmp_path):
+    pytest.importorskip("reportlab")
+    _load_builder("build_website_demo_documents").write_singapore(tmp_path)
+    return {
+        name: (tmp_path / f"PP-26073-{name}.pdf").read_bytes()
+        for name in ("buyer-acceptance", "receipt-a", "receipt-b", "receipt-consolidated")
+    }
+
+
+@pytest.mark.parametrize(
+    ("receipt", "now", "expected"),
+    [
+        ("manual", "2026-12-20T12:00:00+08:00", 422),
+        ("receipt-a", "2026-12-20T12:00:00+08:00", 422),
+        ("receipt-b", "2026-12-20T12:00:00+08:00", 422),
+        ("receipt-consolidated", "2026-12-15T12:00:00+08:00", 422),
+        ("receipt-consolidated", "2026-12-20T12:00:00+08:00", 200),
+    ],
+)
+def test_singapore_completion_reconciles_reviewed_pdf_content(
+    webhooks,
+    monkeypatch,
+    singapore_pdfs,
+    receipt,
+    now,
+    expected,
+):
+    client, _, _, _, sessions = webhooks
+    monkeypatch.setattr(delivery, "utc_now", lambda: datetime.fromisoformat(now))
+    with sessions.begin() as db:
+        deal = start_order(db)
+        confirmation = attach(db, deal, "order.pdf", singapore_pdfs["buyer-acceptance"])
+        start_order(db, confirmation)
+        # Both partial receipts are already reviewed. Only the consolidated record closes the order.
+        docs = {
+            name: attach(db, deal, f"{name}.pdf", data)
+            for name, data in singapore_pdfs.items()
+            if name != "buyer-acceptance"
+        }
+        docs["manual"] = attach(
+            db,
+            deal,
+            "goods-receipt.pdf",
+            _text_pdf(
+                [
+                    "HL-C90 control cabinets - operation manual",
+                    "Purchase order: PO-118",
+                    "For six units",
+                    "Buyer: Pandan Plant Controls Pte. Ltd.",
+                ]
+            ),
+        )
+        revision = deal.revision
+
+    result = client.post(
+        f"{ROUTE}/complete",
+        json={
+            "base_revision": revision,
+            "document_id": str(docs[receipt]),
+            "reason": "Reviewed delivery",
+        },
+    )
+    assert result.status_code == expected, result.text
+    state = client.get(ROUTE).json()
+    if expected == 200:
+        assert state["phase"] == "completed"
+        assert state["record"]["completion"]["document_id"] == str(docs[receipt])
+    else:
+        assert state["phase"] == "ongoing"
+        assert state["revision"] == revision
+
+
+def test_complete_receipt_cannot_precede_confirmed_inspection_and_freight(
+    webhooks,
+    monkeypatch,
+    singapore_pdfs,
+):
+    client, _, _, _, sessions = webhooks
+    monkeypatch.setattr(
+        delivery, "utc_now", lambda: datetime.fromisoformat("2026-12-20T12:00:00+08:00")
+    )
+    slot = {
+        "label": "Confirmed",
+        "start": "2026-12-18T09:00:00+08:00",
+        "end": "2026-12-18T12:00:00+08:00",
+    }
+    with sessions.begin() as db:
+        deal = start_order(db)
+        db.get(Workspace, deal.workspace_id).test_slots = [slot]
+        receipt = {"actor": str(deal.created_by), "at": "2026-12-02T10:00:00+08:00"}
+        confirmation = attach(db, deal, "order.pdf", singapore_pdfs["buyer-acceptance"])
+        start_order(
+            db,
+            confirmation,
+            reschedules=[
+                {
+                    "confirmed": slot,
+                    "previous": {
+                        "label": "Old",
+                        "start": "2026-12-16T09:00:00+08:00",
+                        "end": "2026-12-16T12:00:00+08:00",
+                    },
+                    "receipt": receipt,
+                }
+            ],
+            inputs={
+                "ready_at": "2026-12-16T09:00:00+08:00",
+                "test_minutes": 60,
+                "due_at": "2026-12-20T18:00:00+08:00",
+                "freight": [
+                    {
+                        "label": "Confirmed route",
+                        "cutoff": "2026-12-18T15:00:00+08:00",
+                        "departure": "2026-12-18T17:00:00+08:00",
+                        "arrival": "2026-12-19T12:00:00+08:00",
+                    }
+                ],
+            },
+        )
+        consolidated = attach(db, deal, "receiving.pdf", singapore_pdfs["receipt-consolidated"])
+        revision = deal.revision
+
+    result = client.post(
+        f"{ROUTE}/complete",
+        json={
+            "base_revision": revision,
+            "document_id": str(consolidated),
+            "reason": "Reviewed delivery",
+        },
+    )
+    assert result.status_code == 409, result.text
+    assert client.get(ROUTE).json()["phase"] == "ongoing"
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"buyer": "A Different Company"}, "delivery_receipt_scope_mismatch"),
+        ({"reference": "PO-119"}, "delivery_receipt_scope_mismatch"),
+        ({"lines": ("Received: 6 HL-C90 control cabinets",)}, "delivery_receipt_scope_mismatch"),
+        (
+            {"lines": ("Received: 5 HL-C90 control cabinets", "Received: 3 HL-J25 pumps")},
+            "delivery_receipt_scope_mismatch",
+        ),
+        ({"day": "2026-12-01"}, "delivery_receipt_date_invalid"),
+        ({"review_state": "pending"}, "delivery_receipt_required"),
+    ],
+)
+def test_completion_validates_buyer_reference_every_model_and_review(
+    webhooks,
+    monkeypatch,
+    change,
+    code,
+):
+    client, _, _, _, sessions = webhooks
+    monkeypatch.setattr(
+        delivery, "utc_now", lambda: datetime.fromisoformat("2026-12-20T12:00:00+08:00")
+    )
+    with sessions.begin() as db:
+        deal = start_order(db)
+        confirmation = attach(
+            db,
+            deal,
+            "order.pdf",
+            _text_pdf(
+                [
+                    "Purchase confirmation",
+                    f"Buyer: {BUYER}",
+                    "Order reference: PO-118",
+                    "Ordered: 6 HL-C90 control cabinets",
+                    "Ordered: 2 HL-J25 pumps",
+                ]
+            ),
+        )
+        start_order(db, confirmation)
+        receipt = attach(
+            db,
+            deal,
+            "receiving.pdf",
+            _text_pdf(
+                [
+                    "Goods receipt",
+                    f"Buyer: {change.get('buyer', BUYER)}",
+                    f"Purchase order: {change.get('reference', 'PO-118')}",
+                    f"Received on: {change.get('day', '2026-12-17')}",
+                    "Received by: J. Rahim",
+                    *change.get(
+                        "lines", ("Received: 6 HL-C90 control cabinets", "Received: 2 HL-J25 pumps")
+                    ),
+                ]
+            ),
+            review_state=change.get("review_state", "accepted"),
+        )
+        revision = deal.revision
+
+    response = client.post(
+        f"{ROUTE}/complete",
+        json={
+            "base_revision": revision,
+            "document_id": str(receipt),
+            "reason": "Reviewed delivery",
+        },
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["error"]["code"] == code
+
+
+def test_tembusu_consolidated_receiving_note_closes_an_accepted_order(
+    webhooks,
+    monkeypatch,
+    tmp_path,
+):
+    client, _, _, _, sessions = webhooks
+    monkeypatch.setattr(
+        delivery, "utc_now", lambda: datetime.fromisoformat("2026-12-02T12:00:00+08:00")
+    )
+    pytest.importorskip("reportlab")
+    catalog = _load_builder("build_demo_catalog")
+    monkeypatch.setattr(catalog, "PORTFOLIO", tmp_path)
+    catalog.portfolio_files()
+    buyer = "Tembusu Controls Pte. Ltd."
+    with sessions.begin() as db:
+        deal = start_order(db)
+        db.get(Opportunity, deal.opportunity_id).buyer_label = buyer
+        confirmation_path = tmp_path / "TC-26-087-purchase-confirmation.pdf"
+        receipt_path = tmp_path / "TC-26-087-goods-receipt.pdf"
+        confirmation = attach(db, deal, confirmation_path.name, confirmation_path.read_bytes())
+        receipt = attach(db, deal, receipt_path.name, receipt_path.read_bytes())
+        revision = deal.revision
+
+    result = client.post(
+        f"{ROUTE}/complete",
+        json={
+            "base_revision": revision,
+            "document_id": str(receipt),
+            "reason": "Reviewed both releases",
+            "confirmation_document_id": str(confirmation),
+        },
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["record"]["order"]["confirmation_document_id"] == str(confirmation)

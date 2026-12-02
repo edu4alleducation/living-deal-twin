@@ -16,18 +16,21 @@ from app.integrations.feishu_http import open_feishu_http
 from app.integrations.providers import ProviderClient
 from app.services.compliance_retry import process_one as process_compliance_retry
 from app.services.conversation_worker import process_one as process_chat
-from app.services.evidence_investigation import process_one
+from app.services.evidence_investigation import process_one as process_evidence
 from app.services.monitoring import enqueue_readiness_escalations
 from app.services.product_documents import reassess_catalog_jobs
+from app.services.screening_retry import process_one as process_screening_retry
 
 
-def investigate_once(settings) -> bool:
+def _process_retries(session, settings, provider) -> bool:
+    screening = process_screening_retry(session, provider)
+    compliance = process_compliance_retry(session, provider)
+    return screening or compliance
+
+
+def _process_lane(settings, process) -> bool:
     with SessionLocal() as session, open_feishu_http() as client:
-        provider = ProviderClient(client, settings)
-        evidence = process_one(session, settings, provider)
-        chat = process_chat(session, settings, provider)
-        compliance = process_compliance_retry(session, provider)
-        return evidence or chat or compliance
+        return process(session, settings, ProviderClient(client, settings))
 
 
 def main() -> None:
@@ -36,20 +39,25 @@ def main() -> None:
     args = parser.parse_args()
     settings = get_settings()
     next_escalation = 0.0
-    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="investigation")
-    pending = None
+    lanes = (process_evidence, process_chat, _process_retries)
+    executor = ThreadPoolExecutor(max_workers=len(lanes), thread_name_prefix="feishu-assistant")
+    pending = {}
     try:
         while True:
             try:
                 with SessionLocal() as session:
-                    result = drain_pending(session, settings, investigate=args.once)
+                    result = drain_pending(session, settings, investigate=False)
                 if args.once:
-                    result["assistant_processed"] = int(investigate_once(settings))
-                if not args.once and (pending is None or pending.done()):
-                    previous = pending
-                    pending = executor.submit(investigate_once, settings)
-                    if previous is not None:
-                        previous.result()
+                    result["assistant_processed"] = int(
+                        any([_process_lane(settings, lane) for lane in lanes])
+                    )
+                else:
+                    for lane in lanes:
+                        previous = pending.get(lane)
+                        if previous is None or previous.done():
+                            pending[lane] = executor.submit(_process_lane, settings, lane)
+                            if previous is not None:
+                                previous.result()
                 with SessionLocal() as session:
                     result["catalog_reassessed"] = reassess_catalog_jobs(session, settings)
                     if time.monotonic() >= next_escalation:

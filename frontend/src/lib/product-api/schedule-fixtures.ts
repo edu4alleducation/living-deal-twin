@@ -140,6 +140,7 @@ export function scheduleView(
         : onTime.at(-1)?.slot ?? null;
     return {
         slots: orderedSlots(state.slots),
+        working_hours_configured: false,
         orders: [{
             deal_id: dealId,
             title,

@@ -44,6 +44,7 @@ from app.integrations.feishu_documents import (
 from app.integrations.providers import ZHIDA_FAST, ProviderClient
 from app.integrations.zhida import AnalysisEvidence, synthesize
 from app.services import evidence_investigation, workspace_chat_actions
+from app.services.news_evidence import incomplete_news_search
 from app.services.delivery import DeliveryCase
 from app.services.documents import parse_enquiry_pdf
 from app.services.enquiry_drafts import approved_enquiry_deal, assess_file
@@ -184,7 +185,7 @@ def reply(
     workspace_plan: feishu_workspace_answers.WorkspaceQuery | None = None,
 ) -> AssistantReply:
     if deal and task:
-        routed = _reply_to_task(db, actor, provider, deal, task, text, attachment)
+        routed = _reply_to_task(db, actor, provider, deal, task, text, attachment, settings=settings)
         if routed is not None:
             return routed
         if not feishu_workspace_answers.PUBLIC_SEARCH_CHOICE.fullmatch(text.strip()):
@@ -417,7 +418,7 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
                 "请核对上传文件是否明确实际路线、每项产品的类别和用途，以及对应的合规核验依据。"
             )
         if finding.check_key.startswith(CATALOGUE_CHECK_PREFIX):
-            return f"{scope} 请向所列责任方索取本批货物的书面依据，以 PDF 上传并复核。"
+            return f"{scope} 上传本批货物的实际文件。知球会核对文件及对应页码，缺少的资料仍会列在待处理。"
         if item.followup_document_id:
             return f"请打开书面回复，核对它是否对应本批货物，是否写明责任方并附上适用的证明。{scope}"
         return (
@@ -444,7 +445,12 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
             f"• {lead.title_zh or lead.title}" + (f"（{lead.publisher}）" if lead.publisher else "")
             for lead in search.leads[:2]
         ] if search else []
-        return "\n".join([item.explanation, *leads, "请核对检索范围，再决定是否批准继续处理商机。"])
+        guidance = (
+            "如需立即补查，请回复「重试知乎检索」。"
+            if finding and incomplete_news_search(finding.explanation)
+            else "请核对检索范围，再决定是否批准继续处理商机。"
+        )
+        return "\n".join([item.explanation, *leads, guidance])
     trade_instructions = {
         "进口合规": ("买方或报关行的书面核对资料", "本批货物的进口申报方、商品编码和适用的进口限制或许可证"),
         "出口合规": ("本批货物的出口核对资料", "出口方、商品编码和适用的出口限制或许可证"),
@@ -530,8 +536,9 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     return "\n".join([*(followups or [statement]), "请回复核对结果和依据，有相关资料时可附 PDF 或填写文件名。"])
 
 
-def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> AssistantReply | None:
+def _reply_to_task(db, actor, provider, deal, task, text, attachment, *, settings=None) -> AssistantReply | None:
     from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, submit_discovery_reply
+    from app.integrations.feishu_documents import retry_risk_searches
     from app.integrations.import_clearance import CHECK_KEY as CLEARANCE_CHECK
     from app.services import delivery, trade_review
 
@@ -540,18 +547,48 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     task = _canonical_checklist_task(db, deal, task, pending)
     if task not in pending:
         return AssistantReply("这项待处理事项已更新，请按当前商机清单继续。")
+    item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
+    finding = db.get(Finding, item.finding_id) if item and item.finding_id else None
+    if (
+        not attachment and text.strip(" 。！？") == "重试知乎检索"
+        and finding and finding.check_key in delivery.NEWS_CHECKS
+    ):
+        require_editor(actor)
+        if not incomplete_news_search(finding.explanation):
+            message = "知乎检索已完成。请查看检索记录并复核同名线索。"
+        elif retry_risk_searches(db, actor, deal, provider, only=finding.check_key):
+            message = "已重试知乎检索，并更新核验清单。"
+        else:
+            message = "此次重试仍未完成知乎检索，原核验记录已保留。"
+        return evidence_checklist_reply(db, deal, AssistantReply(message), uploaded=False)
     if not attachment and text.strip() and not feishu_workspace_answers.short_requirements_question(text):
         return None
     source = {"label": "查看核验事项", "url": f"/twins/{deal.id}?view=requirements"}
     if not attachment:
         return AssistantReply(task_guidance(db, deal, task, view), {"sources": [source]})
-    item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
-    finding = db.get(Finding, item.finding_id) if item and item.finding_id else None
     if finding and finding.kind == DISCOVERY_FOLLOWUP:
         filename, data = attachment
-        updated = submit_discovery_reply(db, actor, deal, task, filename, data)
-        details = attachment_result(db, updated, hashlib.sha256(data).hexdigest(), "pending_review", cite_page=True)
-        return AssistantReply("已收到书面回复，请打开 PDF 复核。", {**details, "discovery_followup_task": task})
+        result = submit_discovery_reply(
+            db, actor, deal, task, filename, data, provider=provider,
+            allow_simulation=bool(settings and settings.local_fixture_access),
+        )
+        details = attachment_result(
+            db, result.deal, hashlib.sha256(data).hexdigest(),
+            "met" if result.verified else "pending_review", cite_page=True,
+        )
+        if result.citations:
+            details["sources"] = [
+                {
+                    "label": document.filename,
+                    "url": f"/api/v1/deals/{deal.id}/documents/{document.id}/file",
+                    "page_index": page,
+                }
+                for evidence_id, page in result.citations
+                if (document := db.get(EvidenceDocument, evidence_id))
+            ]
+        if result.needs_review:
+            details["discovery_followup_task"] = task
+        return AssistantReply(result.message, details)
     if task == delivery.CHECK_LABELS[CLEARANCE_CHECK]:
         from app.integrations.import_clearance import clearance_document
 

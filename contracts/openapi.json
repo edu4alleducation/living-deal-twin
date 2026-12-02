@@ -3067,6 +3067,18 @@
             "title": "Base Revision",
             "type": "integer"
           },
+          "confirmation_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirmation Document Id"
+          },
           "document_id": {
             "format": "uuid",
             "title": "Document Id",
@@ -7862,6 +7874,20 @@
       "SharedSchedule": {
         "additionalProperties": false,
         "properties": {
+          "available_slots": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/TestSlot"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Slots"
+          },
           "orders": {
             "items": {
               "$ref": "#/components/schemas/ScheduledOrder"
@@ -7875,6 +7901,14 @@
             },
             "title": "Slots",
             "type": "array"
+          },
+          "working_hours": {
+            "$ref": "#/components/schemas/WorkingHours"
+          },
+          "working_hours_configured": {
+            "default": false,
+            "title": "Working Hours Configured",
+            "type": "boolean"
           }
         },
         "required": [
@@ -8480,6 +8514,63 @@
           }
         },
         "title": "WorkflowSettings",
+        "type": "object"
+      },
+      "WorkingHours": {
+        "additionalProperties": false,
+        "properties": {
+          "ends_at": {
+            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Ends At",
+            "type": "string"
+          },
+          "starts_at": {
+            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
+            "title": "Starts At",
+            "type": "string"
+          },
+          "timezone": {
+            "maxLength": 100,
+            "minLength": 1,
+            "title": "Timezone",
+            "type": "string"
+          },
+          "weekdays": {
+            "items": {
+              "maximum": 6.0,
+              "minimum": 0.0,
+              "type": "integer"
+            },
+            "maxItems": 7,
+            "minItems": 1,
+            "title": "Weekdays",
+            "type": "array"
+          }
+        },
+        "required": [
+          "timezone",
+          "weekdays",
+          "starts_at",
+          "ends_at"
+        ],
+        "title": "WorkingHours",
+        "type": "object"
+      },
+      "WorkingHoursEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "previous_working_hours": {
+            "$ref": "#/components/schemas/WorkingHours"
+          },
+          "working_hours": {
+            "$ref": "#/components/schemas/WorkingHours"
+          }
+        },
+        "required": [
+          "working_hours",
+          "previous_working_hours"
+        ],
+        "title": "WorkingHoursEdit",
         "type": "object"
       },
       "WorkspaceConnection": {
@@ -17451,6 +17542,97 @@
           }
         },
         "summary": "Delivery Schedule",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/delivery/working-hours": {
+      "put": {
+        "operationId": "update_working_hours_api_v1_delivery_working_hours_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkingHoursEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedSchedule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Working Hours",
         "tags": [
           "delivery"
         ]

@@ -12,6 +12,7 @@ import { Button, ErrorState, fieldClass, Icon, LoadingBlock, StatusPill } from "
 import { checklistBadges, displayBusinessText } from "@/lib/deal-presentation";
 import type { components } from "@/lib/generated/api";
 import { ApiError, invalidateApiRead, peekApiRead, productApi, setApiRead } from "@/lib/product-api/client";
+import type { DocumentSummary } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import styles from "./delivery-workspace.module.css";
 
@@ -20,6 +21,7 @@ type Slot = Schemas["TestSlot"];
 type Order = Schemas["ScheduledOrder"];
 type Plan = Schemas["DeliveryInputs"];
 type Schedule = Schemas["SharedSchedule"];
+type WorkingHours = Schemas["WorkingHours"];
 type Case = Schemas["DeliveryCase"];
 
 const dates = new Intl.DateTimeFormat("zh-CN", {
@@ -114,9 +116,10 @@ export function useDeliveryCase(dealId: string, revision: number | undefined, en
   return { data, setData, error, retry: () => { invalidateApiRead("getDelivery", dealId); setRetry(value => value + 1); } };
 }
 
-export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, readOnly = false }: {
+export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, documents, onReceiptEvidence, readOnly = false }: {
   dealId: string; state: ReturnType<typeof useDeliveryCase>; onTransition: (phase: Case["phase"]) => void;
   onEvidence: (id: string) => void; readOnly?: boolean;
+  documents: DocumentSummary[]; onReceiptEvidence: () => void;
 }) {
   const { session } = useSession();
   const [busy, setBusy] = useState(false);
@@ -125,6 +128,10 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
   const [rejectionReason, setRejectionReason] = useState("");
   const [buyerReply, setBuyerReply] = useState("");
   const [buyerAcceptedOn, setBuyerAcceptedOn] = useState("");
+  const [confirmationId, setConfirmationId] = useState("");
+  const [receiptId, setReceiptId] = useState("");
+  const [receiptReason, setReceiptReason] = useState("");
+  const [receiptError, setReceiptError] = useState("");
   const tradeSection = useRef<HTMLElement>(null);
   const hasTradeReviews = Boolean(state.data?.trade_reviews?.length);
   useEffect(() => {
@@ -135,6 +142,36 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
   const { data, setData, retry } = state;
   if (!data) return state.error ? <p role="alert">{state.error}</p> : null;
   const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
+  const reviewedDocuments = documents.filter(document => document.review_state === "accepted");
+  const selectedReceipt = reviewedDocuments.find(document => document.id === receiptId);
+  const needsConfirmation = data.phase === "ongoing" && !data.record.order?.confirmation_document_id;
+  const selectedConfirmation = reviewedDocuments.find(document => document.id === confirmationId);
+  const canComplete = Boolean(selectedReceipt && receiptReason.trim()
+    && (!needsConfirmation || (selectedConfirmation && confirmationId !== receiptId)));
+
+  async function complete(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!data || !canWrite || busy || !selectedReceipt || !canComplete) return;
+    setBusy(true);
+    setReceiptError("");
+    try {
+      const result = await productApi.completeDelivery(dealId, {
+        base_revision: data.revision, document_id: selectedReceipt.id, reason: receiptReason.trim(),
+        ...(needsConfirmation ? { confirmation_document_id: confirmationId } : {}),
+      });
+      setData(result);
+      invalidateApiRead("getSchedule");
+      invalidateApiRead("getDeal", dealId);
+      invalidateApiRead("getActivity", dealId);
+      invalidateApiRead("listDeals");
+      onTransition(result.phase);
+    } catch (reason) {
+      setReceiptError(errorText(reason));
+      if (reason instanceof ApiError && reason.code === "stale_revision") retry();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function advance(decision: Schemas["QuoteDecision"]["decision"]) {
     if (!data || busy) return;
@@ -233,6 +270,35 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, read
           {data.exceptions.map(item => <li key={item}>{item}</li>)}
         </ul> : null}
       </div>
+      {canWrite ? <form onSubmit={complete} className={`${styles.quoteStage} grid gap-3`}>
+        <div className={styles.stageHeader}>
+          <h3 className={styles.stageTitle}>交付签收</h3>
+          <Button type="button" tone="quiet" onClick={onReceiptEvidence}>查看与复核签收资料</Button>
+        </div>
+        <p className={styles.stageText}>提交包含买方、订单号、各型号的全部实收数量、签收人及日期的签收单。分批交付请使用汇总签收单。</p>
+        {needsConfirmation ? <label>已审核的买方确认单
+          <select className={fieldClass()} value={confirmationId} onChange={event => setConfirmationId(event.target.value)} required>
+            <option value="">选择买方确认 PDF</option>
+            {reviewedDocuments.filter(document => document.id !== receiptId).map(document =>
+              <option key={document.id} value={document.id}>{document.title}</option>)}
+          </select>
+        </label> : null}
+        <label>签收文件（已审核 PDF）
+          <select className={fieldClass()} value={receiptId} onChange={event => setReceiptId(event.target.value)} required>
+            <option value="">选择签收 PDF</option>
+            {reviewedDocuments.filter(document => document.id !== (data.record.order?.confirmation_document_id ?? confirmationId))
+              .map(document => <option key={document.id} value={document.id}>{document.title}</option>)}
+          </select>
+        </label>
+        {selectedReceipt ? <a className="text-sm text-sky-300 hover:underline"
+          href={`/api/v1/deals/${dealId}/documents/${selectedReceipt.id}/file`}>打开签收单</a> : null}
+        <label>交付确认依据
+          <textarea className={fieldClass()} value={receiptReason} onChange={event => setReceiptReason(event.target.value)}
+            rows={2} maxLength={500} placeholder="核对订单号、已签收数量和剩余交付" required />
+        </label>
+        <div><Button type="submit" disabled={busy || !canComplete}>确认交付完成</Button></div>
+        {receiptError ? <p className="text-sm text-rose-200" role="alert">{receiptError}</p> : null}
+      </form> : null}
       {(data.packet || historicalPackets.length) ? <details className={styles.quoteHistory}>
         <summary className={styles.quoteHistorySummary}>
           <span>查看报价核对记录</span>
@@ -859,7 +925,8 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
   const lastChange = changes.at(-1);
   const previous = lastChange?.previous.start;
   const today = benchDay.format(new Date());
-  const days = new Set(schedule.slots.map(slot => benchDay.format(new Date(slot.start))));
+  const visibleSlots = calendarWindows(schedule);
+  const days = new Set(visibleSlots.map(slot => benchDay.format(new Date(slot.start))));
   if (previous) days.add(benchDay.format(new Date(previous)));
   const weeks = [...new Set([...days].map(weekOf))].sort();
 
@@ -991,7 +1058,7 @@ export function SharedBenchCalendar({ schedule, dealId, onSelectCurrent, onUpdat
         <div className={`${styles.sharedCalendarGrid} grid`} style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(3rem, 1fr))` }}>
           {columns.map(date => {
             const day = date.toISOString().slice(0, 10);
-            const slots = schedule.slots.filter(slot => benchDay.format(new Date(slot.start)) === day);
+            const slots = visibleSlots.filter(slot => benchDay.format(new Date(slot.start)) === day);
             const oldDay = previous && benchDay.format(new Date(previous)) === day;
             const oldSlotRepresented = previous && slots.some(slot => Date.parse(slot.start) === Date.parse(previous));
             return <section key={day} className={`${styles.sharedCalendarDay} ${day === today ? styles.sharedCalendarToday : ""} min-w-0 border-r border-teal-200/15 last:border-r-0`} aria-label={dayName.format(date)}>
@@ -1209,6 +1276,13 @@ function reservedOrdersByStart(schedule: Schedule) {
   }));
 }
 
+function calendarWindows(schedule: Schedule): Slot[] {
+  if (!schedule.available_slots) return schedule.slots;
+  const visible = new Set(schedule.available_slots.map(slot => Date.parse(slot.start)));
+  const held = reservedOrdersByStart(schedule);
+  return schedule.slots.filter(slot => visible.has(Date.parse(slot.start)) || held.has(Date.parse(slot.start)));
+}
+
 function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
   schedule: Schedule; canWrite: boolean; refresh: () => Promise<void>;
   updateCalendar: (slots: Slot[], previousSlots: Slot[]) => Promise<void>;
@@ -1232,7 +1306,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
   const days = Array.from({ length: dayCount }, (_, index) => shiftDay(gridStart, index));
   const ordersByStart = reservedOrdersByStart(schedule);
   const slotsByDay = new Map<string, Slot[]>();
-  for (const slot of schedule.slots) {
+  for (const slot of calendarWindows(schedule)) {
     const day = benchDay.format(new Date(slot.start));
     const slots = slotsByDay.get(day);
     if (slots) slots.push(slot);
@@ -1364,6 +1438,69 @@ function DeliveryCalendar({ schedule, canWrite, refresh, updateCalendar }: {
   </div>;
 }
 
+function WorkingHoursSettings({ current, save }: {
+  current: WorkingHours; save: (hours: WorkingHours, previous: WorkingHours) => Promise<void>;
+}) {
+  const [editing, setEditing] = useState<{ previous: WorkingHours } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const defaults = editing?.previous ?? current;
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!editing) return;
+    const data = new FormData(event.currentTarget);
+    const weekdays = data.getAll("weekday").map(Number);
+    if (!weekdays.length || String(data.get("starts_at")) >= String(data.get("ends_at"))) {
+      setError("请选择工作日，并将结束时间设在开始时间之后。");
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      await save({
+        timezone: String(data.get("timezone")).trim(), weekdays,
+        starts_at: String(data.get("starts_at")), ends_at: String(data.get("ends_at")),
+      }, editing.previous);
+      setEditing(null);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return <section className={`${workspaceStyles.panel} space-y-3`} aria-label="验收工作时间">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 className="text-lg font-semibold text-white">验收工作时间</h2>
+        <p className="text-sm text-slate-300">{`${current.weekdays.map(day => workweekLabels[day]).join("、")} · ${current.starts_at}–${current.ends_at} · ${current.timezone}`}</p>
+      </div>
+      {!editing && <Button type="button" tone="quiet" onClick={() => { setEditing({ previous: current }); setError(""); }}>编辑工作时间</Button>}
+    </div>
+    {editing && <form className="grid gap-3" onSubmit={submit}>
+      <fieldset>
+        <legend className="mb-2 text-sm">工作日</legend>
+        <div className="flex flex-wrap gap-3">
+          {workweekLabels.map((day, index) => <label key={day} className="flex items-center gap-1.5 text-sm">
+            <input type="checkbox" name="weekday" value={index} defaultChecked={defaults.weekdays.includes(index)} />{day}
+          </label>)}
+        </div>
+      </fieldset>
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Input label="验收时区"><input name="timezone" required maxLength={100} defaultValue={defaults.timezone} className={fieldClass()} /></Input>
+        <Input label="开始时间"><input type="time" name="starts_at" required defaultValue={defaults.starts_at} className={fieldClass()} /></Input>
+        <Input label="结束时间"><input type="time" name="ends_at" required defaultValue={defaults.ends_at} className={fieldClass()} /></Input>
+      </div>
+      {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
+      <div className="flex gap-2">
+        <Button type="submit" disabled={saving}>保存工作时间</Button>
+        <Button type="button" tone="quiet" disabled={saving} onClick={() => setEditing(null)}>取消</Button>
+      </div>
+    </form>}
+  </section>;
+}
+
 export function DeliverySchedule() {
   const { session } = useSession();
   const { schedule, setSchedule, error } = useSchedule(Boolean(session));
@@ -1378,6 +1515,13 @@ export function DeliverySchedule() {
         <p>查看验收安排与可用时段。</p>
       </div></header>
       {schedule ? <div className={styles.scheduleWorkspace}>
+        {canWrite && schedule.working_hours && <WorkingHoursSettings current={schedule.working_hours}
+          save={async (workingHours, previous) => {
+            const result = await productApi.updateWorkingHours({
+              working_hours: workingHours, previous_working_hours: previous,
+            });
+            setSchedule(result);
+          }} />}
         <section className={workspaceStyles.panel} aria-label="共享验收台">
           <DeliveryCalendar schedule={schedule} canWrite={canWrite} refresh={refresh}
             updateCalendar={async (slots, previousSlots) => setSchedule(await productApi.updateCalendar({ slots, previous_slots: previousSlots }))} />

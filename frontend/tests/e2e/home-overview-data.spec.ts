@@ -10,7 +10,7 @@ import type { components } from '../../src/lib/generated/api';
 const detail = backendDeal(backendTwin as components['schemas']['DealDetail']);
 const deal = backendDealListItem(twinList.items[0] as components['schemas']['DealListItem']);
 const receipt = { actor: '00000000-0000-4000-8000-000000000001', at: '2026-11-27T01:00:00Z', text: '订单已确认' };
-const schedule: HomeSchedule = { slots: [], orders: [{ deal_id: deal.id, title: deal.title, revision: 1,
+const schedule: HomeSchedule = { slots: [], working_hours_configured: false, orders: [{ deal_id: deal.id, title: deal.title, revision: 1,
   record: { order: receipt }, assignment: { mode: 'onsite', lateness_seconds: 0, test_end: '2026-12-02T07:00:00Z',
     slot: { label: '验收台', start: '2026-12-02T05:00:00Z', end: '2026-12-02T07:00:00Z' },
     freight: { label: '优先空运', departure: '2026-12-02T09:00:00Z', arrival: '2026-12-03T09:00:00Z', cutoff: '2026-12-02T08:00:00Z', cost: 100 } } }] };
