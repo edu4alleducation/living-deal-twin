@@ -75,48 +75,134 @@ test("company catalogue opens a drawer with product evidence and restores the fi
   const drawer = page.getByRole("dialog", { name: /P100 .*工业离心泵/ });
   await expect(drawer).toBeVisible();
   await expect(page).toHaveURL(/\/knowledge$/);
-  await expect(drawer.getByText("P100 产品规格书", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("tab")).toHaveCount(2);
+  const detailsTab = drawer.getByRole("tab", { name: "详情", exact: true });
+  const sourcesTab = drawer.getByRole("tab", { name: "来源", exact: true });
+  await expect(detailsTab).toHaveAttribute("aria-selected", "true");
   await expect(drawer.getByText("110 m³/h", { exact: true })).toBeVisible();
-  await expect(drawer.getByRole("link", { name: "打开完整详情" })).toHaveAttribute("href", "/knowledge/products/" + productId);
-  await expect(page.getByRole("heading", { name: /P100 .*工业离心泵/ })).toBeVisible();
-  await expect(page.getByRole("tab", { name: "概览", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(drawer.getByText("P100 产品规格书", { exact: true })).toHaveCount(0);
+  await expect(drawer.getByText(/知识版本|制造商：/)).toHaveCount(0);
+  await expect(drawer.getByText("正在读取规格来源…", { exact: true })).toHaveCount(0);
+  await expect(drawer.getByRole("button", { name: "查看规格来源", exact: true })).toHaveCount(0);
 
-  await page.getByRole("tab", { name: "规格", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "规格与已接受事实", exact: true })).toBeVisible();
-  const factTable = page.getByRole("table", { name: "已接受事实" });
-  await expect(factTable).toContainText("已接受");
-  await expect(factTable).toContainText("110");
+  const viewport = page.viewportSize()!;
+  await expect.poll(async () => {
+    const position = await drawer.boundingBox();
+    return position ? position.x + position.width : 0;
+  }).toBeCloseTo(viewport.width, 0);
+  const box = await drawer.boundingBox();
+  expect(box).not.toBeNull();
+  expect(box!.y).toBe(0);
+  expect(box!.height).toBe(viewport.height);
 
-  const fact = page.locator("details").filter({ hasText: "110" }).first();
-  await fact.locator("summary").click();
-  await expect(fact.getByText(/创建于/)).toBeVisible();
-  await expect(fact.getByText("暂无替代记录", { exact: true })).toBeVisible();
-  await fact.getByRole("button", { name: /来源/ }).first().click();
-  await expect(page.getByRole("heading", { name: "来源证据", exact: true })).toBeVisible();
-  await expect(page.locator("blockquote")).toContainText("110");
-  await page.getByRole("button", { name: "关闭来源证据", exact: true }).click();
+  await drawer.getByRole("button", { name: "额定流量的来源", exact: true }).click();
+  await expect(drawer.locator("blockquote").first()).toContainText("110");
 
-  await page.getByRole("tab", { name: "资料", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "产品资料", exact: true })).toBeVisible();
-  await expect(page.getByText("P100 产品规格书", { exact: true })).toBeVisible();
-
+  await detailsTab.focus();
+  await detailsTab.press("ArrowRight");
+  await expect(sourcesTab).toBeFocused();
+  await expect(sourcesTab).toHaveAttribute("aria-selected", "true");
+  await expect(drawer.getByText("P100 产品规格书", { exact: true })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "上传 PDF", exact: true })).toBeVisible();
   const chooser = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "上传 PDF", exact: true }).click();
+  await drawer.getByRole("button", { name: "上传 PDF", exact: true }).click();
   await (await chooser).setFiles({
-    name: "P100-organization-test.pdf",
+    name: "P100-drawer-test.pdf",
     mimeType: "application/pdf",
-    buffer: Buffer.from("%PDF-1.4\n% product organization test\n%%EOF"),
+    buffer: Buffer.from("%PDF-1.4\n% isolated drawer fixture test\n%%EOF"),
   });
-  await page.getByRole("tab", { name: /待复核/ }).click();
-  await expect(page.getByRole("heading", { name: "待复核候选", exact: true })).toBeVisible();
-  await expect(page.getByText("测试结果", { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText("更正当前已接受事实", { exact: true })).toHaveCount(0);
+  await expect(drawer.locator("summary").filter({ hasText: /待复核/ })).toBeVisible({ timeout: 15000 });
+  await expect(sourcesTab).toHaveAttribute("aria-selected", "true");
+
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await drawer.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  const mobileBox = await drawer.boundingBox();
+  expect(mobileBox!.width).toBe(390);
+  expect(mobileBox!.height).toBe(844);
   await page.keyboard.press("Escape");
   await expect(drawer).toHaveCount(0);
   await expect(productLink).toBeFocused();
   await expect(page.getByRole("searchbox", { name: "搜索产品" })).toHaveValue("P100");
+});
+
+for (const [value, unit] of [["119.7", "m3/h"], ["1100", "m3/h"], ["110", "m3/s"]]) {
+  test(`drawer keeps ${value} ${unit} separate from the accepted 110 m³/h source`, async ({ page }) => {
+    await page.route("**/api/v1/knowledge", async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      data.products[0].attributes = [
+        { name: "rated_flow", value, unit },
+        { name: "material", value: "Stainless steel casing with a long service description", unit: null },
+      ];
+      await route.fulfill({ response, json: data });
+    });
+    await page.goto("/knowledge");
+    await page.getByRole("link", { name: /打开 P100 .*产品详情/ }).click();
+    const drawer = page.getByRole("dialog", { name: /P100/ });
+    await expect(drawer.getByText(`${value} ${unit === "m3/h" ? "m³/h" : unit}`, { exact: true })).toBeVisible();
+    await expect(drawer.getByText("Stainless steel casing with a long service description", { exact: true })).toBeVisible();
+    // The accepted fixture fact is 110 m³/h; different values or units need their own source.
+    await expect(drawer.getByRole("button", { name: "额定流量的来源", exact: true })).toHaveCount(0);
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await drawer.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
+  });
+
+}
+
+test("reviewed product citations expose the actual filename and page", async ({ page }) => {
+  const session = await (await page.request.get("/api/v1/session")).json();
+  await page.route("**/api/v1/session", route => route.fulfill({
+    json: { ...session, role: "owner" }, headers: { "x-data-source": "backend" },
+  }));
+  await page.route("**/api/v1/knowledge", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
+  });
+  await page.route(/\/api\/v1\/(documents|claims)\?/, route => route.fulfill({
+    json: { items: route.request().url().includes("/documents?") ? [
+      { id: "current-document", filename: "Shared-name.pdf", version: 2, created_at: "2026-12-02T00:00:00Z" },
+    ] : [], next_cursor: null }, headers: { "x-data-source": "backend" },
+  }));
+  await page.route(`**/api/v1/workspace/records/product/${productId}`, route => route.fulfill({
+    json: {
+      id: productId, name: "P100 工业离心泵", sku: "P100", manufacturer_id: "00000000-0000-4000-8000-000000000010",
+      revision: 1, fields: {},
+      files: [
+        { id: "reviewed-file", filename: "P100-technical-manual.pdf", url: "/api/v1/files/reviewed-file/download" },
+        { id: "uncited-file", filename: "Shared-name.pdf", url: "/api/v1/files/uncited-file/download" },
+      ],
+      sources: [{ field: "rated_flow", value: "110 m³/h", file_id: "reviewed-file", page: 2, quote: "Rated flow is 110 m³/h." }],
+    }, headers: { "x-data-source": "backend" },
+  }));
+  await page.goto("/knowledge");
+  await page.getByRole("link", { name: /打开 P100 .*产品详情/ }).click();
+  const drawer = page.getByRole("dialog", { name: /P100/ });
+  await drawer.getByRole("button", { name: "额定流量的来源", exact: true }).click();
+  await expect(drawer.getByRole("link", { name: "P100-technical-manual.pdf · 第 2 页", exact: true }))
+    .toHaveAttribute("href", "/api/v1/files/reviewed-file/download#page=2");
+  await expect(drawer.locator("blockquote")).toContainText("Rated flow is 110 m³/h.");
+  await drawer.getByRole("tab", { name: "来源", exact: true }).click();
+  await expect(drawer.getByRole("link", { name: "P100-technical-manual.pdf", exact: true })).toBeVisible();
+  await expect(drawer.getByRole("link", { name: "Shared-name.pdf", exact: true }))
+    .toHaveAttribute("href", "/api/v1/files/uncited-file/download");
+});
+
+test("a source read failure keeps specs usable and can be retried", async ({ page }) => {
+  let failDocuments = true;
+  await page.route(/\/api\/v1\/documents\?/, async route => {
+    if (failDocuments) {
+      await route.fulfill({ status: 503, json: { error: { code: "temporarily_unavailable", message: "产品来源暂时不可用" } } });
+    } else await route.continue();
+  });
+  await page.goto("/knowledge");
+  await page.getByRole("link", { name: /打开 P100 .*产品详情/ }).click();
+  const drawer = page.getByRole("dialog", { name: /P100/ });
+  await expect(drawer.getByText("110 m³/h", { exact: true })).toBeVisible();
+  await drawer.getByRole("tab", { name: "来源", exact: true }).click();
+  await expect(drawer.getByText("产品来源暂时不可用", { exact: true })).toBeVisible();
+  failDocuments = false;
+  await drawer.getByRole("button", { name: "重试", exact: true }).click();
+  await expect(drawer.getByText("P100 产品规格书", { exact: true })).toBeVisible();
 });
 
 test("product detail supports direct URLs and reports unknown product IDs", async ({ page }) => {

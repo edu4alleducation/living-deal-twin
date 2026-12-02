@@ -9,6 +9,7 @@ import { useSession, WorkspaceShell } from "@/components/app-shell";
 import { RecordIntakeButton, RecordSources } from "@/components/workspace-record-intake";
 import { WorkspaceOnboarding } from "@/components/workspace-onboarding";
 import { PageEntrance } from "@/components/page-entrance";
+import { ProductDetailDrawer } from "@/components/product-detail-drawer";
 import { ApiError, invalidateApiRead, peekApiRead, productApi } from "@/lib/product-api/client";
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
@@ -18,7 +19,6 @@ import { FilesWorkspace } from "@/app/files/workspace";
 
 import styles from "./knowledge-workspace.module.css";
 import companyStyles from "./own-company.module.css";
-import drawerStyles from "./companies-workspace.module.css";
 
 const MAX_UPLOAD_BYTES = 6_000_000;
 type ProductTab = "overview" | "specifications" | "documents" | "pending";
@@ -250,6 +250,7 @@ function CompanyOverview() {
   const companyDetails = company?.id !== manufacturer.id ? null : company;
   const canEditCompany = sessionState.source === "backend" && sessionState.session?.role === "owner";
   const canEditProducts = canEditCompany || (sessionState.source === "backend" && sessionState.session?.role === "editor");
+  const drawerProduct = openedProduct ? knowledge.products.find(product => product.id === openedProduct.id) ?? openedProduct : null;
 
   function selectTab(next: CompanyTab) {
     setTab(next);
@@ -314,40 +315,10 @@ function CompanyOverview() {
           </div>
         </section>
       </div>
-      {openedProduct ? <ProductDrawer product={knowledge.products.find(product => product.id === openedProduct.id) ?? openedProduct}
-        onClose={closeProduct} /> : null}
+      {drawerProduct ? <ProductDetailDrawer key={drawerProduct.id} product={drawerProduct}
+        photo={productPhotos[drawerProduct.sku.toUpperCase()]} onClose={closeProduct} onSaved={loadKnowledge} /> : null}
     </div>
   </PageEntrance>;
-}
-
-function ProductDrawer({ product, onClose }: { product: ProductSummary; onClose: () => void }) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const closeButton = useRef<HTMLButtonElement>(null);
-  const model = productModelLabel(product);
-
-  useEffect(() => {
-    const node = dialog.current;
-    if (node && !node.open) {
-      node.showModal();
-      closeButton.current?.focus({ preventScroll: true });
-    }
-  }, []);
-
-  return <dialog ref={dialog} className={`${drawerStyles.drawer} ${styles.productDrawer}`}
-    aria-label={model ? `${model} ${product.name}` : product.name}
-    onClose={event => { if (event.target === event.currentTarget) onClose(); }}
-    onClick={event => { if (event.target === event.currentTarget) event.currentTarget.close(); }}>
-    <header className={drawerStyles.drawerHeader}>
-      <Link className={styles.fullProductLink} href={productDetailsHref(product.id)}>
-        打开完整详情 <Icon name="arrow" size={14} />
-      </Link>
-      <button ref={closeButton} type="button" className={drawerStyles.drawerClose} aria-label="关闭产品详情"
-        onClick={() => dialog.current?.close()}><Icon name="close" size={19} /></button>
-    </header>
-    <div className={drawerStyles.drawerBody}>
-      <KnowledgeContent key={product.id} productId={product.id} inDrawer />
-    </div>
-  </dialog>;
 }
 
 const productPhotos: Record<string, string> = {

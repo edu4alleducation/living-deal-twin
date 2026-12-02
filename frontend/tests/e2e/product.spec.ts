@@ -577,13 +577,11 @@ test('workspace pages share the root gradient and icon rail while retaining read
   await expect(page.locator('.product-theme')).toHaveCount(1);
   await page.screenshot({ animations: 'disabled', path: 'test-results/workspace-our-company.png', fullPage: true });
   await page.getByRole('link', { name: /打开 P100 .*产品详情/ }).click();
-  await page.getByRole('tab', { name: '资料', exact: true }).click();
+  await page.getByRole('tab', { name: '来源', exact: true }).click();
   await expect(page.getByRole('button', { name: '打开原文件', exact: true }).first()).toBeVisible();
-  await page.getByRole('tab', { name: '规格', exact: true }).click();
-  await page.locator('details').filter({ hasText: '110' }).first().locator('summary').click();
-  await page.getByRole('button', { name: /来源\s*1/ }).first().click();
+  await page.getByRole('tab', { name: '详情', exact: true }).click();
+  await page.getByRole('button', { name: '额定流量的来源', exact: true }).click();
   await expect(page.getByText(/SYNTHETIC DATASHEET: Model P100/)).toBeVisible();
-  await page.getByRole('button', { name: '关闭来源证据', exact: true }).click();
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [path, text, file] of [
     ['/twins', 'P100 工业泵 · 德国供货合作', 'twins-list'],
@@ -636,10 +634,8 @@ test('company and product layouts support unrelated industries without custom ar
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBeTruthy();
   await page.getByRole('link', { name: /打开 LINEN-30/ }).click();
   const emptyProduct = page.getByRole('dialog', { name: 'LINEN-30 亚麻混纺面料' });
-  await expect(emptyProduct.getByText('暂无规格或产品资料。')).toBeVisible();
-  await page.getByRole('tab', { name: '规格', exact: true }).click();
-  await expect(emptyProduct.getByText('还没有已接受事实', { exact: true })).toBeVisible();
-  await page.getByRole('tab', { name: '资料', exact: true }).click();
+  await expect(emptyProduct.getByText('暂无已记录的产品规格。')).toBeVisible();
+  await page.getByRole('tab', { name: '来源', exact: true }).click();
   await expect(page.getByRole('heading', { name: '产品资料', exact: true })).toBeVisible();
 });
 
