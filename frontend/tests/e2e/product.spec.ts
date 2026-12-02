@@ -983,7 +983,13 @@ test('editing working hours refreshes the offered inspection windows', async ({ 
     return route.fulfill({ json: schedule() });
   });
   await page.goto('/schedule');
-  await expect(page.getByRole('button', { name: /12\/03.*1 个可用时段/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /12\/04.*可排程/ })).toBeVisible();
+  await page.getByRole('button', { name: /12\/03.*可排程/ }).click();
+  const dayDetails = page.getByRole('dialog', { name: /12\/03/ });
+  await expect(dayDetails.getByText('工作时间 09:00–19:00')).toBeVisible();
+  await expect(dayDetails.getByText('可用验收时段')).toHaveCount(0);
+  await expect(dayDetails.getByRole('heading')).toBeFocused();
+  await page.keyboard.press('Escape');
   const heading = page.locator('header').filter({ has: page.getByRole('heading', { name: '交付排程', exact: true }) });
   const edit = heading.getByRole('button', { name: '验收工作时间', exact: true });
   const editor = page.getByRole('dialog', { name: '验收工作时间' });
@@ -1010,7 +1016,7 @@ test('editing working hours refreshes the offered inspection windows', async ({ 
   await expect(editor.getByLabel('开始时间')).toHaveValue('10:00');
   await expect(editor.getByRole('checkbox', { name: '周四' })).not.toBeChecked();
   await editor.getByRole('button', { name: '取消' }).click();
-  await expect(page.getByRole('button', { name: /12\/03.*无排程/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /12\/03.*休息日/ })).toBeVisible();
 });
 
 test('delivery completion leaves a rejected partial receipt open for review', async ({ page }) => {

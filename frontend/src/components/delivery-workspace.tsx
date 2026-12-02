@@ -1330,19 +1330,23 @@ function calendarWindows(schedule: Schedule, recoverySlots: Slot[] = []): Slot[]
 function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
   schedule: Schedule; canWrite: boolean; refresh: () => Promise<void>; onUpdate: (value: Schedule) => void;
 }) {
-  const timeZone = schedule.working_hours?.timezone ?? "Asia/Shanghai";
+  const hours = schedule.working_hours;
+  const timeZone = hours?.timezone ?? "Asia/Shanghai";
   const factory = useMemo(() => ({
     day: new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }),
     time: new Intl.DateTimeFormat("zh-CN", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }),
     dateTime: new Intl.DateTimeFormat("zh-CN", { timeZone, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }),
   }), [timeZone]);
-  const today = factory.day.format(new Date());
+  const now = new Date();
+  const today = factory.day.format(now);
+  const currentTime = factory.time.format(now);
   const [monthStart, setMonthStart] = useState(() => `${today.slice(0, 7)}-01`);
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [editingOrder, setEditingOrder] = useState<string | null>(null);
   const [savingAvailability, setSavingAvailability] = useState(false);
   const [availabilityError, setAvailabilityError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
   const titleId = useId();
   const rangeId = useId();
   const nextMonth = shiftMonth(monthStart, 1);
@@ -1351,23 +1355,51 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
   const gridEnd = shiftDay(weekOf(lastDay), 6);
   const dayCount = (Date.parse(gridEnd) - Date.parse(gridStart)) / (24 * hourMs) + 1;
   const days = Array.from({ length: dayCount }, (_, index) => shiftDay(gridStart, index));
-  const ordersByStart = reservedOrdersByStart(schedule);
   const unavailableDays = new Set(schedule.unavailable_days);
-  const selectedUnavailable = selectedDay !== null && unavailableDays.has(selectedDay);
-  const slotsByDay = new Map<string, Slot[]>();
-  for (const slot of calendarWindows(schedule)) {
+  const bookingsByDay = new Map<string, { slot: Slot; order: Order }[]>();
+  for (const order of schedule.orders) {
+    const slot = order.assignment?.slot ?? order.infeasible_slot;
+    if (!slot) continue;
     const day = factory.day.format(new Date(slot.start));
-    if (unavailableDays.has(day) && !ordersByStart.has(Date.parse(slot.start))) continue;
-    const slots = slotsByDay.get(day);
-    if (slots) slots.push(slot);
-    else slotsByDay.set(day, [slot]);
+    const bookings = bookingsByDay.get(day) ?? [];
+    bookings.push({ slot, order });
+    bookingsByDay.set(day, bookings);
   }
-  const selectedSlots = selectedDay ? slotsByDay.get(selectedDay) ?? [] : [];
+  for (const bookings of bookingsByDay.values()) {
+    bookings.sort((left, right) => Date.parse(left.slot.start) - Date.parse(right.slot.start));
+  }
+
+  function availability(day: string) {
+    if (unavailableDays.has(day)) return "当天不可用";
+    if (!hours || day < today) return null;
+    const weekday = (new Date(`${day}T00:00:00Z`).getUTCDay() + 6) % 7;
+    if (!hours.weekdays.includes(weekday)) return "休息日";
+    let cursor = day === today && currentTime > hours.starts_at ? currentTime : hours.starts_at;
+    if (cursor >= hours.ends_at) return "工作时间已结束";
+    for (const { slot } of bookingsByDay.get(day) ?? []) {
+      if (factory.time.format(new Date(slot.start)) > cursor) return "可排程";
+      const end = new Date(slot.end);
+      if (factory.day.format(end) !== day) return "已排满";
+      const releaseTime = factory.time.format(end);
+      if (releaseTime > cursor) cursor = releaseTime;
+      if (cursor >= hours.ends_at) return "已排满";
+    }
+    return "可排程";
+  }
+
+  const selectedBookings = selectedDay ? bookingsByDay.get(selectedDay) ?? [] : [];
+  const selectedAvailability = selectedDay ? availability(selectedDay) : null;
+  const selectedUnavailable = selectedAvailability === "当天不可用";
+
+  useEffect(() => {
+    if (!selectedDay || !dialog.current || dialog.current.open) return;
+    dialog.current.showModal();
+    title.current?.focus({ preventScroll: true });
+  }, [selectedDay]);
 
   function openDay(day: string) {
     setSelectedDay(day);
     setAvailabilityError("");
-    dialog.current?.showModal();
   }
 
   async function toggleAvailability() {
@@ -1389,6 +1421,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
       <p id={rangeId} className={styles.monthTitle} role="status">{monthName.format(new Date(monthStart))}</p>
       <Button type="button" tone="quiet" aria-label="下个月" onClick={() => setMonthStart(day => shiftMonth(day, 1))}>→</Button>
       {timeZone !== "Asia/Shanghai" && <span className="text-xs text-slate-300">{timeZone}</span>}
+      {hours && <span className={styles.availabilityLegend}><span className={styles.availabilityDot} />可排程</span>}
     </div>
     <div className={styles.calendarGrid}>
       <div className={styles.dayGrid} role="group" aria-label="月度验收日历" aria-describedby={rangeId}
@@ -1401,24 +1434,19 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
           if (day < monthStart || day >= nextMonth) return <div key={day} aria-hidden="true" className={`${styles.dayCell} ${styles.outsideMonth}`}>
             <span className={styles.dayDate}>{date}</span>
           </div>;
-          const slots = slotsByDay.get(day) ?? [];
-          const bookings = slots.flatMap(slot => {
-            const order = ordersByStart.get(Date.parse(slot.start));
-            return order ? [{ slot, order }] : [];
-          });
-          const available = slots.length - bookings.length;
+          const bookings = bookingsByDay.get(day) ?? [];
           const held = bookings.filter(({ order }) => order.infeasible_slot).length;
           const confirmed = bookings.length - held;
-          const unavailable = unavailableDays.has(day);
+          const status = availability(day);
           const dateLabel = dayName.format(new Date(`${day}T00:00:00Z`));
-          const summary = [confirmed ? `${confirmed} 项验收` : "", held ? `${held} 个暂留时段` : "",
-            unavailable ? "当天不可用" : available ? `${available} 个可用时段` : ""].filter(Boolean).join("，");
+          const summary = [confirmed ? `${confirmed} 项验收` : "", held ? `${held} 个暂留时段` : "", status].filter(Boolean).join("，");
           return <button key={day} type="button" aria-current={day === today ? "date" : undefined}
             aria-haspopup="dialog" aria-label={summary ? `${dateLabel}，${summary}` : `${dateLabel}，无排程`} onClick={() => openDay(day)}
             className={styles.dayCell}>
-            <time dateTime={day} className={styles.dayDate}>
-              {date}
-            </time>
+            <span className={styles.dayHeading}>
+              <time dateTime={day} className={styles.dayDate}>{date}</time>
+              {status === "可排程" && <span aria-hidden="true" className={styles.availabilityDot} />}
+            </span>
             {bookings.slice(0, 2).map(({ slot, order }) => {
               const status = scheduleStatus(order);
               const buyer = buyerLabel(order.title);
@@ -1429,8 +1457,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
               </span>;
             })}
             {bookings.length > 2 ? <span className={styles.cellNote}>+{bookings.length - 2} 项</span> : null}
-            {unavailable ? <span className={styles.cellNote}>不可用</span>
-              : available ? <span className={styles.cellNote}>可用 {available}</span> : null}
+            {status === "当天不可用" ? <span className={styles.cellNote}>不可用</span> : null}
           </button>;
         })}
       </div>
@@ -1439,36 +1466,38 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
       onClose={() => { setSelectedDay(null); setEditingOrder(null); }} className={styles.dayDialog}>
       <div className={styles.dayDialogFrame}>
         <header className={styles.dayDialogHeader}>
-          <h3 id={titleId} className="text-lg font-semibold text-white">
+          <h3 id={titleId} ref={title} tabIndex={-1} className="text-lg font-semibold text-white">
             {selectedDay ? dayName.format(new Date(`${selectedDay}T00:00:00Z`)) : "时段详情"}
           </h3>
         </header>
         <div className={styles.dayDialogBody}>
-          {selectedUnavailable && <p role="status" className="mb-2 text-sm text-slate-300">当天不可用。</p>}
+          {selectedAvailability && <p role="status" className={styles.dayAvailability}>
+            {selectedAvailability === "可排程" && <span aria-hidden="true" className={styles.availabilityDot} />}
+            {selectedAvailability}
+            {hours && selectedAvailability !== "休息日" && !selectedUnavailable &&
+              <span>工作时间 {hours.starts_at}–{hours.ends_at}</span>}
+          </p>}
           {availabilityError && <p role="alert" className="mb-2 text-sm text-rose-200">{availabilityError}</p>}
-          {!selectedSlots.length ? (!selectedUnavailable && <p className="text-sm text-slate-300">当天没有验收时段。</p>) : <ul className="space-y-2">
-            {selectedSlots.map(slot => {
-              const order = ordersByStart.get(Date.parse(slot.start));
-              const assignment = order?.assignment;
-              const status = order ? scheduleStatus(order) : { tone: "muted", label: "可用" } as const;
+          {!selectedBookings.length ? (!selectedAvailability && <p className="text-sm text-slate-300">当天没有验收时段。</p>) : <ul className="space-y-2">
+            {selectedBookings.map(({ slot, order }) => {
+              const assignment = order.assignment;
+              const status = scheduleStatus(order);
               return <li key={slot.start} className="signal-inset grid gap-2 rounded-xl p-3 text-sm">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-semibold tabular-nums text-white">{factory.time.format(new Date(slot.start))}–{factory.time.format(new Date(assignment?.test_end ?? slot.end))}</span>
                   <StatusPill tone={status.tone}>{status.label}</StatusPill>
                 </div>
-                {order ? <>
-                  <Link href={deliveryLink(order)} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
-                    {assignment && assignment.mode !== "remote_declined" ? <>
-                      <span>截货 {factory.dateTime.format(new Date(assignment.freight.cutoff))}</span>
-                      <span>{assignment.mode === "remote_pending" ? "按原时段预计到货" : "预计到货"} {factory.dateTime.format(new Date(assignment.freight.arrival))}</span>
-                    </> : null}
-                    {order.record.inputs ? <span>到货期限 {factory.dateTime.format(new Date(order.record.inputs.due_at))}</span> : null}
-                  </div>
-                  {canWrite && editingOrder !== scheduleRowKey(order) ? <Button tone="quiet" className="justify-self-start"
-                    onClick={() => setEditingOrder(scheduleRowKey(order))}>编辑交付条件</Button> : null}
-                  {editingOrder === scheduleRowKey(order) ? <PlanEditor order={order} close={() => setEditingOrder(null)} refresh={refresh} /> : null}
-                </> : <span className="text-xs text-slate-300">可用验收时段</span>}
+                <Link href={deliveryLink(order)} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+                  {assignment && assignment.mode !== "remote_declined" ? <>
+                    <span>截货 {factory.dateTime.format(new Date(assignment.freight.cutoff))}</span>
+                    <span>{assignment.mode === "remote_pending" ? "按原时段预计到货" : "预计到货"} {factory.dateTime.format(new Date(assignment.freight.arrival))}</span>
+                  </> : null}
+                  {order.record.inputs ? <span>到货期限 {factory.dateTime.format(new Date(order.record.inputs.due_at))}</span> : null}
+                </div>
+                {canWrite && editingOrder !== scheduleRowKey(order) ? <Button tone="quiet" className="justify-self-start"
+                  onClick={() => setEditingOrder(scheduleRowKey(order))}>编辑交付条件</Button> : null}
+                {editingOrder === scheduleRowKey(order) ? <PlanEditor order={order} close={() => setEditingOrder(null)} refresh={refresh} /> : null}
               </li>;
             })}
           </ul>}
