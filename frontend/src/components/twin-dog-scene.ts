@@ -10,6 +10,7 @@ export type TwinDogScene = {
 
 type TwinDogSceneOptions = {
   host: HTMLElement;
+  loading?: boolean;
   trackingArea?: HTMLElement;
   trackingMode?: "local" | "page";
   onReady: () => void;
@@ -166,7 +167,7 @@ function featureCenterForReferencedVertices(geometry: THREE.BufferGeometry) {
   return bounds.isEmpty() ? new THREE.Vector3() : bounds.getCenter(new THREE.Vector3());
 }
 
-export function createTwinDogScene({ host, trackingArea = host, trackingMode = "local", onReady, onUnavailable }: TwinDogSceneOptions): TwinDogScene {
+export function createTwinDogScene({ host, loading = false, trackingArea = host, trackingMode = "local", onReady, onUnavailable }: TwinDogSceneOptions): TwinDogScene {
   const onHomepage = trackingMode === "page";
   const pointerArea = onHomepage ? document.documentElement : trackingArea;
   const restPitch = onHomepage ? HOME_REST_PITCH : REST_PITCH;
@@ -177,6 +178,9 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
   let controls: OrbitControls | null = null;
   let model: THREE.Object3D | null = null;
   let pendingFrame: number | null = null;
+  let pendingDelay: number | null = null;
+  let lastLoadingDraw = 0;
+  let lastSpinTime = 0;
   let renderCount = 0;
   let following = false;
   let dragging = false;
@@ -214,12 +218,20 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
 
   function pause() {
     if (pendingFrame !== null) window.cancelAnimationFrame(pendingFrame);
+    if (pendingDelay !== null) window.clearTimeout(pendingDelay);
     pendingFrame = null;
+    pendingDelay = null;
+    lastSpinTime = 0;
     host.dataset.pendingFrame = "0";
   }
 
   function scheduleDraw() {
-    if (!renderer || !model || !canRender() || pendingFrame !== null) return;
+    if (!renderer || !model || !canRender() || pendingFrame !== null || pendingDelay !== null) return;
+    const delay = loading ? 1000 / 24 - (performance.now() - lastLoadingDraw) : 0;
+    if (delay > 1) {
+      pendingDelay = window.setTimeout(() => { pendingDelay = null; scheduleDraw(); }, delay);
+      return;
+    }
     pendingFrame = window.requestAnimationFrame(draw);
     host.dataset.pendingFrame = "1";
   }
@@ -383,6 +395,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
     resizeObserver = null;
     intersectionObserver = null;
     document.removeEventListener("visibilitychange", onVisibilityChange);
+    reducedMotion.removeEventListener("change", onMotionPreferenceChange);
     if (renderer) renderer.domElement.removeEventListener("webglcontextlost", onContextLost);
     pointerArea.removeEventListener("pointerdown", onPointerDown, true);
     pointerArea.removeEventListener("pointerenter", onPointerMove);
@@ -420,6 +433,11 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
     documentVisible = document.visibilityState !== "hidden";
     if (documentVisible) scheduleDraw();
     else pause();
+  }
+
+  function onMotionPreferenceChange() {
+    lastSpinTime = 0;
+    if (loading) scheduleDraw();
   }
 
   function fitCameraToModel(root: THREE.Object3D) {
@@ -588,7 +606,17 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
     host.dataset.pendingFrame = "0";
     if (!renderer || !camera || !scene || !model || !canRender()) return;
 
-    const trackingMoving = updateTracking();
+    const now = performance.now();
+    lastLoadingDraw = now;
+    const spinning = loading && !reducedMotion.matches;
+    if (loading && controls) {
+      controls.autoRotate = spinning;
+      applyingTracking = true;
+      controls.update(lastSpinTime ? Math.min((now - lastSpinTime) / 1000, .1) : 0);
+      applyingTracking = false;
+      lastSpinTime = now;
+    }
+    const trackingMoving = loading ? false : updateTracking();
     const toward = camera.position.clone().sub(new THREE.Vector3(0, 0.1, 0.3)).normalize();
     model.traverse((object) => {
       if (!isMesh(object) || !object.userData.featureCenter) return;
@@ -612,7 +640,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
 
     host.dataset.yaw = String(controls?.getAzimuthalAngle() ?? 0);
     host.dataset.pitch = String(Math.PI / 2 - (controls?.getPolarAngle() ?? Math.PI / 2));
-    if (trackingMoving) scheduleDraw();
+    if (trackingMoving || spinning) scheduleDraw();
     renderCount += 1;
     host.dataset.renderCount = String(renderCount);
     if (modelReady && !readyNotified) {
@@ -628,7 +656,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
     return noOp;
   }
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+  renderer.setPixelRatio(loading ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
   renderer.setClearColor(0, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -644,20 +672,24 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
   controls.target.copy(CAMERA_TARGET);
   controls.enableDamping = false;
   controls.autoRotate = false;
+  if (loading) controls.autoRotateSpeed = 8;
   controls.enableZoom = false;
   controls.enablePan = false;
-  controls.enableRotate = trackingMode === "local";
+  controls.enableRotate = !loading && trackingMode === "local";
   controls.addEventListener("change", onControlsChange);
   controls.addEventListener("start", onDragStart);
   controls.addEventListener("end", onDragEnd);
-  pointerArea.addEventListener("pointerdown", onPointerDown, { passive: true, capture: true });
-  pointerArea.addEventListener("pointerenter", onPointerMove, { passive: true });
-  pointerArea.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
-  pointerArea.addEventListener("pointerleave", onPointerLeave, { passive: true });
+  if (!loading) {
+    pointerArea.addEventListener("pointerdown", onPointerDown, { passive: true, capture: true });
+    pointerArea.addEventListener("pointerenter", onPointerMove, { passive: true });
+    pointerArea.addEventListener("pointermove", onPointerMove, { passive: true, capture: true });
+    pointerArea.addEventListener("pointerleave", onPointerLeave, { passive: true });
+  }
   controls.update();
 
   renderer.domElement.addEventListener("webglcontextlost", onContextLost, { passive: false });
   document.addEventListener("visibilitychange", onVisibilityChange);
+  if (loading) reducedMotion.addEventListener("change", onMotionPreferenceChange);
   resizeObserver = new ResizeObserver(resize);
   resizeObserver.observe(host);
   if ("IntersectionObserver" in window) {
@@ -672,7 +704,7 @@ export function createTwinDogScene({ host, trackingArea = host, trackingMode = "
 
   void (async () => {
     try {
-      const response = await fetch(MODEL_URL, { signal: abort.signal });
+      const response = await fetch(loading ? MODEL_PATH + "blue-earth-dog-loading.glb" : MODEL_URL, { signal: abort.signal });
       if (!response.ok) throw new Error(`Model request failed (${response.status})`);
       const data = await response.arrayBuffer();
       const parsed = await new GLTFLoader().parseAsync(data, MODEL_PATH);
