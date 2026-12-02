@@ -13,7 +13,6 @@ import type { Action, Claim, DealDetail, Evidence, Job, Requirement, Requirement
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
 import { DealProgress } from "@/components/deal-progress";
-import { EvidenceInvestigations } from "@/components/evidence-investigations";
 import { TwinOverview, type TwinPanel } from "@/components/twin-overview";
 import { ContextualActions, getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
 import { displayBusinessText, getDetailNextStep } from "@/lib/deal-presentation";
@@ -609,10 +608,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       onLoadMore={() => void loadMoreHistory()}
       onEvidence={openEvidence}
       onOpenContext={context => { if (context === "commercial") setActiveTab("commercial"); else selectSection(context); }}
-    >
-      {sessionState.session?.capabilities.includes("evidence_investigation") && <EvidenceInvestigations
-        deal={deal} editable={sessionState.session.role !== "viewer"} onChanged={loadDeal} />}
-    </DealProgress> : null}
+    /> : null}
 
     {jobMessage ? <div role="status" className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200/15 bg-teal-300/7 px-4 py-3 text-xs text-teal-50"><span className="flex items-center gap-2"><span className="size-1.5 animate-pulse rounded-full bg-teal-300" />{displayBusinessText(jobMessage) ?? "商机正在更新"}{job?.status ? <span className="text-teal-100/55">· {jobStatusLabel(job.status)}</span> : null}</span>{!nativeEvidence && job?.status === "needs_review" ? <Button tone="quiet" className="min-h-8 px-2.5 py-1.5 text-[11px]" onClick={() => { selectSection("evidence"); window.requestAnimationFrame(() => reveal(reviewRef.current)); }}>查看待复核</Button> : null}</div> : null}
 
