@@ -122,9 +122,13 @@ test("calendar highlights today and uses the available screen height", async ({ 
   const today = grid.locator('button[aria-current="date"]');
   await expect(today).toHaveCount(1);
   const openDay = grid.getByRole("button", { name: /11\/30.*可排程/ });
-  const restDay = grid.getByRole("button", { name: /11\/28.*休息日/ });
+  const pastWeekday = grid.getByRole("button", { name: /11\/26周四/ });
+  const saturday = grid.getByRole("button", { name: /11\/28.*休息日/ });
+  const sundayDay = grid.getByRole("button", { name: /11\/29.*休息日/ });
   const background = (locator: typeof today) => locator.evaluate(element => getComputedStyle(element).backgroundColor);
-  expect(await background(restDay)).not.toBe(await background(openDay));
+  expect(await background(pastWeekday)).toBe(await background(openDay));
+  expect(await background(saturday)).not.toBe(await background(openDay));
+  expect(await background(sundayDay)).toBe(await background(saturday));
   expect(await background(today)).not.toBe(await background(openDay));
   await expect(page.getByText("可排程", { exact: true })).toHaveCount(0);
   const gridBounds = (await grid.boundingBox())!;
@@ -157,6 +161,7 @@ test("calendar highlights today and uses the available screen height", async ({ 
   expect(blockResponse.request().postDataJSON()).toEqual({ day: "2026-11-30", unavailable: true });
   await expect(bookedDelivery).toBeVisible();
   await expect(grid.getByRole("button", { name: /11\/30.*当天不可用/ })).toBeVisible();
+  expect(await background(grid.getByRole("button", { name: /11\/30.*当天不可用/ }))).toBe(await background(pastWeekday));
 
   await day.getByRole("button", { name: "恢复可用", exact: true }).click();
   await expect(day.getByRole("button", { name: "设为不可用", exact: true })).toBeVisible();

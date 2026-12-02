@@ -1441,7 +1441,6 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
           const summary = [confirmed ? `${confirmed} 项验收` : "", held ? `${held} 个暂留时段` : "", status].filter(Boolean).join("，");
           return <button key={day} type="button" aria-current={day === today ? "date" : undefined}
             aria-haspopup="dialog" aria-label={summary ? `${dateLabel}，${summary}` : `${dateLabel}，无排程`} onClick={() => openDay(day)}
-            data-muted={day < today || Boolean(status && status !== "可排程") || undefined}
             className={styles.dayCell}>
             <time dateTime={day} className={styles.dayDate}>{date}</time>
             {bookings.slice(0, 2).map(({ slot, order }) => {

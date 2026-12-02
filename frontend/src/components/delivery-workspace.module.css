@@ -743,15 +743,15 @@
   outline-offset: -2px;
 }
 
-.dayCell[data-muted="true"]:not([aria-current="date"]) {
+.dayCell:is(:nth-child(7n + 6), :nth-child(7n)):not([aria-current="date"]) {
   background: rgb(176 185 198 / 0.06);
 }
 
-.dayCell[data-muted="true"]:not([aria-current="date"]):hover {
+.dayCell:is(:nth-child(7n + 6), :nth-child(7n)):not([aria-current="date"]):hover {
   background: rgb(176 185 198 / 0.12);
 }
 
-.dayCell[data-muted="true"] .dayDate {
+.dayCell:is(:nth-child(7n + 6), :nth-child(7n)) .dayDate {
   color: #a1a9b6;
 }
 
@@ -784,7 +784,7 @@
 }
 
 .outsideMonth, .outsideMonth:hover {
-  background: color-mix(in srgb, var(--field) 42%, transparent);
+  background: transparent;
   color: var(--muted);
   opacity: .65;
   cursor: default;
