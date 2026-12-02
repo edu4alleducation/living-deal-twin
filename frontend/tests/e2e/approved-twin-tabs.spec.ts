@@ -107,6 +107,20 @@ test.beforeEach(async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
+async function chooseReceipt(page: Page, filename: string) {
+  const arrival = page.getByRole("region", { name: "到货详情", exact: true });
+  const add = arrival.getByRole("button", { name: "添加签收文件", exact: true });
+  const replace = arrival.getByRole("button", { name: "更换", exact: true });
+  if (!await add.isVisible() && !await replace.isVisible()) {
+    await arrival.getByRole("button", { name: "编辑到货签收", exact: true }).click();
+  }
+  await (await replace.isVisible() ? replace : add).click();
+  const picker = page.getByRole("dialog", { name: "选择签收文件", exact: true });
+  await expect(picker.getByRole("button", { name: /买方确认\.pdf/ })).toHaveCount(0);
+  await picker.getByRole("button", { name: filename, exact: true }).click();
+  await expect(picker).toBeHidden();
+}
+
 test("quotation selects task details, preserves risk decisions and uses clear controls", async ({ page }, testInfo) => {
   const { deal } = await scenario(page, "quotation");
   await page.goto(`/twins/${dealId}?view=delivery`);
@@ -196,6 +210,7 @@ test("delivery keeps only its active issue amber and opens recovery in a drawer"
   for (const dot of await milestones.locator('[data-state="future"] [data-progress-dot]').all()) await expect(dot).toHaveCSS("box-shadow", "none");
   await expect(panel.getByText(/原验收时段暂留|替代验收安排|验收安排待确认/)).toBeVisible();
   await panel.getByRole("button", { name: "查看验收详情", exact: true }).click();
+  await panel.getByRole("button", { name: "编辑验收详情", exact: true }).click();
   await panel.getByRole("button", { name: "处理验收安排", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "验收排程", exact: true });
   await expect(drawer.locator("#shared-bench-calendar")).toBeVisible();
@@ -371,18 +386,17 @@ test("delivery stage details stay inline and completion waits for human receipt 
   await expect(arrival).toContainText("12月5日 14:00");
   await expect(panel.getByRole("region", { name: "发运详情", exact: true })).toHaveCount(0);
   await expect(arrival.getByRole("button", { name: "确认交付完成", exact: true })).toHaveCount(0);
-  const selection = arrival.getByLabel("签收文件", { exact: true });
-  await expect(selection.locator('option[value="buyer-confirmation"]')).toHaveCount(0);
-  await selection.selectOption("pending-receipt");
+  await expect(arrival.getByLabel("签收文件", { exact: true })).toHaveCount(0);
+  await chooseReceipt(page, "待复核签收.pdf");
   await expect(confirm).toBeDisabled();
   await expect(arrival.getByText("该文件待有权限的成员复核。", { exact: true })).toBeVisible();
-  await selection.selectOption("partial-receipt");
+  await chooseReceipt(page, "部分签收.pdf");
   await arrival.getByLabel("交付确认依据", { exact: true }).fill("核对全部实收数量及日期。");
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(footer.getByRole("alert")).toContainText("签收数量未覆盖全部订单。");
   expect(completeAttempts).toBe(1);
-  await selection.selectOption("final-receipt");
+  await chooseReceipt(page, "全量签收.pdf");
   await page.screenshot({ path: testInfo.outputPath("07-arrival-receipt.png") });
   await confirm.click();
   await expect(page.getByRole("link", { name: "下载签收单", exact: true })).toBeVisible();
@@ -401,10 +415,142 @@ test("future delivery milestones cannot be manually completed", async ({ page })
   await page.route("**/delivery/complete", route => { writes += 1; return route.abort(); });
   await page.goto(`/twins/${dealId}?view=delivery`);
   await page.getByRole("button", { name: "查看到货详情", exact: true }).click();
-  await page.getByLabel("签收文件", { exact: true }).selectOption("accepted-receipt");
+  await chooseReceipt(page, "签收单.pdf");
   await page.getByLabel("交付确认依据", { exact: true }).fill("已核对签收单。");
   await expect(page.getByRole("button", { name: "确认交付完成", exact: true })).toBeDisabled();
   expect(writes).toBe(0);
+});
+
+test("stage pencils keep edits scoped and stage changes discard the editor", async ({ page }, testInfo) => {
+  const { delivery, order } = await scenario(page, "delivery", true);
+  let edited: Schemas["DeliveryPlanEdit"] | undefined;
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}/delivery`, route => {
+    if (route.request().method() === "PUT") edited = route.request().postDataJSON();
+    return route.fulfill({ json: delivery });
+  });
+  await page.goto(`/twins/${dealId}?view=delivery`);
+  const panel = page.getByRole("region", { name: "验收与交付安排", exact: true });
+  await expect(panel.getByRole("button", { name: "编辑期限", exact: true })).toHaveCount(0);
+  for (const title of ["验收", "发运", "到货"]) {
+    await panel.getByRole("button", { name: `查看${title}详情`, exact: true }).dblclick();
+    await expect(panel.locator("form")).toHaveCount(0);
+  }
+  await panel.getByRole("button", { name: "查看发运详情", exact: true }).click();
+  const dispatch = panel.getByRole("region", { name: "发运详情", exact: true });
+  await dispatch.getByRole("button", { name: "编辑发运详情", exact: true }).click();
+  await expect(dispatch.getByLabel("可开始验收", { exact: true })).toHaveCount(0);
+  await expect(dispatch.getByLabel("买方到货期限", { exact: true })).toHaveCount(0);
+  await dispatch.getByLabel("运输方式", { exact: true }).fill("专车运输");
+  await dispatch.getByLabel("预计运输时长（小时）", { exact: true }).fill("24");
+  await page.screenshot({ path: testInfo.outputPath("09-scoped-transport-editor.png") });
+  await dispatch.getByRole("button", { name: "保存", exact: true }).click();
+  await expect.poll(() => edited).toMatchObject({ base_revision: 8, inputs: {
+    ready_at: order.record.inputs!.ready_at, due_at: order.record.inputs!.due_at,
+    test_minutes: 120, release_minutes: 120, freight: [{ label: "专车运输" }],
+  } });
+  expect(Date.parse(edited!.inputs.freight[0].arrival) - Date.parse(edited!.inputs.freight[0].departure)).toBe(24 * 3600_000);
+  await dispatch.getByRole("button", { name: "编辑发运详情", exact: true }).click();
+  await panel.getByRole("button", { name: "查看验收详情", exact: true }).click();
+  await expect(panel.locator("form")).toHaveCount(0);
+  await panel.getByRole("button", { name: "查看发运详情", exact: true }).click();
+  await expect(panel.locator("form")).toHaveCount(0);
+  await panel.getByRole("button", { name: "查看到货详情", exact: true }).click();
+  await panel.getByRole("button", { name: "编辑到货签收", exact: true }).click();
+  await expect(panel.getByLabel("买方到货期限", { exact: true })).toBeVisible();
+  await expect(panel.getByLabel("运输方式", { exact: true })).toHaveCount(0);
+  await panel.getByRole("button", { name: "查看验收详情", exact: true }).click();
+  await panel.getByRole("button", { name: "查看到货详情", exact: true }).click();
+  await expect(panel.getByLabel("买方到货期限", { exact: true })).toHaveCount(0);
+});
+
+test("receipt picker uses real library files and desktop uploads without bypassing review", async ({ page }, testInfo) => {
+  // All endpoints in this journey are local test doubles; no shared database writes.
+  await page.route("**/api/v1/**", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
+  });
+  const { deal, delivery, order } = await scenario(page, "delivery", true);
+  let uploaded = false;
+  let uploadCount = 0;
+  let fileReads = 0;
+  let libraryAttempts = 0;
+  const storedId = "stored-receipt";
+  const docId = "uploaded-receipt";
+  const nativeDeal = () => ({ ...deal, documents: uploaded ? [{
+    id: docId, filename: "receipt.pdf", review_state: "pending", reference_id: null, units: null,
+    provenance: { source_snapshot_id: docId, source_system: "upload", retrieved_at: at(2, "12:00"), provenance: "provided" },
+    size_bytes: 60, created_at: at(2, "12:00"),
+  }] : [] });
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}`, route => route.fulfill({ json: nativeDeal(), headers: { "x-data-source": "backend" } }));
+  const currentDelivery = { ...delivery, record: { ...delivery.record, order: { ...delivery.record.order!, confirmation_document_id: "buyer-confirmation" } } };
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: currentDelivery }));
+  await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: { slots: [], orders: [{ ...order, record: currentDelivery.record }] } }));
+  await page.route(url => url.pathname === "/api/v1/files", route => {
+    libraryAttempts += 1;
+    if (libraryAttempts === 1) return route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "文件库暂时不可用" } } });
+    return route.fulfill({ json: { folders: [], files: [{ id: storedId, filename: "receipt.pdf", folder_id: null, links: [], assessment: null, created_at: at(2, "12:00") }] } });
+  });
+  const pdf = "%PDF-1.4\n% isolated receipt fixture\n%%EOF";
+  await page.route(`**/api/v1/files/${storedId}/download`, route => {
+    fileReads += 1;
+    return route.fulfill({ contentType: "application/pdf", body: pdf });
+  });
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}/documents`, route => {
+    uploadCount += 1;
+    expect(route.request().postDataBuffer()?.toString()).toContain(pdf);
+    uploaded = true;
+    return route.fulfill({ json: { job_id: "receipt-upload", deal: nativeDeal(), result_revision: 9 } });
+  });
+  await page.route("**/api/v1/jobs/receipt-upload", route => route.fulfill({ json: { id: "receipt-upload", deal_id: dealId, document_id: docId, status: "needs_review" }, headers: { "x-data-source": "backend" } }));
+  await page.goto(`/twins/${dealId}?view=delivery`);
+  await page.getByRole("button", { name: "查看到货详情", exact: true }).click();
+  await page.getByRole("button", { name: "编辑到货签收", exact: true }).click();
+  const add = page.getByRole("button", { name: "添加签收文件", exact: true });
+  expect((await add.boundingBox())!.width).toBeLessThan(240);
+  await add.click();
+  const picker = page.getByRole("dialog", { name: "选择签收文件", exact: true });
+  await picker.getByRole("button", { name: "从知球文件库选择", exact: true }).click();
+  await expect(picker.getByRole("alert")).toContainText("文件库暂时不可用");
+  await picker.getByRole("button", { name: "重试", exact: true }).click();
+  const pickerBox = (await picker.boundingBox())!;
+  expect(Math.abs(pickerBox.x + pickerBox.width / 2 - 1463 / 2)).toBeLessThan(2);
+  await page.screenshot({ path: testInfo.outputPath("10a-receipt-file-picker.png") });
+  await picker.getByRole("button", { name: "receipt.pdf", exact: true }).click();
+  await expect(picker).toBeHidden();
+  const arrival = page.getByRole("region", { name: "到货详情", exact: true });
+  await expect(arrival.getByText("receipt.pdf", { exact: true })).toBeVisible();
+  await expect(arrival.getByRole("button", { name: "采纳文件", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认交付完成", exact: true })).toBeDisabled();
+  expect(fileReads).toBe(1);
+  expect(uploadCount).toBe(1);
+  await arrival.getByRole("button", { name: "更换", exact: true }).click();
+  const chooserPromise = page.waitForEvent("filechooser");
+  await picker.getByRole("button", { name: "从电脑上传", exact: true }).click();
+  await (await chooserPromise).setFiles({ name: "receipt.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf) });
+  await expect.poll(() => uploadCount).toBe(2);
+  await expect(arrival.getByRole("button", { name: "采纳文件", exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("10-receipt-review.png") });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await arrival.getByRole("button", { name: "更换", exact: true }).click();
+  const mobileBox = (await picker.boundingBox())!;
+  expect(mobileBox.x).toBeGreaterThanOrEqual(0);
+  expect(mobileBox.x + mobileBox.width).toBeLessThanOrEqual(390);
+  await picker.getByRole("button", { name: "关闭", exact: true }).click();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("archived delivery retains facts without exposing stage editing", async ({ page }) => {
+  const { deal } = await scenario(page, "delivery", true);
+  await page.route(url => url.pathname === `/api/v1/deals/${dealId}`, route => route.fulfill({ json: { ...deal, status: "archived" } }));
+  await page.goto(`/twins/${dealId}?view=delivery`);
+  const panel = page.getByRole("region", { name: "验收与交付安排", exact: true });
+  await panel.getByRole("button", { name: "查看发运详情", exact: true }).click();
+  await expect(panel.getByRole("region", { name: "发运详情", exact: true })).toContainText("常规运输");
+  await expect(panel.getByRole("button", { name: "编辑发运详情", exact: true })).toHaveCount(0);
+  await panel.getByRole("button", { name: "查看到货详情", exact: true }).click();
+  await expect(panel.getByRole("button", { name: "编辑到货签收", exact: true })).toBeDisabled();
+  await expect(panel.locator("form")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "确认交付完成", exact: true })).toBeDisabled();
 });
 
 test("identity PDF upload keeps the required review fields and submits the recorded decision", async ({ page }) => {

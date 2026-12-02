@@ -121,6 +121,23 @@ const uncachedProductApi = {
         request<WorkspaceFileList>("/files" + query({ folder_id: folderId })),
     getWorkspaceFile: (fileId: string) =>
         request<WorkspaceFile>(`/files/${id(fileId)}`),
+    async readWorkspacePdf(file: Pick<WorkspaceFile, "id" | "filename">): Promise<File> {
+        let response: Response;
+        try {
+            response = await fetch(`/api/v1/files/${id(file.id)}/download`, {
+                credentials: "same-origin", cache: "no-store", headers: { Accept: "application/pdf" },
+                signal: AbortSignal.timeout(readResponseTimeoutMs),
+            });
+        } catch {
+            throw new ApiError(0, "network_unavailable", "暂时无法读取文件，请重试。");
+        }
+        if (!response.ok) {
+            const payload = await response.json().catch(() => null);
+            throw new ApiError(response.status, payload?.error?.code ?? "file_unavailable", payload?.error?.message ?? "此文件暂时无法读取，请重新选择。");
+        }
+        const content = await response.blob();
+        return new File([content], file.filename, { type: "application/pdf" });
+    },
     getWorkspaceFolderPath: (folderId: string) =>
         request<WorkspaceFolder[]>(`/files/folders/${id(folderId)}/path`),
     listCompanyWorkspaceFiles: (companyId: string, category?: CompanyFileCategory) =>

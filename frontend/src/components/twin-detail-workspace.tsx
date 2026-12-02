@@ -63,6 +63,8 @@ type TwinDetailProps = {
   initialRelease?: number;
 };
 
+type UploadRequest = { actionId?: string; requirementId?: string; feishu?: boolean; deliveryReceipt?: boolean };
+
 export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
@@ -109,7 +111,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const [evidenceLoading, setEvidenceLoading] = useState(false);
   const [evidenceError, setEvidenceError] = useState<string | null>(null);
   const [reviewDocumentId, setReviewDocumentId] = useState<string | null>(null);
-  const uploadIntent = useRef<{ actionId?: string; requirementId?: string; feishu?: boolean; deliveryReceipt?: boolean } | null>(null);
+  const uploadIntent = useRef<UploadRequest | null>(null);
   const evidenceRequest = useRef(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const panelRef = useRef<HTMLElement>(null);
@@ -392,26 +394,36 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     fileInputRef.current?.click();
   }
 
+  async function refreshDeliveryPlan() {
+    const [nextSchedule, nextDelivery] = await Promise.all([productApi.getSchedule(), productApi.getDelivery(dealId)]);
+    setSchedule(nextSchedule);
+    deliveryCase.setData(nextDelivery);
+    await loadDeal();
+  }
+
   async function onFileSelected(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     const intent = uploadIntent.current;
     event.target.value = "";
     uploadIntent.current = null;
-    if (!file || !deal || !intent || busyAction || saving) return;
-    if (file.size === 0 || (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"))) {
-      setToast("请选择有效的 PDF 文件。");
-      return;
-    }
-    if (nativeEvidence && file.size > 3 * 1024 * 1024) {
-      setToast("请选择 3 MB 以内的 PDF 文件。");
-      return;
-    }
+    if (file && intent) await submitFile(() => Promise.resolve(file), intent);
+  }
+
+  async function submitFile(resolveFile: () => Promise<File>, intent: UploadRequest) {
+    if (!deal || busyAction || saving || !sessionState.session?.capabilities.includes("evidence_upload") || !deal.allowed_commands.includes("upload_evidence")) return false;
 
     setBusyAction(intent.requirementId ?? intent.actionId ?? "evidence-upload");
     setError(null);
     setJob(null);
     setJobMessage("正在上传 PDF…");
     try {
+      const file = await resolveFile();
+      if (file.size === 0 || (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf"))) {
+        throw new ApiError(422, "invalid_pdf", "请选择有效的 PDF 文件。");
+      }
+      if (nativeEvidence && file.size > 3 * 1024 * 1024) {
+        throw new ApiError(422, "file_too_large", "请选择 3 MB 以内的 PDF 文件。");
+      }
       if (intent.requirementId) {
         setJobMessage("正在上传并核验 PDF…");
         const updated = await productApi.evaluateRequirementDocument(deal.id, intent.requirementId, deal.revision, file);
@@ -419,7 +431,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         const finding = updated.findings.find(item => item.is_current && item.requirement_id === intent.requirementId);
         setToast(displayBusinessText(finding?.explanation) ?? "文件核验已完成。");
         setJobMessage(null);
-        return;
+        return true;
       }
       if (intent.feishu) {
         const { job_id: jobId } = await productApi.submitFeishuEvidence(deal.id, file);
@@ -433,13 +445,13 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
             if (receipt.status === "checked") setToast(receipt.message || "核验已完成。");
             else setError(receipt.message || "文件未通过核验。");
             setJobMessage(null);
-            return;
+            return true;
           }
           await new Promise<void>((resolve) => window.setTimeout(resolve, 2000));
         }
         setJobMessage(null);
         setToast("文件仍在后台核验。完成后会通知原飞书讨论。");
-        return;
+        return true;
       }
       const accepted = await productApi.uploadDocument({
         subject: { type: "deal", id: deal.id, base_revision: deal.revision },
@@ -448,9 +460,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       });
       await pollJob(accepted.job_id, intent.deliveryReceipt ? "PDF 已上传，可在到货详情中复核。" : nativeEvidence ? "PDF 已上传，处理结果可在证据档案中查看。" : undefined, intent.deliveryReceipt);
       if (nativeEvidence && !intent.deliveryReceipt) selectSection("evidence");
+      return true;
     } catch (reason) {
       setError(apiMessage(reason, "文件上传未能完成。"));
       setJobMessage(null);
+      return false;
     } finally {
       setBusyAction(null);
     }
@@ -599,10 +613,15 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         </div> : null}
         <DeliveryCompletion dealId={deal.id} state={deliveryCase} documents={deal.documents}
           orders={schedule ? deliveryOrders : undefined} readOnly={deal.status === "archived"}
+          order={currentOrder} refreshSchedule={refreshDeliveryPlan}
           canUpload={Boolean(nativeEvidence && sessionState.session?.capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence"))}
           canReview={Boolean(nativeEvidence && sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))}
           busyAction={busyAction} reviewDocumentId={reviewDocumentId}
           onUpload={() => beginUpload(undefined, false, undefined, true)} onDocument={openDocument}
+          onStoredFile={async file => {
+            const submitted = await submitFile(() => productApi.readWorkspacePdf(file), { deliveryReceipt: true });
+            if (!submitted) throw new ApiError(422, "receipt_file_not_added", "签收文件未能添加，请检查提示后重试。");
+          }}
           onReviewDocument={(id, decision, referenceId, units, reason) => reviewDocument(id, decision, referenceId, units, reason, true)}
           onTransition={() => { void loadDeal(); }}>
           {({ arrivalContent, footer }) => <>
@@ -613,7 +632,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
                 arrivalContent={arrivalContent}
                 onEvidence={id => { void openEvidence(id); }}
                 actorNames={Object.fromEntries((history?.items ?? []).filter(item => item.actor_id && item.actor_display_name).map(item => [item.actor_id!, item.actor_display_name!]))}
-                refresh={async () => setSchedule(await productApi.getSchedule())}
+                refresh={refreshDeliveryPlan}
                 onShowCalendar={(mode = "day", date) => setCalendarRequest({ mode, date })} />}
             {footer}
           </>}

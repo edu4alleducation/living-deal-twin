@@ -15,49 +15,62 @@
   gap: 18px;
 }
 
-.title {
-  margin: 0;
-  color: #f1f6ff;
-  font-size: 16px;
-  font-weight: 500;
-  line-height: 1.35;
-}
-
-.description {
-  max-width: 680px;
-  margin: 6px 0 0;
-  color: #aabbd1;
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-.uploadButton {
-  display: inline-flex;
-  flex: 0 0 auto;
+.titleLine {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: center;
+  justify-content: start;
   gap: 7px;
-  min-height: 34px;
-  padding: 7px 11px;
-  border: 1px dashed #77c8ff70;
-  border-radius: 7px;
-  background: transparent;
-  color: #8ed5ff;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
 }
 
-.uploadButton:hover:not(:disabled),
-.uploadButton:focus-visible {
+.editButton {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid #8ab3d530;
+  border-radius: 6px;
+  background: #ffffff06;
+  color: #9ec9e8;
+  cursor: pointer;
+}
+
+.editButton:hover:not(:disabled),
+.editButton:focus-visible {
   border-color: #9fddff;
+  background: #8ed5ff12;
   color: #d8f1ff;
   outline: none;
 }
 
-.uploadButton:disabled {
+.editButton[aria-expanded="true"] {
+  border-color: #77c8ff70;
+  background: #8ed5ff14;
+  color: #d8f1ff;
+}
+
+.editButton:disabled {
   cursor: not-allowed;
   opacity: .45;
+}
+
+.title {
+  margin: 0;
+  color: #f1f6ff;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.description {
+  flex-basis: 100%;
+  max-width: 680px;
+  margin: 0;
+  color: #aabbd1;
+  font-size: 13px;
+  line-height: 1.55;
 }
 
 .fieldGroup {
@@ -76,6 +89,23 @@
   gap: 10px;
   color: #aabbd1;
   font-size: 12px;
+}
+
+.documentName {
+  min-width: 0;
+  max-width: min(520px, 100%);
+  overflow: hidden;
+  color: #e1ebf8;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.editPanel {
+  display: grid;
+  gap: 16px;
+  max-width: 680px;
+  padding: 14px 0 2px 12px;
+  border-left: 1px solid #8ab3d52e;
 }
 
 .documentLink {
@@ -166,9 +196,5 @@
   .contentHeading {
     display: grid;
     gap: 12px;
-  }
-
-  .uploadButton {
-    width: fit-content;
   }
 }

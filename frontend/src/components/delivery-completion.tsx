@@ -7,7 +7,11 @@ import { Button, fieldClass, Icon } from "@/components/ui";
 import type { components } from "@/lib/generated/api";
 import { ApiError, invalidateApiRead, productApi } from "@/lib/product-api/client";
 import type { DocumentSummary } from "@/lib/product-api/types";
+import type { WorkspaceFile } from "@/lib/product-api/workspace-files";
 import type { useDeliveryCase } from "@/components/delivery-workspace";
+
+import { DeliveryStageEditor } from "./delivery-stage-editor";
+import { DeliveryReceiptPicker } from "./delivery-receipt-picker";
 
 import styles from "./delivery-completion.module.css";
 
@@ -30,8 +34,11 @@ export type DeliveryCompletionProps = {
   canReview?: boolean;
   canUpload?: boolean;
   reviewDocumentId?: string | null;
+  order?: Order;
+  refreshSchedule?: () => Promise<void>;
   onTransition: () => void;
   onUpload?: () => void;
+  onStoredFile?: (file: WorkspaceFile) => Promise<void>;
   onDocument?: (versionId: string) => void;
   onReviewDocument?: (
     documentId: string,
@@ -60,6 +67,177 @@ function orderMilestones(order: Order) {
   return [assignment.test_end, assignment.freight.departure, assignment.freight.arrival];
 }
 
+type ArrivalControlsProps = {
+  documents: DocumentSummary[];
+  selectedReceiptId: string;
+  selectedReceipt?: DocumentSummary;
+  linkedConfirmationId: string | null;
+  confirmationId: string;
+  selectedConfirmationId?: string;
+  needsConfirmation: boolean;
+  receiptReason: string;
+  reviewReason: string;
+  canWrite: boolean;
+  reviewAllowed: boolean;
+  uploadAllowed: boolean;
+  readOnly: boolean;
+  effectiveBusy: boolean;
+  reviewBusy: boolean;
+  onSelectReceipt: (documentId: string) => void;
+  onConfirmationChange: (documentId: string) => void;
+  onReceiptReasonChange: (value: string) => void;
+  onReviewReasonChange: (value: string) => void;
+  onReview: (decision: ReviewDecision) => void;
+  onUpload?: () => void;
+  onStoredFile?: (file: WorkspaceFile) => Promise<void>;
+  onDocument?: (versionId: string) => void;
+  order?: Order;
+  refreshSchedule?: () => Promise<void>;
+};
+
+function ArrivalControls({
+  documents,
+  selectedReceiptId,
+  selectedReceipt,
+  linkedConfirmationId,
+  confirmationId,
+  selectedConfirmationId,
+  needsConfirmation,
+  receiptReason,
+  reviewReason,
+  canWrite,
+  reviewAllowed,
+  uploadAllowed,
+  readOnly,
+  effectiveBusy,
+  reviewBusy,
+  onSelectReceipt,
+  onConfirmationChange,
+  onReceiptReasonChange,
+  onReviewReasonChange,
+  onReview,
+  onUpload,
+  onStoredFile,
+  onDocument,
+  order,
+  refreshSchedule,
+}: ArrivalControlsProps) {
+  const [editing, setEditing] = useState(false);
+  const editingAllowed = canWrite || reviewAllowed;
+  const receiptFileName = selectedReceipt?.title || selectedReceipt?.latest_version.file_name || "未选择签收文件";
+
+  return <section className={styles.arrivalContent} aria-labelledby="delivery-arrival-heading">
+    <div className={styles.contentHeading}>
+      <div className={styles.titleLine}>
+        <h3 id="delivery-arrival-heading" className={styles.title}>到货签收</h3>
+        <button
+          type="button"
+          className={styles.editButton}
+          aria-label="编辑到货签收"
+          title="编辑到货签收"
+          aria-expanded={editing}
+          disabled={!editingAllowed || effectiveBusy}
+          onClick={() => setEditing(value => !value)}
+        ><Icon name="pencil" size={14} /></button>
+        <p className={styles.description}>签收单须覆盖本单全部型号及实收数量。</p>
+      </div>
+    </div>
+
+    <div className={styles.documentMeta} aria-label="当前签收文件">
+      <Icon name="file" size={15} />
+      <span className={styles.documentName}>{receiptFileName}</span>
+      {selectedReceipt ? <span>{documentStateLabel(selectedReceipt.review_state)}</span> : null}
+      {selectedReceipt && onDocument ? <button
+        type="button"
+        className={styles.documentLink}
+        disabled={effectiveBusy}
+        onClick={() => onDocument(selectedReceipt.latest_version.id)}
+      >下载原文件</button> : null}
+    </div>
+
+    {editing ? <div className={styles.editPanel}>
+      <DeliveryReceiptPicker
+        documents={documents}
+        selectedReceiptId={selectedReceiptId}
+        confirmationDocumentId={linkedConfirmationId}
+        selectedConfirmationId={selectedConfirmationId}
+        canSelectExisting={canWrite}
+        uploadAllowed={uploadAllowed}
+        disabled={effectiveBusy || readOnly}
+        onSelectExisting={onSelectReceipt}
+        onUpload={onUpload}
+        onStoredFile={onStoredFile}
+      />
+
+      {selectedReceipt?.review_state === "pending" ? reviewAllowed ? <div className={styles.reviewTools} aria-label={`复核 ${selectedReceipt.title}`}>
+        <label htmlFor="delivery-review-reason">复核备注（可选）</label>
+        <textarea
+          id="delivery-review-reason"
+          className={fieldClass()}
+          rows={2}
+          maxLength={1000}
+          value={reviewReason}
+          disabled={effectiveBusy || readOnly || !reviewAllowed}
+          onChange={event => onReviewReasonChange(event.target.value)}
+        />
+        <div className={styles.reviewActions}>
+          <Button
+            type="button"
+            className="min-h-8 px-3 py-1.5 text-xs"
+            disabled={effectiveBusy || reviewBusy}
+            onClick={() => onReview("accept")}
+          ><Icon name="check" size={14} />采纳文件</Button>
+          <Button
+            type="button"
+            tone="danger"
+            className="min-h-8 px-3 py-1.5 text-xs"
+            disabled={effectiveBusy || reviewBusy}
+            onClick={() => onReview("reject")}
+          >拒绝文件</Button>
+        </div>
+      </div> : <p className={styles.muted}>该文件待有权限的成员复核。</p> : null}
+      {selectedReceipt?.review_state === "rejected" ? <p className={styles.muted}>此文件已拒绝，请选择其他签收 PDF。</p> : null}
+
+      {needsConfirmation ? <div className={styles.fieldGroup}>
+        <label htmlFor="delivery-confirmation">已审核的买方确认单</label>
+        <select
+          id="delivery-confirmation"
+          className={fieldClass()}
+          value={confirmationId}
+          disabled={effectiveBusy || readOnly || !canWrite}
+          onChange={event => onConfirmationChange(event.target.value)}
+        >
+          <option value="">选择买方确认 PDF</option>
+          {documents.filter(document => document.review_state === "accepted" && document.id !== selectedReceiptId).map(document => <option key={document.id} value={document.id}>
+            {document.title}
+          </option>)}
+        </select>
+      </div> : null}
+
+      <div className={styles.fieldGroup}>
+        <label htmlFor="delivery-reason">交付确认依据</label>
+        <textarea
+          id="delivery-reason"
+          className={fieldClass()}
+          rows={2}
+          maxLength={500}
+          value={receiptReason}
+          placeholder="说明已核对的订单、签收数量和日期"
+          disabled={effectiveBusy || readOnly || !canWrite}
+          onChange={event => onReceiptReasonChange(event.target.value)}
+        />
+      </div>
+
+      {order && refreshSchedule && canWrite ? <DeliveryStageEditor
+        scope="arrival"
+        order={order}
+        close={() => setEditing(false)}
+        refresh={refreshSchedule}
+      /> : null}
+    </div> : null}
+  </section>;
+}
+
 export function DeliveryCompletion({
   dealId,
   state,
@@ -69,8 +247,11 @@ export function DeliveryCompletion({
   canReview = false,
   canUpload = false,
   reviewDocumentId = null,
+  order,
+  refreshSchedule,
   onTransition,
   onUpload,
+  onStoredFile,
   onDocument,
   onReviewDocument,
   busyAction = null,
@@ -216,108 +397,43 @@ export function DeliveryCompletion({
     }
   }
 
-  const arrivalContent = <section className={styles.arrivalContent} aria-labelledby="delivery-arrival-heading">
-    <div className={styles.contentHeading}>
-      <div>
-        <h3 id="delivery-arrival-heading" className={styles.title}>到货签收</h3>
-        <p className={styles.description}>签收单须覆盖本单全部型号及实收数量。</p>
-      </div>
-      {onUpload ? <button
-        type="button"
-        className={styles.uploadButton}
-        disabled={!uploadAllowed || effectiveBusy}
-        onClick={onUpload}
-      >＋ 上传 PDF</button> : null}
-    </div>
-
-    <div className={styles.fieldGroup}>
-      <label htmlFor="delivery-receipt">签收文件</label>
-      <select
-        id="delivery-receipt"
-        className={fieldClass()}
-        value={selectedReceiptId}
-        disabled={effectiveBusy || readOnly || !canWrite}
-        onChange={event => {
-          setReceiptId(event.target.value);
-          setDismissedReviewDocumentId(reviewDocumentId);
-          setCompletionError("");
-        }}
-      >
-        <option value="">选择签收 PDF</option>
-        {documents.filter(document => document.id !== linkedConfirmationId && document.id !== selectedConfirmation?.id).map(document => <option key={document.id} value={document.id}>
-          {document.title} · {documentStateLabel(document.review_state)}
-        </option>)}
-      </select>
-    </div>
-
-    {selectedReceipt ? <div className={styles.documentMeta}>
-      <span>{documentStateLabel(selectedReceipt.review_state)}</span>
-      {onDocument ? <button
-        type="button"
-        className={styles.documentLink}
-        onClick={() => onDocument(selectedReceipt.latest_version.id)}
-      >下载原文件</button> : null}
-    </div> : null}
-
-    {selectedReceipt?.review_state === "pending" ? reviewAllowed ? <div className={styles.reviewTools} aria-label={`复核 ${selectedReceipt.title}`}>
-      <label htmlFor="delivery-review-reason">复核备注（可选）</label>
-      <textarea
-        id="delivery-review-reason"
-        className={fieldClass()}
-        rows={2}
-        maxLength={1000}
-        value={reviewReason}
-        disabled={effectiveBusy || readOnly || !canReview}
-        onChange={event => setReviewReason(event.target.value)}
-      />
-      <div className={styles.reviewActions}>
-        <Button
-          type="button"
-          className="min-h-8 px-3 py-1.5 text-xs"
-          disabled={effectiveBusy}
-          onClick={() => void reviewSelectedDocument("accept")}
-        ><Icon name="check" size={14} />采纳文件</Button>
-        <Button
-          type="button"
-          tone="danger"
-          className="min-h-8 px-3 py-1.5 text-xs"
-          disabled={effectiveBusy}
-          onClick={() => void reviewSelectedDocument("reject")}
-        >拒绝文件</Button>
-      </div>
-    </div> : <p className={styles.muted}>该文件待有权限的成员复核。</p> : null}
-    {selectedReceipt?.review_state === "rejected" ? <p className={styles.muted}>此文件已拒绝，请选择其他签收 PDF。</p> : null}
-
-    {needsConfirmation ? <div className={styles.fieldGroup}>
-      <label htmlFor="delivery-confirmation">已审核的买方确认单</label>
-      <select
-        id="delivery-confirmation"
-        className={fieldClass()}
-        value={confirmationId}
-        disabled={effectiveBusy || readOnly || !canWrite}
-        onChange={event => setConfirmationId(event.target.value)}
-      >
-        <option value="">选择买方确认 PDF</option>
-        {acceptedDocuments.filter(document => document.id !== selectedReceiptId).map(document => <option key={document.id} value={document.id}>
-          {document.title}
-        </option>)}
-      </select>
-    </div> : null}
-
-    <div className={styles.fieldGroup}>
-      <label htmlFor="delivery-reason">交付确认依据</label>
-      <textarea
-        id="delivery-reason"
-        className={fieldClass()}
-        rows={2}
-        maxLength={500}
-        value={receiptReason}
-        placeholder="说明已核对的订单、签收数量和日期"
-        disabled={effectiveBusy || readOnly || !canWrite}
-        onChange={event => setReceiptReason(event.target.value)}
-      />
-    </div>
-  </section>;
+  const arrivalContent = <ArrivalControls
+    documents={documents}
+    selectedReceiptId={selectedReceiptId}
+    selectedReceipt={selectedReceipt}
+    linkedConfirmationId={linkedConfirmationId}
+    confirmationId={confirmationId}
+    selectedConfirmationId={selectedConfirmation?.id}
+    needsConfirmation={needsConfirmation}
+    receiptReason={receiptReason}
+    reviewReason={reviewReason}
+    canWrite={canWrite}
+    reviewAllowed={reviewAllowed}
+    uploadAllowed={uploadAllowed}
+    readOnly={readOnly}
+    effectiveBusy={effectiveBusy}
+    reviewBusy={reviewBusy}
+    onSelectReceipt={documentId => {
+      setReceiptId(documentId);
+      setDismissedReviewDocumentId(reviewDocumentId);
+      setCompletionError("");
+    }}
+    onConfirmationChange={value => {
+      setConfirmationId(value);
+      setCompletionError("");
+    }}
+    onReceiptReasonChange={value => {
+      setReceiptReason(value);
+      setCompletionError("");
+    }}
+    onReviewReasonChange={setReviewReason}
+    onReview={decision => { void reviewSelectedDocument(decision); }}
+    onUpload={onUpload}
+    onStoredFile={onStoredFile}
+    onDocument={onDocument}
+    order={order}
+    refreshSchedule={refreshSchedule}
+  />;
 
   const footer = <footer className={styles.footer} aria-label="交付完成">
     <Button
