@@ -15,7 +15,7 @@ async function snapshot(page: Page): Promise<DealDetail> {
 }
 
 async function warmTwin(page: Page) {
-  await page.goto(`/twins/${dealId}?view=overview`);
+  await page.goto(`/twins/${dealId}`);
   await expect(page.getByRole("heading", { name: "P100 工业泵 · 德国供货合作", exact: true })).toBeVisible();
 }
 
@@ -25,7 +25,8 @@ function panel(page: Page, name: string) {
 }
 
 function panelList(region: Locator, key: string) {
-  return region.locator(`[data-panel-list="${key}"]`);
+  const listKey = key === "risks" || key === "compliance" ? `${key}-attention` : key;
+  return region.locator(`[data-panel-list="${listKey}"]`);
 }
 
 function assessmentScroller(region: Locator) {
@@ -250,20 +251,23 @@ test.describe("approved Twin inspector panels", () => {
     await expect(riskRows).toHaveCount(4);
     await expect(riskRows.locator('[data-state="not_applicable"]')).toHaveCount(0);
     await expect(risks.getByText("联系人负面新闻", { exact: true })).toHaveCount(0);
-    const candidate = risks.locator('[data-panel-item][data-finding-id]').filter({ hasText: "买方企业负面新闻" });
+    const candidate = risks.locator('[data-panel-item][data-finding-id="00000000-0000-4000-8000-000000000904"]');
     await expect(candidate).toHaveAttribute("data-state", "flagged");
-    await expect(candidate).toContainText("核对匹配");
-    await expect(risks.locator("details").filter({ hasText: "未发现风险" })).toHaveCount(1);
+    await expect(candidate).toContainText("待处理");
+    await expect(risks.getByRole("heading", { name: "需关注", exact: true })).toBeVisible();
+    await expect(risks.getByRole("heading", { name: "未发现问题", exact: true })).toBeVisible();
+    await expect(risks.locator('[data-panel-list="risks-attention"]')).toHaveCount(1);
+    await expect(risks.locator('[data-panel-list="risks-clean"]')).toHaveCount(1);
 
     await openOverviewPanel(page, "查看合规");
     const compliance = panel(page, "合规");
     const complianceRows = compliance.locator("[data-finding-id]");
     await expect(complianceRows).toHaveCount(4);
     await expect(complianceRows.locator('[data-state="not_applicable"]')).toHaveCount(0);
-    await expect(compliance.locator('[data-panel-list="completed-compliance"]')).toHaveCount(1);
-    await expect(compliance.getByText("我方合规", { exact: true })).toHaveCount(0);
-    await expect(compliance.getByText("买方合规", { exact: true })).toHaveCount(0);
-    await expect(compliance.getByText("其他合规记录", { exact: true })).toHaveCount(0);
+    await expect(compliance.getByRole("heading", { name: "需关注", exact: true })).toBeVisible();
+    await expect(compliance.getByRole("heading", { name: "未发现问题", exact: true })).toBeVisible();
+    await expect(compliance.locator('[data-panel-list="compliance-attention"]')).toHaveCount(1);
+    await expect(compliance.locator('[data-panel-list="compliance-clean"]')).toHaveCount(1);
   });
 
   test("all four panels keep their final row reachable below the frozen tabs", async ({ page }) => {

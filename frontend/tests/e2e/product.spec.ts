@@ -223,7 +223,7 @@ test('local logout and re-entry preserve the workspace without claiming Feishu a
 test('the Twin keeps assessment, risk, compliance, and company details in one workspace', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1680, height: 960 });
-  await page.goto(`/twins/${dealId}`);
+  await page.goto(`/twins/${dealId}?panel=requirements`);
   await page.getByRole('button', { name: '概览', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国供货合作', exact: true })).toBeVisible();
   const mascot = page.locator('[data-twin-dog]');
@@ -233,8 +233,8 @@ test('the Twin keeps assessment, risk, compliance, and company details in one wo
   await expect(product).toHaveAttribute('aria-pressed', 'true');
   await expect(panel.getByRole('heading', { name: '产品适配' })).toBeVisible();
   const requirementList = panel.locator('[data-panel-list="requirements"]');
-  await expect(panel.getByText('我方可提供', { exact: true })).toHaveCount(0);
-  await expect(panel.getByText('已有证据支持', { exact: true })).toHaveCount(0);
+  await expect(panel.getByText('我方可提供', { exact: true })).toHaveCount(1);
+  await expect(panel.getByText('已有证据支持', { exact: true })).toHaveCount(2);
   await expect(panel.locator('dt:visible').filter({ hasText: '买方要求' })).toHaveCount(0);
   const pendingRequirement = requirementList.locator('[data-requirement-id]').filter({ hasText: '提供 P100 型号专项测试报告' });
   await expect(pendingRequirement).toHaveCount(1);
@@ -252,7 +252,7 @@ test('the Twin keeps assessment, risk, compliance, and company details in one wo
   await page.screenshot({ animations: 'disabled', path: 'test-results/twin-visual-desktop.png', fullPage: true });
   const flowRow = requirementList.locator('[data-requirement-id]').filter({ hasText: '流量达到 100 m³/h' });
   await flowRow.locator('[data-panel-toggle]').click();
-  await expect(flowRow.getByText('已有结果', { exact: true })).toBeVisible();
+  await expect(flowRow.getByText('现有报告实测', { exact: true })).toBeVisible();
   await expect(flowRow.getByText('110 m3/h', { exact: true })).toBeVisible();
 
   const twinUrl = page.url();
@@ -389,7 +389,8 @@ test('background market research is accessible in evidence and stays out of comp
 
   await page.getByRole('button', { name: '查看合规', exact: true }).click();
   const compliance = page.getByRole('region', { name: '合规', exact: true });
-  await expect(compliance.getByText('暂无合规记录。', { exact: true })).toBeVisible();
+  await expect(compliance.getByRole('heading', { name: '需关注', exact: true })).toBeVisible();
+  await expect(compliance.locator('[data-finding-id]')).toHaveCount(0);
   await expect(compliance.getByText(/其他合规记录|市场合规调研/)).toHaveCount(0);
 });
 
@@ -413,20 +414,19 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
   }));
   await page.goto(`/twins/${dealId}?finding=adverse_news`);
   const risk = page.getByRole('region', { name: '风险', exact: true });
-  const cleanRisk = risk.locator('details').filter({ hasText: '未发现风险' });
-  if (await cleanRisk.getAttribute('open') === null) await cleanRisk.locator('summary').click();
-  const buyerFile = risk.locator('[data-finding-id]').filter({ hasText: '买方身份核实' });
+  await expect(risk.getByRole('heading', { name: '未发现问题', exact: true })).toBeVisible();
+  const buyerFile = risk.locator('[data-finding-id]').filter({ hasText: '买方档案' });
   await expect(buyerFile).toHaveCount(1);
   await expect(buyerFile).toHaveAttribute('data-state', 'clear');
   await buyerFile.locator('[data-panel-toggle]').click();
-  await expect(buyerFile).toContainText('已确认');
-  const news = risk.getByRole('button', { name: /买方企业负面新闻/ });
-  await expect(risk.getByRole('button', { name: /联系人负面新闻/ })).toBeVisible();
-  await expect(risk.getByRole('button', { name: /买方企业名单筛查/ })).toBeVisible();
-  await expect(risk.getByRole('button', { name: /联系人名单筛查/ })).toBeVisible();
-  await expect(news.locator('img')).toHaveCount(0);
+  await expect(buyerFile).toContainText(template.explanation);
+  const news = risk.getByRole('button', { name: /知乎负面新闻 · 买方企业/ });
+  await expect(risk.getByRole('button', { name: /知乎负面新闻 · 买方联系人/ })).toBeVisible();
+  await expect(risk.getByRole('button', { name: /OpenSanctions 筛查 · 买方企业/ })).toBeVisible();
+  await expect(risk.getByRole('button', { name: /OpenSanctions 筛查 · 买方联系人/ })).toBeVisible();
+  await expect(news.locator('img')).toHaveCount(1);
   await expect(risk.getByText('知乎发现 · 报价前必核')).toHaveCount(0);
-  const newsCard = risk.locator('[data-finding-id]').filter({ hasText: '买方企业负面新闻' });
+  const newsCard = risk.locator('[data-finding-id]').filter({ hasText: '知乎负面新闻 · 买方企业' });
   const newsToggle = newsCard.locator('[data-panel-toggle]');
   if (await newsToggle.getAttribute('aria-expanded') !== 'true') await newsToggle.click();
   const receipt = newsCard.getByRole('button', { name: /查看检索记录|查看证据/ });
@@ -445,11 +445,11 @@ test('the risk panel explains a missing individual screening record', async ({ p
   } }));
   await page.goto(`/twins/${dealId}?finding=counterparty_screening`);
   const risk = page.getByRole('region', { name: '风险', exact: true });
-  const incomplete = risk.locator('details').filter({ has: page.locator('summary').filter({ hasText: '部分检查未完成' }) });
-  await expect(incomplete.locator('summary')).toContainText('尚无联系人名单筛查记录');
-  await incomplete.locator('summary').click();
+  const incomplete = risk.locator('[data-finding-id="counterparty_person_screening"]');
+  await expect(incomplete).toContainText('待处理');
+  await incomplete.locator('[data-panel-toggle]').click();
   await expect(incomplete.getByText('提供具名买方联系人后，可按人名核验。', { exact: true })).toBeVisible();
-  await expect(incomplete.locator('[data-finding-id]')).toHaveCount(0);
+
 });
 
 test('the Twin risk panel shows the shared checklist status and retains the screening finding', async ({ page }) => {
@@ -488,25 +488,21 @@ test('the Twin risk panel shows the shared checklist status and retains the scre
   } }));
   await page.goto(`/twins/${dealId}`);
   await page.getByRole('button', { name: '查看风险', exact: true }).click();
-  const cleanRisk = page.getByRole('region', { name: '风险', exact: true })
-    .locator('details').filter({ hasText: '未发现风险' });
-  await cleanRisk.locator('summary').click();
-  const verified = page.locator('[data-finding-id]').filter({ hasText: '买方企业名单筛查' });
+  const verified = page.locator(`[data-finding-id="${companyScreening.id}"]`);
   await expect(verified).toHaveAttribute('data-state', 'clear');
-  await expect(verified).toContainText('未发现匹配');
-  const incompleteRisk = page.getByRole('region', { name: '风险', exact: true }).locator('details').filter({ has: page.locator('summary').filter({ hasText: '部分检查未完成' }) });
-  await incompleteRisk.locator('summary').click();
-  const approved = page.locator('[data-finding-id]').filter({ hasText: '联系人名单筛查' });
+  await verified.locator('[data-panel-toggle]').click();
+  await expect(verified).toContainText(companyScreening.explanation);
+  const approved = page.locator(`[data-finding-id="${screening.id}"]`);
   await expect(approved).toHaveAttribute('data-state', 'not_checked');
   await approved.locator('[data-panel-toggle]').click();
   await expect(approved).toContainText('已批准继续');
-  const pending = page.locator('[data-finding-id]').filter({ hasText: '联系人负面新闻' });
+  const pending = page.locator(`[data-finding-id="${news.id}"]`);
   await expect(pending).toHaveAttribute('data-state', 'flagged');
   await pending.locator('[data-panel-toggle]').click();
   await expect(pending).toContainText('完成 1/2 项检索');
   await expect(pending.getByRole('button', { name: '监管调查报道提到一名前董事' })).toBeVisible();
   await expect(pending).toContainText('报道称，亚历克斯·埃克桑普尔曾任董事。');
-  await expect(page.getByText(screening.explanation, { exact: true })).toBeVisible();
+  await expect(approved.getByText(screening.explanation, { exact: true })).toBeVisible();
 });
 
 test('risk findings remain readable inside the Twin inspector', async ({ page }) => {
@@ -515,12 +511,9 @@ test('risk findings remain readable inside the Twin inspector', async ({ page })
   await page.goto(`/twins/${dealId}?view=overview`);
   await page.getByRole('button', { name: '查看风险', exact: true }).click();
   const panel = page.getByRole('region', { name: '风险', exact: true });
-  for (const group of await panel.locator('details').all()) {
-    if (await group.getAttribute('open') === null) await group.locator('summary').click();
-  }
-  const finding = panel.locator('[data-finding-id]').filter({ has: page.getByRole('button', { name: /买方企业名单筛查/ }) });
+  const finding = panel.locator('[data-finding-id]').filter({ has: page.getByRole('button', { name: /OpenSanctions 筛查 · 买方企业/ }) });
   await expect(finding).toBeVisible();
-  await finding.getByRole('button', { name: /买方企业名单筛查/ }).click();
+  await finding.getByRole('button', { name: /OpenSanctions 筛查 · 买方企业/ }).click();
   await expect(panel.getByText('流量达到 100 m³/h', { exact: true })).toHaveCount(0);
 
   for (const width of [1280, 1024, 390]) {

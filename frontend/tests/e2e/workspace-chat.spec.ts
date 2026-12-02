@@ -163,7 +163,7 @@ test("checklist entries open their matching Twin findings", async ({ page }) => 
   const detail = page.getByRole("dialog", { name: "商机详情" });
   await expect(detail.getByRole("button", { name: /知乎负面新闻 · 买方联系人.*待处理/ }))
     .toHaveAttribute("aria-expanded", "true");
-  await expect(detail.getByText(`知乎检索 · ${zhihuResult}`, { exact: true })).toBeVisible();
+  await expect(detail.getByText(zhihuResult, { exact: true })).toBeVisible();
   await detail.getByRole("button", { name: "关闭商机概览" }).click();
   await page.getByRole("button", { name: identity, exact: true }).click();
   await page.getByRole("button", { name: "查看核验记录", exact: true }).click();
@@ -240,8 +240,8 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   const chatBounds = await composer.boundingBox();
   await page.getByRole("button", { name: "查看商机", exact: true }).click();
   const preview = page.getByRole("dialog", { name: "商机详情" });
-  await expect(preview.getByRole("heading", { name: "产品适配" })).toBeVisible();
-  await expect(preview.getByRole("button", { name: "查看产品适配判断" })).toBeVisible();
+  await expect(preview.getByRole("heading", { name: "证据档案" })).toBeVisible();
+  await expect(preview.getByRole("button", { name: "查看证据" })).toBeVisible();
   await expect.poll(() => preview.evaluate(element => {
     const bounds = element.getBoundingClientRect();
     return bounds.width > window.innerWidth * .8 && Math.abs(bounds.right - window.innerWidth) < 1;

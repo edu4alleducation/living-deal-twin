@@ -3,17 +3,19 @@ import { expect, test } from "@playwright/test";
 test("a delivery case opens on overview and retains separate commercial and progress tabs", async ({ page }) => {
   await page.goto("/twins/10000000-0000-4000-8000-000000000002");
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toBeVisible();
+  await expect(page.getByRole("region", { name: /^证据档案/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "概览", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(page.getByRole("navigation", { name: "商机详情" }).getByRole("button")).toHaveCount(3);
   await expect(page.getByRole("button", { name: "对话", exact: true })).toHaveCount(0);
   await expect(page.locator("[data-twin-dog]")).toBeVisible();
   await expect(page.locator('img[src*="clipboard"]')).toHaveCount(0);
   await page.getByRole("button", { name: "报价与交付", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "交付时间线" })).toBeVisible();
+  const commercial = page.getByRole("region", { name: "报价与交付", exact: true });
+  await expect(commercial.getByRole("heading", { name: "验收与交付安排", exact: true })).toBeVisible();
   await expect(page.locator('img[src*="clipboard"]')).toHaveCount(0);
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toHaveCount(0);
   await page.getByRole("button", { name: "商机进展", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "交付时间线" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "报价与交付", exact: true })).toHaveCount(0);
 });
 
 test("delivery sign-in return preserves its selected tab", async ({ page }) => {
@@ -36,15 +38,15 @@ test("the complete Twin overview fits a laptop viewport with a long partner name
     await route.fulfill({ response, json: deal });
   });
   await page.setViewportSize({ width: 1366, height: 768 });
-  await page.goto(`/twins/${twinId}?view=overview`, { waitUntil: "domcontentloaded" });
+  await page.goto(`/twins/${twinId}`, { waitUntil: "domcontentloaded" });
   const graph = page.getByRole("group", { name: "商机分身关联图" });
   await expect(graph).toBeVisible();
-  const partner = graph.getByRole("button", { name: "查看交易方资料", exact: true });
+  const partner = page.getByRole("button", { name: "查看交易方资料", exact: true });
   await expect(partner).toContainText(partnerName);
   await partner.click();
   const companyDrawer = page.getByRole("dialog", { name: partnerName, exact: true });
   await expect(companyDrawer).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`/twins/${twinId}\\?view=overview`));
+  await expect(page).toHaveURL(new RegExp(`/twins/${twinId}$`));
   await page.keyboard.press("Escape");
   await expect(companyDrawer).toBeHidden();
   for (const viewport of [{ width: 1366, height: 768 }, { width: 1440, height: 820 }, { width: 1280, height: 720 }]) {

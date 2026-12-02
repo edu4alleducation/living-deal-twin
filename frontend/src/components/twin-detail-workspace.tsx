@@ -17,8 +17,10 @@ import { InspectionScheduleDrawer } from "@/components/inspection-schedule-drawe
 import { DeliveryCompletion } from "@/components/delivery-completion";
 
 import { DealProgress } from "@/components/deal-progress";
-import { TwinCounterparty, TwinOverview, type TwinPanel } from "@/components/twin-overview";
-import { getTwinOverviewCounts, sectionForFinding, TwinSection, type TwinPreviewSelection } from "@/components/twin-detail-sections";
+import { CompanyProfileDrawer } from "@/components/company-profile-drawer";
+import { regionFlag, regionLabel } from "@/lib/display-format";
+import { TwinCounterparty, TwinOverview, getCounterparties, type TwinPanel } from "@/components/twin-overview";
+import { getTwinOverviewCounts, sectionForFinding, TwinSection } from "@/components/twin-detail-sections";
 import { getDetailNextStep } from "@/lib/deal-presentation";
 import { useWorkspaceChat } from "@/components/workspace-chat";
 import styles from "./twin-detail-workspace.module.css";
@@ -77,8 +79,10 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const [selectedRelease, setSelectedRelease] = useState(initialRelease);
   const deliveryOrders = schedule?.orders.filter(order => order.deal_id === dealId) ?? [];
   const currentOrder = deliveryOrders.find(order => order.release_number === selectedRelease) ?? deliveryOrders[0];
-  const panel = selectedPanel ?? "requirements";
+  const panel = selectedPanel ?? "evidence";
   const currentTab = activeTab;
+  const [companyDrawerOpen, setCompanyDrawerOpen] = useState(false);
+  const companyButtonRef = useRef<HTMLButtonElement>(null);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [claims, setClaims] = useState<Claim[]>([]);
@@ -97,9 +101,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const tabBodyRef = useRef<HTMLDivElement>(null);
   const [calendarRequest, setCalendarRequest] = useState<{ mode: "day" | "manage"; date?: string } | null>(null);
   const reviewRef = useRef<HTMLDivElement>(null);
-  const [sectionSelection, setSectionSelection] = useState<TwinPreviewSelection>();
-  const selectSection = useCallback((section: TwinPanel, options?: { reveal?: boolean; selection?: TwinPreviewSelection }) => {
-    setSectionSelection(options?.selection);
+  const selectSection = useCallback((section: TwinPanel, options?: { reveal?: boolean }) => {
     setPanel(section === "actions" ? "evidence" : section);
     setActiveTab(section === "activity" ? "activity" : section === "delivery" ? "commercial" : "overview");
     if (options?.reveal !== false && window.matchMedia("(max-width: 960px)").matches) {
@@ -474,6 +476,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   if (error && !deal) return <ErrorState message={error} onRetry={() => { invalidateApiRead("getDeal", dealId); setLoading(!deal); setReloadToken((value) => value + 1); }} />;
   if (!deal) return <EmptyState icon="grid" title="Twin 不存在或已移除" description="返回 Twins 列表，打开工作区中仍可访问的机会。" action={<Link href="/twins"><Button>返回 Twins</Button></Link>} />;
 
+  const buyer = getCounterparties(deal)[0];
+  const buyerName = buyer?.company_name ?? deal.opportunity?.buyer_label ?? "交易方待确认";
+  const buyerCompanyId = buyer?.company_id?.trim();
+  const market = deal.opportunity?.market;
+  const buyerRole = ({ buyer: "买方", distributor: "经销伙伴", partner: "合作伙伴", counterparty: "交易方" } as Record<string, string>)[buyer?.role ?? ""] ?? "交易方";
   const companyBack = returnCompanyId && deal.parties.some(party => party.company_id === returnCompanyId) ? `/companies/${returnCompanyId}` : null;
   const nextStep = getDetailNextStep(deal, deliveryCase.data, currentOrder);
 
@@ -488,9 +495,23 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         </div>
       </div>
       <header className={styles.heading}>
+        {currentTab === "overview" ? <>
+        <div className={styles.titleRow}>
+          <h1>{deal.title}</h1>
+          <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+        </div>
+        <button type="button" ref={companyButtonRef} className={styles.companyLine} disabled={!buyerCompanyId}
+          aria-label="查看交易方资料" aria-haspopup="dialog" aria-expanded={companyDrawerOpen}
+          onClick={() => setCompanyDrawerOpen(true)}>
+          <span>{buyerRole}</span><span aria-hidden="true">·</span><span>{buyerName}</span>
+          {market ? <><span aria-hidden="true">·</span><span className={styles.companyMarket}>{regionFlag(market)} {regionLabel(market)}</span></> : null}
+          {buyerCompanyId ? <Icon name="chevron" size={18} /> : null}
+        </button>
+        </> : <>
         <h1>{deal.title}</h1>
         <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
         <TwinCounterparty deal={deal} />
+        </>}
       </header>
     </>}
     <nav className={styles.detailNav} aria-label="商机详情">
@@ -498,7 +519,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       <button type="button" aria-current={currentTab === "commercial" ? "page" : undefined} onClick={() => setActiveTab("commercial")}>报价与交付</button>
       <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => setActiveTab("activity")}>商机进展</button>
     </nav>
-    <div ref={tabBodyRef} className={styles.tabContent} data-twin-tab-content>
+    <div ref={tabBodyRef} className={styles.tabContent} data-twin-tab-content data-current-tab={currentTab}>
     {feishuUpload ? <div className={styles.notice}>
       <span>上传 PDF 到此商机，核验结果会发到原飞书讨论。</span>
       <Button disabled={!nativeEvidence || busyAction !== null ||
@@ -511,16 +532,12 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
     {currentTab === "overview" ? <TwinOverview
       deal={deal}
-      selected={selectedPanel === "actions" ? "evidence" : selectedPanel}
-      packet={deliveryCase.data?.packet}
-      onClose={() => setPanel(null)}
+      selected={panel === "actions" || panel === "activity" ? "evidence" : panel}
       counts={getTwinOverviewCounts(deal, deliveryCase.data?.packet)}
       onSelect={selectSection}
       panelRef={panelRef}
     >
         <TwinSection
-          key={panel + JSON.stringify(sectionSelection ?? {})}
-          initialSelection={sectionSelection}
           section={panel === "actions" || panel === "activity" || panel === "delivery" || panel === "counterparty" ? "requirements" : panel}
           initialFinding={initialFinding}
           deal={deal}
@@ -611,6 +628,10 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
 
     </div>
     <input ref={fileInputRef} type="file" accept="application/pdf,.pdf" className="hidden" onChange={(event) => void onFileSelected(event)} />
+    {currentTab === "overview" && buyerCompanyId && companyDrawerOpen ? <CompanyProfileDrawer companyId={buyerCompanyId} companyName={buyerName} onClose={() => {
+      setCompanyDrawerOpen(false);
+      requestAnimationFrame(() => companyButtonRef.current?.focus({ preventScroll: true }));
+    }} /> : null}
     {selectedEvidence || evidenceLoading || evidenceError ? <EvidenceDrawer evidence={selectedEvidence} loading={evidenceLoading} error={evidenceError} onClose={closeEvidence} onDocument={nativeEvidence && !companyEvidence ? openDocument : undefined} /> : null}
   </div>;
 }

@@ -1,38 +1,23 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 
 import { CompanyProfileDrawer } from "@/components/company-profile-drawer";
-import { TwinDrawerReadyProvider } from "@/components/twin-drawer-motion";
+import { regionFlag, regionLabel } from "@/lib/display-format";
 import { Icon } from "@/components/ui";
 import { TwinDog } from "@/components/twin-dog";
-import { TwinSectionPreview, type TwinOverviewCounts, type TwinPreviewSelection } from "@/components/twin-detail-sections";
-import { getAssessmentCounts } from "@/lib/twin-overview-assessment";
-import { regionFlag, regionLabel } from "@/lib/display-format";
-import type { components } from "@/lib/generated/api";
+import type { TwinOverviewCounts } from "@/components/twin-detail-sections";
 import type { DealDetail } from "@/lib/product-api/types";
 
 import styles from "./twin-overview.module.css";
 
 export type TwinPanel = "requirements" | "risks" | "compliance" | "evidence" | "actions" | "activity" | "counterparty" | "delivery";
-type OverviewSection = "requirements" | "risks" | "compliance" | "evidence";
-type QuotePacket = components["schemas"]["QuotePacket"];
-
-const sections: Array<{ id: OverviewSection; title: string; icon: string; label: string }> = [
-  { id: "requirements", title: "产品适配", icon: "cube", label: "查看产品适配判断" },
-  { id: "risks", title: "风险", icon: "warning", label: "查看风险" },
-  { id: "compliance", title: "合规", icon: "shield", label: "查看合规" },
-  { id: "evidence", title: "证据档案", icon: "layers", label: "查看证据" },
-];
-
-function animationMilliseconds(value: string) {
-  const token = value.split(",")[0]?.trim() ?? "";
-  const amount = Number.parseFloat(token);
-  if (!Number.isFinite(amount)) return 0;
-  return token.endsWith("ms") ? amount : amount * 1000;
-}
 
 export function getCounterparties(deal: DealDetail) {
-  const buyer = deal.parties.find(party => party.role === "buyer");
-  return [...(buyer ? [buyer] : []), ...deal.parties.filter(party => party !== buyer && party.role !== "manufacturer")];
+  const buyer = deal.parties.find((party) => party.role === "buyer");
+  return [
+    ...(buyer ? [buyer] : []),
+    ...deal.parties.filter((party) => party !== buyer && party.role !== "manufacturer"),
+  ];
 }
 
 export function TwinCounterparty({ deal }: { deal: DealDetail }) {
@@ -51,115 +36,313 @@ export function TwinCounterparty({ deal }: { deal: DealDetail }) {
   </div>;
 }
 
-function SectionDrawer({ section, panelRef, children, onClose }: {
-  section: OverviewSection; panelRef: RefObject<HTMLElement | null>; children: ReactNode; onClose: () => void;
-}) {
-  const close = useRef<HTMLButtonElement>(null);
-  const drawer = useRef<HTMLElement | null>(null);
-  const exiting = useRef(false);
-  const latestClose = useRef(onClose);
-  const [drawerReady, setDrawerReady] = useState(false);
-  useEffect(() => { latestClose.current = onClose; }, [onClose]);
-  useEffect(() => {
-    const element = drawer.current;
-    if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      setDrawerReady(true);
-      return;
-    }
-    const style = window.getComputedStyle(element);
-    const animationName = style.animationName.split(",")[0]?.trim();
-    const duration = animationMilliseconds(style.animationDuration);
-    const delay = animationMilliseconds(style.animationDelay);
-    if (!animationName || animationName === "none" || duration + delay <= 0) {
-      setDrawerReady(true);
-      return;
-    }
-    const onAnimationEnd = (event: AnimationEvent) => {
-      if (event.target === element) setDrawerReady(true);
-    };
-    element.addEventListener("animationend", onAnimationEnd);
-    const fallback = window.setTimeout(() => setDrawerReady(true), duration + delay + 80);
-    return () => {
-      element.removeEventListener("animationend", onAnimationEnd);
-      window.clearTimeout(fallback);
-    };
-  }, []);
-  const dismiss = useCallback(() => {
-    if (exiting.current) return;
-    const element = drawer.current;
-    if (!element || window.matchMedia("(prefers-reduced-motion: reduce)").matches) { latestClose.current(); return; }
-    exiting.current = true;
-    const animation = element.animate([{ transform: "translateX(0)" }, { transform: "translateX(100%)" }], { duration: 220, easing: "cubic-bezier(.4, 0, 1, 1)", fill: "forwards" });
-    void animation.finished.then(() => latestClose.current()).catch(() => { exiting.current = false; });
-  }, []);
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    close.current?.focus({ preventScroll: true });
-    function keydown(event: KeyboardEvent) {
-      const dialogs = Array.from(document.querySelectorAll<HTMLElement>('[aria-modal="true"]'));
-      if (event.defaultPrevented || dialogs.at(-1) !== panelRef.current || document.querySelector("dialog[open]")) return;
-      if (event.key === "Escape") { event.preventDefault(); dismiss(); }
-      if (event.key !== "Tab" || !panelRef.current) return;
-      const focusable = Array.from(panelRef.current.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')).filter(el => el.getClientRects().length);
-      const first = focusable[0], last = focusable.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }
-    window.addEventListener("keydown", keydown);
-    return () => { window.removeEventListener("keydown", keydown); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
-  }, [panelRef, dismiss]);
-  return <div className={styles.overlay} data-twin-overview-overlay onClick={event => { if (event.target === event.currentTarget) dismiss(); }}>
-    <TwinDrawerReadyProvider ready={drawerReady}>
-      <aside ref={element => { drawer.current = element; panelRef.current = element; }} id="twin-inspector" className={styles.drawer} role="dialog" aria-modal="true" aria-label={sections.find(item => item.id === section)?.title} data-twin-overview-drawer={section} data-drawer-ready={drawerReady} tabIndex={-1}>
-        <button ref={close} type="button" className={styles.drawerClose} aria-label="关闭商机详情" onClick={dismiss}><Icon name="close" size={22} /></button>
-        <div className={styles.drawerContent} key={section}>{children}</div>
-      </aside>
-    </TwinDrawerReadyProvider>
-  </div>;
-}
+type GraphNode = "requirements" | "risks" | "compliance" | "evidence";
+type TooltipPlacement = "top" | "bottom" | "stage-top";
+type TooltipPosition = { left: number; top: number; side: "left" | "right"; placement: TooltipPlacement };
 
 type TwinOverviewProps = {
   deal: DealDetail;
-  selected: TwinPanel | null;
+  selected: TwinPanel;
   counts: TwinOverviewCounts;
-  packet?: QuotePacket | null;
-  onSelect: (section: TwinPanel, options?: { reveal?: boolean; selection?: TwinPreviewSelection }) => void;
-  onClose: () => void;
+  onSelect: (section: TwinPanel, options?: { reveal?: boolean }) => void;
   panelRef: RefObject<HTMLElement | null>;
   children: ReactNode;
 };
 
-export function TwinOverview({ deal, selected, counts, packet, onSelect, onClose, panelRef, children }: TwinOverviewProps) {
-  const dogArea = useRef<HTMLDivElement>(null);
-  const [sourceCount, setSourceCount] = useState<number | null>(null);
-  const { requirementTotal } = getAssessmentCounts(deal, packet);
-  const activeSection = sections.find(item => item.id === selected)?.id;
-  const countFor = (section: OverviewSection) => section === "requirements" ? `${requirementTotal} 项要求`
-    : section === "risks" ? `${counts.pendingRisks} 项待核对`
-      : section === "compliance" ? `${counts.pendingCompliance} 项待处理` : `${sourceCount ?? counts.sources} 个来源`;
-  return <div className={styles.scene}>
-    <div className={styles.grid} role="group" aria-label="商机分身关联图" data-twin-overview-grid>
-      {sections.map(({ id, title, icon, label }) => <div key={id} className={styles.cardShell} data-corner={id}>
-        <svg className={styles.cornerAccent} viewBox="0 0 80 80" fill="none" aria-hidden="true">
-          <path d="M6 56V22A16 16 0 0 1 22 6H56" stroke="#309ce5" strokeWidth="1.75" strokeLinecap="round" />
-        </svg>
-        <section className={styles.card} data-overview-card={id} aria-labelledby={`overview-${id}-heading`}
-        onClick={event => { if (event.target instanceof Element && !event.target.closest("button, a")) onSelect(id, { reveal: false }); }}>
-        <button className={styles.cardHeader} type="button" onClick={() => onSelect(id, { reveal: false })} aria-label={label} aria-haspopup="dialog" aria-controls={activeSection === id ? "twin-inspector" : undefined}>
-          <h2 id={`overview-${id}-heading`} className={styles.cardTitle}><Icon name={icon} size={23} stroke={1.5} /><span>{title}</span></h2>
-          <span className={styles.cardCount}>{countFor(id)}</span>
-        </button>
-        <div className={styles.cardBody}><TwinSectionPreview section={id} deal={deal} packet={packet} onOpen={selection => onSelect(id, { reveal: false, selection })} onSourceCount={id === "evidence" ? setSourceCount : undefined} /></div>
-      </section></div>)}
-      <div ref={dogArea} className={styles.dogDock} data-overview-dog>
-        <svg className={styles.dogRing} viewBox="0 0 240 240" fill="none" aria-hidden="true">
-          <circle cx="120" cy="120" r="117" stroke="#28668e" strokeWidth="1" />
-          <circle cx="120" cy="120" r="122" stroke="#309ce5" strokeWidth="2.5" strokeLinecap="round" strokeDasharray="104 87" transform="rotate(-156 120 120)" />
-          <circle cx="120" cy="120" r="110" stroke="#1e405b" strokeWidth=".8" />
-        </svg>
-        <div className={styles.dogModel}><TwinDog trackingAreaRef={dogArea} trackingMode="screen" /></div>
+type OrbitNode = {
+  id: GraphNode;
+  icon: string;
+  label: string;
+  accessibleLabel: string;
+  count: number;
+  status: string;
+  warn: boolean;
+};
+
+const ORBIT_PHASE: Record<GraphNode, string> = {
+  requirements: "0deg",
+  risks: "90deg",
+  compliance: "270deg",
+  evidence: "180deg",
+};
+
+function pendingStatus(count: number) {
+  return count ? `${count} 项待处理` : "暂无待处理";
+}
+
+export function TwinOverview({ selected, counts, onSelect, panelRef, children }: TwinOverviewProps) {
+  const graphRef = useRef<HTMLDivElement>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const dogRef = useRef<HTMLDivElement>(null);
+  const tooltipTimer = useRef<number | null>(null);
+  const tooltipPositions = useRef(new Map<GraphNode, TooltipPosition>());
+  const [activeTooltip, setActiveTooltip] = useState<GraphNode | null>(null);
+  const [tooltipPosition, setTooltipPosition] = useState<TooltipPosition | null>(null);
+  const [touchTooltip, setTouchTooltip] = useState<GraphNode | null>(null);
+  const [focusedNode, setFocusedNode] = useState<GraphNode | null>(null);
+  const nodes: readonly OrbitNode[] = [
+    { id: "requirements", icon: "cube", label: "产品适配", accessibleLabel: "查看产品适配判断", count: counts.pendingRequirements, status: pendingStatus(counts.pendingRequirements), warn: counts.pendingRequirements > 0 },
+    { id: "risks", icon: "warning", label: "风险", accessibleLabel: "查看风险", count: counts.pendingRisks, status: counts.pendingRisks ? `${counts.pendingRisks} 项待核对` : "暂无待核对", warn: counts.pendingRisks > 0 },
+    { id: "compliance", icon: "shield", label: "合规", accessibleLabel: "查看合规", count: counts.pendingCompliance, status: pendingStatus(counts.pendingCompliance), warn: counts.pendingCompliance > 0 },
+    { id: "evidence", icon: "layers", label: "证据档案", accessibleLabel: "查看证据", count: counts.sources, status: `${counts.sources} 个来源`, warn: false },
+  ];
+  const activeNode = activeTooltip ? nodes.find((node) => node.id === activeTooltip) : undefined;
+  useEffect(() => {
+    const inspector = panelRef.current;
+    if (!inspector) return;
+
+    inspector.scrollTop = 0;
+    let frame = 0;
+    let lastHeight = "";
+    const measure = () => {
+      frame = 0;
+      const main = inspector.closest("main");
+      const bottomSpace = Math.max(24, main ? parseFloat(getComputedStyle(main).paddingBottom) || 0 : 0);
+      const availableHeight = Math.max(0, window.innerHeight - inspector.getBoundingClientRect().top - bottomSpace);
+      const nextHeight = `${availableHeight}px`;
+      if (nextHeight === lastHeight) return;
+      lastHeight = nextHeight;
+      inspector.style.setProperty("--twin-inspector-available-height", nextHeight);
+    };
+    const scheduleMeasure = () => {
+      if (frame) return;
+      frame = window.requestAnimationFrame(measure);
+    };
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(scheduleMeasure);
+    observer?.observe(inspector);
+    if (inspector.parentElement) observer?.observe(inspector.parentElement);
+    const main = inspector.closest("main");
+    if (main) observer?.observe(main);
+    scheduleMeasure();
+    window.addEventListener("resize", scheduleMeasure);
+    return () => {
+      if (frame) window.cancelAnimationFrame(frame);
+      observer?.disconnect();
+      window.removeEventListener("resize", scheduleMeasure);
+    };
+  }, [panelRef, selected]);
+
+  useEffect(() => {
+    const dismissOutside = (event: PointerEvent) => {
+      if (graphRef.current && event.target instanceof Node && graphRef.current.contains(event.target)) return;
+      if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+      tooltipTimer.current = null;
+      setActiveTooltip(null);
+      setTooltipPosition(null);
+      setTouchTooltip(null);
+      setFocusedNode(null);
+    };
+    const dismissEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+      tooltipTimer.current = null;
+      setActiveTooltip(null);
+      setTooltipPosition(null);
+      setTouchTooltip(null);
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissEscape);
+    return () => {
+      if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissEscape);
+    };
+  }, []);
+
+  const positionTooltip = useCallback((node: GraphNode, button: HTMLButtonElement) => {
+    const stage = stageRef.current;
+    const dog = dogRef.current;
+    if (!stage) return null;
+    const stageBounds = stage.getBoundingClientRect();
+    const buttonBounds = button.getBoundingClientRect();
+    const dogBounds = dog?.getBoundingClientRect();
+    const buttonCenterX = buttonBounds.left + buttonBounds.width / 2;
+    const buttonCenterY = buttonBounds.top + buttonBounds.height / 2;
+    const stageCenterX = stageBounds.left + stageBounds.width / 2;
+    const stageCenterY = stageBounds.top + stageBounds.height / 2;
+    const side: TooltipPosition["side"] = buttonCenterX < stageCenterX ? "left" : "right";
+    const tooltipWidth = 140;
+    const anchor = side === "left" ? buttonBounds.left - stageBounds.left : buttonBounds.right - stageBounds.left;
+    const stageMin = side === "left" ? 0 : tooltipWidth;
+    const stageMax = side === "left" ? Math.max(0, stageBounds.width - tooltipWidth) : stageBounds.width;
+    const viewportMin = side === "left" ? Math.max(0, -stageBounds.left) : Math.max(tooltipWidth, -stageBounds.left + tooltipWidth);
+    const viewportMax = side === "left" ? window.innerWidth - stageBounds.left - tooltipWidth : window.innerWidth - stageBounds.left;
+    const lower = Math.max(stageMin, viewportMin);
+    const upper = Math.min(stageMax, viewportMax);
+    const left = upper >= lower ? Math.min(Math.max(anchor, lower), upper) : anchor;
+    const estimatedHeight = 58;
+    const gap = 10;
+    const reserve = 56;
+    const dogTop = dogBounds ? dogBounds.top - stageBounds.top : stageBounds.height * .34;
+    const dogBottom = dogBounds ? dogBounds.bottom - stageBounds.top : stageBounds.height * .66;
+    const aboveAnchor = buttonBounds.top - stageBounds.top - gap;
+    const belowAnchor = buttonBounds.bottom - stageBounds.top + gap;
+    const candidate = buttonCenterY < stageCenterY ? "top" : "bottom";
+    let placement: TooltipPlacement = candidate;
+    let top = candidate === "top" ? aboveAnchor : belowAnchor;
+    const candidateTop = candidate === "top" ? top - estimatedHeight : top;
+    const overlapsDog = candidateTop < dogBottom && candidateTop + estimatedHeight > dogTop;
+    if (overlapsDog) {
+      top = candidate === "top"
+        ? Math.min(buttonBounds.top, dogBounds?.top ?? buttonBounds.top) - stageBounds.top - gap
+        : Math.max(buttonBounds.bottom, dogBounds?.bottom ?? buttonBounds.bottom) - stageBounds.top + gap;
+    }
+    const actualTop = candidate === "top" ? top - estimatedHeight : top;
+    const viewportTop = stageBounds.top + actualTop;
+    const viewportBottom = stageBounds.top + top + (candidate === "top" ? 0 : estimatedHeight);
+    if (viewportTop < reserve || viewportBottom > window.innerHeight - reserve) {
+      placement = "stage-top";
+      top = Math.max(-reserve, reserve - stageBounds.top);
+    }
+    const position = { left, top, side, placement };
+    tooltipPositions.current.set(node, position);
+    return position;
+  }, []);
+
+  useEffect(() => {
+    if (!activeTooltip) return;
+    const followMoon = () => {
+      const button = stageRef.current?.querySelector<HTMLButtonElement>(`[data-node="${activeTooltip}"]`);
+      if (!button || document.hidden) return;
+      setTooltipPosition(positionTooltip(activeTooltip, button));
+    };
+    const timer = window.setInterval(followMoon, 100);
+    return () => window.clearInterval(timer);
+  }, [activeTooltip, positionTooltip]);
+
+  function cancelTooltipHide() {
+    if (tooltipTimer.current !== null) window.clearTimeout(tooltipTimer.current);
+    tooltipTimer.current = null;
+  }
+
+  function showTooltip(node: GraphNode, button: HTMLButtonElement, pointerType?: string) {
+    cancelTooltipHide();
+    const position = positionTooltip(node, button) ?? tooltipPositions.current.get(node) ?? null;
+    setActiveTooltip(node);
+    setTooltipPosition(position);
+    if (pointerType === "touch") setTouchTooltip(node);
+    else if (pointerType) setTouchTooltip(null);
+  }
+
+  function hideTooltip(node: GraphNode, ignoreFocus = false) {
+    if (touchTooltip === node || (!ignoreFocus && focusedNode === node)) return;
+    cancelTooltipHide();
+    tooltipTimer.current = window.setTimeout(() => {
+      tooltipTimer.current = null;
+      if (focusedNode && !(ignoreFocus && focusedNode === node)) {
+        setActiveTooltip(focusedNode);
+        setTooltipPosition(tooltipPositions.current.get(focusedNode) ?? null);
+      } else {
+        setActiveTooltip((current) => current === node ? null : current);
+      }
+    }, 180);
+  }
+
+  return (
+    <div className={styles.scene}>
+      <div
+        ref={graphRef}
+        className={styles.graph}
+        role="group"
+        aria-label="商机分身关联图"
+        onPointerDown={(event) => {
+          const target = event.target;
+          if (!(target instanceof Element) || !target.closest("[data-node]")) {
+            cancelTooltipHide();
+            setActiveTooltip(null);
+            setTooltipPosition(null);
+            setTouchTooltip(null);
+            setFocusedNode(null);
+          }
+        }}
+      >
+        <div
+          ref={stageRef}
+          className={styles.orbitStage}
+          data-orbit-stage
+
+        >
+          <div className={styles.orbitPath} data-orbit-path aria-hidden="true" />
+          <div className={styles.orbitRipples} aria-hidden="true">
+            <span className={styles.orbitRipple} data-dog-ripple />
+            <span className={styles.orbitRipple} data-dog-ripple />
+            <span className={styles.orbitRipple} data-dog-ripple />
+          </div>
+          <div className={styles.orbitRotor} data-orbit-rotor>
+            {nodes.map((node) => (
+              <div
+                key={node.id}
+                className={styles.orbitMoon}
+                style={{ "--orbit-phase": ORBIT_PHASE[node.id] } as CSSProperties}
+              >
+                <button
+                  type="button"
+                  data-node={node.id}
+                  className={styles.node}
+                  aria-label={node.accessibleLabel}
+                  aria-describedby={`twin-node-${node.id}-description`}
+                  aria-pressed={selected === node.id}
+                  aria-controls="twin-inspector"
+                  onClick={() => onSelect(node.id, { reveal: false })}
+                  onPointerDown={(event) => showTooltip(node.id, event.currentTarget, event.pointerType)}
+                  onPointerEnter={(event) => showTooltip(node.id, event.currentTarget, event.pointerType)}
+                  onPointerLeave={() => hideTooltip(node.id)}
+                  onFocus={(event) => {
+                    setFocusedNode(node.id);
+                    showTooltip(node.id, event.currentTarget);
+                  }}
+                  onBlur={() => {
+                    setFocusedNode(null);
+                    if (touchTooltip !== node.id) hideTooltip(node.id, true);
+                  }}
+                >
+                  <span className={styles.nodeCounter}>
+                    <Icon name={node.icon} size={27} />
+                    <span className={styles.nodeLabel}>{node.label}</span>
+                    <span className={styles.nodeBadge} data-node-count aria-hidden="true">{node.count}</span>
+                    {node.warn ? <span className={styles.nodeWarning} data-warning-dot aria-hidden="true" /> : null}
+                  </span>
+                  <span id={`twin-node-${node.id}-description`} className={styles.nodeDescription}>{`${node.label}：${node.status}`}</span>
+                </button>
+              </div>
+            ))}
+          </div>
+
+          <div ref={dogRef} className={styles.orbitDog}>
+            <TwinDog trackingAreaRef={graphRef} />
+          </div>
+
+          {activeNode && tooltipPosition ? (
+            <span
+              className={styles.orbitTooltip}
+              role="tooltip"
+              data-tooltip-for={activeNode.id}
+              data-side={tooltipPosition.side}
+              data-placement={tooltipPosition.placement}
+              style={{ left: `${tooltipPosition.left}px`, top: `${tooltipPosition.top}px` }}
+              onPointerEnter={cancelTooltipHide}
+              onPointerLeave={() => hideTooltip(activeNode.id)}
+            >
+              <strong>{activeNode.label}</strong>
+              <span>{activeNode.status}</span>
+            </span>
+          ) : null}
+        </div>
+
       </div>
+
+      <section
+        ref={panelRef}
+        id="twin-inspector"
+        className={styles.inspector}
+        aria-label="所选商机详情"
+        tabIndex={-1}
+      >
+        <div className={styles.inspectorContent} key={selected}>
+          {children}
+        </div>
+      </section>
+
     </div>
-    {activeSection ? <SectionDrawer section={activeSection} panelRef={panelRef} onClose={onClose}>{children}</SectionDrawer> : null}
-  </div>;
+  );
 }
