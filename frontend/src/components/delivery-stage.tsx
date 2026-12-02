@@ -6,7 +6,6 @@ import { useState, type ReactNode } from "react";
 import { useSession } from "@/components/app-shell";
 import { Icon } from "@/components/ui";
 import { DeliveryStageEditor } from "@/components/delivery-stage-editor";
-import { QuoteApprovalHistory } from "@/components/quote-approval-history";
 import { displayBusinessText } from "@/lib/deal-presentation";
 import type { components } from "@/lib/generated/api";
 
@@ -199,7 +198,7 @@ function plannedValue(value: string | null, fallback: string) {
 
 type CalendarMode = "day" | "manage";
 
-export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspectionReport, readOnly = false, delivery, onEvidence, actorNames, arrivalContent }: {
+export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspectionReport, readOnly = false, delivery, arrivalContent }: {
   order?: Order;
   error: string;
   refresh: () => Promise<void>;
@@ -228,11 +227,7 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
   );
 
   const heading = <header className={styles.stageHeading}>
-    <div className={styles.headingLine}>
-      <h2>报价与交付</h2>
-      <span className={styles.stageBadge}>交付阶段</span>
-    </div>
-    <QuoteApprovalHistory delivery={delivery} record={record} actorNames={actorNames} onEvidence={onEvidence} />
+    <span className={styles.stageBadge}>交付阶段</span>
   </header>;
 
   if (!order || !record) {

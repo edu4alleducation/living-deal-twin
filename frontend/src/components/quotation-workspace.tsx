@@ -8,7 +8,6 @@ import { useDeliveryCase } from "@/components/delivery-workspace";
 import { QuotationDocumentReview } from "@/components/quotation-document-review";
 import { RequirementReviewForm } from "@/components/twin-detail-sections";
 import { ErrorState, Icon, LoadingBlock, fieldClass, findingLabel } from "@/components/ui";
-import { QuoteApprovalHistory } from "@/components/quote-approval-history";
 import { displayBusinessText } from "@/lib/deal-presentation";
 import { assessmentArea } from "@/lib/twin-overview-assessment";
 import type { components } from "@/lib/generated/api";
@@ -403,7 +402,7 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
 
   return <>
     <section className={styles.workspace} aria-label="报价与交付">
-      <header className={styles.workspaceHeader}><h2>报价与交付</h2><span className={styles.phase}>{data.phase === "review" ? "报价阶段" : data.phase === "awaiting_buyer" ? "待买方确认" : data.phase === "ongoing" ? "履约中" : data.phase === "completed" ? "已完成" : "已结束"}</span></header>
+      <header className={styles.workspaceHeader}><span className={styles.phase}>{data.phase === "review" ? "报价阶段" : data.phase === "awaiting_buyer" ? "待买方确认" : data.phase === "ongoing" ? "履约中" : data.phase === "completed" ? "已完成" : "已结束"}</span></header>
       <div className={frameStyles.frame}><div className={styles.masterDetail}>
         <section className={styles.taskPane} aria-label="报价核验任务">
           {(["pending", "processing", "completed"] as TaskGroup[]).map(group => {
@@ -424,8 +423,5 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
     </section>
     <ApprovalRow data={data} documents={deal.documents} sessionId={session?.user.id} displayName={session?.user.display_name} canApprove={canApprove} canConfirm={canConfirm} busy={localBusy !== null} onApprove={approveQuote} onConfirm={confirmBuyer} error={error} />
-    {Boolean(data.record.quote || data.record.quote_history?.length || data.packet?.approved_at) ? <div className={styles.historyActions}>
-      <QuoteApprovalHistory delivery={data} record={data.record} onEvidence={onEvidence} actorNames={session?.user ? { [session.user.id]: session.user.display_name } : undefined} />
-    </div> : null}
   </>;
 }

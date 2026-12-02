@@ -3,6 +3,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useSession } from "@/components/app-shell";
+import { QuoteApprovalHistory } from "@/components/quote-approval-history";
 import { Button, ErrorState, Icon, LoadingBlock, formatDate } from "@/components/ui";
 import { activityDisplayTitle, displayBusinessText, type DealNextStep } from "@/lib/deal-presentation";
 import { buildProgressTree, currentTimelineStage, type ProgressNode, type ProgressTone } from "@/lib/deal-progress-tree";
@@ -13,7 +14,7 @@ import styles from "./deal-progress.module.css";
 import frameStyles from "./twin-card-frame.module.css";
 
 type Schemas = components["schemas"];
-type Milestone = ProgressNode & { groupedActivities?: Activity[] };
+type Milestone = ProgressNode & { groupedActivities?: Activity[]; fullTitle?: string };
 type Edge = { from: string; to: string; branch: boolean; recorded?: boolean };
 type TimelineGroup = { id: string; nodes: Milestone[]; at?: string; minute?: string };
 type AuditGroup = { id: string; items: Activity[]; at: string; minute: string };
@@ -224,6 +225,20 @@ function displayActor(activity: Activity | undefined, actorName?: string) {
   return name && !genericActorNames.has(name) ? name : null;
 }
 
+function compactTimelineTitle(title: string) {
+  return title
+    .replace(/^修订并接受买方要求/, "修订要求")
+    .replace(/^接受买方要求/, "确认要求")
+    .replace(/^采纳(出口|进口)市场合规凭证/, "采纳$1凭证")
+    .replace(/^退回(出口|进口)市场合规凭证/, "退回$1凭证")
+    .replace(/^采纳贸易合规凭证/, "采纳合规凭证")
+    .replace(/^提交(出口|进口)合规资料/, "上传$1资料")
+    .replace(/^提交买方身份核实资料/, "上传身份资料")
+    .replace(/^采购明细已记录$/, "记录采购明细")
+    .replace(/^商机记录已更新$/, "更新商机")
+    .replace(/\s*·\s*[^·\n]+\.pdf$/i, "");
+}
+
 function fromActivity(activity: Activity, deal: DealDetail): Milestone {
   const [baseTitle, tone] = milestones[activity.kind] ?? [activityDisplayTitle(activity), "recorded"];
   const title = activityTitle(activity, deal, baseTitle);
@@ -231,7 +246,8 @@ function fromActivity(activity: Activity, deal: DealDetail): Milestone {
   const file = deal.documents.find(document => document.id === activity.payload?.evidence_id || document.id === activity.payload?.document_id);
   const label = typeof activity.payload?.filename === "string" ? activity.payload.filename : file?.title;
   const documentStep = label && ["evidence.uploaded", "evidence.needs_review", "evidence.accepted", "evidence.rejected", "trade.accepted", "trade.rejected"].includes(activity.kind);
-  return { id: activity.id, title: documentStep ? `${title} · ${label}` : title, recorded: true,
+  const fullTitle = documentStep ? `${title} · ${label}` : title;
+  return { id: activity.id, title: compactTimelineTitle(fullTitle), fullTitle, recorded: true,
     tone: ["unresolved", "not_met", "stale"].includes(String(status)) ? "issue" : tone, activity };
 }
 
@@ -262,6 +278,23 @@ function decisionText(node: Milestone) {
   return node.title;
 }
 
+function compactDecisionText(node: Milestone) {
+  const original = decisionText(node);
+  if (!original) return original;
+  const text = original
+    .replace(/^人工复核通过\s*·\s*/, "复核通过 · ")
+    .replace(/^团队已记录买方接受\s*·\s*/, "")
+    .replace(/^记录 (\d+) 项采购明细[。]?$/, "$1 项采购明细")
+    .replace("已核对买方询盘中与供货型号、工况或随附资料相关的原文。", "已核对询盘原文")
+    .replace("已收到买方要求的安装或操作手册", "已收到操作手册")
+    .replace(/^按已确认时段完成现场验收/, "现场验收")
+    .replace(/[。]$/, "");
+  if (["已批准报价", "已更新交付条件", "已记录"].includes(text)) return null;
+  // Keep the outcome and identifier here; the expanded record retains the full reason.
+  if (text.startsWith("复核通过 · ")) return text.split(/\s*·\s*/).slice(0, 2).join(" · ");
+  return text.split("。")[0];
+}
+
 export function DealProgress({
   deal, items, loading, error, hasMore, nextStep, delivery, order, onRetry, onLoadMore, onEvidence, onOpenContext,
 }: {
@@ -283,8 +316,10 @@ export function DealProgress({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedButton = useRef<HTMLButtonElement>(null);
   const detailId = useId();
-  const headingId = useId();
   const log = uniqueActivities(items).sort(chronological);
+  const actorNames = Object.fromEntries(log.filter(item => item.actor_id && item.actor_display_name)
+    .map(item => [item.actor_id!, item.actor_display_name!]));
+  if (session) actorNames[session.user.id] = session.user.display_name;
   const path = buildProgressTree(deal, log.map(activity => fromActivity(activity, deal)), delivery, order, nextStep).map(node => ({ ...node, actorName: node.actorName ?? (session && node.actorId === session.user.id ? session.user.display_name : undefined) }));
   const groups = groupProgressPath(path);
   const currentStage = currentTimelineStage(path, deal, delivery, order);
@@ -299,7 +334,9 @@ export function DealProgress({
     const expanded = node.id === selectedId;
     const selectedInNode = selected && flatten(node).includes(selected);
     const currentGroup = primary && group.nodes.some(item => item.id === currentStage?.nodeId);
-    const interactive = evidenceIds(node, deal).length > 1;
+    const interactive = node.activity?.kind === "delivery.quote_approved" || node.id === "quote"
+      || evidenceIds(node, deal).length > 1 || Boolean(node.fullTitle && node.fullTitle !== node.title)
+      || compactDecisionText(node) !== decisionText(node);
     const NodeTag = interactive ? "button" : "div";
     return <div key={node.id} className={styles.timelineEvent} data-activity-id={node.activity?.id} data-activity-kind={node.activity?.kind} data-tone={node.tone}>
       <div className={styles.timelineBody} data-progress-body>
@@ -308,23 +345,23 @@ export function DealProgress({
           aria-current={currentGroup ? "step" : undefined}
           data-current-stage={currentGroup ? currentStage?.hasIssue ? "issue" : "healthy" : undefined}
           data-progress-id={node.id} data-progress-group={group.id} aria-label={node.title}
+          title={interactive ? "展开完整记录" : undefined}
           aria-expanded={interactive ? expanded : undefined} aria-controls={expanded ? detailId : undefined}
           className={`${styles.node} ${primary ? "" : styles.groupedNode}`} onClick={interactive ? event => select(node.id, event.currentTarget as HTMLButtonElement) : undefined}>
           <span className={styles.marker} data-progress-dot aria-hidden="true" />
-          <NodeLabel node={node} />
+          <NodeLabel node={node} expandable={interactive} expanded={expanded} />
         </NodeTag>
         <NodeSource node={node} deal={deal} onEvidence={onEvidence} />
       </div>
       {node.branches?.length ? <Branches options={node.branches} selectedId={selectedId} detailId={detailId} onSelect={select} /> : null}
       {selectedInNode ? <NodeDetails
-        node={selected} deal={deal} id={detailId} onEvidence={onEvidence} onOpenContext={onOpenContext}
+        node={selected} deal={deal} delivery={delivery} record={order?.record} actorNames={actorNames} id={detailId} onEvidence={onEvidence} onOpenContext={onOpenContext}
         onClose={() => { setSelectedId(null); selectedButton.current?.focus(); }}
       /> : null}
     </div>;
   };
 
-  return <section aria-labelledby={headingId} className={styles.progress}>
-    <h2 id={headingId} className={styles.heading}>商机进展</h2>
+  return <section aria-label="商机进展" className={styles.progress}>
     {error ? <ErrorState message={error} onRetry={onRetry} /> : null}
     {loading && items.length === 0 ? <LoadingBlock lines={4} /> : <div className={frameStyles.frame}><div className={styles.route}>
       <ProgressConnections path={path} groups={groups} />
@@ -347,32 +384,39 @@ export function DealProgress({
   </section>;
 }
 
-function NodeDetails({ node, deal, id, onEvidence, onClose }: {
+function NodeDetails({ node, deal, delivery, record, actorNames, id, onEvidence, onClose }: {
   node: Milestone;
   deal: DealDetail;
+  delivery: Schemas["DeliveryCase"] | null;
+  record?: Schemas["DeliveryRecord"];
+  actorNames: Record<string, string>;
   id: string;
   onEvidence: (id: string) => void;
   onOpenContext: (context: NonNullable<DealNextStep["context"]>) => void;
   onClose: () => void;
 }) {
   const refs = evidenceIds(node, deal);
+  const fullText = decisionText(node);
   return <section id={id} className={styles.detail} aria-label="节点详情">
     <div className={styles.detailHeader}>
       <h3>{node.title}</h3>
       <button type="button" aria-label="关闭节点详情" onClick={onClose}><Icon name="close" size={16} /></button>
     </div>
     <dl>
+      {node.fullTitle && node.fullTitle !== node.title ? <div><dt>记录</dt><dd>{node.fullTitle}</dd></div> : null}
+      {fullText && fullText !== node.title && fullText !== node.fullTitle ? <div><dt>说明</dt><dd>{fullText}</dd></div> : null}
       <div><dt>时间</dt><dd>{node.activity
         ? <time dateTime={node.activity.occurred_at}>{formatDate(node.activity.occurred_at, true)}</time>
         : node.at ? <time dateTime={node.at}>{formatDate(node.at, true)}</time> : "当前状态"}</dd></div>
       {refs.length > 0 ? <div><dt>关联证据</dt><dd>{refs.map((evidenceId, index) =>
         <button key={evidenceId} type="button" className={styles.evidence} onClick={() => onEvidence(evidenceId)}><Icon name="file" size={13} />查看证据 {index + 1}</button>)}</dd></div> : null}
     </dl>
+    {node.activity?.kind === "delivery.quote_approved" || node.id === "quote" ? <QuoteApprovalHistory delivery={delivery} record={record} actorNames={actorNames} onEvidence={onEvidence} /> : null}
   </section>;
 }
 
-function NodeLabel({ node }: { node: Milestone }) {
-  const detail = decisionText(node);
+function NodeLabel({ node, expandable = false, expanded = false }: { node: Milestone; expandable?: boolean; expanded?: boolean }) {
+  const detail = compactDecisionText(node);
   const normalize = (value: string) => value.replace(/[\s。！？!?,，、·]/g, "");
   const showDetail = Boolean(detail && normalize(detail) !== normalize(node.title) && detail !== "已记录。");
   const stateLabel = node.state === "pending" ? "待决策" : node.state === "resolved" ? "已解决" : null;
@@ -381,6 +425,7 @@ function NodeLabel({ node }: { node: Milestone }) {
     <span className={styles.nodeTitleLine}>
       <span className={styles.nodeLabel}>{node.title}</span>
       {stateLabel ? <span className={styles.stateLabel} data-state={node.state}>{stateLabel}</span> : null}
+      {expandable ? <span className={styles.nodeChevron} data-expanded={expanded} aria-hidden="true"><Icon name="chevron" size={13} /></span> : null}
     </span>
     {showDetail ? <span className={styles.nodeMeta}>{detail}</span> : null}
     {node.attention ? <span className={styles.optionAttention}>{node.attention}</span> : null}

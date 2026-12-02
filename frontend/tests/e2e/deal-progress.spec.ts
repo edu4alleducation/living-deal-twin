@@ -86,17 +86,20 @@ test("same-minute events share one timestamp without dropping actual records", a
   const timeline = page.getByRole("list", { name: "时间日志", exact: true });
   const grouped = timeline.locator('[data-timeline-group]').filter({ hasText: firstRequirement.label });
   await expect(grouped).toHaveCount(1);
-  await expect(timeline.getByText(`接受买方要求 · ${firstRequirement.label}`, { exact: true })).toBeVisible();
-  await expect(timeline.getByText(`修订并接受买方要求 · ${secondRequirement.label}`, { exact: true })).toBeVisible();
-  await expect(timeline.getByText("采纳出口市场合规凭证", { exact: true })).toBeVisible();
-  await expect(timeline.getByText("采纳进口市场合规凭证", { exact: true })).toBeVisible();
+  await expect(timeline.getByText(`确认要求 · ${firstRequirement.label}`, { exact: true })).toBeVisible();
+  await expect(timeline.getByText(`修订要求 · ${secondRequirement.label}`, { exact: true })).toBeVisible();
+  await expect(timeline.getByText("采纳出口凭证", { exact: true })).toBeVisible();
+  await expect(timeline.getByText("采纳进口凭证", { exact: true })).toBeVisible();
   await expect(grouped.locator("time")).toHaveCount(1);
   await expect(timeline.locator("[data-activity-id]")).toHaveCount(items.length);
   await expect(timeline.locator("time")).toHaveCount(1);
   await expect(timeline.locator('[data-activity-id="requirement-correct"]')).toBeVisible();
   await expect(timeline.locator('[data-activity-id="trade-legacy-1"]')).toContainText("相同核验依据");
   await expect(timeline.locator('[data-activity-id="trade-legacy-2"]')).toContainText("相同核验依据");
-  await expect(timeline.locator("button")).toHaveCount(0);
+  await timeline.getByRole("button", { name: `确认要求 · ${firstRequirement.label}`, exact: true }).click();
+  const detail = page.getByRole("region", { name: "节点详情", exact: true });
+  await expect(detail).toContainText(`接受买方要求 · ${firstRequirement.label}`);
+  await detail.getByRole("button", { name: "关闭节点详情", exact: true }).click();
   await expect(page.getByText("完整时间日志", { exact: true })).toHaveCount(0);
 });
 

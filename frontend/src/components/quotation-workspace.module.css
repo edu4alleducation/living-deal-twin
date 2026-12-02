@@ -6,15 +6,9 @@
 .workspaceHeader {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 12px;
   margin: 0 0 12px;
-}
-
-.workspaceHeader h2 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 500;
-  line-height: 1.35;
 }
 
 .phase,

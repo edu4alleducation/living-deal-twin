@@ -141,7 +141,7 @@ export function TwinOverview({ deal, selected, counts, packet, onSelect, onClose
     <div className={styles.grid} role="group" aria-label="商机分身关联图" data-twin-overview-grid>
       {sections.map(({ id, title, icon, label }) => <div key={id} className={styles.cardShell} data-corner={id}>
         <svg className={styles.cornerAccent} viewBox="0 0 80 80" fill="none" aria-hidden="true">
-          <path d="M6 56V22A16 16 0 0 1 22 6H56" stroke="#309ce5" strokeWidth="2.5" strokeLinecap="round" />
+          <path d="M6 56V22A16 16 0 0 1 22 6H56" stroke="#309ce5" strokeWidth="1.75" strokeLinecap="round" />
         </svg>
         <section className={styles.card} data-overview-card={id} aria-labelledby={`overview-${id}-heading`}
         onClick={event => { if (event.target instanceof Element && !event.target.closest("button, a")) onSelect(id, { reveal: false }); }}>

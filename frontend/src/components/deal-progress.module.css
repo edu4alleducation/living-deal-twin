@@ -13,13 +13,6 @@
   color: var(--foreground);
 }
 
-.heading {
-  margin: 4px 0 2px;
-  color: var(--foreground);
-  font-size: 22px;
-  font-weight: 500;
-  line-height: 1.4;
-}
 
 .route {
   display: flex;
@@ -75,7 +68,7 @@
   display: grid;
   grid-template-columns: var(--date-width) minmax(0, 1fr);
   min-width: 0;
-  padding: 20px 0;
+  padding: 14px 0;
   border-bottom: 1px solid var(--panel-line);
 }
 
@@ -88,7 +81,7 @@
   min-width: 0;
   padding: 4px 16px 0 25px;
   color: var(--secondary);
-  font-size: 14px;
+  font-size: 13px;
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -158,10 +151,19 @@
   min-width: 0;
 }
 
+.nodeChevron {
+  display: inline-flex;
+  color: var(--secondary);
+}
+
+.nodeChevron[data-expanded="true"] {
+  transform: rotate(90deg);
+}
+
 .nodeLabel {
   min-width: 0;
   color: var(--foreground);
-  font-size: 17px;
+  font-size: 15px;
   font-weight: 500;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -170,7 +172,7 @@
 .nodeMeta {
   min-width: 0;
   color: var(--secondary);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 400;
   line-height: 1.45;
   overflow-wrap: anywhere;
@@ -178,7 +180,7 @@
 
 .stateLabel {
   color: var(--secondary);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
 }
 
@@ -296,11 +298,11 @@
 }
 
 .optionButton .nodeLabel {
-  font-size: 17px;
+  font-size: 15px;
 }
 
 .optionButton .nodeMeta {
-  font-size: 14px;
+  font-size: 13px;
 }
 
 .optionButton[data-tone="issue"] .optionMarker {
@@ -557,8 +559,8 @@
 }
 
 .groupedNode {
-  margin-top: 14px;
-  padding-top: 14px;
+  margin-top: 10px;
+  padding-top: 10px;
   border-top: 1px solid var(--panel-line);
 }
 
@@ -574,7 +576,7 @@
   .step {
     --date-width: 112px;
     --track-width: 34px;
-    padding-block: 18px;
+    padding-block: 14px;
   }
 
   .date {
@@ -584,7 +586,7 @@
 
   .nodeLabel,
   .optionButton .nodeLabel {
-    font-size: 16px;
+    font-size: 15px;
   }
 
   .footer {
@@ -597,7 +599,7 @@
 }
 
 .optionButton .nodeMeta { white-space: pre-line; }
-.optionAttention { color: var(--amber); font-size: 14px; line-height: 1.5; }
+.optionAttention { color: var(--amber); font-size: 13px; line-height: 1.5; }
 
 .node[data-path="next"] .marker {
   border-color: var(--secondary);
@@ -613,7 +615,7 @@
   color: var(--secondary);
 }
 
-.branchLegend { grid-column: 2; justify-self: end; margin-top: 4px; color: var(--secondary); font-size: 14px; line-height: 1.4; transform: translateY(-12px); }
+.branchLegend { grid-column: 2; justify-self: end; margin-top: 4px; color: var(--secondary); font-size: 13px; line-height: 1.4; transform: translateY(-12px); }
 @media (max-width: 700px) { .branchLegend { display: none; } .fork { margin-top: 34px; } .footer { margin-inline: 12px; padding-inline: 0; } }
 
 /* Match the commercial tab's outer heading and frame only the timeline body. */
@@ -626,18 +628,8 @@
   background: transparent;
   box-shadow: none;
 }
-.heading {
-  display: flex;
-  align-items: center;
-  min-height: 30px;
-  margin: 0;
-  font-size: 22px;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
-}
 .route {
-  padding: 26px 28px 22px;
+  padding: 20px 22px 18px;
   border: 1px solid #46637e;
   border-radius: 12px;
   background: #191f29;

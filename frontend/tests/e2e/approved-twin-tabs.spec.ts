@@ -262,7 +262,7 @@ test("healthy delivery shows a separate deadline and a compact day schedule", as
   await expect(panel.getByRole("button", { name: "当天安排", exact: true })).toBeFocused();
 });
 
-test("approval history opens in a scrollable modal with explicitly recorded approval times", async ({ page }, testInfo) => {
+test("approval history opens from its timeline entry with explicitly recorded approval times", async ({ page }, testInfo) => {
   const { deal, delivery } = await scenario(page, "delivery", true);
   const evidenceId = deal.requirements[0].clause_evidence_id!;
   const currentPacket = { ...delivery.packet!, items: delivery.packet!.items.map((item, index) => ({ ...item, evidence_ids: index === 0 ? [evidenceId] : [] })) };
@@ -276,6 +276,12 @@ test("approval history opens in a scrollable modal with explicitly recorded appr
     assignment: { slot: original, test_end: original.end, freight, mode: "remote", lateness_seconds: 0 },
   }] } }));
   await page.goto(`/twins/${dealId}?view=delivery`);
+  await expect(page.getByRole("button", { name: /报价审批记录/ })).toHaveCount(0);
+  await expect(page.getByText("交付阶段", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "报价与交付", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "商机进展", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "商机进展", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "报价已批准", exact: true }).click();
   const trigger = page.getByRole("button", { name: /报价审批记录/ });
   await expect(trigger).toBeVisible();
   expect((await trigger.boundingBox())!.height).toBeLessThanOrEqual(36);
