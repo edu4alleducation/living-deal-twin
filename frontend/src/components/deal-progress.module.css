@@ -616,18 +616,33 @@
 .branchLegend { grid-column: 2; justify-self: end; margin-top: 4px; color: var(--secondary); font-size: 14px; line-height: 1.4; transform: translateY(-12px); }
 @media (max-width: 700px) { .branchLegend { display: none; } .fork { margin-top: 34px; } .footer { margin-inline: 12px; padding-inline: 0; } }
 
-/* Keep the approved material, with the saved row and right-angle branch geometry. */
+/* Match the commercial tab's outer heading and frame only the timeline body. */
 .progress {
   box-sizing: border-box;
+  gap: 18px;
   margin: 0;
-  padding: 24px 28px 22px;
+  padding: 12px 0 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  min-height: 30px;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+.route {
+  padding: 26px 28px 22px;
   border: 1px solid rgb(121 146 172 / .23);
   border-radius: 10px;
   background: linear-gradient(124deg, rgb(30 48 69 / .43), rgb(16 27 43 / .57) 72%);
   box-shadow: 0 10px 20px rgb(0 6 15 / .22);
 }
-.heading { margin: 0 0 4px; font-size: 26px; }
-.route { border: 0; border-radius: 0; background: transparent; }
 .path { padding-inline: 0; }
 .marker { border-color: #aab5c3; background: #aab5c3; box-shadow: none; }
 .node[data-tone="issue"] .marker { border-color: #aab5c3; background: #aab5c3; box-shadow: none; }
@@ -637,4 +652,4 @@
 .node:not(button):hover .nodeLabel { text-decoration: none; }
 .forkLine { stroke-dasharray: 4 4; }
 .loadMore { display: flex; justify-content: center; padding: 0 0 8px; }
-@media (max-width: 700px) { .progress { padding: 19px 14px 16px; } .heading { font-size: 23px; } }
+@media (max-width: 640px) { .route { padding: 18px 16px; } }
