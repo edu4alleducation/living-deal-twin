@@ -40,6 +40,20 @@ from app.services.documents import ParsedEvidence
 from app.services.news_evidence import NEWS_TRANSLATION_CACHE
 
 
+# Use a narrow fallback for catalog entries that name a complete pump.
+# Parts and controls need explicit catalog classification or further review.
+COMPLETE_PUMP_NAME = re.compile(
+    r"\b(?:fire|centrifugal|jockey|turbine|industrial water) pump(?: (?:assembly|unit|set))?$"
+    r"|(?:消防|离心|稳压|涡轮)泵(?:组)?$",
+    re.IGNORECASE,
+)
+PUMP_PART_NAME = re.compile(
+    r"\b(?:parts?|spares?|replacement|kit|controllers?|motors?|control panels?)\b"
+    r"|配件|备件|控制柜|控制器|电机",
+    re.IGNORECASE,
+)
+
+
 def _assessed_industries(
     db: Session,
     provider: ProviderClient,
@@ -56,6 +70,12 @@ def _assessed_industries(
         sector = facts.get("industry")
         if isinstance(sector, str) and sector.casefold() in categories:
             assigned[index] = sector.casefold()
+        elif (
+            "machinery" in categories
+            and COMPLETE_PUMP_NAME.search(model.name.strip())
+            and not PUMP_PART_NAME.search(model.name)
+        ):
+            assigned[index] = "machinery"
         else:
             unknown[index] = [
                 value

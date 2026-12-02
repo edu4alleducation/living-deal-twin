@@ -2209,3 +2209,33 @@ def test_industrial_inspection_research_fallback_omits_unrelated_factory_article
     assert answer.steps
     assert "儿童套装" not in answer.text
     assert _research_excerpt_answer("请用知乎查工厂验收的远程见证建议。", [unrelated]) is None
+
+
+@pytest.mark.parametrize(("name", "industries"), [
+    ("Electric vertical turbine fire pump assembly", {"machinery"}),
+    ("电动立式消防泵", {"machinery"}),
+    ("Fire pump controller", set()),
+    ("Pump assembly with optional control panel", set()),
+    ("Industrial equipment", set()),
+])
+def test_catalogue_can_resolve_explicit_pump_scope_without_provider(webhooks, name, industries):
+    from app.integrations.compliance_library import SCOPE_CHECK
+    from app.services.enquiry_intake import evaluate_rules
+
+    class OfflineClassifier:
+        def analysis_ready(self):
+            return False
+
+    *_, sessions = webhooks
+    with sessions.begin() as db:
+        _seed_compliance_baseline(db)
+        deal, product = setup_deal(db)
+        product.name = name
+        product.attributes_json = {}
+        checks = evaluate_rules(
+            db, OfflineClassifier(), deal.workspace_id, [], None, origin="CN", destination="Germany",
+            models=[product], scope_incomplete=False, product=name, passage=name,
+        )
+        keys = {check.key for check in checks}
+        assert (SCOPE_CHECK in keys) is (not industries)
+        assert any(check.text.startswith("机械产品符合性｜") for check in checks) is bool(industries)
