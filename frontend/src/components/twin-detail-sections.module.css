@@ -1858,11 +1858,11 @@ div.riskToggle { cursor: default; }
 .requirementBuyer,
 .requirementEvidence { display: grid; align-content: center; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
 .requirementBuyer { padding-right: 16px; }
-.requirementBuyer strong { color: #f1f6ff; font-size: 17px; font-weight: 400; line-height: 1.4; }
-.requirementBuyer small { color: #aebbd0; font-size: 14px; line-height: 1.4; }
+.requirementBuyer strong { color: #f1f6ff; font-size: 15px; font-weight: 400; line-height: 1.4; }
+.requirementBuyer small { color: #aebbd0; font-size: 13px; line-height: 1.4; }
 .requirementEvidence { padding-right: 14px; }
-.requirementEvidence > span:first-child { color: #e5ebf5; font-size: 16px; line-height: 1.4; }
-.requirementEvidence small { display: inline-flex; align-items: center; gap: 5px; color: #aebbd0; font-size: 14px; line-height: 1.4; }
+.requirementEvidence > span:first-child { color: #e5ebf5; font-size: 15px; line-height: 1.4; }
+.requirementEvidence small { display: inline-flex; align-items: center; gap: 5px; color: #aebbd0; font-size: 13px; line-height: 1.4; }
 .requirementEvidence small :global(svg) { width: 15px; height: 15px; flex: 0 0 15px; }
 .requirementVerdict { display: grid; min-width: 20px; min-height: 20px; place-items: center; justify-self: start; color: #a1afc1; font-size: 14px; line-height: 20px; }
 .requirementVerdict[data-verdict="met"] { color: #6da9a4; }

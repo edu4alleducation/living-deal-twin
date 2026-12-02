@@ -1,6 +1,7 @@
 import type { components } from "@/lib/generated/api";
 import { displayActionText, type DealNextStep } from "@/lib/deal-presentation";
 import type { Activity, DealDetail } from "@/lib/product-api/types";
+import { getAssessmentCounts } from "@/lib/twin-overview-assessment";
 
 type Schemas = components["schemas"];
 type Context = NonNullable<DealNextStep["context"]>;
@@ -31,6 +32,39 @@ export type ProgressNode = {
   /** A current actionable task, not a historical event. */
   isNextStep?: boolean;
 };
+
+/** Highlight the active workflow, independently of unrelated later audit entries. */
+export function currentTimelineStage(
+  path: ProgressNode[], deal: DealDetail, delivery: Schemas["DeliveryCase"] | null, order?: Order,
+): { nodeId: string; hasIssue: boolean } | null {
+  const record = order?.record ?? delivery?.record;
+  if (deal.delivery_completed || deal.commercial_stage === "lost" || deal.status === "archived" ||
+    delivery?.phase === "completed" || delivery?.phase === "rejected" || record?.completion || record?.rejected) return null;
+  const recorded = path.filter(node => node.recorded && !node.isNextStep);
+  const inspection = delivery ? delivery.phase === "ongoing" : deal.commercial_stage === "won";
+  let node: ProgressNode | undefined;
+  let hasIssue = false;
+  if (inspection) {
+    node = recorded.findLast(item => item.state === "pending");
+    hasIssue = Boolean(node || order?.infeasible_slot || !record?.inputs || !order?.assignment ||
+      ["remote_pending", "remote_declined"].includes(order?.assignment?.mode ?? "") || (order?.assignment?.lateness_seconds ?? 0) > 0);
+    node ??= recorded.findLast(item => /^(?:delivery\.(?:buyer_confirmed|inputs_updated|inspector_unavailable|remote_|test_rescheduled|onsite_restored))/.test(item.activity?.kind ?? "") ||
+      /^(?:order|disruption|prior-disruption|reschedule|onsite-restored|restored-disruption)(?::|$)/.test(item.id));
+  } else if (delivery?.phase === "awaiting_buyer" || (!delivery && deal.commercial_stage === "preparing_quote")) {
+    node = recorded.findLast(item => item.activity?.kind === "delivery.quote_approved" || item.id === "quote");
+    hasIssue = Boolean(delivery?.screening_hold || delivery?.blockers.length);
+  } else {
+    node = recorded.findLast(item => /^(?:deal\.|fixture\.case_created|enquiry\.|requirement\.|evidence\.|trade\.|source\.)/.test(item.activity?.kind ?? ""));
+    if (delivery) hasIssue = Boolean(delivery.blockers.length || delivery.screening_hold || deal.active_jobs.some(job => job.status === "needs_review"));
+    else {
+      const counts = getAssessmentCounts(deal);
+      hasIssue = counts.pendingRequirements + counts.pendingRisks + counts.pendingCompliance > 0 ||
+        deal.requirements.some(item => item.review_status === "proposed");
+    }
+  }
+  // With no matching event, leave the audit neutral rather than highlighting an unrelated entry.
+  return node ? { nodeId: node.id, hasIssue } : null;
+}
 
 const slotDate = new Intl.DateTimeFormat("zh-CN", {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",

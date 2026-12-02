@@ -51,13 +51,12 @@ for (const scenario of ["single", "branches"] as const) {
         if (await edge.getAttribute("data-branch")) expect(geometry).toMatch(/^M .* V .* H .* V /);
         else expect(geometry).toMatch(/^M .* L /);
       }
-      // Stages remain luminous; unresolved stages use a distinct amber marker.
-      const stageMarker = timeline.locator('[data-path="actual"] [data-progress-dot]').first();
-      await expect(stageMarker).not.toHaveCSS("box-shadow", "none");
-      if (scenario === "branches") {
-        const issueMarker = timeline.locator('[data-tone="issue"] > [data-progress-dot]').first();
-        await expect(issueMarker).not.toHaveCSS("background-color", await stageMarker.evaluate(element => getComputedStyle(element).backgroundColor));
-        await expect(issueMarker).not.toHaveCSS("box-shadow", "none");
+      const current = timeline.locator('[aria-current="step"]');
+      await expect(current).toHaveCount(1);
+      await expect(current).toHaveAttribute("data-current-stage", scenario === "branches" ? "issue" : "healthy");
+      await expect(current.locator("[data-progress-dot]")).not.toHaveCSS("box-shadow", "none");
+      for (const marker of await timeline.locator('[data-progress-id]:not([aria-current="step"]) > [data-progress-dot]').all()) {
+        await expect(marker).toHaveCSS("box-shadow", "none");
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       await expect(page.getByRole("navigation", { name: "商机详情" })).toBeInViewport();

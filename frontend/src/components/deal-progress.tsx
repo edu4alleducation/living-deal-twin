@@ -5,7 +5,7 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import { useSession } from "@/components/app-shell";
 import { Button, ErrorState, Icon, LoadingBlock, formatDate } from "@/components/ui";
 import { activityDisplayTitle, displayBusinessText, type DealNextStep } from "@/lib/deal-presentation";
-import { buildProgressTree, type ProgressNode, type ProgressTone } from "@/lib/deal-progress-tree";
+import { buildProgressTree, currentTimelineStage, type ProgressNode, type ProgressTone } from "@/lib/deal-progress-tree";
 import type { components } from "@/lib/generated/api";
 import type { Activity, DealDetail } from "@/lib/product-api/types";
 
@@ -186,11 +186,6 @@ function uniqueActivities(items: Activity[]) {
   });
 }
 
-function hasUnresolvedIssue(node: ProgressNode): boolean {
-  return (node.tone === "issue" && node.state !== "resolved") || node.state === "pending" ||
-    (node.branches ?? []).some(hasUnresolvedIssue);
-}
-
 const tradeCheckLabels: Record<string, string> = {
   market_export: "出口市场",
   market_import: "进口市场",
@@ -291,6 +286,7 @@ export function DealProgress({
   const log = uniqueActivities(items).sort(chronological);
   const path = buildProgressTree(deal, log.map(activity => fromActivity(activity, deal)), delivery, order, nextStep).map(node => ({ ...node, actorName: node.actorName ?? (session && node.actorId === session.user.id ? session.user.display_name : undefined) }));
   const groups = groupProgressPath(path);
+  const currentStage = currentTimelineStage(path, deal, delivery, order);
   const visibleGroups = groups;
   const flatten = (node: Milestone): Milestone[] => [node, ...(node.branches ?? []).flatMap(flatten)];
   const selected = visibleGroups.flatMap(group => group.nodes.flatMap(flatten)).find(node => node.id === selectedId);
@@ -301,13 +297,15 @@ export function DealProgress({
   const renderNode = (node: Milestone, group: TimelineGroup, primary: boolean) => {
     const expanded = node.id === selectedId;
     const selectedInNode = selected && flatten(node).includes(selected);
-    const groupHasIssue = primary && group.nodes.some(hasUnresolvedIssue);
+    const currentGroup = primary && group.nodes.some(item => item.id === currentStage?.nodeId);
     const interactive = evidenceIds(node, deal).length > 1;
     const NodeTag = interactive ? "button" : "div";
     return <div key={node.id} className={styles.timelineEvent} data-activity-id={node.activity?.id} data-activity-kind={node.activity?.kind} data-tone={node.tone}>
       <div className={styles.timelineBody} data-progress-body>
         <NodeTag type={interactive ? "button" : undefined} data-path={node.isNextStep ? "next" : node.recorded ? "actual" : "possible"}
-          data-tone={groupHasIssue ? "issue" : node.tone}
+          data-tone={node.tone}
+          aria-current={currentGroup ? "step" : undefined}
+          data-current-stage={currentGroup ? currentStage?.hasIssue ? "issue" : "healthy" : undefined}
           data-progress-id={node.id} data-progress-group={group.id} aria-label={node.title}
           aria-expanded={interactive ? expanded : undefined} aria-controls={expanded ? detailId : undefined}
           className={`${styles.node} ${primary ? "" : styles.groupedNode}`} onClick={interactive ? event => select(node.id, event.currentTarget as HTMLButtonElement) : undefined}>

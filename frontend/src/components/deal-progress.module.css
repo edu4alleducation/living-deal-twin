@@ -629,9 +629,11 @@
 .heading { margin: 0 0 4px; font-size: 26px; }
 .route { border: 0; border-radius: 0; background: transparent; }
 .path { padding-inline: 0; }
-.marker { border-color: #b4dfff; background: #8bcaff; box-shadow: 0 0 6px 1px rgb(94 191 255 / .55), 0 0 17px 3px rgb(39 139 250 / .2); }
-.node[data-tone="issue"] .marker { box-shadow: 0 0 7px 1px rgb(240 189 82 / .5), 0 0 17px 3px rgb(240 189 82 / .18); }
-.node[data-path="next"] .marker { box-shadow: 0 0 7px rgb(94 191 255 / .22); }
+.marker { border-color: #aab5c3; background: #aab5c3; box-shadow: none; }
+.node[data-tone="issue"] .marker { border-color: #aab5c3; background: #aab5c3; box-shadow: none; }
+.node[data-current-stage="healthy"] .marker { border-color: #94ceff; background: #479eff; box-shadow: 0 0 6px 1px rgb(71 158 255 / .3), 0 0 14px 2px rgb(71 158 255 / .1); }
+.node[data-current-stage="issue"] .marker { border-color: #f0bd52; background: #f0bd52; box-shadow: 0 0 6px 1px rgb(240 189 82 / .3), 0 0 14px 2px rgb(240 189 82 / .1); }
+.node[data-path="next"] .marker, .optionMarker, .optionButton[data-tone="issue"] .optionMarker { border-color: #aab5c3; background: transparent; box-shadow: none; }
 .node:not(button):hover .nodeLabel { text-decoration: none; }
 .forkLine { stroke-dasharray: 4 4; }
 .loadMore { display: flex; justify-content: center; padding: 0 0 8px; }

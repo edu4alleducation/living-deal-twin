@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { getTimelinePreviewFixture } from "../../src/lib/timeline-preview-fixtures";
-import { buildProgressTree } from "../../src/lib/deal-progress-tree";
+import { buildProgressTree, currentTimelineStage, type ProgressNode } from "../../src/lib/deal-progress-tree";
 import { getDetailNextStep } from "../../src/lib/deal-presentation";
 
 import { dedupeAndSortActivities, groupActivitiesByMinute } from "../../src/components/deal-progress";
@@ -114,4 +114,41 @@ for (const scenario of ["single", "branches"] as const) test(`local ${scenario} 
     expect(issue?.branches?.every(node => node.recorded === false)).toBe(true);
     expect(path.some(node => node.isNextStep)).toBe(false);
   }
+});
+
+test("current stage follows quote approval while awaiting the buyer, not a later unrelated audit entry", () => {
+  const fixture = getTimelinePreviewFixture("single");
+  fixture.delivery.phase = "awaiting_buyer";
+  fixture.deal.commercial_stage = "preparing_quote";
+  const nodes: ProgressNode[] = [
+    { id: "quote", title: "报价已批准", tone: "recorded", recorded: true },
+    { id: "later-file", title: "已添加资料", tone: "recorded", recorded: true,
+      activity: activity("later-file", "2026-12-03T00:00:00Z", 3, "evidence.uploaded") },
+  ];
+  expect(currentTimelineStage(nodes, fixture.deal, fixture.delivery)).toEqual({ nodeId: "quote", hasIssue: false });
+  fixture.delivery.phase = "review";
+  expect(currentTimelineStage(nodes, fixture.deal, fixture.delivery)).toEqual({ nodeId: "later-file", hasIssue: false });
+});
+
+test("an unresolved inspection is current amber even after an unrelated later record", () => {
+  const fixture = getTimelinePreviewFixture("branches");
+  const nodes: ProgressNode[] = [
+    { id: "disruption", title: "验收待重新安排", tone: "issue", recorded: true, state: "pending" },
+    { id: "later-file", title: "已添加资料", tone: "recorded", recorded: true,
+      activity: activity("later-file", "2026-12-03T00:00:00Z", 3, "evidence.uploaded") },
+  ];
+  expect(currentTimelineStage(nodes, fixture.deal, fixture.delivery, fixture.order)).toEqual({ nodeId: "disruption", hasIssue: true });
+  fixture.order!.assignment!.mode = "remote";
+  fixture.order!.infeasible_slot = null;
+  nodes[0].state = "resolved";
+  expect(currentTimelineStage(nodes, fixture.deal, fixture.delivery, fixture.order)).toEqual({ nodeId: "disruption", hasIssue: false });
+});
+
+test("completed and closed workflows have no glowing current stage", () => {
+  const fixture = getTimelinePreviewFixture("single");
+  const nodes: ProgressNode[] = [{ id: "quote", title: "报价已批准", tone: "recorded", recorded: true }];
+  fixture.delivery.phase = "completed";
+  expect(currentTimelineStage(nodes, fixture.deal, fixture.delivery)).toBeNull();
+  fixture.delivery.phase = "rejected";
+  expect(currentTimelineStage(nodes, fixture.deal, fixture.delivery)).toBeNull();
 });
