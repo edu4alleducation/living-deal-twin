@@ -294,6 +294,33 @@
   line-height: 1.35;
 }
 
+.detailHeadingRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.editButton {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: #8fcfff;
+  cursor: pointer;
+}
+
+.editButton:hover,
+.editButton:focus-visible {
+  border-color: #70bdff80;
+  background: #70bdff12;
+  color: #d8efff;
+  outline: none;
+}
+
 .detailFacts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -333,6 +360,25 @@
   gap: 8px;
 }
 
+.detailLink {
+  padding: 2px 0;
+  border: 0;
+  background: transparent;
+  color: #70bdff;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.detailLink:hover,
+.detailLink:focus-visible {
+  color: #b9e1ff;
+  outline: none;
+}
+
 .detailSlot {
   display: grid;
   gap: 8px;
@@ -362,25 +408,6 @@
 .outlineButton:hover,
 .outlineButton:focus-visible {
   border-color: #f1f6ff;
-  outline: none;
-}
-
-.inlineAction {
-  padding: 3px 0;
-  border: 0;
-  background: transparent;
-  color: #70bdff;
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.3;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-
-.inlineAction:hover,
-.inlineAction:focus-visible {
-  color: #b9e1ff;
   outline: none;
 }
 
