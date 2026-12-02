@@ -19,8 +19,7 @@ test("a delivery case opens on overview and retains separate commercial and prog
 test("delivery sign-in return preserves its selected tab", async ({ page }) => {
   const target = "/twins/10000000-0000-4000-8000-000000000002?view=delivery";
   await page.goto(`/sign-in?return_to=${encodeURIComponent(target)}`);
-  const href = await page.locator('a[href^="/api/v1/auth/local/start"]').getAttribute("href");
-  expect(new URL(href!, "http://localhost").searchParams.get("return_to")).toBe(target);
+  await expect(page.locator('input[name="return_to"]')).toHaveValue(target);
 });
 
 test("the complete Twin overview fits a laptop viewport with a long partner name", async ({ page }, testInfo) => {
