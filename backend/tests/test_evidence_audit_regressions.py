@@ -1173,7 +1173,12 @@ def test_registration_upload_refreshes_checklist_without_a_second_action(webhook
     ("market_import", "import", "Importer", "进口合规"),
     ("market_export", "export", "Exporter", "出口合规"),
 ])
-def test_chat_routes_unscoped_shipment_pdf_to_trade_review(webhooks, check, kind, party, label):
+@pytest.mark.parametrize(("content", "expected"), [
+    (["Review conclusion: Filing reviewed."], "商品编码 841370"),
+    ([], "书面复核结论"),
+    (["Review conclusion: Filing reviewed.", "Destination country: Germany"], "与商机目的地"),
+])
+def test_chat_routes_unscoped_shipment_pdf_to_trade_review(webhooks, check, kind, party, label, content, expected):
     from app.services.conversation_worker import process_one
 
     client, settings, *_, sessions = webhooks
@@ -1185,18 +1190,24 @@ def test_chat_routes_unscoped_shipment_pdf_to_trade_review(webhooks, check, kind
     sent = client.post(f"{route}/{thread}/messages", data={"request_id": str(uuid4())}, files={
         "file": ("trade.pdf", _text_pdf([
             "Commodity code: 841370", "Shipment: P100 pump", f"{party}: Example Company Ltd.",
-            "Review conclusion: Filing reviewed.",
+            *content,
         ]), "application/pdf"),
     })
     assert sent.status_code == 202
     with sessions() as db:
         assert process_one(db, settings, None, position=sent.json()["items"][-1]["position"])
     answer = client.get(f"{route}/{thread}").json()["items"][-1]
+    assert expected in answer["content"]
+    assert answer["details"]["sources"][0]["page_index"] == 0
     assert answer["details"]["trade_review_task"] == label
     assert answer["details"]["finding_status"] == "pending_review"
-    item = next(row for row in client.get(f"/api/v1/deals/{deal_id}/delivery").json()["trade_reviews"]
-                if row["key"] == check)
+    delivery_path = f"/api/v1/deals/{deal_id}/delivery"
+    state = client.get(delivery_path).json()
+    item = next(row for row in state["trade_reviews"] if row["key"] == check)
     assert item["filename"] == "trade.pdf"
+    preview = client.get(f"{delivery_path}/trade/{check}/evidence/{item['document_id']}/preview")
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["can_accept"] is (expected == "商品编码 841370")
 
 
 @pytest.mark.parametrize(("market", "origin", "has_rule", "expected_document"), [

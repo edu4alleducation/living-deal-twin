@@ -570,22 +570,15 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment) -> Assista
     if key := next((key for key in trade_review.REVIEW_CHECKS if delivery.CHECK_LABELS[key] == task), None):
         filename, data = attachment
         updated = trade_review.submit(db, actor, deal.id, deal.revision, key, data, filename)
-        if key == "counterparty_identity":
-            result = next(item for item in updated.packet.items if item.label == task)
-            details = attachment_result(
-                db, deal, hashlib.sha256(data).hexdigest(),
-                "met" if result.checklist_status == "verified" else "pending_review",
-                cite_page=True,
-            )
-            if details["finding_status"] == "pending_review":
-                details["trade_review_task"] = task
-            return AssistantReply(result.explanation, details)
-        item = next(row for row in updated.trade_reviews if row.key == key)
-        return AssistantReply(f"已收到{task}资料。请查看从 PDF 提取的核对信息。", {
-            "deal_id": str(deal.id), "revision": updated.revision,
-            "finding_status": "pending_review", "trade_review_task": task,
-            "sources": [{"label": filename, "url": f"/api/v1/deals/{deal.id}/documents/{item.document_id}/file"}],
-        })
+        result = next(item for item in updated.packet.items if item.label == task)
+        details = attachment_result(
+            db, deal, hashlib.sha256(data).hexdigest(),
+            "met" if result.checklist_status == "verified" else "pending_review",
+            cite_page=True,
+        )
+        if details["finding_status"] == "pending_review":
+            details["trade_review_task"] = task
+        return AssistantReply(result.explanation, details)
     if len(matches) > 1:
         return AssistantReply("有多项要求符合，请选中具体型号或工况对应的待处理事项再提交。")
     if not matches:

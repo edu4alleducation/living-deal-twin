@@ -13,7 +13,7 @@ from app.auth import Identity
 from app.db.models import Deal, Evidence, Finding, FindingEvidence, Opportunity, SourceSnapshot, utc_now
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
-from app.integrations.due_diligence import name_key
+from app.integrations.due_diligence import MARKETS, market_key, name_key
 from app.services import delivery
 from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.findings import replace_finding
@@ -34,6 +34,9 @@ CODE_FIELD = re.compile(
     r"[ \t]*[:：][ \t]*([0-9]{6,12}|[0-9]{4}(?:[ .-]?[0-9]{2}){1,4})[.。]?[ \t]*$"
 )
 SHIPMENT_FIELD = re.compile(r"(?im)^[ \t]*(?:shipment|goods|shipment scope|货物|本批货物)[ \t]*[:：][ \t]*(.+)$")
+DESTINATION_COUNTRY = re.compile(
+    r"(?im)^[ \t]*(?:destination country|country of destination|目的国|目的地国家)[ \t]*[:：][ \t]*(.+)$"
+)
 PARTY_FIELDS: dict[ShipmentCheck, re.Pattern[str]] = {
     "market_export": re.compile(r"(?im)^[ \t]*(?:exporter|export declarant|出口方|出口申报方)[ \t]*[:：][ \t]*(.+)$"),
     "market_import": re.compile(r"(?im)^[ \t]*(?:importer(?: of record)?|import declarant|进口方|进口申报方)[ \t]*[:：][ \t]*(.+)$"),
@@ -93,7 +96,9 @@ def _declared_expiry(text: str) -> datetime | None:
         raise APIError(422, "trade_evidence_expiry_invalid", "请核对文件中的有效期。") from exc
 
 
-def _shipment_preview(parsed: ParsedEvidence, key: ShipmentCheck, now: datetime) -> ShipmentTradePreview:
+def _shipment_preview(
+    db: Session, deal: Deal, parsed: ParsedEvidence, key: ShipmentCheck, now: datetime,
+) -> ShipmentTradePreview:
     def unique(pattern: re.Pattern, *, code: bool = False) -> tuple[str | None, int | None]:
         values: dict[str, tuple[str, int]] = {}
         for index, page in parsed.pages:
@@ -110,6 +115,10 @@ def _shipment_preview(parsed: ParsedEvidence, key: ShipmentCheck, now: datetime)
     shipment, shipment_page = unique(SHIPMENT_FIELD)
     basis, basis_page = unique(REVIEW_FIELD)
     text = parsed.passage or ""
+    opportunity = db.get(Opportunity, deal.opportunity_id)
+    expected_market = market_key(opportunity.market or "") if opportunity else ""
+    destinations = {market_key(match[1].strip(" .。")) for match in DESTINATION_COUNTRY.finditer(text)}
+    known_countries = MARKETS.keys() - {"EU"}
     expiry = None
     warning = None
     if parsed.incomplete_pages or not text:
@@ -130,7 +139,9 @@ def _shipment_preview(parsed: ParsedEvidence, key: ShipmentCheck, now: datetime)
                 (shipment, "本批货物"), (basis, "书面复核结论"),
             ] if not value
         ]
-        if OPEN_REVIEW.search(CLEARED_RESTRICTION.sub("", text)):
+        if expected_market in known_countries and (destinations & known_countries) - {expected_market}:
+            warning = "资料所列目的国与商机目的地不一致，请上传本批货物对应的 PDF。"
+        elif OPEN_REVIEW.search(CLEARED_RESTRICTION.sub("", text)):
             warning = "资料提到尚待核对的事项或许可要求，请上传写明处理结果的资料。"
         elif missing:
             warning = f"资料缺少明确的{'、'.join(missing)}，请补充后上传。"
@@ -288,7 +299,7 @@ def registration_preview(db: Session, deal: Deal, document_id: UUID) -> BuyerReg
 
 def shipment_preview(db: Session, deal: Deal, key: ShipmentCheck, document_id: UUID) -> ShipmentTradePreview:
     doc = _pending_document(db, deal, key, document_id)
-    return _shipment_preview(parse_enquiry_pdf(doc.local_bytes or b""), key, utc_now())
+    return _shipment_preview(db, deal, parse_enquiry_pdf(doc.local_bytes or b""), key, utc_now())
 
 
 def _pending_document(db: Session, deal: Deal, key: TradeCheck, document_id: UUID) -> EvidenceDocument:
@@ -354,6 +365,17 @@ def submit(
                 f"登记资料与商机买方一致。法定名称：{registration.buyer_name}。"
                 f"登记编号或 LEI：{registration.registration_number}。"
             )
+    elif key in ("market_export", "market_import"):
+        preview = _shipment_preview(db, deal, parsed, key, utc_now())
+        party_label = "出口方" if key == "market_export" else "进口申报方"
+        extracted = " · ".join(f"{label} {value}" for label, value in (
+            ("商品编码", preview.commodity_code), (party_label, preview.responsible_party),
+            ("货物", preview.shipment), ("书面结论", preview.review_basis),
+        ) if value)
+        outcome = preview.warning or "资料字段齐全，可直接确认书面复核结果。"
+        explanation = f"PDF 提取结果 · {extracted}。\n{outcome}" if extracted else outcome
+        if preview.page_indexes:
+            quote = dict(parsed.pages)[preview.page_indexes[0]][:650]
     evidence = _pdf(
         db, deal, data, filename, parsed,
         quote=quote, summary=delivery.CHECK_LABELS[key] + ("资料 · 自动核对通过" if verified else "资料 · 待人工复核"),
@@ -420,7 +442,7 @@ def review(
             reason = f"已核对《{doc.filename}》{pages}的法定名称 {name} 和登记编号。"
         explanation = f"人工复核通过 · 买方登记编号 {number} · {reason}"
     elif sourced_trade_acceptance:
-        preview = _shipment_preview(parse_enquiry_pdf(doc.local_bytes or b""), key, now)
+        preview = _shipment_preview(db, deal, parse_enquiry_pdf(doc.local_bytes or b""), key, now)
         if not preview.can_accept:
             raise APIError(422, "trade_preview_incomplete", preview.warning or "请上传完整的贸易资料。")
         valid_until = preview.valid_until
