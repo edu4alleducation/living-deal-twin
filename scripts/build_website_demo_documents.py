@@ -384,6 +384,7 @@ def write_elbe(folder):
             "Identify the model, fitted configuration and serial in the witnessed test record. List the jockey pump selection separately.",
         ),
         (
+            "Simulation only — fictional transaction for workflow training.",
             "Quote CIP Hamburg freight terminal. Provide a factory witness slot before despatch. Buyer to confirm import declarant before release.",
         ),
     )
@@ -503,7 +504,7 @@ def write_singapore(folder):
         "Pandan Loop",
         "Lee Jia Wen / procurement",
         (
-            ("HL-C90", 6, "Control cabinet"),
+            ("HL-C90", 6, "Industrial 400 V control cabinet for a commercial building alarm system"),
             ("HL-C90 spare relays", 2, "Optional replacement relay kits"),
         ),
         (
@@ -511,6 +512,7 @@ def write_singapore(folder):
             "Please provide the English operating manual for model HL-C90.",
         ),
         (
+            "Simulation only — fictional transaction for workflow training.",
             "Delivery in two releases, three cabinets per release. Provide a terminal schedule and a separate price for optional kits.",
         ),
     )
@@ -531,6 +533,24 @@ def write_singapore(folder):
         folder, ref, SINGAPORE_BUYER, "202611839K", "Singapore", "853710",
         "Six HL-C90 control cabinets, delivered in two releases under PO-118",
         "The nominated declaring agent confirmed the above importer UEN for the two TradeNet permit applications. Optional relay kits are excluded.",
+    )
+    letter(
+        folder,
+        f"{ref}-safety-mark-scope-review",
+        f"{ref} / PO-118",
+        "SAFETY Mark applicability review",
+        SINGAPORE_BUYER,
+        "Shipment-specific training record",
+        (
+            "Simulation only — fictional transaction for workflow training.",
+            "PO-118 covers six HL-C90 industrial 400 V control cabinets. The units are hard-wired "
+            "for a commercial building alarm system. Optional relay kits are excluded.",
+            "Scope review: compare this equipment with the household Controlled Goods categories "
+            "listed by the Singapore Consumer Product Safety Office. The commercial cabinets in "
+            "this exercise are outside those household categories.",
+            "Source: https://www.consumerproductsafety.gov.sg/suppliers/cpsr/overview-of-cpsr/",
+            "This review records the case-specific basis. It does not certify the product.",
+        ),
     )
     for release, date, serials in (
         ("A", "2026-12-10", "PPC90-001 to PPC90-003"),

@@ -213,6 +213,7 @@ class Replay:
         self.client = client
         self.provider = provider
         self.documents = documents
+        self.supplementary_documents = documents.parent / "seed"
         self.catalog = DEFAULT_CATALOG
         self.retry_seconds = retry_seconds
 
@@ -233,9 +234,12 @@ class Replay:
         }
 
     def document_path(self, filename):
+        directories = (
+            self.documents, self.supplementary_documents,
+            self.catalog.parent / "Portfolio documents", self.catalog, SUPPLEMENTARY, PROJECT_RECORDS,
+        )
         return next(
-            (directory / filename for directory in (self.documents, SUPPLEMENTARY, PROJECT_RECORDS, self.catalog)
-             if (directory / filename).is_file()),
+            (directory / filename for directory in directories if (directory / filename).is_file()),
             self.documents / filename,
         )
 

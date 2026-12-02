@@ -874,7 +874,7 @@ def test_saved_zhihu_receipt_surfaces_the_actual_linked_news_leads(webhooks):
     name = "Alex Example"
     title = "Company investigation names a former director"
     url = "https://publisher.example/articles/1"
-    excerpt = "Alex Example was mentioned as a former director. The investigation concerned another person."
+    excerpt = "Alex Example was named in a regulatory investigation. The agency has yet to publish its findings."
     lead = ProviderItem("lead-1", title, "a" * 64, url, quote=excerpt)
     unrelated = {"Title": "Different unrelated result", "Url": "https://publisher.example/articles/2"}
     first = ProviderResult("zhihu_global", "ok", "", utc_now(), [lead], response={"Data": {"Items": [
@@ -894,7 +894,7 @@ def test_saved_zhihu_receipt_surfaces_the_actual_linked_news_leads(webhooks):
             assert source["title"] == title
             return json.dumps({"items": [{
                 "source_key": source["source_key"], "title_zh": "企业调查报道提到一名前董事",
-                "excerpt_zh": "报道称，亚历克斯·埃克桑普尔曾任董事。",
+                "excerpt_zh": "报道称，亚历克斯·埃克桑普尔被列入一项监管调查。",
             }]})
 
     with sessions.begin() as db:
@@ -905,11 +905,11 @@ def test_saved_zhihu_receipt_surfaces_the_actual_linked_news_leads(webhooks):
     search = item["news_search"]
     assert (search["subject"], search["completed_queries"], search["total_queries"]) == (name, 1, 2)
     assert [(lead["title"], lead["publisher"], lead["excerpt"]) for lead in search["leads"]] == [
-        (title, "publisher.example", "Alex Example was mentioned as a former director."),
+        (title, "publisher.example", "Alex Example was named in a regulatory investigation."),
     ]
     assert search["leads"][0]["evidence_id"] in item["evidence_ids"]
     assert search["leads"][0]["title_zh"] == "企业调查报道提到一名前董事"
-    assert search["leads"][0]["excerpt_zh"] == "报道称，亚历克斯·埃克桑普尔曾任董事。"
+    assert search["leads"][0]["excerpt_zh"] == "报道称，亚历克斯·埃克桑普尔被列入一项监管调查。"
     chats = "/api/v1/chat/conversations"
     thread = client.post(chats, json={"deal_id": deal_id}).json()["id"]
     guidance = client.get(f"{chats}/{thread}/task-guidance", params={"task": item["label"]}).json()["text"]
@@ -2189,3 +2189,23 @@ def test_tradenet_evidence_requires_the_right_records_and_issuers(webhooks, case
             audited = {record["evidence_id"] for record in event.payload_json["records"]}
             assert len(audited) == 2
             assert audited <= {str(evidence_id) for evidence_id in linked}
+
+
+def test_industrial_inspection_research_fallback_omits_unrelated_factory_articles():
+    from uuid import uuid4
+
+    from app.integrations.feishu_workspace_answers import Source, _research_excerpt_answer
+    from app.integrations.zhida import AnalysisEvidence
+
+    def lead(title, excerpt, slug):
+        label = f"知乎 · {title}"
+        return Source(AnalysisEvidence(uuid4(), label, excerpt), f"https://zhuanlan.zhihu.com/p/{slug}", label)
+
+    relevant = lead("工业远程验收", "装备制造企业可用视频见证工厂验收。", "1")
+    unrelated = lead("视频验厂真的有用吗", "采购儿童套装时可以用视频查看面料和尺码。", "2")
+    answer = _research_excerpt_answer("请用知乎查工厂验收的远程见证建议。", [relevant, unrelated])
+
+    assert answer.sources == (relevant,)
+    assert answer.steps
+    assert "儿童套装" not in answer.text
+    assert _research_excerpt_answer("请用知乎查工厂验收的远程见证建议。", [unrelated]) is None

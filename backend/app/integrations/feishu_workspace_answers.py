@@ -2886,6 +2886,17 @@ def _question_discovery_answer(
 
 def _research_excerpt_answer(question: str, sources: Sequence[Source]) -> WorkspaceAnswer | None:
     leads = tuple(source for source in sources if source.label.startswith("知乎 · "))
+    inspection = re.search(
+        r"工厂验收|出厂验收|工廠驗收|出廠驗收|factory acceptance|\bFAT\b", question, re.I,
+    )
+    if inspection:
+        leads = tuple(
+            source for source in leads if re.search(
+                r"工业|工業|泵组|泵組|装备制造|裝備製造|撬装|撬裝|工厂验收|工廠驗收|出厂验收|出廠驗收|"
+                r"\b(?:factory acceptance|industrial|pump|pumps|FAT)\b",
+                f"{source.label} {source.evidence.excerpt}", re.I,
+            )
+        )
     if not leads:
         return None
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))

@@ -104,6 +104,53 @@ def test_zhihu_risk_search_records_search_without_attributing_results(status, ti
         assert "完成 0/2 个查询" in receipt.summary
 
 
+@pytest.mark.parametrize(
+    ("subject", "title", "excerpt", "expected"),
+    [
+        (
+            "Example Buyer",
+            "Global calibration equipment market",
+            "Vendors include First Instruments, Example Buyer, and Other Instruments.",
+            "met",
+        ),
+        (
+            "Example Buyer",
+            "Global calibration equipment market",
+            "Vendors include Example Buyer and Other Instruments. An unrelated company faced a court ruling.",
+            "met",
+        ),
+        (
+            "Example Buyer",
+            "Regulator announces enforcement measures",
+            "The regulator fined Example Buyer after a fraud investigation.",
+            "unresolved",
+        ),
+        (
+            "Example Buyer Pte. Ltd.",
+            "Regulator announces enforcement measures",
+            "The regulator fined Example Buyer Pte. Ltd. for bribery.",
+            "unresolved",
+        ),
+        (
+            "Example Buyer Pte. Ltd.",
+            "Global calibration equipment market",
+            "One vendor is Example Buyer Pte. Ltd. Another company faced a fraud investigation.",
+            "met",
+        ),
+    ],
+)
+def test_zhihu_excerpt_needs_risk_context_for_matching_name(subject, title, excerpt, expected):
+    class Search:
+        def zhihu(self, query, limit, *, global_search):
+            item = ProviderItem("1", title, "digest", DOCKET, quote=excerpt)
+            return ProviderResult("zhihu_global", "ok", "", datetime.now(UTC), [item])
+
+    finding = zhihu_risk_search(Search(), subject)
+    assert finding.status == expected
+    assert "完成 2/2 个查询" in finding.source.items[0].summary
+    assert len(finding.source.items) == (2 if expected == "unresolved" else 1)
+
+
 @pytest.mark.parametrize("cached_excerpt", [None, "有待人工核对的报道。"])
 def test_zhihu_risk_search_reuses_translated_fields_without_skipping_search(cached_excerpt):
     title = "Enforcement action involving Example Buyer"

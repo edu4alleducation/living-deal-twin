@@ -227,6 +227,24 @@ def _authority_excerpt(provider: ProviderClient, url: str, subject: str) -> tupl
     return None
 
 
+NEWS_RISK_CATEGORIES = (
+    ("黑名单线索", r"\b(?:blacklist(?:ed)?|debar(?:red|ment)|sanctions list)\b|黑名单|列入制裁"),
+    ("司法与监管线索", (
+        r"\b(?:prosecut\w*|convict\w*|indict\w*|criminal|court|fraud|bribery|"
+        r"fined|enforcement action|investigat\w*|charged with|sanctioned)\b|"
+        r"判决|刑事|犯罪|处罚|贿赂|欺诈|立案|起诉|调查"
+    )),
+    ("政治关联线索", (
+        r"\b(?:politically exposed|minister|public office|party official|state[- ]owned|government appointment|government ties)\b|"
+        r"政治|议员|部长|公职|国有|政府任命"
+    )),
+)
+
+
+def _news_categories(text: str) -> list[str]:
+    return [label for label, pattern in NEWS_RISK_CATEGORIES if re.search(pattern, text, re.I)]
+
+
 def zhihu_risk_search(
     provider: ProviderClient, name: str, *, person: bool = False,
     translation_cache: TranslationCache | None = None,
@@ -255,19 +273,24 @@ def zhihu_risk_search(
     titles = {item.source_url or item.external_id: item for result in completed
               for item in result.items if _title_contains(item.title, name)}
     leads = dict(titles)
-    for result in completed:
-        for item in result.items:
-            if item.quote and _title_contains(item.quote, name):
-                leads.setdefault(item.source_url or item.external_id, item)
+    subject = name_key(name)
+    if subject:
+        name_pattern = r"[\W_]+".join(map(re.escape, subject.split()))
+        # Keep full names such as “Pte. Ltd. for ...” intact without treating
+        # the period before the next sentence as part of the name.
+        trailing_abbreviation = r"(?:\.(?=\s+(?-i:[a-z])))?" if name.rstrip().endswith(".") else ""
+        subject_pattern = re.compile(rf"(?<!\w){name_pattern}(?!\w){trailing_abbreviation}", re.I)
+        for result in completed:
+            for item in result.items:
+                context = subject_pattern.sub(subject, item.quote or "")
+                if any(
+                    _title_contains(sentence, name) and _news_categories(sentence)
+                    for sentence in re.split(r"(?<=[.!?])\s+|[。！？；\n]", context)
+                ):
+                    leads.setdefault(item.source_url or item.external_id, item)
 
     excerpts = " ".join(f"{item.title} {item.quote or ''}" for item in leads.values())
-    categories = [
-        label for label, pattern in (
-            ("黑名单线索", r"blacklist|debarment|sanctions list|黑名单|列入制裁"),
-            ("司法与监管线索", r"prosecution|convict|indict|criminal|court|fraud|bribery|判决|刑事|处罚|贿赂"),
-            ("政治关联线索", r"politically exposed|minister|public office|party official|政治|议员|部长|公职"),
-        ) if re.search(pattern, excerpts, re.I)
-    ]
+    categories = _news_categories(excerpts)
     message = (
         f"{'、'.join(categories) or '同名报道'} · {len(leads)} 条待核对。"
         if leads else f"知乎本次未发现同名线索（{role}）。"

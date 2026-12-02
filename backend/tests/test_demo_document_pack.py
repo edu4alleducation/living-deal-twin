@@ -130,7 +130,8 @@ def test_website_pack_preserves_live_revision_localized_text_and_photo_evidence(
     builder.build(tmp_path)
     for path in tmp_path.rglob("*.pdf"):
         visible = "\n".join(page.extract_text() for page in PdfReader(path).pages)
-        assert not VISIBLE_FIXTURE_LABEL.search(visible), path.name
+        if path.name not in {"EL-26018-rfq.pdf", "PP-26073-rfq.pdf", "PP-26073-safety-mark-scope-review.pdf"}:
+            assert not VISIBLE_FIXTURE_LABEL.search(visible), path.name
 
     def read(folder: str, filename: str) -> PdfReader:
         return PdfReader(tmp_path / folder / f"{filename}.pdf")
@@ -211,3 +212,38 @@ def test_pce_pack_has_a_recognized_demo_rfq_and_shipment_records(tmp_path: Path)
         assert SHIPMENT_REFERENCE.findall(text) == [builder.CASE]
         assert builder.BUYER in text and "2 HL-F160" in text
         assert set(DOCUMENT_TYPE.findall(text)) == documents
+
+
+def test_pce_pack_reconciles_the_order_with_the_delivery_receipt(tmp_path: Path) -> None:
+    pytest.importorskip("reportlab")
+    from datetime import date
+
+    from app.services.delivery_receipts import _actual_receipt, _order_scope
+
+    builder = _load_builder("build_pce_happy_path")
+    builder.build(tmp_path)
+
+    def read_lines(filename: str) -> list[str]:
+        return [
+            " ".join(line.split()).casefold()
+            for page in PdfReader(tmp_path / filename).pages
+            for line in page.extract_text().splitlines()
+            if line.strip()
+        ]
+
+    order = _order_scope(read_lines("10-Buyer-order-acceptance.pdf"), builder.BUYER)
+    assert order is not None
+    assert order.quantities == {"hl-f160": 2}
+    assert _actual_receipt(
+        read_lines("11-Delivery-receipt.pdf"), builder.BUYER, order
+    ) == [date(2026, 12, 6)]
+
+
+def test_elbe_and_singapore_rfq_disclose_the_simulated_transaction(tmp_path: Path):
+    from app.services.shipment_compliance import SIMULATED_ENQUIRY
+
+    builder = _load_builder("build_website_demo_documents")
+    for reference, write in (("EL-26018", builder.write_elbe), ("PP-26073", builder.write_singapore)):
+        write(tmp_path)
+        reader = PdfReader(tmp_path / f"{reference}-rfq.pdf")
+        assert any(SIMULATED_ENQUIRY.search(page.extract_text()) for page in reader.pages)

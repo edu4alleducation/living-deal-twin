@@ -429,7 +429,7 @@ def review_trade_before_order(replay, deal_id, reference):
     return replay.request("GET", route)
 
 
-def verify_singapore_receipts(replay, deal_id, checks):
+def verify_singapore_receipts(replay, chat, deal_id, checks):
     from app.integrations.feishu_documents import parse_enquiry_pdf
 
     delivery_url = f"{PREFIX}/deals/{deal_id}/delivery"
@@ -442,11 +442,33 @@ def verify_singapore_receipts(replay, deal_id, checks):
     )
 
     state = review_trade_before_order(replay, deal_id, "PP-26073")
+    for task, filename, reason in (
+        ("确认合规适用范围", "PP-26073-demo-compliance-scope.pdf",
+         "演练：核对路线、工业用途、适用依据及另行报价的范围。"),
+        ("确认受管制家用产品与 SAFETY Mark", "PP-26073-safety-mark-scope-review.pdf",
+         "演练：核对工业控制柜的用途及新加坡受管制家用产品清单。"),
+    ):
+        if task in state["blockers"]:
+            replay.message(chat, task=task, filename=filename)
+            evidence_file(replay, deal_id, filename, reason)
+            state = replay.request("GET", delivery_url)
+    state = submit_demo_followups(replay, chat, deal_id, (
+        ("确认进出口货物申报", "PP-26073-demo-compliance-01.pdf"),
+        ("确认TradeNet 进口许可证", "PP-26073-demo-compliance-02.pdf"),
+    ))
+    if "进口合规" in state["blockers"]:
+        replay.message(chat, task="进口合规", filename="PP-26073-demo-import-release.pdf")
+        state = review_trade_before_order(replay, deal_id, "PP-26073")
+    for task in ("知乎负面新闻 · 买方企业", "知乎负面新闻 · 买方联系人"):
+        if task in state["blockers"]:
+            replay.message(chat, task=task, text="重试知乎检索")
+            state = replay.request("GET", delivery_url)
+    if state["screening_tasks"]:
+        state = replay.review_screening(deal_id)
     if state["blockers"]:
         if state["record"]["order"] or state["phase"] != "review":
             raise RuntimeError("An unresolved Singapore compliance check failed to hold the order.")
-        return {"accepted_scope_source": scope_document, "phase": state["phase"],
-                "remaining_blockers": state["blockers"]}
+        raise RuntimeError("Singapore did not reach order confirmation: " + " | ".join(state["blockers"]))
 
     def confirm():
         confirmed = confirm_order(
@@ -459,10 +481,39 @@ def verify_singapore_receipts(replay, deal_id, checks):
             (1, {"HL-C90": 3}), (2, {"HL-C90": 3}),
         ]:
             raise RuntimeError("PO-118 must create two distinct releases of three cabinets.")
-        schedule = replay.request("GET", f"{PREFIX}/delivery/schedule")
-        if {row["release_number"] for row in schedule["orders"] if row["deal_id"] == deal_id} != {1, 2}:
+        schedule_url = f"{PREFIX}/delivery/schedule"
+        schedule = replay.request("GET", schedule_url)
+        policy = schedule["working_hours"]
+        zone = ZoneInfo(policy["timezone"])
+        for release, day in zip(confirmed["record"]["releases"], (8, 15), strict=True):
+            if release.get("inputs"):
+                continue
+            start = datetime.combine(
+                datetime(2026, 12, day).date(), time.fromisoformat(policy["starts_at"]), zone,
+            )
+            confirmed = replay.request("PUT", delivery_url, json={
+                "base_revision": confirmed["revision"], "release_number": release["number"],
+                "inputs": {
+                    "ready_at": start.isoformat(), "due_at": (start + timedelta(days=2, hours=10)).isoformat(),
+                    "test_minutes": 60, "release_minutes": 30, "buyer_timezone": "Asia/Singapore",
+                    "freight": [{
+                        "label": f"演练 · 第 {release['number']} 批",
+                        "cutoff": (start + timedelta(hours=3)).isoformat(),
+                        "departure": (start + timedelta(hours=5)).isoformat(),
+                        "arrival": (start + timedelta(days=1)).isoformat(),
+                    }],
+                },
+            })
+        orders = [item for item in replay.request("GET", schedule_url)["orders"] if item["deal_id"] == deal_id]
+        if {row["release_number"] for row in orders} != {1, 2}:
             raise RuntimeError("Both order releases must appear in the shared schedule.")
-        return confirmed["phase"]
+        assignments = [row["assignment"] for row in orders]
+        if any(not row or row["lateness_seconds"] for row in assignments):
+            raise RuntimeError("Both Singapore releases need an on-time inspection assignment.")
+        starts = [row["slot"]["start"] for row in assignments]
+        if len(set(starts)) != 2:
+            raise RuntimeError("The Singapore releases share an inspection window.")
+        return {"phase": confirmed["phase"], "inspection_starts": starts}
 
     record_check(checks, "website_singapore_order_confirmation", confirm)
     first = evidence_file(
@@ -523,7 +574,7 @@ def verify_singapore_receipts(replay, deal_id, checks):
                 raise RuntimeError(f"Consolidated receipt rejected: {response.json()}")
             if replay.request("GET", delivery_url)["phase"] != "ongoing":
                 raise RuntimeError("Delivery closed without meeting the date or milestone checks.")
-            return code
+            raise RuntimeError(f"Singapore consolidated delivery is still open: {code}.")
         if not response.is_success:
             raise RuntimeError(f"Consolidated receipt failed: {response.status_code} {response.json()}")
         completed = response.json()
@@ -704,6 +755,14 @@ def verify_elbe_discovery(replay, chat, deal_id):
     return {"official_eori_at_intake": True, "duplicate_eori_discovery": False}
 
 
+def submit_demo_followups(replay, chat, deal_id, tasks):
+    route = f"{PREFIX}/deals/{deal_id}/delivery"
+    for task, filename in tasks:
+        if task in replay.request("GET", route)["blockers"]:
+            replay.message(chat, task=task, filename=filename)
+    return replay.request("GET", route)
+
+
 def verify_elbe_trade(replay, chat, deal_id):
     route = f"{PREFIX}/deals/{deal_id}/delivery"
 
@@ -751,6 +810,12 @@ def verify_elbe_trade(replay, chat, deal_id):
         sections = {item["label"]: item["text"] for item in verified["details"]["sections"]}
         if label in state["blockers"] or label not in sections.get("已核对", ""):
             raise RuntimeError(f"{label} did not move to the chat's verified checklist.")
+    submit_demo_followups(replay, chat, deal_id, (
+        ("确认进出口货物申报", "EL-26018-demo-compliance-01.pdf"),
+        ("确认进口申报与 EORI", "EL-26018-demo-compliance-02.pdf"),
+        ("确认机械产品符合性", "EL-26018-demo-compliance-03.pdf"),
+        ("确认现行机械指令及声明", "EL-26018-demo-compliance-04.pdf"),
+    ))
     replay.review_screening(deal_id)
     state = replay.review_news(deal_id)
     if state["blockers"]:
@@ -769,6 +834,7 @@ def verify_inspection_collision(replay, chat, deal_id, reference):
     if not configured_hours and not any(item["title"] == TITLE for item in initial_schedule["orders"]):
         seeded = Replay(replay.client, replay.provider, replay.portfolio_documents, replay.retry_seconds)
         seeded.catalog = replay.catalog
+        seeded.supplementary_documents = replay.documents.parent / "seed"
         project = next(item for item in PROJECTS if item.reference == "LP-26-063")
         folder = seeded.folder(project.reference, seeded.folder(ROOT_FOLDER))
         other = seeded.intake(folder, project)
@@ -1170,7 +1236,7 @@ def validate_followup(replay, entry, checks):
         record_check(
             checks, "website_common_alarm_manual_source", verify_singapore_manual, replay, deal_id
         )
-        record_check(checks, name, verify_singapore_receipts, replay, deal_id, checks)
+        record_check(checks, name, verify_singapore_receipts, replay, chat, deal_id, checks)
     elif reference == "AK-26178":
         name = "website_reference_production_and_retest"
         record_check(checks, name, verify_bergen_reports, replay, chat, deal_id)

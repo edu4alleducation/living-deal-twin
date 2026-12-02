@@ -2,6 +2,7 @@
 
 import json
 from argparse import ArgumentParser
+from datetime import date
 from pathlib import Path
 
 from reportlab.lib.styles import ParagraphStyle
@@ -18,6 +19,7 @@ REGISTRATION = "HRB 8430"
 SOURCE = "https://www.pce-instruments.com/deutsch/impressum"
 REGISTRY = "https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?Lang=en"
 CASE = "PCE-DEMO-2612"
+DEMO_RECEIPT_DATE = date(2026, 12, 6)
 NOTICE = (
     "SIMULATION ONLY. The shipment, purchasing scenario, "
     "and review notes are simulated. Public company identifiers are included for live registry verification."
@@ -25,7 +27,7 @@ NOTICE = (
 CATALOGUE = Path(__file__).resolve().parents[1] / "backend/app/data/compliance-baseline.json"
 
 
-def build(output: Path) -> None:
+def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
     output.mkdir(parents=True, exist_ok=True)
 
     def write(file: str, title: str, sections: tuple, *, style: str = "verification") -> None:
@@ -143,16 +145,30 @@ def build(output: Path) -> None:
             ("Rule source", (rule["source"][1],)),
         ), style="broker")
 
-    write("10-Buyer-order-acceptance", "Buyer order acceptance", (
+    write("10-Buyer-order-acceptance", "Purchase order confirmation", (
         ("Order confirmation", (
-            NOTICE, f"Buyer legal name: {BUYER}", f"Shipment reference: {CASE}",
+            NOTICE, f"Buyer: {BUYER}", f"Shipment reference: {CASE}",
             f"Purchase order: DEMO-PO-{CASE}",
+            "Ordered: 2 HL-F160 pumps",
             "The buyer accepts the quotation for two HL-F160 electric vertical turbine fire pump assemblies.",
         )),
     ), style="buyer")
+
+    write("11-Delivery-receipt", "Goods receipt", (
+        ("Receipt details", (
+            NOTICE, f"Buyer: {BUYER}", f"Shipment reference: {CASE}",
+            f"Purchase order: DEMO-PO-{CASE}",
+            "Received: 2 HL-F160 pumps",
+            f"Received on: {receipt_date.isoformat()}",
+            "Received by: Zhiqiu rehearsal receiving desk",
+            "The simulated receiving desk recorded both pumps in full, with no shortages or damage.",
+        )),
+    ))
 
 
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
-    build(parser.parse_args().output)
+    parser.add_argument("--receipt-date", type=date.fromisoformat, default=DEMO_RECEIPT_DATE)
+    args = parser.parse_args()
+    build(args.output, receipt_date=args.receipt_date)
