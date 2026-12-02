@@ -53,10 +53,10 @@ test('evidence review updates only the dependent finding and survives navigation
   await page.getByRole('button', { name: '概览', exact: true }).click();
   await page.getByRole('button',{name:'查看证据',exact:true}).click();
   await openTwinEvidence(page);
-  const evidenceDialog = page.getByRole('dialog', { name: '原文与解释' });
+  const evidenceDialog = page.getByRole('dialog', { name: '来源原文' });
   await expect(evidenceDialog).toBeVisible();
   await expect(evidenceDialog.locator('blockquote')).toContainText('P100');
-  await expect(evidenceDialog.getByText('中文解释',{exact:true})).toBeVisible();
+  await expect(evidenceDialog.getByText(/中文解释|中文释义|定位待验证|定位已验证/)).toHaveCount(0);
   await page.getByRole('button',{name:'关闭证据',exact:true}).click();
   await page.getByRole('button',{name:'查看产品适配判断',exact:true}).click();
   const reportRow = page.locator('[data-requirement-id]').filter({ hasText: '提供 P100 型号专项测试报告' });
@@ -66,7 +66,7 @@ test('evidence review updates only the dependent finding and survives navigation
   await (await chooser).setFiles({name:'P100-test-report.pdf',mimeType:'application/pdf',buffer:Buffer.from('%PDF-1.4\n% Local synthetic test report\n%%EOF')});
   await expect(page.getByRole('button',{name:'打开复核',exact:true})).toBeVisible({timeout:15000});
   await page.getByRole('button',{name:'查看来源证据',exact:true}).first().click();
-  await expect(page.getByRole('dialog', { name: '原文与解释' }).locator('blockquote')).toContainText('108');
+  await expect(page.getByRole('dialog', { name: '来源原文' }).locator('blockquote')).toContainText('108');
   await page.getByRole('button',{name:'关闭证据',exact:true}).click();
   await page.getByRole('button',{name:'打开复核',exact:true}).click();
   await page.getByRole('button',{name:'接受并重新评估',exact:true}).click();
@@ -384,7 +384,7 @@ test('background market research is accessible in evidence and stays out of comp
   const researchAction = research.getByRole('button', { name: /^查看原文(?: · 第 \d+ 页)?$/ });
   await expect(researchAction).toHaveCount(1);
   await researchAction.click();
-  await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '来源原文' })).toBeVisible();
   await page.keyboard.press('Escape');
 
   await page.getByRole('button', { name: '查看合规', exact: true }).click();
@@ -432,7 +432,7 @@ test('the risk panel identifies demo records and brands the Zhihu news receipt',
   const receipt = newsCard.getByRole('button', { name: /查看检索记录|查看证据/ });
   await expect(receipt).toHaveCount(1);
   await receipt.click();
-  await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '来源原文' })).toBeVisible();
 });
 
 test('the risk panel explains a missing individual screening record', async ({ page }) => {
@@ -544,7 +544,7 @@ test('risk findings remain readable inside the Twin inspector', async ({ page })
   const flow = requirements.getByRole('listitem').filter({ hasText: '流量达到 100 m³/h' });
   await expect(flow.locator('[data-panel-toggle]')).toHaveAttribute('aria-expanded', 'true');
   await flow.getByRole('button', { name: '产品规格摘录', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: '原文与解释' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '来源原文' })).toBeVisible();
 });
 
 test('workspace pages share the root gradient and icon rail while retaining readable mobile layouts', async ({ page }) => {
@@ -686,9 +686,9 @@ test('motion keeps navigation responsive and respects reduced-motion preferences
   })).toEqual(['none', 'none']);
   await page.getByRole('button', { name: '查看证据', exact: true }).click();
   await openTwinEvidence(page);
-  await expect(page.getByRole('dialog', { name: '原文与解释', exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '来源原文', exact: true })).toBeVisible();
   await page.getByRole('button', { name: '关闭证据', exact: true }).click();
-  await expect(page.getByRole('dialog', { name: '原文与解释', exact: true })).toBeHidden();
+  await expect(page.getByRole('dialog', { name: '来源原文', exact: true })).toBeHidden();
 });
 
 test('product details remain usable while related documents load', async ({ page }) => {

@@ -149,7 +149,7 @@
 
 .workflow[hidden] { display: none; }
 .workflow { max-width: 1000px; }
-.deliveryContent { min-width: 0; }
+.deliveryContent { min-width: 0; padding-top: 12px; }
 .calendarDisclosure { margin-top: 28px; border-block: 1px solid var(--line); }
 .calendarDisclosure > summary { padding: 17px 0; cursor: pointer; color: #dce4ef; font-size: 16px; }
 .scheduleLink { display: inline-flex; align-items: center; gap: 8px; margin-top: 22px; color: #47b6ff; font-size: 15px; }

@@ -99,7 +99,7 @@ export function QuotationDocumentReview({ item, dealId, revision, canUpload, can
         </button> : null}
       </div>
       {item.key !== "counterparty_identity" ? <div className={styles.preview}>
-        <ShipmentTradeReview dealId={dealId} check={item.key} documentId={documentId} filename={item.filename} busy={busy}
+        <ShipmentTradeReview key={documentId} dealId={dealId} check={item.key} documentId={documentId} filename={item.filename} busy={busy}
           onApprove={canReview && item.status !== "met" ? () => {
             void run(() => productApi.decideTradeEvidence(dealId, item.key, {
               base_revision: revision,
