@@ -2239,3 +2239,38 @@ def test_catalogue_can_resolve_explicit_pump_scope_without_provider(webhooks, na
         keys = {check.key for check in checks}
         assert (SCOPE_CHECK in keys) is (not industries)
         assert any(check.text.startswith("机械产品符合性｜") for check in checks) is bool(industries)
+
+
+@pytest.mark.parametrize("component", ["底座", "底脚"])
+def test_packing_research_shows_one_zhihu_lead_and_the_official_standard(component):
+    from types import SimpleNamespace
+
+    from app.integrations.feishu_workspace_answers import Source, _packing_research_answer
+    from app.integrations.zhida import AnalysisEvidence
+
+    official = "https://www.ippc.int/ispm15"
+    db = SimpleNamespace(scalar=lambda statement: {"standard": ["IPPC · ISPM 15", official]})
+
+    def source(title, excerpt, identifier):
+        label = f"知乎 · {title}"
+        return Source(
+            AnalysisEvidence(uuid4(), label, excerpt),
+            f"https://zhuanlan.zhihu.com/p/{identifier}",
+            label,
+        )
+
+    unrelated = source("仓库排班", "下周调整两班制。", 1)
+    relevant = source("出口包装记录", "ISPM 15 要核对实木底座的处理标识。", 2)
+    another = source("出口木托盘", "实木底脚需要对照 IPPC 标识。", 3)
+    question = f"胶合板木箱有实木{component}，ISPM 15 怎么核对？"
+
+    answer = _packing_research_answer(db, question, [unrelated, relevant, another])
+
+    assert answer is not None
+    assert "知乎线索指出" in answer.text
+    assert "IPPC" in answer.steps[0]
+    assert [entry.path for entry in answer.sources] == [relevant.path, official]
+    without_leads = _packing_research_answer(db, question, [unrelated])
+    assert without_leads is not None
+    assert "知乎没有返回" in without_leads.text
+    assert [entry.path for entry in without_leads.sources] == [official]

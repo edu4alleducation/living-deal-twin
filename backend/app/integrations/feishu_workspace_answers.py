@@ -2962,14 +2962,14 @@ def _packing_research_answer(
     db: Session, question: str, sources: Sequence[Source],
 ) -> WorkspaceAnswer | None:
     if not re.search(r"胶合板|\bplywood\b", question, re.I) or not re.search(
-        r"底脚|支撑|\brunners?\b|\bbraces?\b", question, re.I,
+        r"底脚|底座|支撑|\b(?:skids?|runners?|braces?)\b", question, re.I,
     ):
         return None
     leads = tuple(
         source for source in sources
         if source.label.startswith("知乎 · ")
         and re.search(r"\bISPM\s*15\b|IPPC", source.evidence.excerpt, re.I)
-        and re.search(r"底脚|垫木|支撑|runner|dunnage|braces?", source.evidence.excerpt, re.I)
+        and re.search(r"底脚|底座|垫木|支撑|\b(?:skids?|runners?|dunnage|braces?)\b", source.evidence.excerpt, re.I)
     )
     chinese = bool(re.search(r"[\u3400-\u9fff]", question))
     authority = db.scalar(select(ComplianceLibrary.payload).where(
@@ -3000,7 +3000,7 @@ def _packing_research_answer(
         "solid wood, request a photo of the IPPC mark and treatment code and check the "
         "destination’s official guidance."
     )
-    return WorkspaceAnswer(result, steps=(next_step,), sources=(*official, *leads))
+    return WorkspaceAnswer(result, steps=(next_step,), sources=(leads[0], *official))
 
 
 def answer_workspace(
@@ -3137,16 +3137,16 @@ def answer_workspace(
         HK_FIRE_TOPIC, DE_MACHINE_TOPIC, NORWAY_IMPORT_TOPIC,
     }:
         return _jurisdiction_research_answer(plan.public_topic, question, sources)
+    if not compose and plan.sources == ["research"] and plan.public_topic and plan.public_topic.startswith("ISPM 15"):
+        packing = _packing_research_answer(db, question, sources)
+        if packing is not None:
+            return packing
     if plan.sources == ["research"] and plan.public_topic and not sources:
         return WorkspaceAnswer(
             "这次未能取得可引用的知乎结果。请稍后重试。"
             if re.search(r"[\u3400-\u9fff]", question)
             else "No citable Zhihu results were available this time. Try the search again later."
         )
-    if not compose and plan.sources == ["research"] and plan.public_topic and plan.public_topic.startswith("ISPM 15"):
-        packing = _packing_research_answer(db, question, sources)
-        if packing is not None:
-            return packing
     if plan.priority and not compose:
         if sources and sources[0].direct_answer:
             return WorkspaceAnswer(sources[0].direct_answer, sources=tuple(sources), priority=True)
