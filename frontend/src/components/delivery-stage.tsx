@@ -226,16 +226,16 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
     canWrite && order?.assignment?.mode === "onsite" && !record?.disruption && !record?.completion && !order?.release_number,
   );
 
-  const heading = <header className={styles.stageHeading}>
+  const stageFooter = <footer className={styles.stageFooter}>
     <span className={styles.stageBadge}>交付阶段</span>
-  </header>;
+  </footer>;
 
   if (!order || !record) {
     return <div className={styles.stage}>
-      {heading}
       <div className={frameStyles.frame}><section className={styles.panel} aria-labelledby="delivery-timeline-heading">
         <h2 id="delivery-timeline-heading" className={styles.panelTitle}>验收与交付安排</h2>
         <p className={error ? styles.error : styles.emptyState} role={error ? "alert" : undefined}>{error || "正在读取交付安排…"}</p>
+        {stageFooter}
       </section></div>
     </div>;
   }
@@ -282,7 +282,6 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
   };
 
   return <div className={styles.stage}>
-    {heading}
     <div className={frameStyles.frame}><section className={styles.panel} aria-labelledby="delivery-timeline-heading">
       <header className={styles.panelHeader}>
         <div>
@@ -389,6 +388,7 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
         {arrivalContent ? <div className={styles.detailSlot}>{arrivalContent}</div> : null}
         {constraintIssue?.action === "manage" && onShowCalendar ? <div className={styles.detailActions}><button type="button" className={styles.detailLink} onClick={() => onShowCalendar("manage", dayKey(constraintIssue.date))}>{constraintIssue.actionLabel}</button></div> : null}
       </section> : null}
+      {stageFooter}
     </section></div>
   </div>;
 }

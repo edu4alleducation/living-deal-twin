@@ -2,13 +2,10 @@
   color: #f1f6ff;
 }
 
-.stageHeading {
+.stageFooter {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 12px;
-  padding: 0 0 18px;
+  margin-top: 18px;
 }
 
 .stageBadge {

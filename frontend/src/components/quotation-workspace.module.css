@@ -3,12 +3,11 @@
   color: #f1f6ff;
 }
 
-.workspaceHeader {
+.stageFooter {
+  grid-column: 1 / -1;
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 12px;
-  margin: 0 0 12px;
+  padding: 0 22px 20px;
 }
 
 .phase,
@@ -553,6 +552,7 @@
 @media (min-width: 801px) {
   .masterDetail {
     height: clamp(320px, calc(var(--twin-viewport-height, 100dvh) - 360px), 720px);
+    grid-template-rows: minmax(0, 1fr) auto;
   }
 
   .taskPane,
