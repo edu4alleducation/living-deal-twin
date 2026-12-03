@@ -1086,7 +1086,7 @@ def submit_discovery_reply(
     *, provider: ProviderClient | None = None, allow_simulation: bool = False,
 ) -> FollowupSubmission:
     from app.integrations.feishu_documents import _pdf, _record_event
-    from app.services.shipment_compliance import RECORDS_VERIFIED_EVENT, verify
+    from app.services.shipment_compliance import RECORDS_VERIFIED_EVENT, _rule as _verified_shipment_rule, verify
 
     deal = lock_deal(db, actor, deal.id)
     finding = next((row for row in db.scalars(select(Finding).where(
@@ -1156,6 +1156,15 @@ def submit_discovery_reply(
             added_evidence=(document.id, relation),
         )
         current.valid_until = verification.valid_until
+        rule = _verified_shipment_rule(db, deal, finding)
+        if (rule and finding.check_key.startswith(CATALOGUE_CHECK_PREFIX) and rule.get("kind") == "customs"
+                and all(record.evidence_id in {None, document.id} for record in verification.records)):
+            from app.services.trade_review import verify_trade_from_customs_packet
+
+            if cleared := verify_trade_from_customs_packet(db, deal, parsed, document.id):
+                verification = replace(
+                    verification, message=verification.message + f" 同时核对：{'、'.join(cleared)}。",
+                )
         _sync_check_summary(db, deal)
         event = "compliance.followup_verified"
     else:

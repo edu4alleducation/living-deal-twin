@@ -7,7 +7,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from io import BytesIO
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from pydantic import Field, ValidationError
 from pypdf import PdfReader
@@ -29,9 +29,11 @@ from app.db.models import (
     Product,
     Requirement,
     SourceSnapshot,
+    Workspace,
     utc_now,
 )
 from app.db.workflows import EvidenceDocument
+from app.db.workspace_files import WorkspaceFile
 from app.errors import APIError
 from app.integrations.due_diligence import market_key, name_key
 from app.integrations.providers import ZHIDA_FAST, ProviderClient, UpstreamError, payload_hash
@@ -77,6 +79,8 @@ SHIPMENT_REFERENCE = re.compile(
     r"[ \t]*(?:[:：#][ \t]*|\r?\n[ \t]*)"
     r"([a-z0-9][a-z0-9./_-]{3,79})[ \t]*$",
 )
+RADIO_MODEL = re.compile(r"(?im)^ *Wireless equipment model: *([A-Za-z0-9][A-Za-z0-9._/-]{2,79}) *$")
+RADIO_DIRECTIVE = re.compile(r"\b2014\s*/\s*53\s*/\s*EU\b", re.I)
 DOCUMENT_TYPE = re.compile(
     r"(?im)^\s*(?:document type|record type|文件类型|单证类型)\s*[:：]\s*([^\n]+)"
 )
@@ -96,7 +100,15 @@ SIMULATED_ENQUIRY = re.compile(
     rf"|{INTERNAL_COPY}[ \t]*$)"
 )
 TYPE_ALIASES = {
+    "符合性声明": ("Declaration of conformity",),
+    "EC 符合性声明": ("EC Declaration of conformity",),
     "技术文件": ("Technical file",),
+    "技术文件及风险评估": ("Technical file and risk assessment",),
+    "适用时加贴 CE 标志": ("CE marking",),
+    "使用说明": ("Operating instructions",),
+    "报关单": ("Customs declaration",),
+    "商业及运输单证": ("Commercial and transport documents",),
+    "适用的许可证件": ("Permit determination",),
     "适用的符合性评估及声明": ("Conformity assessment",),
     "TradeNet 进口许可证": ("TradeNet import permit",),
     "贸易单据": ("Trade documents",),
@@ -107,6 +119,13 @@ SINGAPORE_CUSTOMS = {"singapore customs", "新加坡海关"}
 REHEARSAL_ISSUER = "zhiqiu rehearsal records office"
 RECORD_ID = re.compile(r"[a-z0-9][a-z0-9./_-]{2,79}$", re.I)
 RECORDS_VERIFIED_EVENT = "compliance.followup_records_verified"
+
+
+def provisioned_demo(db: Session, deal: Deal) -> bool:
+    workspace = db.get(Workspace, deal.workspace_id)
+    setup = (workspace.setup or {}) if workspace else {}
+    return bool(setup.get("demo_baseline")
+                and setup.get("demo_catalog_company_id") == str(deal.manufacturer_company_id))
 
 
 def _simulation_upload(text: str, filename: str, data: bytes) -> bool:
@@ -141,6 +160,108 @@ EXCLUDED_MODEL = re.compile(
 def _contains(text: str, value: str) -> bool:
     key = name_key(value)
     return bool(key and f" {key} " in f" {name_key(text)} ")
+
+
+def apply_catalogue_product_evidence(db: Session, deal: Deal, finding: Finding, products: tuple[Product, ...]) -> None:
+    """Resolve reusable manufacturer records only within their declared product and market scope."""
+    from app.integrations.compliance_library import CATALOGUE_CHECK_PREFIX
+    from app.integrations.import_clearance import EU
+    from app.services.product_documents import current_documents
+    from app.services.trade_review import OPEN_REVIEW, TRADE_INACTIVE, _declared_expiry
+
+    if not finding.check_key.startswith(CATALOGUE_CHECK_PREFIX) or finding.status != "unresolved":
+        return
+    rule = _rule(db, deal, finding)
+    if not rule or rule.get("kind", "requirement") != "requirement" or not rule.get("documents"):
+        return
+    opportunity = db.get(Opportunity, deal.opportunity_id)
+    manufacturer = db.get(Company, deal.manufacturer_company_id)
+    market = market_key(opportunity.market or "").upper() if opportunity else ""
+    if not market or not manufacturer or not products:
+        return
+    workspace = db.get(Workspace, deal.workspace_id)
+    allow_internal_copy = provisioned_demo(db, deal) or bool(
+        workspace and workspace.id == DEMO_WORKSPACE_ID and (workspace.setup or {}).get("website_portfolio_replay") is True
+    )
+    rule_title = name_key(rule["title"])
+    documents = rule["documents"]
+    selected = {}
+    for product in products:
+        records = {}
+        catalogue = [(document, "product_document", None)
+                     for document in current_documents(db, deal.workspace_id, product.id)
+                     if document.document_key.startswith("product-conformity")]
+        registered = ((workspace.setup or {}).get("company_conformity_files", {}) if workspace else {}).get(str(product.id), {})
+        for file_id in registered.values():
+            row = db.get(WorkspaceFile, UUID(file_id))
+            if row and row.workspace_id == deal.workspace_id and row.private_to is None and (
+                {"kind": "product", "id": str(product.id)} in row.links
+            ):
+                catalogue.append((row, "workspace_file", f"/api/v1/files/{row.id}/download"))
+        for document, source_system, source_url in catalogue:
+            parsed = parse_enquiry_pdf(document.data)
+            if parsed.incomplete_pages or not parsed.passage or TRADE_INACTIVE.search(parsed.passage):
+                continue
+            if not allow_internal_copy and _simulation_upload(parsed.passage, document.filename, document.data):
+                continue
+            try:
+                expiry = _declared_expiry(parsed.passage)
+            except APIError:
+                continue
+            if expiry is None or expiry <= utc_now():
+                continue
+            pages = {}
+            for page, content in parsed.pages:
+                if page in parsed.ocr_pages or OPEN_REVIEW.search(content):
+                    continue
+                raw_fields = re.findall(r"(?im)^ *(Model|Market|Requirement|Rule source): *(.+)$", content)
+                fields = {key.casefold(): value.strip() for key, value in raw_fields}
+                valid_market = market_key(fields.get("market", "")).upper()
+                if (
+                    len(raw_fields) == len(fields) == 4
+                    and name_key(fields.get("model", "")) == name_key(product.sku)
+                    and (valid_market == market or valid_market == "EU" and market in EU)
+                    and name_key(fields.get("requirement", "")) == rule_title
+                    and fields.get("rule source") == rule["source"][1]
+                ):
+                    pages[page] = content
+            for record in _structured_records(pages, documents):
+                if (
+                    name_key(record.issuer) == name_key(manufacturer.legal_name)
+                    and RECORD_ID.fullmatch(record.reference)
+                    and re.search(r"\d", record.reference)
+                ):
+                    records.setdefault(record.requirement, (document, record, expiry, source_system, source_url))
+        if len(records) != len(documents) or len({row[1].reference for row in records.values()}) != len(documents):
+            return
+        selected.update({
+            (item.id, record.page, record.requirement): (item, record, expiry, system, url)
+            for item, record, expiry, system, url in records.values()
+        })
+
+    finding.status = "met"
+    finding.explanation = f"{rule['title']}｜公司产品资料已核对 · " + "、".join(product.sku for product in products)
+    finding.valid_until = min(row[2] for row in selected.values())
+    for document, record, _, source_system, source_url in selected.values():
+        snapshot = SourceSnapshot(
+            id=uuid4(), workspace_id=deal.workspace_id, source_system=source_system, source_url=source_url,
+            external_id=str(document.id), content_sha256=document.digest,
+            retrieved_at=utc_now(), provenance="provided",
+        )
+        db.add(snapshot)
+        db.flush()
+        evidence = Evidence(
+            id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, source_snapshot_id=snapshot.id,
+            quote=record.quote, summary=f"公司产品资料 · {documents[record.requirement]}",
+            locator=document.filename, page_index=record.page,
+        )
+        db.add(evidence)
+        db.flush()
+        db.add(FindingEvidence(
+            id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, finding_id=finding.id,
+            evidence_id=evidence.id, relation="supports",
+        ))
+    db.flush()
 
 
 def _reviewed_exclusions(
@@ -299,6 +420,48 @@ def _rule(db: Session, deal: Deal, finding: Finding) -> dict | None:
         ):
             return entry
     return None
+
+
+def _radio_declaration(
+    rule: dict, parsed: ParsedEvidence, source: ParsedEvidence, buyer: str, references: set[str],
+) -> Verification | None:
+    if not RADIO_DIRECTIVE.fullmatch(rule.get("title", "")):
+        return None
+    requested = {model.casefold() for _, page in source.pages for model in RADIO_MODEL.findall(page)}
+    if not requested:
+        return None
+    linked = set()
+    for index, content in parsed.pages:
+        if (index not in parsed.ocr_pages and _contains(content, buyer)
+                and set(SHIPMENT_REFERENCE.findall(content)) & references):
+            linked.update(model.casefold() for model in RADIO_MODEL.findall(content))
+    if not requested <= linked:
+        return Verification("请附本批货物与询盘中无线设备型号的对应关系。")
+
+    records = []
+    covered = set()
+    for index, content in parsed.pages:
+        if index in parsed.ocr_pages or not RADIO_DIRECTIVE.search(content):
+            continue
+        if not re.search(r"(?im)^ *EU Declaration of Conformity *$", content):
+            continue
+        issuer = re.search(r"(?im)^ *Manufacturer *(?:: *|\n(?: *\n)*) *(\S[^\n]{2,199})$", content)
+        model_line = re.search(
+            r"(?im)^ *(Models?[^\n]{1,220}(?:\n[A-Za-z0-9][A-Za-z0-9 ,._/-]{3,160})?)", content,
+        )
+        if not issuer or not model_line or not re.search(r"\b(?:conform|comply)\b", content, re.I):
+            continue
+        models = frozenset(requested & set(re.findall(r"[a-z0-9][a-z0-9._/-]+", model_line[1].casefold())))
+        if models - covered:
+            records.append(GroundedRecord(
+                CitedRecord(requirement=0, page=index, quote=" ".join(model_line[1].split()),
+                            issuer=issuer[1].strip(), reference=RADIO_DIRECTIVE.search(content)[0]),
+                models, None,
+            ))
+            covered.update(models)
+    if covered != requested:
+        return Verification("未在制造商的 EU 符合性声明中找到全部无线设备型号及 2014/53/EU。")
+    return Verification("已核对本批无线设备对应的制造商 EU 符合性声明。", tuple(records), True)
 
 
 def _shipment_source(db: Session, deal: Deal, evidence_id: UUID | None) -> ParsedEvidence | None:
@@ -473,8 +636,7 @@ def verify(
         return Verification("商机原件缺少可核对的询盘或订单编号，需复核是否为本批货物。")
 
     demo = bool(
-        allow_simulation
-        and deal.workspace_id == DEMO_WORKSPACE_ID
+        (provisioned_demo(db, deal) or (allow_simulation and deal.workspace_id == DEMO_WORKSPACE_ID))
         and source
         and any(
             SIMULATED_ENQUIRY.search(text)
@@ -482,6 +644,11 @@ def verify(
             if page not in source.ocr_pages
         )
     )
+    if (source and not TRADE_INACTIVE.search(parsed.passage or "")
+            and (demo or not _simulation_upload(parsed.passage or "", filename, data))):
+        radio = _radio_declaration(rule, parsed, source, buyer, references)
+        if radio is not None:
+            return radio
     excluded = _reviewed_exclusions(db, deal, lines, buyer, references, demo=demo)
     models = [model for model in models if name_key(model) not in excluded]
     if not models:

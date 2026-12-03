@@ -85,6 +85,18 @@ Select a **待处理** item in the chat to carry it into your next message or PD
 
 This rehearsal uses PCE Deutschland GmbH's published identity and EORI. The purchase, named coordinator and shipment are fictional.
 
+**Wireless accessory walkthrough with three evidence uploads**
+
+Build the four-file packet with `DEMO_PDF_STYLE=formal python scripts/build_pce_happy_path.py output/pdf/pce-judge-flow --judge-declaration /path/to/moxa-declaration.pdf`. Use Moxa's manufacturer's declaration for the AWK-1137C-EU listed on its [product page](https://www.moxa.com/en/products/industrial-network-infrastructure/wireless-ap-bridge-client/wlan-ap-bridge-client/awk-1137c-series).
+
+1. Upload **01-Buyer-RFQ.pdf** under **新建商机** and confirm creation. Check the water-flow report, English manual, and both machinery findings. The machinery evidence must already be available in the company catalogue.
+2. Attach **02-Declarant-and-EORI.pdf** to **进口清关资料**. Check the registry result and **买方身份核实**.
+3. Attach **03-Shipment-Customs-Packet.pdf** to **确认进出口货物申报**. Confirm that the two directional findings also update.
+4. Open the live Zhihu source under **待采纳**, select **采纳**, then upload **04-Wi-Fi-Bridge-EU-Declaration.pdf** under **确认2014/53/EU**. In a workspace that has already adopted this rule, use the existing follow-up instead.
+5. With the prerequisites verified, approve the quote and record buyer acceptance in the sandbox. Rehearse the Le Havre inspection collision using the schedule below. The optional written order acceptance file belongs to the longer document-rich flow.
+
+On an existing demo workspace, generate the controlled catalogue files with `scripts/build_demo_catalog.py` and publish the two `HL-F160-product-conformity-*-rev-a.pdf` files with `scripts/seed_company_conformity.py <workspace-id> HL-F160 <pdfs> --industry machinery --apply`. The operator updates the saved baseline in place so **重置演示** restores the files and removes rules adopted during a rehearsal.
+
 **Two-upload judge walkthrough**
 
 1. Open **新建商机**, attach **01-Buyer-RFQ.pdf**, and send “新建商机，评估这份询盘并核对报价前还缺什么。” Confirm creation. With the current company catalog, **HL-F160 · water flow ≥ 250 gpm at 100 psi net pressure** and **安装或操作手册 · HL-F160 · English** should both show **已核对**. Open their sources to see the factory report and the installation manual. The absence of the updated manual from the catalog is a setup failure.

@@ -7,9 +7,16 @@ evidence-review flows without masquerading as certification.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from xml.sax.saxutils import escape
 
-from demo_pdf import make_pdf, table
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.cidfonts import UnicodeCIDFont
+from reportlab.platypus import XPreformatted
+
+from demo_pdf import BODY_FONT, make_pdf, table
 from demo_portfolio_data import PROJECTS
 from demo_technical_manuals import (
     controller_manual_pages as _controller_manual_pages,
@@ -1075,8 +1082,70 @@ def controller_manual_pages():
     return _c90_manual()
 
 
+def hlf160_conformity_files(output: Path):
+    """Build the controlled manufacturer records included in the demo catalogue."""
+    source = Path(__file__).resolve().parents[1] / "backend/app/data/compliance-baseline.json"
+    baseline = json.loads(source.read_text())
+    pdfmetrics.registerFont(UnicodeCIDFont("STSong-Light"))
+    style = ParagraphStyle("ControlledRecord", fontName=BODY_FONT, fontSize=9, leading=12)
+    for edition, title, records in (
+        ("framework", "机械产品符合性", (
+            ("HPS-CE-160-31", "EU machinery conformity and transition register", (
+                "Scope covers the 400 V, 50 Hz electric vertical turbine assembly with its factory control panel.",
+                "The placing-on-market date determines whether the EC declaration or subsequent EU declaration applies.",
+                "Release control records the governing instrument on the serial-specific handover sheet.",
+            )),
+            ("HPS-TCF-160-12", "Technical file and risk assessment", (
+                "Hazard assessment covers rotating couplings, electrical isolation, stored hydraulic energy, and lifting.",
+                "Guard verification uses the factory assembly drawing. Restart inhibition is verified under the control test.",
+                "The build dossier retains drawing revisions, electrical diagrams, and the inspection references.",
+            )),
+            ("HPS-MK-160-07", "CE marking control", (
+                "The nameplate identifies the manufacturer, equipment model, year, and serial number.",
+                "Document control releases the CE marking only against the applicable signed declaration.",
+            )),
+        )),
+        ("directive", "现行机械指令及声明", (
+            ("HPS-EC-160-09", "EC Declaration of Conformity", (
+                "Manufacturer capacity: manufacturer of the complete electric pump assembly within the defined scope.",
+                "Legislation: 2006/42/EC. Technical file contact: Hualan product engineering, Ningbo.",
+                "Scope excludes independent wireless equipment supplied separately.",
+            )),
+            ("HPS-TCF-160-11", "Technical file", (
+                "Controlled drawings identify the discharge head, coupling guard, base, motor, and controller.",
+                "Design verification records cover pressure containment, protective bonding, and isolation.",
+            )),
+            ("HPS-OM-160-B", "Operating instructions", (
+                "The instruction record covers lifting, alignment, electrical isolation, priming, inspection, and service.",
+                "Issue B applies to the electric assembly and is released in English.",
+            )),
+        )),
+    ):
+        rule = next(rule for rule in baseline["entries"]["DE:machinery"] if rule["title"] == title)
+        pages = []
+        for document_type, (reference, heading, body) in zip(rule["documents"], records, strict=True):
+            fields = (
+                "Model: HL-F160", "Market: EU",
+                f'Requirement: <font name="STSong-Light">{escape(title)}</font>',
+                f'Rule source: {escape(rule["source"][1])}',
+                "Valid until: 2027-12-31", "Internal review copy. Not for filing.",
+                f'Document type: <font name="STSong-Light">{escape(document_type)}</font>',
+                f"Issuer: {SUPPLIER_LEGAL}", f"Record number: {reference}", "Status: Issued",
+            )
+            pages.append((heading, (*body, XPreformatted("\n".join(fields), style))))
+        yield _make_and_return(
+            output / f"HL-F160-product-conformity-{edition}-rev-a.pdf",
+            f"HPS-CF-160-{edition.upper()} / Rev A / 2026-12-03",
+            "Manufacturer conformity file", pages, organization=SUPPLIER_HEADER,
+            footer=CONTROLLED_FOOTER, style="verification", page_breaks=True,
+        )
+
+
 def library():
     """Yield ``(sku, document_key, path)`` for every catalog document."""
+
+    for path in hlf160_conformity_files(CATALOG):
+        yield "HL-F160", path.stem.removeprefix("HL-F160-").rsplit("-rev-", 1)[0], path
 
     entries = (
         (

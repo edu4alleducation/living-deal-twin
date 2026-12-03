@@ -2165,6 +2165,43 @@ def test_catalogue_compliance_pdf_clears_only_with_grounded_shipment_documents(w
         assert reply["details"]["finding_status"] == "pending_review"
 
 
+@pytest.mark.parametrize("market,expected", [("DE", "met"), ("US", "unresolved")])
+def test_reusable_product_record_respects_its_market(webhooks, market, expected):
+    from copy import deepcopy
+
+    from app.db.models import ComplianceLibrary, Opportunity
+    from app.integrations.compliance_library import catalogue_rule_checks
+    from app.integrations.feishu_documents import _persist_trade_check
+    from app.services.shipment_compliance import apply_catalogue_product_evidence
+
+    *_, sessions = webhooks
+    with sessions.begin() as db:
+        _seed_compliance_baseline(db)
+        baseline = db.get(ComplianceLibrary, "baseline:v1")
+        updated = deepcopy(baseline.payload)
+        original = next(rule for rule in updated["entries"]["DE:machinery"] if rule["title"] == "现行机械指令及声明")
+        original["title"] = "Current Machinery Directive"
+        baseline.payload = updated
+        deal, product = setup_deal(db, catalog=True)
+        company = db.get(Company, deal.manufacturer_company_id)
+        company.jurisdiction = "CN"
+        db.get(Opportunity, deal.opportunity_id).market = "DE"
+        checks = catalogue_rule_checks(db, origin="CN", destination="DE",
+                                      industries={"machinery"}, scope_incomplete=False)
+        check = next(check for check in checks if check.text.startswith("Current Machinery Directive｜"))
+        finding = _persist_trade_check(db, deal, check)
+        pdf = _text_pdf([
+            "Model: P100", f"Market: {market}", "Valid until: 2099-12-31",
+            "Requirement: Current Machinery Directive", "Rule source: https://eur-lex.europa.eu/eli/dir/2006/42/oj",
+            *[line for index, label in enumerate(("EC Declaration of Conformity", "Technical file", "Operating instructions"))
+              for line in (f"Document type: {label}", f"Issuer: {company.legal_name}",
+                           f"Record number: AUDIT-{index + 10}", "Status: Issued")],
+        ])
+        ingest_product_document(db, ACTOR, product.id, "product-conformity", "controlled.pdf", pdf)
+        apply_catalogue_product_evidence(db, deal, finding, (product,))
+        assert finding.status == expected
+
+
 @pytest.mark.parametrize("case", [
     "unrelated", "wrong_issuer", "simulation", "simulation_metadata", "split", "split_duplicate",
 ])

@@ -1542,11 +1542,18 @@ def create_enquiry(
             "document_coverage", "requirement", "unresolved",
             f"共 {parsed.page_count} 页，第 {pages} 页未能完整读取，请补充清晰的完整询盘。",
         )]
+    from app.services.shipment_compliance import apply_catalogue_product_evidence
+
+    catalogue_scope_known = not parsed.incomplete_pages and not any(
+        item.key == compliance_library.SCOPE_CHECK for item in checks
+    )
     for check in checks:
         finding = _persist_trade_check(
             db, twin, check,
             input_evidence=contact_source if check.key == "counterparty_person_screening" else None,
         )
+        if catalogue_scope_known:
+            apply_catalogue_product_evidence(db, twin, finding, distinct_catalog)
         if check.key == "market_product_compliance" and simulated and catalog_product is not None:
             _attach_catalog_declaration(db, twin, finding, catalog_product)
             if finding.status == "met":

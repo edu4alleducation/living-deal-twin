@@ -3,6 +3,7 @@
 import json
 from argparse import ArgumentParser
 from datetime import date
+from io import BytesIO
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -10,8 +11,9 @@ from reportlab.lib.styles import ParagraphStyle
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.platypus import XPreformatted
+from pypdf import PdfReader, PdfWriter
 
-from demo_pdf import BODY_FONT, make_pdf, table
+from demo_pdf import BODY_FONT, make_pdf, make_pdf_bytes, table
 
 
 BUYER = "PCE Deutschland GmbH"
@@ -21,6 +23,8 @@ REGISTRATION = "HRB 8430"
 SOURCE = "https://www.pce-instruments.com/deutsch/impressum"
 REGISTRY = "https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?Lang=en"
 CASE = "PCE-2612"
+RADIO_MODEL = "AWK-1137C-EU"
+RADIO_SOURCE = "https://www.moxa.com/en/products/industrial-network-infrastructure/wireless-ap-bridge-client/wlan-ap-bridge-client/awk-1137c-series"
 DEMO_RECEIPT_DATE = date(2026, 12, 6)
 NOTICE = "Internal review copy. Not for filing."
 CATALOGUE = Path(__file__).resolve().parents[1] / "backend/app/data/compliance-baseline.json"
@@ -56,12 +60,15 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
             "HL-F160 must deliver water flow of at least 250 gpm at 100 psi net pressure.",
             "Please provide the English installation and operating manual for model HL-F160.",
             *((
+                f"Wireless equipment model: {RADIO_MODEL}",
                 "Include one Moxa AWK-1137C-EU industrial Wi-Fi bridge per pump for the vibration monitor. "
                 "Each bridge connects the monitor to the site network over 2.4 GHz Wi-Fi, ships alongside "
                 "its pump and is supplied for permanent indoor installation in Germany.",
             ) if wireless_monitoring else ()),
-            "Packing proposal: plywood side panels on a base with load-bearing runners. "
-            "The packing supplier will confirm runner material and treatment markings.",
+            ("Specify steel transport skids with polymer protectors and steel tiedowns. No wood packaging is specified."
+             if wireless_monitoring else
+             "Packing proposal: plywood side panels on a base with load-bearing runners. "
+             "The packing supplier will confirm runner material and treatment markings."),
         )),
         ("Quotation return and inspection schedule", (
             table(("Return item", "Supplier response required"), (
@@ -73,7 +80,8 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
             ), (1.2, 3.7)),
             "Inspection is to be witnessed at the supplier works. In the written offer identify the "
             "test serials, calibration references, attendees and the record that will support release.",
-            "Purchasing record. Written acceptance and an order reference are required before commitments are made.",
+            *(("Written acceptance and an order reference are required before commitments are made.",)
+              if not wireless_monitoring else ()),
         )),
     ), style="buyer")
 
@@ -211,10 +219,97 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
     ))
 
 
+def judge_evidence(output: Path, declaration: Path) -> None:
+    """Create the three post-RFQ submissions for the wireless accessory walkthrough."""
+    from tempfile import TemporaryDirectory
+
+    output.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory() as directory:
+        full_pack = Path(directory)
+        build(full_pack, wireless_monitoring=True)
+        for source, destination in (
+            ("01-Buyer-RFQ.pdf", "01-Buyer-RFQ.pdf"),
+            ("03-Declarant-and-EORI.pdf", "02-Declarant-and-EORI.pdf"),
+        ):
+            (output / destination).write_bytes((full_pack / source).read_bytes())
+
+    supplier = "Hualan Pump Systems Ltd."
+    records_issuer = "Zhiqiu Document Control Office"
+    fields = (
+        f"Buyer: {BUYER}", f"Shipment reference: {CASE}", "Model: HL-F160",
+        "Origin country: China", "Destination country: Germany",
+    )
+    pages = (
+        ("Consignment and broker review", (
+            NOTICE, *fields, f"Exporter: {supplier}", f"Importer: {BUYER}",
+            "Shipment: Two HL-F160 pump assemblies with separately listed Wi-Fi bridges.",
+            "Commodity code: 841370",
+            "Review conclusion: The shipment records agree with the pro forma invoice and transport schedule.",
+            "Export review: No additional permits are required for the documented scope.",
+            "Import review: No additional permits are required for the documented scope.",
+            "Filing scope: Product conformity remains linked to the corresponding manufacturer files.",
+            table(("Line", "Description", "Quantity", "Classification basis"), (
+                ("01", "Electric vertical turbine pump assembly, HL-F160", "2", "841370 - other centrifugal pumps"),
+                ("02", f"Industrial Wi-Fi bridge, {RADIO_MODEL}", "2", "851762 - data transmission equipment"),
+            ), (0.4, 2.1, 0.55, 1.7)),
+            "The six-digit commodity code above identifies the principal product. Item 02 is recorded separately in the broker's classification worksheet.",
+        )),
+        ("Declaration particulars", (
+            *fields,
+            "Document type: Customs declaration", f"Issuer: {records_issuer}",
+            f"Record number: {CASE}-CD-01", "Status: Issued",
+            "Declaration worksheet: commercial export of finished machinery and separately identified network accessories.",
+            "Goods location: Ningbo works. Delivery point: Meschede, Germany. Terms: DAP.",
+            "The worksheet links the declarations to the importer designation and the product lines on the invoice.",
+        )),
+        ("Invoice and transport file", (
+            *fields,
+            "Document type: Commercial and transport documents", f"Issuer: {records_issuer}",
+            f"Record number: {CASE}-CT-01", "Status: Issued",
+            table(("Record", "Reference", "Reconciliation"), (
+                ("Pro forma invoice", f"{CASE}-INV", "Two pump assemblies and two network bridge units."),
+                ("Packing list", f"{CASE}-PL", "Two steel skids, one pump assembly per skid, with accessories listed separately."),
+                ("Forwarder instruction", f"{CASE}-FI", "Ningbo collection, ocean carriage and delivery to Meschede."),
+            ), (1.1, 1, 2.7)),
+        )),
+        ("Permit determination", (
+            *fields,
+            "Document type: Permit determination", f"Issuer: {records_issuer}",
+            f"Record number: {CASE}-PR-01", "Status: Issued",
+            "The scope reviewed is the identified pump assembly and its separately listed Wi-Fi equipment for fixed indoor use.",
+            "The broker review records the applicable filing controls for each classification. No additional permits are required for this scope.",
+            "References reviewed: China Customs declaration procedures; EU Access2Markets shipment guidance.",
+        )),
+    )
+    make_pdf(output / "03-Shipment-Customs-Packet.pdf", CASE, "Shipment customs packet", pages,
+             organization="Zhiqiu Procurement Records", footer=CASE, style="broker", page_breaks=True)
+    cover = make_pdf_bytes(CASE, "Wireless equipment declaration", (("Shipment cross-reference", (
+        NOTICE, *fields, f"Wireless equipment model: {RADIO_MODEL}",
+        f"Two {RADIO_MODEL} wireless AP/bridge/client units accompany the two HL-F160 pumps.",
+        "Manufacturer: Moxa Inc.",
+        "Annex A is the manufacturer's EU Declaration of Conformity dated 27 June 2025.",
+        "The attached declaration covers the variant specified in the RFQ.",
+        "Manufacturer source: " + RADIO_SOURCE,
+    )),), organization="Zhiqiu Procurement Records", footer=CASE, style="verification", page_breaks=False)
+    original = PdfReader(declaration)
+    first_page = original.pages[0].extract_text()
+    if RADIO_MODEL not in first_page or "2014/53/EU" not in first_page:
+        raise ValueError("Use the manufacturer declaration covering the RFQ's wireless model.")
+    writer = PdfWriter()
+    writer.append(PdfReader(BytesIO(cover)), outline_item="Shipment cross-reference")
+    writer.append(original, pages=(0, 1), outline_item="Annex A - Manufacturer declaration")
+    writer.add_metadata({"/Title": f"{CASE} Wireless equipment declaration and cross-reference"})
+    writer.write(output / "04-Wi-Fi-Bridge-EU-Declaration.pdf")
+
+
 if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--receipt-date", type=date.fromisoformat, default=DEMO_RECEIPT_DATE)
     parser.add_argument("--wireless-monitoring", action="store_true")
+    parser.add_argument("--judge-declaration", type=Path, help="Manufacturer PDF for the four-file judge pack")
     args = parser.parse_args()
-    build(args.output, receipt_date=args.receipt_date, wireless_monitoring=args.wireless_monitoring)
+    if args.judge_declaration:
+        judge_evidence(args.output, args.judge_declaration)
+    else:
+        build(args.output, receipt_date=args.receipt_date, wireless_monitoring=args.wireless_monitoring)

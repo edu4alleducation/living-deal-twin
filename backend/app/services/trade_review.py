@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
 from app.auth import Identity
-from app.db.models import Deal, Evidence, Finding, FindingEvidence, Opportunity, SourceSnapshot, utc_now
+from app.db.models import Company, Deal, Evidence, Finding, FindingEvidence, Opportunity, SourceSnapshot, utc_now
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations.due_diligence import MARKETS, market_key, name_key
@@ -450,6 +450,46 @@ def submit(
     current.valid_until = None
     db.flush()
     return delivery.case_view(db, deal)
+
+
+def verify_trade_from_customs_packet(db: Session, deal: Deal, parsed: ParsedEvidence, evidence_id: UUID) -> list[str]:
+    """Reuse a verified customs packet for the directional findings it actually supports."""
+    opportunity = db.get(Opportunity, deal.opportunity_id)
+    manufacturer = db.get(Company, deal.manufacturer_company_id)
+    if not opportunity or not manufacturer or not opportunity.buyer_label:
+        return []
+    expected = {
+        "market_export": name_key(manufacturer.legal_name),
+        "market_import": name_key(opportunity.buyer_label),
+    }
+    text = parsed.passage or ""
+    route = {
+        field.casefold(): market_key(value.strip()).upper()
+        for field, value in re.findall(r"(?im)^ *(Origin|Destination) country: *([^\n]+)$", text)
+    }
+    if route != {"origin": market_key(manufacturer.jurisdiction or "").upper(),
+                 "destination": market_key(opportunity.market or "").upper()} or "" in route.values():
+        return []
+    closed = []
+    for finding in _findings(db, deal):
+        key = finding.check_key
+        if key not in expected or finding.status != "unresolved":
+            continue
+        direction = "Export" if key == "market_export" else "Import"
+        review = re.search(rf"(?im)^ *{direction} review: *([^\n]+)$", text)
+        preview = _shipment_preview(db, deal, parsed, key, utc_now())
+        if (not preview.can_accept or name_key(preview.responsible_party or "") != expected[key] or not review
+                or not CLEARED_RESTRICTION.search(review[1])):
+            continue
+        current = replace_finding(
+            db, deal, finding, status="met",
+            explanation=f"本批报关资料已核对 · {preview.responsible_party} · 商品编码 {preview.commodity_code} · {review[1]}",
+            added_evidence=(evidence_id, "supports"),
+        )
+        current.valid_until = preview.valid_until
+        closed.append(delivery.CHECK_LABELS[key])
+    db.flush()
+    return closed
 
 
 def review(
