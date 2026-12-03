@@ -361,6 +361,38 @@ def verify_registration_from_clearance(
     )
 
 
+def reuse_misrouted_clearance(
+    db: Session, deal: Deal, parsed: ParsedEvidence, digest: str, quote: str, summary: str,
+) -> Evidence | None:
+    from app.integrations.feishu_documents import _quote_page
+
+    if CODE_FIELD.search(parsed.passage or ""):
+        return None
+    finding = next((row for row in _findings(db, deal)
+                    if row.check_key == "market_import" and row.status == "unresolved"), None)
+    doc = _document(db, deal, finding) if finding else None
+    if doc is None or doc.digest != digest or doc.review_state != "pending":
+        return None
+    link = db.scalar(select(FindingEvidence).where(
+        FindingEvidence.workspace_id == deal.workspace_id,
+        FindingEvidence.deal_id == deal.id,
+        FindingEvidence.finding_id == finding.id,
+        FindingEvidence.evidence_id == doc.id,
+        FindingEvidence.relation == "context",
+    ))
+    if link is None:
+        return None
+    db.delete(link)
+    finding.explanation = "请提供本批货物的商品编码、进口申报方及书面核对结论。"
+    doc.review_state = "accepted"
+    evidence = db.get(Evidence, doc.id)
+    evidence.quote = quote
+    evidence.summary = summary
+    evidence.page_index = _quote_page(parsed, quote)
+    db.flush()
+    return evidence
+
+
 def submit(
     db: Session, actor: Identity, deal_id: UUID, revision: int, key: TradeCheck,
     data: bytes, filename: str,

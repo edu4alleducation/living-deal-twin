@@ -539,12 +539,21 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
 def _reply_to_task(db, actor, provider, deal, task, text, attachment, *, settings=None) -> AssistantReply | None:
     from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, submit_discovery_reply
     from app.integrations.feishu_documents import retry_risk_searches
-    from app.integrations.import_clearance import CHECK_KEY as CLEARANCE_CHECK
+    from app.integrations import import_clearance
     from app.services import delivery, trade_review
 
     view = delivery.case_view(db, deal)
     pending = view.exceptions if view.phase == "ongoing" else view.blockers
     task = _canonical_checklist_task(db, deal, task, pending)
+    clearance_task = delivery.CHECK_LABELS[import_clearance.CHECK_KEY]
+    routed_to_clearance = False
+    if attachment and task == delivery.CHECK_LABELS["market_import"]:
+        passage = parse_enquiry_pdf(attachment[1]).passage or ""
+        if import_clearance.submission(passage) and not trade_review.CODE_FIELD.search(passage):
+            if clearance_task not in pending:
+                return AssistantReply("这份 PDF 是进口申报主体与 EORI 确认。进口合规仍需本批货物的商品编码和书面核对结论。")
+            task = clearance_task
+            routed_to_clearance = True
     if task not in pending:
         return AssistantReply("这项待处理事项已更新，请按当前商机清单继续。")
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
@@ -589,14 +598,15 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment, *, setting
         if result.needs_review:
             details["discovery_followup_task"] = task
         return AssistantReply(result.message, details)
-    if task == delivery.CHECK_LABELS[CLEARANCE_CHECK]:
-        from app.integrations.import_clearance import clearance_document
-
+    if task == clearance_task:
         filename, data = attachment
-        if not clearance_document(parse_enquiry_pdf(data).passage or ""):
+        if not routed_to_clearance and not import_clearance.clearance_document(
+            parse_enquiry_pdf(data).passage or ""
+        ):
             return AssistantReply("请在本批货物的确认文件中注明进口申报主体及对应的 EORI。")
         updated, checked = apply_report(db, actor, deal.id, data, filename, provider)
-        return AssistantReply(checked.explanation, attachment_result(
+        note = "已按进口清关资料核对此 PDF。进口合规的商品编码及书面核对结论仍需另行提供。" if routed_to_clearance else ""
+        return AssistantReply(checked.explanation + note, attachment_result(
             db, updated, hashlib.sha256(data).hexdigest(), checked.status, cite_page=True,
         ))
     matches = _task_requirements(db, deal, task)
@@ -904,6 +914,17 @@ def upload(
     if deal:
         if deal.lifecycle_state != "active":
             raise APIError(409, "deal_closed", "此商机当前无法提交文件。")
+        from app.integrations import import_clearance
+        from app.services import delivery, trade_review
+
+        if (
+            not confirmed_enquiry and import_clearance.submission(parsed.passage)
+            and not trade_review.CODE_FIELD.search(parsed.passage)
+        ):
+            view = delivery.case_view(db, deal)
+            task = delivery.CHECK_LABELS[import_clearance.CHECK_KEY]
+            if task in (view.exceptions if view.phase == "ongoing" else view.blockers):
+                return _reply_to_task(db, actor, provider, deal, task, "", attachment)
         if attachment_note and not re.search(r"修订|询盘|\b(?:revised|enquiry|RFQ)\b", attachment_note, re.I):
             section = next((
                 label for cue, label in (
@@ -919,8 +940,6 @@ def upload(
                 if section in (view.exceptions if view.phase == "ongoing" else view.blockers):
                     return _reply_to_task(db, actor, provider, deal, section, "", attachment)
         if not attachment_note.strip() and not confirmed_enquiry:
-            from app.services import delivery, trade_review
-
             if check := trade_review.document_check(parsed):
                 label = delivery.CHECK_LABELS[check]
                 view = delivery.case_view(db, deal)

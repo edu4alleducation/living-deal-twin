@@ -1453,14 +1453,18 @@ def test_intake_creates_official_clearance_task_without_search():
     assert assess_clearance(provider, "FR", "Germany", "Delivery terms: FCA") is None
 
 
-@pytest.mark.parametrize("registration", [None, "HRB 12345"])
-def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(webhooks, monkeypatch, registration):
+@pytest.mark.parametrize("registration, target", [
+    (None, "legacy_label"), ("HRB 12345", "legacy_label"), ("HRB 12345", "import"),
+    ("HRB 12345", "saved_under_import"), ("HRB 12345", ""),
+])
+def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(webhooks, monkeypatch, registration, target):
     from types import SimpleNamespace
 
     from app.db.conversations import ConversationMessage
     from app.integrations import import_clearance
     from app.integrations.feishu_documents import _new_finding, _persist_trade_check
     from app.integrations.providers import ProviderItem
+    from app.services import trade_review
     from app.services.conversation_worker import process_one
     from app.services.conversations import open_conversation
     from app.services.delivery import CHECK_LABELS
@@ -1469,11 +1473,14 @@ def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(we
     number = "DE123456789"
     canonical_task = CHECK_LABELS[import_clearance.CHECK_KEY]
     previous_task = import_clearance.label(import_clearance.BUYER)
+    import_task = CHECK_LABELS["market_import"]
     with sessions.begin() as db:
         deal, _ = setup_deal(db, catalog=True)
         check = import_clearance.assess_clearance(object(), "CN", "Germany", "Delivery terms: CIP")
         _persist_trade_check(db, deal, check)
         _new_finding(db, deal, check="counterparty_identity", kind="risk", explanation="待核实登记编号。")
+        _new_finding(db, deal, check="market_import", kind="import", explanation="待核对进口资料。")
+        deal_id = deal.id
         thread = open_conversation(db, ACTOR, deal.id)
         db.add(ConversationMessage(conversation_id=thread.id, role="assistant", request_key="old-clearance",
                                    content="需要补充资料。",
@@ -1500,15 +1507,32 @@ def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(we
     if registration:
         fields.extend(["Legal name: Audit Buyer", f"Registration number: {registration}"])
     data = _text_pdf(fields)
-    sent = client.post(f"{chat}/messages", data={"request_id": str(uuid4()), "task": previous_task},
+    old_document = None
+    if target == "saved_under_import":
+        with sessions.begin() as db:
+            saved = trade_review.submit(db, ACTOR, deal_id, db.get(Deal, deal_id).revision,
+                                        "market_import", data, "clearance.pdf")
+            old_document = next(row.document_id for row in saved.trade_reviews if row.key == "market_import")
+            assert old_document
+    selected = {
+        "legacy_label": previous_task, "import": import_task,
+        "saved_under_import": import_task, "": "",
+    }[target]
+    sent = client.post(f"{chat}/messages", data={"request_id": str(uuid4()), "task": selected},
                        files={"file": ("clearance.pdf", data, "application/pdf")})
     assert sent.status_code == 202
     with sessions() as db:
         assert process_one(db, settings, SimpleNamespace(client=object()), position=sent.json()["items"][-1]["position"])
-    blockers = client.get(route).json()["blockers"]
+    view = client.get(route).json()
+    blockers = view["blockers"]
     assert canonical_task not in blockers
+    assert import_task in blockers
+    assert next(row for row in view["trade_reviews"] if row["key"] == "market_import")["document_id"] is None
     assert (CHECK_LABELS["counterparty_identity"] not in blockers) == bool(registration)
-    assert client.get(chat).json()["items"][-1]["details"]["finding_status"] == "met"
+    result = client.get(chat).json()["items"][-1]["details"]
+    assert result["finding_status"] == "met"
+    if old_document:
+        assert result["sources"][0]["url"].endswith(f"/{old_document}/file")
 
 
 def test_saved_rules_return_as_shipment_checks_without_rediscovery(webhooks):

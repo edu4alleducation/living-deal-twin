@@ -2417,6 +2417,8 @@ def _apply_clearance(
     db: Session, actor: Identity, twin: Deal, data: bytes, filename: str,
     parsed: ParsedEvidence, client: ProviderClient,
 ) -> tuple[Deal, Finding]:
+    from app.services.trade_review import reuse_misrouted_clearance, verify_registration_from_clearance
+
     if import_clearance.CHECK_KEY not in _current_findings(db, twin):
         raise APIError(
             422, "feishu_clearance_scope", "此商机没有已确认适用范围的进口清关核验。",
@@ -2439,8 +2441,11 @@ def _apply_clearance(
         raise APIError(409, "feishu_report_resolved", "请核对当前进口清关状态。")
     owner = "买方" if old.kind == import_clearance.BUYER else "我方"
     explanation = f"{owner}资料已核对。{checked.message}"
-    source = _pdf(
-        db, twin, data, filename, parsed, quote=details.quote, summary=f"{owner}资料 · 成员上传",
+    summary = f"{owner}资料 · 成员上传"
+    source = reuse_misrouted_clearance(
+        db, twin, parsed, hashlib.sha256(data).hexdigest(), details.quote, summary,
+    ) or _pdf(
+        db, twin, data, filename, parsed, quote=details.quote, summary=summary,
     )
     registry, _ = _research_evidence(db, twin, checked.items[0], checked)
     twin.revision += 1
@@ -2453,8 +2458,6 @@ def _apply_clearance(
         id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
         finding_id=current.id, evidence_id=registry.id, relation="supports",
     ))
-    from app.services.trade_review import verify_registration_from_clearance
-
     registration = verify_registration_from_clearance(db, actor, twin, parsed, source)
     if registration:
         explanation += registration.explanation
