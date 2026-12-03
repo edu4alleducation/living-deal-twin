@@ -159,6 +159,24 @@ def test_session_endpoint_keeps_regular_session_with_two_selects(
     assert len(selects) == 2
 
 
+def test_existing_mascot_slot_reads_only_its_settings_entry(
+    browser_context: dict[str, Any],
+) -> None:
+    from app.services.conversations import mascot_slots
+
+    deal_id = uuid4()
+    with browser_context["factory"].begin() as db:
+        db.get(Workspace, WORKSPACE_ID).setup = {
+            "demo_baseline": {"snapshot": "large" * 10_000},
+            "deal_mascots": {"slots": {str(deal_id): 3}, "next_slot": 4},
+        }
+    with browser_context["factory"]() as db, count_selects(browser_context["engine"]) as selects:
+        assert mascot_slots(db, WORKSPACE_ID, [deal_id]) == {str(deal_id): 3}
+    assert len(selects) == 1
+    assert "json_extract" in selects[0].lower()
+    assert "workspaces.test_slots" not in selects[0].lower()
+
+
 def test_head_session_uses_one_auth_select_without_workspace_payload(
     browser_context: dict[str, Any],
 ) -> None:

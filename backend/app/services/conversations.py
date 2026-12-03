@@ -143,8 +143,9 @@ def mascot_slots(db: Session, workspace_id: UUID, deal_ids: list[UUID]) -> dict[
     """Reserve stable colors in creation order, including for deals that have no chat yet."""
     if not deal_ids:
         return {}
-    workspace = db.get(Workspace, workspace_id)
-    registry = ((workspace.setup if workspace else None) or {}).get("deal_mascots", {})
+    registry = db.scalar(
+        select(Workspace.setup["deal_mascots"]).where(Workspace.id == workspace_id)
+    ) or {}
     slots = registry.get("slots", {})
     if all(str(deal_id) in slots for deal_id in deal_ids):
         return slots
