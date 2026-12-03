@@ -1842,7 +1842,7 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
     items = delivery.packet.items if delivery.packet else []
     approved = {}
     for item in items:
-        if item.label in labels or not (item.checklist_status == "verified" or (
+        if item.label == RESEARCH_CHECKLIST_HEADING[True] or item.label in labels or not (item.checklist_status == "verified" or (
             item.finding_id is None and item.status == "met" and not item.pending_evidence_review
         )):
             continue
@@ -1850,8 +1850,6 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
         if label == CHECK_LABELS["people_adverse_news"] and item.status == "not_applicable":
             label = (f"{label}（未提供姓名）" if chinese else
                      "Zhihu adverse news · buyer contact (no name provided)")
-        elif label == RESEARCH_CHECKLIST_HEADING[True]:
-            label = RESEARCH_CHECKLIST_HEADING[chinese]
         approved[label] = None
     pending = tuple(dict.fromkeys(pending))
     checklist = (
@@ -1880,13 +1878,6 @@ def progress_checklist(delivery: DeliveryCase, *, chinese: bool = True) -> tuple
             COMPLIANCE_CHECKLIST_HEADING[chinese],
             "\n".join(f"• {compliance_followup_text(item, chinese=chinese)}"
                       for item in delivery.packet.compliance_followups),
-        ))
-    incomplete = next((item for item in items if item.label == RESEARCH_CHECKLIST_HEADING[True]
-                       and item.status != "met"), None)
-    if incomplete:
-        checklist = (*checklist, (
-            RESEARCH_CHECKLIST_HEADING[chinese],
-            incomplete.explanation if chinese else "Search coverage was incomplete. Check applicable rules before review.",
         ))
     return checklist
 

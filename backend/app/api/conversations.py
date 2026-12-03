@@ -216,10 +216,22 @@ def _pending_labels(details):
 
 
 def _linked_checklist(details, deal_id, aliases, manuals, check_keys):
+    from app.integrations.feishu_workspace_answers import CHECKLIST_HEADINGS, RESEARCH_CHECKLIST_HEADING
     from app.services.delivery import CHECK_LABELS, SCREENING_LABELS
 
     if deal_id:
         details = _merge_legacy_reference_checklist(details)
+        if sections := details.get("sections"):
+            coverage = set(RESEARCH_CHECKLIST_HEADING.values())
+            verified = {headings[0] for headings in CHECKLIST_HEADINGS.values()}
+            details = {**details, "sections": [
+                {**section, "text": "\n".join(
+                    line for line in section["text"].splitlines()
+                    if line.removeprefix("• ").strip() not in coverage
+                ) or ("暂无已通过的核验项。" if section["label"] == "已核对" else "No checks are recorded as passed.")}
+                if section.get("label") in verified else section
+                for section in sections if section.get("label") not in coverage
+            ]}
     if not (labels := _pending_labels(details)):
         return details
     sections = details["sections"]

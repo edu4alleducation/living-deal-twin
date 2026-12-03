@@ -922,35 +922,48 @@ def test_latest_deal_checklist_tracks_current_state_without_a_new_message(webhoo
     from app.db.conversations import ConversationMessage
     from app.services.findings import replace_finding
 
+    from app.integrations.compliance_library import research_coverage
+    from app.services.delivery import CHECK_LABELS
+
     client, *_, sessions = webhooks
+    news = CHECK_LABELS["people_adverse_news"]
+    search = ProviderResult("zhihu", "unavailable", "", utc_now(), [])
     with sessions.begin() as db:
         deal, _ = setup_deal(db, checks=[
-            Check("counterparty_identity", "identity", "unresolved", "Identity requires review."),
+            Check("people_adverse_news", "people_adverse_news", "unresolved", "知乎检索未完成，待补查。"),
+            research_coverage([search], []),
         ])
         deal_id = deal.id
     route = "/api/v1/chat/conversations"
     thread = UUID(client.post(route, json={"deal_id": str(deal_id)}).json()["id"])
     original = [
         {"label": verified, "text": "—"},
-        {"label": pending, "text": "• 买方身份核实"},
+        {"label": pending, "text": f"• {news}"},
+        {"label": "知乎合规检索" if verified == "已核对" else "Zhihu compliance search",
+         "text": "Search coverage was incomplete."},
     ]
     with sessions.begin() as db:
         db.add(ConversationMessage(
             conversation_id=thread, role="assistant", content="Checklist",
             request_key="current-checklist", details={"sections": original},
         ))
+    before = client.get(f"{route}/{thread}").json()["items"][-1]
+    before_sections = {section["label"]: section["text"] for section in before["details"]["sections"]}
+    assert news in before_sections[pending]
+    with sessions.begin() as db:
         deal = db.get(Deal, deal_id)
         finding = db.scalar(select(Finding).where(
-            Finding.deal_id == deal.id, Finding.check_key == "counterparty_identity",
+            Finding.deal_id == deal.id, Finding.check_key == "people_adverse_news",
         ))
         deal.revision += 1
-        replace_finding(db, deal, finding, status="met", explanation="Registry reviewed.")
+        replace_finding(db, deal, finding, status="met", explanation="知乎本次未发现同名线索（买方联系人）。")
         revision = deal.revision
     reply = client.get(f"{route}/{thread}").json()["items"][-1]
     sections = {section["label"]: section["text"] for section in reply["details"]["sections"]}
     assert reply["details"]["checklist_revision"] == revision
-    assert "买方身份核实" in sections[verified]
-    assert "买方身份核实" not in sections[pending]
+    assert news in sections[verified]
+    assert news not in sections[pending]
+    assert "知乎合规检索" not in sections and "Zhihu compliance search" not in sections
     with sessions() as db:
         assert db.get(ConversationMessage, reply["position"]).details["sections"] == original
 
@@ -1822,7 +1835,7 @@ def test_existing_buyer_contact_news_only_blocks_when_relevant(webhooks, explana
 
 
 @pytest.mark.parametrize(("provider_status", "completed"), [("no_results", True), ("unavailable", False)])
-def test_checklist_separates_completed_search_from_missing_coverage(webhooks, provider_status, completed):
+def test_checklist_keeps_search_coverage_in_the_deal_record(webhooks, provider_status, completed):
     from app.integrations.compliance_library import research_coverage
     from app.integrations.feishu_workspace_answers import progress_checklist
 
@@ -1830,10 +1843,13 @@ def test_checklist_separates_completed_search_from_missing_coverage(webhooks, pr
     result = ProviderResult("zhihu", provider_status, "", utc_now(), [])
     with sessions.begin() as db:
         deal, _ = setup_deal(db, checks=[research_coverage([result], [])])
-        checklist = dict(progress_checklist(case_view(db, deal)))
+        view = case_view(db, deal)
+        checklist = dict(progress_checklist(view))
 
-    assert ("知乎合规检索" in checklist["已核对"]) is completed
-    assert ("覆盖不完整" in checklist.get("知乎合规检索", "")) is not completed
+    assert "知乎合规检索" not in checklist["已核对"]
+    assert "知乎合规检索" not in checklist
+    [coverage] = [item for item in view.packet.items if item.label == "知乎合规检索"]
+    assert (coverage.status == "met") is completed
 
 
 def test_compliance_retry_survives_cooldown_and_resumes_once(webhooks, monkeypatch):

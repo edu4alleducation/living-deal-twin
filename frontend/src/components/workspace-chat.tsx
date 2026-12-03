@@ -33,6 +33,7 @@ const Chat = createContext({ launch: () => {} });
 const CHECKLIST_PROMPT = "这单还需要什么？";
 const EXECUTION_PROMPT = "这单的执行计划是什么？";
 const NEW_DEAL_PROMPT = "我想新建商机。";
+const newsTasks = new Set(["知乎负面新闻 · 买方企业", "知乎负面新闻 · 买方联系人"]);
 const tradeTaskKeys = { "买方身份核实": "counterparty_identity", "出口合规": "market_export", "进口合规": "market_import" } as const;
 const buyerRecordedTime = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
@@ -348,6 +349,14 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     }).catch(() => undefined);
     return () => { current = false; };
   }, [dealId, task, delivery?.revision]);
+
+  const newsVerified = newsTasks.has(task) && delivery?.packet?.items.some(item =>
+    item.label === task && item.checklist_status === "verified");
+  useEffect(() => {
+    if (!newsVerified) return;
+    request.current = null;
+    setTask(selected => selected === task ? "" : selected);
+  }, [newsVerified, task]);
 
   async function reviewComplianceDiscovery(evidenceId: string, decision: "accept" | "dismiss") {
     if (!dealId || !threadId || !delivery || replying) return;
@@ -693,6 +702,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             {assistant ? <ReplyBody content={item.content} details={item.details} openFinding={openFinding} dealChat={Boolean(dealId)}
               discoveries={item.position === discoveryChecklist?.position ? pendingDiscoveries : undefined}
               onTask={dealId && !replying && !reportDelay ? selected => {
+                if (newsTasks.has(selected) && delivery?.packet?.items.some(check =>
+                  check.label === selected && check.checklist_status === "verified")) {
+                  openFinding(selected)?.();
+                  return;
+                }
                 request.current = null;
                 setTask(selected);
                 messageInput.current?.focus();
