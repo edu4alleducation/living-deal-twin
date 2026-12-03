@@ -197,7 +197,7 @@ def apply_catalogue_product_evidence(db: Session, deal: Deal, finding: Finding, 
             if row and row.workspace_id == deal.workspace_id and row.private_to is None and (
                 {"kind": "product", "id": str(product.id)} in row.links
             ):
-                catalogue.append((row, "workspace_file", f"/api/v1/files/{row.id}/download"))
+                catalogue.append((row, "workspace_file", f"/api/v1/files/{row.id}/download?inline=true"))
         for document, source_system, source_url in catalogue:
             parsed = parse_enquiry_pdf(document.data)
             if parsed.incomplete_pages or not parsed.passage or TRADE_INACTIVE.search(parsed.passage):
