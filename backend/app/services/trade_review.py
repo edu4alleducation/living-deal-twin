@@ -362,10 +362,8 @@ def verify_registration_from_clearance(
 
 
 def reuse_misrouted_clearance(
-    db: Session, deal: Deal, parsed: ParsedEvidence, digest: str, quote: str, summary: str,
+    db: Session, deal: Deal, parsed: ParsedEvidence, digest: str,
 ) -> Evidence | None:
-    from app.integrations.feishu_documents import _quote_page
-
     if CODE_FIELD.search(parsed.passage or ""):
         return None
     finding = next((row for row in _findings(db, deal)
@@ -382,15 +380,13 @@ def reuse_misrouted_clearance(
     ))
     if link is None:
         return None
-    db.delete(link)
-    finding.explanation = "请提供本批货物的商品编码、进口申报方及书面核对结论。"
     doc.review_state = "accepted"
-    evidence = db.get(Evidence, doc.id)
-    evidence.quote = quote
-    evidence.summary = summary
-    evidence.page_index = _quote_page(parsed, quote)
-    db.flush()
-    return evidence
+    replace_finding(
+        db, deal, finding, status="unresolved",
+        explanation="请提供本批货物的商品编码、进口申报方及书面核对结论。",
+        exclude_evidence_id=doc.id,
+    )
+    return db.get(Evidence, doc.id)
 
 
 def submit(

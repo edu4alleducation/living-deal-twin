@@ -2442,14 +2442,14 @@ def _apply_clearance(
     owner = "买方" if old.kind == import_clearance.BUYER else "我方"
     explanation = f"{owner}资料已核对。{checked.message}"
     summary = f"{owner}资料 · 成员上传"
+    twin.revision += 1
+    twin.updated_at = utc_now()
     source = reuse_misrouted_clearance(
-        db, twin, parsed, hashlib.sha256(data).hexdigest(), details.quote, summary,
+        db, twin, parsed, hashlib.sha256(data).hexdigest(),
     ) or _pdf(
         db, twin, data, filename, parsed, quote=details.quote, summary=summary,
     )
     registry, _ = _research_evidence(db, twin, checked.items[0], checked)
-    twin.revision += 1
-    twin.updated_at = utc_now()
     current = replace_finding(
         db, twin, old, status="met", explanation=explanation,
         added_evidence=(source.id, "supports"),

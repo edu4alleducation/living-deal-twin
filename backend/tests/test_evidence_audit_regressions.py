@@ -1460,6 +1460,8 @@ def test_intake_creates_official_clearance_task_without_search():
 def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(webhooks, monkeypatch, registration, target):
     from types import SimpleNamespace
 
+    from sqlalchemy import event
+
     from app.db.conversations import ConversationMessage
     from app.integrations import import_clearance
     from app.integrations.feishu_documents import _new_finding, _persist_trade_check
@@ -1521,8 +1523,20 @@ def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(we
     sent = client.post(f"{chat}/messages", data={"request_id": str(uuid4()), "task": selected},
                        files={"file": ("clearance.pdf", data, "application/pdf")})
     assert sent.status_code == 202
-    with sessions() as db:
-        assert process_one(db, settings, SimpleNamespace(client=object()), position=sent.json()["items"][-1]["position"])
+
+    def enforce_append_only(_connection, _cursor, statement, _parameters, _context, _executemany):
+        sql = statement.lower().strip()
+        assert not sql.startswith(("update evidence ", "delete from evidence ",
+                                   "update finding_evidence ", "delete from finding_evidence "))
+
+    engine = sessions.kw["bind"]
+    event.listen(engine, "before_cursor_execute", enforce_append_only)
+    try:
+        with sessions() as db:
+            assert process_one(db, settings, SimpleNamespace(client=object()),
+                               position=sent.json()["items"][-1]["position"])
+    finally:
+        event.remove(engine, "before_cursor_execute", enforce_append_only)
     view = client.get(route).json()
     blockers = view["blockers"]
     assert canonical_task not in blockers

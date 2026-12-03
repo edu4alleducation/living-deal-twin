@@ -18,6 +18,7 @@ def replace_finding(
     explanation: str,
     added_evidence: tuple[UUID, str] | None = None,
     carry_evidence: bool = True,
+    exclude_evidence_id: UUID | None = None,
     requirement_id: UUID | None = None,
 ) -> Finding:
     links = {
@@ -33,6 +34,7 @@ def replace_finding(
             if carry_evidence
             else ()
         )
+        if link.evidence_id != exclude_evidence_id
     }
     if added_evidence:
         links.add(added_evidence)
