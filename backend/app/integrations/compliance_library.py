@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.providers import _research_evidence
@@ -569,6 +569,28 @@ def compliance_rules_for_checks(baseline, origin, destination, industry, keys):
     if destination and product_check in keys:
         for rule in checklist_rules(baseline, destination, industry, kind="requirement", direction="market"):
             yield product_check, rule
+
+
+def read_market_catalogue(db: Session, origin: str, destination: str) -> dict:
+    markets = {market for market in (origin, destination) if market}
+    if not markets:
+        return {}
+    rows = func.json_each(ComplianceLibrary.payload["entries"]).table_valued(
+        "key", "value", joins_implicitly=True,
+    )
+    entries = db.execute(
+        select(rows.c.key, rows.c.value)
+        .select_from(ComplianceLibrary, rows)
+        .where(
+            ComplianceLibrary.id == "baseline:v1",
+            or_(*(rows.c.key.startswith(f"{market}:") for market in sorted(markets))),
+        )
+    )
+    return {
+        "entries": {
+            key: json.loads(value) if isinstance(value, str) else value for key, value in entries
+        }
+    }
 
 
 def matches_library_rule(rule: dict, title: str, excerpt: str) -> bool:

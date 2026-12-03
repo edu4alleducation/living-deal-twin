@@ -881,6 +881,7 @@ def quotation_packet(
         zh.append("请贵方或报关行提供本批货物的商品编码、适用进口限制或许可证，以及相应的书面依据。")
         en.append("Could you or your customs broker provide the commodity code, any applicable import restrictions or licences, and the supporting documents for this shipment?")
         de.append("Könnten Sie oder Ihr Zollagent uns die Warennummer, etwaige Einfuhrbeschränkungen oder Genehmigungen sowie die entsprechenden Nachweise für diese Sendung mitteilen?")
+    from app.integrations.compliance_library import read_market_catalogue
     from app.integrations.due_diligence import market_key
     from app.integrations.import_clearance import CHECK_KEY, EU
 
@@ -891,20 +892,17 @@ def quotation_packet(
     destination, origin, industry, baseline = "", "", None, {}
     if deal.opportunity_id and (trade_pending or discovery_candidates or de or CHECK_KEY in import_questions):
         facts = db.execute(
-            select(Opportunity.market, Company.jurisdiction, Product.attributes_json, ComplianceLibrary.payload)
+            select(Opportunity.market, Company.jurisdiction, Product.attributes_json["industry"].as_string())
             .select_from(Opportunity)
             .join(Company, Company.workspace_id == Opportunity.workspace_id)
             .outerjoin(Product, (Product.id == deal.product_id) & (Product.workspace_id == Opportunity.workspace_id))
-            .outerjoin(ComplianceLibrary, ComplianceLibrary.id == "baseline:v1")
             .where(Opportunity.id == deal.opportunity_id, Company.id == deal.manufacturer_company_id)
         ).one_or_none()
         if facts:
-            market, jurisdiction, attributes, library = facts
-            baseline = library or {}
+            market, jurisdiction, industry = facts
             destination, origin = market_key(market or "").upper(), market_key(jurisdiction or "").upper()
-            industry = (attributes or {}).get("industry")
-            if not isinstance(industry, str):
-                industry = None
+            if trade_pending or discovery_candidates:
+                baseline = read_market_catalogue(db, origin, destination)
 
     compliance_followups.extend(
         _rule_followup(CHECK_LABELS[key], rule)
