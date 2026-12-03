@@ -422,6 +422,29 @@ def _rule(db: Session, deal: Deal, finding: Finding) -> dict | None:
     return None
 
 
+def customs_packet_findings(db: Session, deal: Deal, parsed: ParsedEvidence) -> list[Finding]:
+    """Identify candidate checklist items from the packet's documented record types."""
+    from app.integrations.compliance_library import CATALOGUE_CHECK_PREFIX
+    from app.services.trade_review import CODE_FIELD, PARTY_FIELDS, SHIPMENT_FIELD
+
+    passage = parsed.passage or ""
+    if not (CODE_FIELD.search(passage) and SHIPMENT_FIELD.search(passage)
+            and all(field.search(passage) for field in PARTY_FIELDS.values())):
+        return []
+    pages = {page: text for page, text in parsed.pages if page not in parsed.ocr_pages}
+    candidates = []
+    for finding in db.scalars(select(Finding).where(
+        Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
+        Finding.is_current.is_(True), Finding.status.in_(("unresolved", "met", "stale")),
+        Finding.check_key.startswith(CATALOGUE_CHECK_PREFIX),
+    )):
+        rule = _rule(db, deal, finding)
+        if rule and rule.get("kind") == "customs" and rule.get("documents"):
+            if _structured_records(pages, rule["documents"]):
+                candidates.append(finding)
+    return candidates
+
+
 def _radio_declaration(
     rule: dict, parsed: ParsedEvidence, source: ParsedEvidence, buyer: str, references: set[str],
 ) -> Verification | None:

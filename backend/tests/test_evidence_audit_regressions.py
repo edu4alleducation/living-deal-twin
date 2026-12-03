@@ -1225,6 +1225,62 @@ def test_chat_routes_unscoped_shipment_pdf_to_trade_review(webhooks, check, kind
     assert preview.json()["can_accept"] is (expected == "商品编码 841370")
 
 
+@pytest.mark.parametrize("matches_shipment", [True, False])
+def test_chat_routes_combined_customs_pdf_without_a_selected_task(webhooks, matches_shipment):
+    from app.db.models import Opportunity
+    from app.integrations.compliance_library import catalogue_rule_checks
+    from app.integrations.feishu_documents import _persist_trade_check
+    from app.services.conversation_worker import process_one
+
+    client, settings, *_, sessions = webhooks
+    shipment = "CUSTOMS-710"
+    with sessions.begin() as db:
+        _seed_compliance_baseline(db)
+        deal, product = setup_deal(db, checks=[
+            Check("market_import", "import", "unresolved", "Import review required"),
+            Check("market_export", "export", "unresolved", "Export review required"),
+        ], reference=f"RFQ reference: {shipment}")
+        company = db.get(Company, deal.manufacturer_company_id)
+        company.jurisdiction = "CN"
+        opportunity = db.get(Opportunity, deal.opportunity_id)
+        opportunity.market = "DE"
+        deal.product_id = product.id
+        checks = catalogue_rule_checks(db, origin="CN", destination="DE",
+                                      industries={"machinery"}, scope_incomplete=False)
+        customs = next(check for check in checks if check.text.startswith("进出口货物申报｜"))
+        _persist_trade_check(db, deal, customs)
+        deal_id, buyer, exporter = str(deal.id), opportunity.buyer_label, company.legal_name
+
+    packet = _text_pdf([
+        f"Buyer: {buyer}", f"Shipment reference: {shipment if matches_shipment else 'OTHER-711'}",
+        "Model: P100", "Origin country: China", "Destination country: Germany",
+        f"Exporter: {exporter}", f"Importer: {buyer}", "Shipment: P100 pump",
+        "Commodity code: 841370", "Review conclusion: Shipment documents agree.",
+        "Export review: No additional permits are required.",
+        "Import review: No additional permits are required.",
+        *[line for index, label in enumerate(("Customs declaration", "Commercial and transport documents",
+                                             "Permit determination"), start=1)
+          for line in (f"Document type: {label}", "Issuer: Meridian Trade Services",
+                       f"Record number: CUSTOMS-{index:02}", "Status: Issued")],
+    ])
+    route = "/api/v1/chat/conversations"
+    thread = client.post(route, json={"deal_id": deal_id}).json()["id"]
+    sent = client.post(f"{route}/{thread}/messages", data={"request_id": str(uuid4())},
+                       files={"file": ("evidence.pdf", packet, "application/pdf")})
+    assert sent.status_code == 202
+    with sessions() as db:
+        assert process_one(db, settings, None, position=sent.json()["items"][-1]["position"])
+    answer = client.get(f"{route}/{thread}").json()["items"][-1]
+    checklist = {section["label"]: section["text"] for section in answer["details"]["sections"]}
+    for label in ("确认进出口货物申报", "出口合规", "进口合规"):
+        assert (label in checklist["已核对"]) == matches_shipment
+        assert (label in checklist["待处理"]) != matches_shipment
+    if matches_shipment:
+        assert answer["details"]["finding_status"] == "met"
+    else:
+        assert "询盘或订单编号" in answer["content"]
+
+
 @pytest.mark.parametrize(("market", "origin", "has_rule", "expected_document"), [
     ("Germany", "CN", True, "EORI"),
     ("Netherlands", "CN", True, "EORI"),

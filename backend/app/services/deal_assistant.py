@@ -917,6 +917,29 @@ def upload(
         from app.integrations import import_clearance
         from app.services import delivery, trade_review
 
+        is_revision = re.search(r"修订|询盘|\b(?:revised|enquiry|RFQ)\b", attachment_note, re.I)
+        if not confirmed_enquiry and not is_revision:
+            from app.integrations.compliance_library import discovery_followup_label
+            from app.services.shipment_compliance import customs_packet_findings
+
+            matches = customs_packet_findings(db, deal, parsed)
+            if matches:
+                view = delivery.case_view(db, deal)
+                pending = view.exceptions if view.phase == "ongoing" else view.blockers
+                labels = [discovery_followup_label(finding) for finding in matches]
+                active = [label for label in labels if label in pending]
+                if len(active) == 1:
+                    return _reply_to_task(db, actor, provider, deal, active[0], "", attachment, settings=settings)
+                if len(active) > 1:
+                    return evidence_checklist_reply(db, deal, AssistantReply(
+                        "这份报关资料对应多项待办，请先在清单中选中要核对的项目。"
+                    ), uploaded=False)
+                if view.packet and all(any(
+                    item.label == label and item.checklist_status == "verified" for item in view.packet.items
+                ) for label in labels):
+                    return AssistantReply(
+                        "这份报关资料对应的事项已核对。", {"finding_status": "met", "revision": deal.revision}
+                    )
         if (
             not confirmed_enquiry and import_clearance.submission(parsed.passage)
             and not trade_review.CODE_FIELD.search(parsed.passage)
@@ -925,7 +948,7 @@ def upload(
             task = delivery.CHECK_LABELS[import_clearance.CHECK_KEY]
             if task in (view.exceptions if view.phase == "ongoing" else view.blockers):
                 return _reply_to_task(db, actor, provider, deal, task, "", attachment)
-        if attachment_note and not re.search(r"修订|询盘|\b(?:revised|enquiry|RFQ)\b", attachment_note, re.I):
+        if attachment_note and not is_revision:
             section = next((
                 label for cue, label in (
                     (r"买方.{0,8}(?:登记|注册|营业执照)|buyer.{0,20}registration", "买方身份核实"),
