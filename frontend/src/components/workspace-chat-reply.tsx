@@ -66,6 +66,13 @@ function ReplyText({ content, onTask, openFinding }: {
 
 const pendingSection = (label: unknown) => label === "待处理" || label === "Still open";
 const linkedSections = new Set(["已核对", "Verified", "已批准继续", "Approved to proceed"]);
+
+function isChecklist(details: ReplyDetails) {
+  return typeof details?.checklist_revision === "number" || (Array.isArray(details?.sections)
+    && details.sections.some(section => record(section) && (pendingSection(section.label)
+      || (text(section.label) && linkedSections.has(section.label)))));
+}
+
 const taskGuidanceSections = new Set([
   "合规 · 待确认资料", "Compliance evidence to check",
   "进口合规 · 清关确认", "Import compliance · customs confirmation",
@@ -185,17 +192,17 @@ export function ReplySourceDisclosure({ details, linkedDeal, candidates }: {
   details: ReplyDetails; linkedDeal: string | null; candidates?: unknown;
 }) {
   const links = replySourceLinks(details, linkedDeal, new Set(Array.from(discoveryEntries(candidates).values(), entry => entry.url)));
-  if (!links.size) return null;
+  if (!links.size && !isChecklist(details)) return null;
   return <details className={styles.sourceDisclosure}>
     <summary><Icon name="chevron" size={14} />来源</summary>
-    <ul className={styles.replySources}>
+    {links.size ? <ul className={styles.replySources}>
       {Array.from(links, ([url, { label, page }]) => <li key={url}>
         <a href={url} target="_blank" rel="noreferrer">
           <Icon name="external" size={13} />
           <span>{label}{page !== null && <span className={styles.sourcePage}> · 第 {page} 页</span>}</span>
         </a>
       </li>)}
-    </ul>
+    </ul> : <p className={styles.sourcePage}>此回复暂无其他来源。</p>}
   </details>;
 }
 

@@ -727,6 +727,9 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   const discoveries = page.getByRole("region", { name: "待采纳" });
   const topic = discoveries.getByRole("heading", { name: "清关补充资料 · 德国", exact: true });
   await expect(page.locator("article h3")).toHaveText(["待处理", "待采纳", "已批准继续"]);
+  const sources = page.locator("article details").filter({ has: page.getByText("来源", { exact: true }) });
+  await sources.getByText("来源", { exact: true }).click();
+  await expect(sources.getByText("此回复暂无其他来源。")).toBeVisible();
   await expect(topic).toBeVisible();
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" }))
     .toHaveAttribute("href", candidates[0].url);
@@ -741,6 +744,8 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
     .toHaveAttribute("href", "/compliance?q=Importer%20filing%20guidance#workspace");
   await expect(discoveries.getByRole("link", { name: "Importer filing guidance" })).toHaveCount(0);
   await expect(discoveries.getByRole("link", { name: "Supporting document guidance" })).toBeVisible();
+  await sources.getByText("来源", { exact: true }).click();
+  await expect(sources.getByRole("link", { name: "Importer filing guidance" })).toBeVisible();
 });
 
 test("pending discoveries refresh in an open deal chat without a new message", async ({ page }) => {
