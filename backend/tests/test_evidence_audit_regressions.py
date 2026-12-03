@@ -1453,12 +1453,13 @@ def test_intake_creates_official_clearance_task_without_search():
     assert assess_clearance(provider, "FR", "Germany", "Delivery terms: FCA") is None
 
 
-def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(webhooks, monkeypatch):
+@pytest.mark.parametrize("registration", [None, "HRB 12345"])
+def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(webhooks, monkeypatch, registration):
     from types import SimpleNamespace
 
     from app.db.conversations import ConversationMessage
     from app.integrations import import_clearance
-    from app.integrations.feishu_documents import _persist_trade_check
+    from app.integrations.feishu_documents import _new_finding, _persist_trade_check
     from app.integrations.providers import ProviderItem
     from app.services.conversation_worker import process_one
     from app.services.conversations import open_conversation
@@ -1472,6 +1473,7 @@ def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(we
         deal, _ = setup_deal(db, catalog=True)
         check = import_clearance.assess_clearance(object(), "CN", "Germany", "Delivery terms: CIP")
         _persist_trade_check(db, deal, check)
+        _new_finding(db, deal, check="counterparty_identity", kind="risk", explanation="待核实登记编号。")
         thread = open_conversation(db, ACTOR, deal.id)
         db.add(ConversationMessage(conversation_id=thread.id, role="assistant", request_key="old-clearance",
                                    content="需要补充资料。",
@@ -1494,13 +1496,18 @@ def test_selected_clearance_task_routes_pdf_directly_to_registry_verification(we
     guidance = client.get(f"{chat}/task-guidance", params={"task": canonical_task}).json()["text"]
     assert all(term in guidance for term in ("买方法定全称", "进口申报主体", "EORI", "PDF"))
     assert client.get(f"{chat}/task-guidance", params={"task": previous_task}).json()["text"] == guidance
-    data = _text_pdf(["Buyer: Audit Buyer", "Import declarant: Audit Buyer", f"EORI: {number}"])
+    fields = ["Buyer: Audit Buyer", "Import declarant: Audit Buyer", f"EORI: {number}"]
+    if registration:
+        fields.extend(["Legal name: Audit Buyer", f"Registration number: {registration}"])
+    data = _text_pdf(fields)
     sent = client.post(f"{chat}/messages", data={"request_id": str(uuid4()), "task": previous_task},
                        files={"file": ("clearance.pdf", data, "application/pdf")})
     assert sent.status_code == 202
     with sessions() as db:
         assert process_one(db, settings, SimpleNamespace(client=object()), position=sent.json()["items"][-1]["position"])
-    assert canonical_task not in client.get(route).json()["blockers"]
+    blockers = client.get(route).json()["blockers"]
+    assert canonical_task not in blockers
+    assert (CHECK_LABELS["counterparty_identity"] not in blockers) == bool(registration)
     assert client.get(chat).json()["items"][-1]["details"]["finding_status"] == "met"
 
 

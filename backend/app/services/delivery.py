@@ -1630,6 +1630,19 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                 slot=slot, occupied_by=other.title if other else None,
                 assignment=None if other else candidate(onsite, slot, fastest=True, hours=hours),
             ))
+        if order.record.disruption and order.record.automatic_from and order.record.inputs:
+            duration = timedelta(minutes=order.record.inputs.test_minutes)
+            known_starts = {window.slot.start for window in order.recovery_windows}
+            original_day = previous.start.astimezone(zone).date()
+            for reserved, other in sorted(occupied, key=lambda item: item[0].start):
+                if other.key == order.key or reserved.start in known_starts:
+                    continue
+                if reserved.start.astimezone(zone).date() != original_day:
+                    continue
+                proposed = reserved.model_copy(update={"end": reserved.start + duration})
+                if candidate(onsite, proposed, fastest=True, hours=hours):
+                    order.recovery_windows.append(RecoveryWindow(slot=proposed, occupied_by=other.title))
+                    known_starts.add(reserved.start)
         if order.record.automatic_from or not any(window.assignment for window in order.recovery_windows):
             options = _automatic_windows(
                 onsite, hours, unavailable, [*slots, *(slot for slot, _ in occupied)],

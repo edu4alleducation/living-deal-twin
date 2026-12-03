@@ -2453,6 +2453,11 @@ def _apply_clearance(
         id=uuid4(), workspace_id=twin.workspace_id, deal_id=twin.id,
         finding_id=current.id, evidence_id=registry.id, relation="supports",
     ))
+    from app.services.trade_review import verify_registration_from_clearance
+
+    registration = verify_registration_from_clearance(db, actor, twin, parsed, source)
+    if registration:
+        explanation += registration.explanation
     demo = demo_input_labels(db, twin)
     pending = pending_document_labels(db, twin) if demo is None else demo
     next_step = f"待补：{'、'.join(pending)}。" if pending else remaining_risk(db, twin)
@@ -2463,6 +2468,7 @@ def _apply_clearance(
     _record_event(db, twin, actor, "evidence.accepted", {
         "finding_id": str(current.id), "evidence_id": str(source.id),
         "check_key": current.check_key, "summary": explanation,
+        **({"also_verified_finding_id": str(registration.id)} if registration else {}),
     })
     return twin, current
 

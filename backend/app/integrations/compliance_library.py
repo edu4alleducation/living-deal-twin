@@ -726,7 +726,7 @@ def suggest_uncovered_requirements(
     db: Session, provider: ProviderClient, workspace_id: UUID, checks: list[Check],
     origin: str, destination: str, industry: str | None, product: str,
     search: ProviderResult | None, *, evaluation: list[str] | None = None,
-    industries: set[str] | None = None,
+    industries: set[str] | None = None, enquiry: str = "",
 ) -> list[Check]:
     if not search or search.status != "ok" or not provider.analysis_ready():
         if evaluation is not None and search and search.status == "ok":
@@ -786,6 +786,7 @@ def suggest_uncovered_requirements(
         "origin": origin, "destination": destination, "product": product,
         "industries": sorted(industries or ({industry} if industry else set())),
         "checks": sorted(pending),
+        "shipment_facts": enquiry[:6000],
         "known": [{key: rule[key] for key in (
             "title", "topic", "scope", "detail", "documents", "zhihu_excerpt",
         ) if key in rule} for rule in known],
@@ -798,7 +799,10 @@ def suggest_uncovered_requirements(
             'documents is an array of at most three exact names of documents, certificates or '
             'identifiers explicitly required in the same cited passage. Copy the names '
             'verbatim and return an empty array if the passage specifies none. '
-            'Find every concrete, named compliance requirement applicable to the route and product. '
+            'Find concrete named requirements applicable to the route, product, or shipment packaging. '
+            'Distinguish conditions to verify from confirmed shipment facts. '
+            'Exclude advice whose scope requires a sales channel, destination or product not established '
+            'by the shipment facts, including online marketplace seller advice for industrial orders. '
             'Use a listed check. Copy a ref (like R001) from the provided passages exactly. '
             'That passage must actually state the requirement. Copy a short requirement name or identifier '
             'verbatim from that same passage, without adding any explanation. '

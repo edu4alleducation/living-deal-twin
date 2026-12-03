@@ -334,6 +334,33 @@ def _can_review(actor: Identity, deal: Deal) -> bool:
     return actor.role == "owner" or str(owner) == str(actor.user_id)
 
 
+def verify_registration_from_clearance(
+    db: Session, actor: Identity, deal: Deal, parsed: ParsedEvidence, source: Evidence,
+) -> Finding | None:
+    # A clearance confirmation can support buyer registration when the same
+    # cited page identifies the legal entity and its separate registration number.
+    if not _can_review(actor, deal) or source.page_index is None:
+        return None
+    finding = next((row for row in _findings(db, deal)
+                    if row.check_key == "counterparty_identity" and row.status == "unresolved"), None)
+    if finding is None or _document(db, deal, finding):
+        return None
+    registration = _registration_preview(db, deal, parsed)
+    if not registration.can_accept or (
+        registration.name_page_index != source.page_index
+        or registration.registration_page_index != source.page_index
+    ):
+        return None
+    return replace_finding(
+        db, deal, finding, status="met",
+        explanation=(
+            f"登记资料与商机买方一致。法定名称：{registration.buyer_name}。"
+            f"登记编号或 LEI：{registration.registration_number}。"
+        ),
+        added_evidence=(source.id, "supports"),
+    )
+
+
 def submit(
     db: Session, actor: Identity, deal_id: UUID, revision: int, key: TradeCheck,
     data: bytes, filename: str,

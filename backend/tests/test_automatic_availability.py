@@ -184,3 +184,57 @@ def test_elbe_walkthrough_shows_collision_and_confirms_video(webhooks, monkeypat
     order = next(row for row in moved["orders"] if row["deal_id"] == elbe_id)
     assert order["assignment"] == alternative
     assert datetime.fromisoformat(order["assignment"]["freight"]["arrival"]) == at(5, 9)
+
+
+def test_automatic_booking_is_reported_as_taken_in_disrupted_order(webhooks, monkeypatch):
+    from uuid import uuid4
+
+    from app.db.models import Deal
+
+    client, _, _, _, sessions = webhooks
+    monkeypatch.setattr(delivery, "utc_now", lambda: at(2, 8))
+    monkeypatch.setattr(delivery_api, "utc_now", lambda: at(2, 8))
+    original = delivery.TestSlot(label="共享验收台", start=at(2, 15), end=at(2, 17))
+    with sessions.begin() as db:
+        pce = start_order(db)
+        pce_id = str(pce.id)
+        db.get(Workspace, DEMO_WORKSPACE_ID).test_slots = []
+        receipt = delivery.Receipt(actor=pce.created_by, at=at(2, 8))
+        inputs = delivery.DeliveryInputs(
+            ready_at=original.start, due_at=at(3, 18), test_minutes=120, release_minutes=30,
+            freight=[
+                delivery.Freight(label="first", cutoff=at(2, 18), departure=at(2, 19), arrival=at(3, 18)),
+                delivery.Freight(label="next", cutoff=at(3, 13), departure=at(3, 15), arrival=at(4, 18)),
+            ],
+        )
+        other_inputs = delivery.DeliveryInputs(
+            ready_at=at(2, 17), due_at=at(3, 18), test_minutes=120, release_minutes=30,
+            freight=[delivery.Freight(label="reserved", cutoff=at(2, 19, 30),
+                                     departure=at(2, 20), arrival=at(3, 16))],
+        )
+        db.add(Deal(
+            id=uuid4(), workspace_id=pce.workspace_id, manufacturer_company_id=pce.manufacturer_company_id,
+            created_by=pce.created_by, title="Le Havre", commercial_stage="won",
+            delivery=delivery.DeliveryRecord(
+                order=receipt, inputs=other_inputs, automatic_from=receipt.at,
+            ).model_dump(mode="json"),
+        ))
+        pce.delivery = delivery.DeliveryRecord(
+            order=receipt, inputs=inputs, automatic_from=receipt.at,
+            disruption=delivery.Disruption(slot=original, reported=receipt),
+        ).model_dump(mode="json")
+
+    shared = client.get("/api/v1/delivery/schedule").json()
+    assert shared["slots"] == []
+    pce = next(row for row in shared["orders"] if row["deal_id"] == pce_id)
+    occupied = next(row for row in pce["recovery_windows"] if row["occupied_by"])
+    assert occupied["occupied_by"] == "Le Havre"
+    assert datetime.fromisoformat(occupied["slot"]["start"]) == at(2, 17)
+    assert pce["recommended_recovery"] == "video"
+    assert pce["recovery_windows"][-1]["assignment"]["lateness_seconds"] == 24 * 3600
+    denied = client.post(f"/api/v1/deals/{pce_id}/delivery/recovery", json={
+        "base_revision": pce["revision"], "decision": "reschedule",
+        "current_start": original.start.isoformat(), "new_start": occupied["slot"]["start"],
+    })
+    assert denied.status_code == 409
+    assert denied.json()["error"]["code"] == "feishu_delivery_window_taken"

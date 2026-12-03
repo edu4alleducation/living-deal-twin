@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -52,6 +53,9 @@ PUMP_PART_NAME = re.compile(
     r"|配件|备件|控制柜|控制器|电机",
     re.IGNORECASE,
 )
+
+PLYWOOD = re.compile(r"\bplywood\b|胶合板", re.IGNORECASE)
+PACKING_COMPONENT = re.compile(r"\b(?:runners?|skids?|dunnage|braces?)\b|底脚|垫木|支撑", re.IGNORECASE)
 
 
 def _assessed_industries(
@@ -141,12 +145,33 @@ def evaluate_rules(
     searches = [research]
     decisions = []
     learned = {}
+    packing_source = None
     if compliance_library.open_research_checks(checks):
+        candidates = research
+        if (
+            provider.analysis_ready() and origin and destination
+            and not same_customs_market(origin, destination)
+            and PLYWOOD.search(passage) and PACKING_COMPONENT.search(passage)
+        ):
+            packing = provider.zhihu("ISPM 15 胶合板 木质包装 底脚", 5)
+            searches.append(packing)
+            if packing.status == "ok":
+                relevant = [
+                    item for item in packing.items
+                    if item.quote and PACKING_COMPONENT.search(item.quote)
+                    and re.search(r"\bISPM\s*15\b|IPPC", item.quote, re.IGNORECASE)
+                ]
+                if relevant:
+                    packing_source = replace(packing, items=relevant[:3], response=None)
+                candidates = replace(
+                    packing, items=[*packing.items, *(research.items if research and research.status == "ok" else [])],
+                )
         researched = compliance_library.suggest_uncovered_requirements(
             *context,
-            research,
+            candidates,
             evaluation=decisions,
             industries=industries,
+            enquiry=passage,
         )
         if researched == checks and provider.analysis_ready():
             market = market_label(destination)
@@ -158,6 +183,7 @@ def evaluate_rules(
                 adjacent,
                 evaluation=decisions,
                 industries=industries,
+                enquiry=passage,
             )
         checks = researched
     for industry in sorted(industries) or [None]:
@@ -172,6 +198,9 @@ def evaluate_rules(
             enquiry=passage,
         ):
             learned.setdefault(check.key, check)
+    coverage = compliance_library.research_coverage(searches, decisions)
+    if packing_source:
+        coverage = replace(coverage, additional_sources=(packing_source,))
     return [
         *checks,
         *learned.values(),
@@ -183,7 +212,7 @@ def evaluate_rules(
             has_eori_check=any(check.key == CLEARANCE_CHECK for check in checks),
             scope_incomplete=scope_incomplete,
         ),
-        compliance_library.research_coverage(searches, decisions),
+        coverage,
     ]
 
 

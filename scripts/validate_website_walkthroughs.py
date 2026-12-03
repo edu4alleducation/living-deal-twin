@@ -57,14 +57,6 @@ PCE = Walkthrough(
 
 WALKTHROUGHS = (
     Walkthrough(
-        "EL-26018",
-        "rfq",
-        "DE",
-        "刚收到这份询盘，帮我建个商机，看看能不能报。",
-        "Can we quote this as written? Open a deal and tell me what we still owe the buyer.",
-        (("HL-F160", 2), ("HL-J25", 2)),
-    ),
-    Walkthrough(
         "MW-LIVE-26141",
         "rfq-rev-1",
         "NL",
@@ -193,9 +185,14 @@ def validate_intake(replay, case, alternate):
         raise RuntimeError(
             "The confirmed deal chat lacks exactly one original website intake message."
         )
+    discoveries = (
+        replay.request("GET", f"{PREFIX}/deals/{deal_id}/delivery")["packet"]["compliance_discoveries"]
+        if case == PCE else None
+    )
     return {
         "deal_id": deal_id,
         "conversation_id": deal_feed["id"],
+        **({"intake_compliance_discoveries": discoveries} if discoveries is not None else {}),
         "market": draft["market"],
         "buyer": draft["buyer"],
         "catalog_models": sorted(actual_models),
@@ -771,8 +768,8 @@ def verify_pce_trade(replay, chat, deal_id):
     replay.approve_requirements(deal_id)
     review_keys = {"出口合规": "market_export", "进口合规": "market_import"}
     for task, filename in (
-        ("买方身份核实", "02-Buyer-registration.pdf"),
         ("进口清关资料", "03-Declarant-and-EORI.pdf"),
+        ("买方身份核实", "02-Buyer-registration.pdf"),
         ("出口合规", "04-Export-review.pdf"),
         ("进口合规", "05-Import-review.pdf"),
         ("确认进出口货物申报", "07-China-customs-records.pdf"),
@@ -813,7 +810,7 @@ def verify_pce_trade(replay, chat, deal_id):
     return {"verified": sorted(expected), "remaining_quote_checks": state["blockers"]}
 
 
-def verify_pce_schedule(replay, deal_id):
+def verify_pce_schedule(replay, chat, deal_id):
     route = f"{PREFIX}/deals/{deal_id}/delivery"
     state = replay.request("GET", route)
     if state["blockers"]:
@@ -832,47 +829,28 @@ def verify_pce_schedule(replay, deal_id):
     )
     if state["phase"] != "ongoing":
         raise RuntimeError("PCE buyer acceptance did not advance to scheduling.")
-    schedule_url = f"{PREFIX}/delivery/schedule"
-    schedule = replay.request("GET", schedule_url)
-    order = next(row for row in schedule["orders"] if row["deal_id"] == deal_id)
-    if not order["assignment"]:
-        policy = schedule["working_hours"]
-        zone = ZoneInfo(policy["timezone"])
-        day = datetime.now(zone).date() + timedelta(days=1)
-        while day.weekday() not in policy["weekdays"] or day.isoformat() in schedule["unavailable_days"]:
-            day += timedelta(days=1)
-        ready = datetime.combine(day, time.fromisoformat(policy["starts_at"]), zone)
-        replay.request("PUT", route, json={
-            "base_revision": state["revision"],
-            "inputs": {
-                "ready_at": ready.isoformat(), "due_at": (ready + timedelta(days=4)).isoformat(),
-                "test_minutes": 60, "release_minutes": 30, "buyer_timezone": "Europe/Berlin",
-                "freight": [{
-                    "label": "演练班次", "cutoff": (ready + timedelta(days=1, hours=4)).isoformat(),
-                    "departure": (ready + timedelta(days=1, hours=6)).isoformat(),
-                    "arrival": (ready + timedelta(days=3)).isoformat(),
-                }],
-            },
-        })
-        order = next(row for row in replay.request("GET", schedule_url)["orders"] if row["deal_id"] == deal_id)
-    assignment = order["assignment"]
-    if not assignment or assignment["mode"] != "onsite" or assignment["lateness_seconds"]:
-        raise RuntimeError("PCE did not receive an on-time, in-hours on-site assignment.")
-    return {"phase": state["phase"], "buyer_confirmation": source, "assignment": assignment}
+    return {
+        "phase": state["phase"], "buyer_confirmation": source,
+        **verify_pce_collision(replay, chat, deal_id, pce_receipt_date(replay)),
+    }
+
+
+def pce_receipt_date(replay):
+    from app.services.documents import parse_enquiry_pdf
+
+    parsed = parse_enquiry_pdf((replay.documents / "11-Delivery-receipt.pdf").read_bytes())
+    line = next(
+        line for _, page in parsed.pages for line in page.splitlines() if line.startswith("Received on: ")
+    )
+    return datetime.fromisoformat(line.removeprefix("Received on: ")).date()
 
 
 def verify_pce_receipt(replay, deal_id):
-    from app.services.documents import parse_enquiry_pdf
-
     route = f"{PREFIX}/deals/{deal_id}/delivery"
     if replay.request("GET", route)["phase"] != "ongoing":
         raise RuntimeError("The PCE order must be confirmed and scheduled before testing delivery.")
     filename = "11-Delivery-receipt.pdf"
-    parsed = parse_enquiry_pdf((replay.documents / filename).read_bytes())
-    line = next(
-        line for _, page in parsed.pages for line in page.splitlines() if line.startswith("Received on: ")
-    )
-    receipt_date = datetime.fromisoformat(line.removeprefix("Received on: ")).date()
+    receipt_date = pce_receipt_date(replay)
     document = evidence_file(replay, deal_id, filename, "核对采购订单与两台 HL-F160 的签收记录。")
     state = replay.request("GET", route)
     orders = replay.request("GET", f"{PREFIX}/delivery/schedule")["orders"]
@@ -898,23 +876,6 @@ def verify_pce_receipt(replay, deal_id):
     return {"phase": completed["phase"], "receipt": document, "replay_clock": at.isoformat()}
 
 
-def verify_elbe_discovery(replay, chat, deal_id):
-    route = f"{PREFIX}/deals/{deal_id}/delivery"
-    feed = replay.chat_feed(chat)["items"]
-    checklist = next(item for item in reversed(feed) if item["details"].get("enquiry_approval"))
-    sections = {item["label"]: item["text"] for item in checklist["details"]["sections"]}
-    if "进口合规" not in sections.get("待处理", "") or "EORI" not in sections.get("合规 · 待确认资料", ""):
-        raise RuntimeError("The initial checklist did not name the pending import check and its EORI evidence.")
-    state = replay.request("GET", route)
-    candidates = state["packet"]["compliance_discoveries"]
-    if any("EORI" in (item["topic"] + " " + item["label"]).upper() for item in candidates):
-        raise RuntimeError("The known EORI rule appeared as a new Zhihu discovery.")
-    sources = checklist["details"].get("sources", [])
-    if not any("EORI" in item["label"].upper() and ".europa.eu/" in item["url"] for item in sources):
-        raise RuntimeError("The EORI guidance did not cite the official source.")
-    return {"official_eori_at_intake": True, "duplicate_eori_discovery": False}
-
-
 def submit_demo_followups(replay, chat, deal_id, tasks):
     route = f"{PREFIX}/deals/{deal_id}/delivery"
     for task, filename in tasks:
@@ -923,65 +884,156 @@ def submit_demo_followups(replay, chat, deal_id, tasks):
     return replay.request("GET", route)
 
 
-def verify_elbe_trade(replay, chat, deal_id):
-    route = f"{PREFIX}/deals/{deal_id}/delivery"
+def seed_pce_bench_booking(replay, occupied):
+    """Install the Le Havre portfolio order only in the disposable website replay."""
+    from sqlalchemy import select
 
-    def current():
-        return replay.request("GET", route)
+    from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, Identity
+    from app.db.models import Product, User, Workspace
+    from app.db.session import SessionLocal
+    from app.services.delivery import DeliveryInputs, DeliveryRecord, Receipt
+    from seed_demo_portfolio import PROJECTS, create_project
 
-    def preview(state, check):
-        item = next(row for row in state["trade_reviews"] if row["key"] == check)
-        url = f"{route}/trade/{check}/evidence/{item['document_id']}/preview"
-        return item, replay.request("GET", url)
+    with SessionLocal.begin() as db:
+        workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
+        actor = Identity(DEMO_USER_ID, workspace.id, "owner", db.get(User, DEMO_USER_ID).auth_subject)
+        products = {
+            row.sku: row for row in db.scalars(select(Product).where(Product.workspace_id == workspace.id))
+        }
+        manufacturer_id = products["HL-F160D"].manufacturer_company_id
+        project = next(row for row in PROJECTS if row.reference == "LP-26-063")
+        stamp = datetime.now(occupied.tzinfo)
+        deal = create_project(
+            db, workspace, manufacturer_id, products, project, actor, replay.portfolio_documents,
+            stamp, None, {},
+        )
+        receipt = Receipt(actor=actor.user_id, at=stamp, text="已登记 LP-26-063 采购确认。")
+        cutoff = occupied + timedelta(hours=2, minutes=30)
+        deal.delivery = DeliveryRecord(
+            quote=receipt, order=receipt, automatic_from=stamp,
+            inputs=DeliveryInputs(
+                ready_at=occupied, due_at=occupied + timedelta(days=3),
+                test_minutes=120, release_minutes=30, buyer_timezone="Europe/Paris",
+                freight=[{
+                    "label": "勒阿弗尔交接", "cutoff": cutoff,
+                    "departure": cutoff + timedelta(hours=1), "arrival": occupied + timedelta(days=2),
+                }],
+            ),
+        ).model_dump(mode="json")
 
-    replay.message(chat, filename="EL-26018-declarant-reply.pdf", task="进口合规")
-    state = current()
-    _, nomination = preview(state, "market_import")
-    if nomination["can_accept"] or "进口合规" not in state["blockers"]:
-        raise RuntimeError("The broker nomination lacks the confirmed customs evidence and must stay pending.")
-    blocked = replay.client.post(f"{route}/decision", json={
-        "base_revision": state["revision"], "decision": "approve_quote",
+
+def verify_pce_collision(replay, chat, deal_id, receipt_date):
+    from le_havre_gated_replay import TITLE
+
+    schedule_url = f"{PREFIX}/delivery/schedule"
+    delivery_url = f"{PREFIX}/deals/{deal_id}/delivery"
+    schedule = replay.request("GET", schedule_url)
+    policy = schedule["working_hours"]
+    zone = ZoneInfo(policy["timezone"])
+    opening, closing = (time.fromisoformat(policy[key]) for key in ("starts_at", "ends_at"))
+    today = datetime.now(zone).date()
+    if datetime.combine(today, closing) - datetime.combine(today, opening) < timedelta(hours=4):
+        raise RuntimeError("Choose a workday with at least four hours for both inspections.")
+    workdays = (
+        today + timedelta(days=offset) for offset in range(1, 31)
+        if (today + timedelta(days=offset)).weekday() in policy["weekdays"]
+        and (today + timedelta(days=offset)).isoformat() not in schedule["unavailable_days"]
+    )
+    day, next_day = next(workdays), next(workdays)
+    # PCE becomes ready for the final four hours of the working day.
+    # The last two hours belong to the seeded Le Havre order.
+    original = datetime.combine(day, closing, zone) - timedelta(hours=4)
+    occupied = original + timedelta(hours=2)
+    later = datetime.combine(next_day, opening, zone)
+    replay_arrival = datetime.combine(receipt_date, time(12), ZoneInfo("Europe/Berlin"))
+    arrival = max(later + timedelta(hours=5), replay_arrival)
+    seed_pce_bench_booking(replay, occupied)
+
+    def scheduled():
+        return replay.request("GET", schedule_url)["orders"]
+
+    other = next(row for row in scheduled() if row["title"] == TITLE)
+    if datetime.fromisoformat(other["assignment"]["slot"]["start"]) != occupied:
+        raise RuntimeError("The Le Havre order did not reserve the buyer’s preferred time.")
+    state = replay.request("GET", delivery_url)
+    replay.request("PUT", delivery_url, json={
+        "base_revision": state["revision"],
+        "inputs": {
+            "ready_at": original.isoformat(), "due_at": arrival.isoformat(),
+            "test_minutes": 120, "release_minutes": 30, "buyer_timezone": "Europe/Berlin",
+            "freight": [{
+                "label": label, "cutoff": (start + timedelta(hours=3)).isoformat(),
+                "departure": (start + timedelta(hours=4)).isoformat(), "arrival": eta.isoformat(),
+            } for label, start, eta in (
+                ("优先班次", original, arrival), ("次班", later, arrival + timedelta(days=1)),
+            )],
+        },
     })
-    if blocked.status_code != 409 or blocked.json()["error"]["code"] != "quote_blocked":
-        raise RuntimeError("The broker nomination alone must leave quote approval blocked.")
-    for key, label, filename in (
-        ("counterparty_identity", "买方身份核实", "EL-26018-buyer-registration.pdf"),
-        ("market_export", "出口合规", "EL-26018-export-review.pdf"),
-        ("market_import", "进口合规", "EL-26018-import-review.pdf"),
-    ):
-        answer = replay.message(chat, filename=filename)
-        state = current()
-        if key == "counterparty_identity":
-            if label in state["blockers"] or answer["details"].get("finding_status") != "met":
-                raise RuntimeError(f"Matching buyer registration should clear automatically: {answer['content']}")
-            repeated = replay.message(chat, filename=filename)
-            if "已核对" not in repeated["content"] or repeated["details"].get("finding_status") != "met":
-                raise RuntimeError("Repeating verified registration must return the existing checklist result.")
-            continue
-        if answer["details"].get("trade_review_task") != label:
-            raise RuntimeError(f"The chat upload did not open {label}: {answer['content']}")
-        item, summary = preview(state, key)
-        if not summary["can_accept"] or summary["commodity_code"] != "841370":
-            raise RuntimeError(f"{label} did not show the sourced one-click preview: {summary}")
-        state = replay.request("POST", f"{route}/trade/{key}/decision", json={
-            "base_revision": state["revision"], "document_id": item["document_id"], "decision": "accept",
-        })
-        verified = next(entry for entry in reversed(replay.chat_feed(chat)["items"]) if entry["role"] == "assistant")
-        sections = {item["label"]: item["text"] for item in verified["details"]["sections"]}
-        if label in state["blockers"] or label not in sections.get("已核对", ""):
-            raise RuntimeError(f"{label} did not move to the chat's verified checklist.")
-    submit_demo_followups(replay, chat, deal_id, (
-        ("确认进出口货物申报", "EL-26018-demo-compliance-01.pdf"),
-        ("确认进口申报与 EORI", "EL-26018-demo-compliance-02.pdf"),
-        ("确认机械产品符合性", "EL-26018-demo-compliance-03.pdf"),
-        ("确认现行机械指令及声明", "EL-26018-demo-compliance-04.pdf"),
-    ))
-    replay.review_screening(deal_id)
-    state = replay.review_news(deal_id)
-    if state["blockers"]:
-        raise RuntimeError("Quote requirements still pending: " + " | ".join(state["blockers"]))
-    return {"nomination_pending": True, "registration_auto_verified": True,
-            "trade_review": "one click per document", "remaining_quote_checks": state["blockers"]}
+    order = next(row for row in scheduled() if row["deal_id"] == deal_id)
+    assignment = order["assignment"]
+    if not assignment or assignment["mode"] != "onsite" or datetime.fromisoformat(assignment["slot"]["start"]) != original:
+        raise RuntimeError("PCE did not receive the original on-time on-site reservation.")
+    preferred = occupied.astimezone(ZoneInfo("Asia/Shanghai"))
+    answer = replay.message(
+        chat, action="report_delay",
+        text=f"买方验收员无法按原时段到场，到货期限不变。买方首选改到 {preferred:%Y-%m-%d %H:%M}（北京时间）。",
+    )
+    order = next(row for row in scheduled() if row["deal_id"] == deal_id)
+    collision = next((row for row in order["recovery_windows"] if row["occupied_by"] == TITLE
+                      and datetime.fromisoformat(row["slot"]["start"]) == occupied), None)
+    same_day = [
+        row for row in order["recovery_windows"]
+        if row["assignment"] and datetime.fromisoformat(row["slot"]["start"]).astimezone(zone).date() == day
+    ]
+    fallback = next((row["assignment"] for row in order["recovery_windows"] if row["assignment"]
+                     and datetime.fromisoformat(row["slot"]["start"]) == later), None)
+    if not collision or same_day or not fallback or fallback["lateness_seconds"] != 86400:
+        raise RuntimeError("The expected Le Havre conflict and one-day-late on-site alternative did not persist.")
+    sections = " ".join(row["text"] for row in answer["details"].get("sections", []))
+    if TITLE not in sections or "买方首选" not in sections or "当天没有其他" not in sections:
+        raise RuntimeError(f"The chat did not explain the reservation and the full bench day: {sections}")
+    if order["recommended_recovery"] != "video":
+        raise RuntimeError("The original video inspection should preserve on-time arrival.")
+    denied = replay.client.post(f"{delivery_url}/recovery", json={
+        "base_revision": order["revision"], "decision": "reschedule",
+        "current_start": order["assignment"]["slot"]["start"], "new_start": occupied.isoformat(),
+    })
+    if denied.status_code != 409 or denied.json()["error"]["code"] != "feishu_delivery_window_taken":
+        raise RuntimeError("The recovery API did not reject the occupied inspection window.")
+    for decision in ("buyer", "qa_time", "qa_video"):
+        choice = next(
+            (
+                item
+                for item in answer["details"].get("choices", [])
+                if item["kind"] == "delivery" and item["decision"] == decision
+            ),
+            None,
+        )
+        if choice is None or choice["base_revision"] != order["revision"]:
+            raise RuntimeError(f"No current website button for {decision}.")
+        body = {key: choice[key] for key in ("base_revision", "decision", "current_start")}
+        if choice.get("new_start"):
+            body["new_start"] = choice["new_start"]
+        updated = replay.request(
+            "POST",
+            f"{delivery_url}/recovery",
+            json=body,
+        )
+        order = next(row for row in updated["orders"] if row["deal_id"] == deal_id)
+        answer = next(
+            row
+            for row in reversed(replay.chat_feed(chat)["items"])
+            if row["role"] == "assistant" and not row["pending"]
+        )
+    assignment = order.get("assignment")
+    if not assignment or assignment["mode"] != "remote":
+        raise RuntimeError("Buyer and QA confirmations did not produce the video assignment.")
+    if any(item.get("kind") == "delivery" for item in answer["details"].get("choices", [])):
+        raise RuntimeError("The confirmed chat still offered old recovery decisions.")
+    return {
+        "assignment": assignment, "occupied_by": TITLE, "occupied_window": collision["slot"],
+        "onsite_alternative": fallback, "explanation": sections,
+    }
 
 
 def verify_inspection_collision(replay, chat, deal_id, reference):
@@ -1278,59 +1330,9 @@ def validate_followup(replay, entry, checks):
         record_check(checks, "pce_live_eori_and_shipment_evidence", verify_pce_trade, replay, chat, deal_id)
         record_check(checks, "pce_screening_and_owner_review", verify_pce_screening, replay, deal_id)
         record_check(checks, "pce_news_coverage_and_retry", verify_pce_news, replay, chat, deal_id)
-        record_check(checks, "pce_buyer_acceptance_and_scheduling", verify_pce_schedule, replay, deal_id)
+        record_check(checks, "pce_buyer_acceptance_and_scheduling", verify_pce_schedule, replay, chat, deal_id)
         record_check(checks, "pce_delivery_receipt", verify_pce_receipt, replay, deal_id)
         return "pce_happy_path"
-
-    if reference == "EL-26018":
-
-        def pressure_evidence():
-            from app.integrations.feishu_documents import RULE
-
-            replay.approve_requirements(deal_id)
-            before = replay.read_deal(deal_id)
-            criterion = next(
-                row
-                for row in before["requirements"]
-                if row["rule_type"] == RULE and "HL-F160" in row["label"]
-            )
-            wrong = report_reply(replay, chat, "EL-26018-test-80-psi.pdf")
-            if not (
-                "80 psi" in wrong["content"]
-                and "100 psi" in wrong["content"]
-                and wrong["details"].get("finding_status") != "met"
-            ):
-                raise RuntimeError(f"Wrong-pressure PDF was not explained: {wrong['content']}")
-            after = replay.read_deal(deal_id)
-            if [row for row in before["findings"] if row["requirement_id"] == criterion["id"]] != [
-                row for row in after["findings"] if row["requirement_id"] == criterion["id"]
-            ]:
-                raise RuntimeError("The 80 psi report changed the 100 psi finding.")
-            correct = uploaded_report(replay, chat, deal_id, "EL-26018-test-100-psi.pdf", {"met"})
-            return {"wrong_pressure": wrong["content"], "correct_pressure": correct}
-
-        record_check(checks, "official_eori_without_duplicate_research", verify_elbe_discovery, replay, chat, deal_id)
-        record_check(checks, "pressure_evidence", pressure_evidence)
-        record_check(checks, "trade_uploads_and_checklist", verify_elbe_trade, replay, chat, deal_id)
-        record_check(
-            checks,
-            "website_schedule_and_video_recovery",
-            verify_inspection_collision,
-            replay,
-            chat,
-            deal_id,
-            reference,
-        )
-        record_check(
-            checks,
-            "inspection_zhihu",
-            verify_zhihu,
-            replay,
-            chat,
-            "请用知乎查一下工厂验收的远程见证有哪些实用建议，并给我可打开的来源。",
-            ("远程", "遠程", "视频", "視像", "witness"),
-        )
-        return "elbe_pressure_and_collision_regression"
 
     if reference == "EA-26113":
         from app.services.purchase_scope_revision import SCOPE_RULE

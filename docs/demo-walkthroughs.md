@@ -1,6 +1,6 @@
 # Website demo walkthroughs
 
-Use the website for all seven seeded cases and all seven live rehearsals. Singapore can also serve as a Feishu tutorial later. The checkpoints here apply to the website.
+Use the website for the seeded portfolio and the live rehearsals. PCE is the primary live case. Singapore can also serve as a Feishu tutorial later. The checkpoints here apply to the website.
 
 ## Before the run
 
@@ -51,7 +51,7 @@ Ask “这单还需要什么？” to see the current checklist or closure reaso
 
 - Read the opening about two main pumps and two jockey pumps. Open the RFQ and check both purchase lines. The saved main-pump finding shows **258 gpm** against the **250 gpm** minimum.
 - Open the uploaded crate inspection record. The app could not uniquely confirm the packaging unit for this deal, and that finding is still pending. Use the fixture photos to inspect the evidence for crate **RA204-CR07**.
-- The manual, buyer identity and packing remain blockers. Use Elbe's live branch to try rescheduling after quote approval and buyer acceptance.
+- The manual, buyer identity and packing remain blockers. Use the PCE live path to resolve a collision with the seeded Le Havre order.
 
 ### 4. LP-26-063 · Accepted diesel-pump order awaiting inspection
 
@@ -81,7 +81,7 @@ Ask “这单还需要什么？” to see the current checklist or closure reaso
 
 Select a **待处理** item in the chat to carry it into your next message or PDF upload. You can also describe the task and attach evidence in plain language. Read the upload result above the refreshed **已核对** and **待处理** sections. An unreadable PDF, a mismatched report or evidence pending human review leaves the item open. Work through the required checks, approve the quote, and record the buyer’s acceptance before arranging delivery.
 
-### 1. PCE-DEMO-2612 · Primary website demo from intake to delivery
+### 1. PCE-2612 · Primary website demo from intake to delivery
 
 This rehearsal uses PCE Deutschland GmbH's published identity and EORI. The purchase, named coordinator and shipment are fictional.
 
@@ -89,15 +89,17 @@ This rehearsal uses PCE Deutschland GmbH's published identity and EORI. The purc
 
 1. Open **新建商机**, attach **01-Buyer-RFQ.pdf**, and send “新建商机，评估这份询盘并核对报价前还缺什么。” Confirm creation. With the current company catalog, **HL-F160 · water flow ≥ 250 gpm at 100 psi net pressure** and **安装或操作手册 · HL-F160 · English** should both show **已核对**. Open their sources to see the factory report and the installation manual. The absence of the updated manual from the catalog is a setup failure.
 2. Ask “请用知乎查一下胶合板运输木箱如果用了实木底座，ISPM 15 有什么区别？请给我可打开的来源，并说这单下一步要核对什么。” Open **来源** and inspect the returned Zhihu article and the official IPPC reference. The next step is to confirm the material in the runners and check the treatment marks if they are solid wood. Keep packing open until that evidence exists.
-3. Select **进口清关资料**, attach **03-Declarant-and-EORI.pdf**, and send “请核对本批货物进口申报主体与 EORI。” The registry lookup and the consignment confirmation should move that item to **已核对**.
+3. Select **进口清关资料**, attach **03-Declarant-and-EORI.pdf**, and send “请核对本批货物进口申报主体与 EORI。” Verify **PCE Deutschland GmbH · DE7222203**. The same page states **HRB 8430**. After the registry succeeds, a workspace owner can see both the EORI and matching buyer-registration checks move to **已核对** from this upload.
 
 **Continue through scheduling and receipt**
 
 1. Build the full packet with `python scripts/build_pce_happy_path.py output/pdf/pce-happy-path --receipt-date YYYY-MM-DD`. Set the receipt date after the planned arrival. Keep this run in an isolated demo workspace.
-2. Upload **02-Buyer-registration.pdf** under **买方身份核实** and **04-Export-review.pdf** / **05-Import-review.pdf** under their matching tasks. Submit **07-China-customs-records.pdf**, **08-Machinery-conformity-records.pdf**, and **09-Machinery-directive-records.pdf** for the corresponding compliance-library tasks when shown. **06-Witness-test-if-requested.pdf** is a fallback when the specific duty-point evidence is needed.
+2. Upload **04-Export-review.pdf** and **05-Import-review.pdf** under their matching tasks. **02-Buyer-registration.pdf** is a fallback if the combined declarant record leaves buyer identity open. Submit **07-China-customs-records.pdf**, **08-Machinery-conformity-records.pdf**, and **09-Machinery-directive-records.pdf** for the corresponding compliance-library tasks when shown. **06-Witness-test-if-requested.pdf** is a fallback when the specific duty-point evidence is needed.
 3. Open any pending screening. A successful no-match can clear automatically. A provider failure must hold the quote until the demo owner explicitly records **批准继续**. Inspect any actual candidate before deciding. If Zhihu reports partial coverage, retry the pending search and use the ordinary owner review if it remains incomplete. The live packaging question above is separate from adverse-news coverage.
-4. Once the checklist permits quotation, select **批准报价**. Record the buyer's simulated acceptance with **10-Buyer-order-acceptance.pdf**. In **交付排程**, enter a future readiness time, a 60-minute inspection and a 30-minute release buffer. Use a freight cutoff after release, a departure after the cutoff, and an arrival before the buyer's deadline. Verify the on-site assignment.
-5. After the scheduled inspection and freight milestones have passed, upload and review **11-Delivery-receipt.pdf**. Confirm delivery against the order and both received pumps. The local replay checks that an early submission is rejected, then advances its clock to test the normal completion endpoint.
+4. Once the checklist permits quotation, select **批准报价**. Record buyer acceptance with **10-Buyer-order-acceptance.pdf**. Use a future date when the seeded Le Havre order occupies the last two hours of the bench day. With 09:00–19:00 working hours, put Le Havre at 17:00–19:00, set PCE readiness for 15:00, and enter a 120-minute inspection and a 30-minute release buffer. Use a freight cutoff at 18:00 for on-time arrival and another service after the next working day's inspection that arrives one day late. Check that PCE receives 15:00–17:00.
+5. In PCE chat, choose the delay action and send “买方验收员无法按原时段到场，到货期限不变。买方首选改到 YYYY-MM-DD 17:00（北京时间）。” The response should name Le Havre as the occupying order, explain why no same-day on-site window remains, and compare the late on-site option with video at the original time. Record the buyer's consent and the two QA confirmations. Verify the original reservation becomes a confirmed video inspection.
+6. After the scheduled inspection and freight milestones, upload and review **11-Delivery-receipt.pdf**. Confirm receipt of both pumps. The local replay checks that an early submission is rejected, then advances its isolated clock to check completion.
+
 
 Start the repeatable website API run with `--case PCE-DEMO-2612` in `scripts/validate_website_walkthroughs.py`, then use `--resume-intake` against its report on the same isolated database. The replay checks the seeded manual before any review or upload.
 
@@ -166,17 +168,3 @@ For each run, record the deal ID, intake reference, expected and observed stage,
 Reopen every seeded conversation after capturing the baseline. Verify its opening message, relevant attachments, subsequent ordinary messages, decisions and final stage from the website. Test at least one alternate opening per live case from its own fresh chat. Complete the [general-chat tutorial](demo-general-chat-tutorial.md) before cleanup.
 
 After all trials, use the workspace reset control **清空新增数据**. Verify the seven seeded deals, conversations, source files, decisions and reserved slots remain. Confirm the live and general-chat trial records and rehearsal-only uploads are gone. Record the before and after deal references in the run sheet.
-
-## Optional scheduling exercise · Inspection conflict with the seeded Le Havre booking
-
-Use a fresh disposable rehearsal workspace with the saved Le Havre deal. The Elbe website replay sets the shared bench to 11:00–15:00 for this simulated schedule. Resetting the demo restores the regular working hours. All times below are Beijing time.
-
-| Option | Inspection | Result |
-|---|---|---|
-| Keep the original time and switch to video | Wed 2 Dec, 11:00 | Arrives Fri 4 Dec, 09:00, at the buyer’s deadline. |
-| Buyer’s preferred replacement | Wed 2 Dec, 13:00–15:00 | Already booked by **勒阿弗尔罐区柴油消防泵交付 · HL-F160D**. Elbe’s original block and Le Havre’s booking fill Wednesday’s bench hours. |
-| Move to the next available on-site inspection | Thu 3 Dec, 11:00 | Arrives Sat 5 Dec, 09:00, 24 hours late. |
-
-1. In an isolated demo workspace, use the marked Elbe RFQ and submit the four numbered shipment compliance PDFs to their matching checklist items. After approving the Elbe quote and recording buyer acceptance, open **交付排程**. Check the original Elbe reservation and the existing Le Havre booking on 2 December.
-2. Select **报告验收员无法到场** and send “买方验收员无法按原时段到场，到货期限不变。买方首选改到 2026-12-02 13:00（北京时间）。” The reply names the conflicting booking and compares the two alternatives.
-3. Record buyer consent to video and both QA confirmations for time and video capability. Check the chat and schedule agree that video is confirmed for the original time, with the same estimated arrival.
