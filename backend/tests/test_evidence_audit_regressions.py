@@ -1558,6 +1558,27 @@ def test_saved_rules_return_as_shipment_checks_without_rediscovery(webhooks):
         assert followup.sources[0].url == "https://www.zhihu.com/question/1000000"
 
 
+def test_radio_declaration_lead_requires_an_explicit_cited_obligation():
+    from app.integrations.compliance_library import NEW_REQUIREMENT, explicit_radio_declaration
+    from app.integrations.providers import ProviderItem
+
+    url = "https://www.zhihu.com/question/94621"
+    quote = "无线电设备制造商必须按 RED 提供欧盟符合性声明。"
+    item = ProviderItem("radio", "2014/53/EU 无线电设备指令", "hash", url, quote=quote)
+    result = ProviderResult("zhihu", "ok", "", utc_now(), [item])
+    lead = explicit_radio_declaration(result)
+    assert lead and lead.items[0].quote == quote
+    assert lead.items[0].source_url == url
+    assert lead.items[0].summary == f"{NEW_REQUIREMENT}2014/53/EU\n欧盟符合性声明"
+    for title, snippet in (
+        ("欧盟设备", quote),
+        (item.title, "什么是欧盟符合性声明？"),
+        (item.title, "欧盟符合性声明通常由制造商提供。"),
+    ):
+        candidate = ProviderItem("other", title, "hash", url, quote=snippet)
+        assert explicit_radio_declaration(ProviderResult("zhihu", "ok", "", utc_now(), [candidate])) is None
+
+
 def test_new_compliance_topics_require_a_new_rule_and_verbatim_zhihu_evidence(webhooks):
     from pathlib import Path
     from types import SimpleNamespace

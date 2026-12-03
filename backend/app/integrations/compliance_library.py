@@ -524,6 +524,36 @@ def _public_zhihu_url(value: str | None) -> bool:
     )
 
 
+def explicit_radio_declaration(search: ProviderResult) -> ProviderResult | None:
+    """Keep a review lead when a live excerpt explicitly names the declaration."""
+    if search.status != "ok":
+        return None
+    directive = re.compile(r"2014\s*/\s*53\s*/\s*EU", re.IGNORECASE)
+    declaration = re.compile(r"(?:欧盟)?(?:符合性声明|合格声明)|(?:EU )?declaration of conformity", re.IGNORECASE)
+    statement = re.compile(r"必须|应当|须|需|\b(?:must|required|shall)\b", re.IGNORECASE)
+    for item in search.items:
+        if not item.quote or not _public_zhihu_url(item.source_url):
+            continue
+        identifier = directive.search(f"{item.title} {item.quote}")
+        if not identifier:
+            continue
+        for quote in re.split(r"(?<=[。！？!?])|(?<=\.)\s+|\n+", item.quote):
+            document = declaration.search(quote)
+            if not document or not statement.search(quote) or re.search(r"[?？]|型式检验", quote):
+                continue
+            if not re.search(r"(?<![a-z0-9])RED(?![a-z0-9])|无线电设备|2014\s*/\s*53", quote, re.IGNORECASE):
+                continue
+            topic = identifier[0].upper().replace(" ", "")
+            lead = replace(
+                item, quote=quote.strip(), locator=item.title,
+                external_id=f"compliance:EU:{payload_hash([item.external_id, topic, quote])}",
+                content_sha256=payload_hash([item.content_sha256, topic, quote]),
+                summary=f"{NEW_REQUIREMENT}{topic}\n{document[0]}",
+            )
+            return replace(search, items=[lead], response=None)
+    return None
+
+
 def compliance_rules_for_checks(baseline, origin, destination, industry, keys):
     """Resolve the same applicable library rules for intake and the deal checklist."""
     origin, destination = market_key(origin or "").upper(), market_key(destination or "").upper()

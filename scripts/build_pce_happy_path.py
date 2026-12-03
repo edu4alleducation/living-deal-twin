@@ -26,7 +26,7 @@ NOTICE = "Internal review copy. Not for filing."
 CATALOGUE = Path(__file__).resolve().parents[1] / "backend/app/data/compliance-baseline.json"
 
 
-def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
+def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_monitoring: bool = False) -> None:
     output.mkdir(parents=True, exist_ok=True)
 
     def write(file: str, title: str, sections: tuple, *, style: str = "verification") -> None:
@@ -55,6 +55,11 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE) -> None:
             ), (0.45, 1, 0.8, 2.6)),
             "HL-F160 must deliver water flow of at least 250 gpm at 100 psi net pressure.",
             "Please provide the English installation and operating manual for model HL-F160.",
+            *((
+                "Include one Moxa AWK-1137C-EU industrial Wi-Fi bridge per pump for the vibration monitor. "
+                "Each bridge connects the monitor to the site network over 2.4 GHz Wi-Fi, ships alongside "
+                "its pump and is supplied for permanent indoor installation in Germany.",
+            ) if wireless_monitoring else ()),
             "Packing proposal: plywood side panels on a base with load-bearing runners. "
             "The packing supplier will confirm runner material and treatment markings.",
         )),
@@ -210,5 +215,6 @@ if __name__ == "__main__":
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--receipt-date", type=date.fromisoformat, default=DEMO_RECEIPT_DATE)
+    parser.add_argument("--wireless-monitoring", action="store_true")
     args = parser.parse_args()
-    build(args.output, receipt_date=args.receipt_date)
+    build(args.output, receipt_date=args.receipt_date, wireless_monitoring=args.wireless_monitoring)

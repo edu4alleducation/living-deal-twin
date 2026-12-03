@@ -56,6 +56,7 @@ PUMP_PART_NAME = re.compile(
 
 PLYWOOD = re.compile(r"\bplywood\b|胶合板", re.IGNORECASE)
 PACKING_COMPONENT = re.compile(r"\b(?:runners?|skids?|dunnage|braces?)\b|底脚|垫木|支撑", re.IGNORECASE)
+RADIO_CAPABILITY = re.compile(r"\b(?:wi[ -]?fi|bluetooth|zigbee|lora(?:wan)?)\b|无线电发射|蓝牙", re.IGNORECASE)
 
 
 def _assessed_industries(
@@ -146,6 +147,7 @@ def evaluate_rules(
     decisions = []
     learned = {}
     packing_source = None
+    wireless_lead = None
     if compliance_library.open_research_checks(checks):
         candidates = research
         if (
@@ -166,6 +168,17 @@ def evaluate_rules(
                 candidates = replace(
                     packing, items=[*packing.items, *(research.items if research and research.status == "ok" else [])],
                 )
+        if (
+            "market_import" in compliance_library.open_research_checks(checks)
+            and market_key(destination).upper() in EU
+            and RADIO_CAPABILITY.search(passage)
+        ):
+            wireless = provider.zhihu(
+                f"欧盟 {market_label(destination)} 工业无线传感器 进口 RED 无线电设备指令 2014/53/EU 符合性声明",
+                5,
+            )
+            searches.append(wireless)
+            wireless_lead = compliance_library.explicit_radio_declaration(wireless)
         researched = compliance_library.suggest_uncovered_requirements(
             *context,
             candidates,
@@ -185,7 +198,11 @@ def evaluate_rules(
                 industries=industries,
                 enquiry=passage,
             )
-        checks = researched
+        checks = [
+            replace(check, additional_sources=(*check.additional_sources, wireless_lead))
+            if wireless_lead and check.key == "market_import" else check
+            for check in researched
+        ]
     for industry in sorted(industries) or [None]:
         for check in compliance_library.learned_rule_checks(
             db,
