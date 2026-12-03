@@ -116,3 +116,38 @@ test("evidence rows expose the existing excerpt and fit the card on small screen
     await expect(last).toBeInViewport();
   }
 });
+
+test("all three tabs share identical header geometry and card frame styling", async ({ page }, testInfo) => {
+  await page.goto(`/twins/${id}`);
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toBeVisible();
+  const header = page.locator("header").filter({ has: heading });
+  const nav = page.getByRole("navigation", { name: "商机详情" });
+  const inspectHeader = async () => ({
+    header: await header.boundingBox(),
+    nav: await nav.boundingBox(),
+    titleFont: await heading.evaluate(el => getComputedStyle(el).font),
+    companyFont: await page.getByRole("button", { name: "查看交易方资料", exact: true }).evaluate(el => getComputedStyle(el).font),
+    tabFonts: await nav.getByRole("button").evaluateAll(els => els.map(el => getComputedStyle(el).font)),
+  });
+  const inspectFrame = async (selector: string) => page.locator(selector).first().evaluate(el => {
+    const style = getComputedStyle(el);
+    const corner = getComputedStyle(el, "::before");
+    return { border: style.border, radius: style.borderRadius, background: style.backgroundImage,
+      cornerColor: corner.borderTopColor, cornerWidth: corner.borderTopWidth,
+      cornerSize: [corner.width, corner.height] };
+  });
+  const sharedHeader = await inspectHeader();
+  const overviewFrame = await inspectFrame("#twin-inspector");
+  for (const name of ["报价与交付", "商机进展", "概览"]) {
+    await nav.getByRole("button", { name, exact: true }).click();
+    await expect.poll(inspectHeader).toEqual(sharedHeader);
+    if (name !== "概览") {
+      const frame = page.locator('[class*="twin-card-frame_frame"]').first();
+      await expect(frame).toBeVisible();
+      expect(await inspectFrame('[class*="twin-card-frame_frame"]')).toEqual(overviewFrame);
+    }
+    await page.mouse.move(1450, 20);
+    await page.screenshot({ path: testInfo.outputPath(`shared-header-${name}.png`) });
+  }
+});

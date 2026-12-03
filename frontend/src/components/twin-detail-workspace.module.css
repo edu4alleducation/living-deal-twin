@@ -205,23 +205,9 @@
 .page > .heading h1 { font-size: 24px; }
 .page > .detailNav button { font-size: 14px; }
 
-/* Approved Twin detail header and full-height overview. */
-:global(.twin-detail-shell):has(.overviewPage:not(.embedded)) { --rail-collapsed-width: 77px; --twin-viewport-height: 100dvh; --twin-viewport-width: 100vw; zoom: 1; --page-gradient: radial-gradient(ellipse at 53% 48%,rgb(19 41 65 / .3),transparent 70%),linear-gradient(125deg,#101722,#0d1522 70%,#101722); }
-:global(.signal-main):has(> .overviewPage:not(.embedded)) { padding: 20px 53px 28px 46px; }
-.overviewPage:not(.embedded) .toolbar { min-height: 40px; }
-.overviewPage:not(.embedded) .back { font-size: 20px; gap: 10px; }
-.overviewPage:not(.embedded) .tool { min-height: 40px; padding: 6px 18px; font-size: 18px; gap: 8px; }
-.overviewPage:not(.embedded) .heading { display: block; margin: 12px 0 0; padding: 0 0 16px; border-color: #758394; min-height: 0; }
-.titleRow { display: flex; align-items: center; flex-wrap: wrap; gap: 14px 22px; }
-.overviewPage:not(.embedded) .heading h1 { font-size: 28px; line-height: 36px; font-weight: 400; }
-.companyLine { display: flex; align-items: center; flex-wrap: wrap; gap: 11px; margin-top: 12px; padding: 0; border: 0; background: transparent; color: #e1e7ef; font-size: 20px; line-height: 26px; text-align: left; }
-.companyLine:disabled { cursor: default; }
-.companyMarket { display: inline-flex; align-items: center; gap: 8px; }
-.overviewPage:not(.embedded) .detailNav { margin: 0; gap: 28px; border-color: #758394; }
-.overviewPage:not(.embedded) .detailNav button { padding: 12px 0 14px; font-size: 16px; font-weight: 500; line-height: 22px; border-bottom-width: 2px; }
-.overviewPage:not(.embedded) .detailNav button[aria-current="page"] { border-color: var(--blue); }
-.overviewPage:not(.embedded) .tabContent[data-current-tab="overview"] { overflow: visible; padding: 32px 0 0; }
-@media (max-width:1100px) { :global(.signal-main):has(> .overviewPage:not(.embedded)) { padding: 20px 30px 24px; } .overviewPage:not(.embedded) .heading h1 { font-size: 25px; } .companyLine { font-size: 17px; } .overviewPage:not(.embedded) .tabContent[data-current-tab="overview"] { padding-top: 28px; } }
-@media (max-width:800px) { :global(.twin-detail-shell):has(.overviewPage:not(.embedded)) { --rail-collapsed-width: 66px; } :global(.signal-main):has(> .overviewPage:not(.embedded)) { height: auto; min-height: 100dvh; overflow: visible; padding: 18px 20px 40px; } .overviewPage:not(.embedded) { height: auto; } .overviewPage:not(.embedded) .back { font-size: 16px; } .overviewPage:not(.embedded) .tool { min-height: 36px; font-size: 15px; padding-inline: 12px; } .overviewPage:not(.embedded) .heading h1 { font-size: 23px; line-height: 1.4; } .companyLine { gap: 8px; font-size: 15px; line-height: 24px; } .overviewPage:not(.embedded) .detailNav { gap: 24px; } .overviewPage:not(.embedded) .detailNav button { font-size: 14px; line-height: 20px; padding-block: 12px; } .overviewPage:not(.embedded) .tabContent[data-current-tab="overview"] { padding-top: 30px; } }
-
-.overviewPage:not(.embedded) .tools .tool { background: linear-gradient(135deg,#ffffff08,#ffffff03); border-color: #3b4554; color: #e5e7ed; }
+/* Overview keeps the shared page header and tabs; only its content has a distinct layout. */
+.overviewPage:not(.embedded) .tabContent[data-current-tab="overview"] { overflow: visible; padding: 12px 0 0; }
+@media (max-width: 800px) {
+  :global(.signal-main):has(> .overviewPage:not(.embedded)) { height: auto; min-height: var(--twin-viewport-height, 100dvh); overflow: visible; }
+  .overviewPage:not(.embedded) { height: auto; }
+}
