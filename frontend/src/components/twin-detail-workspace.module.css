@@ -79,7 +79,7 @@
   display: block;
 }
 .detailNav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
-.embedded .detailNav { padding-inline-end: 3rem; }
+.embedded .heading { padding-inline-end: 3rem; }
 .detailNav button { padding: 8px 0 10px; color: #aeb8c8; border-bottom: 2px solid transparent; font-size: 15px; }
 .detailNav button[aria-current="page"] { color: #edf3ff; border-color: #078aff; }
 .detailNav button:focus-visible { outline: 2px solid #078aff; outline-offset: 3px; }
@@ -176,6 +176,12 @@
   height: 100%;
   min-height: 0;
 }
+.page.embedded {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
 .page > .toolbar,
 .page > .heading,
 .page > .detailNav { flex: 0 0 auto; }
@@ -191,7 +197,6 @@
   margin-left: -6px;
   scroll-padding-block: 16px;
 }
-.embedded .tabContent { overflow: visible; }
 
 /* Every tab keeps the same buyer identity and Twin heading geometry. */
 .page > .heading { gap: 8px 20px; margin-bottom: 12px; padding-bottom: 15px; }

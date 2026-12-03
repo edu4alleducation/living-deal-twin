@@ -1,4 +1,57 @@
 import { expect, test } from "@playwright/test";
+import type { DealDetail } from "../../src/lib/product-api/types";
+
+test("chat Twin preview keeps its identity and tabs fixed while long details scroll", async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const path = `/api/v1/deals/${dealId}`;
+  const deal = await (await page.request.get(path)).json() as DealDetail;
+  const document = deal.documents[0];
+  deal.documents = Array.from({ length: 24 }, (_, index) => ({
+    ...document, id: `preview-document-${index}`, title: `Preview evidence ${index + 1}.pdf`,
+    latest_version: { ...document.latest_version, id: `preview-version-${index}` },
+  }));
+  await page.route(url => url.pathname === path, route => route.fulfill({ json: deal }));
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: {
+    id: "00000000-0000-4000-8000-000000000321", deal_id: dealId, items: [], next_cursor: null,
+  } }));
+  for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(viewport);
+    await page.goto(`/?deal=${dealId}`);
+    await page.getByRole("button", { name: "查看商机", exact: true }).click();
+    const preview = page.getByRole("dialog", { name: "商机详情" });
+    const title = preview.getByRole("heading", { name: deal.title, exact: true });
+    await expect(title).toBeVisible();
+    const company = preview.getByRole("button", { name: "查看交易方资料", exact: true });
+    await expect(company).toContainText("德国");
+    const tabs = preview.getByRole("navigation", { name: "商机详情" });
+    const headerBox = await title.boundingBox();
+    const tabsBox = await tabs.boundingBox();
+    await expect.poll(() => preview.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+    const content = preview.locator('[data-twin-tab-content]');
+    const card = preview.locator('#twin-inspector');
+    if (viewport.width > 800) {
+      const bounds = (await card.boundingBox())!;
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
+      await expect(preview.locator('[data-orbit-stage]')).toBeInViewport();
+    }
+    const last = card.locator('[data-panel-toggle]').last();
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport();
+    expect(await title.boundingBox()).toEqual(headerBox);
+    expect(await tabs.boundingBox()).toEqual(tabsBox);
+    await card.evaluate(el => el.querySelectorAll<HTMLElement>("*").forEach(child => { child.scrollTop = 0; }));
+    await content.evaluate(el => { el.scrollTop = 0; });
+    await page.screenshot({ path: testInfo.outputPath(`chat-twin-${viewport.width}.png`) });
+    for (const name of ["报价与交付", "商机进展", "概览"]) {
+      await tabs.getByRole("button", { name, exact: true }).click();
+      await expect(title).toBeInViewport();
+      expect(await tabs.boundingBox()).toEqual(tabsBox);
+    }
+    await preview.getByRole("button", { name: "关闭商机概览" }).click();
+    await expect(preview).toHaveCount(0);
+  }
+});
 
 test("the homepage composer toggles the voice and send actions", async ({ page }) => {
   await page.goto("/");
@@ -252,7 +305,7 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(preview.getByRole("region", { name: "报价与交付" }).first()).toBeVisible();
   await tabs.getByRole("button", { name: "商机进展" }).click();
   await expect(preview.getByRole("region", { name: "商机进展" })).toBeVisible();
-  await expect(preview.getByRole("list", { name: "进展路径" })).toBeVisible();
+  await expect(preview.getByRole("list", { name: "时间日志" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
   await preview.getByRole("button", { name: "关闭商机概览" }).click();
   await expect(page.getByRole("link", { name: "返回首页" })).toHaveCount(0);
@@ -276,10 +329,10 @@ test("returning to a linked deal refreshes Feishu messages immediately", async (
     ] },
   }));
   await page.goto(`/twins/${dealId}`);
-  await page.getByRole("button", { name: "问这笔商机" }).click();
+  await page.locator("button").filter({ hasText: "问这笔商机" }).click();
   const panel = page.getByRole("dialog", { name: "商机分身聊天" });
   await expect(panel.getByText("正在加载…")).toHaveCount(0);
-  await expect(panel.getByText("商机操作", { exact: true })).toBeVisible();
+  await expect(panel.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(panel.getByText("The signed report is still missing.")).toBeVisible({ timeout: 1_500 });
   await expect(panel.getByText("The checklist is up to date.")).toBeVisible();

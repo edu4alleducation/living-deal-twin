@@ -477,20 +477,19 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
 
 
   return <div className={[styles.page, embedded ? styles.embedded : "", currentTab === "overview" ? styles.overviewPage : ""].filter(Boolean).join(" ")}>
-    {!embedded && <>
+    {!embedded &&
       <div className={styles.toolbar}>
         <Link href={companyBack ?? "/twins"} className={styles.back}><span className="rotate-180"><Icon name="arrow" size={15} /></span>{companyBack ? "返回公司资料" : "全部商机"}</Link>
         <div className={styles.tools}>
           <button type="button" className={styles.tool} onClick={openChat}>问这笔商机</button>
           <button type="button" className={styles.tool} disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} title="检查来源更新与证据有效期；不会重新运行全部风险调查" aria-label="刷新" onClick={() => void requestRefresh()}><Icon name="refresh" size={14} />刷新</button>
         </div>
-      </div>
-      <header className={styles.heading}>
-        <h1>{deal.title}</h1>
-        <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
-        <TwinCounterparty deal={deal} />
-      </header>
-    </>}
+      </div>}
+    <header className={styles.heading}>
+      <h1>{deal.title}</h1>
+      <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+      <TwinCounterparty deal={deal} />
+    </header>
     <nav className={styles.detailNav} aria-label="商机详情">
       <button type="button" aria-current={currentTab === "overview" ? "page" : undefined} onClick={() => setActiveTab("overview")}>概览</button>
       <button type="button" aria-current={currentTab === "commercial" ? "page" : undefined} onClick={() => setActiveTab("commercial")}>报价与交付</button>
