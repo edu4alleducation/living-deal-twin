@@ -71,6 +71,7 @@ export type TwinSectionProps = {
   onReviewRequirement: ReviewRequirement;
   onEvaluateRequirement: (id: string) => void;
   onShowReviews: () => void;
+  evidenceReview?: ReactNode;
 };
 
 const sectionCopy: Record<TwinSectionName, { title: string }> = {
@@ -397,7 +398,7 @@ function PurchaseSchedule({ deal, onEvidence }: Pick<TwinSectionProps, "deal" | 
 
 export function TwinSection({
   section, deal, busyAction, capabilities, onEvidence, onDocument, onUpload, onResolve,
-  onReviewRequirement, onEvaluateRequirement, onShowReviews, nativeEvidence, reviewDocumentId,
+  onReviewRequirement, onEvaluateRequirement, onShowReviews, nativeEvidence, reviewDocumentId, evidenceReview,
   onSelectDocumentReview, onReviewDocument, initialFinding, packet,
 }: TwinSectionProps) {
   const copy = sectionCopy[section];
@@ -451,6 +452,7 @@ export function TwinSection({
           context={section}
         />
       ) : null}
+      {section === "evidence" ? evidenceReview : null}
     </div>
   </section>;
 }

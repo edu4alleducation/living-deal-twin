@@ -536,10 +536,10 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
           onResolve={resolveAction}
           onReviewRequirement={reviewRequirement}
           onShowReviews={() => { selectSection("evidence"); void loadClaims(); }}
+          evidenceReview={panel === "evidence" && !nativeEvidence && (claims.length > 0 || claimsLoading) ? <div ref={reviewRef} className={styles.review}>
+            <ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} />
+          </div> : null}
         />
-      {panel === "evidence" && !nativeEvidence && (claims.length > 0 || claimsLoading) ? <div ref={reviewRef} className={styles.review}>
-        <ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} />
-      </div> : null}
     </TwinOverview> : null}
     {currentTab === "commercial" ? <section className={styles.deliveryContent} aria-label="报价与交付">
       {ongoing ? <>

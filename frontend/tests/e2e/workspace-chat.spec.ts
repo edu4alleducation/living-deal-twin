@@ -30,16 +30,27 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
     await expect.poll(() => preview.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
     const content = preview.locator('[data-twin-tab-content]');
     const card = preview.locator('#twin-inspector');
+    const cardBounds = await card.boundingBox();
+    const cardTitle = card.getByRole("heading", { name: /^证据档案/ });
+    const cardTitleBounds = await cardTitle.boundingBox();
     if (viewport.width > 800) {
-      const bounds = (await card.boundingBox())!;
+      const bounds = cardBounds!;
       expect(bounds.y + bounds.height).toBeLessThanOrEqual(viewport.height);
       await expect(preview.locator('[data-orbit-stage]')).toBeInViewport();
+      await expect(content).toHaveCSS("overflow-y", "visible");
     }
     const last = card.locator('[data-panel-toggle]').last();
     await last.scrollIntoViewIfNeeded();
     await expect(last).toBeInViewport();
     expect(await title.boundingBox()).toEqual(headerBox);
     expect(await tabs.boundingBox()).toEqual(tabsBox);
+    const rows = card.locator("[data-assessment-scroll]");
+    expect(await rows.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    if (viewport.width > 800) {
+      expect(await content.evaluate(el => el.scrollTop)).toBe(0);
+      expect(await card.boundingBox()).toEqual(cardBounds);
+      expect(await cardTitle.boundingBox()).toEqual(cardTitleBounds);
+    }
     await card.evaluate(el => el.querySelectorAll<HTMLElement>("*").forEach(child => { child.scrollTop = 0; }));
     await content.evaluate(el => { el.scrollTop = 0; });
     await page.screenshot({ path: testInfo.outputPath(`chat-twin-${viewport.width}.png`) });

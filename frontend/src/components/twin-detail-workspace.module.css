@@ -210,9 +210,18 @@
 .page > .heading h1 { font-size: 24px; }
 .page > .detailNav button { font-size: 14px; }
 
-/* Overview keeps the shared page header and tabs; only its content has a distinct layout. */
-.overviewPage:not(.embedded) .tabContent[data-current-tab="overview"] { overflow: visible; padding: 12px 0 0; }
+/* Desktop overview panels scroll inside their frames. */
+@media (min-width: 801px) {
+  .overviewPage > .tabContent {
+    display: flex;
+    flex-direction: column;
+    overflow: visible;
+    padding: 12px 0 8px;
+  }
+}
 @media (max-width: 800px) {
   :global(.signal-main):has(> .overviewPage:not(.embedded)) { height: auto; min-height: var(--twin-viewport-height, 100dvh); overflow: visible; }
   .overviewPage:not(.embedded) { height: auto; }
+  .overviewPage:not(.embedded) > .tabContent { overflow: visible; padding-top: 12px; }
+  .overviewPage.embedded > .tabContent { scrollbar-width: none; }
 }

@@ -3,7 +3,7 @@
 button.counterparty { cursor: pointer; }
 button.counterparty:hover { color: #fff; }
 .market { display: inline-flex; align-items: center; gap: 7px; }
-.scene { --mint: var(--blue); position: relative; display: grid; grid-template-columns: minmax(0,36fr) minmax(0,64fr); gap: 30px; align-items: stretch; height: 100%; min-height: 0; }
+.scene { --mint: var(--blue); position: relative; display: grid; flex: 1 1 0; grid-template-columns: minmax(0,36fr) minmax(0,64fr); gap: 30px; align-items: stretch; min-height: 0; }
 .graph { position: relative; isolation: isolate; container-type: size; display: flex; align-items: center; justify-content: center; min-width: 0; min-height: 0; }
 .orbitStage { --moon-size: clamp(65px,17.1cqw,89px); --moon-radius: calc(var(--moon-size)/2); --edge-gap: 7.2px; --orbit-radius: calc(52% - var(--moon-radius) - var(--edge-gap)); position: relative; width: min(90%,450px,90cqh); aspect-ratio: 1; margin: 0 auto; }
 .orbitPath { position: absolute; inset: calc(var(--moon-radius) + var(--edge-gap) - 2%); border: 1px solid rgb(90 156 208 / .43); border-radius: 50%; box-shadow: 0 0 14px rgb(22 139 255 / .07); pointer-events: none; }
