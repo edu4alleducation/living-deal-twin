@@ -71,7 +71,14 @@ test("approving a compact PDF review opens the deal chat with its checklist", as
   expect(approvals).toBe(0);
   await page.getByRole("textbox", { name: "商机名称" }).fill("船厂循环泵项目");
   await page.getByRole("button", { name: "确认创建商机" }).click();
-  await expect(page.getByRole("heading", { name: "待处理", exact: true })).toBeVisible();
+  const confirmation = page.getByText("商机已创建。你现在可以在此商机对话中继续处理。", { exact: true });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation.locator("xpath=ancestor::article").locator("[data-enquiry-created]"))
+    .not.toHaveCSS("box-shadow", "none");
+  const pending = page.getByRole("heading", { name: "待处理", exact: true });
+  await expect(pending).toBeVisible();
+  await expect(confirmation.locator("xpath=ancestor::article").getByRole("heading")).toHaveCount(0);
+  expect((await confirmation.boundingBox())!.y).toBeLessThan((await pending.boundingBox())!.y);
   expect(approvals).toBe(1);
   await expect(page).toHaveURL(`/?deal=${dealId}`);
   await expect(page.getByRole("link", { name: "查看买方要求" })).toHaveCount(0);
@@ -82,7 +89,11 @@ async function mockApprovedDealChat(page: import("@playwright/test").Page) {
     if (route.request().method() !== "POST") return route.fallback();
     expect(route.request().postDataJSON()).toEqual({ deal_id: dealId });
     return route.fulfill({ json: { id: sharedId, deal_id: dealId, next_cursor: null, items: [{
-      position: 2, role: "assistant", channel: "web", content: "已创建商机。报价前还有核验事项。",
+      position: 2, role: "assistant", channel: "web",
+      content: "商机已创建。你现在可以在此商机对话中继续处理。",
+      details: { enquiry_created: true },
+    }, {
+      position: 3, role: "assistant", channel: "web", content: "报价前还有核验事项。",
       details: { sections: [
         { label: "已核对", text: "• 实测流量" },
         { label: "待处理", text: "• 进口合规" },

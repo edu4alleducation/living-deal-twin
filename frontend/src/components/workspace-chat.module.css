@@ -86,6 +86,11 @@
 }
 .reply { padding: .85rem 1rem; }
 .replyBody, .replyText { display: grid; gap: .65rem; }
+.reply[data-enquiry-created] {
+  border-color: #6396c4;
+  background: #233950;
+  box-shadow: 0 0 .65rem #6bb7ff38;
+}
 .replyText p { margin: 0; white-space: pre-line; }
 .replyText ul, .replyText ol, .replySection > ul {
   margin: 0;

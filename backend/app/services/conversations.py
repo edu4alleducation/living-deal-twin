@@ -106,11 +106,16 @@ def retain_enquiry_intake(db: Session, actor: Identity, file_id: UUID, deal: Dea
         content=attachment.content, created_at=attachment.created_at,
         details={"filename": filename} if isinstance(filename, str) else {},
     ))
+    db.add(ConversationMessage(
+        conversation_id=row.id, request_key=f"{key}:created", role="assistant",
+        content="商机已创建。你现在可以在此商机对话中继续处理。",
+        details={"enquiry_created": True},
+    ))
     db.flush()
     checklist = deal_checklist(db, deal)
     db.add(ConversationMessage(
         conversation_id=row.id, request_key=f"{key}:approved", role="assistant",
-        content=f"已创建商机。{checklist.text}",
+        content=checklist.text,
         details={**checklist.details, "enquiry_approval": True},
     ))
 

@@ -693,7 +693,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const confirmWorkspace = threadId && assistant && item.details?.workspace_action === true;
         return <article key={item.position} className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
           <MessageAuthor assistant={assistant} slot={feed.mascot_slot} deal={Boolean(dealId)} />
-          <div className={item.role === "user" ? styles.mine : styles.reply}>
+          <div className={item.role === "user" ? styles.mine : styles.reply}
+            data-enquiry-created={assistant && item.details?.enquiry_created === true ? true : undefined}>
             {filename && (attachmentUrl
               ? <a className={styles.messageFile} href={attachmentUrl} target="_blank" rel="noopener noreferrer">{filename}</a>
               : <strong className={styles.messageFile}>{filename}</strong>)}

@@ -124,9 +124,11 @@ def test_enquiry_workflow_uses_the_current_chat_attachment(
         assert deal_chat["items"][0]["details"]["filename"] == "buyer-rfq.pdf"
         if attachment_note:
             assert deal_chat["items"][0]["content"] == attachment_note
-        assert len(deal_chat["items"]) == 2
-        checklist = deal_chat["items"][1]
-        assert checklist["content"].startswith("已创建商机。")
+        assert len(deal_chat["items"]) == 3
+        confirmation, checklist = deal_chat["items"][1:]
+        assert confirmation["content"] == "商机已创建。你现在可以在此商机对话中继续处理。"
+        assert confirmation["details"]["enquiry_created"] is True
+        assert not checklist["details"].get("enquiry_created")
         assert [section["label"] for section in checklist["details"]["sections"]][:2] == ["已核对", "待处理"]
         assert checklist["details"].get("sources")
         assert not checklist["details"].get("compliance_discoveries")
