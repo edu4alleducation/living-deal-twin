@@ -57,6 +57,7 @@ export function DealOverviewDialog({ id, initialDelivery = false, initialFinding
   id: string; initialDelivery?: boolean; initialFinding?: string; onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const returnToChat = () => dialog.current?.close();
 
   useEffect(() => { dialog.current?.showModal(); }, []);
 
@@ -65,9 +66,9 @@ export function DealOverviewDialog({ id, initialDelivery = false, initialFinding
     onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
     <div className={styles.dealOverviewFrame}>
       <button type="button" className={styles.closeOverview} aria-label="关闭商机概览" autoFocus
-        onClick={() => dialog.current?.close()}><Icon name="close" size={19} /></button>
+        onClick={returnToChat}><Icon name="close" size={19} /></button>
       <DealDetail key={id} dealId={id} embedded initialDelivery={initialDelivery} initialFinding={initialFinding}
-        onInspectionReport={() => dialog.current?.close()} />
+        onInspectionReport={returnToChat} onReturnToChat={returnToChat} />
     </div>
   </dialog>;
 }

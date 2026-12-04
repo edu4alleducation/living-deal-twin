@@ -59,8 +59,12 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
       await expect(title).toBeInViewport();
       expect(await tabs.boundingBox()).toEqual(tabsBox);
     }
-    await preview.getByRole("button", { name: "关闭商机概览" }).click();
+    const mascot = preview.getByRole("button", { name: "问这笔商机", exact: true });
+    if (viewport.width > 800) await mascot.click();
+    else await mascot.press("Enter");
     await expect(preview).toHaveCount(0);
+    await expect(page).toHaveURL(`/?deal=${dealId}`);
+    await expect(page.getByRole("textbox", { name: "输入消息" })).toBeVisible();
   }
 });
 
@@ -352,7 +356,7 @@ test("returning to a linked deal refreshes Feishu messages immediately", async (
     ] },
   }));
   await page.goto(`/twins/${dealId}`);
-  await page.locator("button").filter({ hasText: "问这笔商机" }).click();
+  await page.locator("[data-twin-dog]").press("Enter");
   const panel = page.getByRole("dialog", { name: "商机分身聊天" });
   await expect(panel.getByText("正在加载…")).toHaveCount(0);
   await expect(panel.getByRole("textbox", { name: "输入消息" })).toBeVisible();

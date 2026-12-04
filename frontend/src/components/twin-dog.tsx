@@ -3,18 +3,17 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import Image from "next/image";
 
-import { useWorkspaceChat } from "./workspace-chat";
 import styles from "./twin-dog.module.css";
 import type { TwinDogScene, TwinDogTrackingMode } from "./twin-dog-scene";
 
 type TwinDogState = "loading" | "ready" | "unavailable";
 
-export function TwinDog({ trackingAreaRef, trackingMode = "local", fallbackSrc }: {
+export function TwinDog({ trackingAreaRef, trackingMode = "local", fallbackSrc, onOpenChat }: {
   trackingAreaRef?: RefObject<HTMLElement | null>; trackingMode?: TwinDogTrackingMode;
   fallbackSrc?: string;
+  onOpenChat?: () => void;
 }) {
   const root = useRef<HTMLSpanElement>(null);
-  const launchChat = useWorkspaceChat();
   const tap = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const scene = useRef<TwinDogScene | null>(null);
   const [state, setState] = useState<TwinDogState>("loading");
@@ -109,12 +108,12 @@ export function TwinDog({ trackingAreaRef, trackingMode = "local", fallbackSrc }
         root.current?.removeAttribute("data-pointer-focus");
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
-          if (!event.repeat) launchChat();
+          if (!event.repeat) onOpenChat?.();
         } else onKeyDown(event);
       }}
       onBlur={() => root.current?.removeAttribute("data-pointer-focus")}
       onClick={event => {
-        if (event.detail === 0 || (tap.current && !tap.current.moved)) launchChat();
+        if (event.detail === 0 || (tap.current && !tap.current.moved)) onOpenChat?.();
         tap.current = null;
       }}
       onPointerMove={event => {

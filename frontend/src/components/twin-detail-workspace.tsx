@@ -58,7 +58,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
-export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialRelease, embedded = false, onInspectionReport }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void }) {
+export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialRelease, embedded = false, onInspectionReport, onReturnToChat }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void; onReturnToChat?: () => void }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -516,6 +516,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       selected={panel === "actions" || panel === "activity" ? "evidence" : panel}
       counts={getTwinOverviewCounts(deal, deliveryCase.data?.packet)}
       onSelect={selectSection}
+      onOpenChat={onReturnToChat ?? openChat}
       panelRef={panelRef}
     >
         <TwinSection

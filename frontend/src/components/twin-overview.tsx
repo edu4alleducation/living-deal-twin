@@ -45,6 +45,7 @@ type TwinOverviewProps = {
   selected: TwinPanel;
   counts: TwinOverviewCounts;
   onSelect: (section: TwinPanel, options?: { reveal?: boolean }) => void;
+  onOpenChat: () => void;
   panelRef: RefObject<HTMLElement | null>;
   children: ReactNode;
 };
@@ -70,7 +71,7 @@ function pendingStatus(count: number) {
   return count ? `${count} 项待处理` : "暂无待处理";
 }
 
-export function TwinOverview({ selected, counts, onSelect, panelRef, children }: TwinOverviewProps) {
+export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef, children }: TwinOverviewProps) {
   const graphRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const dogRef = useRef<HTMLDivElement>(null);
@@ -309,7 +310,7 @@ export function TwinOverview({ selected, counts, onSelect, panelRef, children }:
           </div>
 
           <div ref={dogRef} className={styles.orbitDog}>
-            <TwinDog trackingAreaRef={graphRef} />
+            <TwinDog trackingAreaRef={graphRef} onOpenChat={onOpenChat} />
           </div>
 
           {activeNode && tooltipPosition ? (
