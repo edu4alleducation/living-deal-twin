@@ -81,7 +81,7 @@ TERMS = SalesTerms(
             "Débit minimal : 265 gpm à 110 psi de pression nette. Documents de mise à disposition : "
             "liste de colisage, rapport d’essai, déclaration applicable et procès-verbaux demandés.\n\n"
             "Inspection et livraison :\n"
-            "2 décembre 2026, 13 h à 15 h (heure de Chine), soit 6 h à 8 h (heure d’Europe centrale).\n\n"
+            "Le calendrier d’inspection et d’expédition sera convenu après acceptation de la commande.\n\n"
             "Périmètre du prix :\n"
             "Fret, assurance, droits, taxes à destination et installation sur site sont exclus "
             "du sous-total du matériel, sauf accord séparé."
@@ -91,7 +91,7 @@ TERMS = SalesTerms(
             "Minimum duty: 265 gpm at 110 psi net pressure. Release documents: packing list, "
             "applicable test record, declaration and buyer inspection records.\n\n"
             "Inspection and delivery:\n"
-            "2 December 2026, 13:00-15:00 China Standard Time (06:00-08:00 CET).\n\n"
+            "Inspection and dispatch schedules will be agreed after order acceptance.\n\n"
             "Price scope:\n"
             "The equipment subtotal excludes freight, insurance, duties, destination tax "
             "and site installation unless separately agreed."
@@ -101,12 +101,29 @@ TERMS = SalesTerms(
             "净压力 110 psi 时流量不低于 265 gpm。放行资料包括装箱单、适用的试验记录、"
             "声明及买方要求的验收记录。\n\n"
             "验收与交付：\n"
-            "2026 年 12 月 2 日 13:00-15:00（北京时间，欧洲中部时间 06:00-08:00）。\n\n"
+            "验收及发运安排将在订单确认后另行约定。\n\n"
             "价格范围：\n"
             "除非另行约定，设备小计不含运费、保险、关税、目的地税费及现场安装。"
         ),
     },
 )
+
+
+# Match the previously generated presentation exactly before replacing its PDFs.
+DATED_PRESENTATION_NOTES = {
+    "fr": TERMS.notes["fr"].replace(
+        "Le calendrier d’inspection et d’expédition sera convenu après acceptation de la commande.",
+        "2 décembre 2026, 13 h à 15 h (heure de Chine), soit 6 h à 8 h (heure d’Europe centrale).",
+    ),
+    "en": TERMS.notes["en"].replace(
+        "Inspection and dispatch schedules will be agreed after order acceptance.",
+        "2 December 2026, 13:00-15:00 China Standard Time (06:00-08:00 CET).",
+    ),
+    "zh-Hans": TERMS.notes["zh-Hans"].replace(
+        "验收及发运安排将在订单确认后另行约定。",
+        "2026 年 12 月 2 日 13:00-15:00（北京时间，欧洲中部时间 06:00-08:00）。",
+    ),
+}
 
 
 def _assignment_state(db, workspace):
@@ -219,7 +236,7 @@ def seed(
             exclude={"notes"}
         ):
             raise ValueError("The archived quotation has different commercial terms.")
-        if existing.terms.notes != LEGACY_NOTES:
+        if existing.terms.notes not in (LEGACY_NOTES, DATED_PRESENTATION_NOTES):
             raise ValueError("The archived quotation contains different notes.")
     if (
         deal.commercial_stage != "won"

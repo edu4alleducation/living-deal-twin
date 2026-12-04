@@ -322,7 +322,9 @@ def test_seeded_generated_quotation_survives_demo_reset(webhooks, monkeypatch):
 
     with monkeypatch.context() as patch:
         patch.setattr(
-            le_havre, "TERMS", le_havre.TERMS.model_copy(update={"notes": le_havre.LEGACY_NOTES})
+            le_havre,
+            "TERMS",
+            le_havre.TERMS.model_copy(update={"notes": le_havre.DATED_PRESENTATION_NOTES}),
         )
         with sessions.begin() as db:
             prior = le_havre.seed(db, workspace_id, SYNTHETIC_DEAL_ID)
@@ -337,7 +339,23 @@ def test_seeded_generated_quotation_survives_demo_reset(webhooks, monkeypatch):
         assert "70% against the agreed shipment documents" in text
         assert "CPT Terminal du Havre" in text
         assert "Performance and documents" in text
-        assert "Inspection and delivery" in text
+        assert "Inspection and dispatch schedules will be agreed after order acceptance." in text
+        assert "2026-11-14" in text
+        for identifier in seeded.documents.values():
+            document = db.get(EvidenceDocument, identifier)
+            pdf_text = "".join(
+                page.extract_text() for page in PdfReader(BytesIO(document.local_bytes)).pages
+            )
+            assert not any(
+                date_or_time in pdf_text
+                for date_or_time in (
+                    "2 December 2026",
+                    "2 décembre 2026",
+                    "2026 年 12 月 2 日",
+                    "13:00",
+                    "13 h",
+                )
+            )
 
     with sessions.begin() as db:
         assert (
