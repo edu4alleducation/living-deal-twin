@@ -4751,11 +4751,8 @@ export interface components {
             /** Reference */
             reference: string;
             terms: components["schemas"]["SalesTerms-Output"];
-            /**
-             * Valid To
-             * Format: date
-             */
-            valid_to: string;
+            /** Valid To */
+            valid_to: string | null;
         };
         /** SalesLine */
         "SalesLine-Input": {
@@ -4818,6 +4815,12 @@ export interface components {
         };
         /** SalesTerms */
         "SalesTerms-Input": {
+            /**
+             * Balance Due
+             * @default factory_inspection
+             * @enum {string}
+             */
+            balance_due: "factory_inspection" | "shipment_documents";
             /** Currency */
             currency?: string | null;
             /**
@@ -4850,10 +4853,16 @@ export interface components {
              * Validity Days
              * @default 14
              */
-            validity_days: number;
+            validity_days: number | null;
         };
         /** SalesTerms */
         "SalesTerms-Output": {
+            /**
+             * Balance Due
+             * @default factory_inspection
+             * @enum {string}
+             */
+            balance_due: "factory_inspection" | "shipment_documents";
             /** Currency */
             currency?: string | null;
             /**
@@ -4886,7 +4895,7 @@ export interface components {
              * Validity Days
              * @default 14
              */
-            validity_days: number;
+            validity_days: number | null;
         };
         /** SaveSalesQuote */
         SaveSalesQuote: {

@@ -379,7 +379,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   useEffect(() => {
     if (!newsVerified) return;
     request.current = null;
-    setTask(selected => selected === task ? "" : selected);
+    const clearTask = window.setTimeout(() => setTask(selected => selected === task ? "" : selected), 0);
+    return () => window.clearTimeout(clearTask);
   }, [newsVerified, task]);
 
   async function reviewComplianceDiscovery(evidenceId: string, decision: "accept" | "dismiss", reason?: string) {

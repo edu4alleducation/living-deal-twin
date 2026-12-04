@@ -32,7 +32,7 @@ Ask “这单还需要什么？” to see the current checklist or closure reaso
 | MW-26041 | 评估中 | Four P100 units, the 96 m³/h flow-basis clarification, EORI research and open engineering and import checks. |
 | NK-26118 | 已结束 | Two conflicting tests at 30 m head and the recorded decision to stop quoting. |
 | RA-26-204 | 评估中 | Two main pumps and two jockey pumps. The pressure test is supported, while manual, buyer identity and packing review remain open. |
-| LP-26-063 | 待执行 | The replay clears the required checks, approves the quote, records buyer acceptance, then selects the 2 December inspection window. |
+| LP-26-063 | 待执行 | Open 我方报价 for the approved French, English, and Simplified Chinese seller PDFs. 买方确认 retains the buyer’s acceptance, and 交付 shows the original inspection window. |
 | TC-26-087 | 评估中 | Six cabinets, the accepted English manual and reviewed receiving record. Buyer identity still blocks approval. |
 | VW-26040 | 已结束 | Buyer budget pause with the reason recorded. |
 | VK-26105 | 人工复核 | OpenSanctions contact result and open identity and trade checks. |
@@ -54,6 +54,8 @@ Ask “这单还需要什么？” to see the current checklist or closure reaso
 - The manual, buyer identity and packing remain blockers. Use the PCE live path to resolve a collision with the seeded Le Havre order.
 
 ### 4. LP-26-063 · Accepted diesel-pump order awaiting inspection
+
+The seeded order already has approved quotation **HPS-Q-LP-26-063**, with one HL-F160D at **EUR 14,800** and CPT Le Havre terminal. Open **我方报价** to download the three language versions. The steps below describe replaying the case from intake.
 
 1. Start with the diesel-pump enquiry. The test result of **271 gpm** supports the **265 gpm** requirement. Check the open manual, buyer-identity and trade items. Quote approval and scheduling are blocked.
 2. In **待处理**, select the manual item and attach the model-specific English manual. Select **买方身份核实** and attach the onboarding record. Upload the origin and destination review records against their corresponding tasks. Submissions requiring a human decision remain open until reviewed.

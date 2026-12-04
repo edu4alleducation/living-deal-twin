@@ -219,3 +219,123 @@ def test_logo_and_market_prices_are_workspace_edits_restored_by_reset(webhooks):
     assert restored["revision"] != baseline["revision"]
     assert quote_catalogue.default_languages("CN") == ["zh-Hans", "en"]
     assert quote_catalogue.default_languages("US") == ["en", "zh-Hans"]
+
+
+def test_original_uploaded_quote_stays_supported(webhooks, monkeypatch):
+    client, _, _, _, sessions = webhooks
+    from app.api.sales_quotes import router
+    from app.services.delivery_receipts import _order_buyer
+
+    client.app.include_router(router)
+    monkeypatch.setattr(delivery, "quote_checks", lambda *_args, **_kwargs: ([], set()))
+    monkeypatch.setattr(delivery, "_screening_checks", lambda *_args, **_kwargs: ([], set(), {}))
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        deal.commercial_stage = "evaluating"
+        deal.delivery = None
+        document = attach(
+            db,
+            deal,
+            "seller-quote.pdf",
+            _text_pdf(
+                ["Quotation", f"Buyer: {_order_buyer(db, deal)}", "Quote reference: Q-REFERENCE"]
+            ),
+        )
+        revision = deal.revision
+    verified = client.post(
+        f"{DEAL_PATH}/seller-quote/verify", json={"base_revision": revision}
+    ).json()
+    approved = client.post(
+        f"{DEAL_PATH}/seller-quote/external",
+        json={
+            "base_revision": verified["revision"],
+            "document_id": str(document),
+        },
+    )
+    assert approved.status_code == 200, approved.text
+    accepted = client.post(
+        f"{DEAL_PATH}/delivery/decision",
+        json={
+            "base_revision": approved.json()["revision"],
+            "decision": "confirm_buyer",
+        },
+    )
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["phase"] == "ongoing"
+    assert accepted.json()["record"]["order"]["quotation_document_id"] == str(document)
+
+
+def test_seeded_generated_quotation_survives_demo_reset(webhooks):
+    from app.db.models import Workspace
+    from tests.test_demo_document_pack import _load_builder
+
+    client, _, _, _, sessions = webhooks
+    le_havre = _load_builder("seed_le_havre_quotation")
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        seller = db.get(Company, deal.manufacturer_company_id)
+        seller.legal_name = "Hualan Pump Systems Ltd."
+        db.get(Product, deal.product_id).sku = "HL-F160D"
+        db.get(Opportunity, deal.opportunity_id).buyer_label = le_havre.BUYER
+        party = db.scalar(
+            select(DealParty).where(DealParty.deal_id == deal.id, DealParty.role == "buyer")
+        )
+        if party:
+            db.get(Company, party.company_id).legal_name = le_havre.BUYER
+        order = attach(
+            db,
+            deal,
+            "buyer-confirmation.pdf",
+            _text_pdf(
+                [
+                    "Purchase order confirmation",
+                    f"Buyer: {le_havre.BUYER}",
+                    "Purchase order: LP-26-063",
+                    "Ordered: 1 HL-F160D pumps",
+                ]
+            ),
+        )
+        attach(
+            db,
+            deal,
+            le_havre.SOURCE,
+            _text_pdf(
+                [
+                    "Quotation",
+                    f"Buyer: {le_havre.BUYER}",
+                    le_havre.REFERENCE,
+                    "2026-11-14",
+                    "EUR 14,800.00",
+                    "CPT Le Havre terminal",
+                    "30 percent advance; 70 percent against the agreed shipment document pack",
+                ]
+            ),
+        )
+        stamp = {"actor": str(deal.created_by), "at": "2026-11-20T10:00:00+08:00"}
+        deal.commercial_stage = "won"
+        deal.delivery = {"quote": stamp, "order": {**stamp, "confirmation_document_id": str(order)}}
+        workspace = db.get(Workspace, deal.workspace_id)
+        workspace.setup = {**(workspace.setup or {}), "demo_catalog_company_id": str(seller.id)}
+        workspace_id = workspace.id
+        db.flush()
+        capture_baseline(db, workspace_id, [deal.id])
+
+    with sessions.begin() as db:
+        seeded = le_havre.seed(db, workspace_id, SYNTHETIC_DEAL_ID)
+        assert set(seeded.documents) == {"fr", "en", "zh-Hans"}
+        english = db.get(EvidenceDocument, seeded.documents["en"]).local_bytes
+        text = "".join(page.extract_text() for page in PdfReader(BytesIO(english)).pages)
+        assert "70% against the agreed shipment documents" in text
+        assert "CPT Terminal du Havre" in text
+
+    reset = client.post("/api/v1/workspace/demo/reset", json={"confirmation": "重置演示"})
+    assert reset.status_code == 200, reset.text
+    with sessions() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        record = delivery.record_for(deal)
+        assert deal.commercial_stage == "won"
+        assert record.sales_offers == [seeded]
+        assert record.order.confirmation_document_id == order
+        assert record.order.quotation_document_id == seeded.documents["fr"]
+        for identifier in seeded.documents.values():
+            assert db.get(EvidenceDocument, identifier).review_state == "accepted"

@@ -25,12 +25,13 @@ class SalesTerms(StrictModel):
     currency: CURRENCY | None = None
     lines: list[SalesLine] = Field(default_factory=list, max_length=12)
     languages: list[Language] = Field(min_length=1, max_length=12)
-    validity_days: int = Field(default=14, ge=1, le=365)
+    validity_days: int | None = Field(default=14, ge=1, le=365)
     delivery_term: Literal[
         "EXW", "FCA", "CPT", "CIP", "DAP", "DPU", "DDP", "FAS", "FOB", "CFR", "CIF"
     ] = "DAP"
     delivery_place: LineText = ""
     deposit_percent: int = Field(default=30, ge=0, le=100)
+    balance_due: Literal["factory_inspection", "shipment_documents"] = "factory_inspection"
     notes: dict[Language, Note] = Field(default_factory=dict, max_length=12)
 
     @model_validator(mode="after")
@@ -53,7 +54,7 @@ class SalesIssue(StrictModel):
     reference: str
     number: int
     issued_at: datetime
-    valid_to: date
+    valid_to: date | None
     terms: SalesTerms
     documents: dict[Language, UUID]
 

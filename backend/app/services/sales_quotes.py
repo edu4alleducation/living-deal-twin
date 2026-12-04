@@ -1,7 +1,7 @@
 """Author, issue and retain versioned seller quotations for a workspace deal."""
 
 import re
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
@@ -304,7 +304,7 @@ def preview(db: Session, workspace: Workspace, deal: Deal, language: str) -> byt
         language,
         reference=_reference(deal, number),
         issued=date,
-        valid_to=date + timedelta(days=draft.terms.validity_days),
+        valid_to=_valid_to(date, draft.terms),
         **_pdf_context(db, workspace, deal, draft),
     )
 
@@ -357,6 +357,54 @@ def _save_pdf(
     return evidence_id
 
 
+def _valid_to(issued: date, terms: SalesTerms) -> date | None:
+    return issued + timedelta(days=terms.validity_days) if terms.validity_days else None
+
+
+def materialize_issue(
+    db: Session,
+    identity: Identity,
+    deal: Deal,
+    terms: SalesTerms,
+    *,
+    number: int,
+    reference: str,
+    issued_at: datetime,
+    output_context: dict,
+) -> SalesIssue:
+    _validate(terms, output_context["buyer"], for_issue=True)
+    issued_date = issued_at.astimezone(ZONE).date()
+    valid_to = _valid_to(issued_date, terms)
+    recorded_at = utc_now()
+    documents = {
+        language: _save_pdf(
+            db,
+            identity,
+            deal,
+            reference,
+            language,
+            sales_quote_pdf.render(
+                terms,
+                language,
+                reference=reference,
+                issued=issued_date,
+                valid_to=valid_to,
+                **output_context,
+            ),
+            recorded_at,
+        )
+        for language in terms.languages
+    }
+    return SalesIssue(
+        reference=reference,
+        number=number,
+        issued_at=issued_at,
+        valid_to=valid_to,
+        terms=terms,
+        documents=documents,
+    )
+
+
 def issue(db: Session, identity: Identity, deal_id: UUID, revision: int):
     workspace, deal, case = _case(db, identity, deal_id, revision)
     record = case.record
@@ -369,35 +417,16 @@ def issue(db: Session, identity: Identity, deal_id: UUID, revision: int):
     number = record.sales_offers[-1].number + 1 if record.sales_offers else 1
     ref = _reference(deal, number)
     now = utc_now()
-    today = now.astimezone(ZONE).date()
-    valid = today + timedelta(days=draft.terms.validity_days)
-    docs = {
-        language: _save_pdf(
+    record.sales_offers.append(
+        materialize_issue(
             db,
             identity,
             deal,
-            ref,
-            language,
-            sales_quote_pdf.render(
-                draft.terms,
-                language,
-                reference=ref,
-                issued=today,
-                valid_to=valid,
-                **context,
-            ),
-            now,
-        )
-        for language in draft.terms.languages
-    }
-    record.sales_offers.append(
-        SalesIssue(
-            reference=ref,
+            draft.terms,
             number=number,
+            reference=ref,
             issued_at=now,
-            valid_to=valid,
-            terms=draft.terms,
-            documents=docs,
+            output_context=context,
         )
     )
     record.sales_draft = None

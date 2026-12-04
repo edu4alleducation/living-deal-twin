@@ -63,8 +63,20 @@ def payment_labels() -> dict[str, str]:
     return dict(line.split("|", 1) for line in (DATA / "payment.txt").read_text().splitlines())
 
 
+SHIPMENT_PAYMENT = {
+    "en": "{deposit}% advance. {balance}% against the agreed shipment documents.",
+    "fr": "{deposit} % d’acompte. {balance} % contre remise des documents d’expédition convenus.",
+    "zh-Hans": "预付 {deposit}%，凭双方约定的装运单证支付余款 {balance}%。",
+    "zh-Hant": "預付 {deposit}%，憑雙方約定的裝運單證支付餘款 {balance}%。",
+}
+
+
 # Translate known catalogue descriptions while preserving model names and buyer-specific notes.
 DESCRIPTIONS = {
+    "diesel vertical turbine fire pump": {
+        "fr": "Pompe incendie à turbine verticale à moteur diesel",
+        "zh-Hans": "柴油机驱动立式长轴消防泵",
+    },
     "electric vertical turbine fire pump assembly": {
         "de": "Elektrisch angetriebene Vertikalturbinen-Feuerlöschpumpeneinheit",
         "zh-Hans": "电动立式长轴消防泵机组",
@@ -78,7 +90,7 @@ MUTED = colors.HexColor("#44484d")
 RULE = colors.HexColor("#c0c2c4")
 
 
-@lru_cache(maxsize=10)
+@lru_cache(maxsize=16)
 def _font(key: str) -> str:
     pdfmetrics.registerFont(TTFont(key, DATA / "fonts" / f"{key}.ttf"))
     return key
@@ -110,7 +122,7 @@ def render(
     address: str,
     reference: str,
     issued: date,
-    valid_to: date,
+    valid_to: date | None,
     logo: bytes | None,
 ) -> bytes:
     labels = languages()[language]
@@ -197,6 +209,8 @@ def render(
             rendered += "0"
         if language in {"de", "es", "it", "nl", "pt", "ca"}:
             rendered = rendered.translate(str.maketrans(",.", ".,"))
+        elif language == "fr":
+            rendered = rendered.translate(str.maketrans(",.", " ,"))
         return f"{terms.currency} {rendered}"
 
     y = heading()
@@ -211,14 +225,15 @@ def render(
         right=True,
         color=MUTED,
     )
-    info_y = text(
-        f"{labels.valid}: {valid_to.isoformat()}",
-        RIGHT - meta_width,
-        info_y - 2,
-        meta_width,
-        right=True,
-        color=MUTED,
-    )
+    if valid_to:
+        info_y = text(
+            f"{labels.valid}: {valid_to.isoformat()}",
+            RIGHT - meta_width,
+            info_y - 2,
+            meta_width,
+            right=True,
+            color=MUTED,
+        )
     y = min(buyer_y, info_y) - 22
 
     columns = [
@@ -254,9 +269,11 @@ def render(
         product_x, product_width = columns[0]
         bottom = text(line.sku, product_x, y, product_width, size=11.5)
         if line.description:
-            bottom = text(
-                line.description, product_x, bottom - 3, product_width, size=9, color=MUTED
+            description = "\n".join(
+                DESCRIPTIONS.get(part.casefold(), {}).get(language, part)
+                for part in line.description.splitlines()
             )
+            bottom = text(description, product_x, bottom - 3, product_width, size=9.5, color=MUTED)
         for number, (x, width) in zip(
             (str(line.quantity), money(line.unit_price), money(extended)),
             columns[1:],
@@ -269,7 +286,10 @@ def render(
     text(labels.total, LEFT + 9, y, 280, size=12)
     text(money(total), RIGHT - 220, y, 211, size=13, right=True)
     y -= 35
-    payment = payment_labels()[language].format(
+    payment_labels_for_terms = (
+        SHIPMENT_PAYMENT if terms.balance_due == "shipment_documents" else payment_labels()
+    )
+    payment = payment_labels_for_terms.get(language, payment_labels_for_terms["en"]).format(
         deposit=terms.deposit_percent,
         balance=100 - terms.deposit_percent,
     )

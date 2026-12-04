@@ -223,8 +223,6 @@ export function SellerQuoteBuilder({ deal, data, canEdit, onUpdate, onDraftSaved
             </select></label>
             <label className="grid gap-1">交货地点<input className={fieldClass()} maxLength={240} value={terms.delivery_place ?? ""}
               onChange={event => patchTerms({ delivery_place: event.target.value })} /></label>
-            <label className="grid gap-1">指定交货地点<input className={fieldClass()} maxLength={240} value={terms.delivery_place}
-              onChange={event => patchTerms({ delivery_place: event.target.value })} /></label>
             <label className="grid gap-1">有效期（天）<input required className={fieldClass()} type="number" min={1} max={365}
               value={terms.validity_days || ""} onChange={event => patchTerms({ validity_days: Number(event.target.value) })} /></label>
             <label className="grid gap-1">订单确认时支付（%）<input className={fieldClass()} type="number" min={0} max={100}

@@ -329,6 +329,7 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   expect(await composer.boundingBox()).toEqual(chatBounds);
   const tabs = preview.getByRole("navigation", { name: "商机流程" });
   await expect(tabs.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
+  await preview.getByRole("button", { name: "核验清单", exact: true }).click();
   await expect(preview.getByRole("region", { name: "核验处理", exact: true })).toBeVisible();
   await preview.getByRole("button", { name: "活动记录", exact: true }).click();
   await expect(preview.getByRole("region", { name: "商机进展" })).toBeVisible();

@@ -8232,9 +8232,16 @@
             "$ref": "#/components/schemas/SalesTerms-Output"
           },
           "valid_to": {
-            "format": "date",
-            "title": "Valid To",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Valid To"
           }
         },
         "required": [
@@ -8427,6 +8434,15 @@
       "SalesTerms-Input": {
         "additionalProperties": false,
         "properties": {
+          "balance_due": {
+            "default": "factory_inspection",
+            "enum": [
+              "factory_inspection",
+              "shipment_documents"
+            ],
+            "title": "Balance Due",
+            "type": "string"
+          },
           "currency": {
             "anyOf": [
               {
@@ -8512,11 +8528,18 @@
             "type": "object"
           },
           "validity_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 14,
-            "maximum": 365.0,
-            "minimum": 1.0,
-            "title": "Validity Days",
-            "type": "integer"
+            "title": "Validity Days"
           }
         },
         "required": [
@@ -8528,6 +8551,15 @@
       "SalesTerms-Output": {
         "additionalProperties": false,
         "properties": {
+          "balance_due": {
+            "default": "factory_inspection",
+            "enum": [
+              "factory_inspection",
+              "shipment_documents"
+            ],
+            "title": "Balance Due",
+            "type": "string"
+          },
           "currency": {
             "anyOf": [
               {
@@ -8613,11 +8645,18 @@
             "type": "object"
           },
           "validity_days": {
+            "anyOf": [
+              {
+                "maximum": 365.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "default": 14,
-            "maximum": 365.0,
-            "minimum": 1.0,
-            "title": "Validity Days",
-            "type": "integer"
+            "title": "Validity Days"
           }
         },
         "required": [

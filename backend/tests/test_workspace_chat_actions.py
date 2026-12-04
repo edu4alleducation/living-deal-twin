@@ -84,7 +84,9 @@ def test_chat_partner_change_requires_confirmation_and_is_idempotent(client, tes
 
 def test_chat_clarification_keeps_the_original_action(client, test_database):
     thread = client.post(f"{CHAT}/new-home").json()["id"]
-    name = f"澄海水泵 {uuid4().hex[:8]}"
+    suffix = uuid4().hex[:8]
+    name = f"澄海水泵 {suffix}"
+    sku = f"P-19-{suffix}"
     first = propose(
         client,
         test_database,
@@ -98,11 +100,11 @@ def test_chat_clarification_keeps_the_original_action(client, test_database):
         client,
         test_database,
         thread,
-        "型号是 P-19",
-        {"kind": "create_product", "name": name, "sku": "P-19"},
+        f"型号是 {sku}",
+        {"kind": "create_product", "name": name, "sku": sku},
     )
     assert draft["details"]["workspace_action"] is True
-    assert name in draft["content"] and "P-19" in draft["content"]
+    assert name in draft["content"] and sku in draft["content"]
     assert (
         client.post(f"{CHAT}/{thread}/workspace-actions/{draft['position']}/confirm").status_code
         == 200

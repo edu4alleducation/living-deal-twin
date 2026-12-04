@@ -253,16 +253,19 @@ export function DeliveryCompletion({
     () => (orders ?? []).filter(order => order.deal_id === dealId),
     [dealId, orders],
   );
-  const acceptedDocuments = useMemo(
-    () => documents.filter(document => document.review_state === "accepted"),
-    [documents],
-  );
+  const receiptDocuments = useMemo(() => {
+    const quoteIds = new Set((data?.record.sales_offers ?? []).flatMap(offer => Object.values(offer.documents)));
+    if (data?.record.external_quote_document_id) quoteIds.add(data.record.external_quote_document_id);
+    if (data?.record.order?.quotation_document_id) quoteIds.add(data.record.order.quotation_document_id);
+    return documents.filter(document => !quoteIds.has(document.id));
+  }, [data, documents]);
+  const acceptedDocuments = receiptDocuments.filter(document => document.review_state === "accepted");
   const selectedReceiptId = reviewDocumentId
     && reviewDocumentId !== dismissedReviewDocumentId
-    && documents.some(document => document.id === reviewDocumentId)
+    && receiptDocuments.some(document => document.id === reviewDocumentId)
     ? reviewDocumentId
     : receiptId;
-  const selectedReceipt = documents.find(document => document.id === selectedReceiptId);
+  const selectedReceipt = receiptDocuments.find(document => document.id === selectedReceiptId);
   const selectedConfirmation = acceptedDocuments.find(document => document.id === confirmationId);
   const linkedConfirmationId = data?.record.order?.confirmation_document_id ?? null;
   const needsConfirmation = Boolean(data && !linkedConfirmationId);
@@ -377,7 +380,7 @@ export function DeliveryCompletion({
   }
 
   const arrivalContent = <ArrivalControls
-    documents={documents}
+    documents={receiptDocuments}
     selectedReceiptId={selectedReceiptId}
     selectedReceipt={selectedReceipt}
     linkedConfirmationId={linkedConfirmationId}

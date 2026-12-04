@@ -134,10 +134,11 @@ export function ChatDeliveryActions({ dealId, state, onChange }: {
         ? <a href={`/twins/${dealId}?view=delivery`} className="text-sky-200 underline">前往我方报价</a>
         : <>
           <p>{source === "backend" ? "必要核验已完成，确认后可准备我方报价。" : "必要核验已完成。签核后，可在收到买方答复时登记接受。"}</p>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="button" disabled={busy} onClick={() => advance("approve_quote")}>确认核验结果</Button>
-        <a href={`/twins/${dealId}`} className="text-sky-200 underline">查看核验详情</a>
-      </div></>}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button type="button" disabled={busy} onClick={() => advance("approve_quote")}>确认核验结果</Button>
+            <a href={`/twins/${dealId}`} className="text-sky-200 underline">查看核验详情</a>
+          </div>
+        </>}
     </div>}
     {current.phase === "awaiting_buyer" && (action !== "buyer"
       ? <Button type="button" onClick={() => setAction("buyer")}>记录买方接受</Button>
