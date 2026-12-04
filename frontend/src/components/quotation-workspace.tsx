@@ -403,7 +403,7 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
   return <>
     <section className={styles.workspace} aria-label="报价与交付">
       <ApprovalRow data={data} documents={deal.documents} sessionId={session?.user.id} displayName={session?.user.display_name} canApprove={canApprove} canConfirm={canConfirm} busy={localBusy !== null} onApprove={approveQuote} onConfirm={confirmBuyer} error={error} />
-      <details open={data.blockers.length > 0 ? true : undefined}>
+      <details className={styles.verificationDetails} open={data.blockers.length > 0 ? true : undefined}>
         <summary>{data.blockers.length ? `${data.blockers.length} 项待核验` : "查看核验详情"}</summary>
       <div className={frameStyles.frame}><div className={styles.masterDetail}>
         <section className={styles.taskPane} aria-label="报价核验任务">
