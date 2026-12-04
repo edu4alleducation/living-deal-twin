@@ -358,8 +358,10 @@ function ApprovalRow({ dealId, data, documents, sessionId, displayName, canAppro
     const documentId = order?.signed_quotation_document_id ?? order?.confirmation_document_id;
     const document = documents.find(item => item.id === documentId);
     return <section className={styles.approvalBar} aria-label="买方已接受">
-      <div><strong>{order ? "买方已接受" : "履约中"}</strong>{approvalMeta}</div>
-      {order && <span className={styles.approvalMeta}>买方接受日期 · {order.accepted_on ?? dateText(order.at)}</span>}
+      <div>
+        <strong>{order ? "买方已接受" : "履约中"}</strong>
+        {order?.accepted_on && <span className={styles.approvalMeta}>买方接受日期 · <time dateTime={order.accepted_on}>{order.accepted_on}</time></span>}
+      </div>
       {documentId && <a className={styles.button} href={`/api/v1/deals/${dealId}/documents/${documentId}/file`} target="_blank" rel="noreferrer">
         {order?.signed_quotation_document_id ? "查看买方已签署报价 PDF" : document?.title ?? "查看买方确认 PDF"}
       </a>}
