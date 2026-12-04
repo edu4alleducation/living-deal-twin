@@ -1,0 +1,48 @@
+en|English|Quotation|Buyer|Quote reference|Issue date|Valid through|Model / Description|Qty|Net unit price|Net amount|Net total|Delivery|Payment|Notes
+zh-Hans|简体中文|报价单|买方|报价编号|报价日期|有效期至|型号与配置|数量|未税单价|未税金额|未税合计|交货|付款|备注
+zh-Hant|繁體中文|報價單|買方|報價編號|報價日期|有效期至|型號與配置|數量|未稅單價|未稅金額|未稅合計|交貨|付款|備註
+de|Deutsch|Angebot|Käufer|Angebotsnummer|Angebotsdatum|Gültig bis|Modell / Beschreibung|Menge|Einzelpreis netto|Betrag netto|Summe netto|Lieferung|Zahlung|Hinweise
+fr|Français|Devis|Acheteur|Référence du devis|Date d’émission|Valable jusqu’au|Modèle / Description|Qté|Prix unitaire HT|Montant HT|Total HT|Livraison|Paiement|Remarques
+es|Español|Cotización|Comprador|N.º de cotización|Fecha de emisión|Válida hasta|Modelo / Descripción|Cant.|Precio unitario neto|Importe neto|Total neto|Entrega|Pago|Notas
+it|Italiano|Offerta|Acquirente|Numero offerta|Data di emissione|Valida fino al|Modello / Descrizione|Qtà|Prezzo unitario netto|Importo netto|Totale netto|Consegna|Pagamento|Note
+pt|Português|Proposta comercial|Comprador|N.º da proposta|Data de emissão|Válida até|Modelo / Descrição|Qtd.|Preço unitário líquido|Valor líquido|Total líquido|Entrega|Pagamento|Observações
+nl|Nederlands|Offerte|Koper|Offertenummer|Uitgiftedatum|Geldig tot|Model / Omschrijving|Aantal|Nettoprijs per stuk|Nettobedrag|Netto totaal|Levering|Betaling|Opmerkingen
+ca|Català|Pressupost|Comprador|Número de pressupost|Data d’emissió|Vàlid fins a|Model / Descripció|Quantitat|Preu unitari net|Import net|Total net|Lliurament|Pagament|Notes
+sq|Shqip|Ofertë|Blerësi|Numri i ofertës|Data e lëshimit|Vlen deri më|Modeli / Përshkrimi|Sasia|Çmimi për njësi|Vlera neto|Totali neto|Dorëzimi|Pagesa|Shënime
+hy|Հայերեն|Գնային առաջարկ|Գնորդ|Առաջարկի համար|Թողարկման ամսաթիվ|Վավեր է մինչև|Մոդել / Նկարագրություն|Քանակ|Միավորի գին|Զուտ գումար|Ընդամենը զուտ|Առաքում|Վճարում|Նշումներ
+az|Azərbaycanca|Qiymət təklifi|Alıcı|Təklif nömrəsi|Tərtib tarixi|Qüvvədədir|Model / Təsvir|Say|Xalis vahid qiyməti|Xalis məbləğ|Xalis cəmi|Çatdırılma|Ödəniş|Qeydlər
+bs|Bosanski|Ponuda|Kupac|Broj ponude|Datum izdavanja|Vrijedi do|Model / Opis|Kol.|Neto cijena po jedinici|Neto iznos|Ukupno neto|Isporuka|Plaćanje|Napomene
+bg|Български|Оферта|Купувач|Номер на офертата|Дата на издаване|Валидна до|Модел / Описание|К-во|Нетна ед. цена|Нетна стойност|Общо нето|Доставка|Плащане|Бележки
+ms|Bahasa Melayu|Sebut harga|Pembeli|No. sebut harga|Tarikh dikeluarkan|Sah hingga|Model / Perihalan|Kuantiti|Harga unit bersih|Amaun bersih|Jumlah bersih|Penghantaran|Bayaran|Catatan
+be|Беларуская|Камерцыйная прапанова|Пакупнік|Нумар прапановы|Дата выдачы|Сапраўдная да|Мадэль / Апісанне|Кольк.|Чыстая цана за адзінку|Чыстая сума|Агулам без падаткаў|Дастаўка|Аплата|Заўвагі
+el|Ελληνικά|Οικονομική προσφορά|Αγοραστής|Αριθμός προσφοράς|Ημερομηνία έκδοσης|Ισχύει μέχρι|Μοντέλο / Περιγραφή|Ποσ.|Καθαρή τιμή μονάδας|Καθαρό ποσό|Καθαρό σύνολο|Παράδοση|Πληρωμή|Σημειώσεις
+cs|Čeština|Cenová nabídka|Kupující|Číslo nabídky|Datum vystavení|Platí do|Model / Popis|Počet|Jedn. cena bez daně|Částka bez daně|Celkem bez daně|Dodání|Platba|Poznámky
+da|Dansk|Tilbud|Køber|Tilbudsnummer|Udstedelsesdato|Gyldigt til|Model / Beskrivelse|Antal|Nettoenhedspris|Nettobeløb|I alt netto|Levering|Betaling|Bemærkninger
+et|Eesti|Hinnapakkumine|Ostja|Pakkumise number|Väljastamise kuupäev|Kehtib kuni|Mudel / Kirjeldus|Kogus|Ühiku netohind|Netosumma|Kokku neto|Tarne|Makse|Märkused
+fi|Suomi|Tarjous|Ostaja|Tarjousnumero|Tarjouspäivä|Voimassa asti|Malli / Kuvaus|Määrä|Veroton yksikköhinta|Veroton summa|Yhteensä veroton|Toimitus|Maksu|Huomautukset
+ka|ქართული|ფასის შეთავაზება|მყიდველი|შეთავაზების ნომერი|გაცემის თარიღი|ძალაშია|მოდელი / აღწერა|რაოდ.|ერთეულის ფასი|წმინდა თანხა|ჯამი გადასახადის გარეშე|მიწოდება|გადახდა|შენიშვნები
+hr|Hrvatski|Ponuda|Kupac|Broj ponude|Datum izdavanja|Vrijedi do|Model / Opis|Kol.|Neto jedinična cijena|Neto iznos|Ukupno neto|Isporuka|Plaćanje|Napomene
+hu|Magyar|Árajánlat|Vevő|Ajánlatszám|Kiállítás dátuma|Érvényes|Modell / Leírás|Menny.|Nettó egységár|Nettó összeg|Nettó végösszeg|Szállítás|Fizetés|Megjegyzések
+id|Bahasa Indonesia|Penawaran harga|Pembeli|Nomor penawaran|Tanggal terbit|Berlaku sampai|Model / Deskripsi|Jumlah|Harga satuan neto|Nilai neto|Total neto|Pengiriman|Pembayaran|Catatan
+is|Íslenska|Verðtilboð|Kaupandi|Tilboðsnúmer|Útgáfudagur|Gildir til|Gerð / Lýsing|Magn|Nettó einingarverð|Nettó upphæð|Samtals nettó|Afhending|Greiðsla|Athugasemdir
+km|ភាសាខ្មែរ|សម្រង់តម្លៃ|អ្នកទិញ|លេខសម្រង់តម្លៃ|កាលបរិច្ឆេទចេញ|មានសុពលភាពដល់|ម៉ូដែល / ការពិពណ៌នា|ចំនួន|តម្លៃឯកតាសុទ្ធ|ចំនួនទឹកប្រាក់សុទ្ធ|សរុបសុទ្ធ|ការដឹកជញ្ជូន|ការទូទាត់|កំណត់សម្គាល់
+kk|Қазақша|Баға ұсынысы|Сатып алушы|Ұсыныс нөмірі|Шығарылған күні|Жарамды мерзімі|Модель / Сипаттама|Саны|Бірлік бағасы|Таза сома|Таза жиыны|Жеткізу|Төлем|Ескертпелер
+lo|ລາວ|ໃບສະເໜີລາຄາ|ຜູ້ຊື້|ເລກໃບສະເໜີ|ວັນທີອອກ|ໃຊ້ໄດ້ຮອດ|ຮຸ່ນ / ລາຍລະອຽດ|ຈຳນວນ|ລາຄາຕໍ່ໜ່ວຍ|ມູນຄ່າສຸດທິ|ລວມສຸດທິ|ການຈັດສົ່ງ|ການຊຳລະ|ໝາຍເຫດ
+lt|Lietuvių|Kainos pasiūlymas|Pirkėjas|Pasiūlymo numeris|Išdavimo data|Galioja iki|Modelis / Aprašymas|Kiekis|Vieneto kaina be mokesčių|Suma be mokesčių|Iš viso be mokesčių|Pristatymas|Mokėjimas|Pastabos
+lv|Latviešu|Cenas piedāvājums|Pircējs|Piedāvājuma numurs|Izdošanas datums|Derīgs līdz|Modelis / Apraksts|Daudzums|Vienības neto cena|Neto summa|Kopā neto|Piegāde|Maksājums|Piezīmes
+ro|Română|Ofertă de preț|Cumpărător|Număr ofertă|Data emiterii|Valabilă până la|Model / Descriere|Cant.|Preț unitar net|Valoare netă|Total net|Livrare|Plată|Observații
+sr-Latn|Srpski|Ponuda|Kupac|Broj ponude|Datum izdavanja|Važi do|Model / Opis|Kol.|Neto jedinična cena|Neto iznos|Ukupno neto|Isporuka|Plaćanje|Napomene
+mk|Македонски|Понуда|Купувач|Број на понуда|Датум на издавање|Важи до|Модел / Опис|Кол.|Нето единечна цена|Нето износ|Вкупно нето|Испорака|Плаќање|Забелешки
+my|မြန်မာ|ဈေးနှုန်းကမ်းလှမ်းလွှာ|ဝယ်သူ|ကမ်းလှမ်းလွှာအမှတ်|ထုတ်ပြန်သည့်နေ့|သက်တမ်းကုန်ရက်|မော်ဒယ် / ဖော်ပြချက်|အရေအတွက်|တစ်ယူနစ်ဈေးနှုန်း|အသားတင်ငွေ|စုစုပေါင်းအသားတင်ငွေ|ပို့ဆောင်မှု|ငွေပေးချေမှု|မှတ်ချက်
+mt|Malti|Kwotazzjoni|Xerrej|Numru tal-kwotazzjoni|Data tal-ħruġ|Valida sal-|Mudell / Deskrizzjoni|Kwantità|Prezz nett kull unità|Ammont nett|Total nett|Kunsinna|Ħlas|Noti
+nb|Norsk|Tilbud|Kjøper|Tilbudsnummer|Utstedelsesdato|Gyldig til|Modell / Beskrivelse|Antall|Netto enhetspris|Nettobeløp|Totalt netto|Levering|Betaling|Merknader
+fil|Filipino|Sipi ng presyo|Mamimili|Numero ng alok|Petsa ng paglabas|May bisa hanggang|Modelo / Paglalarawan|Dami|Netong presyo bawat yunit|Netong halaga|Kabuuang neto|Paghahatid|Pagbabayad|Mga tala
+pl|Polski|Oferta cenowa|Kupujący|Numer oferty|Data wystawienia|Ważna do|Model / Opis|Ilość|Cena jednostkowa netto|Wartość netto|Razem netto|Dostawa|Płatność|Uwagi
+ru|Русский|Коммерческое предложение|Покупатель|Номер предложения|Дата выпуска|Действует до|Модель / Описание|Кол-во|Цена за ед. без налога|Сумма без налога|Итого без налога|Поставка|Оплата|Примечания
+sv|Svenska|Offert|Köpare|Offertnummer|Utfärdandedatum|Giltig till|Modell / Beskrivning|Antal|Nettoenhetspris|Nettobelopp|Totalt netto|Leverans|Betalning|Anmärkningar
+sl|Slovenščina|Ponudba|Kupec|Številka ponudbe|Datum izdaje|Velja do|Model / Opis|Kol.|Neto cena na enoto|Neto znesek|Skupaj neto|Dobava|Plačilo|Opombe
+sk|Slovenčina|Cenová ponuka|Kupujúci|Číslo ponuky|Dátum vystavenia|Platí do|Model / Opis|Počet|Jedn. cena bez dane|Suma bez dane|Spolu bez dane|Dodanie|Platba|Poznámky
+th|ไทย|ใบเสนอราคา|ผู้ซื้อ|เลขที่ใบเสนอราคา|วันที่ออก|มีผลถึง|รุ่น / รายละเอียด|จำนวน|ราคาสุทธิต่อหน่วย|ยอดสุทธิ|รวมสุทธิ|การส่งมอบ|การชำระเงิน|หมายเหตุ
+tr|Türkçe|Fiyat teklifi|Alıcı|Teklif numarası|Düzenleme tarihi|Geçerlilik tarihi|Model / Açıklama|Adet|Net birim fiyat|Net tutar|Net toplam|Teslimat|Ödeme|Notlar
+uk|Українська|Комерційна пропозиція|Покупець|Номер пропозиції|Дата видачі|Дійсна до|Модель / Опис|Кіл-ть|Ціна за одиницю без податку|Сума без податку|Разом без податку|Доставка|Оплата|Примітки
+vi|Tiếng Việt|Báo giá|Bên mua|Số báo giá|Ngày phát hành|Hiệu lực đến|Mẫu / Mô tả|SL|Đơn giá chưa thuế|Thành tiền chưa thuế|Tổng chưa thuế|Giao hàng|Thanh toán|Ghi chú

@@ -81,7 +81,7 @@
 .detailNav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
 .embedded .heading { padding-inline-end: 3rem; }
 .detailNav button { padding: 8px 0 10px; color: #aeb8c8; border-bottom: 2px solid transparent; font-size: 15px; }
-.detailNav button[aria-current="page"] { color: #edf3ff; border-color: #078aff; }
+.detailNav button[aria-current="step"] { color: #edf3ff; border-color: #078aff; }
 .detailNav button:focus-visible { outline: 2px solid #078aff; outline-offset: 3px; }
 .tool:disabled {
   opacity: .4;
@@ -225,3 +225,9 @@
   .overviewPage:not(.embedded) > .tabContent { overflow: visible; padding-top: 12px; }
   .overviewPage.embedded > .tabContent { scrollbar-width: none; }
 }
+
+
+.headingActions { margin-inline-start: auto; }
+.headingActions button[aria-pressed="true"] { border-color: #4397de; color: #ecf7ff; }
+.detailNav button:disabled { color: #758398; cursor: default; }
+.verificationActions { margin-top: 20px; }

@@ -300,6 +300,25 @@ const uncachedProductApi = {
         const result = await request<Schemas["DealDetail"] | DealDetail>('/deals/' + id(dealId) + '?include_activity=false');
         return source === "backend" ? backendDeal(result as Schemas["DealDetail"]) : result as DealDetail;
     },
+    getQuoteCatalogue: (companyId: string) => request<Schemas["Catalogue"]>(`/companies/${id(companyId)}/quote-catalogue`),
+    saveQuotePrice: (companyId: string, body: Schemas["PriceChange"]) =>
+        request<Schemas["Catalogue"]>(`/companies/${id(companyId)}/quote-catalogue/price`, json("PUT", body)),
+    saveQuoteLogo: (companyId: string, revision: string, file: File) => {
+        const body = new FormData();
+        body.set("revision", revision);
+        body.set("file", file);
+        return request<Schemas["Catalogue"]>(`/companies/${id(companyId)}/quote-catalogue/logo`, { method: "PUT", body });
+    },
+    getSellerQuote: (dealId: string) => request<Schemas["SalesOffer"]>(`/deals/${id(dealId)}/seller-quote`),
+    saveSellerQuote: (dealId: string, body: Schemas["SaveSalesQuote"]) =>
+        request<Schemas["SalesOffer"]>(`/deals/${id(dealId)}/seller-quote`, json("PUT", body)),
+    verifySellerQuoteChecks: (dealId: string, revision: number) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/seller-quote/verify`, json("POST", { base_revision: revision })),
+    issueSellerQuote: (dealId: string, revision: number) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/seller-quote/issue`, json("POST", { base_revision: revision })),
+    approveExternalQuote: (dealId: string, revision: number, documentId: string) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/seller-quote/external`,
+            json("POST", { base_revision: revision, document_id: documentId })),
     getDelivery: (dealId: string) => request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`),
     getHomeAttention(dealIds: string[]) {
         const params = new URLSearchParams(dealIds.map(dealId => ["deal_ids", dealId]));

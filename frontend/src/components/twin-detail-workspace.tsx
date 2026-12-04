@@ -15,6 +15,7 @@ import type { Action, Claim, DealDetail, Evidence, Job, Requirement, Requirement
 import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, stageLabel, StatusPill } from "@/components/ui";
 
 import { DeliveryStage } from "@/components/delivery-stage";
+import { SellerQuoteBuilder } from "@/components/seller-quote-builder";
 import { QuotationWorkspace } from "@/components/quotation-workspace";
 import { InspectionScheduleDrawer } from "@/components/inspection-schedule-drawer";
 import { DeliveryCompletion } from "@/components/delivery-completion";
@@ -58,6 +59,8 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
   return <WorkspaceShell active="/twins" variant="twin-detail"><TwinDetailContent key={props.dealId} {...props} /></WorkspaceShell>;
 }
 
+type WorkflowTab = "overview" | "commercial" | "quote" | "buyer" | "delivery" | "activity";
+
 export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialRelease, embedded = false, onInspectionReport, onReturnToChat }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void; onReturnToChat?: () => void }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
@@ -69,20 +72,26 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const [error, setError] = useState<string | null>(null);
   const [reloadToken, setReloadToken] = useState(0);
   const [selectedPanel, setPanel] = useState<TwinPanel | null>(initialPanel ?? null);
-  const [activeTab, setActiveTab] = useState<"overview" | "commercial" | "activity">(initialWorkflow || initialDelivery ? "commercial" : "overview");
+  const [activeTab, setActiveTab] = useState<WorkflowTab>(initialWorkflow || initialDelivery ? "commercial" : "overview");
   const deliveryCase = useDeliveryCase(dealId, deal?.revision, true);
-  const ongoing = !deal?.delivery_completed && (deliveryCase.data?.phase === "ongoing" || deal?.commercial_stage === "won");
+  const delivery = deliveryCase.data;
+  const ongoing = !deal?.delivery_completed && (delivery?.phase === "ongoing" || deal?.commercial_stage === "won");
+  const deliveryReached = ongoing || deal?.delivery_completed || delivery?.phase === "completed";
+  const quoteReached = Boolean(delivery?.record.quotation_verified || delivery?.record.quote || deliveryReached);
+  const buyerReached = delivery?.phase === "awaiting_buyer" || Boolean(deliveryReached);
+  const currentTab = activeTab === "commercial"
+    ? deliveryReached ? "delivery" : buyerReached ? "buyer" : quoteReached ? "quote" : "overview"
+    : activeTab;
   const [history, setHistory] = useState<{ items: DealDetail["activity"]; next_cursor: string | null } | null>(() => peekApiRead("getActivity", dealId) ?? null);
   const [historyLoading, setHistoryLoading] = useState(() => !peekApiRead("getActivity", dealId));
   const [historyError, setHistoryError] = useState<string | null>(null);
   const [historyAttempt, setHistoryAttempt] = useState(0);
   const historyRequest = useRef(0);
-  const { schedule, setSchedule, error: scheduleError, retry: retrySchedule } = useSchedule((activeTab === "commercial" || activeTab === "activity") && ongoing);
+  const { schedule, setSchedule, error: scheduleError, retry: retrySchedule } = useSchedule((currentTab === "delivery" || currentTab === "activity") && ongoing);
   const [selectedRelease, setSelectedRelease] = useState(initialRelease);
   const deliveryOrders = schedule?.orders.filter(order => order.deal_id === dealId) ?? [];
   const currentOrder = deliveryOrders.find(order => order.release_number === selectedRelease) ?? deliveryOrders[0];
   const panel = selectedPanel ?? "evidence";
-  const currentTab = activeTab;
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [job, setJob] = useState<Job | null>(null);
   const [claims, setClaims] = useState<Claim[]>([]);
@@ -113,7 +122,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   }, []);
   useEffect(() => {
     if (tabBodyRef.current) tabBodyRef.current.scrollTop = 0;
-  }, [activeTab]);
+  }, [currentTab]);
 
   useEffect(() => {
     let cancelled = false;
@@ -477,7 +486,26 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   if (!deal) return <EmptyState icon="grid" title="Twin 不存在或已移除" description="返回 Twins 列表，打开工作区中仍可访问的机会。" action={<Link href="/twins"><Button>返回 Twins</Button></Link>} />;
 
   const companyBack = returnCompanyId && deal.parties.some(party => party.company_id === returnCompanyId) ? `/companies/${returnCompanyId}` : null;
-  const nextStep = getDetailNextStep(deal, deliveryCase.data, currentOrder);
+  const nextStep = getDetailNextStep(deal, delivery, currentOrder);
+  const canWrite = deal.status === "active" && Boolean(sessionState.session?.capabilities.includes("deal_write"));
+  const canUpload = canWrite && deal.allowed_commands.includes("upload_evidence") &&
+    Boolean(sessionState.session?.capabilities.includes("evidence_upload"));
+  const workflowSteps = [
+    { id: "overview", title: "核验与证据", reached: true },
+    { id: "quote", title: "我方报价", reached: quoteReached },
+    { id: "buyer", title: "买方确认", reached: buyerReached },
+    { id: "delivery", title: "交付", reached: deliveryReached },
+  ] as const;
+  const quoteWorkspace = (mode: "verification" | "buyer") => <QuotationWorkspace key={mode}
+    deal={deal} state={deliveryCase} readOnly={deal.status === "archived"} mode={mode}
+    onEvidence={id => { void openEvidence(id); }} onTransition={phase => {
+      if (mode === "buyer" && phase === "ongoing") setActiveTab("delivery");
+      void loadDeal();
+    }}
+    onQuoteReady={() => setActiveTab(nativeEvidence ? "quote" : "buyer")}
+    onUploadAcceptance={() => beginUpload()}
+    onReviewRequirement={reviewRequirement} onUploadRequirement={id => beginUpload(undefined, false, id)}
+    busyAction={busyAction} job={job} />;
 
 
   return <div className={[styles.page, embedded ? styles.embedded : "", currentTab === "overview" ? styles.overviewPage : ""].filter(Boolean).join(" ")}>
@@ -493,12 +521,16 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       <h1>{deal.title}</h1>
       <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
       {(deal.delivery_completed || deal.status === "archived") && <DeliveryArchiveAction deal={deal} onUpdate={setDeal} />}
+      <div className={styles.headingActions}>
+        <button type="button" className={styles.tool} aria-pressed={currentTab === "activity"}
+          onClick={() => setActiveTab(currentTab === "activity" ? "commercial" : "activity")}><Icon name="activity" size={15} />活动记录</button>
+      </div>
       <TwinCounterparty deal={deal} />
     </header>
-    <nav className={styles.detailNav} aria-label="商机详情">
-      <button type="button" aria-current={currentTab === "overview" ? "page" : undefined} onClick={() => setActiveTab("overview")}>概览</button>
-      <button type="button" aria-current={currentTab === "commercial" ? "page" : undefined} onClick={() => setActiveTab("commercial")}>报价与交付</button>
-      <button type="button" aria-current={currentTab === "activity" ? "page" : undefined} onClick={() => setActiveTab("activity")}>商机进展</button>
+    <nav className={styles.detailNav} aria-label="商机流程">
+      {workflowSteps.map(step => <button key={step.id} type="button" disabled={!step.reached}
+        aria-current={currentTab === step.id ? "step" : undefined}
+        onClick={() => setActiveTab(step.id)}>{step.title}</button>)}
     </nav>
     <div ref={tabBodyRef} className={styles.tabContent} data-twin-tab-content data-current-tab={currentTab}>
     {feishuUpload ? <div className={styles.notice}>
@@ -511,7 +543,8 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       </Button>
     </div> : null}
     {error ? <div className={styles.notice} role="alert"><span>{error}</span><Button tone="quiet" onClick={() => { setLoading(true); setReloadToken(value => value + 1); }}>刷新 Twin</Button></div> : null}
-    {currentTab === "overview" ? <TwinOverview
+    {currentTab === "overview" ? <>
+    <TwinOverview
       deal={deal}
       selected={panel === "actions" || panel === "activity" ? "evidence" : panel}
       counts={getTwinOverviewCounts(deal, deliveryCase.data?.packet)}
@@ -541,8 +574,21 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
             <ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} />
           </div> : null}
         />
-    </TwinOverview> : null}
-    {currentTab === "commercial" ? <section className={styles.deliveryContent} aria-label="报价与交付">
+    </TwinOverview>
+    <div className={styles.verificationActions}>
+      {delivery ? quoteWorkspace("verification") : deliveryCase.error ? <ErrorState message={deliveryCase.error} onRetry={deliveryCase.retry} /> : null}
+    </div>
+    </> : null}
+    {currentTab === "quote" && delivery ? <section className={styles.deliveryContent} aria-label="我方报价">
+      <SellerQuoteBuilder deal={deal} data={delivery} canEdit={nativeEvidence && canWrite && !deliveryReached &&
+        delivery.phase !== "rejected" && !delivery.blockers.length}
+        onUpdate={result => { deliveryCase.setData(result); setActiveTab("buyer"); void loadDeal(); }}
+        onDraftSaved={() => { void loadDeal(); }}
+        onUpload={canUpload ? () => beginUpload() : undefined} />
+      {delivery.blockers.length > 0 && <Button tone="quiet" onClick={() => setActiveTab("overview")}>返回核验与证据</Button>}
+    </section> : null}
+    {currentTab === "buyer" && delivery ? <section className={styles.deliveryContent}>{quoteWorkspace("buyer")}</section> : null}
+    {currentTab === "delivery" ? <section className={styles.deliveryContent} aria-label="交付">
       {ongoing ? <>
         {deliveryOrders.length > 1 ? <div className="flex flex-wrap gap-2" role="group" aria-label="交付批次">
           {deliveryOrders.map(order => <Button key={order.release_number}
@@ -588,9 +634,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
             onEvidence={id => { void openEvidence(id); }} state={deliveryCase} onTransition={() => { void loadDeal(); }} />
             <RecordedDelivery record={deliveryCase.data.record} onEvidence={id => { void openEvidence(id); }} />
           </>
-          : deliveryCase.data ? <QuotationWorkspace key={deal.id} deal={deal} state={deliveryCase} readOnly={deal.status === "archived"}
-            onEvidence={id => { void openEvidence(id); }} onTransition={() => { void loadDeal(); }}
-            onReviewRequirement={reviewRequirement} onUploadRequirement={id => beginUpload(undefined, false, id)} busyAction={busyAction} job={job} /> : null}
+          : null}
       </> : null}
     </section> : null}
     {currentTab === "activity" ? <DealProgress

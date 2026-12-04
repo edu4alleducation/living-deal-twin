@@ -420,6 +420,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/companies/{company_id}/quote-catalogue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Company Catalogue */
+        get: operations["company_catalogue_api_v1_companies__company_id__quote_catalogue_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companies/{company_id}/quote-catalogue/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Company Logo */
+        get: operations["company_logo_api_v1_companies__company_id__quote_catalogue_logo_get"];
+        /** Update Company Logo */
+        put: operations["update_company_logo_api_v1_companies__company_id__quote_catalogue_logo_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/companies/{company_id}/quote-catalogue/price": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Company Price */
+        put: operations["update_company_price_api_v1_companies__company_id__quote_catalogue_price_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/compliance/library/filters": {
         parameters: {
             query?: never;
@@ -1134,6 +1186,92 @@ export interface paths {
         put?: never;
         /** Screen Deal */
         post: operations["screen_deal_api_v1_deals__deal_id__screen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/seller-quote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Seller Quote */
+        get: operations["get_seller_quote_api_v1_deals__deal_id__seller_quote_get"];
+        /** Update Quote Draft */
+        put: operations["update_quote_draft_api_v1_deals__deal_id__seller_quote_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/seller-quote/external": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve Uploaded Quote */
+        post: operations["approve_uploaded_quote_api_v1_deals__deal_id__seller_quote_external_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/seller-quote/issue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issue Quote */
+        post: operations["issue_quote_api_v1_deals__deal_id__seller_quote_issue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/seller-quote/preview/{language}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Quote */
+        get: operations["preview_quote_api_v1_deals__deal_id__seller_quote_preview__language__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/seller-quote/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Quote Checks */
+        post: operations["verify_quote_checks_api_v1_deals__deal_id__seller_quote_verify_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2096,6 +2234,16 @@ export interface components {
             /** Title */
             title?: string | null;
         };
+        /** ApproveExternalQuote */
+        ApproveExternalQuote: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Document Id
+             * Format: uuid
+             */
+            document_id: string;
+        };
         /** Assignment */
         Assignment: {
             freight: components["schemas"]["Freight"];
@@ -2192,6 +2340,13 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_update_company_logo_api_v1_companies__company_id__quote_catalogue_logo_put */
+        Body_update_company_logo_api_v1_companies__company_id__quote_catalogue_logo_put: {
+            /** File */
+            file: string;
+            /** Revision */
+            revision: string;
+        };
         /** Body_upload_document_api_v1_deals__deal_id__documents_post */
         Body_upload_document_api_v1_deals__deal_id__documents_post: {
             /** Base Revision */
@@ -2263,6 +2418,21 @@ export interface components {
             previous_slots: components["schemas"]["TestSlot"][];
             /** Slots */
             slots: components["schemas"]["TestSlot"][];
+        };
+        /** Catalogue */
+        Catalogue: {
+            /** Default Logo */
+            default_logo: boolean;
+            /** Has Logo */
+            has_logo: boolean;
+            /** Markets */
+            markets: components["schemas"]["Market"][];
+            /** Products */
+            products: components["schemas"]["ProductPrices"][];
+            /** Revision */
+            revision: string;
+            /** Seeded */
+            seeded: boolean;
         };
         /** ChangedCheck */
         ChangedCheck: {
@@ -3061,11 +3231,14 @@ export interface components {
             automatic_from?: string | null;
             completion?: components["schemas"]["CompletionReceipt"] | null;
             disruption?: components["schemas"]["Disruption"] | null;
+            /** External Quote Document Id */
+            external_quote_document_id?: string | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
             latest_update?: components["schemas"]["Receipt"] | null;
             /** Onsite Restorations */
             onsite_restorations?: components["schemas"]["OnsiteRestoration"][];
             order?: components["schemas"]["BuyerAcceptanceReceipt"] | null;
+            quotation_verified?: components["schemas"]["Receipt"] | null;
             quote?: components["schemas"]["Receipt"] | null;
             /** Quote History */
             quote_history?: components["schemas"]["QuotePacket"][];
@@ -3074,6 +3247,9 @@ export interface components {
             releases?: components["schemas"]["DeliveryRelease"][];
             /** Reschedules */
             reschedules?: components["schemas"]["Reschedule"][];
+            sales_draft?: components["schemas"]["SalesDraft"] | null;
+            /** Sales Offers */
+            sales_offers?: components["schemas"]["SalesIssue"][];
             /** Schedule Change */
             schedule_change?: {
                 [key: string]: unknown;
@@ -3734,6 +3910,19 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** Market */
+        Market: {
+            /** Code */
+            code: string;
+            /** Currency */
+            currency: string;
+            /** Names */
+            names: string[];
+            /** Prices */
+            prices: {
+                [key: string]: number;
+            };
+        };
         /** MarketExcerpt */
         MarketExcerpt: {
             /** Page */
@@ -3904,6 +4093,29 @@ export interface components {
             /** Units */
             units: number;
         };
+        /** PriceChange */
+        PriceChange: {
+            /** Currency */
+            currency: string;
+            /** Market */
+            market: string;
+            /**
+             * Product Id
+             * Format: uuid
+             */
+            product_id: string;
+            /** Revision */
+            revision: string;
+            /** Unit Price */
+            unit_price: number | string;
+        };
+        /** PriceChangeValue */
+        PriceChangeValue: {
+            /** Currency */
+            currency: string;
+            /** Unit Price */
+            unit_price: string;
+        };
         /** ProductAttribute */
         ProductAttribute: {
             /** Name */
@@ -3936,6 +4148,22 @@ export interface components {
             product_id: string;
             /** Version */
             version: number;
+        };
+        /** ProductPrices */
+        ProductPrices: {
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /** Name */
+            name: string;
+            /** Overrides */
+            overrides?: {
+                [key: string]: components["schemas"]["PriceChangeValue"];
+            };
+            /** Sku */
+            sku: string;
         };
         /** ProductReview */
         ProductReview: {
@@ -4500,6 +4728,171 @@ export interface components {
             finding_id: string;
             /** Reason */
             reason: string;
+        };
+        /** SalesDraft */
+        SalesDraft: {
+            /** Catalogue Revision */
+            catalogue_revision: string;
+            terms: components["schemas"]["SalesTerms-Output"];
+        };
+        /** SalesIssue */
+        SalesIssue: {
+            /** Documents */
+            documents: {
+                [key: string]: string;
+            };
+            /**
+             * Issued At
+             * Format: date-time
+             */
+            issued_at: string;
+            /** Number */
+            number: number;
+            /** Reference */
+            reference: string;
+            terms: components["schemas"]["SalesTerms-Output"];
+            /**
+             * Valid To
+             * Format: date
+             */
+            valid_to: string;
+        };
+        /** SalesLine */
+        "SalesLine-Input": {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /** Unit Price */
+            unit_price?: number | string | null;
+        };
+        /** SalesLine */
+        "SalesLine-Output": {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /** Unit Price */
+            unit_price?: string | null;
+        };
+        /** SalesOffer */
+        SalesOffer: {
+            /** Base Revision */
+            base_revision: number;
+            /** Buyer */
+            buyer: string;
+            /** Catalogue */
+            catalogue: {
+                [key: string]: {
+                    [key: string]: {
+                        [key: string]: string;
+                    };
+                };
+            };
+            /** Default Languages By Market */
+            default_languages_by_market: {
+                [key: string]: string[];
+            };
+            defaults: components["schemas"]["SalesTerms-Output"];
+            draft: components["schemas"]["SalesDraft"] | null;
+            /** Next Number */
+            next_number: number;
+            /** Offers */
+            offers: components["schemas"]["SalesIssue"][];
+            /** Reference */
+            reference: string;
+            /** Seller */
+            seller: string;
+            /** Supported Languages */
+            supported_languages: string[];
+        };
+        /** SalesTerms */
+        "SalesTerms-Input": {
+            /** Currency */
+            currency?: string | null;
+            /**
+             * Delivery Place
+             * @default
+             */
+            delivery_place: string;
+            /**
+             * Delivery Term
+             * @default DAP
+             * @enum {string}
+             */
+            delivery_term: "EXW" | "FCA" | "CPT" | "CIP" | "DAP" | "DPU" | "DDP" | "FAS" | "FOB" | "CFR" | "CIF";
+            /**
+             * Deposit Percent
+             * @default 30
+             */
+            deposit_percent: number;
+            /** Languages */
+            languages: string[];
+            /** Lines */
+            lines?: components["schemas"]["SalesLine-Input"][];
+            /** Market */
+            market?: string | null;
+            /** Notes */
+            notes?: {
+                [key: string]: string;
+            };
+            /**
+             * Validity Days
+             * @default 14
+             */
+            validity_days: number;
+        };
+        /** SalesTerms */
+        "SalesTerms-Output": {
+            /** Currency */
+            currency?: string | null;
+            /**
+             * Delivery Place
+             * @default
+             */
+            delivery_place: string;
+            /**
+             * Delivery Term
+             * @default DAP
+             * @enum {string}
+             */
+            delivery_term: "EXW" | "FCA" | "CPT" | "CIP" | "DAP" | "DPU" | "DDP" | "FAS" | "FOB" | "CFR" | "CIF";
+            /**
+             * Deposit Percent
+             * @default 30
+             */
+            deposit_percent: number;
+            /** Languages */
+            languages: string[];
+            /** Lines */
+            lines?: components["schemas"]["SalesLine-Output"][];
+            /** Market */
+            market?: string | null;
+            /** Notes */
+            notes?: {
+                [key: string]: string;
+            };
+            /**
+             * Validity Days
+             * @default 14
+             */
+            validity_days: number;
+        };
+        /** SaveSalesQuote */
+        SaveSalesQuote: {
+            /** Base Revision */
+            base_revision: number;
+            terms: components["schemas"]["SalesTerms-Input"];
         };
         /** SavedConversation */
         SavedConversation: {
@@ -6102,6 +6495,152 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    company_catalogue_api_v1_companies__company_id__quote_catalogue_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalogue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    company_logo_api_v1_companies__company_id__quote_catalogue_logo_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_company_logo_api_v1_companies__company_id__quote_catalogue_logo_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_update_company_logo_api_v1_companies__company_id__quote_catalogue_logo_put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalogue"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_company_price_api_v1_companies__company_id__quote_catalogue_price_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                company_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PriceChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Catalogue"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -8644,6 +9183,231 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_seller_quote_api_v1_deals__deal_id__seller_quote_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesOffer"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_quote_draft_api_v1_deals__deal_id__seller_quote_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveSalesQuote"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SalesOffer"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    approve_uploaded_quote_api_v1_deals__deal_id__seller_quote_external_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveExternalQuote"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    issue_quote_api_v1_deals__deal_id__seller_quote_issue_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_quote_api_v1_deals__deal_id__seller_quote_preview__language__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                language: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_quote_checks_api_v1_deals__deal_id__seller_quote_verify_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

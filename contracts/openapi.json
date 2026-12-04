@@ -451,6 +451,27 @@
         "title": "Approval",
         "type": "object"
       },
+      "ApproveExternalQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "document_id": {
+            "format": "uuid",
+            "title": "Document Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_revision",
+          "document_id"
+        ],
+        "title": "ApproveExternalQuote",
+        "type": "object"
+      },
       "Assignment": {
         "additionalProperties": false,
         "properties": {
@@ -676,6 +697,25 @@
           "base_revision"
         ],
         "title": "Body_submit_trade_evidence_api_v1_deals__deal_id__delivery_trade__check__evidence_post",
+        "type": "object"
+      },
+      "Body_update_company_logo_api_v1_companies__company_id__quote_catalogue_logo_put": {
+        "properties": {
+          "file": {
+            "contentMediaType": "application/octet-stream",
+            "title": "File",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "file"
+        ],
+        "title": "Body_update_company_logo_api_v1_companies__company_id__quote_catalogue_logo_put",
         "type": "object"
       },
       "Body_upload_document_api_v1_deals__deal_id__documents_post": {
@@ -913,6 +953,51 @@
           "previous_slots"
         ],
         "title": "CalendarEdit",
+        "type": "object"
+      },
+      "Catalogue": {
+        "additionalProperties": false,
+        "properties": {
+          "default_logo": {
+            "title": "Default Logo",
+            "type": "boolean"
+          },
+          "has_logo": {
+            "title": "Has Logo",
+            "type": "boolean"
+          },
+          "markets": {
+            "items": {
+              "$ref": "#/components/schemas/Market"
+            },
+            "title": "Markets",
+            "type": "array"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/ProductPrices"
+            },
+            "title": "Products",
+            "type": "array"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "seeded": {
+            "title": "Seeded",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revision",
+          "markets",
+          "products",
+          "has_logo",
+          "default_logo",
+          "seeded"
+        ],
+        "title": "Catalogue",
         "type": "object"
       },
       "ChangedCheck": {
@@ -3448,6 +3533,18 @@
               }
             ]
           },
+          "external_quote_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Quote Document Id"
+          },
           "inputs": {
             "anyOf": [
               {
@@ -3479,6 +3576,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/BuyerAcceptanceReceipt"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quotation_verified": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Receipt"
               },
               {
                 "type": "null"
@@ -3524,6 +3631,23 @@
               "$ref": "#/components/schemas/Reschedule"
             },
             "title": "Reschedules",
+            "type": "array"
+          },
+          "sales_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalesDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sales_offers": {
+            "items": {
+              "$ref": "#/components/schemas/SalesIssue"
+            },
+            "title": "Sales Offers",
             "type": "array"
           },
           "schedule_change": {
@@ -5473,6 +5597,41 @@
         "title": "ManualLead",
         "type": "object"
       },
+      "Market": {
+        "additionalProperties": false,
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Names",
+            "type": "array"
+          },
+          "prices": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Prices",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code",
+          "names",
+          "currency",
+          "prices"
+        ],
+        "title": "Market",
+        "type": "object"
+      },
       "MarketExcerpt": {
         "additionalProperties": false,
         "properties": {
@@ -6050,6 +6209,71 @@
         "title": "PdfReferenceProposal",
         "type": "object"
       },
+      "PriceChange": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "market": {
+            "pattern": "^[A-Z]{2}$",
+            "title": "Market",
+            "type": "string"
+          },
+          "product_id": {
+            "format": "uuid",
+            "title": "Product Id",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "required": [
+          "revision",
+          "product_id",
+          "market",
+          "currency",
+          "unit_price"
+        ],
+        "title": "PriceChange",
+        "type": "object"
+      },
+      "PriceChangeValue": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "pattern": "^[A-Z]{3}$",
+            "title": "Currency",
+            "type": "string"
+          },
+          "unit_price": {
+            "title": "Unit Price",
+            "type": "string"
+          }
+        },
+        "required": [
+          "currency",
+          "unit_price"
+        ],
+        "title": "PriceChangeValue",
+        "type": "object"
+      },
       "ProductAttribute": {
         "additionalProperties": false,
         "properties": {
@@ -6121,6 +6345,38 @@
           "created_at"
         ],
         "title": "ProductDocumentVersion",
+        "type": "object"
+      },
+      "ProductPrices": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "overrides": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PriceChangeValue"
+            },
+            "title": "Overrides",
+            "type": "object"
+          },
+          "sku": {
+            "title": "Sku",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "sku",
+          "name"
+        ],
+        "title": "ProductPrices",
         "type": "object"
       },
       "ProductReview": {
@@ -7926,6 +8182,467 @@
           "reason"
         ],
         "title": "RiskDecision",
+        "type": "object"
+      },
+      "SalesDraft": {
+        "additionalProperties": false,
+        "properties": {
+          "catalogue_revision": {
+            "title": "Catalogue Revision",
+            "type": "string"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/SalesTerms-Output"
+          }
+        },
+        "required": [
+          "terms",
+          "catalogue_revision"
+        ],
+        "title": "SalesDraft",
+        "type": "object"
+      },
+      "SalesIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "documents": {
+            "patternProperties": {
+              "^[a-z]{2,3}(?:-[A-Za-z]{4})?$": {
+                "format": "uuid",
+                "type": "string"
+              }
+            },
+            "title": "Documents",
+            "type": "object"
+          },
+          "issued_at": {
+            "format": "date-time",
+            "title": "Issued At",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/SalesTerms-Output"
+          },
+          "valid_to": {
+            "format": "date",
+            "title": "Valid To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "number",
+          "issued_at",
+          "valid_to",
+          "terms",
+          "documents"
+        ],
+        "title": "SalesIssue",
+        "type": "object"
+      },
+      "SalesLine-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Description",
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 9999999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Sku",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "required": [
+          "sku",
+          "quantity"
+        ],
+        "title": "SalesLine",
+        "type": "object"
+      },
+      "SalesLine-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Description",
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 9999999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Sku",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "required": [
+          "sku",
+          "quantity"
+        ],
+        "title": "SalesLine",
+        "type": "object"
+      },
+      "SalesOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "buyer": {
+            "title": "Buyer",
+            "type": "string"
+          },
+          "catalogue": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              "type": "object"
+            },
+            "title": "Catalogue",
+            "type": "object"
+          },
+          "default_languages_by_market": {
+            "additionalProperties": {
+              "items": {
+                "pattern": "^[a-z]{2,3}(?:-[A-Za-z]{4})?$",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "title": "Default Languages By Market",
+            "type": "object"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/SalesTerms-Output"
+          },
+          "draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SalesDraft"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_number": {
+            "title": "Next Number",
+            "type": "integer"
+          },
+          "offers": {
+            "items": {
+              "$ref": "#/components/schemas/SalesIssue"
+            },
+            "title": "Offers",
+            "type": "array"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          },
+          "seller": {
+            "title": "Seller",
+            "type": "string"
+          },
+          "supported_languages": {
+            "items": {
+              "pattern": "^[a-z]{2,3}(?:-[A-Za-z]{4})?$",
+              "type": "string"
+            },
+            "title": "Supported Languages",
+            "type": "array"
+          }
+        },
+        "required": [
+          "base_revision",
+          "buyer",
+          "seller",
+          "reference",
+          "next_number",
+          "draft",
+          "defaults",
+          "offers",
+          "supported_languages",
+          "catalogue",
+          "default_languages_by_market"
+        ],
+        "title": "SalesOffer",
+        "type": "object"
+      },
+      "SalesTerms-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "delivery_place": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Delivery Place",
+            "type": "string"
+          },
+          "delivery_term": {
+            "default": "DAP",
+            "enum": [
+              "EXW",
+              "FCA",
+              "CPT",
+              "CIP",
+              "DAP",
+              "DPU",
+              "DDP",
+              "FAS",
+              "FOB",
+              "CFR",
+              "CIF"
+            ],
+            "title": "Delivery Term",
+            "type": "string"
+          },
+          "deposit_percent": {
+            "default": 30,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Deposit Percent",
+            "type": "integer"
+          },
+          "languages": {
+            "items": {
+              "pattern": "^[a-z]{2,3}(?:-[A-Za-z]{4})?$",
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Languages",
+            "type": "array"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SalesLine-Input"
+            },
+            "maxItems": 12,
+            "title": "Lines",
+            "type": "array"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "notes": {
+            "maxProperties": 12,
+            "patternProperties": {
+              "^[a-z]{2,3}(?:-[A-Za-z]{4})?$": {
+                "maxLength": 700,
+                "type": "string"
+              }
+            },
+            "title": "Notes",
+            "type": "object"
+          },
+          "validity_days": {
+            "default": 14,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Validity Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "languages"
+        ],
+        "title": "SalesTerms",
+        "type": "object"
+      },
+      "SalesTerms-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "delivery_place": {
+            "default": "",
+            "maxLength": 240,
+            "title": "Delivery Place",
+            "type": "string"
+          },
+          "delivery_term": {
+            "default": "DAP",
+            "enum": [
+              "EXW",
+              "FCA",
+              "CPT",
+              "CIP",
+              "DAP",
+              "DPU",
+              "DDP",
+              "FAS",
+              "FOB",
+              "CFR",
+              "CIF"
+            ],
+            "title": "Delivery Term",
+            "type": "string"
+          },
+          "deposit_percent": {
+            "default": 30,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Deposit Percent",
+            "type": "integer"
+          },
+          "languages": {
+            "items": {
+              "pattern": "^[a-z]{2,3}(?:-[A-Za-z]{4})?$",
+              "type": "string"
+            },
+            "maxItems": 12,
+            "minItems": 1,
+            "title": "Languages",
+            "type": "array"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/SalesLine-Output"
+            },
+            "maxItems": 12,
+            "title": "Lines",
+            "type": "array"
+          },
+          "market": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{2}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market"
+          },
+          "notes": {
+            "maxProperties": 12,
+            "patternProperties": {
+              "^[a-z]{2,3}(?:-[A-Za-z]{4})?$": {
+                "maxLength": 700,
+                "type": "string"
+              }
+            },
+            "title": "Notes",
+            "type": "object"
+          },
+          "validity_days": {
+            "default": 14,
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Validity Days",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "languages"
+        ],
+        "title": "SalesTerms",
+        "type": "object"
+      },
+      "SaveSalesQuote": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "terms": {
+            "$ref": "#/components/schemas/SalesTerms-Input"
+          }
+        },
+        "required": [
+          "base_revision",
+          "terms"
+        ],
+        "title": "SaveSalesQuote",
         "type": "object"
       },
       "SavedConversation": {
@@ -11936,6 +12653,381 @@
         "summary": "Read Company File",
         "tags": [
           "workspace"
+        ]
+      }
+    },
+    "/api/v1/companies/{company_id}/quote-catalogue": {
+      "get": {
+        "operationId": "company_catalogue_api_v1_companies__company_id__quote_catalogue_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalogue"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Company Catalogue",
+        "tags": [
+          "seller quotations"
+        ]
+      }
+    },
+    "/api/v1/companies/{company_id}/quote-catalogue/logo": {
+      "get": {
+        "operationId": "company_logo_api_v1_companies__company_id__quote_catalogue_logo_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Company Logo",
+        "tags": [
+          "seller quotations"
+        ]
+      },
+      "put": {
+        "operationId": "update_company_logo_api_v1_companies__company_id__quote_catalogue_logo_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_update_company_logo_api_v1_companies__company_id__quote_catalogue_logo_put"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalogue"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Company Logo",
+        "tags": [
+          "seller quotations"
+        ]
+      }
+    },
+    "/api/v1/companies/{company_id}/quote-catalogue/price": {
+      "put": {
+        "operationId": "update_company_price_api_v1_companies__company_id__quote_catalogue_price_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Catalogue"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Company Price",
+        "tags": [
+          "seller quotations"
         ]
       }
     },
@@ -17970,6 +19062,592 @@
         "summary": "Screen Deal",
         "tags": [
           "live sources"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/seller-quote": {
+      "get": {
+        "operationId": "get_seller_quote_api_v1_deals__deal_id__seller_quote_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Seller Quote",
+        "tags": [
+          "seller quotations"
+        ]
+      },
+      "put": {
+        "operationId": "update_quote_draft_api_v1_deals__deal_id__seller_quote_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSalesQuote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SalesOffer"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Quote Draft",
+        "tags": [
+          "seller quotations"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/seller-quote/external": {
+      "post": {
+        "operationId": "approve_uploaded_quote_api_v1_deals__deal_id__seller_quote_external_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveExternalQuote"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Approve Uploaded Quote",
+        "tags": [
+          "seller quotations"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/seller-quote/issue": {
+      "post": {
+        "operationId": "issue_quote_api_v1_deals__deal_id__seller_quote_issue_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Issue Quote",
+        "tags": [
+          "seller quotations"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/seller-quote/preview/{language}": {
+      "get": {
+        "operationId": "preview_quote_api_v1_deals__deal_id__seller_quote_preview__language__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "language",
+            "required": true,
+            "schema": {
+              "title": "Language",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Quote",
+        "tags": [
+          "seller quotations"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/seller-quote/verify": {
+      "post": {
+        "operationId": "verify_quote_checks_api_v1_deals__deal_id__seller_quote_verify_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevisionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify Quote Checks",
+        "tags": [
+          "seller quotations"
         ]
       }
     },

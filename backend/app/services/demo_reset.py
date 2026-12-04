@@ -45,6 +45,7 @@ WORKSPACE_RECORD_KEYS = (
     "reviewed_records",
     "company_knowledge",
     "company_conformity_files",
+    "quote_catalogue",
     "profile",
 )
 FILE_ROWS = (WorkspaceFolder.__table__, WorkspaceFile.__table__)

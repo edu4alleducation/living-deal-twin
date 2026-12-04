@@ -1,0 +1,48 @@
+en|{deposit}% on order confirmation. {balance}% after factory inspection and before dispatch.
+zh-Hans|订单确认后支付 {deposit}%，出厂验收后、发运前支付 {balance}%。
+zh-Hant|訂單確認後支付 {deposit}%，出廠驗收後、發運前支付 {balance}%。
+de|{deposit} % bei Auftragsbestätigung. {balance} % nach Werksabnahme und vor Versand.
+fr|{deposit} % à la confirmation de commande. {balance} % après la réception en usine, avant expédition.
+es|{deposit} % al confirmar el pedido. {balance} % tras la inspección en fábrica, antes del envío.
+it|{deposit}% alla conferma d’ordine. {balance}% dopo il collaudo in fabbrica e prima della spedizione.
+pt|{deposit}% na confirmação do pedido. {balance}% após a inspeção na fábrica e antes da expedição.
+nl|{deposit}% bij orderbevestiging. {balance}% na fabrieksinspectie en vóór verzending.
+ca|{deposit}% en confirmar la comanda. {balance}% després de la inspecció a fàbrica i abans de l’enviament.
+sq|{deposit}% me konfirmimin e porosisë. {balance}% pas inspektimit në fabrikë dhe para dërgesës.
+hy|{deposit}% պատվերի հաստատման պահին։ {balance}% գործարանային ստուգումից հետո և առաքումից առաջ։
+az|Sifariş təsdiqlənəndə {deposit}%. Zavod yoxlamasından sonra və göndərişdən əvvəl {balance}%.
+bs|{deposit}% pri potvrdi narudžbe. {balance}% nakon fabričkog pregleda i prije otpreme.
+bg|{deposit}% при потвърждаване на поръчката. {balance}% след фабрична проверка и преди експедиция.
+ms|{deposit}% semasa pengesahan pesanan. {balance}% selepas pemeriksaan kilang dan sebelum penghantaran.
+be|{deposit}% пры пацвярджэнні замовы. {balance}% пасля заводскай праверкі і да адгрузкі.
+el|{deposit}% με την επιβεβαίωση της παραγγελίας. {balance}% μετά τον έλεγχο στο εργοστάσιο και πριν την αποστολή.
+cs|{deposit}% při potvrzení objednávky. {balance}% po kontrole ve výrobním závodě a před expedicí.
+da|{deposit} % ved ordrebekræftelse. {balance} % efter fabriksinspektion og før afsendelse.
+et|{deposit}% tellimuse kinnitamisel. {balance}% pärast tehase ülevaatust ja enne saatmist.
+fi|{deposit} % tilausvahvistuksen yhteydessä. {balance} % tehdastarkastuksen jälkeen ja ennen lähetystä.
+ka|{deposit}% შეკვეთის დადასტურებისას. {balance}% ქარხნული შემოწმების შემდეგ და გაგზავნამდე.
+hr|{deposit}% pri potvrdi narudžbe. {balance}% nakon tvorničkog pregleda i prije otpreme.
+hu|{deposit}% a rendelés visszaigazolásakor. {balance}% a gyári ellenőrzést követően, a kiszállítás előtt.
+id|{deposit}% saat konfirmasi pesanan. {balance}% setelah inspeksi pabrik dan sebelum pengiriman.
+is|{deposit}% við staðfestingu pöntunar. {balance}% eftir verksmiðjuskoðun og fyrir sendingu.
+km|បង់ {deposit}% នៅពេលបញ្ជាក់ការបញ្ជាទិញ។ បង់ {balance}% បន្ទាប់ពីត្រួតពិនិត្យនៅរោងចក្រ និងមុនពេលដឹកជញ្ជូន។
+kk|Тапсырыс расталғанда {deposit}%. Зауыттық тексеруден кейін және жөнелтуге дейін {balance}%.
+lo|ຈ່າຍ {deposit}% ເມື່ອຢືນຢັນຄຳສັ່ງຊື້. ຈ່າຍ {balance}% ຫຼັງກວດກາຢູ່ໂຮງງານ ແລະ ກ່ອນຈັດສົ່ງ.
+lt|{deposit}% patvirtinus užsakymą. {balance}% po gamyklinės patikros ir prieš išsiunčiant.
+lv|{deposit}% pēc pasūtījuma apstiprināšanas. {balance}% pēc pārbaudes rūpnīcā un pirms nosūtīšanas.
+ro|{deposit}% la confirmarea comenzii. {balance}% după inspecția la fabrică și înainte de expediere.
+sr-Latn|{deposit}% pri potvrdi porudžbine. {balance}% nakon fabričkog pregleda i pre otpreme.
+mk|{deposit}% при потврда на нарачката. {balance}% по фабричката проверка и пред испораката.
+my|အမှာစာ အတည်ပြုချိန်တွင် {deposit}% ပေးချေရမည်။ စက်ရုံစစ်ဆေးပြီးနောက်နှင့် မပို့မီ {balance}% ပေးချေရမည်။
+mt|{deposit}% mal-konferma tal-ordni. {balance}% wara l-ispezzjoni fil-fabbrika u qabel id-dispaċċ.
+nb|{deposit} % ved ordrebekreftelse. {balance} % etter fabrikkinspeksjon og før forsendelse.
+fil|{deposit}% sa pagkumpirma ng order. {balance}% pagkatapos ng inspeksiyon sa pabrika at bago ipadala.
+pl|{deposit}% przy potwierdzeniu zamówienia. {balance}% po odbiorze fabrycznym i przed wysyłką.
+ru|{deposit}% при подтверждении заказа. {balance}% после заводской проверки и до отгрузки.
+sv|{deposit} % vid orderbekräftelse. {balance} % efter fabriksinspektion och före avsändning.
+sl|{deposit}% ob potrditvi naročila. {balance}% po tovarniškem pregledu in pred odpremo.
+sk|{deposit}% pri potvrdení objednávky. {balance}% po výrobnej kontrole a pred odoslaním.
+th|ชำระ {deposit}% เมื่อยืนยันคำสั่งซื้อ และ {balance}% หลังการตรวจรับที่โรงงานและก่อนจัดส่ง
+tr|Sipariş onayında %{deposit}. Fabrika muayenesinden sonra ve sevkiyattan önce %{balance}.
+uk|{deposit}% при підтвердженні замовлення. {balance}% після заводської перевірки та до відвантаження.
+vi|Thanh toán {deposit}% khi xác nhận đơn hàng. Thanh toán {balance}% sau khi kiểm tra tại nhà máy và trước khi gửi hàng.

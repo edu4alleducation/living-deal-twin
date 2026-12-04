@@ -31,6 +31,8 @@ from app.services.news_evidence import (
     summarize_news_evidence,
 )
 
+from app.services.sales_quote_models import SalesDraft, SalesIssue
+
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WallTime = Annotated[str, StringConstraints(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
 WORKING_HOURS_KEY = "inspection_working_hours"
@@ -314,6 +316,10 @@ class DeliveryRelease(DeliveryPlan):
 
 class DeliveryRecord(DeliveryPlan):
     quote: Receipt | None = None
+    quotation_verified: Receipt | None = None
+    sales_draft: SalesDraft | None = None
+    sales_offers: list[SalesIssue] = Field(default_factory=list)
+    external_quote_document_id: UUID | None = None
     approved_findings: list[UUID] = Field(default_factory=list)
     quote_history: list[QuotePacket] = Field(default_factory=list)
     accepted_risks: list[RiskAcceptance] = Field(default_factory=list)
@@ -1258,6 +1264,14 @@ def decide_quote(
         raise APIError(409, "quote_blocked", "请先完成报价前的核验。", {"items": current.blockers})
     receipt = Receipt(actor=identity.user_id, at=utc_now())
     if decision == "approve_quote":
+        if quotation_document_id:
+            from app.services.delivery_receipts import reviewed_document, verify_quotation_document
+
+            quotation = reviewed_document(db, deal, quotation_document_id)
+            if quotation is None:
+                raise APIError(422, "quotation_document_unavailable", "请选择本商机已审核的报价文件。")
+            verify_quotation_document(db, deal, quotation, settings or get_settings())
+            record.external_quote_document_id = quotation_document_id
         receipt.text = "已批准报价"
         record.quote = receipt
         record.approved_findings = sorted([*quote_checks(db, deal)[1], *_screening_checks(db, deal)[1]])
@@ -1273,6 +1287,15 @@ def decide_quote(
             raise APIError(409, "quote_approval_required", "请先批准当前版本报价。")
         if accepted_on and accepted_on > receipt.at.astimezone(ZoneInfo("Asia/Shanghai")).date():
             raise APIError(422, "future_buyer_acceptance", "买方接受日期不能晚于今天。")
+        issued = record.sales_offers[-1] if record.sales_offers else None
+        if issued and not record.external_quote_document_id:
+            if quotation_document_id and quotation_document_id not in issued.documents.values():
+                raise APIError(409, "quote_revision_changed", "请选择当前已批准的报价版本。")
+            quotation_document_id = quotation_document_id or next(iter(issued.documents.values()))
+        else:
+            quotation_document_id = quotation_document_id or record.external_quote_document_id
+            if record.external_quote_document_id and quotation_document_id != record.external_quote_document_id:
+                raise APIError(409, "quote_revision_changed", "请选择当前已批准的报价文件。")
         if confirmation_document_id or quotation_document_id:
             from app.services.delivery_receipts import reviewed_document, verify_order_document, verify_quotation_document
 
@@ -1282,6 +1305,10 @@ def decide_quote(
                 raise APIError(422, "confirmation_document_unavailable", "请选择本商机已核对的采购确认文件。")
             if settings:
                 order_scope = verify_order_document(db, deal, document, settings)
+                if issued and quotation_document_id in issued.documents.values():
+                    offered = {line.sku.upper(): line.quantity for line in issued.terms.lines}
+                    if {model.upper(): qty for model, qty in order_scope.quantities.items()} != offered:
+                        raise APIError(422, "quote_order_scope_mismatch", "买方确认单的型号或数量与已批准报价不一致。")
                 record.releases = [
                     DeliveryRelease(number=number, items={model.upper(): qty for model, qty in items.items()})
                     for number, items in enumerate(order_scope.releases, start=1)

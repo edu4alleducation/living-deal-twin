@@ -1,0 +1,168 @@
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi.responses import Response
+from sqlalchemy.orm import Session
+
+from app.api.routes import _get_deal
+from app.api.workflows import RevisionRequest
+from app.auth import Identity, get_current_identity
+from app.config import Settings, get_settings
+from app.db.models import Workspace
+from app.db.session import get_db
+from app.integrations.feishu import enqueue_delivery_update
+from app.services import delivery, sales_quotes
+from app.services import quote_catalogue as catalogue
+from app.services.sales_quote_models import SalesOffer, SalesTerms
+
+router = APIRouter(prefix="/api/v1", tags=["seller quotations"])
+
+
+class SaveSalesQuote(RevisionRequest):
+    terms: SalesTerms
+
+
+class ApproveExternalQuote(RevisionRequest):
+    document_id: UUID
+
+
+@router.get("/companies/{company_id}/quote-catalogue", response_model=catalogue.Catalogue)
+def company_catalogue(
+    company_id: UUID,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    workspace = db.get(Workspace, identity.workspace_id)
+    return catalogue.view(db, workspace, catalogue.company(db, workspace, company_id))
+
+
+@router.put("/companies/{company_id}/quote-catalogue/price", response_model=catalogue.Catalogue)
+def update_company_price(
+    company_id: UUID,
+    body: catalogue.PriceChange,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    workspace = delivery.lock_workspace(db, identity)
+    result = catalogue.save_price(db, workspace, catalogue.company(db, workspace, company_id), body)
+    db.commit()
+    return result
+
+
+@router.get("/companies/{company_id}/quote-catalogue/logo", response_class=Response)
+def company_logo(
+    company_id: UUID,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    workspace = db.get(Workspace, identity.workspace_id)
+    data = catalogue.logo(workspace, catalogue.company(db, workspace, company_id))
+    return Response(
+        data,
+        media_type="image/png",
+        status_code=200 if data else 404,
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
+@router.put("/companies/{company_id}/quote-catalogue/logo", response_model=catalogue.Catalogue)
+def update_company_logo(
+    company_id: UUID,
+    revision: Annotated[str, Form()],
+    file: Annotated[UploadFile, File()],
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    workspace = delivery.lock_workspace(db, identity)
+    seller = catalogue.company(db, workspace, company_id)
+    catalogue.save_logo(workspace, seller, revision, file.file.read(2_000_001))
+    result = catalogue.view(db, workspace, seller)
+    db.commit()
+    return result
+
+
+@router.get("/deals/{deal_id}/seller-quote", response_model=SalesOffer)
+def get_seller_quote(
+    deal_id: UUID, db: Session = Depends(get_db), identity: Identity = Depends(get_current_identity)
+):
+    return sales_quotes.view(
+        db, db.get(Workspace, identity.workspace_id), _get_deal(db, identity, deal_id)
+    )
+
+
+@router.post("/deals/{deal_id}/seller-quote/verify", response_model=delivery.DeliveryCase)
+def verify_quote_checks(
+    deal_id: UUID,
+    body: RevisionRequest,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    result = sales_quotes.verify_checks(db, identity, deal_id, body.base_revision)
+    db.commit()
+    return result
+
+
+@router.put("/deals/{deal_id}/seller-quote", response_model=SalesOffer)
+def update_quote_draft(
+    deal_id: UUID,
+    body: SaveSalesQuote,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    result = sales_quotes.save_draft(db, identity, deal_id, body.base_revision, body.terms)
+    db.commit()
+    return result
+
+
+@router.get("/deals/{deal_id}/seller-quote/preview/{language}", response_class=Response)
+def preview_quote(
+    deal_id: UUID,
+    language: str,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    data = sales_quotes.preview(
+        db, db.get(Workspace, identity.workspace_id), _get_deal(db, identity, deal_id), language
+    )
+    return Response(
+        data,
+        media_type="application/pdf",
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": "inline",
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+@router.post("/deals/{deal_id}/seller-quote/issue", response_model=delivery.DeliveryCase)
+def issue_quote(
+    deal_id: UUID,
+    body: RevisionRequest,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+):
+    result, kind = sales_quotes.issue(db, identity, deal_id, body.base_revision)
+    if kind:
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
+    db.commit()
+    return result
+
+
+@router.post("/deals/{deal_id}/seller-quote/external", response_model=delivery.DeliveryCase)
+def approve_uploaded_quote(
+    deal_id: UUID,
+    body: ApproveExternalQuote,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+):
+    result, kind = sales_quotes.approve_external(
+        db, identity, deal_id, body.base_revision, body.document_id
+    )
+    if kind:
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
+    db.commit()
+    return result

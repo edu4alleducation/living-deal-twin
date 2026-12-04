@@ -65,6 +65,9 @@ def create_app() -> FastAPI:
     app.include_router(files_router)
     app.include_router(workflow_router)
     app.include_router(delivery_router)
+    from app.api.sales_quotes import router as sales_quotes_router
+
+    app.include_router(sales_quotes_router)
     app.include_router(workspace_views_router)
     app.include_router(providers_router)
     app.include_router(feishu_router)

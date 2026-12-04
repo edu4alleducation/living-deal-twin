@@ -5,6 +5,7 @@ import { useId, useMemo, useState, type ReactNode, type SyntheticEvent } from "r
 import { useSession } from "@/components/app-shell";
 import { ActionHint } from "@/components/action-hint";
 import { useDeliveryCase } from "@/components/delivery-workspace";
+import { ApprovedSellerQuote } from "@/components/seller-quote-builder";
 import { QuotationDocumentReview } from "@/components/quotation-document-review";
 import { RequirementReviewForm } from "@/components/twin-detail-sections";
 import { ErrorState, Icon, LoadingBlock, fieldClass, findingLabel } from "@/components/ui";
@@ -55,6 +56,9 @@ export type QuotationWorkspaceProps = {
   busyAction: string | null;
   job?: Job | null;
   readOnly?: boolean;
+  mode?: "verification" | "buyer";
+  onQuoteReady?: () => void;
+  onUploadAcceptance?: () => void;
 };
 
 const pendingFindingStates = new Set(["unresolved", "not_met", "stale"]);
@@ -325,7 +329,7 @@ function approverText(id: string | null | undefined, sessionId: string | undefin
   return /^[0-9a-f-]{36}$/i.test(id) ? "工作区成员" : id;
 }
 
-function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canConfirm, busy, onApprove, onConfirm, error }: { data: DeliveryCase; documents: DealDetail["documents"]; sessionId?: string; displayName?: string; canApprove: boolean; canConfirm: boolean; busy: boolean; onApprove: () => void; onConfirm: (reply: string, acceptedOn: string, confirmationDocumentId?: string) => void; error: string }) {
+function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canConfirm, busy, onApprove, onConfirm, error, generatedQuote, onUploadAcceptance }: { data: DeliveryCase; documents: DealDetail["documents"]; sessionId?: string; displayName?: string; canApprove: boolean; canConfirm: boolean; busy: boolean; onApprove: () => void; onConfirm: (reply: string, acceptedOn: string, confirmationDocumentId?: string, quotationDocumentId?: string) => void; error: string; generatedQuote?: string; onUploadAcceptance?: () => void }) {
   const [buyerReply, setBuyerReply] = useState("");
   const [acceptedOn, setAcceptedOn] = useState("");
   const [confirmationDocumentId, setConfirmationDocumentId] = useState("");
@@ -333,26 +337,29 @@ function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canC
   const approvedAt = quote?.approved_at ?? data.record.quote?.at;
   const approvedBy = quote?.approved_by ?? data.record.quote?.actor;
   const approvalMeta = approvedAt ? <span className={styles.approvalMeta}>批准人 {approverText(approvedBy, sessionId, displayName)} · {dateText(approvedAt)}</span> : null;
-  const reviewedDocuments = (documents ?? []).filter(document => document.review_state === "accepted");
+  const quoteIds = new Set((data.record.sales_offers ?? []).flatMap(offer => Object.values(offer.documents)));
+  if (data.record.external_quote_document_id) quoteIds.add(data.record.external_quote_document_id);
+  const reviewedDocuments = (documents ?? []).filter(document => document.review_state === "accepted" && !quoteIds.has(document.id));
   const approvalDisabledReason = !canApprove ? "无审批权限" : data.blockers.length ? `仍有 ${data.blockers.length} 项阻碍` : null;
   if (data.phase === "review") return <div className={`${styles.approvalBar} ${styles.reviewApprovalBar}`}><ActionHint label="确认核验结果" reason={approvalDisabledReason}><button type="button" className={styles.button} disabled={!canApprove || busy || data.blockers.length > 0} onClick={onApprove}>{busy ? "正在签核…" : "确认核验结果"}</button></ActionHint>{error ? <p className={styles.error} role="alert">{error}</p> : null}</div>;
   if (data.phase === "awaiting_buyer") return <section className={`${styles.approvalBar} ${styles.buyerConfirmation}`} aria-label="等待买方确认">
     <div><strong>报价已批准</strong>{approvalMeta}</div>
-    {canConfirm ? <form className={styles.confirmForm} onSubmit={event => { event.preventDefault(); onConfirm(buyerReply.trim(), acceptedOn, confirmationDocumentId || undefined); }}>
+    {canConfirm ? <form className={styles.confirmForm} onSubmit={event => { event.preventDefault(); onConfirm(buyerReply.trim(), acceptedOn, confirmationDocumentId || undefined, generatedQuote); }}>
       <label>买方回复或沟通记录（选填）<input className={styles.compactInput} maxLength={500} value={buyerReply} onChange={event => setBuyerReply(event.target.value)} /></label>
       <label>买方接受日期（选填）<input className={styles.compactInput} type="date" value={acceptedOn} onChange={event => setAcceptedOn(event.target.value)} /></label>
       {reviewedDocuments.length ? <label>已审核的买方确认单（选填）<select className={styles.compactInput} value={confirmationDocumentId} onChange={event => setConfirmationDocumentId(event.target.value)}><option value="">不关联确认 PDF</option>{reviewedDocuments.map(document => <option key={document.id} value={document.id}>{document.title}</option>)}</select></label> : null}
+      {onUploadAcceptance && <button type="button" className={styles.button} disabled={busy} onClick={onUploadAcceptance}>上传买方确认 PDF</button>}
       <button type="submit" className={styles.button} disabled={busy || data.blockers.length > 0}>确认买方已接受</button>
     </form> : <span className={styles.muted}>等待有权限的成员记录买方回复。</span>}
     {error ? <p className={styles.error} role="alert">{error}</p> : null}
   </section>;
   if (data.phase === "ongoing") return <div className={styles.approvalBar}><div><strong>报价已批准</strong>{approvalMeta}</div><span className={styles.approvalMeta}>{data.record.order ? `买方已接受 · ${dateText(data.record.order.at)}` : "履约中"}</span></div>;
-  if (data.phase === "completed") return <div className={styles.approvalBar}><div><strong>报价已完成交付</strong>{approvalMeta}</div><span className={styles.approvalMeta}>{data.record.completion ? dateText(data.record.completion.at) : "已完成"}</span></div>;
+  if (data.phase === "completed") return <div className={styles.approvalBar}><div><strong>买方已接受</strong>{approvalMeta}</div><span className={styles.approvalMeta}>{data.record.completion ? dateText(data.record.completion.at) : "已完成"}</span></div>;
   if (data.phase === "rejected") return <div className={styles.approvalBar}><div><strong>商机已拒绝</strong><span>{data.record.rejected?.text ?? "已记录拒绝决定"}</span></div></div>;
   return null;
 }
 
-export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onReviewRequirement, onUploadRequirement, busyAction, job, readOnly = false }: QuotationWorkspaceProps) {
+export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onReviewRequirement, onUploadRequirement, busyAction, job, readOnly = false, mode = "verification", onQuoteReady, onUploadAcceptance }: QuotationWorkspaceProps) {
   const sessionState = useSession();
   const groupId = useId();
   const deliveryData = state.data;
@@ -385,8 +392,17 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
     catch (reason) { setError(errorText(reason)); state.retry(); }
     finally { setLocalBusy(null); }
   }
-  function approveQuote() { if (canApprove && !data.blockers.length && data.phase === "review") void mutate("approve-quote", () => productApi.decideDelivery(deal.id, { base_revision: data.revision, decision: "approve_quote" })); }
-  function confirmBuyer(reply: string, acceptedOn: string, confirmationDocumentId?: string) { if (canConfirm && !data.blockers.length && data.phase === "awaiting_buyer") void mutate("confirm-buyer", () => productApi.decideDelivery(deal.id, { base_revision: data.revision, decision: "confirm_buyer", reason: reply || undefined, accepted_on: acceptedOn || undefined, confirmation_document_id: confirmationDocumentId })); }
+  function approveQuote() {
+    if (!canApprove || data.blockers.length || data.phase !== "review") return;
+    void mutate("verify-checks", async () => {
+      const result = sessionState.source === "backend"
+        ? await productApi.verifySellerQuoteChecks(deal.id, data.revision)
+        : await productApi.decideDelivery(deal.id, { base_revision: data.revision, decision: "approve_quote" });
+      onQuoteReady?.();
+      return result;
+    });
+  }
+  function confirmBuyer(reply: string, acceptedOn: string, confirmationDocumentId?: string, quotationDocumentId?: string) { if (canConfirm && !data.blockers.length && data.phase === "awaiting_buyer") void mutate("confirm-buyer", () => productApi.decideDelivery(deal.id, { base_revision: data.revision, decision: "confirm_buyer", reason: reply || undefined, accepted_on: acceptedOn || undefined, confirmation_document_id: confirmationDocumentId, quotation_document_id: quotationDocumentId })); }
   function approveScreening(check: ScreeningCheck) { if (canScreeningApprove && !localBusy) void mutate(`screening:${check}`, () => productApi.approveScreening(deal.id, { base_revision: data.revision, check })); }
   function acceptRisk(findingId: string, reason: string) { if (canAcceptRisk && reason.trim() && !localBusy) void mutate(`risk:${findingId}`, () => productApi.acceptDeliveryRisk(deal.id, { base_revision: data.revision, finding_id: findingId, reason: reason.trim() })); }
   function rejectDeal(reason: string) { if (canApprove && reason.trim() && !localBusy) void mutate("reject-deal", () => productApi.decideDelivery(deal.id, { base_revision: data.revision, decision: "reject_deal", reason: reason.trim() })); }
@@ -400,9 +416,23 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
     }
   }
 
+  const activeQuote = data.record.sales_offers?.at(-1);
+  const generatedQuote = data.record.external_quote_document_id ?? (activeQuote
+    ? activeQuote.documents[activeQuote.terms.languages[0]] : undefined);
+  const approval = <ApprovalRow data={data} documents={deal.documents} sessionId={session?.user.id}
+    displayName={session?.user.display_name} canApprove={canApprove} canConfirm={canConfirm}
+    busy={localBusy !== null} onApprove={approveQuote} onConfirm={confirmBuyer} error={error}
+    generatedQuote={generatedQuote} onUploadAcceptance={canUpload ? onUploadAcceptance : undefined} />;
+
+  if (mode === "buyer") return <section className="grid gap-4" aria-label="买方确认">
+    <ApprovedSellerQuote deal={deal} data={data} />
+    {approval}
+    {data.record.order?.text && <p className={styles.muted}>{data.record.order.text}</p>}
+  </section>;
+
   return <>
-    <section className={styles.workspace} aria-label="报价与交付">
-      <ApprovalRow data={data} documents={deal.documents} sessionId={session?.user.id} displayName={session?.user.display_name} canApprove={canApprove} canConfirm={canConfirm} busy={localBusy !== null} onApprove={approveQuote} onConfirm={confirmBuyer} error={error} />
+    <section className={styles.workspace} aria-label="核验处理">
+      {data.phase === "review" && (!data.record.quotation_verified || data.blockers.length > 0) ? approval : null}
       <details className={styles.verificationDetails} open={data.blockers.length > 0 ? true : undefined}>
         <summary>{data.blockers.length ? `${data.blockers.length} 项待核验` : "查看核验详情"}</summary>
       <div className={frameStyles.frame}><div className={styles.masterDetail}>
@@ -423,7 +453,6 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
         <section className={styles.detailPane} aria-label="核验详情" aria-live="polite">{selectedTask ? <TaskDetail key={selectedTask.id} task={selectedTask} deal={deal} data={data} state={state} canReview={canReview} canUpload={canUpload} canTradeReview={canTradeReview} canApprove={canScreeningApprove} canReject={canApprove} canAcceptRisk={canAcceptRisk} busyAction={busyAction} localBusy={localBusy} onEvidence={onEvidence} onReviewRequirement={onReviewRequirement} onUploadRequirement={onUploadRequirement} onTransition={onTransition} onScreeningApprove={approveScreening} onRiskAccept={acceptRisk} onRejectDeal={rejectDeal} /> : <div className={styles.emptyDetail}><p className={styles.muted}>{tasks.length ? "选择一项查看详情。" : "当前没有报价事项。"}</p></div>}</section>
       </div></div>
       </details>
-      <footer className={styles.stageFooter}><span className={styles.phase}>{data.phase === "review" ? "报价阶段" : data.phase === "awaiting_buyer" ? "待买方确认" : data.phase === "ongoing" ? "履约中" : data.phase === "completed" ? "已完成" : "已结束"}</span></footer>
       {error ? <p className={styles.error} role="alert">{error}</p> : null}
     </section>
   </>;

@@ -1,0 +1,292 @@
+"""Render the same commercial terms into language-specific quotation files."""
+
+from datetime import date
+from decimal import Decimal
+from functools import lru_cache
+from io import BytesIO
+from typing import NamedTuple
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.pdfgen.canvas import Canvas
+from reportlab.platypus import Paragraph
+
+from app.services.quote_catalogue import DATA
+from app.services.sales_quote_models import SalesTerms
+
+
+class Labels(NamedTuple):
+    name: str
+    title: str
+    buyer: str
+    reference: str
+    issue: str
+    valid: str
+    product: str
+    quantity: str
+    unit: str
+    net: str
+    total: str
+    delivery: str
+    payment: str
+    notes: str
+
+
+@lru_cache(maxsize=1)
+def languages() -> dict[str, Labels]:
+    result = {}
+    for line in (DATA / "languages.txt").read_text().splitlines():
+        code, *labels = line.split("|")
+        result[code] = Labels(*labels)
+    return result
+
+
+FONTS = {
+    "zh-Hans": "notosanssc",
+    "zh-Hant": "notosanstc",
+    "hy": "notosansarmenian",
+    "ka": "notosansgeorgian",
+    "km": "notosanskhmer",
+    "lo": "notosanslao",
+    "my": "notosansmyanmar",
+    "th": "notosansthai",
+}
+
+
+@lru_cache(maxsize=1)
+def payment_labels() -> dict[str, str]:
+    return dict(line.split("|", 1) for line in (DATA / "payment.txt").read_text().splitlines())
+
+
+# Translate known catalogue descriptions while preserving model names and buyer-specific notes.
+DESCRIPTIONS = {
+    "electric vertical turbine fire pump assembly": {
+        "de": "Elektrisch angetriebene Vertikalturbinen-Feuerlöschpumpeneinheit",
+        "zh-Hans": "电动立式长轴消防泵机组",
+        "zh-Hant": "電動立式長軸消防泵機組",
+    },
+}
+WIDTH, HEIGHT = A4
+LEFT, RIGHT = 43, WIDTH - 43
+INK = colors.HexColor("#16191b")
+MUTED = colors.HexColor("#44484d")
+RULE = colors.HexColor("#c0c2c4")
+
+
+@lru_cache(maxsize=10)
+def _font(key: str) -> str:
+    pdfmetrics.registerFont(TTFont(key, DATA / "fonts" / f"{key}.ttf"))
+    return key
+
+
+def _runs(text: str, preferred: str) -> str:
+    """Keep native scripts together for shaping and use an embedded fallback for names."""
+    runs: list[tuple[str, str]] = []
+    for char in text:
+        code = ord(char)
+        font = preferred
+        if code not in pdfmetrics.getFont(font).face.charWidths:
+            font = _font("notosans")
+        if code not in pdfmetrics.getFont(font).face.charWidths:
+            font = _font("notosanssc")
+        if runs and runs[-1][0] == font:
+            runs[-1] = (font, runs[-1][1] + char)
+        else:
+            runs.append((font, char))
+    return "".join(f'<font name="{name}">{escape(run)}</font>' for name, run in runs)
+
+
+def render(
+    terms: SalesTerms,
+    language: str,
+    *,
+    buyer: str,
+    seller: str,
+    address: str,
+    reference: str,
+    issued: date,
+    valid_to: date,
+    logo: bytes | None,
+) -> bytes:
+    labels = languages()[language]
+    font = _font(FONTS.get(language, "notosans"))
+    stream = BytesIO()
+    pdf = Canvas(stream, pagesize=A4, pageCompression=1, lang=language)
+    pdf.setTitle(f"{labels.title} | {reference}")
+    pdf.setAuthor(seller)
+
+    def text(
+        value: str, x: float, top: float, width: float, *, size=10.0, right=False, color=INK
+    ) -> float:
+        style = ParagraphStyle(
+            "quote",
+            fontName=font,
+            fontSize=size,
+            leading=size * 1.42,
+            textColor=color,
+            alignment=2 if right else 0,
+            wordWrap="CJK" if language.startswith("zh") else None,
+            shaping=True,
+        )
+        body = "<br/>".join(_runs(line, font) for line in value.splitlines()) or " "
+        p = Paragraph(body, style)
+        _, used = p.wrap(width, HEIGHT)
+        p.drawOn(pdf, x, top - used)
+        return top - used
+
+    def rule(y: float):
+        pdf.setStrokeColor(RULE)
+        pdf.setLineWidth(0.6)
+        pdf.line(LEFT, y, RIGHT, y)
+
+    def heading() -> float:
+        y = HEIGHT - 42
+        if logo:
+            im = ImageReader(BytesIO(logo))
+            w, h = im.getSize()
+            scale = min(157 / w, 45 / h)
+            pdf.drawImage(im, LEFT, y - h * scale, width=w * scale, height=h * scale, mask="auto")
+        legal_y = text(
+            seller,
+            LEFT + 168 if logo else LEFT,
+            y,
+            RIGHT - LEFT - (168 if logo else 0),
+            right=bool(logo),
+        )
+        if address:
+            legal_y = text(
+                address,
+                LEFT + 175 if logo else LEFT,
+                legal_y - 3,
+                RIGHT - LEFT - (175 if logo else 0),
+                right=bool(logo),
+                color=MUTED,
+                size=9,
+            )
+        y = min(y - 50, legal_y - 6)
+        rule(y)
+        return text(labels.title, LEFT, y - 15, RIGHT - LEFT, size=27) - 6
+
+    def snapshot_footer():
+        rule(57)
+        # Retain stable identifiers so the existing evidence verifier can read all languages.
+        if language not in {"en", "zh-Hans"}:
+            text("Quotation", LEFT, 53, 140, size=7.5, color=MUTED)
+        text(f"Buyer: {buyer}", LEFT, 40, 280, size=7.5, color=MUTED)
+        if language not in {"en", "zh-Hans"}:
+            text(
+                f"Quote reference: {reference}",
+                RIGHT - 230,
+                40,
+                230,
+                size=7.5,
+                right=True,
+                color=MUTED,
+            )
+
+    def money(value: Decimal) -> str:
+        rendered = f"{value:,.3f}".rstrip("0")
+        if rendered.endswith("."):
+            rendered += "00"
+        elif len(rendered.rsplit(".", 1)[-1]) == 1:
+            rendered += "0"
+        if language in {"de", "es", "it", "nl", "pt", "ca"}:
+            rendered = rendered.translate(str.maketrans(",.", ".,"))
+        return f"{terms.currency} {rendered}"
+
+    y = heading()
+    meta_width = (RIGHT - LEFT - 25) / 2
+    buyer_y = text(f"{labels.buyer}: {buyer}", LEFT, y, meta_width, size=11)
+    info_y = text(f"{labels.reference}: {reference}", RIGHT - meta_width, y, meta_width, right=True)
+    info_y = text(
+        f"{labels.issue}: {issued.isoformat()}",
+        RIGHT - meta_width,
+        info_y - 2,
+        meta_width,
+        right=True,
+        color=MUTED,
+    )
+    info_y = text(
+        f"{labels.valid}: {valid_to.isoformat()}",
+        RIGHT - meta_width,
+        info_y - 2,
+        meta_width,
+        right=True,
+        color=MUTED,
+    )
+    y = min(buyer_y, info_y) - 22
+
+    columns = [
+        (LEFT + 9, 200),
+        (LEFT + 216, 44),
+        (LEFT + 267, 109),
+        (LEFT + 384, RIGHT - LEFT - 393),
+    ]
+
+    def table_header(y: float) -> float:
+        pdf.setFillColor(colors.HexColor("#eff0f1"))
+        pdf.rect(LEFT, y - 36, RIGHT - LEFT, 36, stroke=0, fill=1)
+        for index, (label, (x, width)) in enumerate(
+            zip(
+                (labels.product, labels.quantity, labels.unit, labels.net),
+                columns,
+                strict=True,
+            )
+        ):
+            text(label, x, y - 7, width, right=index > 0, size=9)
+        return y - 45
+
+    y = table_header(y)
+    total = Decimal(0)
+    for line in terms.lines:
+        assert line.unit_price is not None
+        if y < 154:
+            snapshot_footer()
+            pdf.showPage()
+            y = table_header(heading() - 8)
+        extended = line.unit_price * line.quantity
+        total += extended
+        product_x, product_width = columns[0]
+        bottom = text(line.sku, product_x, y, product_width, size=11.5)
+        if line.description:
+            bottom = text(
+                line.description, product_x, bottom - 3, product_width, size=9, color=MUTED
+            )
+        for number, (x, width) in zip(
+            (str(line.quantity), money(line.unit_price), money(extended)),
+            columns[1:],
+            strict=True,
+        ):
+            text(number, x, y, width, right=True)
+        y = bottom - 9
+        rule(y)
+        y -= 10
+    text(labels.total, LEFT + 9, y, 280, size=12)
+    text(money(total), RIGHT - 220, y, 211, size=13, right=True)
+    y -= 35
+    payment = payment_labels()[language].format(
+        deposit=terms.deposit_percent,
+        balance=100 - terms.deposit_percent,
+    )
+    for label, value in (
+        (labels.delivery, f"{terms.delivery_term} {terms.delivery_place}".strip()),
+        (labels.payment, payment),
+        (labels.notes, terms.notes.get(language, "")),
+    ):
+        if not value:
+            continue
+        if y < (222 if label == labels.notes else 122):
+            snapshot_footer()
+            pdf.showPage()
+            y = heading()
+        y = text(label, LEFT, y, RIGHT - LEFT, size=11) - 2
+        y = text(value, LEFT, y, RIGHT - LEFT) - 14
+    snapshot_footer()
+    pdf.showPage()
+    pdf.save()
+    return stream.getvalue()

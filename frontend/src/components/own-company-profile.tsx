@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 
 import { Dropdown } from "@/components/dropdown";
 import { Button, Icon } from "@/components/ui";
@@ -69,10 +69,11 @@ function IdentifierList({ identifiers }: { identifiers: CompanyDetail["identifie
   </div>;
 }
 
-export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
+export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved, logo }: {
   manufacturer: CompanySummary;
   company: CompanyDetail | null;
   canEdit: boolean;
+  logo?: ReactNode;
   onSaved: () => Promise<void>;
 }) {
   const [edit, setEdit] = useState<{ record: WorkspaceRecord; initial: Draft; draft: Draft } | null>(null);
@@ -154,7 +155,7 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved }: {
   return <aside className={styles.profileCard} aria-label="公司档案">
     {!edit ? <>
       <div className={styles.masthead}>
-        <div className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={40} stroke={1.35} /></div>
+        {logo ?? <div className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={40} stroke={1.35} /></div>}
         <div className={styles.mastheadContent}>
           <div className={styles.companyIdentity}>
             <h2 className={styles.companyName}>{values.name || "未命名公司"}</h2>
