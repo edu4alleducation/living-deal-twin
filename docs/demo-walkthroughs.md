@@ -93,7 +93,7 @@ Build the four-file packet with `DEMO_PDF_STYLE=formal python scripts/build_pce_
 2. Attach **02-Declarant-and-EORI.pdf** to **进口清关资料**. Check the registry result and **买方身份核实**.
 3. Attach **03-Shipment-Customs-Packet.pdf** to **确认进出口货物申报**. Confirm that the two directional findings also update.
 4. Open the live Zhihu source under **待采纳**, select **采纳**, then upload **04-Wi-Fi-Bridge-EU-Declaration.pdf** under **确认2014/53/EU**. In a workspace that has already adopted this rule, use the existing follow-up instead.
-5. With the prerequisites verified, approve the quote and record buyer acceptance in the sandbox. Rehearse the Le Havre inspection collision using the schedule below. The optional written order acceptance file belongs to the longer document-rich flow.
+5. Open **核验与证据** and click **确认核验结果**. In **我方报价**, check **HL-F160 × 2** and the Germany catalogue price of EUR 8,200 per unit. To demonstrate a quote-only change, set EUR 8,000 per unit and confirm the net total is EUR 16,000. Generate the German, English and Simplified Chinese previews and approve the quote. In **买方确认**, confirm the buyer accepted that version. Use the optional written order confirmation if you plan to verify a final goods receipt. Continue to the Le Havre inspection collision below.
 
 On an existing demo workspace, generate the controlled catalogue files with `scripts/build_demo_catalog.py` and publish the two `HL-F160-product-conformity-*-rev-a.pdf` files with `scripts/seed_company_conformity.py <workspace-id> HL-F160 <pdfs> --industry machinery --apply`. The operator updates the saved baseline in place so **重置演示** restores the files and removes rules adopted during a rehearsal.
 

@@ -21,8 +21,8 @@ test('Twin ignores an unrelated or external back destination', async ({ page }) 
 test('Twin has a concise header and explicit risk-check context', async ({ page }) => {
   await page.goto(`/twins/${deal}`);
   await expect(page.getByRole('button', { name: '刷新', exact: true })).toBeVisible();
-  await expect(page.getByRole('navigation', { name: '商机详情' })).toBeVisible();
-  await page.getByRole('button', { name: '概览', exact: true }).press('Enter');
+  await expect(page.getByRole('navigation', { name: '商机流程' })).toBeVisible();
+  await page.getByRole('button', { name: '核验与证据', exact: true }).press('Enter');
   await page.getByRole('button', { name: '查看风险', exact: true }).press('Enter');
   await expect(page.getByText('筛查结果仅代表所列来源与查询范围，不等于交易方安全保证。', { exact: true })).toBeVisible();
 });

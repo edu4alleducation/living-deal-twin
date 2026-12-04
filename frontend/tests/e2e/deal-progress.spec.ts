@@ -3,7 +3,7 @@ import { getTimelinePreviewFixture } from "../../src/lib/timeline-preview-fixtur
 
 const dealId = "10000000-0000-4000-8000-000000000001";
 
-test("deal progress is the third tab and keeps recorded events in one timeline", async ({ page }) => {
+test("activity is a separate action and keeps recorded events in one timeline", async ({ page }) => {
   const origin = "2026-11-18T08:00:00Z";
   const evidenceId = "00000000-0000-4000-8000-000000000021";
   const event = (id: string, revision: number, sequence: number, kind: string, hour: string, payload: Record<string, string> = {}) => ({
@@ -27,10 +27,10 @@ test("deal progress is the third tab and keeps recorded events in one timeline",
   });
 
   await page.goto(`/twins/${dealId}`);
-  const tabs = page.getByRole("navigation", { name: "商机详情" });
-  await expect(tabs.getByRole("button")).toHaveText(["概览", "报价与交付", "商机进展"]);
-  await expect(tabs.getByRole("button", { name: "概览", exact: true })).toHaveAttribute("aria-current", "page");
-  await tabs.getByRole("button", { name: "商机进展", exact: true }).click();
+  const tabs = page.getByRole("navigation", { name: "商机流程" });
+  await expect(tabs.getByRole("button")).toHaveText(["核验与证据", "我方报价", "买方确认", "交付"]);
+  await expect(tabs.getByRole("button", { name: "核验与证据", exact: true })).toHaveAttribute("aria-current", "step");
+  await page.getByRole("button", { name: "活动记录", exact: true }).click();
   const timeline = page.getByRole("list", { name: "时间日志", exact: true });
   await expect(timeline.locator("[data-activity-id]")).toHaveCount(3);
   const rejected = timeline.locator('[data-activity-id="rejected"]');
@@ -82,7 +82,7 @@ test("same-minute events share one timestamp without dropping actual records", a
   }));
 
   await page.goto(`/twins/${dealId}`);
-  await page.getByRole("button", { name: "商机进展", exact: true }).click();
+  await page.getByRole("button", { name: "活动记录", exact: true }).click();
   const timeline = page.getByRole("list", { name: "时间日志", exact: true });
   const grouped = timeline.locator('[data-timeline-group]').filter({ hasText: firstRequirement.label });
   await expect(grouped).toHaveCount(1);
@@ -185,7 +185,7 @@ test("closed deals show their actual outcome and remove future actions", async (
         payload: {}, actor_id: null, actor_kind: "system", summary: outcome.label }], next_cursor: null },
     }));
     await page.goto(`/twins/${dealId}`);
-    await page.getByRole("button", { name: "商机进展", exact: true }).click();
+    await page.getByRole("button", { name: "活动记录", exact: true }).click();
     const timeline = page.getByRole("list", { name: "时间日志", exact: true });
     await expect(timeline.locator('[data-activity-id="terminal"]')).toHaveAttribute("data-tone", outcome.tone);
     await expect(timeline.getByText(outcome.label, { exact: true })).toBeVisible();
@@ -219,7 +219,7 @@ test("progress shows recorded delivery events without predicting inspection alte
   await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: { orders: [] } }));
 
   await page.goto(`/twins/${dealId}`);
-  await page.getByRole("button", { name: "商机进展", exact: true }).click();
+  await page.getByRole("button", { name: "活动记录", exact: true }).click();
   const timeline = page.getByRole("list", { name: "时间日志", exact: true });
   await expect(timeline.locator('[data-activity-id="quote"]')).toContainText("报价已批准");
   await expect(timeline.locator('[data-activity-id="issue"]')).toHaveAttribute("data-tone", "issue");
@@ -251,7 +251,7 @@ for (const resolved of [false, true]) {
       route.fulfill({ json: { orders: [{ ...fixture.order, deal_id: dealId }], slots: [] } }));
 
     await page.goto(`/twins/${dealId}`);
-    await page.getByRole("button", { name: "商机进展", exact: true }).click();
+    await page.getByRole("button", { name: "活动记录", exact: true }).click();
     const timeline = page.getByRole("list", { name: "时间日志", exact: true });
     const issue = timeline.locator('[data-activity-id="preview-branches-inspector"]');
     await expect(issue).toHaveAttribute("data-tone", resolved ? "recorded" : "issue");

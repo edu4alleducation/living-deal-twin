@@ -78,7 +78,7 @@
 .tool svg {
   display: block;
 }
-.detailNav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0 0 12px; border-bottom: 1px solid var(--line); }
+.detailNav { display: flex; flex-wrap: wrap; gap: 8px 24px; margin: 0; }
 .embedded .heading { padding-inline-end: 3rem; }
 .detailNav button { padding: 8px 0 10px; color: #aeb8c8; border-bottom: 2px solid transparent; font-size: 15px; }
 .detailNav button[aria-current="step"] { color: #edf3ff; border-color: #078aff; }
@@ -184,7 +184,7 @@
 }
 .page > .toolbar,
 .page > .heading,
-.page > .detailNav { flex: 0 0 auto; }
+.page > .workflowHeader { flex: 0 0 auto; }
 .tabContent {
   flex: 1 1 auto;
   min-width: 0;
@@ -200,7 +200,7 @@
 
 /* Every tab keeps the same buyer identity and Twin heading geometry. */
 .page > .heading { gap: 8px 20px; margin-bottom: 12px; padding-bottom: 15px; }
-.page > .detailNav { margin-bottom: 20px; }
+.page > .workflowHeader { margin-bottom: 20px; }
 .overviewPage > .tabContent { padding: 0; margin-left: 0; }
 
 @media (min-width: 1251px) {
@@ -208,7 +208,7 @@
 }
 
 .page > .heading h1 { font-size: 24px; }
-.page > .detailNav button { font-size: 14px; }
+.page .detailNav button { font-size: 14px; }
 
 /* Desktop overview panels scroll inside their frames. */
 @media (min-width: 801px) {
@@ -230,4 +230,13 @@
 .headingActions { margin-inline-start: auto; }
 .headingActions button[aria-pressed="true"] { border-color: #4397de; color: #ecf7ff; }
 .detailNav button:disabled { color: #758398; cursor: default; }
-.verificationActions { margin-top: 20px; }
+.workflowHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.workflowHeader > button { min-height: 29px; padding: 3px 12px; font-size: 13px; margin-bottom: 4px; }
+.workflowHeader > button[aria-pressed="true"] { border-color: #4397de; }

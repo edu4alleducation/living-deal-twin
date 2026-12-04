@@ -219,7 +219,7 @@ test.describe("approved Twin inspector panels", () => {
     await page.mouse.wheel(0, 2000);
     await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    await expect(page.getByRole("navigation", { name: "商机详情" })).toBeInViewport();
+    await expect(page.getByRole("navigation", { name: "商机流程" })).toBeInViewport();
   });
 
   test("keeps requirement counts unique and hides not-applicable assessment rows", async ({ page }) => {
@@ -290,7 +290,7 @@ test.describe("approved Twin inspector panels", () => {
         await expect(lastRow).toBeInViewport({ ratio: 1 });
         const bounds = await region.boundingBox();
         expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport.height - 12);
-        await expect(page.getByRole("navigation", { name: "商机详情" })).toBeInViewport();
+        await expect(page.getByRole("navigation", { name: "商机流程" })).toBeInViewport();
         expect(await page.evaluate(() => window.scrollY)).toBe(0);
       }
     }

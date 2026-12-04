@@ -1,15 +1,21 @@
 from decimal import Decimal
+from hashlib import sha256
 from io import BytesIO
 from uuid import UUID
 
 from PIL import Image
 from pypdf import PdfReader
+from sqlalchemy import select
 
-from app.db.models import Company, Deal, Opportunity, Product
+from app.auth import Identity
+from app.db.models import Company, Deal, DealParty, Evidence, Opportunity, Product
 from app.db.workflows import EvidenceDocument
-from app.seed import SYNTHETIC_DEAL_ID
+from app.db.workspace_files import WorkspaceFile
+from app.seed import SYNTHETIC_DEAL_ID, SYNTHETIC_EVIDENCE_ID
 from app.services import delivery, quote_catalogue
 from app.services.demo_reset import capture_baseline
+from app.services.documents import parse_enquiry_pdf
+from app.services.purchase_schedule import record_purchase_schedule
 from tests.test_delivery_receipt_verification import attach
 from tests.test_feishu import _text_pdf, webhooks
 
@@ -21,26 +27,10 @@ BUYER = "PCE Deutschland GmbH"
 def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeypatch):
     client, _, _, _, sessions = webhooks
     from app.api.sales_quotes import router
-    from app.services import sales_quotes
 
     client.app.include_router(router)
     monkeypatch.setattr(delivery, "quote_checks", lambda *_args, **_kwargs: ([], set()))
     monkeypatch.setattr(delivery, "_screening_checks", lambda *_args, **_kwargs: ([], set(), {}))
-    monkeypatch.setattr(
-        sales_quotes,
-        "_intake",
-        lambda *_: (
-            [
-                {
-                    "model": "HL-F160",
-                    "quantity": 2,
-                    "description": "Electric vertical turbine fire pump",
-                },
-            ],
-            "Delivery terms: DAP Meschede, Germany.\n"
-            "Include one Moxa AWK-1137C-EU bridge per pump.",
-        ),
-    )
     with sessions.begin() as db:
         deal = db.get(Deal, SYNTHETIC_DEAL_ID)
         deal.commercial_stage = "evaluating"
@@ -51,15 +41,31 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
         opportunity = db.get(Opportunity, deal.opportunity_id)
         opportunity.market = "Germany"
         opportunity.buyer_label = BUYER
-        from sqlalchemy import select
-
-        from app.db.models import DealParty
-
         party = db.scalar(
             select(DealParty).where(DealParty.deal_id == deal.id, DealParty.role == "buyer")
         )
         if party:
             db.get(Company, party.company_id).legal_name = BUYER
+        rfq = _text_pdf(
+            [
+                "Request for quotation",
+                "Please quote 2 units of HL-F160 Electric vertical turbine fire pump assembly.",
+                "Delivery terms: DAP Meschede, Germany.",
+                "Include one Moxa AWK-1137C-EU bridge per pump.",
+            ]
+        )
+        source = db.get(Evidence, SYNTHETIC_EVIDENCE_ID)
+        identity = Identity(deal.created_by, deal.workspace_id, "owner", str(deal.created_by))
+        record_purchase_schedule(db, deal, identity, source, parse_enquiry_pdf(rfq))
+        db.add(
+            WorkspaceFile(
+                workspace_id=deal.workspace_id,
+                filename="Buyer-RFQ.pdf",
+                digest=sha256(rfq).hexdigest(),
+                data=rfq,
+                assessment={"status": "approved", "deal_id": str(deal.id)},
+            )
+        )
         mismatched_order = attach(
             db,
             deal,
@@ -97,6 +103,7 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     assert view["defaults"]["languages"] == ["de", "en", "zh-Hans"]
     assert Decimal(view["defaults"]["lines"][0]["unit_price"]) == Decimal(8200)
     assert "AWK-1137C-EU" in view["defaults"]["lines"][0]["description"]
+    assert view["defaults"]["delivery_place"] == "Meschede, Germany"
     call(
         "PUT",
         quote_url,

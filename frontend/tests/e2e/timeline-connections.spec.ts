@@ -59,7 +59,7 @@ for (const scenario of ["single", "branches"] as const) {
         await expect(marker).toHaveCSS("box-shadow", "none");
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-      await expect(page.getByRole("navigation", { name: "商机详情" })).toBeInViewport();
+      await expect(page.getByRole("navigation", { name: "商机流程" })).toBeInViewport();
       await expect(page.getByText("完整时间日志", { exact: true })).toHaveCount(0);
       await expect(page.getByRole("button", { name: /去查看报价资料|打开相关页面/ })).toHaveCount(0);
       await page.screenshot({ path: testInfo.outputPath(`${scenario}-${viewport.width}.png`) });

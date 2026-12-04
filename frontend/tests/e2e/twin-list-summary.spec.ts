@@ -81,7 +81,7 @@ for (const width of [1440, 390]) {
     await attention.focus();
     await page.keyboard.press("Enter");
     await expect(page).toHaveURL(width > 780 ? /\/twins\/[0-9a-f-]+$/ : /\/twins\/.+\?view=requirements$/);
-    if (width > 780) await expect(page.getByRole("button", { name: "概览", exact: true })).toBeVisible();
+    if (width > 780) await expect(page.getByRole("button", { name: "核验与证据", exact: true })).toBeVisible();
     else await expect(page.getByRole("heading", { name: "产品适配", exact: true })).toBeVisible();
   });
 }

@@ -24,7 +24,7 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
     await expect(title).toBeVisible();
     const company = preview.getByRole("button", { name: "查看交易方资料", exact: true });
     await expect(company).toContainText("德国");
-    const tabs = preview.getByRole("navigation", { name: "商机详情" });
+    const tabs = preview.getByRole("navigation", { name: "商机流程" });
     const headerBox = await title.boundingBox();
     const tabsBox = await tabs.boundingBox();
     await expect.poll(() => preview.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
@@ -54,8 +54,8 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
     await card.evaluate(el => el.querySelectorAll<HTMLElement>("*").forEach(child => { child.scrollTop = 0; }));
     await content.evaluate(el => { el.scrollTop = 0; });
     await page.screenshot({ path: testInfo.outputPath(`chat-twin-${viewport.width}.png`) });
-    for (const name of ["报价与交付", "商机进展", "概览"]) {
-      await tabs.getByRole("button", { name, exact: true }).click();
+    for (const name of ["活动记录", "核验与证据"]) {
+      await preview.getByRole("button", { name, exact: true }).click();
       await expect(title).toBeInViewport();
       expect(await tabs.boundingBox()).toEqual(tabsBox);
     }
@@ -327,10 +327,10 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
     return bounds.width > window.innerWidth * .8 && Math.abs(bounds.right - window.innerWidth) < 1;
   })).toBe(true);
   expect(await composer.boundingBox()).toEqual(chatBounds);
-  const tabs = preview.getByRole("navigation", { name: "商机详情" });
-  await tabs.getByRole("button", { name: "报价与交付" }).click();
-  await expect(preview.getByRole("region", { name: "报价与交付" }).first()).toBeVisible();
-  await tabs.getByRole("button", { name: "商机进展" }).click();
+  const tabs = preview.getByRole("navigation", { name: "商机流程" });
+  await expect(tabs.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
+  await expect(preview.getByRole("region", { name: "核验处理", exact: true })).toBeVisible();
+  await preview.getByRole("button", { name: "活动记录", exact: true }).click();
   await expect(preview.getByRole("region", { name: "商机进展" })).toBeVisible();
   await expect(preview.getByRole("list", { name: "时间日志" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));

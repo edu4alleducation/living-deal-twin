@@ -48,7 +48,7 @@ export function DeliveryArchiveAction({ deal, onUpdate }: {
 export function ChatDeliveryActions({ dealId, state, onChange }: {
   dealId: string; state: ReturnType<typeof useDeliveryCase>; onChange: () => Promise<void>;
 }) {
-  const { session } = useSession();
+  const { session, source } = useSession();
   const data = state.data;
   const [action, setAction] = useState<Action>();
   const [deal, setDeal] = useState<DealDetail>();
@@ -60,7 +60,7 @@ export function ChatDeliveryActions({ dealId, state, onChange }: {
   const [receipt, setReceipt] = useState<string>();
   const [buyerDocument, setBuyerDocument] = useState<string>();
   const [quotationDocument, setQuotationDocument] = useState<string>();
-  const uploadRole = useRef<"buyer" | "quotation">("buyer");
+  const [uploadRole, setUploadRole] = useState<"buyer" | "quotation">("buyer");
   useEffect(() => {
     if (!action && data?.phase !== "completed") return;
     let current = true;
@@ -96,7 +96,9 @@ export function ChatDeliveryActions({ dealId, state, onChange }: {
   }
   function advance(decision: "approve_quote" | "confirm_buyer", form?: FormData) {
     void perform(async () => {
-      const next = await productApi.decideDelivery(dealId, {
+      const next = decision === "approve_quote" && source === "backend"
+        ? await productApi.verifySellerQuoteChecks(dealId, current.revision)
+        : await productApi.decideDelivery(dealId, {
         decision, base_revision: current.revision, accepted_on: String(form?.get("date") || "") || undefined,
         reason: String(form?.get("note") || "").trim() || undefined,
         confirmation_document_id: buyerDocument, quotation_document_id: quotationDocument,
@@ -128,11 +130,14 @@ export function ChatDeliveryActions({ dealId, state, onChange }: {
   const planMissing = releases.length ? releases.some(item => !item.inputs) : !current.record.inputs;
   return <div className={styles.replyActions}>
     {current.phase === "review" && !current.blockers.length && !current.screening_hold && <div className="space-y-2">
-      <p>必要核验已完成。签核后，可在收到买方答复时登记接受。</p>
+      {source === "backend" && current.record.quotation_verified
+        ? <a href={`/twins/${dealId}?view=delivery`} className="text-sky-200 underline">前往我方报价</a>
+        : <>
+          <p>{source === "backend" ? "必要核验已完成，确认后可准备我方报价。" : "必要核验已完成。签核后，可在收到买方答复时登记接受。"}</p>
       <div className="flex flex-wrap items-center gap-3">
         <Button type="button" disabled={busy} onClick={() => advance("approve_quote")}>确认核验结果</Button>
-        <a href={`/twins/${dealId}?view=delivery`} className="text-sky-200 underline">查看核验详情</a>
-      </div>
+        <a href={`/twins/${dealId}`} className="text-sky-200 underline">查看核验详情</a>
+      </div></>}
     </div>}
     {current.phase === "awaiting_buyer" && (action !== "buyer"
       ? <Button type="button" onClick={() => setAction("buyer")}>记录买方接受</Button>
@@ -148,7 +153,7 @@ export function ChatDeliveryActions({ dealId, state, onChange }: {
             <DeliveryReceiptPicker purpose={role.purpose} documents={reviewed} selectedReceiptId={role.id ?? ""}
               canSelectExisting={reviewed.length > 0} uploadAllowed={deal.allowed_commands.includes("upload_evidence")}
               disabled={busy} onSelectExisting={role.select} onUpload={() => {
-                uploadRole.current = role.purpose;
+                setUploadRole(role.purpose);
                 upload.current?.click();
               }} onStoredFile={async file => uploadEvidence(await productApi.readWorkspacePdf(file), role.select)} />
             {selected && <div className="flex flex-wrap items-center gap-2">
@@ -192,7 +197,7 @@ export function ChatDeliveryActions({ dealId, state, onChange }: {
     </section>)}
     {(action === "buyer" || action === "complete") && <input type="file" hidden ref={upload} accept="application/pdf" onChange={event => {
         const file = event.currentTarget.files?.[0];
-        const select = action === "complete" ? setReceipt : uploadRole.current === "quotation" ? setQuotationDocument : setBuyerDocument;
+        const select = action === "complete" ? setReceipt : uploadRole === "quotation" ? setQuotationDocument : setBuyerDocument;
         if (file) void perform(() => uploadEvidence(file, select));
         event.currentTarget.value = "";
       }} />}

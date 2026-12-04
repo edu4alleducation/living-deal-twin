@@ -117,12 +117,12 @@ test("evidence rows expose the existing excerpt and fit the card on small screen
   }
 });
 
-test("all three tabs share identical header geometry and render their content", async ({ page }, testInfo) => {
+test("verification and activity share identical header geometry", async ({ page }, testInfo) => {
   await page.goto(`/twins/${id}`);
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toBeVisible();
   const header = page.locator("header").filter({ has: heading });
-  const nav = page.getByRole("navigation", { name: "商机详情" });
+  const nav = page.getByRole("navigation", { name: "商机流程" });
   const inspectHeader = async () => ({
     header: await header.boundingBox(),
     nav: await nav.boundingBox(),
@@ -131,14 +131,18 @@ test("all three tabs share identical header geometry and render their content", 
     tabFonts: await nav.getByRole("button").evaluateAll(els => els.map(el => getComputedStyle(el).font)),
   });
   const sharedHeader = await inspectHeader();
-  for (const name of ["报价与交付", "商机进展", "概览"]) {
-    await nav.getByRole("button", { name, exact: true }).click();
+  await expect(nav.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
+  for (const name of ["活动记录", "核验与证据"]) {
+    await page.getByRole("button", { name, exact: true }).click();
     await expect.poll(inspectHeader).toEqual(sharedHeader);
-    await expect(nav.getByRole("button", { name, exact: true })).toHaveAttribute("aria-current", "page");
     const content = page.locator("[data-twin-tab-content]");
-    if (name === "概览") await expect(content.locator("#twin-inspector")).toBeVisible();
-    if (name === "报价与交付") await expect(content.getByRole("button", { name: "确认核验结果" })).toBeVisible();
-    if (name === "商机进展") await expect(content.getByRole("list", { name: "时间日志" })).toBeVisible();
+    if (name === "核验与证据") {
+      await expect(nav.getByRole("button", { name, exact: true })).toHaveAttribute("aria-current", "step");
+      await expect(content.locator("#twin-inspector")).toBeVisible();
+    } else {
+      await expect(page.getByRole("button", { name, exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(content.getByRole("list", { name: "时间日志" })).toBeVisible();
+    }
     await page.mouse.move(1450, 20);
     await page.screenshot({ path: testInfo.outputPath(`shared-header-${name}.png`) });
   }

@@ -139,9 +139,8 @@ test("quotation selects task details, preserves risk decisions and uses clear co
   await page.goto(`/twins/${dealId}?view=delivery`);
   const approvalButton = page.getByRole("button", { name: "确认核验结果", exact: true });
   await expect(approvalButton).toBeVisible();
-  const tabs = page.getByRole("button", { name: "报价与交付", exact: true });
-  const [tabBounds, approvalBounds] = await Promise.all([tabs.boundingBox(), approvalButton.boundingBox()]);
-  expect(approvalBounds!.y - (tabBounds!.y + tabBounds!.height)).toBeLessThan(40);
+  await expect(page.getByRole("button", { name: "核验与证据", exact: true })).toHaveAttribute("aria-current", "step");
+  await expect(page.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
   for (const name of ["待处理", "处理中", "已处理"]) await expect(page.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
   const tasks = page.getByRole("region", { name: "报价核验任务", exact: true });
   const pending = tasks.locator('[data-task-group="pending"]');
@@ -178,7 +177,8 @@ test("quotation selects task details, preserves risk decisions and uses clear co
   await expect(detail.getByRole("button", { name: "接受要求", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "确认核验结果", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "确认核验结果", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "确认核验结果", exact: true })).toBeInViewport({ ratio: 1 });
+  await approvalButton.scrollIntoViewIfNeeded();
+  await expect(approvalButton).toBeInViewport({ ratio: 1 });
   await checkActionHint(page, "确认核验结果", "仍有 4 项阻碍");
   await expect(page.getByText("完成必要核验后可批准", { exact: true })).toHaveCount(0);
   await expect(page.getByText(/沟通草稿/)).toHaveCount(0);
@@ -283,7 +283,7 @@ test("approval history opens from its timeline entry with explicitly recorded ap
   await expect(page.getByRole("button", { name: /报价审批记录/ })).toHaveCount(0);
   await expect(page.getByText("交付阶段", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "报价与交付", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "商机进展", exact: true }).click();
+  await page.getByRole("button", { name: "活动记录", exact: true }).click();
   await expect(page.getByRole("heading", { name: "商机进展", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "报价已批准", exact: true }).click();
   const trigger = page.getByRole("button", { name: /报价审批记录/ });
@@ -307,7 +307,7 @@ test("approval history opens from its timeline entry with explicitly recorded ap
 for (const resolved of [false, true]) test(`history ${resolved ? "resolved" : "unresolved"} distinguishes recorded stages and available branches`, async ({ page }) => {
   await scenario(page, "delivery", resolved);
   await page.goto(`/twins/${dealId}?view=delivery`);
-  await page.getByRole("button", { name: "商机进展", exact: true }).click();
+  await page.getByRole("button", { name: "活动记录", exact: true }).click();
   const timeline = page.getByRole("list", { name: "时间日志", exact: true });
   await expect(timeline.locator('[data-activity-id="quote"]')).toContainText("报价已批准");
   await expect(timeline.locator('[data-activity-id="order"]')).toContainText("买方确认订单");

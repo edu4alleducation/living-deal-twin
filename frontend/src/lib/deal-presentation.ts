@@ -101,7 +101,7 @@ export function getDetailNextStep(deal: DealDetail, commercial?: Schemas["Delive
       : order && !order.assignment ? "选择可用验收时段" : "查看验收与发运安排", context: "commercial" };
   }
   if (commercial?.phase === "awaiting_buyer") return { stage, text: "等待买方确认报价", context: "commercial" };
-  if (commercial?.phase === "review") return { stage, text: commercial.blockers.length ? "补齐报价前核验与贸易资料" : "批准报价", context: "commercial" };
+  if (commercial?.phase === "review") return { stage, text: commercial.blockers.length ? "补齐报价前核验与贸易资料" : commercial.record.quotation_verified ? "生成我方报价" : "确认核验结果", context: "commercial" };
   if (deal.commercial_stage === "preparing_quote" || deal.commercial_stage === "negotiating" || deal.recommendation.state === "ready_for_next_step") {
     return { stage, text: "查看报价准备情况", context: "commercial" };
   }

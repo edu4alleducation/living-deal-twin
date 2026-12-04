@@ -55,13 +55,13 @@ test("live dog rotates on input, stays idle, and leaves with the overview", asyn
   const rotated = await frames();
   await page.keyboard.press("ArrowLeft");
   await expect.poll(frames).toBeGreaterThan(rotated);
-  await page.getByRole("button", { name: "报价与交付", exact: true }).click();
+  await page.getByRole("button", { name: "活动记录", exact: true }).click();
   await expect(dog).toHaveCount(0);
   await expect.poll(() => page.evaluate(() =>
     (window as unknown as { __dogBitmaps: ImageBitmap[] }).__dogBitmaps.every(image => image.width === 0)
   )).toBe(true);
   await expect(page.locator('img[src*="clipboard"]')).toHaveCount(0);
-  await page.getByRole("button", { name: "概览", exact: true }).click();
+  await page.getByRole("button", { name: "核验与证据", exact: true }).click();
   await expect(dog).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
 });
 

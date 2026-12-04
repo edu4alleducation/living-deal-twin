@@ -6,7 +6,7 @@ from hashlib import sha256
 from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.auth import Identity
@@ -23,6 +23,7 @@ from app.db.models import (
     utc_now,
 )
 from app.db.workflows import EvidenceDocument
+from app.db.workspace_files import WorkspaceFile
 from app.errors import APIError
 from app.services import delivery, sales_quote_pdf
 from app.services import quote_catalogue as catalogue
@@ -85,6 +86,20 @@ def _intake(db: Session, deal: Deal) -> tuple[list[dict], str]:
     items = event.payload_json.get("items", [])
     if not items:
         return [], ""
+    # Evidence excerpts intentionally retain individual clauses. Use the actual approved RFQ
+    # to derive commercial defaults such as delivery point and separately supplied accessories.
+    file = db.scalar(
+        select(WorkspaceFile.data)
+        .where(
+            WorkspaceFile.workspace_id == deal.workspace_id,
+            WorkspaceFile.assessment["deal_id"].as_string() == str(deal.id),
+            WorkspaceFile.assessment["status"].as_string() == "approved",
+        )
+        .order_by(WorkspaceFile.created_at.desc())
+        .limit(1)
+    )
+    if file:
+        return items, parse_enquiry_pdf(file).passage or ""
     source = db.scalar(
         select(Evidence).where(
             Evidence.workspace_id == deal.workspace_id,
@@ -101,7 +116,7 @@ def _intake(db: Session, deal: Deal) -> tuple[list[dict], str]:
                 Evidence.source_snapshot_id == source.source_snapshot_id,
                 ~Evidence.summary.startswith("询盘采购明细"),
             )
-            .order_by(Evidence.created_at)
+            .order_by(func.length(Evidence.quote).desc(), Evidence.created_at)
             .limit(1)
         )
         if source
@@ -166,7 +181,11 @@ def view(db: Session, workspace: Workspace, deal: Deal) -> SalesOffer:
         price = quotes.get(market or "", {}).get(sku, {})
         description = row.get("description", "")
         # Keep a sourced accessory on the relevant RFQ line, including its exact model.
-        accessory = re.search(r"Include one\s+(.{1,140}?)\s+per pump\b", source, re.I)
+        accessory = re.search(
+            r"Include one\s+(.{1,140}?)\s+per pump\b",
+            " ".join(source.split()),
+            re.I,
+        )
         if accessory and len(items) == 1:
             description = f"{description}\n1 × {accessory[1]}"[:240].strip()
         previous = lines.get(sku)
