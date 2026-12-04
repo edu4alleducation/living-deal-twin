@@ -230,13 +230,22 @@ def seed(
         ):
             raise ValueError("Existing generated quotations must be preserved.")
         existing = record.sales_offers[0]
-        if not refresh_presentation or existing.terms == TERMS:
+        if not refresh_presentation:
+            return existing
+        chinese = db.get(EvidenceDocument, existing.documents["zh-Hans"])
+        if chinese is None or not chinese.local_bytes:
+            raise ValueError("The original Chinese quotation is missing.")
+        if existing.terms == TERMS and b"NotoSansSC-Bold" in chinese.local_bytes:
             return existing
         if existing.terms.model_dump(exclude={"notes"}) != TERMS.model_dump(
             exclude={"notes"}
         ):
             raise ValueError("The archived quotation has different commercial terms.")
-        if existing.terms.notes not in (LEGACY_NOTES, DATED_PRESENTATION_NOTES):
+        if existing.terms.notes not in (
+            LEGACY_NOTES,
+            DATED_PRESENTATION_NOTES,
+            TERMS.notes,
+        ):
             raise ValueError("The archived quotation contains different notes.")
     if (
         deal.commercial_stage != "won"

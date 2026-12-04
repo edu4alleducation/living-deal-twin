@@ -341,6 +341,8 @@ def test_seeded_generated_quotation_survives_demo_reset(webhooks, monkeypatch):
         assert "Performance and documents" in text
         assert "Inspection and dispatch schedules will be agreed after order acceptance." in text
         assert "2026-11-14" in text
+        chinese = db.get(EvidenceDocument, seeded.documents["zh-Hans"]).local_bytes
+        assert b"NotoSansSC-Bold" in chinese and b"NotoSansSC-Regular" in chinese
         for identifier in seeded.documents.values():
             document = db.get(EvidenceDocument, identifier)
             pdf_text = "".join(

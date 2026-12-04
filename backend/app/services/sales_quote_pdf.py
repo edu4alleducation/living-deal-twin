@@ -85,6 +85,7 @@ DESCRIPTIONS = {
 }
 WIDTH, HEIGHT = A4
 LEFT, RIGHT = 46, WIDTH - 46
+CHINESE_BOLD_FONTS = {"zh-Hans": "notosansscbold", "zh-Hant": "notosanstcbold"}
 SERIF_LANGUAGES = {"en", "de", "fr", "es", "it", "nl", "pt", "ca"}
 ORDERING = {
     "en": ("Ordering", "Please cite the quotation reference on your written purchase order."),
@@ -144,6 +145,8 @@ def render(
     serif = language in SERIF_LANGUAGES
     body_font = "Times-Roman" if serif else font
     heading_font = "Times-Bold" if serif else font
+    if language in CHINESE_BOLD_FONTS:
+        heading_font = _font(CHINESE_BOLD_FONTS[language])
     stream = BytesIO()
     pdf = Canvas(stream, pagesize=A4, pageCompression=1, lang=language)
     pdf.setTitle(f"{labels.title} | {reference}")
