@@ -375,7 +375,6 @@ a.messageFile {
 }
 .shortcuts button:hover:enabled, .homeConversation .scope button:hover { background: #26415d; }
 .enquiry { display: grid; gap: .75rem; margin-top: .95rem; white-space: normal; }
-.enquiry a { justify-self: start; color: #b5d7fa; text-decoration: underline; text-underline-offset: .18em; }
 .enquiry form { display: grid; gap: .95rem; }
 .enquiry label, .enquiryIdentity, .enquiryRequirements { display: grid; gap: .35rem; }
 .enquiry label { font-weight: 650; }
@@ -384,8 +383,37 @@ a.messageFile {
 .enquiry ul { padding-inline-start: 1.2rem; list-style: disc; }
 .enquiryRequirements li + li { margin-top: .25rem; }
 .enquiryChecks { display: flex; flex-wrap: wrap; gap: .4rem .6rem; }
-.enquiryChecks span { padding: .18rem .55rem; border-radius: .4rem; background: #25384e; }
-.enquiryChecks span[data-pending] { color: #ffd477; }
+.enquiryChecks .enquiryCheck {
+  display: inline-flex;
+  align-items: center;
+  padding: .18rem .55rem;
+  border: 0;
+  border-radius: .4rem;
+  background: #25384e;
+  color: inherit;
+  font: inherit;
+  line-height: 1.35;
+}
+.enquiryCheck[data-group="verified"] { color: #8de2b2; }
+.enquiryCheck[data-group="pending"], .enquiryCheck[data-group="unmet"] { color: #ffd477; }
+.enquiryCheck:hover { background: #2d4963; }
+.enquiryCheck:focus-visible {
+  outline: 2px solid #d9efff;
+  outline-offset: 2px;
+}
+.enquiryFindings {
+  padding: .55rem .75rem .65rem;
+  border: 1px solid #90b5d433;
+  border-radius: .55rem;
+  background: #17283b;
+}
+.enquiryFindings[hidden] { display: none; }
+.enquiryFindings ul { margin: 0; padding: 0; list-style: none; }
+.enquiryFindings li { display: flex; align-items: flex-start; gap: .55rem; overflow-wrap: anywhere; }
+.enquiryFindings li > svg { flex: 0 0 auto; margin-top: .2rem; color: #ffd477; }
+.enquiryFindings[data-group="verified"] li > svg { color: #a7d6ff; }
+.enquiryFindings li + li { margin-top: .45rem; padding-top: .45rem; border-top: 1px solid #90b5d422; }
+.enquiryFindingExplanation { min-width: 0; color: #d9e5f2; line-height: 1.6; white-space: pre-line; }
 .enquiryActions {
   display: flex;
   flex-wrap: wrap;
@@ -409,7 +437,7 @@ a.messageFile {
   background: #c4e7ff;
   box-shadow: 0 0 1.2rem #6bb7ff80;
 }
-.enquiryActions .enquiryConfirm:focus-visible, .enquiry a:focus-visible {
+.enquiryActions .enquiryConfirm:focus-visible {
   outline: 2px solid #d9efff;
   outline-offset: 3px;
 }
