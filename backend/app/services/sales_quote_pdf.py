@@ -97,6 +97,40 @@ ORDERING = {
     "zh-Hans": ("订购", "请在书面采购订单上注明报价编号。"),
     "zh-Hant": ("訂購", "請在書面採購訂單上註明報價編號。"),
 }
+ACCEPTANCE_SUBJECT = "Quotation with buyer acceptance section"
+BUYER_ACCEPTANCE = {
+    "en": (
+        "Buyer acceptance",
+        "By signing below, the buyer accepts this quotation and its stated terms.",
+        ("Authorised representative", "Position", "Signature / company stamp", "Date signed"),
+    ),
+    "de": (
+        "Annahme durch den Käufer",
+        "Mit der Unterschrift nimmt der Käufer dieses Angebot zu den genannten Bedingungen an.",
+        ("Bevollmächtigte Person", "Funktion", "Unterschrift / Firmenstempel", "Datum"),
+    ),
+    "fr": (
+        "Acceptation du devis",
+        "En signant ci-dessous, l’acheteur accepte ce devis et les conditions qui y figurent.",
+        (
+            "Représentant habilité",
+            "Fonction",
+            "Signature / cachet de l’entreprise",
+            "Date de signature",
+        ),
+    ),
+    "zh-Hans": (
+        "买方确认",
+        "买方签署即确认接受本报价及所列条款。",
+        ("授权代表", "职务", "签名 / 公司盖章", "签署日期"),
+    ),
+    "zh-Hant": (
+        "買方確認",
+        "買方簽署即確認接受本報價及所列條款。",
+        ("授權代表", "職務", "簽名 / 公司蓋章", "簽署日期"),
+    ),
+}
+ACCEPTANCE_LINE_WIDTH = 155
 INK = colors.HexColor("#16191b")
 MUTED = colors.HexColor("#44484d")
 RULE = colors.HexColor("#c0c2c4")
@@ -151,6 +185,7 @@ def render(
     pdf = Canvas(stream, pagesize=A4, pageCompression=1, lang=language)
     pdf.setTitle(f"{labels.title} | {reference}")
     pdf.setAuthor(seller)
+    pdf.setSubject(ACCEPTANCE_SUBJECT)
 
     def text(
         value: str,
@@ -357,6 +392,36 @@ def render(
         if label:
             y = text(label, LEFT, y, RIGHT - LEFT, size=11.5, bold=True) - 2
         y = text(value, LEFT, y, RIGHT - LEFT) - 11
+    acceptance_title, statement, fields = BUYER_ACCEPTANCE.get(language, BUYER_ACCEPTANCE["en"])
+    if y < 214:
+        snapshot_footer()
+        pdf.showPage()
+        y = heading()
+    rule(y)
+    y = text(acceptance_title, LEFT, y - 10, RIGHT - LEFT, size=13, bold=True) - 3
+    y = text(statement, LEFT, y, RIGHT - LEFT) - 10
+    field_columns = LEFT, LEFT + (RIGHT - LEFT) / 2 + 10
+    names = ("representative", "title", "signature", "acceptance_date")
+    for index, (name, label) in enumerate(zip(names, fields, strict=True)):
+        x = field_columns[index % 2]
+        row_top = y - (index // 2) * 49
+        text(label, x, row_top, ACCEPTANCE_LINE_WIDTH, size=9, color=MUTED)
+        pdf.acroForm.textfield(
+            name=name,
+            tooltip=label,
+            x=x,
+            y=row_top - 30,
+            width=ACCEPTANCE_LINE_WIDTH,
+            height=16,
+            fontName="Times-Roman",
+            fontSize=10.5,
+            fillColor=colors.white,
+            textColor=INK,
+            borderColor=RULE,
+            borderWidth=0.6,
+            borderStyle="underlined",
+            forceBorder=False,
+        )
     snapshot_footer()
     pdf.showPage()
     pdf.save()

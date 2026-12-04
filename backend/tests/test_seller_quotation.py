@@ -341,10 +341,17 @@ def test_seeded_generated_quotation_survives_demo_reset(webhooks, monkeypatch):
         assert "Performance and documents" in text
         assert "Inspection and dispatch schedules will be agreed after order acceptance." in text
         assert "2026-11-14" in text
+        assert "Buyer acceptance" in text and "Signature / company stamp" in text
         chinese = db.get(EvidenceDocument, seeded.documents["zh-Hans"]).local_bytes
         assert b"NotoSansSC-Bold" in chinese and b"NotoSansSC-Regular" in chinese
         for identifier in seeded.documents.values():
             document = db.get(EvidenceDocument, identifier)
+            assert (
+                PdfReader(BytesIO(document.local_bytes)).metadata.subject
+                == "Quotation with buyer acceptance section"
+            )
+            quote_fields = PdfReader(BytesIO(document.local_bytes)).get_fields()
+            assert set(quote_fields) == {"representative", "title", "signature", "acceptance_date"}
             pdf_text = "".join(
                 page.extract_text() for page in PdfReader(BytesIO(document.local_bytes)).pages
             )

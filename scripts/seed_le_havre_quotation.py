@@ -19,7 +19,7 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal
 from app.db.workflows import EvidenceDocument
-from app.services import delivery, quote_catalogue, sales_quotes
+from app.services import delivery, quote_catalogue, sales_quote_pdf, sales_quotes
 from app.services.delivery_receipts import (
     _order_buyer,
     reviewed_document,
@@ -235,7 +235,10 @@ def seed(
         chinese = db.get(EvidenceDocument, existing.documents["zh-Hans"])
         if chinese is None or not chinese.local_bytes:
             raise ValueError("The original Chinese quotation is missing.")
-        if existing.terms == TERMS and b"NotoSansSC-Bold" in chinese.local_bytes:
+        if (
+            existing.terms == TERMS
+            and sales_quote_pdf.ACCEPTANCE_SUBJECT.encode() in chinese.local_bytes
+        ):
             return existing
         if existing.terms.model_dump(exclude={"notes"}) != TERMS.model_dump(
             exclude={"notes"}
