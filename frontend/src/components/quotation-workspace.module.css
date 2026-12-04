@@ -3,6 +3,13 @@
   color: #f1f6ff;
 }
 
+.stageFooter {
+  display: flex;
+  align-items: center;
+  margin-top: 18px;
+}
+
+.phase,
 .detailStatus {
   border: 1px solid #abbfd054;
   border-radius: 6px;
@@ -13,93 +20,15 @@
   white-space: nowrap;
 }
 
-.reviewBar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  column-gap: 16px;
-  row-gap: 8px;
-  padding: 4px 0 14px;
-  border-bottom: 1px solid var(--line);
-}
-
-.reviewStatus {
-  color: #b9dfcf;
-  font-size: 15px;
-  font-weight: 600;
-}
-
-.reviewStatus[data-pending="true"] {
-  color: #e6c48a;
-}
-
-.reviewActions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 18px;
-}
-
-.detailsToggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #b7d8f6;
-  font-size: 14px;
-}
-
-.detailsToggle:hover {
-  color: #eff7ff;
-}
-
-.detailsToggle[aria-expanded="true"] svg {
-  transform: rotate(90deg);
-}
-
-.reviewPreview {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 24px;
-  margin: 10px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.reviewPreview button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: #b7d8f6;
-  text-align: start;
-}
-
-.reviewPreview button:hover {
-  color: #eff7ff;
-  text-decoration: underline;
-}
-
-.reviewPreview svg {
-  flex-shrink: 0;
-}
-
 .masterDetail {
   display: grid;
   grid-template-columns: minmax(0, 42fr) minmax(0, 58fr);
+  gap: 24px;
   min-width: 0;
-  margin-top: 14px;
   min-height: 0;
   align-items: stretch;
   overflow: hidden;
-  border: 1px solid var(--line);
+  border: 1px solid #46637e;
   border-radius: 12px;
   background: #191f29;
   box-shadow: none;
@@ -107,12 +36,12 @@
 
 .taskPane {
   min-width: 0;
-  padding: 10px 0 12px;
+  padding: 22px 0 24px;
 }
 
 .detailPane {
   min-width: 0;
-  padding: 22px;
+  padding: 28px;
   border-left: 1px solid #abbfd034;
   background: transparent;
 }
@@ -165,6 +94,12 @@
 .groupSummary:focus-visible {
   outline: 1px solid #5bb9ff;
   outline-offset: -2px;
+}
+
+.groupCount {
+  color: #aabbd1;
+  font-size: 13px;
+  font-weight: 400;
 }
 
 .taskRows {
@@ -545,6 +480,12 @@
   font-size: 14px;
 }
 
+.reviewApprovalBar {
+  min-height: 0;
+  margin-top: 0;
+  padding-top: 0;
+}
+
 .approvalBar > span:not(.approvalMeta) {
   color: #aeb5c1;
   font-size: 14px;
@@ -615,7 +556,8 @@
 
 @media (min-width: 801px) {
   .masterDetail {
-    height: clamp(300px, calc(var(--twin-viewport-height, 100dvh) - 300px), 650px);
+    /* Reserve space for the stage pill below the card and the approval controls. */
+    height: clamp(320px, calc(var(--twin-viewport-height, 100dvh) - 360px - 44px), 720px);
   }
 
   .taskPane,
@@ -630,6 +572,10 @@
 @media (max-width: 800px) {
   .masterDetail {
     grid-template-columns: 1fr;
+  }
+
+  .taskPane {
+    border-bottom: 1px solid var(--line);
   }
 
   .detailPane {

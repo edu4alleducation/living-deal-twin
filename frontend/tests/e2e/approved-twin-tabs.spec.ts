@@ -137,12 +137,11 @@ async function checkActionHint(page: Page, label: string, reason: string) {
 test("quotation selects task details, preserves risk decisions and uses clear controls", async ({ page }, testInfo) => {
   const { deal } = await scenario(page, "quotation");
   await page.goto(`/twins/${dealId}?view=delivery`);
-  await expect(page.getByText("4 项待核验", { exact: true })).toBeVisible();
-  const toggle = page.getByRole("button", { name: "查看核验详情", exact: true });
-  await expect(toggle).toHaveAttribute("aria-expanded", "false");
-  await expect(page.getByRole("region", { name: "报价核验任务", exact: true })).toBeHidden();
-  await page.screenshot({ path: testInfo.outputPath("00-quotation-summary.png") });
-  await toggle.click();
+  const approvalButton = page.getByRole("button", { name: "确认核验结果", exact: true });
+  await expect(approvalButton).toBeVisible();
+  const tabs = page.getByRole("button", { name: "报价与交付", exact: true });
+  const [tabBounds, approvalBounds] = await Promise.all([tabs.boundingBox(), approvalButton.boundingBox()]);
+  expect(approvalBounds!.y - (tabBounds!.y + tabBounds!.height)).toBeLessThan(40);
   for (const name of ["待处理", "处理中", "已处理"]) await expect(page.getByRole("heading", { name: new RegExp(name) })).toBeVisible();
   const tasks = page.getByRole("region", { name: "报价核验任务", exact: true });
   const pending = tasks.locator('[data-task-group="pending"]');
@@ -211,16 +210,6 @@ test("quotation selects task details, preserves risk decisions and uses clear co
   await expect(detail.getByRole("button", { name: "接受要求", exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.getByRole("button", { name: "收起核验详情", exact: true }).click();
-  await expect(tasks).toBeHidden();
-  await expect(page.getByText("4 项待核验", { exact: true })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("01-quotation-summary-mobile.png") });
-  const preview = page.getByRole("list", { name: "待核验事项" }).getByRole("button").first();
-  const previewTitle = await preview.innerText();
-  await preview.click();
-  const previewTask = tasks.getByRole("button", { name: previewTitle });
-  await expect(previewTask).toHaveAttribute("aria-pressed", "true");
-  await expect(previewTask).toBeFocused();
 });
 
 test("delivery keeps only its active issue amber and opens recovery in a drawer", async ({ page }, testInfo) => {
@@ -357,7 +346,6 @@ test("source drawer defaults to Chinese and can reveal the original with the sam
     summary: "询盘采购明细", translation_zh: "旧中文译文", highlight_verified: false, page_index: 0, locator: "采购文件.pdf",
   } }));
   await page.goto(`/twins/${dealId}?view=delivery`);
-  await page.getByRole("button", { name: "查看核验详情", exact: true }).click();
   const detail = page.getByRole("region", { name: "核验详情", exact: true });
   await detail.getByRole("button", { name: "买方要求原文", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "来源原文", exact: true });
@@ -663,7 +651,6 @@ test("identity PDF upload keeps the required review fields and submits the recor
     return route.fulfill({ json: current });
   });
   await page.goto(`/twins/${dealId}?view=delivery`);
-  await page.getByRole("button", { name: "查看核验详情", exact: true }).click();
   await page.getByRole("region", { name: "报价核验任务", exact: true }).getByRole("button", { name: /买方身份资料/ }).click();
   const detail = page.getByRole("region", { name: "核验详情", exact: true });
   await detail.getByLabel("上传买方身份资料 PDF", { exact: true }).setInputFiles({ name: "buyer-register.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n% local review fixture\n%%EOF") });
