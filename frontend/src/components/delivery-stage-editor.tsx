@@ -2,11 +2,12 @@
 
 import { useId, useState, type FormEvent, type ReactNode } from "react";
 
-import { ApiError, productApi } from "@/lib/product-api/client";
+import { ApiError } from "@/lib/product-api/client";
 import type { components } from "@/lib/generated/api";
 import { fieldClass } from "@/components/ui";
 
 import styles from "./delivery-stage-editor.module.css";
+import { ScheduleImpact, useDeliveryPlanSave } from "./delivery-plan-save";
 
 type Schemas = components["schemas"];
 type Order = Schemas["ScheduledOrder"];
@@ -146,6 +147,7 @@ export function DeliveryStageEditor({ scope, order, close, refresh }: DeliverySt
   const [rows, setRows] = useState<FreightRow[]>(() => saved?.freight.map((option, index) => ({ key: String(index), option })) ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const impact = useDeliveryPlanSave(order.deal_id);
 
   async function save(data: FormData) {
     if (!saved || missing) return;
@@ -182,22 +184,22 @@ export function DeliveryStageEditor({ scope, order, close, refresh }: DeliverySt
         }),
       };
     }
-    await productApi.updateDelivery(order.deal_id, {
+    return impact.submit({
       base_revision: order.revision,
       inputs,
       release_number: order.release_number ?? undefined,
     });
-    await refresh();
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function perform(request: () => ReturnType<typeof impact.confirm>) {
     if (missing) return;
     setBusy(true);
     setError("");
     try {
-      await save(new FormData(event.currentTarget));
-      close();
+      if (await request()) {
+        await refresh();
+        close();
+      }
     } catch (reason) {
       setError(errorText(reason));
     } finally {
@@ -205,7 +207,11 @@ export function DeliveryStageEditor({ scope, order, close, refresh }: DeliverySt
     }
   }
 
-  return <form className={styles.editor} onSubmit={submit} aria-labelledby={`${formId}-title`}>
+  return <form className={styles.editor} onSubmit={(event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void perform(() => save(data));
+  }} aria-labelledby={`${formId}-title`}>
     <header className={styles.editorHeader}>
       <div>
         <h4 id={`${formId}-title`} className={styles.editorTitle}>{scopeTitle(scope)}<span>北京时间</span></h4>
@@ -214,7 +220,7 @@ export function DeliveryStageEditor({ scope, order, close, refresh }: DeliverySt
     {missing ? <div className={styles.missingContext} role="status">
       <strong>无法局部编辑</strong>
       <span>{missing}</span>
-    </div> : <fieldset className={styles.editorFieldset} disabled={busy}>
+    </div> : <fieldset className={styles.editorFieldset} disabled={busy || Boolean(impact.pending)}>
       {scope === "inspection" ? <div className={styles.fieldGrid}>
         <Field label="可开始验收" id={`${formId}-ready`}>
           <input id={`${formId}-ready`} name="ready" type="datetime-local" required className={fieldClass()} defaultValue={localDate(saved?.ready_at)} />
@@ -243,6 +249,8 @@ export function DeliveryStageEditor({ scope, order, close, refresh }: DeliverySt
         <button type="button" className={styles.cancelButton} onClick={close}>取消</button>
       </div>
     </fieldset>}
+    {impact.pending && <ScheduleImpact preview={impact.pending.preview} busy={busy}
+      onCancel={impact.cancel} onConfirm={() => void perform(impact.confirm)} />}
     {missing ? <div className={styles.editorActions}>
       <button type="button" className={styles.cancelButton} onClick={close}>关闭</button>
     </div> : null}

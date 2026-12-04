@@ -1,8 +1,9 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useHomeTasks } from "@/lib/home-overview";
+import { activeAgentChat, agentChatScope } from "@/lib/agent-chat-memory";
 import type { HomeAttention, HomeDelivery } from "@/lib/home-overview-data";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { SavedChat } from "@/lib/product-api/workspace-files";
@@ -53,6 +54,11 @@ export function ChatHome() {
 function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string | null; savedId?: string; inspectionReport: boolean }) {
   const router = useRouter();
   const { session } = useSession();
+  const memoryScope = session ? agentChatScope(session) : null;
+  const restart = useCallback(() => {
+    if (memoryScope) activeAgentChat.delete(memoryScope);
+    if (dealId || savedId) router.replace("/", { scroll: false });
+  }, [memoryScope, dealId, savedId, router]);
   const [refreshVersion, setRefreshVersion] = useState(0);
   const { tasks, retry } = useHomeTasks(refreshVersion);
   const errors = tasks?.errors ?? {};
@@ -157,6 +163,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string |
       setChats(current => current?.filter(chat => chat.id !== id) ?? null);
       setDeleteTarget(null);
       if (savedId === id) {
+        if (session) activeAgentChat.delete(agentChatScope(session));
         drawer.current?.close();
         router.replace("/", { scroll: false });
       } else {
@@ -208,7 +215,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string |
           newChatControl={intake ? null : newChatControl}
           renamed={renamed} onRename={setRenameTarget} onViewDeal={(section, findingId) => setOverviewOpen({ section, findingId })}
           onEndInspectionReport={inspectionReport ? () => router.replace(`/?deal=${dealId}`, { scroll: false }) : undefined}
-          onRestart={dealId || savedId ? () => router.replace("/", { scroll: false }) : undefined}
+          onRestart={restart}
           onMutation={retry}
           onOpenDealChat={openDeal}
           onOpenDeal={id => router.push(`/twins/${id}`)}

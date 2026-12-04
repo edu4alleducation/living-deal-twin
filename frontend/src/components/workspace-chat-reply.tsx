@@ -1,4 +1,4 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { regionLabel } from "@/lib/display-format";
 import type { components } from "@/lib/generated/api";
@@ -90,9 +90,22 @@ export function ReplyBody({ content, details, onTask, openFinding, dealChat, dis
     : [];
   const pendingIndex = sections.findIndex(section => pendingSection(section.label));
   const steps = Array.isArray(details?.steps) ? details.steps.filter(text) : [];
+  const resolved = Array.isArray(details?.resolved_upload_checks) ? details.resolved_upload_checks.filter(record) : [];
   if (!content.trim() && !sections.length && !steps.length && !discoveries) return null;
   return <div className={styles.replyBody}>
     {content.trim() && <ReplyText content={content} />}
+    {resolved.length > 0 && <section className={styles.replySection}>
+      <h3>本次资料已核对</h3>
+      {resolved.map((item, index) => <div key={index}>
+        <strong>{text(item.label) && item.label}</strong>
+        {text(item.explanation) && <p>{item.explanation}</p>}
+        {Array.isArray(item.sources) && item.sources.filter(record).map((source, sourceIndex) => {
+          const url = sourceUrl(source.url);
+          return url && text(source.label) ? <a key={sourceIndex} className={styles.findingLink}
+            href={url} target="_blank" rel="noreferrer">{source.label} </a> : null;
+        })}
+      </div>)}
+    </section>}
     {dealChat && text(details?.saved_library_title) && <Link className={styles.findingLink}
       href={`/compliance?q=${encodeURIComponent(details.saved_library_title.slice(0, 200))}#workspace`}>
       查看工作区资料
@@ -163,8 +176,9 @@ function discoveryEntries(candidates: unknown) {
 export function PendingDiscoveries({ candidates, disabled, onDecision }: {
   candidates: unknown;
   disabled?: boolean;
-  onDecision?: (evidenceId: string, decision: "accept" | "dismiss") => void;
+  onDecision?: (evidenceId: string, decision: "accept" | "dismiss", reason?: string) => void;
 }) {
+  const [dismissal, setDismissal] = useState<{ id: string; reason: string }>();
   const groups = new Map<string, { topic: string; jurisdiction: string | null; entries: DiscoveryEntry[] }>();
   for (const entry of discoveryEntries(candidates).values()) {
     const key = JSON.stringify([entry.topic, entry.jurisdiction]);
@@ -175,14 +189,25 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
   if (!groups.size) return null;
   return <section className={styles.replySection} aria-label="待采纳">
     <h3>待采纳</h3>
+    <p>采纳后，此线索将保存到工作区合规库，并加入本商机待处理。</p>
     {Array.from(groups, ([key, group]) => <div key={key}>
       <h4 className={styles.discoveryTopic}>{group.topic}{group.jurisdiction && ` · ${regionLabel(group.jurisdiction)}`}</h4>
       {group.entries.map(entry => <div className={styles.sourceCandidate} key={entry.id}>
         <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
         {onDecision && <div className={styles.replyActions}>
           <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "accept")}>采纳</button>
-          <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "dismiss")}>略过</button>
+          <button type="button" disabled={disabled} onClick={() => setDismissal({ id: entry.id, reason: "" })}>略过</button>
         </div>}
+        {onDecision && dismissal?.id === entry.id && <form className={styles.replyActions} onSubmit={event => {
+          event.preventDefault();
+          onDecision(entry.id, "dismiss", dismissal.reason.trim() || undefined);
+          setDismissal(undefined);
+        }}>
+          <input aria-label="略过原因（选填）" placeholder="略过原因（选填）" value={dismissal.reason}
+            maxLength={500} onChange={event => setDismissal({ id: entry.id, reason: event.target.value })} />
+          <button type="submit" disabled={disabled}>确认略过</button>
+          <button type="button" onClick={() => setDismissal(undefined)}>取消</button>
+        </form>}
       </div>)}
     </div>)}
   </section>;

@@ -188,6 +188,126 @@
         "title": "ActivityResponse",
         "type": "object"
       },
+      "ActualDeliveryUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "actual_at": {
+            "format": "date-time",
+            "title": "Actual At",
+            "type": "string"
+          },
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "outcome": {
+            "enum": [
+              "passed",
+              "failed",
+              "dispatched"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "reason": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Reason",
+            "type": "string"
+          },
+          "release_number": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Number"
+          },
+          "stage": {
+            "enum": [
+              "inspection",
+              "dispatch"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "base_revision",
+          "stage",
+          "outcome",
+          "actual_at",
+          "reason"
+        ],
+        "title": "ActualDeliveryUpdate",
+        "type": "object"
+      },
+      "ActualMilestone": {
+        "additionalProperties": false,
+        "properties": {
+          "actual_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual At"
+          },
+          "actual_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actual Date"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "outcome": {
+            "enum": [
+              "passed",
+              "failed",
+              "dispatched",
+              "received"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/Receipt"
+          }
+        },
+        "required": [
+          "outcome",
+          "receipt"
+        ],
+        "title": "ActualMilestone",
+        "type": "object"
+      },
       "AdditionalQualifyingReferenceUnitsAssumption": {
         "additionalProperties": false,
         "properties": {
@@ -1619,6 +1739,18 @@
             "format": "uuid",
             "title": "Evidence Id",
             "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
           }
         },
         "required": [
@@ -3191,8 +3323,33 @@
             "title": "Base Revision",
             "type": "integer"
           },
+          "impact_token": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact Token"
+          },
           "inputs": {
             "$ref": "#/components/schemas/DeliveryInputs"
+          },
+          "preview_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preview At"
           },
           "release_number": {
             "anyOf": [
@@ -3224,6 +3381,20 @@
             },
             "title": "Accepted Risks",
             "type": "array"
+          },
+          "actual": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ActualMilestone"
+            },
+            "propertyNames": {
+              "enum": [
+                "inspection",
+                "dispatch",
+                "arrival"
+              ]
+            },
+            "title": "Actual",
+            "type": "object"
           },
           "approved_findings": {
             "items": {
@@ -3343,6 +3514,18 @@
             "title": "Reschedules",
             "type": "array"
           },
+          "schedule_change": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Change"
+          },
           "screening_decisions": {
             "additionalProperties": {
               "$ref": "#/components/schemas/ScreeningDecision"
@@ -3363,6 +3546,20 @@
       "DeliveryRelease": {
         "additionalProperties": false,
         "properties": {
+          "actual": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ActualMilestone"
+            },
+            "propertyNames": {
+              "enum": [
+                "inspection",
+                "dispatch",
+                "arrival"
+              ]
+            },
+            "title": "Actual",
+            "type": "object"
+          },
           "automatic_from": {
             "anyOf": [
               {
@@ -8259,6 +8456,36 @@
         "title": "SignInResult",
         "type": "object"
       },
+      "SourceTranslation": {
+        "additionalProperties": false,
+        "properties": {
+          "translation_zh": {
+            "title": "Translation Zh",
+            "type": "string"
+          }
+        },
+        "required": [
+          "translation_zh"
+        ],
+        "title": "SourceTranslation",
+        "type": "object"
+      },
+      "SourceTranslationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "excerpt": {
+            "maxLength": 6000,
+            "minLength": 1,
+            "title": "Excerpt",
+            "type": "string"
+          }
+        },
+        "required": [
+          "excerpt"
+        ],
+        "title": "SourceTranslationRequest",
+        "type": "object"
+      },
       "SourcedField": {
         "additionalProperties": false,
         "properties": {
@@ -8761,6 +8988,13 @@
             "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
             "title": "Ends At",
             "type": "string"
+          },
+          "gap_minutes": {
+            "default": 30,
+            "maximum": 1440.0,
+            "minimum": 0.0,
+            "title": "Gap Minutes",
+            "type": "integer"
           },
           "starts_at": {
             "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$",
@@ -13911,6 +14145,107 @@
           }
         },
         "summary": "Update Delivery",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/actual": {
+      "post": {
+        "operationId": "record_delivery_actual_api_v1_deals__deal_id__delivery_actual_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActualDeliveryUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Delivery Actual",
         "tags": [
           "delivery"
         ]
@@ -20619,6 +20954,97 @@
         "summary": "Verify Session",
         "tags": [
           "web session"
+        ]
+      }
+    },
+    "/api/v1/source-translations": {
+      "post": {
+        "operationId": "translate_source_api_v1_source_translations_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SourceTranslationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceTranslation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Translate Source",
+        "tags": [
+          "workspace"
         ]
       }
     },

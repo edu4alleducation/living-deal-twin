@@ -137,32 +137,44 @@ test("selecting a pending task shows its guidance in the composer", async ({ pag
 test("deal chat shows one stage action and dates the buyer acceptance", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";
-  let phase: "blocked" | "ready" | "ongoing" = "blocked";
+  let phase: "blocked" | "ready" | "awaiting_buyer" | "ongoing" = "blocked";
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({
     json: { id: chatId, deal_id: dealId, items: [], next_cursor: null },
   }));
   await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({
-    json: { revision: 1, phase: phase === "ongoing" ? "ongoing" : "review",
+    json: { revision: 1, phase: phase === "blocked" || phase === "ready" ? "review" : phase,
       blockers: phase === "blocked" ? ["进口合规"] : [], record: phase === "ongoing" ? {
         inputs: {},
         order: { at: "2026-11-30T03:22:36Z", accepted_on: "2026-11-20" },
       } : {} },
   }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery/decision`, route => {
+    const choice = route.request().postDataJSON();
+    if (choice.decision === "approve_quote") {
+      phase = "awaiting_buyer";
+      return route.fulfill({ json: { revision: 2, phase, blockers: [], record: {} } });
+    }
+    expect(choice).toMatchObject({ decision: "confirm_buyer", accepted_on: "2026-11-20" });
+    phase = "ongoing";
+    return route.fulfill({ json: { revision: 3, phase, blockers: [], record: {
+      inputs: {}, order: { at: "2026-11-30T03:22:36Z", accepted_on: "2026-11-20" },
+    } } });
+  });
   await page.goto(`/?deal=${dealId}`);
   await expect(page.getByRole("button", { name: "查看待处理", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "查看待执行", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "批准报价", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "确认核验结果", exact: true })).toHaveCount(0);
 
   phase = "ready";
   await page.reload();
-  const approve = page.getByRole("button", { name: "批准报价", exact: true });
+  const approve = page.getByRole("button", { name: "确认核验结果", exact: true });
   await expect(approve).toBeVisible();
   await approve.click();
-  const preview = page.getByRole("dialog", { name: "商机详情" });
-  await expect(preview.getByRole("button", { name: "报价与交付", exact: true })).toHaveAttribute("aria-current", "page");
-  await expect(preview.getByRole("button", { name: "批准报价", exact: true })).toBeEnabled();
+  await expect(page.getByRole("dialog", { name: "商机详情" })).toHaveCount(0);
+  await page.getByRole("button", { name: "记录买方接受", exact: true }).click();
+  await page.getByLabel("买方接受日期（选填）").fill("2026-11-20");
+  await page.getByRole("button", { name: "确认买方已接受", exact: true }).click();
 
-  phase = "ongoing";
   await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, route => {
     const content = "这单的执行计划是什么？";
     expect(route.request().postData()).toContain(content);

@@ -1,5 +1,7 @@
 "use client";
 
+import { SourceExcerpt } from "./source-excerpt";
+
 import Image from "next/image";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "react";
 
@@ -476,7 +478,7 @@ function AttributeSourceDetails({ sourceData, evidenceById, loading, error, onRe
 function CitationDetail({ citation, file }: { citation: RecordCitation; file: RecordFile | null }) {
   return <div className={styles.citationDetail}>
     <strong>{citation.value}</strong>
-    {citation.quote ? <blockquote>{citation.quote}</blockquote> : null}
+    {citation.quote ? <SourceExcerpt quote={citation.quote} /> : null}
     {file ? <a href={filePageHref(file, citation.page)} target="_blank" rel="noreferrer">{file.filename} · 第 {citation.page} 页</a> : <span>第 {citation.page} 页</span>}
   </div>;
 }
@@ -484,7 +486,7 @@ function CitationDetail({ citation, file }: { citation: RecordCitation; file: Re
 function EvidenceDetail({ evidence }: { evidence: Evidence }) {
   return <div className={styles.citationDetail}>
     {evidence.summary ? <strong>{evidence.summary}</strong> : null}
-    {evidence.quote ? <blockquote>{evidence.quote}</blockquote> : null}
+    {evidence.quote ? <SourceExcerpt quote={evidence.quote} translation={evidence.translation_zh} language={evidence.language} /> : null}
     <div className={styles.evidenceMeta}>
       {evidence.page_index !== null && evidence.page_index !== undefined ? <span>第 {evidence.page_index + 1} 页</span> : null}
       {evidence.source_url ? <a href={evidence.source_url} target="_blank" rel="noreferrer">打开来源</a> : null}
@@ -564,7 +566,7 @@ function SourcesPanel({ backend, documents, documentsLoading, documentsError, re
         <ul className={styles.sourceList}>
         {record.sources.map((citation) => <li key={`${citation.file_id}:${citation.page}:${citation.field}:${citation.value}`} className={styles.citationItem}>
           <strong>{attributeLabel(citation.field)} · {citation.value}</strong>
-          {citation.quote ? <blockquote>{citation.quote}</blockquote> : null}
+          {citation.quote ? <SourceExcerpt quote={citation.quote} /> : null}
           {record.files.find((file) => file.id === citation.file_id) ? <a className={styles.fileLink} href={filePageHref(record.files.find((file) => file.id === citation.file_id)!, citation.page)} target="_blank" rel="noreferrer">{record.files.find((file) => file.id === citation.file_id)!.filename} · 第 {citation.page} 页</a> : <span className={styles.sourceMeta}>第 {citation.page} 页</span>}
         </li>)}
         </ul>

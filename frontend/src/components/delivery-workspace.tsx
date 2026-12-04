@@ -15,6 +15,7 @@ import { ApiError, invalidateApiRead, peekApiRead, productApi, setApiRead } from
 import type { DocumentSummary } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import styles from "./delivery-workspace.module.css";
+import { InfeasibleInputs, ScheduleImpact, useDeliveryPlanSave } from "./delivery-plan-save";
 
 type Schemas = components["schemas"];
 type Slot = Schemas["TestSlot"];
@@ -843,6 +844,7 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar, onInsp
           </details>
         </TimelineEntry> : null}
       </ol>
+      {record.inputs && !assignment && <InfeasibleInputs inputs={record.inputs} />}
       {!record.inputs ? <p className="mb-3 text-sm text-slate-300">填写验收、到货期限和运输时间后，即可计算本单排程。</p> : null}
       {editPlan ? <PlanEditor order={order} close={() => setEditing(false)} refresh={refresh} /> : null}
       <div className={styles.timelineActions}>
@@ -1169,34 +1171,38 @@ function Input({ label, children }: { label: string; children: ReactNode }) {
   return <label className="grid gap-1.5 text-xs text-slate-300">{label}{children}</label>;
 }
 
-function Editor({ title, onSave, onClose, children }: {
-  title: string; onSave: (data: FormData) => Promise<void>; onClose: () => void; children: ReactNode;
+function Editor({ title, onSave, onClose, children, impact }: {
+  title: string; onSave: (data: FormData) => Promise<boolean>; onClose: () => void; children: ReactNode;
+  impact?: ReturnType<typeof useDeliveryPlanSave>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
+  async function perform(operation: () => Promise<boolean>) {
     setBusy(true);
     setError("");
     try {
-      await onSave(data);
-      onClose();
+      if (await operation()) onClose();
     } catch (reason) {
       setError(errorText(reason));
     } finally {
       setBusy(false);
     }
   }
-  return <form onSubmit={submit} className={`${styles.editor} signal-inset space-y-3 p-4`}>
+  return <form onSubmit={event => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    void perform(() => onSave(data));
+  }} className={`${styles.editor} signal-inset space-y-3 p-4`}>
     <h3 className="text-sm font-semibold">{title}<span className="ml-2 text-xs font-normal text-slate-400">北京时间</span></h3>
-    <fieldset disabled={busy} className={`${styles.editorFieldset} space-y-3`}>
+    <fieldset disabled={busy || Boolean(impact?.pending)} className={`${styles.editorFieldset} space-y-3`}>
       {children}
       <div className={styles.editorActions}>
         <Button type="submit">保存</Button>
         <Button type="button" tone="quiet" onClick={onClose}>取消</Button>
       </div>
     </fieldset>
+    {impact?.pending && <ScheduleImpact preview={impact.pending.preview} busy={busy}
+      onCancel={impact.cancel} onConfirm={() => void perform(async () => Boolean(await impact.confirm()))} />}
     {error ? <p role="alert" className="text-sm text-rose-200">{error}</p> : null}
   </form>;
 }
@@ -1223,6 +1229,7 @@ function FreightTiming({ rowKey, option }: { rowKey: string; option?: Schemas["F
 
 export function PlanEditor({ order, close, refresh }: { order: Pick<Order, "deal_id" | "release_number" | "revision" | "record">; close: () => void; refresh: () => Promise<void> }) {
   const saved = order.record.inputs;
+  const impact = useDeliveryPlanSave(order.deal_id);
   const [rows, setRows] = useState(() => saved?.freight.map((option, index) => ({ key: String(index), option })) ?? [{ key: "first" }]);
   async function save(data: FormData) {
     const inputs: Plan = {
@@ -1239,23 +1246,27 @@ export function PlanEditor({ order, close, refresh }: { order: Pick<Order, "deal
         };
       }),
     };
-    await productApi.updateDelivery(order.deal_id, {
+    const updated = await impact.submit({
       base_revision: order.revision, inputs, release_number: order.release_number ?? undefined,
     });
-    await refresh();
+    if (updated) await refresh();
+    return Boolean(updated);
   }
-  return <Editor title="交付条件" onClose={close} onSave={save}>
+  return <Editor title="交付条件" onClose={close} onSave={save} impact={{
+    ...impact, confirm: async () => {
+      const updated = await impact.confirm();
+      if (updated) await refresh();
+      return updated;
+    },
+  }}>
     <div className={`${styles.editorGrid} grid gap-2`}>
       <Input label="可开始验收"><input name="ready" type="datetime-local" required className={fieldClass()} defaultValue={localDate(saved?.ready_at)} /></Input>
       <Input label="买方到货期限"><input name="due" type="datetime-local" required className={fieldClass()} defaultValue={localDate(saved?.due_at)} /></Input>
       <Input label="验收时长（分钟）"><input name="test" type="number" min={1} max={1440} required className={fieldClass()} defaultValue={saved?.test_minutes} /></Input>
       <Input label="验收后到可交运（分钟）"><input name="release" type="number" min={0} max={10080} required className={fieldClass()} defaultValue={saved?.release_minutes} /></Input>
     </div>
-    <details>
-      <summary className="text-sm text-slate-300">买方时区（可选）</summary>
-      <Input label="买方当地时区"><input name="buyer-zone" placeholder="Europe/Berlin"
-        maxLength={100} className={fieldClass()} defaultValue={saved?.buyer_timezone ?? ""} /></Input>
-    </details>
+    <Input label="买方当地时区（可选）"><input name="buyer-zone" placeholder="Europe/Berlin"
+      maxLength={100} className={fieldClass()} defaultValue={saved?.buyer_timezone ?? ""} /></Input>
     {rows.map(row => {
       const { key } = row;
       const option = "option" in row ? row.option : undefined;
@@ -1542,7 +1553,7 @@ function WorkingHoursSettings({ current, save }: {
     try {
       await save({
         timezone: String(data.get("timezone")).trim(), weekdays,
-        starts_at: String(data.get("starts_at")), ends_at: String(data.get("ends_at")),
+        starts_at: String(data.get("starts_at")), ends_at: String(data.get("ends_at")), gap_minutes: Number(data.get("gap")),
       }, editing.previous);
       dialog.current?.close();
     } catch (failure) {
@@ -1577,6 +1588,7 @@ function WorkingHoursSettings({ current, save }: {
               <Input label="验收时区"><input name="timezone" required maxLength={100} defaultValue={editing.previous.timezone} className={fieldClass()} /></Input>
               <Input label="开始时间"><input type="time" name="starts_at" required defaultValue={editing.previous.starts_at} className={fieldClass()} /></Input>
               <Input label="结束时间"><input type="time" name="ends_at" required defaultValue={editing.previous.ends_at} className={fieldClass()} /></Input>
+              <Input label="验收间隔（分钟）"><input type="number" name="gap" required min={0} max={1440} defaultValue={editing.previous.gap_minutes ?? 30} className={fieldClass()} /></Input>
             </div>
             {error && <p role="alert" className="text-sm text-rose-200">{error}</p>}
           </div>
@@ -1626,6 +1638,7 @@ export function DeliverySchedule() {
                 {order.record.inputs ? "编辑交付条件" : "填写交付条件"}
               </Button> : null}
             </div>
+            {order.record.inputs && <InfeasibleInputs inputs={order.record.inputs} />}
             {draftOrder === scheduleRowKey(order) ? <PlanEditor order={order} close={() => setDraftOrder(null)} refresh={refresh} /> : null}
           </div>)}
         </section> : null}

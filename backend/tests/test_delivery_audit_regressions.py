@@ -25,8 +25,8 @@ from tests.test_feishu import webhooks
 __all__ = ["webhooks"]
 
 
-def at(day, hour):
-    return datetime.fromisoformat(f"2026-12-{day:02}T{hour:02}:00:00+08:00")
+def at(day, hour, minute=0):
+    return datetime.fromisoformat(f"2026-12-{day:02}T{hour:02}:{minute:02}:00+08:00")
 
 
 def test_confirmed_slot_becomes_stranded_after_valid_duration_edit():
@@ -111,8 +111,10 @@ def test_working_hours_change_the_recovery_options_without_releasing_a_booking(m
     workspace = SimpleNamespace(id=uuid4(), test_slots=[
         slot.model_dump(mode="json") for slot in (original, occupied, later, night)
     ])
-    for weekdays, expected in [([0, 1, 2, 3, 4], later.start), ([1, 2], at(2, 12))]:
-        policy = WorkingHours(timezone="Asia/Shanghai", weekdays=weekdays, starts_at="09:00", ends_at="18:00")
+    for weekdays, gap, expected in [
+        ([0, 1, 2, 3, 4], 30, later.start), ([1, 2], 0, at(2, 12)), ([1, 2], 30, at(2, 15, 30)),
+    ]:
+        policy = WorkingHours(timezone="Asia/Shanghai", weekdays=weekdays, starts_at="09:00", ends_at="18:00", gap_minutes=gap)
         workspace.setup = {WORKING_HOURS_KEY: policy.model_dump(mode="json")}
         result = schedule(FakeDB(), workspace)
         elbe, le_havre = result.orders
@@ -128,7 +130,8 @@ def test_working_hours_updates_are_saved_and_reject_stale_edits(webhooks):
     route = "/api/v1/delivery/working-hours"
     schedule_route = "/api/v1/delivery/schedule"
     previous = client.get(schedule_route).json()["working_hours"]
-    hours = {"timezone": "Europe/Berlin", "weekdays": [0, 2, 4], "starts_at": "08:00", "ends_at": "16:00"}
+    assert previous["gap_minutes"] == 30
+    hours = {"timezone": "Europe/Berlin", "weekdays": [0, 2, 4], "starts_at": "08:00", "ends_at": "16:00", "gap_minutes": 0}
     response = client.put(route, json={"working_hours": hours, "previous_working_hours": previous})
     assert response.status_code == 200, response.text
     assert client.get(schedule_route).json()["working_hours"] == hours
@@ -267,3 +270,53 @@ def test_numeric_timezone_offset_does_not_select_utc_wall_time():
         ),
     ]
     assert _reschedule_matches("2026-11-27 10:00 UTC+2", slots) == [slots[0]]
+
+
+def test_plan_preview_leaves_other_order_untouched_until_confirmed(webhooks):
+    from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID
+    from app.db.models import Deal, Workspace
+    from app.seed import SYNTHETIC_DEAL_ID
+
+    client, _, _, _, sessions = webhooks
+    other_id = uuid4()
+    receipt = Receipt(actor=DEMO_USER_ID, at=at(4, 9))
+
+    def order(ready, cutoff):
+        return DeliveryRecord(order=receipt, automatic_from=at(7, 9), inputs=DeliveryInputs(
+            ready_at=ready, due_at=at(8, 19), test_minutes=60, release_minutes=0,
+            freight=[Freight(label="ship", cutoff=cutoff, departure=at(7, 18), arrival=at(8, 16))],
+        )).model_dump(mode="json")
+
+    with sessions.begin() as db:
+        primary = db.get(Deal, SYNTHETIC_DEAL_ID)
+        primary.commercial_stage = "won"
+        primary.delivery = order(at(7, 10, 30), at(7, 17))
+        db.get(Workspace, DEMO_WORKSPACE_ID).test_slots = []
+        db.add(Deal(
+            id=other_id, title="Other order", workspace_id=DEMO_WORKSPACE_ID,
+            manufacturer_company_id=primary.manufacturer_company_id, created_by=DEMO_USER_ID,
+            commercial_stage="won", delivery=order(at(7, 9), at(7, 16)),
+        ))
+
+    def other_start():
+        orders = client.get("/api/v1/delivery/schedule").json()["orders"]
+        return datetime.fromisoformat(next(item for item in orders if item["deal_id"] == str(other_id))["assignment"]["slot"]["start"])
+
+    route = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/delivery"
+    original = client.get(route).json()
+    body = {"base_revision": original["revision"], "inputs": order(at(7, 9), at(7, 14))["inputs"]}
+    assert other_start() == at(7, 9)
+    preview = client.put(route, json=body)
+    assert preview.status_code == 409, preview.json()
+    error = preview.json()["error"]
+    assert error["code"] == "schedule_impact_confirmation"
+    impact = error["details"]
+    assert impact["gap_minutes"] == 30
+    assert other_start() == at(7, 9)
+    assert client.get(route).json()["revision"] == original["revision"]
+    accepted = client.put(route, json={
+        **body, "impact_token": impact["impact_token"], "preview_at": impact["preview_at"],
+    })
+    assert accepted.status_code == 200, accepted.json()
+    assert other_start() == at(7, 10, 30)
+    assert accepted.json()["record"]["schedule_change"]["changes"] == impact["changes"]

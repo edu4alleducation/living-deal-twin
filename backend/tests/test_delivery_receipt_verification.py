@@ -303,3 +303,48 @@ def test_tembusu_consolidated_receiving_note_closes_an_accepted_order(
     )
     assert result.status_code == 200, result.text
     assert result.json()["record"]["order"]["confirmation_document_id"] == str(confirmation)
+
+
+def test_actual_inspection_and_dispatch_are_matched_to_the_order(webhooks, monkeypatch, singapore_pdfs):
+    from app.services import delivery_execution
+
+    client, settings, _, _, sessions = webhooks
+    now = datetime.fromisoformat("2026-12-20T12:00:00+08:00")
+    monkeypatch.setattr(delivery_execution, "utc_now", lambda: now)
+    with sessions.begin() as db:
+        deal = start_order(db)
+        confirmation = attach(db, deal, "buyer-order.pdf", singapore_pdfs["buyer-acceptance"])
+        start_order(db, confirmation)
+        db.flush()
+        record = delivery.record_for(deal)
+        baseline = [
+            f"buyer: {BUYER.casefold()}",
+            "actual inspection at: 2026-12-10T09:00:00+08:00",
+            "inspection result: passed",
+            "actual dispatch at: 2026-12-11T09:00:00+08:00",
+        ]
+        assert delivery_execution.evidence_milestones(
+            db, deal, record, ["purchase order: unrelated", *baseline], settings,
+        ) == (None, {})
+        scope = delivery_execution._order_scope(
+            delivery_execution._lines(db.get(EvidenceDocument, confirmation), settings), BUYER,
+        )
+        plan, milestones = delivery_execution.evidence_milestones(
+            db, deal, record, [f"purchase order: {scope.reference}", *baseline], settings,
+        )
+        assert plan is record
+        assert {stage: outcome for stage, (_, outcome) in milestones.items()} == {
+            "inspection": "passed", "dispatch": "dispatched",
+        }
+        revision = deal.revision
+        reference = scope.reference
+
+    result = client.post(
+        ROUTE.removesuffix("/delivery") + "/documents",
+        data={"base_revision": revision},
+        files={"file": ("inspection-and-dispatch.pdf", _text_pdf([f"purchase order: {reference}", *baseline]), "application/pdf")},
+    )
+    assert result.status_code == 200, result.text
+    actual = client.get(ROUTE).json()["record"]["actual"]
+    assert actual["inspection"]["document_id"] == actual["dispatch"]["document_id"]
+    assert datetime.fromisoformat(actual["dispatch"]["actual_at"]) > datetime.fromisoformat(actual["inspection"]["actual_at"])

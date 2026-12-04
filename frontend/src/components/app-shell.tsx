@@ -1,5 +1,7 @@
 "use client";
 
+import { activeAgentChat, agentChatScope } from "@/lib/agent-chat-memory";
+
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -283,7 +285,13 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
           }}>
 
           <button type="button" className="rail-menu" aria-label={pinned ? "收起导航" : navigationExpanded ? "固定导航" : "展开导航"} aria-expanded={navigationExpanded} aria-pressed={pinned} onClick={toggleNavigation}><Icon name="menu" size={23} /></button>
-          <Link href="/" className="rail-brand" aria-label="知球" title="知球" aria-current={activeHref === "/" ? "page" : undefined} onClick={navigate} onNavigate={resetHome}>
+          <Link href="/" className="rail-brand" aria-label="知球" title="知球" aria-current={activeHref === "/" ? "page" : undefined} onClick={navigate} onNavigate={event => {
+            const previous = state.session && activeAgentChat.get(agentChatScope(state.session));
+            if (previous) {
+              event.preventDefault();
+              router.push(previous, { scroll: false });
+            } else resetHome();
+          }}>
             <Image src="/artwork/navbar-dog-front-144.webp" width={48} height={48} alt="" unoptimized />
             <span className="rail-label rail-brand-name">知球</span>
           </Link>

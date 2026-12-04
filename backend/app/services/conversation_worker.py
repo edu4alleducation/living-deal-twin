@@ -69,11 +69,17 @@ def process_one(db, settings, provider, *, position=None):
     user = db.get(User, job.author_id) if member else None
     deal = None
     result = None
+    previously_verified = None
     if row is not None and user:
         actor = Identity(user.id, workspace_id, member.role, user.auth_subject)
         try:
             with db.begin_nested():
                 deal = _get_deal(db, actor, row.deal_id) if row.deal_id else None
+                if deal is not None and job.payload and job.channel == "web":
+                    from app.services.delivery import case_view
+
+                    packet = case_view(db, deal).packet
+                    previously_verified = {item.label for item in packet.items if item.checklist_status == "verified"} if packet else set()
                 if job.details.get("action") == "report_delay" and deal:
                     result = _report_delay(db, actor, workspace, deal, job, provider)
                 elif job.details.get("action") == "recovery_research" and deal:
@@ -165,10 +171,13 @@ def process_one(db, settings, provider, *, position=None):
     if result:
         if deal is not None and job.channel == "web":
             selected_task = job.details.get("task")
-            if (job.payload and (selected_task or result.details.get("finding_status"))) or (
+            if job.payload or (
                 selected_task and (not job.content or short_requirements_question(job.content))
             ):
-                result = deal_assistant.evidence_checklist_reply(db, deal, result, uploaded=bool(job.payload))
+                result = deal_assistant.evidence_checklist_reply(
+                    db, deal, result, uploaded=bool(job.payload),
+                    previously_verified=previously_verified, mark_unverified=bool(selected_task),
+                )
         details = {
             **result.details,
             **({"attachment_position": job.position} if job.payload else {}),

@@ -1140,10 +1140,8 @@ def test_document_workflow(
     assert before["commercial_stage"] == "evaluating"
     assert before["actions"][0]["state"] == "open"
     assert before["actions"][0]["allowed_commands"] == []
-    assert findings(before)["market_research_context"]["status"] == "unresolved"
-    [research_id] = findings(before)["market_research_context"]["evidence_ids"]
-    evidence = client.get(f"{url}/evidence/{research_id}").json()
-    assert evidence["provenance"]["source_url"] == "https://example.test/market-research"
+    assert "market_research_context" not in findings(before)
+    assert any(source["provenance"]["source_url"] == "https://example.test/market-research" for source in before["evidence_sources"])
     analysis_count = len(settings.analysis_requests)
     enquiry("om_ax_reuploaded", minimum)
     card = send(_message("ax_create_again", {"text": "/create-twin"}), "om_ax_reuploaded")
@@ -1345,8 +1343,7 @@ def test_document_workflow(
         assert original.rule_inputs_json["value"] == minimum
         assert revised_row.rule_inputs_json["value"] == revised
         assert supported.requirement_id == initial_requirement_id
-    for key in ("counterparty_screening", "market_research_context"):
-        assert findings(final)[key] == findings(before)[key]
+    assert findings(final)["counterparty_screening"] == findings(before)["counterparty_screening"]
 
     file("om_incomplete", [market], {"enquiry": None}, parent_document=True)
     send(_message("incomplete_create", {"text": "/create-twin"}), "om_incomplete")
@@ -2453,6 +2450,10 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
         assert saved.status_code == 200, saved.json()
         web_notice("验收待安排", thread)
 
+    hours = client.get("/api/v1/delivery/schedule").json()["working_hours"]
+    assert client.put("/api/v1/delivery/working-hours", json={
+        "previous_working_hours": hours, "working_hours": {**hours, "gap_minutes": 0},
+    }).status_code == 200
     slots = [
         {"label": "周二 · 共享验收台", "start": at(24, 9), "end": at(24, 11)},
         {"label": "周三 · 共享验收台", "start": at(25, 9), "end": at(25, 11)},

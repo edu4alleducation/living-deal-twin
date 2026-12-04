@@ -433,6 +433,7 @@ def accept_pdf(
     *,
     idempotency_key: str | None = None,
     notify_feishu: bool = True,
+    commit: bool = True,
 ) -> UpdatedTwin:
     require_editor(identity)
     file_hash = hashlib.sha256(data).hexdigest()
@@ -490,25 +491,35 @@ def accept_pdf(
         )
     )
     db.flush()
-    db.add(
-        EvidenceDocument(
-            id=evidence_id,
-            workspace_id=deal.workspace_id,
-            deal_id=deal.id,
-            digest=file_hash,
-            filename=safe_filename,
-            local_bytes=data if key is None else None,
-            storage_key=key,
-            review_state="accepted" if synthetic else "pending",
-            reference_id=parsed.reference_id if synthetic else None,
-            units=parsed.units if synthetic else None,
-            reviewed_by=identity.user_id if synthetic else None,
-        )
+    document = EvidenceDocument(
+        id=evidence_id,
+        workspace_id=deal.workspace_id,
+        deal_id=deal.id,
+        digest=file_hash,
+        filename=safe_filename,
+        local_bytes=data if key is None else None,
+        storage_key=key,
+        review_state="accepted" if synthetic else "pending",
+        reference_id=parsed.reference_id if synthetic else None,
+        units=parsed.units if synthetic else None,
+        reviewed_by=identity.user_id if synthetic else None,
     )
+    db.add(document)
     deal.revision += 1
     deal.updated_at = utc_now()
     db.flush()
     changed = _update_quantity(db, deal, evidence_id) if synthetic else None
+    milestones = {}
+    if deal.commercial_stage == "won":
+        from app.services import delivery, delivery_execution
+
+        record = delivery.record_for(deal)
+        plan, milestones = delivery_execution.evidence_milestones(
+            db, deal, record, delivery_execution.execution_lines(parsed), settings,
+        )
+        if milestones:
+            document.review_state = "accepted"
+            document.reviewed_by = identity.user_id
     _event(
         db,
         deal,
@@ -518,10 +529,16 @@ def accept_pdf(
             "evidence_id": str(evidence_id),
             "filename": safe_filename,
             **_quantity_payload(changed),
-            "review_state": "accepted" if synthetic else "pending",
+            "review_state": document.review_state,
         },
         notify=notify_feishu and changed is not None,
     )
+    if milestones:
+        delivery_execution.record_actual(
+            db, deal, identity, record, plan, milestones,
+            reason="已依据本订单文件记录" + "、".join(delivery_execution.ACTUAL_LABELS[stage] for stage in milestones),
+            document_id=evidence_id,
+        )
     return _record_job(
         db,
         deal,
@@ -529,8 +546,9 @@ def accept_pdf(
         "upload",
         idempotency_key,
         digest,
-        "succeeded" if synthetic else "needs_review",
+        "succeeded" if document.review_state == "accepted" else "needs_review",
         evidence_id,
+        commit=commit,
     )
 
 

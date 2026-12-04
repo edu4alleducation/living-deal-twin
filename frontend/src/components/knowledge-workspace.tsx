@@ -1,5 +1,7 @@
 "use client";
 
+import { SourceExcerpt } from "./source-excerpt";
+
 import Image from "next/image";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type RefObject } from "react";
@@ -862,8 +864,11 @@ function EvidenceInspector({ evidence, loading, error, onClose }: { evidence: Ev
   return <div className={styles.evidenceInspector}>
     <div className={styles.inspectorHeader}><div><h3 className={styles.inspectorTitle}>来源证据</h3><p className={styles.inspectorDescription}>查看原文摘录与中文解释</p></div><button type="button" onClick={onClose} className={styles.inspectorClose} aria-label="关闭来源证据"><Icon name="close" size={16} /></button></div>
     {loading ? <div className={styles.inspectorSection}><LoadingBlock lines={4} /></div> : error ? <p className={styles.inspectorSection}>{error}</p> : evidence ? <div>
-      <div className={styles.inspectorSection}><div className={styles.claimHeading}><span className={styles.inspectorLabel}>原文摘录</span><StatusPill tone={evidence.highlight_verified ? "good" : "warn"}>{evidence.highlight_verified ? "定位已验证" : "定位待验证"}</StatusPill></div><blockquote className={styles.inspectorQuote}>{evidence.quote ?? "原文摘录未提供。"}</blockquote>{evidence.page_index !== null && evidence.page_index !== undefined ? <p className={styles.inspectorMeta}>第 {evidence.page_index + 1} 页 · {evidence.locator ?? "位置未提供"}</p> : null}</div>
-      <div className={styles.inspectorSection}><p className={styles.inspectorLabel}>中文解释</p><p className={styles.inspectorTranslation}>{evidence.translation_zh ?? evidence.summary ?? "暂无中文解释，保留原文供复核。"}</p></div>
+      <div className={styles.inspectorSection}>
+        <SourceExcerpt quote={evidence.quote} translation={evidence.translation_zh} language={evidence.language} className={styles.inspectorQuote} />
+        {evidence.page_index != null && <p className={styles.inspectorMeta}>第 {evidence.page_index + 1} 页 · {evidence.locator ?? "位置未提供"}</p>}
+      </div>
+      {evidence.summary && <div className={styles.inspectorSection}><p className={styles.inspectorLabel}>说明</p><p className={styles.inspectorTranslation}>{evidence.summary}</p></div>}
       <div className={styles.inspectorSourceMeta}><span>{evidence.provenance.source_system}</span><span>{formatDate(evidence.provenance.retrieved_at, true)}</span>{evidence.source_url ? <a href={evidence.source_url} target="_blank" rel="noreferrer" className={styles.inspectorLink}>打开来源</a> : null}</div>
     </div> : null}
   </div>;

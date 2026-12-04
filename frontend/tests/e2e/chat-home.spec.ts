@@ -192,17 +192,19 @@ test("new deal sends an intake request immediately and asks for the buyer enquir
   await expect(page.getByRole("button", { name: "添加 PDF" })).toBeEnabled();
 });
 
-test("replying uses an assistant label and dots, and the brand resets an open chat", async ({ page }) => {
+test("replying uses an assistant label and dots, and the brand restores an open chat", async ({ page }) => {
   const feed = { id: personalId, deal_id: null, next_cursor: null, items: [] };
   await page.route("**/api/v1/chat/conversations/new-home", route => route.fulfill({ json: feed }));
+  const items = [
+    { position: 1, role: "user", channel: "web", content: "有哪些待办？", details: {} },
+    { position: 2, role: "assistant", channel: "web", content: "请核对采购资料。", details: {} },
+  ];
+  await page.route(`**/api/v1/chat/conversations/${personalId}/reopen`, route => route.fulfill({ json: { ...feed, items } }));
   let release!: () => void;
   const response = new Promise<void>(resolve => { release = resolve; });
   await page.route(`**/api/v1/chat/conversations/${personalId}/messages`, async route => {
     await response;
-    await route.fulfill({ json: { ...feed, items: [
-      { position: 1, role: "user", channel: "web", content: "有哪些待办？", details: {} },
-      { position: 2, role: "assistant", channel: "web", content: "请核对采购资料。", details: {} },
-    ] } });
+    await route.fulfill({ json: { ...feed, items } });
   });
   await page.goto("/");
   await expect(page.getByRole("button", { name: "对话", exact: true })).toBeEnabled();
@@ -216,8 +218,13 @@ test("replying uses an assistant label and dots, and the brand resets an open ch
   const reply = page.getByRole("article").filter({ hasText: "请核对采购资料。" });
   await expect(reply.getByText("知球", { exact: true })).toBeVisible();
   await expect(reply.getByText("请核对采购资料。")).toHaveCSS("font-size", "14px");
+  await page.getByRole("textbox", { name: "输入消息" }).fill("保留这条草稿");
+  await page.getByRole("link", { name: "交付排程", exact: true }).click();
+  await expect(page).toHaveURL(/\/schedule$/);
   await page.getByRole("link", { name: "知球", exact: true }).click();
-  await expect(page).toHaveURL("/");
+  await expect(reply).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("保留这条草稿");
+  await page.getByRole("button", { name: "开启新对话", exact: true }).click();
   await expect(page.getByRole("heading", { name: "今天想推进什么？" })).toBeVisible();
   await expect(page.getByRole("textbox", { name: "输入消息" })).toHaveValue("");
 });

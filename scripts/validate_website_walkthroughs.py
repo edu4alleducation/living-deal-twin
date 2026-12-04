@@ -932,8 +932,9 @@ def verify_pce_collision(replay, chat, deal_id, receipt_date):
     zone = ZoneInfo(policy["timezone"])
     opening, closing = (time.fromisoformat(policy[key]) for key in ("starts_at", "ends_at"))
     today = datetime.now(zone).date()
-    if datetime.combine(today, closing) - datetime.combine(today, opening) < timedelta(hours=4):
-        raise RuntimeError("Choose a workday with at least four hours for both inspections.")
+    bench_gap = timedelta(minutes=policy.get("gap_minutes", 30))
+    if datetime.combine(today, closing) - datetime.combine(today, opening) < timedelta(hours=4) + bench_gap:
+        raise RuntimeError("Choose a workday with enough time for both inspections and the bench gap.")
     workdays = (
         today + timedelta(days=offset) for offset in range(1, 31)
         if (today + timedelta(days=offset)).weekday() in policy["weekdays"]
@@ -942,8 +943,8 @@ def verify_pce_collision(replay, chat, deal_id, receipt_date):
     day, next_day = next(workdays), next(workdays)
     # PCE becomes ready for the final four hours of the working day.
     # The last two hours belong to the seeded Le Havre order.
-    original = datetime.combine(day, closing, zone) - timedelta(hours=4)
-    occupied = original + timedelta(hours=2)
+    occupied = datetime.combine(day, closing, zone) - timedelta(hours=2)
+    original = occupied - timedelta(hours=2) - bench_gap
     later = datetime.combine(next_day, opening, zone)
     replay_arrival = datetime.combine(receipt_date, time(12), ZoneInfo("Europe/Berlin"))
     arrival = max(later + timedelta(hours=5), replay_arrival)
@@ -1065,6 +1066,8 @@ def verify_inspection_collision(replay, chat, deal_id, reference):
     original = datetime.fromisoformat(original_slot["start"])
     later = datetime.fromisoformat(fallback_slot["start"])
     if not configured_hours:
+        gap = timedelta(minutes=shared["working_hours"]["gap_minutes"])
+        original_slot = {**original_slot, "end": (occupied - gap).isoformat()}
         # Only this disposable rehearsal uses a shortened bench day. The two
         # inspections consume all of Wednesday's bench time.
         replay.request(

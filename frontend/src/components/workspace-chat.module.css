@@ -374,13 +374,6 @@ a.messageFile {
   font-size: .875rem;
 }
 .shortcuts button:hover:enabled, .homeConversation .scope button:hover { background: #26415d; }
-.shortcuts .advance {
-  color: #dff1ff;
-  border-color: #6eb3ff;
-  background: #1c3d60;
-  box-shadow: 0 0 1rem #63abff45;
-}
-
 .enquiry { display: grid; gap: .75rem; margin-top: .95rem; white-space: normal; }
 .enquiry a { justify-self: start; color: #b5d7fa; text-decoration: underline; text-underline-offset: .18em; }
 .enquiry form { display: grid; gap: .95rem; }

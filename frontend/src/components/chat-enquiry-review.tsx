@@ -19,7 +19,8 @@ export function ChatEnquiryReview({ fileId, onApproved }: { fileId: string; onAp
   const [attempt, setAttempt] = useState(0);
   const draft = file?.assessment;
   const approvedDeal = draft?.deal_id;
-  const findings = draft?.findings ?? [];
+  const findings = (draft?.findings ?? []).filter(item =>
+    !/^(知乎提供背景线索。|暂未取得知乎研究线索，)/.test(item.explanation));
   const verified = findings.filter(item => item.status === "met").length;
   const unmet = findings.filter(item => item.status === "not_met").length;
   const pending = findings.length - verified - unmet - findings.filter(item => item.status === "not_applicable").length;

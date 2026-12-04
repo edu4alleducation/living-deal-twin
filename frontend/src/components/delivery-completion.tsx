@@ -11,7 +11,6 @@ import type { DocumentSummary } from "@/lib/product-api/types";
 import type { WorkspaceFile } from "@/lib/product-api/workspace-files";
 import type { useDeliveryCase } from "@/components/delivery-workspace";
 
-import { DeliveryStageEditor } from "./delivery-stage-editor";
 import { DeliveryReceiptPicker } from "./delivery-receipt-picker";
 
 import styles from "./delivery-completion.module.css";
@@ -22,7 +21,6 @@ type DeliveryState = ReturnType<typeof useDeliveryCase>;
 type ReviewDecision = "accept" | "reject";
 
 type CompletionSlots = {
-  arrivalContent: ReactNode;
   footer: ReactNode;
 };
 
@@ -32,11 +30,10 @@ export type DeliveryCompletionProps = {
   documents: DocumentSummary[];
   orders?: Order[];
   readOnly?: boolean;
+  openInitially?: boolean;
   canReview?: boolean;
   canUpload?: boolean;
   reviewDocumentId?: string | null;
-  order?: Order;
-  refreshSchedule?: () => Promise<void>;
   onTransition: () => void;
   onUpload?: () => void;
   onStoredFile?: (file: WorkspaceFile) => Promise<void>;
@@ -92,8 +89,6 @@ type ArrivalControlsProps = {
   onUpload?: () => void;
   onStoredFile?: (file: WorkspaceFile) => Promise<void>;
   onDocument?: (versionId: string) => void;
-  order?: Order;
-  refreshSchedule?: () => Promise<void>;
 };
 
 function ArrivalControls({
@@ -120,26 +115,13 @@ function ArrivalControls({
   onUpload,
   onStoredFile,
   onDocument,
-  order,
-  refreshSchedule,
 }: ArrivalControlsProps) {
-  const [editing, setEditing] = useState(false);
-  const editingAllowed = canWrite || reviewAllowed;
   const receiptFileName = selectedReceipt?.title || selectedReceipt?.latest_version.file_name || "未选择签收文件";
 
   return <section className={styles.arrivalContent} aria-labelledby="delivery-arrival-heading">
     <div className={styles.contentHeading}>
       <div className={styles.titleLine}>
         <h3 id="delivery-arrival-heading" className={styles.title}>到货签收</h3>
-        <button
-          type="button"
-          className={styles.editButton}
-          aria-label="编辑到货签收"
-          title="编辑到货签收"
-          aria-expanded={editing}
-          disabled={!editingAllowed || effectiveBusy}
-          onClick={() => setEditing(value => !value)}
-        ><Icon name="pencil" size={14} /></button>
         <p className={styles.description}>签收单须覆盖本单全部型号及实收数量。</p>
       </div>
     </div>
@@ -156,7 +138,7 @@ function ArrivalControls({
       >下载原文件</button> : null}
     </div>
 
-    {editing ? <div className={styles.editPanel}>
+    <div className={styles.editPanel}>
       <DeliveryReceiptPicker
         documents={documents}
         selectedReceiptId={selectedReceiptId}
@@ -229,13 +211,7 @@ function ArrivalControls({
         />
       </div>
 
-      {order && refreshSchedule && canWrite ? <DeliveryStageEditor
-        scope="arrival"
-        order={order}
-        close={() => setEditing(false)}
-        refresh={refreshSchedule}
-      /> : null}
-    </div> : null}
+    </div>
   </section>;
 }
 
@@ -245,11 +221,10 @@ export function DeliveryCompletion({
   documents,
   orders,
   readOnly = false,
+  openInitially = false,
   canReview = false,
   canUpload = false,
   reviewDocumentId = null,
-  order,
-  refreshSchedule,
   onTransition,
   onUpload,
   onStoredFile,
@@ -268,6 +243,7 @@ export function DeliveryCompletion({
   const [reviewBusy, setReviewBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [completionError, setCompletionError] = useState("");
+  const [reviewOpen, setReviewOpen] = useState(openInitially);
 
   const data = state.data;
   const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
@@ -332,6 +308,8 @@ export function DeliveryCompletion({
     if (scheduleState.missingSchedule) return "交付安排尚未完成";
     if (scheduleState.unresolved) return "验收安排待确认";
     if (scheduleState.future) return "尚未到达预计到货时间";
+    if ([data.record, ...(data.record.releases ?? [])].some(plan => plan.actual?.inspection?.outcome === "failed"))
+      return "请先处理未通过的验收";
     if (!selectedReceipt) return "请选择签收单";
     if (selectedReceipt.review_state !== "accepted") {
       return selectedReceipt.review_state === "rejected" ? "签收单已拒绝" : "签收单待复核";
@@ -432,22 +410,21 @@ export function DeliveryCompletion({
     onUpload={onUpload}
     onStoredFile={onStoredFile}
     onDocument={onDocument}
-    order={order}
-    refreshSchedule={refreshSchedule}
   />;
 
   const footer = <footer className={styles.footer} aria-label="交付完成">
-    <ActionHint label="确认交付完成" reason={disabledReason}>
-    <Button
-      type="button"
-      className={styles.confirmButton}
-      disabled={!canComplete}
-      onClick={() => void complete()}
-    >确认交付完成</Button>
-    </ActionHint>
-    {completionError ? <p className={styles.error} role="alert">{completionError}</p> : null}
-    {!completionError && state.error ? <p className={styles.error} role="alert">{state.error}</p> : null}
+    {reviewOpen ? <>
+      {arrivalContent}
+      {disabledReason && <p role="status">{disabledReason}</p>}
+      <ActionHint label="确认交付完成" reason={disabledReason}>
+        <Button type="button" className={styles.confirmButton} disabled={!canComplete}
+          onClick={() => void complete()}>确认交付完成</Button>
+      </ActionHint>
+      <Button type="button" tone="quiet" disabled={effectiveBusy} onClick={() => setReviewOpen(false)}>取消</Button>
+      {completionError && <p className={styles.error} role="alert">{completionError}</p>}
+    </> : <Button type="button" disabled={readOnly} onClick={() => setReviewOpen(true)}>核对并完成交付</Button>}
+    {!completionError && state.error && <p className={styles.error} role="alert">{state.error}</p>}
   </footer>;
 
-  return children({ arrivalContent, footer });
+  return children({ footer });
 }

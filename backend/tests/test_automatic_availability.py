@@ -40,7 +40,7 @@ def test_shared_bench_schedules_two_releases_and_keeps_a_confirmed_window_on_clo
     first, second = schedule["orders"]
     assert schedule["slots"] == []
     assert datetime.fromisoformat(first["assignment"]["slot"]["start"]) == at(2, 9)
-    assert datetime.fromisoformat(second["assignment"]["slot"]["start"]) == at(2, 10, 30)
+    assert datetime.fromisoformat(second["assignment"]["slot"]["start"]) == at(2, 11)
     alternative = next(window for window in first["recovery_windows"] if window["assignment"])
     rescheduled = client.post(f"{ROUTE}/recovery", json={
         "base_revision": revision, "release_number": 1, "decision": "reschedule",
@@ -162,7 +162,7 @@ def test_elbe_walkthrough_shows_collision_and_confirms_video(webhooks, monkeypat
     ]
     assert "当天没有其他" in sections["现场时段冲突（北京时间）"]
     assert "11:00–15:00" in sections["现场时段冲突（北京时间）"]
-    assert "11:00–13:00" in sections["原时段视频验收（北京时间）"]
+    assert "11:00–12:30" in sections["原时段视频验收（北京时间）"]
     assert "预计按时" in sections["原时段视频验收（北京时间）"]
     assert "12-03（周四）11:00" in sections["现场备选（北京时间）"]
     assert "晚 24 小时" in sections["现场备选（北京时间）"]
@@ -194,7 +194,7 @@ def test_automatic_booking_is_reported_as_taken_in_disrupted_order(webhooks, mon
     client, _, _, _, sessions = webhooks
     monkeypatch.setattr(delivery, "utc_now", lambda: at(2, 8))
     monkeypatch.setattr(delivery_api, "utc_now", lambda: at(2, 8))
-    original = delivery.TestSlot(label="共享验收台", start=at(2, 15), end=at(2, 17))
+    original = delivery.TestSlot(label="共享验收台", start=at(2, 14, 30), end=at(2, 16, 30))
     with sessions.begin() as db:
         pce = start_order(db)
         pce_id = str(pce.id)

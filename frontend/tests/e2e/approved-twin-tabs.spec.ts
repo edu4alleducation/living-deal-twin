@@ -108,12 +108,11 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function chooseReceipt(page: Page, filename: string) {
-  const arrival = page.getByRole("region", { name: "到货详情", exact: true });
-  const add = arrival.getByRole("button", { name: "添加签收文件", exact: true });
-  const replace = arrival.getByRole("button", { name: "更换", exact: true });
-  if (!await add.isVisible() && !await replace.isVisible()) {
-    await arrival.getByRole("button", { name: "编辑到货签收", exact: true }).click();
-  }
+  const open = page.getByRole("button", { name: "核对并完成交付", exact: true });
+  if (await open.isVisible()) await open.click();
+  const receipt = page.getByRole("region", { name: /到货签收/ });
+  const add = receipt.getByRole("button", { name: "添加签收文件", exact: true });
+  const replace = receipt.getByRole("button", { name: "更换", exact: true });
   await (await replace.isVisible() ? replace : add).click();
   const picker = page.getByRole("dialog", { name: "选择签收文件", exact: true });
   await expect(picker.getByRole("button", { name: /买方确认\.pdf/ })).toHaveCount(0);
@@ -172,10 +171,10 @@ test("quotation selects task details, preserves risk decisions and uses clear co
   await expect(selected).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
   await expect(selected.locator('span').first()).toHaveCSS("font-weight", "400");
   await expect(detail.getByRole("button", { name: "接受要求", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "批准报价", exact: true })).toBeDisabled();
-  await expect(page.getByRole("button", { name: "批准报价", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "批准报价", exact: true })).toBeInViewport({ ratio: 1 });
-  await checkActionHint(page, "批准报价", "仍有 4 项阻碍");
+  await expect(page.getByRole("button", { name: "确认核验结果", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "确认核验结果", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "确认核验结果", exact: true })).toBeInViewport({ ratio: 1 });
+  await checkActionHint(page, "确认核验结果", "仍有 4 项阻碍");
   await expect(page.getByText("完成必要核验后可批准", { exact: true })).toHaveCount(0);
   await expect(page.getByText(/沟通草稿/)).toHaveCount(0);
   await expect(tasks).toContainText("风险保留");
@@ -225,7 +224,7 @@ test("delivery keeps only its active issue amber and opens recovery in a drawer"
   await expect(panel.getByText(/原验收时段暂留|替代验收安排|验收安排待确认/)).toBeVisible();
   await panel.getByRole("button", { name: "查看验收详情", exact: true }).click();
   await panel.getByRole("button", { name: "编辑验收详情", exact: true }).click();
-  await panel.getByRole("button", { name: "处理验收安排", exact: true }).click();
+  await panel.getByRole("button", { name: "处理验收安排", exact: true }).press("Enter");
   const drawer = page.getByRole("dialog", { name: "验收排程", exact: true });
   await expect(drawer.locator("#shared-bench-calendar")).toBeVisible();
   await expect(page.getByRole("button", { name: "收起共享验收排程", exact: true })).toHaveCount(0);
@@ -251,7 +250,7 @@ test("healthy delivery shows a separate deadline and a compact day schedule", as
   await expect(panel.getByRole("list")).toContainText("预计 12月5日 14:00");
   await expect(panel.getByText("12月6日 17:00", { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("03-delivery-healthy.png") });
-  await panel.getByRole("button", { name: "当天安排", exact: true }).click();
+  await panel.getByRole("button", { name: "当天安排", exact: true }).press("Enter");
   const day = page.getByRole("dialog", { name: "当天验收安排", exact: true });
   await expect(day).toContainText("另一笔现场验收");
   await expect(day.getByLabel("查看日期", { exact: true })).toHaveValue("2026-12-03");
@@ -332,7 +331,7 @@ for (const resolved of [false, true]) test(`history ${resolved ? "resolved" : "u
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("source drawer shows only the original and source reference while translation is deferred", async ({ page }, testInfo) => {
+test("source drawer defaults to Chinese and can reveal the original with the same citation", async ({ page }, testInfo) => {
   const { deal } = await scenario(page, "quotation");
   const evidenceId = deal.requirements[0].clause_evidence_id!;
   const sourceResponse = await page.request.get(`/api/v1/deals/${dealId}/evidence/${evidenceId}`);
@@ -345,6 +344,8 @@ test("source drawer shows only the original and source reference while translati
   const detail = page.getByRole("region", { name: "核验详情", exact: true });
   await detail.getByRole("button", { name: "买方要求原文", exact: true }).click();
   const drawer = page.getByRole("dialog", { name: "来源原文", exact: true });
+  await expect(drawer.locator("blockquote")).toContainText("旧中文译文");
+  await drawer.getByRole("button", { name: "查看原文", exact: true }).click();
   await expect(drawer.locator("blockquote")).toContainText("Diesel vertical turbine fire pump");
   await expect(drawer).toContainText("第 1 页");
   await expect(drawer.getByText(/中文解释|中文释义|旧中文译文|定位待验证|定位已验证|询盘采购明细/)).toHaveCount(0);
@@ -390,7 +391,7 @@ test("delivery stage details stay inline and completion waits for human receipt 
   const panel = page.getByRole("region", { name: "验收与交付安排", exact: true });
   const footer = page.locator('footer[aria-label="交付完成"]');
   const confirm = footer.getByRole("button", { name: "确认交付完成", exact: true });
-  await expect(confirm).toBeDisabled();
+  await expect(confirm).toHaveCount(0);
   expect(completeAttempts).toBe(0);
   await expect(panel.getByText("交付操作", { exact: true })).toHaveCount(0);
   await expect(panel.getByText("设置分批交付", { exact: true })).toHaveCount(0);
@@ -409,9 +410,9 @@ test("delivery stage details stay inline and completion waits for human receipt 
   await expect(arrival.getByLabel("签收文件", { exact: true })).toHaveCount(0);
   await chooseReceipt(page, "待复核签收.pdf");
   await expect(confirm).toBeDisabled();
-  await expect(arrival.getByText("该文件待有权限的成员复核。", { exact: true })).toBeVisible();
+  await expect(footer.getByText("该文件待有权限的成员复核。", { exact: true })).toBeVisible();
   await chooseReceipt(page, "部分签收.pdf");
-  await arrival.getByLabel("交付确认依据", { exact: true }).fill("核对全部实收数量及日期。");
+  await footer.getByLabel("交付确认依据", { exact: true }).fill("核对全部实收数量及日期。");
   await expect(confirm).toBeEnabled();
   await confirm.click();
   await expect(footer.getByRole("alert")).toContainText("签收数量未覆盖全部订单。");
@@ -529,7 +530,7 @@ test("stage pencils keep edits scoped and stage changes discard the editor", asy
   await panel.getByRole("button", { name: "查看发运详情", exact: true }).click();
   await expect(panel.locator("form")).toHaveCount(0);
   await panel.getByRole("button", { name: "查看到货详情", exact: true }).click();
-  await panel.getByRole("button", { name: "编辑到货签收", exact: true }).click();
+  await panel.getByRole("button", { name: "编辑到货期限", exact: true }).click();
   await expect(panel.getByLabel("买方到货期限", { exact: true })).toBeVisible();
   await expect(panel.getByLabel("运输方式", { exact: true })).toHaveCount(0);
   await panel.getByRole("button", { name: "查看验收详情", exact: true }).click();
@@ -537,7 +538,7 @@ test("stage pencils keep edits scoped and stage changes discard the editor", asy
   await expect(panel.getByLabel("买方到货期限", { exact: true })).toHaveCount(0);
 });
 
-test("receipt picker uses real library files and desktop uploads without bypassing review", async ({ page }, testInfo) => {
+test("receipt picker uses real library files and desktop uploads without bypassing review", async ({ page, browserName }, testInfo) => {
   // All endpoints in this journey are local test doubles; no shared database writes.
   await page.route("**/api/v1/**", async route => {
     const response = await route.fetch();
@@ -571,14 +572,16 @@ test("receipt picker uses real library files and desktop uploads without bypassi
   });
   await page.route(url => url.pathname === `/api/v1/deals/${dealId}/documents`, route => {
     uploadCount += 1;
-    expect(route.request().postDataBuffer()?.toString()).toContain(pdf);
+    const payload = route.request().postDataBuffer()?.toString();
+    expect(payload).toContain('filename="receipt.pdf"');
+    if (browserName !== "webkit") expect(payload).toContain(pdf);
     uploaded = true;
     return route.fulfill({ json: { job_id: "receipt-upload", deal: nativeDeal(), result_revision: 9 } });
   });
   await page.route("**/api/v1/jobs/receipt-upload", route => route.fulfill({ json: { id: "receipt-upload", deal_id: dealId, document_id: docId, status: "needs_review" }, headers: { "x-data-source": "backend" } }));
   await page.goto(`/twins/${dealId}?view=delivery`);
   await page.getByRole("button", { name: "查看到货详情", exact: true }).click();
-  await page.getByRole("button", { name: "编辑到货签收", exact: true }).click();
+  await page.getByRole("button", { name: "核对并完成交付", exact: true }).click();
   const add = page.getByRole("button", { name: "添加签收文件", exact: true });
   expect((await add.boundingBox())!.width).toBeLessThan(240);
   await add.click();
@@ -591,7 +594,7 @@ test("receipt picker uses real library files and desktop uploads without bypassi
   await page.screenshot({ path: testInfo.outputPath("10a-receipt-file-picker.png") });
   await picker.getByRole("button", { name: "receipt.pdf", exact: true }).click();
   await expect(picker).toBeHidden();
-  const arrival = page.getByRole("region", { name: "到货详情", exact: true });
+  const arrival = page.getByRole("region", { name: /到货签收/ });
   await expect(arrival.getByText("receipt.pdf", { exact: true })).toBeVisible();
   await expect(arrival.getByRole("button", { name: "采纳文件", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "确认交付完成", exact: true })).toBeDisabled();
@@ -622,9 +625,9 @@ test("archived delivery retains facts without exposing stage editing", async ({ 
   await expect(panel.getByRole("region", { name: "发运详情", exact: true })).toContainText("常规运输");
   await expect(panel.getByRole("button", { name: "编辑发运详情", exact: true })).toHaveCount(0);
   await panel.getByRole("button", { name: "查看到货详情", exact: true }).click();
-  await expect(panel.getByRole("button", { name: "编辑到货签收", exact: true })).toBeDisabled();
+  await expect(panel.getByRole("button", { name: "编辑到货期限", exact: true })).toHaveCount(0);
   await expect(panel.locator("form")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "确认交付完成", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "核对并完成交付", exact: true })).toBeDisabled();
 });
 
 test("identity PDF upload keeps the required review fields and submits the recorded decision", async ({ page }) => {

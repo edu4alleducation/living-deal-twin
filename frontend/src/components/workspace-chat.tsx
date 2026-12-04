@@ -5,10 +5,12 @@ import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
+import { activeAgentChat, agentChatPositions, agentChatScope } from "@/lib/agent-chat-memory";
 import type { components } from "@/lib/generated/api";
 import type { DealDetail, Evidence, Requirement, RequirementReview } from "@/lib/product-api/types";
 import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
+import { ChatDeliveryActions } from "./chat-delivery-actions";
 import { Icon } from "./ui";
 import { DealChatActions } from "./deal-chat-actions";
 import { ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
@@ -224,11 +226,17 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   welcome?: ReactNode;
 }) {
   const [feed, setFeed] = useState<Feed | null>(null);
+  const { session } = useSession();
+  const memoryScope = welcome && session ? agentChatScope(session) : null;
+  const routeHref = dealId ? `/?deal=${dealId}` : savedId ? `/?chat=${savedId}` : null;
+  const href = routeHref ?? (feed?.id ? `/?chat=${feed.id}` : null);
+  const memoryKey = memoryScope && href ? `${memoryScope}:${href}` : null;
+  const [resume] = useState(() => memoryKey ? agentChatPositions.get(memoryKey) : undefined);
   const [observedDeal, setObservedDeal] = useState<{ id: string; revision: number }>();
   const [title, setTitle] = useState("");
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(resume?.draft ?? "");
   const [file, setFile] = useState<File | null>(null);
-  const [task, setTask] = useState("");
+  const [task, setTask] = useState(resume?.task ?? "");
   const [requirementDetail, setRequirementDetail] = useState<Pick<DealDetail, "requirements" | "documents">>();
   const taskGuidanceId = useId();
   const [busy, setBusy] = useState(false);
@@ -244,6 +252,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const speech = useRef<SpeechInput | null>(null);
   const upload = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
+  const history = useRef<HTMLDivElement>(null);
   const request = useRef<string | null>(null);
   const pendingTradeUpload = useRef<number | null>(null);
   const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
@@ -258,9 +267,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const revision = Math.max(typeof checklistRevision === "number" ? checklistRevision : 0,
     typeof replyRevision === "number" ? replyRevision : 0,
     observedDeal && observedDeal.id === dealId ? observedDeal.revision : 0) || undefined;
-  const { data: delivery, setData: setDelivery, retry: retryDelivery, error: deliveryError } =
-    useDeliveryCase(dealId ?? "", revision, Boolean(dealId && threadId));
-  const { session } = useSession();
+  const deliveryState = useDeliveryCase(dealId ?? "", revision, Boolean(dealId && threadId));
+  const { data: delivery, setData: setDelivery, retry: retryDelivery } = deliveryState;
+  useEffect(() => {
+    if (!memoryScope || !memoryKey || !href || !threadId) return;
+    activeAgentChat.set(memoryScope, href);
+    agentChatPositions.set(memoryKey, { draft, task, scroll: history.current?.scrollTop ?? 0 });
+  }, [memoryScope, memoryKey, href, threadId, draft, task]);
   const screeningCheck = delivery?.screening_tasks?.[task];
   const findingTargets = new Map<string, string | null>();
   for (const item of delivery?.packet?.items ?? []) {
@@ -283,12 +296,6 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const shipmentDocument = tradeKey !== "counterparty_identity" ? tradeReview?.document_id : null;
   const canReviewTrade = session?.role === "owner" ||
     (session?.role === "editor" && session.user.id === delivery?.trade_reviewer_id);
-  const advance = !deliveryError && session?.role && session.role !== "viewer" && delivery
-    ? delivery.phase === "review" && !delivery.screening_hold && !delivery.blockers.length ? "批准报价"
-      : delivery.phase === "awaiting_buyer" ? "记录买方接受"
-      : delivery.phase === "ongoing" && !delivery.exceptions?.length && !delivery.record.inputs ? "安排交付"
-      : null
-    : null;
   const shortcut = delivery?.phase === "ongoing"
     ? delivery.exceptions?.length ? CHECKLIST_PROMPT : EXECUTION_PROMPT
     : delivery?.phase === "review" ? CHECKLIST_PROMPT : null;
@@ -358,13 +365,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     setTask(selected => selected === task ? "" : selected);
   }, [newsVerified, task]);
 
-  async function reviewComplianceDiscovery(evidenceId: string, decision: "accept" | "dismiss") {
+  async function reviewComplianceDiscovery(evidenceId: string, decision: "accept" | "dismiss", reason?: string) {
     if (!dealId || !threadId || !delivery || replying) return;
     setBusy(true);
     setError("");
     try {
       const updated = await productApi.decideComplianceDiscovery(dealId, {
-        base_revision: delivery.revision, evidence_id: evidenceId, decision,
+        base_revision: delivery.revision, evidence_id: evidenceId, decision, reason,
       });
       setDelivery(updated);
       setFeed(await productApi.getConversation(threadId));
@@ -426,7 +433,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     if (dealId || savedId) {
       void (savedId ? productApi.reopenChat(savedId) : productApi.openConversation(dealId))
         .then(result => { if (current) { setFeed(result); setError(""); } })
-        .catch(reason => { if (current) setError(actionText(reason)); });
+        .catch(reason => {
+          if (!current) return;
+          if (memoryScope && routeHref === activeAgentChat.get(memoryScope) && reason instanceof ApiError
+            && (reason.status === 403 || reason.status === 404)) onRestart?.();
+          else setError(actionText(reason));
+        });
     }
     if (dealId) void productApi.getDeal(dealId).then(result => {
       if (current) setTitle(result.title);
@@ -440,7 +452,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         speech.current.abort();
       }
     };
-  }, [dealId, savedId, openingAttempt]);
+  }, [dealId, savedId, openingAttempt, memoryScope, routeHref, onRestart]);
 
   useEffect(() => {
     if (!threadId || busy) return;
@@ -486,10 +498,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
 
   useEffect(() => {
     const position = feed?.items.at(-1)?.position ?? 0;
-    if (position > latest.current || (replying && !wasReplying.current)) bottom.current?.scrollIntoView({ block: "nearest" });
+    if (position > 0 && latest.current === 0 && resume && history.current) history.current.scrollTop = resume.scroll;
+    else if (position > latest.current || (replying && !wasReplying.current)) bottom.current?.scrollIntoView({ block: "nearest" });
     latest.current = position;
     wasReplying.current = replying;
-  }, [feed, replying]);
+  }, [feed, replying, resume]);
 
   async function send(prompt?: string) {
     if ((!threadId && !fresh) || busy || recording || (!prompt && !sendable)) return;
@@ -599,6 +612,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
 
   function restart() {
     if (busy) return;
+    if (memoryScope) activeAgentChat.delete(memoryScope);
+    if (memoryKey) agentChatPositions.delete(memoryKey);
     setFeed(null);
     setDraft("");
     setFile(null);
@@ -640,7 +655,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   }
 
   const complianceDecision = session?.role === "owner" || session?.role === "editor"
-    ? (id: string, decision: "accept" | "dismiss") => void reviewComplianceDiscovery(id, decision)
+    ? (id: string, decision: "accept" | "dismiss", reason?: string) => void reviewComplianceDiscovery(id, decision, reason)
     : undefined;
   const discoveryChecklist = dealId ? visibleItems?.findLast(item =>
     item.role === "assistant" && typeof item.details?.checklist_revision === "number") : undefined;
@@ -677,7 +692,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">查看采购确认</a>}
     </div>}
     {dealId && !home && <DealChatActions dealId={dealId} onMutation={onMutation} />}
-    <div className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}>
+    <div ref={history} className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}
+      onScroll={event => {
+        if (memoryKey) agentChatPositions.set(memoryKey, { draft, task, scroll: event.currentTarget.scrollTop });
+      }}>
       {feed?.next_cursor && <button type="button" onClick={() => void earlier()}>查看较早消息</button>}
       {feed && visibleItems?.map(item => {
         const target = item.details?.deal_id;
@@ -742,6 +760,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         </article>;
       })}
       {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
+      {dealId && threadId && !reportDelay && <ChatDeliveryActions dealId={dealId} state={deliveryState}
+        onChange={async () => {
+          setFeed(await productApi.getConversation(threadId));
+          onMutation?.();
+        }} />}
+
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
         <MessageAuthor assistant slot={feed?.mascot_slot} deal={Boolean(dealId)} />
@@ -828,16 +852,14 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </button>}
       </form>
     </div>
-    {dealId && !reportDelay && (advance && onViewDeal || shortcut) && <div className={styles.shortcuts}>
-      {advance && onViewDeal ? <button type="button" className={styles.advance}
-        onClick={() => onViewDeal("delivery")}>{advance}</button>
-        : shortcut && <button type="button" disabled={replying || recording || Boolean(file) ||
+    {dealId && !reportDelay && shortcut && <div className={styles.shortcuts}>
+      <button type="button" disabled={replying || recording || Boolean(file) ||
           Boolean(draft.trim() && ![CHECKLIST_PROMPT, EXECUTION_PROMPT].includes(draft))} onClick={() => {
           if (draft !== shortcut || task) request.current = null;
           setTask("");
           setDraft(shortcut);
           void send(shortcut);
-        }}>{shortcut === EXECUTION_PROMPT ? "查看待执行" : "查看待处理"}</button>}
+        }}>{shortcut === EXECUTION_PROMPT ? "查看待执行" : "查看待处理"}</button>
     </div>}
     {home && empty && !savedId && <div className={styles.shortcuts}>
       <button type="button" disabled={replying || recording} onClick={() => {

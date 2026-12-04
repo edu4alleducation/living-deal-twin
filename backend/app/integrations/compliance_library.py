@@ -1003,7 +1003,7 @@ def link_research(
 
 def review_discovery(
     db: Session, actor: Identity, deal_id: UUID, revision: int, evidence_id: UUID,
-    decision: Literal["accept", "dismiss"],
+    decision: Literal["accept", "dismiss"], *, reason: str | None = None,
 ) -> DeliveryCase:
     from app.integrations.feishu_documents import _new_finding, _record_event
     from app.services import delivery
@@ -1078,6 +1078,7 @@ def review_discovery(
     _record_event(db, deal, actor, kind, {
         "url": candidate.url, "evidence_id": str(evidence_id),
         "topic": candidate.topic, "jurisdiction": candidate.jurisdiction,
+        **({"reason": reason.strip()} if decision == "dismiss" and reason and reason.strip() else {}),
     })
     db.flush()
     case = delivery.case_view(db, deal)

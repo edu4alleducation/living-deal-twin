@@ -1,5 +1,7 @@
 "use client";
 
+import { SourceExcerpt } from "./source-excerpt";
+
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
@@ -911,16 +913,7 @@ function EvidenceDialog({ evidence, onClose, nested }: { evidence: Evidence; onC
         <Icon name="file" size={18} />
         <span>{evidence.locator ?? evidence.provenance.source_system}</span>
       </div>
-      <div>
-        <p className={styles.dialogLabel}>原文</p>
-        <blockquote className={styles.dialogQuote}>{evidence.quote ?? "未提供原文。"}</blockquote>
-      </div>
-      {evidence.translation_zh ? (
-        <div>
-          <p className={styles.dialogLabel}>中文翻译</p>
-          <p className={styles.translation}>{evidence.translation_zh}</p>
-        </div>
-      ) : null}
+      <div><SourceExcerpt quote={evidence.quote} translation={evidence.translation_zh} language={evidence.language} className={styles.dialogQuote} /></div>
       {evidence.summary ? (
         <div>
           <p className={styles.dialogLabel}>说明</p>

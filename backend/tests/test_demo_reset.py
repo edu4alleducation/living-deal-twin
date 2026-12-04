@@ -454,7 +454,7 @@ def test_clear_restores_default_inspection_hours_and_seed_windows(webhooks, monk
     client, _, _, _, sessions = webhooks
     schedule = "/api/v1/delivery/schedule"
     settings = "/api/v1/delivery/working-hours"
-    defaults = {"timezone": "Asia/Shanghai", "weekdays": [0, 1, 2, 3, 4], "starts_at": "09:00", "ends_at": "19:00"}
+    defaults = {"timezone": "Asia/Shanghai", "weekdays": [0, 1, 2, 3, 4], "starts_at": "09:00", "ends_at": "19:00", "gap_minutes": 30}
     seed_slot = {
         "start": "2026-12-02T18:00:00+08:00",
         "end": "2026-12-02T19:00:00+08:00",

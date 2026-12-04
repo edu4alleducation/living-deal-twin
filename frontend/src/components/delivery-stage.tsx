@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import { useSession } from "@/components/app-shell";
 import { Icon } from "@/components/ui";
@@ -12,6 +12,8 @@ import type { components } from "@/lib/generated/api";
 
 import styles from "./delivery-stage.module.css";
 import frameStyles from "./twin-card-frame.module.css";
+import { actualLabel, DeliveryActualForm } from "./delivery-actual";
+import { InfeasibleInputs } from "./delivery-plan-save";
 
 type Schemas = components["schemas"];
 type Order = Schemas["ScheduledOrder"];
@@ -199,7 +201,7 @@ function plannedValue(value: string | null, fallback: string) {
 
 type CalendarMode = "day" | "manage";
 
-export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspectionReport, readOnly = false, delivery, arrivalContent }: {
+export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspectionReport, readOnly = false, delivery }: {
   order?: Order;
   error: string;
   refresh: () => Promise<void>;
@@ -209,12 +211,16 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
   delivery?: Case | null;
   onEvidence?: (id: string) => void;
   actorNames?: Record<string, string>;
-  arrivalContent?: ReactNode;
 }) {
   const { session } = useSession();
   const [editingStage, setEditingStage] = useState<StageKey | null>(null);
   const [editingPlan, setEditingPlan] = useState<boolean | null>(null);
   const [expandedStage, setExpandedStage] = useState<StageKey | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
   const record = order?.record ?? delivery?.record;
   const completed = Boolean(record?.completion || delivery?.phase === "completed");
@@ -257,8 +263,13 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
   const hasInspectionDayAction = Boolean(onShowCalendar && inspectionDay);
   const inspectionAction = issue?.label === "验收安排" ? issue : null;
   const constraintIssue = issue?.label === "到货约束" ? issue : null;
-  const inspectionState: StageState = completed ? "past" : "current";
-  const futureState: StageState = completed ? "past" : "future";
+  const actual = record.actual ?? {};
+  const inspectionPassed = actual.inspection?.outcome === "passed";
+  const inspectionState: StageState = inspectionPassed ? "past" : "current";
+  const dispatchState: StageState = actual.dispatch ? "past" : inspectionPassed ? "current" : "future";
+  const arrivalState: StageState = actual.arrival ? "past" : actual.dispatch ? "current" : "future";
+  const status = (value: string | null | undefined, stage: StageKey) =>
+    actualLabel(actual[stage]) ?? (value && Date.parse(value) <= now ? "待确认" : "计划");
   const inspectionMode = held
     ? "待重新确认"
     : assignment?.mode === "remote"
@@ -303,9 +314,10 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
             stage="inspection"
             title="验收"
             value={inspectionValue}
-            meta={inspectionMeta(assignment, held)}
+            meta={actual.inspection || (assignment?.test_end && Date.parse(assignment.test_end) <= now)
+              ? status(assignment?.test_end, "inspection") : inspectionMeta(assignment, held)}
             state={inspectionState}
-            tone={currentTone}
+            tone={actual.inspection?.outcome === "failed" ? "attention" : currentTone}
             expanded={expandedStage === "inspection"}
             controls={detailId}
             onToggle={() => toggleStage("inspection")}
@@ -315,8 +327,8 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
             stage="dispatch"
             title="发运"
             value={departureValue}
-            meta="计划"
-            state={futureState}
+            meta={status(departure, "dispatch")}
+            state={dispatchState}
             expanded={expandedStage === "dispatch"}
             controls={detailId}
             onToggle={() => toggleStage("dispatch")}
@@ -325,8 +337,8 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
             stage="arrival"
             title="到货"
             value={arrivalValue}
-            meta="计划"
-            state={futureState}
+            meta={status(arrival, "arrival")}
+            state={arrivalState}
             expanded={expandedStage === "arrival"}
             controls={detailId}
             onToggle={() => toggleStage("arrival")}
@@ -345,6 +357,7 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
         <strong>{issue.label}</strong>
         <span>{issue.reason}</span>
       </p> : null}
+      {inputs && !assignment && <InfeasibleInputs inputs={inputs} />}
 
       {editPlan ? <PlanEditor order={order} close={() => setEditingPlan(false)} refresh={refresh} /> : null}
       {!inputs && canWrite && !completed && !editPlan ? <div className={styles.detailActions}>
@@ -361,6 +374,9 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
           <div className={styles.detailFact}><dt>时间窗口</dt><dd>{held ? `原时段暂留 · ${timeWindowLabel(inspectionSlot) ?? "待重新确认"}` : timeWindowLabel(inspectionSlot) ?? (inputs ? "待安排" : "待填写")}</dd></div>
           <div className={styles.detailFact}><dt>验收方式</dt><dd>{inspectionMode}</dd></div>
         </dl>
+        {actual.inspection && <p>{actualLabel(actual.inspection)} · {actual.inspection.receipt.text}</p>}
+        {canWrite && !completed && <DeliveryActualForm dealId={order.deal_id} revision={order.revision}
+          release={order.release_number} stage="inspection" refresh={refresh} />}
         {editingStage === "inspection" && canEditStage ? <DeliveryStageEditor key={`inspection-${order.revision}`} scope="inspection" order={order}
           close={() => setEditingStage(null)} refresh={refresh} /> : null}
         {editingStage === "inspection" && canEditStage ? <div className={styles.detailActions}>
@@ -383,18 +399,26 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
           <div className={styles.detailFact}><dt>截货</dt><dd>{cutoffValue}</dd></div>
           <div className={styles.detailFact}><dt>计划发运</dt><dd>{departureDetailValue}</dd></div>
         </dl>
+        {actual.dispatch && <p>{actualLabel(actual.dispatch)} · {actual.dispatch.receipt.text}</p>}
+        {canWrite && !completed && <DeliveryActualForm dealId={order.deal_id} revision={order.revision}
+          release={order.release_number} stage="dispatch" refresh={refresh} />}
         {editingStage === "dispatch" && canEditStage ? <DeliveryStageEditor key={`dispatch-${order.revision}`} scope="dispatch" order={order}
           close={() => setEditingStage(null)} refresh={refresh} /> : null}
       </section> : null}
 
       {expandedStage === "arrival" ? <section id={detailId} className={styles.stageDetail} aria-label="到货详情">
-        <h3 className={styles.detailHeading}>到货详情</h3>
+        <div className={styles.detailHeadingRow}>
+          <h3 className={styles.detailHeading}>到货详情</h3>
+          {canEditStage && <button type="button" className={styles.editButton} aria-label="编辑到货期限" title="编辑到货期限"
+            onClick={() => setEditingStage(current => current === "arrival" ? null : "arrival")}><Icon name="edit" size={14} /></button>}
+        </div>
         <dl className={styles.detailFacts}>
           <div className={styles.detailFact}><dt>预计到货</dt><dd>{arrivalDetailValue}</dd></div>
           <div className={styles.detailFact}><dt>买方到货期限</dt><dd>{deadlineValue}</dd></div>
           <div className={styles.detailFact}><dt>时效</dt><dd className={assignment?.lateness_seconds && !held ? styles.detailAttention : undefined}>{arrivalStatus}</dd></div>
         </dl>
-        {arrivalContent ? <div className={styles.detailSlot}>{arrivalContent}</div> : null}
+        {editingStage === "arrival" && canEditStage && <DeliveryStageEditor key={`arrival-${order.revision}`} scope="arrival" order={order}
+          close={() => setEditingStage(null)} refresh={refresh} />}
         {constraintIssue?.action === "manage" && onShowCalendar ? <div className={styles.detailActions}><button type="button" className={styles.detailLink} onClick={() => onShowCalendar("manage", dayKey(constraintIssue.date))}>{constraintIssue.actionLabel}</button></div> : null}
       </section> : null}
     </section></div>

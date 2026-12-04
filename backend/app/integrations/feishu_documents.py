@@ -1573,19 +1573,8 @@ def create_enquiry(
 
     if compliance_scan:
         compliance_library.attach_scan(db, twin, compliance_scan, source)
-    sources = [_research_evidence(db, twin, item, result)[0].id for item in result.items]
-    _new_finding(
-        db,
-        twin,
-        check=RESEARCH,
-        kind="requirement",
-        explanation=(
-            "知乎提供背景线索。请按出口地、目的地及产品分别核对正式依据。"
-            if sources
-            else "暂未取得知乎研究线索，市场要求仍待核实。"
-        ),
-        evidence=sources,
-    )
+    for item in result.items:
+        _research_evidence(db, twin, item, result)
     twin.recommendation_state = "clarify_and_prepare"
     remaining = (
         "仍需核对市场合规及制裁筛查的适用范围。"

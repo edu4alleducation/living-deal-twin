@@ -1046,8 +1046,8 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
 test('editing working hours refreshes the offered inspection windows', async ({ page, browserName }) => {
   await page.clock.install({ time: new Date('2026-12-02T09:00:00+08:00') });
   const evening = { label: '傍晚', start: '2026-12-03T18:00:00+08:00', end: '2026-12-03T19:00:00+08:00' };
-  const defaults = { timezone: 'Asia/Shanghai', weekdays: [0, 1, 2, 3, 4], starts_at: '09:00', ends_at: '19:00' };
-  const hours = { ...defaults, weekdays: [0, 1, 2, 4], starts_at: '10:00' };
+  const defaults = { timezone: 'Asia/Shanghai', weekdays: [0, 1, 2, 3, 4], starts_at: '09:00', ends_at: '19:00', gap_minutes: 30 };
+  const hours = { ...defaults, weekdays: [0, 1, 2, 4], starts_at: '10:00', gap_minutes: 45 };
   let saved = false;
   const schedule = () => ({
     slots: [evening], orders: [], working_hours: saved ? hours : defaults, available_slots: saved ? [] : [evening],
@@ -1086,16 +1086,21 @@ test('editing working hours refreshes the offered inspection windows', async ({ 
   await expect(editor.getByRole('checkbox', { name: '周四' })).toBeChecked();
   await editor.getByRole('checkbox', { name: '周四' }).uncheck();
   await editor.getByLabel('开始时间').fill('10:00');
+  const gap = editor.getByLabel('验收间隔（分钟）');
+  await expect(gap).toHaveValue('30');
+  await gap.fill('45');
   await editor.getByRole('button', { name: '保存工作时间' }).click();
   await expect(editor).toBeHidden();
   await edit.click();
   await expect(editor.getByLabel('开始时间')).toHaveValue('10:00');
+  await expect(gap).toHaveValue('45');
   await expect(editor.getByRole('checkbox', { name: '周四' })).not.toBeChecked();
   await editor.getByRole('button', { name: '取消' }).click();
   await expect(page.getByRole('button', { name: /12\/03.*休息日/ })).toBeVisible();
 });
 
 test('delivery completion leaves a rejected partial receipt open for review', async ({ page }) => {
+  await page.clock.setFixedTime(new Date('2026-12-18T12:00:00+08:00'));
   const deal = await snapshot(page);
   const document = deal.documents[0];
   const confirmation = { ...document, id: 'confirmed-order', title: '已审核买方确认单.pdf', review_state: 'accepted' };
@@ -1103,15 +1108,28 @@ test('delivery completion leaves a rejected partial receipt open for review', as
   const receipt = { ...document, id: 'reviewed-receipt', title: '已审核汇总签收单.pdf', review_state: 'accepted' };
   const draft = { ...receipt, id: 'draft-receipt', title: '待审核签收单.pdf', review_state: 'pending' };
   let completed = false;
+  let archived = false;
+  const slot = { label: '验收台', start: '2026-12-07T09:00:00+08:00', end: '2026-12-07T11:00:00+08:00' };
+  const freight = { label: '运输', cutoff: '2026-12-07T13:00:00+08:00',
+    departure: '2026-12-07T14:00:00+08:00', arrival: '2026-12-17T09:00:00+08:00', cost: 0 };
+  const inputs = { ready_at: slot.start, due_at: freight.arrival, test_minutes: 120, release_minutes: 30, freight: [freight] };
   const delivery = () => ({
     revision: completed ? 4 : 3, phase: completed ? 'completed' : 'ongoing', blockers: [],
-    record: { order: { at: '2026-12-02T10:00:00+08:00', confirmation_document_id: confirmation.id }, completion: completed ? {
+    record: { inputs, order: { at: '2026-12-02T10:00:00+08:00', confirmation_document_id: confirmation.id }, completion: completed ? {
       document_id: receipt.id, at: '2026-12-17T10:00:00+08:00', text: '核对了两批的签收数量',
     } : null },
   });
-  await page.route(dealDetailRoute, route => route.fulfill({ json: {
-    ...deal, commercial_stage: 'won', delivery_completed: completed, documents: [confirmation, partial, receipt, draft],
-  } }));
+  await page.route(dealDetailRoute, route => {
+    if (route.request().method() === 'PATCH') archived = route.request().postDataJSON().status === 'archived';
+    return route.fulfill({ json: {
+      ...deal, status: archived ? 'archived' : 'active', commercial_stage: 'won',
+      delivery_completed: completed, documents: [confirmation, partial, receipt, draft],
+    } });
+  });
+  await page.route('**/api/v1/delivery/schedule', route => route.fulfill({ json: { slots: [], orders: [{
+    deal_id: dealId, title: deal.title, revision: delivery().revision, record: delivery().record,
+    assignment: { slot, mode: 'onsite', freight, test_end: slot.end, lateness_seconds: 0 },
+  }] } }));
   await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: delivery() }));
   await page.route(`**/api/v1/deals/${dealId}/delivery/complete`, route => {
     const selection = route.request().postDataJSON();
@@ -1128,18 +1146,25 @@ test('delivery completion leaves a rejected partial receipt open for review', as
   });
 
   await page.goto(`/twins/${dealId}?view=delivery`);
+  await page.getByRole('button', { name: '核对并完成交付', exact: true }).click();
   const submit = page.getByRole('button', { name: '确认交付完成' });
   await expect(submit).toBeDisabled();
-  const select = page.getByLabel('签收文件（已审核 PDF）');
-  await expect(select.locator('option', { hasText: draft.title })).toHaveCount(0);
-  await expect(select.locator('option', { hasText: confirmation.title })).toHaveCount(0);
-  await select.selectOption(partial.id);
+  const picker = page.getByRole('dialog', { name: '选择签收文件' });
+  await page.getByRole('button', { name: '添加签收文件' }).click();
+  await expect(picker.getByRole('button', { name: confirmation.title })).toHaveCount(0);
+  await picker.getByRole('button', { name: partial.title }).click();
   await page.getByLabel('交付确认依据').fill('核对了两批的签收数量');
   await submit.click();
   await expect(page.getByRole('alert').filter({ hasText: '请上传已审核的全量签收单。' })).toBeVisible();
   await expect(page.getByRole('link', { name: '下载签收单' })).toHaveCount(0);
-  await select.selectOption(receipt.id);
+  await page.getByRole('button', { name: '更换', exact: true }).click();
+  await picker.getByRole('button', { name: receipt.title }).click();
   await submit.click();
   await expect(page.getByRole('link', { name: '下载签收单' }))
     .toHaveAttribute('href', `/api/v1/deals/${dealId}/documents/${receipt.id}/file`);
+  await page.getByRole('button', { name: '归档商机', exact: true }).click();
+  await expect.poll(() => archived).toBe(true);
+  await page.getByRole('button', { name: '恢复商机', exact: true }).click();
+  await expect.poll(() => archived).toBe(false);
+  await expect(page.getByRole('link', { name: '下载签收单' })).toBeVisible();
 });

@@ -148,19 +148,50 @@ def deal_checklist(db: Session, deal: Deal) -> AssistantReply:
 
 def evidence_checklist_reply(
     db: Session, deal: Deal, result: AssistantReply, *, uploaded: bool,
+    previously_verified: set[str] | None = None, mark_unverified: bool = False,
 ) -> AssistantReply:
     from app.services.delivery import case_view
 
     heading = ""
-    if uploaded:
+    if uploaded and (result.details.get("finding_status") or mark_unverified):
         heading = {
             "met": "核验通过。",
             "not_met": "未达到买方要求。",
             "pending_review": "",
         }.get(result.details.get("finding_status"), "未能核验。")
-    checks = feishu_workspace_answers.progress_checklist(case_view(db, deal))
+    case = case_view(db, deal)
+    checks = feishu_workspace_answers.progress_checklist(case)
+    resolved = []
+    if uploaded and previously_verified is not None and case.packet:
+        from app.db.models import Evidence, SourceSnapshot
+        from app.db.workflows import EvidenceDocument
+
+        items = [item for item in case.packet.items
+                 if item.checklist_status == "verified" and item.label not in previously_verified]
+        ids = {identifier for item in items for identifier in item.evidence_ids}
+        sources = {}
+        if ids:
+            for evidence, snapshot, document_id in db.execute(
+                select(Evidence, SourceSnapshot, EvidenceDocument.id)
+                .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
+                .outerjoin(EvidenceDocument, EvidenceDocument.id == Evidence.id)
+                .where(Evidence.deal_id == deal.id, Evidence.workspace_id == deal.workspace_id, Evidence.id.in_(ids))
+            ):
+                if document_id:
+                    url = f"/api/v1/deals/{deal.id}/documents/{document_id}/file"
+                    if evidence.page_index is not None:
+                        url += f"#page={evidence.page_index + 1}"
+                else:
+                    url = snapshot.source_url
+                if url:
+                    label = f"第 {evidence.page_index + 1} 页" if document_id and evidence.page_index is not None else "核验来源"
+                    sources[evidence.id] = {"label": label, "url": url}
+        resolved = [{"label": item.label, "explanation": item.explanation,
+                     "sources": [sources[key] for key in item.evidence_ids if key in sources]}
+                    for item in items]
     return AssistantReply(f"{heading} {result.text}".strip(), {
         **result.details,
+        **({"resolved_upload_checks": resolved} if resolved else {}),
         "sections": [{"label": label, "text": text} for label, text in checks],
     })
 
@@ -916,6 +947,20 @@ def upload(
             raise APIError(409, "deal_closed", "此商机当前无法提交文件。")
         from app.integrations import import_clearance
         from app.services import delivery, trade_review
+        from app.services import delivery_execution, mutations
+
+        if not confirmed_enquiry and deal.commercial_stage == "won" and delivery_execution.is_execution_evidence(
+            delivery_execution.execution_lines(parsed)
+        ):
+            from app.db.workflows import CaseJob
+
+            result = mutations.accept_pdf(db, actor, deal.id, deal.revision, data, filename, commit=False)
+            updated = db.get(Deal, deal.id)
+            details = attachment_result(db, updated, digest)
+            actual = delivery.record_for(updated).latest_update
+            if db.get(CaseJob, result.job_id).status == "succeeded" and actual and actual.text:
+                return AssistantReply(actual.text, details)
+            return AssistantReply("已保存文件。请核对采购订单号、批次、验收结果及带时区的实际时间。", details)
 
         is_revision = re.search(r"修订|询盘|\b(?:revised|enquiry|RFQ)\b", attachment_note, re.I)
         if not confirmed_enquiry and not is_revision:

@@ -68,6 +68,7 @@ class WorkingHours(StrictModel):
     weekdays: list[Annotated[int, Field(ge=0, le=6)]] = Field(min_length=1, max_length=7)
     starts_at: WallTime
     ends_at: WallTime
+    gap_minutes: int = Field(default=30, ge=0, le=1440)
 
     @model_validator(mode="after")
     def validate_hours(self):
@@ -288,8 +289,17 @@ class ScreeningDecision(StrictModel):
     receipt: Receipt
 
 
+class ActualMilestone(StrictModel):
+    actual_at: AwareDatetime | None = None
+    actual_date: date | None = None
+    outcome: Literal["passed", "failed", "dispatched", "received"]
+    receipt: Receipt
+    document_id: UUID | None = None
+
+
 class DeliveryPlan(StrictModel):
     automatic_from: AwareDatetime | None = None
+    actual: dict[Literal["inspection", "dispatch", "arrival"], ActualMilestone] = Field(default_factory=dict)
     inputs: DeliveryInputs | None = None
     disruption: Disruption | None = None
     reschedules: list[Reschedule] = Field(default_factory=list)
@@ -312,6 +322,7 @@ class DeliveryRecord(DeliveryPlan):
     rejected: Receipt | None = None
     releases: list[DeliveryRelease] = Field(default_factory=list)
     latest_update: Receipt | None = None
+    schedule_change: dict | None = None
 
     @field_validator("order", mode="before")
     @classmethod
@@ -988,9 +999,11 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
         payload_json={
             "message_id": receipt.message_id, "summary": receipt.text or "",
             **({"evidence_id": str(receipt.document_id)} if isinstance(receipt, CompletionReceipt) else {}),
+            **({"schedule_change": record.schedule_change} if kind == "delivery.inputs_updated"
+               and record.schedule_change and record.schedule_change["confirmed_at"] == receipt.at.isoformat() else {}),
         },
     ))
-    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated"}:
+    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated", "delivery.completed"}:
         from app.db.conversations import Conversation, ConversationMessage
 
         thread = db.scalar(select(Conversation.id).where(
@@ -998,13 +1011,10 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
         ))
         if thread:
             message = {
-                "delivery.quote_approved": (
-                    "报价已批准。下一步请记录买方是否接受。"
-                    if record.screening_decisions
-                    else "报价核验已通过，报价已批准。下一步请记录买方是否接受。"
-                ),
-                "delivery.buyer_confirmed": "已登记买方接受，订单进入待执行。",
+                "delivery.quote_approved": "核验结果已签核。买方接受后，请在这里登记。",
+                "delivery.buyer_confirmed": "已登记买方接受。请填写验收与运输信息，安排交付。",
                 "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
+                "delivery.completed": "已核对签收单并完成交付。",
             }[kind]
             if kind == "delivery.buyer_confirmed" and receipt.text:
                 message = f"{message}\n{receipt.text}"
@@ -1024,20 +1034,21 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
         return DeliveryCase(revision=deal.revision, phase="rejected", blockers=[], record=record)
     if record.completion:
         return DeliveryCase(revision=deal.revision, phase="completed", blockers=[], record=record)
-    current_findings = list(db.scalars(select(Finding).where(
+    contact = select(Evidence.id).where(
+        Evidence.workspace_id == deal.workspace_id,
+        Evidence.deal_id == deal.id,
+        Evidence.summary == "询盘中列出的买方联系人",
+    ).exists()
+    finding_rows = db.execute(select(Finding, contact).where(
         Finding.workspace_id == deal.workspace_id,
         Finding.deal_id == deal.id,
         Finding.is_current.is_(True),
-    )))
+    )).all()
+    current_findings = [finding for finding, _ in finding_rows]
     requirements = list(db.scalars(select(Requirement).where(
         Requirement.workspace_id == deal.workspace_id,
         Requirement.deal_id == deal.id,
     )))
-    buyer_contact_exists = db.scalar(select(Evidence.id).where(
-        Evidence.workspace_id == deal.workspace_id,
-        Evidence.deal_id == deal.id,
-        Evidence.summary == "询盘中列出的买方联系人",
-    ).limit(1)) is not None
     blockers, checks = quote_checks(
         db,
         deal,
@@ -1048,7 +1059,7 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
         db,
         deal,
         current_findings=current_findings,
-        buyer_contact_exists=buyer_contact_exists,
+        buyer_contact_exists=finding_rows[0][1] if finding_rows else None,
     )
     screening_tasks = {SCREENING_LABELS[check]: check for check in screening}
     blockers = [*screening_tasks, *blockers]
@@ -1298,6 +1309,9 @@ def complete_order(
         raise APIError(409, "delivery_completed", "订单已交付。")
     if not record.order or deal.commercial_stage != "won":
         raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
+    if any((inspection := plan.actual.get("inspection")) and inspection.outcome == "failed"
+           for plan in (record.releases or [record])):
+        raise APIError(409, "inspection_failed", "请先处理未通过的验收，并记录复验结果。")
     document = reviewed_document(db, deal, document_id)
     if document is None or not reason.strip():
         raise APIError(422, "delivery_receipt_required", "请关联已审核的签收单并填写确认依据。")
@@ -1335,6 +1349,11 @@ def complete_order(
                 raise APIError(409, "delivery_milestones_pending", "请在当前排程的验收和运输里程碑之后核对最终签收。")
     record.order.confirmation_document_id = confirmation_id
     receipt = CompletionReceipt(actor=actor.user_id, at=now, document_id=document.id, text=reason.strip())
+    for plan, received in zip(record.releases or [record],
+                              received_dates if record.releases else [max(received_dates)], strict=True):
+        plan.actual["arrival"] = ActualMilestone(
+            actual_date=received, outcome="received", receipt=receipt, document_id=document.id,
+        )
     record.completion = receipt
     record.latest_update = receipt
     save(db, deal, record, receipt, "delivery.completed")
@@ -1485,6 +1504,7 @@ def scheduled_items(deal: Deal, record: DeliveryRecord) -> list[ScheduledOrder]:
                 "inputs": release.inputs, "automatic_from": release.automatic_from,
                 "disruption": release.disruption,
                 "reschedules": release.reschedules, "onsite_restorations": release.onsite_restorations,
+                "actual": release.actual,
                 "releases": [],
             }),
         )
@@ -1492,8 +1512,8 @@ def scheduled_items(deal: Deal, record: DeliveryRecord) -> list[ScheduledOrder]:
     ]
 
 
-def _overlaps(left: TestSlot, right: TestSlot) -> bool:
-    return left.start < right.end and right.start < left.end
+def _overlaps(left: TestSlot, right: TestSlot, gap: timedelta = timedelta()) -> bool:
+    return left.start < right.end + gap and right.start < left.end + gap
 
 
 def _automatic_windows(
@@ -1508,6 +1528,7 @@ def _automatic_windows(
     if earliest.second or earliest.microsecond:
         earliest = earliest.replace(second=0, microsecond=0) + timedelta(minutes=1)
     duration = timedelta(minutes=inputs.test_minutes)
+    gap = timedelta(minutes=hours.gap_minutes)
     latest = max(item.cutoff for item in inputs.freight).astimezone(UTC) - duration - timedelta(
         minutes=inputs.release_minutes
     )
@@ -1524,18 +1545,19 @@ def _automatic_windows(
         start = max(earliest, datetime.combine(day, opening, zone).astimezone(UTC))
         end = datetime.combine(day, closing, zone).astimezone(UTC)
         for slot in occupied:
-            if slot.end <= start:
+            if slot.end + gap <= start:
                 continue
-            if slot.start >= start + duration:
+            if slot.start >= start + duration + gap:
                 break
-            start = slot.end.astimezone(UTC)
+            start = slot.end.astimezone(UTC) + gap
         if start <= latest and start + duration <= end and hours.contains(start, start + duration):
             yield TestSlot(label="共享验收台", start=start, end=start + duration)
 
 
-def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
+def schedule(db: Session, workspace: Workspace, *, override: tuple[UUID, DeliveryRecord] | None = None) -> SharedSchedule:
     slots = BenchCalendar(slots=workspace.test_slots or []).slots
     hours = working_hours_for(workspace)
+    gap = timedelta(minutes=hours.gap_minutes)
     unavailable = unavailable_days_for(workspace)
     zone = ZoneInfo(hours.timezone)
     now = utc_now()
@@ -1548,11 +1570,15 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
         Deal.workspace_id == workspace.id, Deal.lifecycle_state == "active",
         Deal.commercial_stage == "won", Deal.delivery.is_not(None),
     ).order_by(Deal.id)):
-        record = record_for(deal)
+        record = override[1] if override and override[0] == deal.id else record_for(deal)
         if record.order and not record.completion:
             orders.extend(scheduled_items(deal, record))
     fixed_slots = {order.key: slot for order in orders if (slot := fixed_slot(order))}
     held = list(fixed_slots.values())
+    conflict_masks = [
+        sum(1 << index for index, other in enumerate(available) if _overlaps(slot, other, gap))
+        for slot in available
+    ]
     # Reserve explicitly confirmed windows before optimizing the remaining slots.
     plans = {0: ((0, 0, 0, 0, 0), [])}
     for order in orders:
@@ -1568,16 +1594,16 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
                 order.latest_on_time_slot = order.assignment.slot
             continue
         candidates = [
-            (1 << index, result) for index, slot in enumerate(available)
-            if not any(_overlaps(slot, reserved) for reserved in held) and (result := candidate(order, slot, hours=hours))
+            (1 << index, conflict_masks[index], result) for index, slot in enumerate(available)
+            if not any(_overlaps(slot, reserved, gap) for reserved in held) and (result := candidate(order, slot, hours=hours))
         ]
         order.latest_on_time_slot = next(
-            (result.slot for _, result in reversed(candidates) if not result.lateness_seconds), None
+            (result.slot for _, _, result in reversed(candidates) if not result.lateness_seconds), None
         )
         following = {}
         for mask, (score, assignments) in plans.items():
-            for bit, result in [(0, None), *candidates]:
-                if mask & bit:
+            for bit, conflicts, result in [(0, 0, None), *candidates]:
+                if mask & conflicts:
                     continue
                 delta = ((int(result.lateness_seconds > 0), 0,
                           int(result.mode == "remote_pending"), result.lateness_seconds,
@@ -1623,7 +1649,7 @@ def schedule(db: Session, workspace: Workspace) -> SharedSchedule:
             if slot.same_window(previous):
                 continue
             other = next((item for reserved, item in occupied
-                          if item.key != order.key and _overlaps(slot, reserved)), None)
+                          if item.key != order.key and _overlaps(slot, reserved, gap)), None)
             order.recovery_windows.append(RecoveryWindow(
                 slot=slot, occupied_by=other.title if other else None,
                 assignment=None if other else candidate(onsite, slot, fastest=True, hours=hours),

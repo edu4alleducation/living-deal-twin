@@ -1,6 +1,8 @@
 """Delivery planning reads and editor-only changes."""
 
-from datetime import date
+from datetime import date, timedelta
+from hashlib import sha256
+import json
 from typing import Annotated, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -71,6 +73,14 @@ class DeliveryCompletion(RevisionRequest):
     reason: str = Field(min_length=1, max_length=500)
 
 
+class ActualDeliveryUpdate(RevisionRequest):
+    stage: Literal["inspection", "dispatch"]
+    outcome: Literal["passed", "failed", "dispatched"]
+    actual_at: AwareDatetime
+    release_number: int | None = Field(default=None, ge=1, le=100)
+    reason: str = Field(min_length=1, max_length=500)
+
+
 class RiskDecision(RevisionRequest):
     finding_id: UUID
     reason: str = Field(min_length=1, max_length=500)
@@ -83,6 +93,7 @@ class ScreeningApproval(RevisionRequest):
 class ComplianceDiscoveryDecision(RevisionRequest):
     evidence_id: UUID
     decision: Literal["accept", "dismiss"]
+    reason: str | None = Field(default=None, max_length=500)
 
 
 class TradeDecision(RevisionRequest):
@@ -97,6 +108,8 @@ class TradeDecision(RevisionRequest):
 class DeliveryPlanEdit(RevisionRequest):
     inputs: delivery.DeliveryInputs
     release_number: int | None = Field(default=None, ge=1, le=100)
+    impact_token: str | None = Field(default=None, min_length=64, max_length=64)
+    preview_at: AwareDatetime | None = None
 
 
 class ReleaseScheduleSetup(RevisionRequest):
@@ -135,6 +148,35 @@ def delivery_case(
     identity: Identity = Depends(get_current_identity),
 ) -> delivery.DeliveryCase:
     return delivery.case_view(db, _get_deal(db, identity, deal_id))
+
+
+@router.post("/deals/{deal_id}/delivery/actual", response_model=delivery.DeliveryCase)
+def record_delivery_actual(
+    deal_id: UUID, body: ActualDeliveryUpdate, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    from app.services import delivery_execution
+
+    deal = lock_deal(db, identity, deal_id)
+    require_revision(deal, body.base_revision)
+    record = delivery.record_for(deal)
+    if not record.order or record.completion:
+        raise APIError(409, "delivery_actual_unavailable", "只可登记履约中的订单进度。")
+    plan = delivery.release_plan(record, body.release_number)
+    if (body.outcome == "dispatched") != (body.stage == "dispatch") or not body.reason.strip():
+        raise APIError(422, "invalid_delivery_actual", "请选择阶段结果并填写依据。")
+    if not delivery_execution.valid_time(record, plan, body.actual_at):
+        raise APIError(422, "invalid_delivery_actual_time", "实际时间须在买方接受后且不能晚于现在。")
+    inspection = plan.actual.get("inspection")
+    if body.stage == "dispatch" and inspection and (
+        inspection.outcome == "failed" or (inspection.actual_at and body.actual_at < inspection.actual_at)
+    ):
+        raise APIError(409, "dispatch_before_inspection", "请先记录通过的验收，再确认发运时间。")
+    delivery_execution.record_actual(db, deal, identity, record, plan,
+                                     {body.stage: (body.actual_at, body.outcome)}, reason=body.reason.strip())
+    result = delivery.case_view(db, deal)
+    db.commit()
+    return result
 
 
 @router.post("/deals/{deal_id}/delivery/complete", response_model=delivery.DeliveryCase)
@@ -216,7 +258,8 @@ def decide_compliance_discovery(
 ) -> delivery.DeliveryCase:
     from app.integrations.compliance_library import review_discovery
 
-    result = review_discovery(db, identity, deal_id, body.base_revision, body.evidence_id, body.decision)
+    result = review_discovery(db, identity, deal_id, body.base_revision, body.evidence_id, body.decision,
+                              reason=body.reason)
     db.commit()
     return result
 
@@ -423,14 +466,45 @@ def update_delivery(
     if plan.inputs == body.inputs and plan.automatic_from is not None:
         return delivery.case_view(db, case)
     before = delivery.schedule(db, workspace)
+    now = utc_now()
+    proposed_at = body.preview_at if body.preview_at and now - timedelta(minutes=10) <= body.preview_at <= now else now
     plan.inputs = body.inputs
     receipt = delivery.Receipt(
-        actor=identity.user_id, at=utc_now(), text=(
+        actor=identity.user_id, at=now, text=(
             f"已更新第 {body.release_number} 批交付条件" if body.release_number else "已更新交付条件"
         ),
     )
-    plan.automatic_from = plan.automatic_from or receipt.at
+    plan.automatic_from = plan.automatic_from or proposed_at
     record.latest_update = receipt
+    proposed = delivery.schedule(db, workspace, override=(case.id, record))
+    previous = {order.key: order for order in before.orders}
+    changes = []
+    for order in proposed.orders:
+        old = previous.get(order.key)
+        if old is None or (old.assignment == order.assignment and old.infeasible_slot == order.infeasible_slot):
+            continue
+        changes.append({
+            "deal_id": str(order.deal_id), "title": order.title, "release_number": order.release_number,
+            "revision": old.revision, "confirmed": delivery.fixed_slot(old) is not None,
+            "before": old.assignment.model_dump(mode="json") if old.assignment else None,
+            "after": order.assignment.model_dump(mode="json") if order.assignment else None,
+        })
+    if any(change["deal_id"] != str(case.id) for change in changes):
+        if any(change["confirmed"] and change["deal_id"] != str(case.id) for change in changes):
+            raise APIError(409, "confirmed_schedule_protected", "此变更影响其他已确认订单。请先取得买方及质检同意，再通过改期流程处理。")
+        token = sha256(json.dumps({
+            "revision": case.revision, "inputs": body.inputs.model_dump(mode="json"),
+            "release": body.release_number, "at": proposed_at.isoformat(), "changes": changes,
+            "hours": before.working_hours.model_dump(mode="json") if before.working_hours else None,
+        }, sort_keys=True).encode()).hexdigest()
+        if body.impact_token != token:
+            raise APIError(409, "schedule_impact_confirmation", "请核对并确认受影响订单的排程变更。", {
+                "changes": changes, "impact_token": token, "preview_at": proposed_at.isoformat(),
+                "gap_minutes": before.working_hours.gap_minutes if before.working_hours else 30,
+            })
+        record.schedule_change = {"changes": changes, "confirmed_at": now.isoformat(), "confirmed_by": str(identity.user_id)}
+    elif body.impact_token:
+        raise APIError(409, "schedule_impact_changed", "排程已更新，请重新保存以核对最新结果。")
     delivery.save(db, case, record, receipt, "delivery.inputs_updated")
     enqueue_delivery_update(db, settings, workspace.id, case.id, case.revision, "delivery.inputs_updated")
     enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace), exclude=case.id)

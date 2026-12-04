@@ -340,6 +340,10 @@ const uncachedProductApi = {
     decideRecovery: (dealId: string, body: Schemas["RecoveryDecision"]) =>
         request<Schemas["SharedSchedule"]>(`/deals/${id(dealId)}/delivery/recovery`, json("POST", body)),
     getSchedule: () => request<Schemas["SharedSchedule"]>("/delivery/schedule"),
+    translateSource: (excerpt: string) => request<{ translation_zh: string }>(
+        "/source-translations", json("POST", { excerpt })),
+    recordDeliveryActual: (dealId: string, body: Schemas["ActualDeliveryUpdate"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/actual`, json("POST", body)),
     updateAvailabilityDay: (body: Schemas["AvailabilityDayEdit"]) =>
         request<Schemas["SharedSchedule"]>("/delivery/availability-day", json("PUT", body)),
     updateWorkingHours: (body: Schemas["WorkingHoursEdit"]) =>

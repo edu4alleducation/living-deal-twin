@@ -1,5 +1,8 @@
 "use client";
 
+import { SourceExcerpt } from "./source-excerpt";
+import { DeliveryArchiveAction } from "./chat-delivery-actions";
+
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
@@ -15,6 +18,7 @@ import { DeliveryStage } from "@/components/delivery-stage";
 import { QuotationWorkspace } from "@/components/quotation-workspace";
 import { InspectionScheduleDrawer } from "@/components/inspection-schedule-drawer";
 import { DeliveryCompletion } from "@/components/delivery-completion";
+import { RecordedDelivery } from "@/components/delivery-actual";
 
 import { DealProgress } from "@/components/deal-progress";
 import { TwinCounterparty, TwinOverview, type TwinPanel } from "@/components/twin-overview";
@@ -488,6 +492,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
     <header className={styles.heading}>
       <h1>{deal.title}</h1>
       <div className={styles.meta}><span className={styles.stage}>{ongoing ? "履约中" : (deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage))}</span>{deal.status === "archived" ? <span>已归档</span> : null}</div>
+      {(deal.delivery_completed || deal.status === "archived") && <DeliveryArchiveAction deal={deal} onUpdate={setDeal} />}
       <TwinCounterparty deal={deal} />
     </header>
     <nav className={styles.detailNav} aria-label="商机详情">
@@ -547,7 +552,6 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
         </div> : null}
         <DeliveryCompletion dealId={deal.id} state={deliveryCase} documents={deal.documents}
           orders={schedule ? deliveryOrders : undefined} readOnly={deal.status === "archived"}
-          order={currentOrder} refreshSchedule={refreshDeliveryPlan}
           canUpload={Boolean(nativeEvidence && sessionState.session?.capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence"))}
           canReview={Boolean(nativeEvidence && sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))}
           busyAction={busyAction} reviewDocumentId={reviewDocumentId}
@@ -558,12 +562,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
           }}
           onReviewDocument={(id, decision, referenceId, units, reason) => reviewDocument(id, decision, referenceId, units, reason, true)}
           onTransition={() => { void loadDeal(); }}>
-          {({ arrivalContent, footer }) => <>
+          {({ footer }) => <>
             {scheduleError && !schedule ? <ErrorState message={scheduleError} onRetry={retrySchedule} />
               : schedule && !currentOrder ? <EmptyState icon="calendar" title="暂无交付安排" description="这里将显示此商机的验收与运输安排。" />
               : <DeliveryStage key={currentOrder?.release_number} order={currentOrder} delivery={deliveryCase.data} error={scheduleError}
                 readOnly={deal.status === "archived"} onInspectionReport={onInspectionReport}
-                arrivalContent={arrivalContent}
                 onEvidence={id => { void openEvidence(id); }}
                 actorNames={Object.fromEntries((history?.items ?? []).filter(item => item.actor_id && item.actor_display_name).map(item => [item.actor_id!, item.actor_display_name!]))}
                 refresh={refreshDeliveryPlan}
@@ -579,9 +582,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       {!ongoing ? <>
         {!deliveryCase.data && !deliveryCase.error ? <LoadingBlock lines={4} /> : null}
         {deliveryCase.error && !deliveryCase.data ? <ErrorState message={deliveryCase.error} onRetry={deliveryCase.retry} />
-          : deliveryCase.data?.phase === "completed" ? <DeliveryWorkflow key={deal.id} dealId={deal.id} documents={deal.documents}
+          : deliveryCase.data?.phase === "completed" ? <><DeliveryWorkflow key={deal.id} dealId={deal.id} documents={deal.documents}
             readOnly={deal.status === "archived"} onReceiptEvidence={() => selectSection("evidence")}
             onEvidence={id => { void openEvidence(id); }} state={deliveryCase} onTransition={() => { void loadDeal(); }} />
+            <RecordedDelivery record={deliveryCase.data.record} onEvidence={id => { void openEvidence(id); }} />
+          </>
           : deliveryCase.data ? <QuotationWorkspace key={deal.id} deal={deal} state={deliveryCase} readOnly={deal.status === "archived"}
             onEvidence={id => { void openEvidence(id); }} onTransition={() => { void loadDeal(); }}
             onReviewRequirement={reviewRequirement} onUploadRequirement={id => beginUpload(undefined, false, id)} busyAction={busyAction} job={job} /> : null}
@@ -636,5 +641,5 @@ function EvidenceDrawer({ evidence, loading, error, onClose, onDocument }: { evi
   return <div className="motion-overlay fixed inset-0 z-40 bg-black/45 backdrop-blur-sm" onClick={onClose}><aside role="dialog" aria-modal="true" aria-label={providerResponse ? "核验记录" : "来源原文"} className="motion-drawer product-drawer scrollbar-thin absolute inset-y-0 right-0 w-full max-w-xl overflow-y-auto border-l border-white/10 bg-[#0b1b1d] p-6 shadow-2xl shadow-black/50 sm:p-8" onClick={(event) => event.stopPropagation()}><div className="flex items-start justify-between gap-4"><h2 className="text-xl font-semibold text-white">{providerResponse ? "核验记录" : "来源原文"}</h2><button onClick={onClose} className="text-slate-500 hover:text-slate-100" aria-label="关闭证据"><Icon name="close" size={19} /></button></div>{loading ? <div className="mt-10"><LoadingBlock lines={6} /></div> : error ? <div className="mt-8"><ErrorState message={error} /></div> : evidence && providerResponse ? <div className="mt-8 space-y-4">
       <p className="whitespace-pre-line text-sm leading-6 text-slate-200">{evidence.summary}</p>
       <pre className="signal-inset overflow-auto whitespace-pre-wrap break-words p-4 text-xs leading-6 text-teal-50">{evidence.quote}</pre>
-    </div> : evidence ? <div className="mt-8 space-y-5"><div className="signal-inset p-5"><span className="text-xs font-semibold text-slate-300">原始摘录</span><blockquote className="mt-4 border-l-2 border-teal-300/50 pl-4 text-sm leading-7 text-slate-100">{evidence.quote ?? "原文摘录未提供。"}</blockquote>{evidence.page_index !== null && evidence.page_index !== undefined ? <p className="mt-4 text-[11px] text-slate-600">第 {evidence.page_index + 1} 页 · {evidence.locator ?? "位置未提供"}</p> : null}</div>{evidence.source_url?.startsWith("https://") ? <a className="inline-flex items-center gap-2 text-sm text-teal-200 underline underline-offset-4" href={evidence.source_url} target="_blank" rel="noopener noreferrer"><Icon name="external" size={14} />查看原始来源</a> : null}{versionId && onDocument ? <Button type="button" tone="quiet" onClick={() => onDocument(versionId)}><Icon name="external" size={14} />下载原文件</Button> : null}</div> : null}</aside></div>;
+    </div> : evidence ? <div className="mt-8 space-y-5"><div className="signal-inset p-5"><SourceExcerpt quote={evidence.quote} translation={evidence.translation_zh} language={evidence.language} className="mt-4 border-l-2 border-teal-300/50 pl-4 text-sm leading-7 text-slate-100" />{evidence.page_index !== null && evidence.page_index !== undefined ? <p className="mt-4 text-[11px] text-slate-600">第 {evidence.page_index + 1} 页 · {evidence.locator ?? "位置未提供"}</p> : null}</div>{evidence.source_url?.startsWith("https://") ? <a className="inline-flex items-center gap-2 text-sm text-teal-200 underline underline-offset-4" href={evidence.source_url} target="_blank" rel="noopener noreferrer"><Icon name="external" size={14} />查看原始来源</a> : null}{versionId && onDocument ? <Button type="button" tone="quiet" onClick={() => onDocument(versionId)}><Icon name="external" size={14} />下载原文件</Button> : null}</div> : null}</aside></div>;
 }

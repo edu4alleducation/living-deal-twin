@@ -645,6 +645,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/actual": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record Delivery Actual */
+        post: operations["record_delivery_actual_api_v1_deals__deal_id__delivery_actual_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/delivery/complete": {
         parameters: {
             query?: never;
@@ -1591,6 +1608,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/source-translations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Translate Source */
+        post: operations["translate_source_api_v1_source_translations_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/workspace/deals/reset": {
         parameters: {
             query?: never;
@@ -1969,6 +2003,45 @@ export interface components {
             revision: number;
             /** Sequence */
             sequence: number;
+        };
+        /** ActualDeliveryUpdate */
+        ActualDeliveryUpdate: {
+            /**
+             * Actual At
+             * Format: date-time
+             */
+            actual_at: string;
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "passed" | "failed" | "dispatched";
+            /** Reason */
+            reason: string;
+            /** Release Number */
+            release_number?: number | null;
+            /**
+             * Stage
+             * @enum {string}
+             */
+            stage: "inspection" | "dispatch";
+        };
+        /** ActualMilestone */
+        ActualMilestone: {
+            /** Actual At */
+            actual_at?: string | null;
+            /** Actual Date */
+            actual_date?: string | null;
+            /** Document Id */
+            document_id?: string | null;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "passed" | "failed" | "dispatched" | "received";
+            receipt: components["schemas"]["Receipt"];
         };
         /** AdditionalQualifyingReferenceUnitsAssumption */
         AdditionalQualifyingReferenceUnitsAssumption: {
@@ -2464,6 +2537,8 @@ export interface components {
              * Format: uuid
              */
             evidence_id: string;
+            /** Reason */
+            reason?: string | null;
         };
         /** ComplianceFiltersResponse */
         ComplianceFiltersResponse: {
@@ -2962,7 +3037,11 @@ export interface components {
         DeliveryPlanEdit: {
             /** Base Revision */
             base_revision: number;
+            /** Impact Token */
+            impact_token?: string | null;
             inputs: components["schemas"]["DeliveryInputs"];
+            /** Preview At */
+            preview_at?: string | null;
             /** Release Number */
             release_number?: number | null;
         };
@@ -2970,6 +3049,10 @@ export interface components {
         DeliveryRecord: {
             /** Accepted Risks */
             accepted_risks?: components["schemas"]["RiskAcceptance"][];
+            /** Actual */
+            actual?: {
+                [key: string]: components["schemas"]["ActualMilestone"];
+            };
             /** Approved Findings */
             approved_findings?: string[];
             /** Automatic From */
@@ -2989,6 +3072,10 @@ export interface components {
             releases?: components["schemas"]["DeliveryRelease"][];
             /** Reschedules */
             reschedules?: components["schemas"]["Reschedule"][];
+            /** Schedule Change */
+            schedule_change?: {
+                [key: string]: unknown;
+            } | null;
             /** Screening Decisions */
             screening_decisions?: {
                 [key: string]: components["schemas"]["ScreeningDecision"];
@@ -2996,6 +3083,10 @@ export interface components {
         };
         /** DeliveryRelease */
         DeliveryRelease: {
+            /** Actual */
+            actual?: {
+                [key: string]: components["schemas"]["ActualMilestone"];
+            };
             /** Automatic From */
             automatic_from?: string | null;
             disruption?: components["schemas"]["Disruption"] | null;
@@ -4582,6 +4673,16 @@ export interface components {
             /** Return To */
             return_to: string;
         };
+        /** SourceTranslation */
+        SourceTranslation: {
+            /** Translation Zh */
+            translation_zh: string;
+        };
+        /** SourceTranslationRequest */
+        SourceTranslationRequest: {
+            /** Excerpt */
+            excerpt: string;
+        };
         /** SourcedField */
         SourcedField: {
             /**
@@ -4758,6 +4859,11 @@ export interface components {
         WorkingHours: {
             /** Ends At */
             ends_at: string;
+            /**
+             * Gap Minutes
+             * @default 30
+             */
+            gap_minutes: number;
             /** Starts At */
             starts_at: string;
             /** Timezone */
@@ -6811,6 +6917,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["DeliveryPlanEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    record_delivery_actual_api_v1_deals__deal_id__delivery_actual_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ActualDeliveryUpdate"];
             };
         };
         responses: {
@@ -9719,6 +9864,43 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    translate_source_api_v1_source_translations_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SourceTranslationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SourceTranslation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
             };
         };
     };
