@@ -1,0 +1,141 @@
+.approved {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  padding: clamp(1rem, 2.1vw, 1.75rem);
+  border: 1px solid #3e546a;
+  border-radius: 14px;
+  background: #192330;
+  color: #f1f5fc;
+}
+
+.heading,
+.overview,
+.files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.heading > svg {
+  color: #9acdf5;
+}
+
+.heading h3 {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.offer,
+.history {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.history {
+  margin-top: 0.8rem;
+}
+
+.overview {
+  justify-content: space-between;
+  padding-block: 1rem;
+  border-block: 1px solid #34475b;
+}
+
+.overview h4 {
+  font-size: clamp(1.05rem, 2vw, 1.35rem);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.overview p,
+.total span,
+.terms dt,
+.table th[scope="col"],
+.table th span {
+  color: #b9c9dc;
+  font-size: 0.875rem;
+}
+
+.total {
+  display: grid;
+  gap: 0.1rem;
+}
+
+.total strong {
+  font-size: clamp(1.15rem, 2.4vw, 1.55rem);
+  font-variant-numeric: tabular-nums;
+}
+
+.tableScroll {
+  overflow: auto;
+  border: 1px solid #34475b;
+  border-radius: 8px;
+}
+
+.table {
+  width: 100%;
+  min-width: 30rem;
+  border-collapse: collapse;
+}
+
+.table th,
+.table td {
+  padding: 0.65rem 0.8rem;
+  text-align: right;
+  vertical-align: top;
+  font-variant-numeric: tabular-nums;
+}
+
+.table thead {
+  background: #202e3f;
+}
+
+.table tbody tr + tr {
+  border-top: 1px solid #34475b;
+}
+
+.table th:first-child {
+  text-align: left;
+}
+
+.table th span {
+  display: block;
+  margin-top: 0.2rem;
+  font-weight: normal;
+}
+
+.terms {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 0.75rem 1.25rem;
+}
+
+.terms dd {
+  margin-top: 0.15rem;
+}
+
+.file {
+  display: inline-flex;
+  max-width: 100%;
+  width: fit-content;
+  align-items: center;
+  gap: 0.55rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid #536d85;
+  border-radius: 8px;
+  background: #223247;
+  color: #d6ebff;
+}
+
+.file span {
+  overflow-wrap: anywhere;
+}
+
+.file:hover {
+  background: #304963;
+  text-decoration: underline;
+}

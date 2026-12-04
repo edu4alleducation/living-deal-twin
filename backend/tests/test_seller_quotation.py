@@ -265,7 +265,7 @@ def test_original_uploaded_quote_stays_supported(webhooks, monkeypatch):
     assert accepted.json()["record"]["order"]["quotation_document_id"] == str(document)
 
 
-def test_seeded_generated_quotation_survives_demo_reset(webhooks):
+def test_seeded_generated_quotation_survives_demo_reset(webhooks, monkeypatch):
     from app.db.models import Workspace
     from tests.test_demo_document_pack import _load_builder
 
@@ -320,13 +320,29 @@ def test_seeded_generated_quotation_survives_demo_reset(webhooks):
         db.flush()
         capture_baseline(db, workspace_id, [deal.id])
 
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            le_havre, "TERMS", le_havre.TERMS.model_copy(update={"notes": le_havre.LEGACY_NOTES})
+        )
+        with sessions.begin() as db:
+            prior = le_havre.seed(db, workspace_id, SYNTHETIC_DEAL_ID)
+            accepted_pdf = db.get(EvidenceDocument, prior.documents["fr"]).local_bytes
+
     with sessions.begin() as db:
-        seeded = le_havre.seed(db, workspace_id, SYNTHETIC_DEAL_ID)
+        seeded = le_havre.seed(db, workspace_id, SYNTHETIC_DEAL_ID, refresh_presentation=True)
+        assert seeded.documents != prior.documents
         assert set(seeded.documents) == {"fr", "en", "zh-Hans"}
         english = db.get(EvidenceDocument, seeded.documents["en"]).local_bytes
         text = "".join(page.extract_text() for page in PdfReader(BytesIO(english)).pages)
         assert "70% against the agreed shipment documents" in text
         assert "CPT Terminal du Havre" in text
+        assert "Performance and documents" in text
+        assert "Inspection and delivery" in text
+
+    with sessions.begin() as db:
+        assert (
+            le_havre.seed(db, workspace_id, SYNTHETIC_DEAL_ID, refresh_presentation=True) == seeded
+        )
 
     reset = client.post("/api/v1/workspace/demo/reset", json={"confirmation": "重置演示"})
     assert reset.status_code == 200, reset.text
@@ -336,6 +352,7 @@ def test_seeded_generated_quotation_survives_demo_reset(webhooks):
         assert deal.commercial_stage == "won"
         assert record.sales_offers == [seeded]
         assert record.order.confirmation_document_id == order
-        assert record.order.quotation_document_id == seeded.documents["fr"]
+        assert record.order.quotation_document_id == prior.documents["fr"]
+        assert db.get(EvidenceDocument, prior.documents["fr"]).local_bytes == accepted_pdf
         for identifier in seeded.documents.values():
             assert db.get(EvidenceDocument, identifier).review_state == "accepted"

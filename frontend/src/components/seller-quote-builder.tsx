@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type FormEvent } from "react";
-import { Button, ErrorState, LoadingBlock, fieldClass } from "@/components/ui";
+import { Button, ErrorState, Icon, LoadingBlock, StatusPill, fieldClass } from "@/components/ui";
+import styles from "./seller-quote-builder.module.css";
 import { Dropdown } from "@/components/dropdown";
 import { regionFlag, regionLabel } from "@/lib/display-format";
 import type { components } from "@/lib/generated/api";
@@ -38,26 +39,51 @@ export function ApprovedSellerQuote({ deal, data, revisions = false }: { deal: D
 
   function file(id: string, label: string) {
     return <a key={id} href={`/api/v1/deals/${deal.id}/documents/${id}/file`} target="_blank" rel="noreferrer"
-      className="text-sky-300 underline underline-offset-4">{label}</a>;
+      className={styles.file}><Icon name="file" size={17} /><span>{label}</span><Icon name="external" size={15} /></a>;
   }
 
-  function row(offer: Schemas["SalesIssue"]) {
-    return <div key={offer.number} className="flex flex-wrap items-center gap-x-5 gap-y-2">
-      <span className="font-medium">{offer.reference}</span>
-      <span className="text-sm text-slate-300">{offer.terms.currency} {amountText((offer.terms.lines ?? []).reduce(
-        (sum, line) => sum + amount(line.unit_price) * BigInt(line.quantity), BigInt(0)))}</span>
-      {Object.entries(offer.documents).map(([code, id]) => file(id, languageName(code)))}
+  function row(offer: Schemas["SalesIssue"], expanded = false) {
+    const { terms } = offer;
+    const lines = terms.lines ?? [];
+    const total = lines.reduce((sum, line) => sum + amount(line.unit_price) * BigInt(line.quantity), BigInt(0));
+    const price = (value: bigint) => `${terms.currency} ${amountText(value)}`;
+    const issuedOn = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date(offer.issued_at));
+    const deposit = terms.deposit_percent ?? 30;
+    return <div key={offer.number} className={styles.offer}>
+      <div className={styles.overview}>
+        <div><h4>{offer.reference}</h4><p>签发日期 <time dateTime={issuedOn}>{issuedOn}</time>
+          {offer.valid_to && <> · 有效至 <time dateTime={offer.valid_to}>{offer.valid_to}</time></>}</p></div>
+        <div className={styles.total}><span>未税合计</span><strong>{price(total)}</strong></div>
+      </div>
+      {expanded && <>
+        <div className={styles.tableScroll}>
+          <table className={styles.table}>
+            <thead><tr><th scope="col">型号 / 产品说明</th><th scope="col">数量</th><th scope="col">未税单价</th><th scope="col">未税金额</th></tr></thead>
+            <tbody>{lines.map(line => <tr key={line.sku}>
+              <th scope="row">{line.sku}{line.description && <span>{line.description}</span>}</th>
+              <td>{line.quantity}</td><td>{price(amount(line.unit_price))}</td><td>{price(amount(line.unit_price) * BigInt(line.quantity))}</td>
+            </tr>)}</tbody>
+          </table>
+        </div>
+        <dl className={styles.terms}>
+          <div><dt>交货条件</dt><dd>{terms.delivery_term} {terms.delivery_place}</dd></div>
+          <div><dt>付款条件</dt><dd>{deposit}% 预付 · {100 - deposit}% {terms.balance_due === "shipment_documents" ? "凭约定装运单证支付" : "出厂验收后、发运前支付"}</dd></div>
+        </dl>
+      </>}
+      <div className={styles.files} aria-label="报价 PDF">
+        {Object.entries(offer.documents).map(([code, id]) => file(id, `${languageName(code)} PDF`))}
+      </div>
     </div>;
   }
 
   if (!active && !externalId && !offers.length) return null;
   const history = active ? offers.slice(0, -1) : offers;
-  return <section className="signal-panel grid gap-3 p-4" aria-label="已批准的我方报价">
-    <h3 className="font-semibold">已批准的我方报价</h3>
-    {active ? row(active) : externalId ? file(externalId, external?.title ?? "查看报价 PDF") : null}
-    {revisions && history.length > 0 ? <details className="grid gap-2">
+  return <section className={styles.approved} aria-label="已批准的我方报价">
+    <header className={styles.heading}><Icon name="file" size={20} /><h3>已批准的我方报价</h3><StatusPill tone="good">已批准</StatusPill></header>
+    {active ? row(active, revisions) : externalId ? file(externalId, external?.title ?? "查看报价 PDF") : null}
+    {revisions && history.length > 0 ? <details>
       <summary>历史版本</summary>
-      <div className="mt-3 grid gap-3">{[...history].reverse().map(row)}</div>
+      <div className={styles.history}>{[...history].reverse().map(offer => row(offer))}</div>
     </details> : null}
   </section>;
 }
@@ -225,8 +251,13 @@ export function SellerQuoteBuilder({ deal, data, canEdit, onUpdate, onDraftSaved
               onChange={event => patchTerms({ delivery_place: event.target.value })} /></label>
             <label className="grid gap-1">有效期（天）<input required className={fieldClass()} type="number" min={1} max={365}
               value={terms.validity_days || ""} onChange={event => patchTerms({ validity_days: Number(event.target.value) })} /></label>
-            <label className="grid gap-1">订单确认时支付（%）<input className={fieldClass()} type="number" min={0} max={100}
+            <label className="grid gap-1">预付比例（%）<input className={fieldClass()} type="number" min={0} max={100}
               value={terms.deposit_percent ?? 30} onChange={event => patchTerms({ deposit_percent: Number(event.target.value) })} /></label>
+            <label className="grid gap-1">余款支付条件<select className={fieldClass()} value={terms.balance_due ?? "factory_inspection"}
+              onChange={event => patchTerms({ balance_due: event.target.value as Terms["balance_due"] })}>
+              <option value="factory_inspection">出厂验收后、发运前</option>
+              <option value="shipment_documents">凭约定装运单证</option>
+            </select></label>
           </div>
           <fieldset className="grid gap-3"><legend className="mb-2 font-semibold">报价语言</legend>
             <div className="flex flex-wrap gap-2">

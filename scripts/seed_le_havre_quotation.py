@@ -33,6 +33,32 @@ from sqlalchemy import select
 REFERENCE = "HPS-Q-LP-26-063"
 SOURCE = "LP-26-063-accepted-quotation.pdf"
 BUYER = "Rheinkai Anlagenbau GmbH"
+LEGACY_NOTES = {
+    "fr": (
+        "Débit minimal requis : 265 gpm à une pression nette de 110 psi. "
+        "Fret, assurance, droits, taxes à destination et installation sur site sont exclus "
+        "du sous-total du matériel, sauf accord séparé. "
+        "Documents de mise à disposition : liste de colisage, rapport d’essai, déclaration "
+        "applicable et procès-verbaux de contrôle demandés. "
+        "Créneau d’inspection convenu : 2 décembre 2026, 13 h à 15 h (heure de Chine), "
+        "soit 6 h à 8 h (heure d’Europe centrale)."
+    ),
+    "en": (
+        "Required duty: at least 265 gpm at 110 psi net pressure. "
+        "Freight, insurance, duties, destination tax and site installation are excluded "
+        "from the equipment subtotal unless separately agreed. "
+        "Release documents: packing list, applicable test record, declaration and buyer "
+        "inspection records. Agreed inspection slot: 2 December 2026, "
+        "13:00-15:00 China Standard Time (06:00-08:00 CET)."
+    ),
+    "zh-Hans": (
+        "要求工况：净压力 110 psi 时流量不低于 265 gpm。"
+        "除非另行约定，设备小计不含运费、保险、关税、目的地税费及现场安装。"
+        "放行资料包括装箱单、适用的试验记录、声明及买方要求的验收记录。"
+        "约定验收时段为 2026 年 12 月 2 日 13:00-15:00（北京时间，欧洲中部时间 06:00-08:00）。"
+    ),
+}
+
 TERMS = SalesTerms(
     market="FR",
     currency="EUR",
@@ -51,27 +77,33 @@ TERMS = SalesTerms(
     balance_due="shipment_documents",
     notes={
         "fr": (
-            "Débit minimal requis : 265 gpm à une pression nette de 110 psi. "
+            "Performances et documents :\n"
+            "Débit minimal : 265 gpm à 110 psi de pression nette. Documents de mise à disposition : "
+            "liste de colisage, rapport d’essai, déclaration applicable et procès-verbaux demandés.\n\n"
+            "Inspection et livraison :\n"
+            "2 décembre 2026, 13 h à 15 h (heure de Chine), soit 6 h à 8 h (heure d’Europe centrale).\n\n"
+            "Périmètre du prix :\n"
             "Fret, assurance, droits, taxes à destination et installation sur site sont exclus "
-            "du sous-total du matériel, sauf accord séparé. "
-            "Documents de mise à disposition : liste de colisage, rapport d’essai, déclaration "
-            "applicable et procès-verbaux de contrôle demandés. "
-            "Créneau d’inspection convenu : 2 décembre 2026, 13 h à 15 h (heure de Chine), "
-            "soit 6 h à 8 h (heure d’Europe centrale)."
+            "du sous-total du matériel, sauf accord séparé."
         ),
         "en": (
-            "Required duty: at least 265 gpm at 110 psi net pressure. "
-            "Freight, insurance, duties, destination tax and site installation are excluded "
-            "from the equipment subtotal unless separately agreed. "
-            "Release documents: packing list, applicable test record, declaration and buyer "
-            "inspection records. Agreed inspection slot: 2 December 2026, "
-            "13:00-15:00 China Standard Time (06:00-08:00 CET)."
+            "Performance and documents:\n"
+            "Minimum duty: 265 gpm at 110 psi net pressure. Release documents: packing list, "
+            "applicable test record, declaration and buyer inspection records.\n\n"
+            "Inspection and delivery:\n"
+            "2 December 2026, 13:00-15:00 China Standard Time (06:00-08:00 CET).\n\n"
+            "Price scope:\n"
+            "The equipment subtotal excludes freight, insurance, duties, destination tax "
+            "and site installation unless separately agreed."
         ),
         "zh-Hans": (
-            "要求工况：净压力 110 psi 时流量不低于 265 gpm。"
+            "性能与随附文件：\n"
+            "净压力 110 psi 时流量不低于 265 gpm。放行资料包括装箱单、适用的试验记录、"
+            "声明及买方要求的验收记录。\n\n"
+            "验收与交付：\n"
+            "2026 年 12 月 2 日 13:00-15:00（北京时间，欧洲中部时间 06:00-08:00）。\n\n"
+            "价格范围：\n"
             "除非另行约定，设备小计不含运费、保险、关税、目的地税费及现场安装。"
-            "放行资料包括装箱单、适用的试验记录、声明及买方要求的验收记录。"
-            "约定验收时段为 2026 年 12 月 2 日 13:00-15:00（北京时间，欧洲中部时间 06:00-08:00）。"
         ),
     },
 )
@@ -101,7 +133,7 @@ def _snapshot_artifacts(db, baseline, deal_snapshot, offer, event):
         raise ValueError(
             "The saved demo baseline does not contain an approved, accepted quotation."
         )
-    original.sales_offers.append(offer)
+    original.sales_offers = [offer]
     if original.order.quotation_document_id is None:
         original.order.quotation_document_id = offer.documents["fr"]
     deal_snapshot["delivery"] = original.model_dump(mode="json")
@@ -137,7 +169,9 @@ def _snapshot_artifacts(db, baseline, deal_snapshot, offer, event):
     )
 
 
-def seed(db, workspace_id: UUID, deal_id: UUID) -> SalesIssue:
+def seed(
+    db, workspace_id: UUID, deal_id: UUID, *, refresh_presentation=False
+) -> SalesIssue:
     workspace = _lock_workspace(db, workspace_id)
     setup = workspace.setup or {}
     baseline = deepcopy(setup.get(BASELINE))
@@ -168,15 +202,25 @@ def seed(db, workspace_id: UUID, deal_id: UUID) -> SalesIssue:
     if not product or product.sku != "HL-F160D" or _order_buyer(db, deal) != BUYER:
         raise ValueError("The selected seed is not the Le Havre pump order.")
     record = delivery.record_for(deal)
+    existing = None
     if record.sales_offers:
-        existing = next(
-            (offer for offer in record.sales_offers if offer.reference == REFERENCE),
-            None,
-        )
         saved = delivery.DeliveryRecord.model_validate(original["delivery"])
-        if existing and existing in saved.sales_offers:
+        if (
+            len(record.sales_offers) != 1
+            or record.sales_offers != saved.sales_offers
+            or record.sales_offers[0].reference != REFERENCE
+            or record.sales_offers[0].number != 1
+        ):
+            raise ValueError("Existing generated quotations must be preserved.")
+        existing = record.sales_offers[0]
+        if not refresh_presentation or existing.terms == TERMS:
             return existing
-        raise ValueError("Existing generated quotations must be preserved.")
+        if existing.terms.model_dump(exclude={"notes"}) != TERMS.model_dump(
+            exclude={"notes"}
+        ):
+            raise ValueError("The archived quotation has different commercial terms.")
+        if existing.terms.notes != LEGACY_NOTES:
+            raise ValueError("The archived quotation contains different notes.")
     if (
         deal.commercial_stage != "won"
         or not record.order
@@ -241,7 +285,7 @@ def seed(db, workspace_id: UUID, deal_id: UUID) -> SalesIssue:
             "logo": quote_catalogue.DEFAULT_LOGO.read_bytes(),
         },
     )
-    record.sales_offers.append(offer)
+    record.sales_offers = [offer]
     if record.order.quotation_document_id is None:
         record.order.quotation_document_id = offer.documents["fr"]
     receipt = delivery.Receipt(
@@ -273,9 +317,15 @@ def main():
     parser.add_argument("deal", type=UUID)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--refresh-presentation", action="store_true")
     args = parser.parse_args()
     with SessionLocal() as db:
-        result = seed(db, args.workspace, args.deal)
+        result = seed(
+            db,
+            args.workspace,
+            args.deal,
+            refresh_presentation=args.refresh_presentation,
+        )
         if args.output:
             args.output.mkdir(parents=True, exist_ok=True)
             for language, identifier in result.documents.items():

@@ -84,7 +84,18 @@ DESCRIPTIONS = {
     },
 }
 WIDTH, HEIGHT = A4
-LEFT, RIGHT = 43, WIDTH - 43
+LEFT, RIGHT = 46, WIDTH - 46
+SERIF_LANGUAGES = {"en", "de", "fr", "es", "it", "nl", "pt", "ca"}
+ORDERING = {
+    "en": ("Ordering", "Please cite the quotation reference on your written purchase order."),
+    "de": (
+        "Bestellung",
+        "Bitte geben Sie die Angebotsnummer auf Ihrer schriftlichen Bestellung an.",
+    ),
+    "fr": ("Commande", "Veuillez indiquer la référence du devis sur votre bon de commande."),
+    "zh-Hans": ("订购", "请在书面采购订单上注明报价编号。"),
+    "zh-Hant": ("訂購", "請在書面採購訂單上註明報價編號。"),
+}
 INK = colors.HexColor("#16191b")
 MUTED = colors.HexColor("#44484d")
 RULE = colors.HexColor("#c0c2c4")
@@ -102,9 +113,12 @@ def _runs(text: str, preferred: str) -> str:
     for char in text:
         code = ord(char)
         font = preferred
-        if code not in pdfmetrics.getFont(font).face.charWidths:
+        if preferred.startswith("Times-"):
+            if char not in "\t" and not char.encode("cp1252", errors="ignore"):
+                font = _font("notosans")
+        elif code not in pdfmetrics.getFont(font).face.charWidths:
             font = _font("notosans")
-        if code not in pdfmetrics.getFont(font).face.charWidths:
+        if not font.startswith("Times-") and code not in pdfmetrics.getFont(font).face.charWidths:
             font = _font("notosanssc")
         if runs and runs[-1][0] == font:
             runs[-1] = (font, runs[-1][1] + char)
@@ -127,25 +141,37 @@ def render(
 ) -> bytes:
     labels = languages()[language]
     font = _font(FONTS.get(language, "notosans"))
+    serif = language in SERIF_LANGUAGES
+    body_font = "Times-Roman" if serif else font
+    heading_font = "Times-Bold" if serif else font
     stream = BytesIO()
     pdf = Canvas(stream, pagesize=A4, pageCompression=1, lang=language)
     pdf.setTitle(f"{labels.title} | {reference}")
     pdf.setAuthor(seller)
 
     def text(
-        value: str, x: float, top: float, width: float, *, size=10.0, right=False, color=INK
+        value: str,
+        x: float,
+        top: float,
+        width: float,
+        *,
+        size=10.5,
+        right=False,
+        color=INK,
+        bold=False,
     ) -> float:
+        face = heading_font if bold else body_font
         style = ParagraphStyle(
             "quote",
-            fontName=font,
+            fontName=face,
             fontSize=size,
-            leading=size * 1.42,
+            leading=size * 1.32,
             textColor=color,
             alignment=2 if right else 0,
             wordWrap="CJK" if language.startswith("zh") else None,
             shaping=True,
         )
-        body = "<br/>".join(_runs(line, font) for line in value.splitlines()) or " "
+        body = "<br/>".join(_runs(line, face) for line in value.splitlines()) or " "
         p = Paragraph(body, style)
         _, used = p.wrap(width, HEIGHT)
         p.drawOn(pdf, x, top - used)
@@ -157,11 +183,11 @@ def render(
         pdf.line(LEFT, y, RIGHT, y)
 
     def heading() -> float:
-        y = HEIGHT - 42
+        y = HEIGHT - 53
         if logo:
             im = ImageReader(BytesIO(logo))
             w, h = im.getSize()
-            scale = min(157 / w, 45 / h)
+            scale = min(164 / w, 49 / h)
             pdf.drawImage(im, LEFT, y - h * scale, width=w * scale, height=h * scale, mask="auto")
         legal_y = text(
             seller,
@@ -182,14 +208,24 @@ def render(
             )
         y = min(y - 50, legal_y - 6)
         rule(y)
-        return text(labels.title, LEFT, y - 15, RIGHT - LEFT, size=27) - 6
+        return text(labels.title, LEFT, y - 15, RIGHT - LEFT, size=31, bold=True) - 16
 
     def snapshot_footer():
         rule(57)
         # Retain stable identifiers so the existing evidence verifier can read all languages.
         if language not in {"en", "zh-Hans"}:
             text("Quotation", LEFT, 53, 140, size=7.5, color=MUTED)
-        text(f"Buyer: {buyer}", LEFT, 40, 280, size=7.5, color=MUTED)
+        if language != "en":
+            text(f"Buyer: {buyer}", LEFT, 40, 280, size=7.5, color=MUTED)
+        text(
+            f"{language.upper()}  /  {pdf.getPageNumber()}",
+            RIGHT - 95,
+            53,
+            95,
+            size=8,
+            right=True,
+            color=MUTED,
+        )
         if language not in {"en", "zh-Hans"}:
             text(
                 f"Quote reference: {reference}",
@@ -215,7 +251,7 @@ def render(
 
     y = heading()
     meta_width = (RIGHT - LEFT - 25) / 2
-    buyer_y = text(f"{labels.buyer}: {buyer}", LEFT, y, meta_width, size=11)
+    buyer_y = text(f"{labels.buyer}: {buyer}", LEFT, y, meta_width, size=12, bold=True)
     info_y = text(f"{labels.reference}: {reference}", RIGHT - meta_width, y, meta_width, right=True)
     info_y = text(
         f"{labels.issue}: {issued.isoformat()}",
@@ -234,40 +270,45 @@ def render(
             right=True,
             color=MUTED,
         )
-    y = min(buyer_y, info_y) - 22
+    place = f"{terms.delivery_term} {terms.delivery_place}".strip()
+    buyer_y = text(f"{labels.delivery}: {place}", LEFT, buyer_y - 5, meta_width)
+    y = min(buyer_y, info_y) - 23
 
     columns = [
-        (LEFT + 9, 200),
-        (LEFT + 216, 44),
-        (LEFT + 267, 109),
-        (LEFT + 384, RIGHT - LEFT - 393),
+        (LEFT + 8, 30),
+        (LEFT + 43, 215),
+        (RIGHT - 239, 45),
+        (RIGHT - 185, 83),
+        (RIGHT - 94, 86),
     ]
 
     def table_header(y: float) -> float:
         pdf.setFillColor(colors.HexColor("#eff0f1"))
-        pdf.rect(LEFT, y - 36, RIGHT - LEFT, 36, stroke=0, fill=1)
+        pdf.rect(LEFT, y - 25, RIGHT - LEFT, 25, stroke=0, fill=1)
         for index, (label, (x, width)) in enumerate(
             zip(
-                (labels.product, labels.quantity, labels.unit, labels.net),
+                ("#", labels.product, labels.quantity, labels.unit, labels.net),
                 columns,
                 strict=True,
             )
         ):
-            text(label, x, y - 7, width, right=index > 0, size=9)
-        return y - 45
+            text(label, x, y - 6, width, right=index > 1, size=8.6, bold=True)
+        return y - 33
 
     y = table_header(y)
     total = Decimal(0)
-    for line in terms.lines:
+    for index, line in enumerate(terms.lines, 1):
         assert line.unit_price is not None
-        if y < 154:
+        if y < 270:
             snapshot_footer()
             pdf.showPage()
             y = table_header(heading() - 8)
         extended = line.unit_price * line.quantity
         total += extended
-        product_x, product_width = columns[0]
-        bottom = text(line.sku, product_x, y, product_width, size=11.5)
+        number_x, number_width = columns[0]
+        text(f"{index:03}", number_x, y, number_width, size=9, color=MUTED)
+        product_x, product_width = columns[1]
+        bottom = text(line.sku, product_x, y, product_width, size=12, bold=True)
         if line.description:
             description = "\n".join(
                 DESCRIPTIONS.get(part.casefold(), {}).get(language, part)
@@ -276,15 +317,15 @@ def render(
             bottom = text(description, product_x, bottom - 3, product_width, size=9.5, color=MUTED)
         for number, (x, width) in zip(
             (str(line.quantity), money(line.unit_price), money(extended)),
-            columns[1:],
+            columns[2:],
             strict=True,
         ):
             text(number, x, y, width, right=True)
         y = bottom - 9
         rule(y)
         y -= 10
-    text(labels.total, LEFT + 9, y, 280, size=12)
-    text(money(total), RIGHT - 220, y, 211, size=13, right=True)
+    text(labels.total, LEFT + 43, y, 245, size=12, bold=True)
+    text(money(total), RIGHT - 220, y, 211, size=14, right=True, bold=True)
     y -= 35
     payment_labels_for_terms = (
         SHIPMENT_PAYMENT if terms.balance_due == "shipment_documents" else payment_labels()
@@ -293,19 +334,26 @@ def render(
         deposit=terms.deposit_percent,
         balance=100 - terms.deposit_percent,
     )
-    for label, value in (
-        (labels.delivery, f"{terms.delivery_term} {terms.delivery_place}".strip()),
-        (labels.payment, payment),
-        (labels.notes, terms.notes.get(language, "")),
-    ):
-        if not value:
-            continue
-        if y < (222 if label == labels.notes else 122):
+    notes = []
+    for block in terms.notes.get(language, "").split("\n\n"):
+        title, separator, body = block.partition("\n")
+        if separator and title.endswith((":", "：")) and len(title) < 64:
+            notes.append((title[:-1], body))
+        elif block.strip():
+            notes.append((labels.notes if not notes else "", block))
+    ordering = ORDERING.get(language)
+    sections = [*notes, (labels.payment, payment)]
+    if ordering:
+        sections.append(ordering)
+    for label, value in sections:
+        remaining = sum(max(1, (len(line) + 39) // 40) for line in value.splitlines())
+        if y < min(375, 82 + 14 * remaining):
             snapshot_footer()
             pdf.showPage()
             y = heading()
-        y = text(label, LEFT, y, RIGHT - LEFT, size=11) - 2
-        y = text(value, LEFT, y, RIGHT - LEFT) - 14
+        if label:
+            y = text(label, LEFT, y, RIGHT - LEFT, size=11.5, bold=True) - 2
+        y = text(value, LEFT, y, RIGHT - LEFT) - 11
     snapshot_footer()
     pdf.showPage()
     pdf.save()
