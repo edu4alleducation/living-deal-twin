@@ -15,7 +15,6 @@ import { ApiError, productApi } from "@/lib/product-api/client";
 import type { DealDetail, Finding, Job, Requirement, RequirementReview } from "@/lib/product-api/types";
 
 import styles from "./quotation-workspace.module.css";
-import frameStyles from "./twin-card-frame.module.css";
 
 type Schemas = components["schemas"];
 type DeliveryCase = Schemas["DeliveryCase"];
@@ -325,7 +324,7 @@ function approverText(id: string | null | undefined, sessionId: string | undefin
   return /^[0-9a-f-]{36}$/i.test(id) ? "工作区成员" : id;
 }
 
-function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canConfirm, busy, onApprove, onConfirm, error }: { data: DeliveryCase; documents: DealDetail["documents"]; sessionId?: string; displayName?: string; canApprove: boolean; canConfirm: boolean; busy: boolean; onApprove: () => void; onConfirm: (reply: string, acceptedOn: string, confirmationDocumentId?: string) => void; error: string }) {
+function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canConfirm, busy, onApprove, onConfirm, error, detailsToggle }: { data: DeliveryCase; documents: DealDetail["documents"]; sessionId?: string; displayName?: string; canApprove: boolean; canConfirm: boolean; busy: boolean; onApprove: () => void; onConfirm: (reply: string, acceptedOn: string, confirmationDocumentId?: string) => void; error: string; detailsToggle?: ReactNode }) {
   const [buyerReply, setBuyerReply] = useState("");
   const [acceptedOn, setAcceptedOn] = useState("");
   const [confirmationDocumentId, setConfirmationDocumentId] = useState("");
@@ -335,9 +334,20 @@ function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canC
   const approvalMeta = approvedAt ? <span className={styles.approvalMeta}>批准人 {approverText(approvedBy, sessionId, displayName)} · {dateText(approvedAt)}</span> : null;
   const reviewedDocuments = (documents ?? []).filter(document => document.review_state === "accepted");
   const approvalDisabledReason = !canApprove ? "无审批权限" : data.blockers.length ? `仍有 ${data.blockers.length} 项阻碍` : null;
-  if (data.phase === "review") return <div className={styles.approvalBar}><ActionHint label="确认核验结果" reason={approvalDisabledReason}><button type="button" className={styles.button} disabled={!canApprove || busy || data.blockers.length > 0} onClick={onApprove}>{busy ? "正在签核…" : "确认核验结果"}</button></ActionHint>{error ? <p className={styles.error} role="alert">{error}</p> : null}</div>;
+  if (data.phase === "review") return <div className={styles.reviewBar}>
+    <strong className={styles.reviewStatus} data-pending={data.blockers.length > 0}>
+      {data.blockers.length ? `${data.blockers.length} 项待核验` : "核验已完成"}
+    </strong>
+    <div className={styles.reviewActions}>
+      {detailsToggle}
+      <ActionHint label="确认核验结果" reason={approvalDisabledReason}>
+        <button type="button" className={styles.button} disabled={Boolean(approvalDisabledReason) || busy}
+          onClick={onApprove}>{busy ? "正在签核…" : "确认核验结果"}</button>
+      </ActionHint>
+    </div>
+  </div>;
   if (data.phase === "awaiting_buyer") return <section className={`${styles.approvalBar} ${styles.buyerConfirmation}`} aria-label="等待买方确认">
-    <div><strong>报价已批准</strong>{approvalMeta}</div>
+    <div><strong>待买方确认</strong>{approvalMeta}</div>
     {canConfirm ? <form className={styles.confirmForm} onSubmit={event => { event.preventDefault(); onConfirm(buyerReply.trim(), acceptedOn, confirmationDocumentId || undefined); }}>
       <label>买方回复或沟通记录（选填）<input className={styles.compactInput} maxLength={500} value={buyerReply} onChange={event => setBuyerReply(event.target.value)} /></label>
       <label>买方接受日期（选填）<input className={styles.compactInput} type="date" value={acceptedOn} onChange={event => setAcceptedOn(event.target.value)} /></label>
@@ -355,6 +365,8 @@ function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canC
 export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onReviewRequirement, onUploadRequirement, busyAction, job, readOnly = false }: QuotationWorkspaceProps) {
   const sessionState = useSession();
   const groupId = useId();
+  const detailsId = useId();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const deliveryData = state.data;
   const tasks = useMemo(() => deliveryData ? buildTasks(deal, deliveryData, job) : [], [deliveryData, deal, job]);
   const defaultTaskId = useMemo(() => taskDefault(tasks), [tasks]);
@@ -366,6 +378,9 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
   if (!deliveryData) return state.error ? <ErrorState message={state.error} onRetry={state.retry} /> : <LoadingBlock lines={8} />;
 
   const data = deliveryData;
+  const pendingPreview = data.phase === "review" && data.blockers.length > 0 && !detailsOpen
+    ? tasks.filter(task => task.group === "pending").slice(0, 3)
+    : [];
 
   const selectedTask = tasks.find(task => task.id === selectedTaskId) ?? (!selectionDismissed ? tasks.find(task => task.id === defaultTaskId) ?? null : null);
   const session = sessionState.session;
@@ -400,12 +415,37 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
     }
   }
 
-  return <>
-    <section className={styles.workspace} aria-label="报价与交付">
-      <ApprovalRow data={data} documents={deal.documents} sessionId={session?.user.id} displayName={session?.user.display_name} canApprove={canApprove} canConfirm={canConfirm} busy={localBusy !== null} onApprove={approveQuote} onConfirm={confirmBuyer} error={error} />
-      <details open={data.blockers.length > 0 ? true : undefined}>
-        <summary>{data.blockers.length ? `${data.blockers.length} 项待核验` : "查看核验详情"}</summary>
-      <div className={frameStyles.frame}><div className={styles.masterDetail}>
+  function openTask(task: QuotationTask) {
+    setDetailsOpen(true);
+    setOpenGroups(previous => ({ ...previous, [task.group]: true }));
+    setSelectedTaskId(task.id);
+    setSelectionDismissed(false);
+    requestAnimationFrame(() => {
+      const taskRows = document.getElementById(detailsId)?.querySelectorAll<HTMLButtonElement>("[data-task-id]");
+      Array.from(taskRows ?? []).find(row => row.dataset.taskId === task.id)?.focus();
+    });
+  }
+
+  const detailsToggle = tasks.length > 0 && <button type="button" className={styles.detailsToggle}
+    aria-expanded={detailsOpen} aria-controls={detailsId} onClick={() => setDetailsOpen(open => !open)}>
+    {detailsOpen ? "收起核验详情" : "查看核验详情"}
+    <Icon name="chevron" size={14} />
+  </button>;
+
+  return <section className={styles.workspace} aria-label="报价与交付">
+    <ApprovalRow data={data} documents={deal.documents} sessionId={session?.user.id} displayName={session?.user.display_name}
+      canApprove={canApprove} canConfirm={canConfirm} busy={localBusy !== null} onApprove={approveQuote}
+      onConfirm={confirmBuyer} error={error} detailsToggle={detailsToggle} />
+    {pendingPreview.length > 0 && <ul className={styles.reviewPreview} aria-label="待核验事项">
+      {pendingPreview.map(task => <li key={task.id}>
+        <button type="button" aria-controls={detailsId} onClick={() => openTask(task)}>
+          {task.title}<Icon name="chevron" size={14} />
+        </button>
+      </li>)}
+    </ul>}
+    {data.phase !== "review" && detailsToggle}
+    {tasks.length > 0 && <div id={detailsId} hidden={!detailsOpen}>
+      <div className={styles.masterDetail}>
         <section className={styles.taskPane} aria-label="报价核验任务">
           {(["pending", "processing", "completed"] as TaskGroup[]).map(group => {
             const groupTasks = tasks.filter(task => task.group === group);
@@ -414,17 +454,14 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
             return <details key={group} data-task-group={group} className={styles.taskGroup} open={openGroups[group]} onToggle={event => toggleGroup(group, event)}>
               <summary className={styles.groupSummary} aria-controls={`${groupId}-${group}-rows`}>
                 <span id={`${groupId}-${group}`} className={styles.groupHeading} role="heading" aria-level={3}>{label}</span>
-                <span className={styles.groupCount}>{groupTasks.length}</span>
               </summary>
               <div id={`${groupId}-${group}-rows`} className={styles.taskRows}>{groupTasks.map(task => <button key={task.id} type="button" className={styles.taskRow} data-selected={selectedTask?.id === task.id} aria-pressed={selectedTask?.id === task.id} data-task-id={task.id} onClick={() => { setSelectedTaskId(task.id); setSelectionDismissed(false); }}><span className={styles.taskTitle}><span className={styles.taskIcon}><Icon name={taskIconName(task)} size={15} stroke={1.6} /></span><span className={styles.taskName}>{task.title}</span>{task.flag ? <span className={styles.flag}>{task.flag}</span> : null}</span>{taskRowStatus(task.status) ? <span className={styles.taskMeta}>{taskRowStatus(task.status)}</span> : null}</button>)}</div>
             </details>;
           })}
         </section>
         <section className={styles.detailPane} aria-label="核验详情" aria-live="polite">{selectedTask ? <TaskDetail key={selectedTask.id} task={selectedTask} deal={deal} data={data} state={state} canReview={canReview} canUpload={canUpload} canTradeReview={canTradeReview} canApprove={canScreeningApprove} canReject={canApprove} canAcceptRisk={canAcceptRisk} busyAction={busyAction} localBusy={localBusy} onEvidence={onEvidence} onReviewRequirement={onReviewRequirement} onUploadRequirement={onUploadRequirement} onTransition={onTransition} onScreeningApprove={approveScreening} onRiskAccept={acceptRisk} onRejectDeal={rejectDeal} /> : <div className={styles.emptyDetail}><p className={styles.muted}>{tasks.length ? "选择一项查看详情。" : "当前没有报价事项。"}</p></div>}</section>
-      </div></div>
-      </details>
-      <footer className={styles.stageFooter}><span className={styles.phase}>{data.phase === "review" ? "报价阶段" : data.phase === "awaiting_buyer" ? "待买方确认" : data.phase === "ongoing" ? "履约中" : data.phase === "completed" ? "已完成" : "已结束"}</span></footer>
-      {error ? <p className={styles.error} role="alert">{error}</p> : null}
-    </section>
-  </>;
+      </div>
+    </div>}
+    {error && data.phase !== "awaiting_buyer" ? <p className={styles.error} role="alert">{error}</p> : null}
+  </section>;
 }
