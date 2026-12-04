@@ -843,6 +843,18 @@
             ],
             "title": "Quotation Document Id"
           },
+          "signed_quotation_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signed Quotation Document Id"
+          },
           "text": {
             "anyOf": [
               {

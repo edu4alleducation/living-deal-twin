@@ -257,6 +257,7 @@ export function DeliveryCompletion({
     const quoteIds = new Set((data?.record.sales_offers ?? []).flatMap(offer => Object.values(offer.documents)));
     if (data?.record.external_quote_document_id) quoteIds.add(data.record.external_quote_document_id);
     if (data?.record.order?.quotation_document_id) quoteIds.add(data.record.order.quotation_document_id);
+    if (data?.record.order?.signed_quotation_document_id) quoteIds.add(data.record.order.signed_quotation_document_id);
     return documents.filter(document => !quoteIds.has(document.id));
   }, [data, documents]);
   const acceptedDocuments = receiptDocuments.filter(document => document.review_state === "accepted");

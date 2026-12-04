@@ -2391,6 +2391,8 @@ export interface components {
             message_id?: string | null;
             /** Quotation Document Id */
             quotation_document_id?: string | null;
+            /** Signed Quotation Document Id */
+            signed_quotation_document_id?: string | null;
             /** Text */
             text?: string | null;
         };

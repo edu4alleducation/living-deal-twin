@@ -371,6 +371,22 @@ def test_seeded_generated_quotation_survives_demo_reset(webhooks, monkeypatch):
             le_havre.seed(db, workspace_id, SYNTHETIC_DEAL_ID, refresh_presentation=True) == seeded
         )
 
+    class ZhidaDate:
+        def zhida_completion(self, model, instructions, content):
+            assert "Date signed" in content and "2026-11-20" in content
+            return '{"signed_on": "2026-11-20"}'
+
+    with sessions.begin() as db:
+        signed_id = le_havre.attach_signed_acceptance(
+            db, workspace_id, SYNTHETIC_DEAL_ID, seeded, ZhidaDate()
+        )
+        signed = db.get(EvidenceDocument, signed_id)
+        assert db.get(EvidenceDocument, seeded.documents["en"]).local_bytes == english
+        pdf = PdfReader(BytesIO(signed.local_bytes))
+        assert not pdf.get_fields()
+        assert len(pdf.pages[-1].images) > 1
+        assert "2026-11-20" in pdf.pages[-1].extract_text()
+
     reset = client.post("/api/v1/workspace/demo/reset", json={"confirmation": "重置演示"})
     assert reset.status_code == 200, reset.text
     with sessions() as db:
@@ -379,6 +395,9 @@ def test_seeded_generated_quotation_survives_demo_reset(webhooks, monkeypatch):
         assert deal.commercial_stage == "won"
         assert record.sales_offers == [seeded]
         assert record.order.confirmation_document_id == order
+        assert record.order.signed_quotation_document_id == signed_id
+        assert record.order.accepted_on.isoformat() == "2026-11-20"
+        assert db.get(EvidenceDocument, signed_id).review_state == "accepted"
         assert record.order.quotation_document_id == prior.documents["fr"]
         assert db.get(EvidenceDocument, prior.documents["fr"]).local_bytes == accepted_pdf
         for identifier in seeded.documents.values():

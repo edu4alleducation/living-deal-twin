@@ -310,17 +310,25 @@ def preview(db: Session, workspace: Workspace, deal: Deal, language: str) -> byt
 
 
 def _save_pdf(
-    db: Session, identity: Identity, deal: Deal, ref: str, language: str, data: bytes, now
+    db: Session,
+    identity: Identity,
+    deal: Deal,
+    ref: str,
+    language: str,
+    data: bytes,
+    now,
+    *,
+    buyer_signed: bool = False,
 ) -> UUID:
     snapshot_id, evidence_id = uuid4(), uuid4()
     digest = sha256(data).hexdigest()
-    filename = f"{ref}-{language}.pdf"
+    filename = f"{ref}-buyer-signed-{language}.pdf" if buyer_signed else f"{ref}-{language}.pdf"
     parsed = parse_enquiry_pdf(data)
     db.add(
         SourceSnapshot(
             id=snapshot_id,
             workspace_id=deal.workspace_id,
-            source_system="seller_quotation",
+            source_system="buyer_signed_quotation" if buyer_signed else "seller_quotation",
             external_id=ref,
             retrieved_at=now,
             content_sha256=digest,
@@ -336,7 +344,7 @@ def _save_pdf(
             source_snapshot_id=snapshot_id,
             quote=parsed.passage,
             page_index=0,
-            summary=f"我方报价 · {ref} · {language}",
+            summary=f"{'买方已签署报价' if buyer_signed else '我方报价'} · {ref} · {language}",
             locator=f"PDF: {filename}",
         )
     )

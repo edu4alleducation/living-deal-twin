@@ -329,7 +329,7 @@ function approverText(id: string | null | undefined, sessionId: string | undefin
   return /^[0-9a-f-]{36}$/i.test(id) ? "工作区成员" : id;
 }
 
-function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canConfirm, busy, onApprove, onConfirm, error, generatedQuote, onUploadAcceptance }: { data: DeliveryCase; documents: DealDetail["documents"]; sessionId?: string; displayName?: string; canApprove: boolean; canConfirm: boolean; busy: boolean; onApprove: () => void; onConfirm: (reply: string, acceptedOn: string, confirmationDocumentId?: string, quotationDocumentId?: string) => void; error: string; generatedQuote?: string; onUploadAcceptance?: () => void }) {
+function ApprovalRow({ dealId, data, documents, sessionId, displayName, canApprove, canConfirm, busy, onApprove, onConfirm, error, generatedQuote, onUploadAcceptance }: { dealId: string; data: DeliveryCase; documents: DealDetail["documents"]; sessionId?: string; displayName?: string; canApprove: boolean; canConfirm: boolean; busy: boolean; onApprove: () => void; onConfirm: (reply: string, acceptedOn: string, confirmationDocumentId?: string, quotationDocumentId?: string) => void; error: string; generatedQuote?: string; onUploadAcceptance?: () => void }) {
   const [buyerReply, setBuyerReply] = useState("");
   const [acceptedOn, setAcceptedOn] = useState("");
   const [confirmationDocumentId, setConfirmationDocumentId] = useState("");
@@ -353,8 +353,18 @@ function ApprovalRow({ data, documents, sessionId, displayName, canApprove, canC
     </form> : <span className={styles.muted}>等待有权限的成员记录买方回复。</span>}
     {error ? <p className={styles.error} role="alert">{error}</p> : null}
   </section>;
-  if (data.phase === "ongoing") return <div className={styles.approvalBar}><div><strong>报价已批准</strong>{approvalMeta}</div><span className={styles.approvalMeta}>{data.record.order ? `买方已接受 · ${dateText(data.record.order.at)}` : "履约中"}</span></div>;
-  if (data.phase === "completed") return <div className={styles.approvalBar}><div><strong>买方已接受</strong>{approvalMeta}</div><span className={styles.approvalMeta}>{data.record.completion ? dateText(data.record.completion.at) : "已完成"}</span></div>;
+  if (data.phase === "ongoing" || data.phase === "completed") {
+    const order = data.record.order;
+    const documentId = order?.signed_quotation_document_id ?? order?.confirmation_document_id;
+    const document = documents.find(item => item.id === documentId);
+    return <section className={styles.approvalBar} aria-label="买方已接受">
+      <div><strong>{order ? "买方已接受" : "履约中"}</strong>{approvalMeta}</div>
+      {order && <span className={styles.approvalMeta}>买方接受日期 · {order.accepted_on ?? dateText(order.at)}</span>}
+      {documentId && <a className={styles.button} href={`/api/v1/deals/${dealId}/documents/${documentId}/file`} target="_blank" rel="noreferrer">
+        {order?.signed_quotation_document_id ? "查看买方已签署报价 PDF" : document?.title ?? "查看买方确认 PDF"}
+      </a>}
+    </section>;
+  }
   if (data.phase === "rejected") return <div className={styles.approvalBar}><div><strong>商机已拒绝</strong><span>{data.record.rejected?.text ?? "已记录拒绝决定"}</span></div></div>;
   return null;
 }
@@ -419,13 +429,13 @@ export function QuotationWorkspace({ deal, state, onTransition, onEvidence, onRe
   const activeQuote = data.record.sales_offers?.at(-1);
   const generatedQuote = data.record.external_quote_document_id ?? (activeQuote
     ? activeQuote.documents[activeQuote.terms.languages[0]] : undefined);
-  const approval = <ApprovalRow data={data} documents={deal.documents} sessionId={session?.user.id}
+  const approval = <ApprovalRow dealId={deal.id} data={data} documents={deal.documents} sessionId={session?.user.id}
     displayName={session?.user.display_name} canApprove={canApprove} canConfirm={canConfirm}
     busy={localBusy !== null} onApprove={approveQuote} onConfirm={confirmBuyer} error={error}
     generatedQuote={generatedQuote} onUploadAcceptance={canUpload ? onUploadAcceptance : undefined} />;
 
   if (mode === "buyer") return <section className="grid gap-4" aria-label="买方确认">
-    <ApprovedSellerQuote deal={deal} data={data} />
+    {!data.record.order?.signed_quotation_document_id && <ApprovedSellerQuote deal={deal} data={data} />}
     {approval}
     {data.record.order?.text && <p className={styles.muted}>{data.record.order.text}</p>}
   </section>;

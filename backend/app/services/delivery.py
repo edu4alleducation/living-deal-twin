@@ -154,6 +154,7 @@ class Receipt(StrictModel):
 class BuyerAcceptanceReceipt(Receipt):
     accepted_on: date | None = None
     confirmation_document_id: UUID | None = None
+    signed_quotation_document_id: UUID | None = None
     quotation_document_id: UUID | None = None
 
 

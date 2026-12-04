@@ -2,10 +2,15 @@
 
 from argparse import ArgumentParser
 from copy import deepcopy
-from datetime import datetime
+from datetime import date, datetime
+from io import BytesIO
+from json import dumps, loads
 from pathlib import Path
+from re import findall
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
+import httpx
 from app.auth import Identity
 from app.config import get_settings
 from app.db.models import (
@@ -19,6 +24,8 @@ from app.db.models import (
 )
 from app.db.session import SessionLocal
 from app.db.workflows import EvidenceDocument
+from app.integrations.providers import ZHIDA_FAST, ProviderClient
+from app.integrations.zhida import _bare_json
 from app.services import delivery, quote_catalogue, sales_quote_pdf, sales_quotes
 from app.services.delivery_receipts import (
     _order_buyer,
@@ -28,6 +35,10 @@ from app.services.delivery_receipts import (
 from app.services.demo_reset import BASELINE, _lock_workspace, _serialize
 from app.services.documents import parse_enquiry_pdf
 from app.services.sales_quote_models import SalesIssue, SalesLine, SalesTerms
+from pypdf import PdfReader, PdfWriter
+from pypdf.generic import NameObject
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen.canvas import Canvas
 from sqlalchemy import select
 
 REFERENCE = "HPS-Q-LP-26-063"
@@ -124,6 +135,166 @@ DATED_PRESENTATION_NOTES = {
         "2026 年 12 月 2 日 13:00-15:00（北京时间，欧洲中部时间 06:00-08:00）。",
     ),
 }
+
+
+def _signed_copy(unsigned: bytes, signed_on: date) -> bytes:
+    writer = PdfWriter(clone_from=BytesIO(unsigned))
+    page = writer.pages[-1]
+    fields = {
+        ref.get_object()["/T"]: ref.get_object()["/Rect"] for ref in page["/Annots"]
+    }
+    output = BytesIO()
+    overlay = Canvas(
+        output, pagesize=(float(page.mediabox.width), float(page.mediabox.height))
+    )
+    overlay.setFont("Times-Roman", 10.5)
+    overlay.setStrokeGray(0.75)
+    overlay.setLineWidth(0.6)
+    values = {
+        "representative": "Camille Laurent",
+        "title": "Procurement Manager",
+        "acceptance_date": signed_on.isoformat(),
+    }
+    signature = ImageReader(
+        str(Path(__file__).with_name("assets") / "le-havre-buyer-signature.png")
+    )
+    for field in (*values, "signature"):
+        left, bottom, right, _ = map(float, fields[field])
+        overlay.line(left, bottom, right, bottom)
+        if field == "signature":
+            width, height = signature.getSize()
+            overlay.drawImage(
+                signature,
+                left + 2,
+                bottom + 1,
+                width=111,
+                height=111 * height / width,
+                mask="auto",
+            )
+        else:
+            overlay.drawString(left + 2, bottom + 4, values[field])
+    overlay.save()
+    del page[NameObject("/Annots")]
+    del writer.root_object[NameObject("/AcroForm")]
+    page.merge_page(PdfReader(BytesIO(output.getvalue())).pages[0])
+    writer.add_metadata({"/Title": f"Buyer-signed quotation | {REFERENCE}"})
+    signed = BytesIO()
+    writer.write(signed)
+    return signed.getvalue()
+
+
+def _signed_date(data: bytes, provider: ProviderClient | None) -> date:
+    text = PdfReader(BytesIO(data)).pages[-1].extract_text()
+    _, separator, acceptance = text.partition("Buyer acceptance")
+    dates = findall(r"(?m)^\s*(\d{4}-\d{2}-\d{2})[ \t]*$", acceptance)
+    if not separator or len(dates) != 1 or "Date signed" not in acceptance:
+        raise ValueError(
+            "The signed copy must show one explicit buyer acceptance date."
+        )
+    recorded = date.fromisoformat(dates[0])
+    if provider:
+        result = provider.zhida_completion(
+            ZHIDA_FAST,
+            "Read only the supplied buyer acceptance section. Its labelled fields and their "
+            "filled values may appear separately in the extracted text. Return one JSON object "
+            "with the key signed_on and its ISO date, or null if ambiguous. Do not guess.",
+            dumps({"buyer_acceptance_section": acceptance}),
+        )
+        read_date = loads(_bare_json(result))["signed_on"]
+        if read_date != recorded.isoformat():
+            raise ValueError(
+                "Zhihu Zhida's date does not match the date on the signed copy."
+            )
+    return recorded
+
+
+def attach_signed_acceptance(db, workspace_id, deal_id, offer, provider=None) -> UUID:
+    workspace = _lock_workspace(db, workspace_id)
+    setup = workspace.setup or {}
+    baseline = deepcopy(setup[BASELINE])
+    original = next(
+        row for row in baseline["rows"]["deals"] if row["id"] == str(deal_id)
+    )
+    deal = db.scalar(
+        select(Deal)
+        .where(Deal.id == deal_id, Deal.workspace_id == workspace_id)
+        .with_for_update()
+    )
+    record = delivery.record_for(deal)
+    saved = delivery.DeliveryRecord.model_validate(original["delivery"])
+    if (
+        deal.commercial_stage != "won"
+        or not record.order
+        or not saved.order
+        or record.completion
+        or record.sales_offers != [offer]
+        or saved.sales_offers != [offer]
+        or offer.reference != REFERENCE
+        or _order_buyer(db, deal) != BUYER
+    ):
+        raise ValueError("The selected deal is not the accepted Le Havre seed.")
+    current = record.order.signed_quotation_document_id
+    if current:
+        if (
+            current != saved.order.signed_quotation_document_id
+            or reviewed_document(db, deal, current) is None
+        ):
+            raise ValueError(
+                "The existing signed quotation is outside the demo baseline."
+            )
+        return current
+    buyer_file = reviewed_document(db, deal, record.order.confirmation_document_id)
+    unsigned = reviewed_document(db, deal, offer.documents["en"])
+    if not buyer_file or not unsigned or not unsigned.local_bytes:
+        raise ValueError("The issued quotation and reviewed buyer order are required.")
+    source = verify_order_document(db, deal, buyer_file, get_settings())
+    if source.reference.upper() != "LP-26-063" or source.quantities != {"hl-f160d": 1}:
+        raise ValueError("The reviewed buyer order does not match the quotation.")
+    signed_on = (
+        source.accepted_on
+        or record.order.accepted_on
+        or record.order.at.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    )
+    signed = _signed_copy(unsigned.local_bytes, signed_on)
+    extracted = _signed_date(signed, provider)
+    if extracted != signed_on:
+        raise ValueError(
+            "The signed copy does not match the recorded buyer acceptance."
+        )
+    before = _assignment_state(db, workspace)
+    actor = record.quote.actor
+    member = db.get(Membership, (workspace_id, actor))
+    if not member or member.role not in {"owner", "editor"}:
+        raise ValueError(
+            "The recorded quote approver must be an active workspace editor."
+        )
+    now = utc_now()
+    identifier = sales_quotes._save_pdf(
+        db,
+        Identity(actor, workspace_id, member.role, str(actor)),
+        deal,
+        REFERENCE,
+        "en",
+        signed,
+        now,
+        buyer_signed=True,
+    )
+    for order in (record.order, saved.order):
+        order.signed_quotation_document_id = identifier
+        order.accepted_on = extracted
+    receipt = delivery.Receipt(actor=actor, at=now, text="已归档买方签署的报价 PDF")
+    delivery.save(db, deal, record, receipt, "delivery.buyer_signed_quote_attached")
+    original["delivery"] = saved.model_dump(mode="json")
+    for model in (Evidence, EvidenceDocument):
+        baseline["rows"][model.__tablename__].extend(
+            _evidence_rows(db, model, [identifier])
+        )
+    workspace.setup = {**setup, BASELINE: baseline}
+    if _assignment_state(db, workspace) != before:
+        raise ValueError(
+            "Attaching the signed copy would change the seeded delivery bookings."
+        )
+    return identifier
 
 
 def _assignment_state(db, workspace):
@@ -346,6 +517,8 @@ def main():
     parser.add_argument("deal", type=UUID)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--attach-signed", action="store_true")
+    parser.add_argument("--zhida", action="store_true")
     parser.add_argument("--refresh-presentation", action="store_true")
     args = parser.parse_args()
     with SessionLocal() as db:
@@ -355,6 +528,18 @@ def main():
             args.deal,
             refresh_presentation=args.refresh_presentation,
         )
+        signed_id = None
+        if args.attach_signed:
+            db.flush()
+            with httpx.Client() as client:
+                provider = (
+                    ProviderClient(client, get_settings()) if args.zhida else None
+                )
+                signed_id = attach_signed_acceptance(
+                    db, args.workspace, args.deal, result, provider
+                )
+                stored_order = delivery.record_for(db.get(Deal, args.deal)).order
+                print(f"Buyer acceptance date: {stored_order.accepted_on}")
         if args.output:
             args.output.mkdir(parents=True, exist_ok=True)
             for language, identifier in result.documents.items():
@@ -362,6 +547,9 @@ def main():
                 (args.output / f"{result.reference}-R01-{language}.pdf").write_bytes(
                     document.local_bytes,
                 )
+            if signed_id:
+                signed = db.get(EvidenceDocument, signed_id)
+                (args.output / signed.filename).write_bytes(signed.local_bytes)
         if args.apply:
             db.commit()
         else:
