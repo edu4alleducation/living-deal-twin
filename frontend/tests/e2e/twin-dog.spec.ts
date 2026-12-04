@@ -103,13 +103,12 @@ test("vertical touch scrolling passes through the live dog", async ({ browser })
   await expect(page.getByRole("group", { name: "商机分身关联图" })).toBeVisible({ timeout: 60_000 });
     const dog = page.locator("[data-twin-dog]");
     await expect(dog).toHaveAttribute("data-state", "ready", { timeout: 15_000 });
-    const tabScroll = page.locator('[data-twin-tab-content]');
-    await expect.poll(() => tabScroll.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeGreaterThan(0);
     await page.screenshot({ path: "/tmp/live-3d-dog-mobile.png", fullPage: true });
     const bounds = (await dog.locator("canvas").boundingBox())!;
     const x = bounds.x + bounds.width / 2;
     const y = bounds.y + bounds.height / 2;
-    const initial = await tabScroll.evaluate(element => element.scrollTop);
+    const initial = await page.evaluate(() => window.scrollY);
     const input = await context.newCDPSession(page);
     await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     for (let step = 1; step <= 6; step++) {
@@ -126,7 +125,7 @@ test("vertical touch scrolling passes through the live dog", async ({ browser })
       await page.waitForTimeout(16);
     }
     await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-    await expect.poll(() => tabScroll.evaluate(element => element.scrollTop)).toBeGreaterThan(initial);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(initial);
     await input.detach();
   } finally {
     await context.close();
@@ -144,7 +143,7 @@ test("dog starts at its resting pitch and follows the cursor across the graph wi
   const pitch = () => dog.getAttribute("data-pitch").then(Number);
   const frames = () => dog.getAttribute("data-render-count").then(Number);
   const orbit = graph.locator("[data-orbit-stage]");
-  const partner = graph.getByRole("button", { name: "查看交易方资料", exact: true });
+  const partner = page.getByRole("button", { name: "查看交易方资料", exact: true });
   await expect(partner).toBeVisible();
   expect(await yaw()).toBeCloseTo(0, 3);
   expect(await pitch()).toBeCloseTo(.3, 2);
@@ -161,7 +160,6 @@ test("dog starts at its resting pitch and follows the cursor across the graph wi
   await expect.poll(pitch).toBeGreaterThan(-.65);
   await page.mouse.move(orbitBounds.x + orbitBounds.width / 2, orbitBounds.y + orbitBounds.height - 18);
   await expect.poll(pitch).toBeGreaterThan(.74);
-  const bottomPitch = await pitch();
   await graph.screenshot({ path: "/tmp/twin-dog-tracking-bottom.png" });
   await page.mouse.move(orbitBounds.x + 18, orbitBounds.y + orbitBounds.height - 18);
   await expect.poll(yaw).toBeGreaterThan(.4);
@@ -169,7 +167,7 @@ test("dog starts at its resting pitch and follows the cursor across the graph wi
   await graph.screenshot({ path: "/tmp/twin-dog-tracking-lower-diagonal.png" });
 
   await page.mouse.move(partnerBounds.x + partnerBounds.width / 2, partnerBounds.y + partnerBounds.height * .75);
-  await expect.poll(pitch).toBeGreaterThan(bottomPitch);
+  await expect.poll(pitch).toBeCloseTo(.3, 2);
   await graph.screenshot({ path: "/tmp/twin-dog-tracking-partner.png" });
 
   await page.mouse.move(graphBounds.x + graphBounds.width + 16, graphBounds.y + graphBounds.height / 2);

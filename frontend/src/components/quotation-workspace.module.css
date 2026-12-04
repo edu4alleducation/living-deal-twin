@@ -607,5 +607,5 @@
 .buyerConfirmation .confirmForm { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, 640px); gap: 16px; }
 .confirmForm label { display: grid; gap: 8px; color: #aabbd1; font-size: 13px; }
 .buyerConfirmation .compactInput { width: 100%; }
-.buyerConfirmation .confirmForm > button { grid-column: 1 / -1; justify-self: start; }
-@media (max-width: 600px) { .buyerConfirmation .confirmForm { grid-template-columns: 1fr; } }
+.buyerConfirmation .confirmForm > button { grid-column: 1 / -1; justify-self: start; height: 36px; padding-block: 4px; }
+@media (max-width: 600px) { .buyerConfirmation .confirmForm { grid-template-columns: 1fr; } .buyerConfirmation .confirmForm > button { min-height: 44px; } }

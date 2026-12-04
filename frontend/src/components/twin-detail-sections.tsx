@@ -519,7 +519,7 @@ function RequirementsSection({
             <dl className={styles.panelFacts}>
               {!supported ? <><dt>买方要求</dt><dd>{comparison ? (comparison.operator === "gte" ? "≥" : comparison.operator === "lte" ? "≤" : "=") + " " + comparison.required + (comparison.unit ? " " + comparison.unit : "") : requirement.label}</dd></> : null}
               {comparison ? <><dt>{supported ? "现有报告实测" : "已有结果"}</dt><dd>{comparison.observed ?? "未提供"}{comparison.unit ? " " + comparison.unit : ""}</dd></> : null}
-              {!supported && explanation ? <><dt>核验说明</dt><dd>{explanation}</dd></> : null}
+              {explanation ? <><dt>核验说明</dt><dd>{explanation}</dd></> : null}
               {requirement.test_conditions?.length ? <><dt>测试条件</dt><dd>{requirement.test_conditions.join("、")}</dd></> : null}
               {requirement.jurisdiction ? <><dt>适用地区</dt><dd><RegionLabel value={requirement.jurisdiction} /></dd></> : null}
               {requirement.applicability !== "applicable" ? <><dt>适用性</dt><dd>{applicabilityLabel(requirement.applicability)}</dd></> : null}

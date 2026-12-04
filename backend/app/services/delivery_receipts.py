@@ -386,6 +386,24 @@ def read_order_releases(
     return scope.releases if scope else ()
 
 
+def verify_order_document(db: Session, deal: Deal, document: EvidenceDocument, settings: Settings) -> OrderScope:
+    buyer = _order_buyer(db, deal)
+    scope = _order_scope(_lines(document, settings), buyer) if buyer else None
+    if scope is None:
+        raise APIError(422, "delivery_order_scope_required",
+                       "请选择可核对本商机买方、订单号、型号和数量的已审核买方确认单。")
+    return scope
+
+
+def verify_quotation_document(db: Session, deal: Deal, document: EvidenceDocument, settings: Settings) -> None:
+    titles = {"quotation", "sales quotation", "commercial quotation", "报价单", "销售报价单"}
+    buyer = _order_buyer(db, deal)
+    lines = _lines(document, settings)
+    reference = _field(lines, "quote reference", "quotation reference", "quotation no", "报价编号")
+    if not buyer or not titles.intersection(lines) or not reference or not _buyer_matches(lines, buyer, titles):
+        raise APIError(422, "quotation_document_scope", "请选择列明本商机买方和报价编号的报价文件。")
+
+
 def verify_receipt(
     db: Session,
     deal: Deal,

@@ -80,9 +80,21 @@ def valid_time(record, plan, at):
 
 def record_actual(db, deal, actor, record, plan, milestones, *, reason, document_id=None):
     receipt = delivery.Receipt(actor=actor.user_id, at=utc_now(), text=reason)
+    before = {}
     for stage, (at, outcome) in milestones.items():
+        if previous := plan.actual.get(stage):
+            before[stage] = previous.model_dump(mode="json")
         plan.actual[stage] = delivery.ActualMilestone(
             actual_at=at, outcome=outcome, receipt=receipt, document_id=document_id,
         )
     record.latest_update = receipt
-    delivery.save(db, deal, record, receipt, "delivery.actual_recorded")
+    labels = {"passed": "验收通过", "failed": "验收未通过，请先处理并记录复验", "dispatched": "已发运"}
+    summary = "。".join(
+        f"{labels[outcome]} · {at.astimezone(ZoneInfo('Asia/Shanghai')):%m-%d %H:%M}（北京时间）"
+        for at, outcome in milestones.values()
+    )
+    delivery.save(db, deal, record, receipt, "delivery.actual_recorded", chat_details={
+        "actual_summary": summary, "before": before,
+        "actual": {stage: plan.actual[stage].model_dump(mode="json") for stage in milestones},
+        **({"evidence_id": str(document_id)} if document_id else {}),
+    })

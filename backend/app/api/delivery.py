@@ -17,7 +17,7 @@ from app.api.schemas import StrictModel
 from app.api.workflows import RevisionRequest
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
-from app.db.models import Deal, Workspace, utc_now
+from app.db.models import Deal, User, Workspace, utc_now
 from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_delivery_update
@@ -65,6 +65,7 @@ class QuoteDecision(RevisionRequest):
     reason: str | None = Field(default=None, max_length=500)
     accepted_on: date | None = None
     confirmation_document_id: UUID | None = None
+    quotation_document_id: UUID | None = None
 
 
 class DeliveryCompletion(RevisionRequest):
@@ -222,7 +223,8 @@ def apply_delivery_decision(
 ) -> delivery.DeliveryCase:
     result, kind = delivery.decide_quote(
         db, identity, deal_id, body.base_revision, body.decision, body.reason,
-        accepted_on=body.accepted_on, confirmation_document_id=body.confirmation_document_id, settings=settings,
+        accepted_on=body.accepted_on, confirmation_document_id=body.confirmation_document_id,
+        quotation_document_id=body.quotation_document_id, settings=settings,
     )
     if kind:
         enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
@@ -502,9 +504,29 @@ def update_delivery(
                 "changes": changes, "impact_token": token, "preview_at": proposed_at.isoformat(),
                 "gap_minutes": before.working_hours.gap_minutes if before.working_hours else 30,
             })
-        record.schedule_change = {"changes": changes, "confirmed_at": now.isoformat(), "confirmed_by": str(identity.user_id)}
+        record.schedule_change = {
+            "changes": changes, "confirmed_at": now.isoformat(), "confirmed_by": str(identity.user_id),
+            "confirmed_by_name": db.scalar(select(User.display_name).where(User.id == identity.user_id)),
+            "gap_minutes": before.working_hours.gap_minutes if before.working_hours else 30,
+            "reason": "按共享验收台间隔、截货时间和到货期限重新安排。",
+        }
     elif body.impact_token:
         raise APIError(409, "schedule_impact_changed", "排程已更新，请重新保存以核对最新结果。")
+    current_order = next((item for item in proposed.orders
+                          if item.deal_id == case.id and item.release_number == body.release_number), None)
+    assignment = current_order.assignment if current_order else None
+    if assignment:
+        beijing = ZoneInfo("Asia/Shanghai")
+        start = assignment.slot.start.astimezone(beijing)
+        end = assignment.test_end.astimezone(beijing)
+        departure = assignment.freight.departure.astimezone(beijing)
+        arrival = assignment.freight.arrival.astimezone(beijing)
+        receipt.text += (
+            f"。当前排程（北京时间）· 验收 {start:%m-%d %H:%M} 至 {end:%m-%d %H:%M}"
+            f" · 计划发运 {departure:%m-%d %H:%M} · 预计到货 {arrival:%m-%d %H:%M}。"
+        )
+    else:
+        receipt.text += "。暂无可行排程，请核对验收条件和截货时间。"
     delivery.save(db, case, record, receipt, "delivery.inputs_updated")
     enqueue_delivery_update(db, settings, workspace.id, case.id, case.revision, "delivery.inputs_updated")
     enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace), exclude=case.id)

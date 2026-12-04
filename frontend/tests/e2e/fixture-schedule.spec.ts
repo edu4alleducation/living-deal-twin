@@ -11,11 +11,11 @@ test("schedule links to its ongoing delivery Twin", async ({ page }) => {
   await expect(order).toBeVisible();
   await order.click();
   await expect(page.getByRole('heading', { name: 'P100 工业泵 · 德国交付订单', exact: true })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '交付时间线', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '验收与交付安排', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '报价与交付', exact: true })).toHaveAttribute('aria-current', 'page');
   await page.getByRole('button', { name: '概览', exact: true }).click();
   await expect(page.getByRole('group', { name: '商机分身关联图' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: '交付时间线', exact: true })).not.toBeVisible();
+  await expect(page.getByRole('heading', { name: '验收与交付安排', exact: true })).not.toBeVisible();
 });
 type Schedule = {
   slots: Slot[];

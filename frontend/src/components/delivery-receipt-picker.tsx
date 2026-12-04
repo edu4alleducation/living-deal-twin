@@ -11,6 +11,7 @@ import type { WorkspaceFile, WorkspaceFileList, WorkspaceFolder } from "@/lib/pr
 import styles from "./delivery-receipt-picker.module.css";
 
 export type DeliveryReceiptPickerProps = {
+  purpose?: "buyer" | "quotation";
   documents: DocumentSummary[];
   selectedReceiptId: string;
   confirmationDocumentId?: string | null;
@@ -42,6 +43,7 @@ function isPdf(file: WorkspaceFile) {
 }
 
 function PickerDialog({
+  purpose,
   documents,
   selectedReceiptId,
   confirmationDocumentId,
@@ -130,7 +132,7 @@ function PickerDialog({
     <div className={styles.content}>
       <header className={styles.header}>
         <div>
-          <h2 id={headingId} ref={heading} tabIndex={-1}>选择签收文件</h2>
+          <h2 id={headingId} ref={heading} tabIndex={-1}>{purpose === "buyer" ? "选择买方确认单" : purpose === "quotation" ? "选择已接受的报价" : "选择签收文件"}</h2>
         </div>
         <Button type="button" tone="quiet" aria-label="关闭" onClick={close} disabled={selecting}>
           <Icon name="close" size={16} />
@@ -182,7 +184,7 @@ function PickerDialog({
               <span className={styles.fileState} aria-hidden="true">{reviewStateLabel(document.review_state)}</span>
             </button>
           </li>)}
-        </ul> : <p className={styles.empty}>暂无可用的本商机签收文件。</p>}
+        </ul> : <p className={styles.empty}>{purpose === "buyer" ? "请选择文件库中的买方确认单，或上传 PDF。" : "暂无可用的本商机签收文件。"}</p>}
         {!canSelectExisting && availableDocuments.length ? <p className={styles.permissionHint}>当前成员没有选择本商机文件的权限。</p> : null}
       </section>
 
@@ -219,7 +221,8 @@ export function DeliveryReceiptPicker(props: DeliveryReceiptPickerProps) {
   const [open, setOpen] = useState(false);
   const disabled = props.disabled ?? false;
   const canOpen = !disabled && (props.canSelectExisting || props.uploadAllowed);
-  const label = props.selectedReceiptId ? "更换" : "添加签收文件";
+  const name = props.purpose === "buyer" ? "买方确认单" : props.purpose === "quotation" ? "已接受的报价" : "签收文件";
+  const label = props.selectedReceiptId ? (props.purpose ? `更换${name}` : "更换") : `添加${name}${props.purpose ? "（选填）" : ""}`;
 
   return <>
     <button

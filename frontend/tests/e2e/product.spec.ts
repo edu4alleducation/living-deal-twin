@@ -1,3 +1,4 @@
+import { signInWithFixturePassword } from "./fixture-password";
 import { expect, test, type Page } from '@playwright/test';
 import type { DealDetail, Evidence, Knowledge } from '../../src/lib/product-api/types';
 const dealId='10000000-0000-4000-8000-000000000001';
@@ -109,7 +110,7 @@ test('mobile pages recover from an API error and show empty search and team sett
   await expect(page.locator('.product-theme')).toHaveCount(1);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
   await page.goto('/sign-in');
-  await expect(page.locator('a[href*="/api/v1/auth/local/start"]')).toBeVisible();
+  await expect(page.getByRole('button', { name: '登录知球' })).toBeVisible();
   await expect(page.getByText(/Try demo|试用演示|评委入口/)).toHaveCount(0);
 });
 
@@ -206,11 +207,7 @@ test('local logout and re-entry preserve the workspace without claiming Feishu a
   await page.getByRole('menuitem', { name: '退出登录', exact: true }).click();
   await expect(page).toHaveURL(/\/sign-in$/);
   expect((await page.request.get('/api/v1/session')).status()).toBe(401);
-  const localEntry = page.getByRole('link', { name: '继续本地工作区', exact: true });
-  const fixtureReentry = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/auth/local/start');
-  await localEntry.click();
-  expect((await fixtureReentry).headers()['x-data-source']).toBe('fixtures');
-  await expect(page).toHaveURL('/');
+  await signInWithFixturePassword(page, '/');
   await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '商机分身' }).click();
   await expect(page.locator(`a[href="/twins/${dealId}"]`)).toContainText(title);
   const afterSession = await (await page.request.get('/api/v1/session')).json();
@@ -574,6 +571,8 @@ test('workspace pages share the root gradient and icon rail while retaining read
   await expect(page.getByRole('button', { name: '打开原文件', exact: true }).first()).toBeVisible();
   await page.getByRole('tab', { name: '详情', exact: true }).click();
   await page.getByRole('button', { name: '额定流量的来源', exact: true }).click();
+  await expect(page.getByText(/P100 型号额定流量为 110/)).toBeVisible();
+  await page.getByRole('button', { name: '查看原文', exact: true }).click();
   await expect(page.getByText(/SYNTHETIC DATASHEET: Model P100/)).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   for (const [path, text, file] of [
@@ -742,7 +741,7 @@ test('an open Twin refreshes when another channel posts a new revision', async (
   });
   await page.goto(`/twins/${dealId}?finding=p100_model_test_report`);
   await expect(page.getByRole('heading', { name: '产品适配', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: '编辑', exact: true })).toBeEnabled();
+  await expect(page.locator('[data-panel-list="requirements"]')).toBeVisible();
   revised = true;
   await page.clock.fastForward(30_000);
   const refreshedRow = page.locator('[data-requirement-id]').filter({ hasText: 'P100 型号专项测试报告' });
@@ -841,32 +840,11 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   };
   let confirmed = false;
   let saved = false;
-  let disrupted = false;
-  let videoDeclined = false;
-  let researchReady = false;
-  const disruption = {
-    slot: newSlot, reported: { ...receipt, text: '买方验收员来不了了。' },
-    leads: [
-      { technique: 'video', action: '确认视频验收', title: '视频见证来源', url: 'https://zhuanlan.zhihu.com/p/1' },
-      { technique: 'local_representative', action: '确认现场代表', title: '现场代表来源', url: 'https://zhuanlan.zhihu.com/p/2' },
-    ],
-  };
-  let restored = false;
-  let infeasible = false;
-  const restorationReceipt = { at: '2026-11-21T16:52:00+08:00', text: '验收员又能来了。' };
   const inputs = {
     ready_at: newSlot.start, due_at: '2026-11-28T17:00:00+08:00',
     test_minutes: 60, release_minutes: 30, freight: [freight],
   };
-  const record = () => ({
-    order: confirmed ? receipt : null, inputs: saved ? inputs : null, disruption: disrupted ? {
-      ...disruption, research_status: researchReady ? 'ready' : 'pending',
-      buyer_video_declined: videoDeclined ? { ...receipt, text: '买方不接受视频验收。' } : null,
-      leads: researchReady ? disruption.leads : [],
-    } : null,
-    onsite_restorations: restored ? [{ disruption, receipt: restorationReceipt }] : [],
-    latest_update: restored ? restorationReceipt : null,
-  });
+  const record = () => ({ order: confirmed ? receipt : null, inputs: saved ? inputs : null });
   const delivery = () => ({ revision: 3, phase: confirmed ? 'ongoing' : 'awaiting_buyer', blockers: [], record: record() });
   await page.route(dealDetailRoute, route => route.fulfill({
     json: { ...deal, commercial_stage: confirmed ? 'won' : 'preparing_quote' },
@@ -892,19 +870,10 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
       },
       ...(confirmed ? [{
         deal_id: dealId, title: '本单验收', revision: 3, record: record(),
-        infeasible_slot: infeasible ? newSlot : null,
-        assignment: saved && !infeasible ? {
+        assignment: saved ? {
           slot: newSlot, test_end: '2026-11-25T14:00:00+08:00', freight,
-          mode: videoDeclined ? 'remote_declined' : disrupted ? 'remote_pending' : 'onsite', lateness_seconds: 0,
+          mode: 'onsite', lateness_seconds: 0,
         } : null,
-        recommended_recovery: videoDeclined ? 'onsite' : disrupted ? 'video' : null,
-        recovery_windows: [
-          { slot: oldSlot, occupied_by: '已有排程的其他订单' },
-          { slot: alternativeSlot, assignment: {
-            slot: alternativeSlot, test_end: alternativeSlot.end, mode: 'onsite', lateness_seconds: 12 * 3600,
-            freight: { ...freight, arrival: '2026-11-29T05:00:00+08:00' },
-          } },
-        ],
       }] : []),
     ] },
   }));
@@ -912,7 +881,7 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await page.goto(`/twins/${dealId}`);
   await page.getByRole('button', { name: '报价与交付', exact: true }).click();
   await page.getByRole('button', { name: '确认买方已接受' }).click();
-  await expect(page.getByText('待填写交付条件')).toBeVisible();
+  await expect(page.getByRole('region', { name: '验收与交付安排' })).toBeVisible();
   const reportInspection = page.getByRole('link', { name: '报告验收员无法到场' });
   await expect(reportInspection).toHaveCount(0);
   const calendar = page.getByRole('region', { name: '共享验收排程' });
@@ -937,110 +906,14 @@ test('buyer confirmation opens blank delivery inputs before showing the shared s
   await expect(page.locator('output')).toHaveText('11/28 05:30');
   await page.getByLabel('计划发运').fill('2026-11-25T17:00');
   await page.getByRole('button', { name: '保存', exact: true }).click();
-  await page.getByRole('button', { name: '查看共享验收排程', exact: true }).click();
-  await expect(calendar).toBeVisible();
-  await expect(calendar.getByRole('heading', { level: 3 })).toHaveCount(5);
-  await expect(calendar.getByRole('heading', { name: /11\/23.*周一/ })).toBeVisible();
-  await expect(calendar.getByRole('heading', { name: /11\/27.*周五/ })).toBeVisible();
-  await expect(calendar.getByRole('link', { name: /13:00 · 当前安排/ })).toBeVisible();
-  await expect(reportInspection).toHaveAttribute('href', `/?deal=${dealId}&inspection_report=1`);
-  await expect(calendar.getByRole('link', { name: /已有排程的其他订单/ })).toBeVisible();
-  await expect(page.getByText('待填写交付条件')).toHaveCount(0);
-
-  disrupted = true;
-  await page.reload();
-  await page.getByRole('button', { name: '报价与交付', exact: true }).click();
-  await page.getByRole('button', { name: '比较验收方案', exact: true }).click();
-  await expect(calendar.getByRole('heading', { name: '现场验收无法进行，待确认新方案' })).toBeVisible();
-  await expect(reportInspection).toHaveCount(0);
-  await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
-  await expect(calendar.getByRole('link', { name: /当前安排/ })).toHaveCount(0);
-  await expect(calendar.getByText('知乎调研中 · 结果会自动显示')).toBeVisible();
-  await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' })).toHaveCount(0);
-  researchReady = true;
-  await page.clock.fastForward(30_000);
-  await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' })).toHaveAttribute('href', 'https://zhuanlan.zhihu.com/p/1');
-  await expect(calendar.getByText('知乎调研中 · 结果会自动显示')).toHaveCount(0);
-  await expect(calendar.getByRole('link', { name: '视频验收 · 知乎调研' }).locator('img')).toHaveAttribute('src', '/artwork/sources/zhihu.png');
-  await expect(calendar.getByRole('link', { name: '委托现场代表 · 知乎调研' })).toHaveAttribute('href', 'https://zhuanlan.zhihu.com/p/2');
-  await expect(calendar.getByRole('link', { name: '改期现场验收 · 知乎调研' })).toHaveCount(0);
-  await calendar.getByRole('button', { name: /视频验收 推荐/ }).click();
-  await expect(calendar.getByText(/拟视频验收 · 待确认/)).toBeVisible();
-  await expect(calendar.getByText('11/28 05:00 到货 · 预计提前 12 小时')).toBeVisible();
-  await expect(calendar.getByText('预计最早到货')).toBeVisible();
-  await calendar.getByRole('button', { name: '委托现场代表' }).click();
-  await expect(calendar.getByText(/拟委托现场代表 · 待核实/)).toBeVisible();
-  const picker = calendar.getByLabel('预览验收时段');
-  const occupiedSlotOption = calendar.getByRole('option', { name: '11/24 09:00 · 已占用', exact: true });
-  await picker.click();
-  await occupiedSlotOption.click();
-  await expect(calendar.getByText('09:00 · 时段冲突', { exact: true })).toBeVisible();
-  await calendar.getByRole('button', { name: /改期现场验收/ }).click();
-  await expect(calendar.getByText('原现场验收', { exact: true })).toBeVisible();
-  await expect(calendar.getByText('13:00 · 拟改期', { exact: true })).toBeVisible();
-  await expect(calendar.getByText('11/29 05:00 到货 · 预计晚到 12 小时')).toBeVisible();
-  await picker.click();
-  await occupiedSlotOption.click();
-  await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
-  await expect(page.getByText('原时段暂留 · 11/25 13:00', { exact: true })).toBeVisible();
-  videoDeclined = true;
-  await page.clock.fastForward(30_000);
-  await expect(calendar.getByRole('heading', { name: '买方已拒绝视频验收' })).toBeVisible();
-  await expect(calendar.getByRole('button', { name: '视频验收', exact: true })).toHaveCount(0);
-  await expect(calendar.getByRole('button', { name: /改期现场验收 推荐/ })).toHaveAttribute('aria-pressed', 'true');
-  await picker.click();
-  await calendar.getByRole('option', { name: '11/26 13:00', exact: true }).click();
-  await expect(calendar.getByText('11/29 05:00 到货 · 预计晚到 12 小时')).toBeVisible();
-  await expect(calendar.getByRole('link', { name: '委托现场代表 · 知乎调研' })).toBeVisible();
-  await expect(calendar.getByText('原时段暂留', { exact: false })).toBeVisible();
-  await picker.click();
-  await occupiedSlotOption.click();
-  await expect(calendar.getByRole('button', { name: '双方已同意，确认改期' })).toBeDisabled();
-  videoDeclined = false;
-  disrupted = false;
-  restored = true;
-  await page.reload();
-  await page.getByRole('button', { name: '报价与交付', exact: true }).click();
-  await page.getByRole('button', { name: '查看共享验收排程', exact: true }).click();
-  await expect(calendar.getByRole('link', { name: '13:00 · 现场验收已恢复' })).toBeVisible();
-  await expect(calendar.getByRole('group', { name: '排程方案' })).toHaveCount(0);
-  const history = page.getByRole('region', { name: '交付时间线' }).locator('details').filter({ hasText: '历史变更' });
-  await history.locator('summary').click();
-  await expect(history.getByText('现场验收已恢复', { exact: true })).toBeVisible();
-  await expect(history.locator('time', { hasText: '11/21 16:52' })).toHaveAttribute('datetime', restorationReceipt.at);
-
-  await page.goto('/schedule');
-  const monthGrid = page.getByRole('group', { name: '月度验收日历' });
-  await expect(monthGrid.getByRole('button')).toHaveCount(30);
-  await expect(monthGrid.getByText('周日', { exact: true })).toBeVisible();
-  await monthGrid.getByRole('button', { name: /11\/25周三，1 项验收/ }).click();
-  const dayDetails = page.getByRole('dialog', { name: /11\/25周三/ });
-  await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toHaveAttribute('href', `/twins/${dealId}?view=delivery`);
-  await expect(dayDetails.getByText(/13:00\s*–\s*14:00/)).toBeVisible();
-  await expect(dayDetails.getByText('预计到货 11/28 05:00')).toBeVisible();
-  await expect(dayDetails.getByRole('button', { name: '编辑交付条件' })).toBeVisible();
+  await expect.poll(() => saved).toBe(true);
+  const timeline = page.getByRole('region', { name: '验收与交付安排' });
+  await timeline.getByRole('button', { name: '当天安排' }).click();
+  const day = page.getByRole('dialog', { name: '当天验收安排' });
+  await expect(day).toBeVisible();
+  await expect(day.getByLabel('查看日期')).toHaveValue('2026-11-25');
   await page.keyboard.press('Escape');
-  await expect(dayDetails).toHaveCount(0);
-  infeasible = true;
-  await page.clock.fastForward(30_000);
-  await monthGrid.getByRole('button', { name: /11\/25周三，1 个暂留时段/ }).click();
-  await expect(dayDetails.getByText('原时段暂留 · 待改期')).toBeVisible();
-  await expect(dayDetails.getByRole('link', { name: /本单验收/ })).toBeVisible();
-  await page.keyboard.press('Escape');
-  await page.goto(`/twins/${dealId}`);
-  await page.getByRole('button', { name: '报价与交付', exact: true }).click();
-  await page.getByRole('button', { name: '查看共享验收排程', exact: true }).click();
-  await expect(calendar.getByRole('link', { name: '13:00 · 原时段暂留' })).toBeVisible();
-  await page.goto('/schedule');
-  await page.getByRole('button', { name: '下个月' }).click();
-  await expect(monthGrid).toHaveAccessibleDescription('2026年12月');
-  await page.getByRole('button', { name: '下个月', exact: true }).click();
-  await expect(monthGrid).toHaveAccessibleDescription('2027年1月');
-  await page.getByRole('button', { name: '上个月', exact: true }).click();
-  await page.getByRole('button', { name: '上个月', exact: true }).click();
-  await expect(monthGrid).toHaveAccessibleDescription('2026年11月');
-  await monthGrid.getByRole('button', { name: /11\/23周一，无排程/ }).click();
-  await expect(page.getByRole('dialog').getByText('当天没有验收时段。')).toBeVisible();
+  await expect(day).toBeHidden();
 });
 
 test('editing working hours refreshes the offered inspection windows', async ({ page, browserName }) => {

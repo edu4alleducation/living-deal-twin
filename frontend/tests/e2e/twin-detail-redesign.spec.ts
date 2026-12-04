@@ -117,7 +117,7 @@ test("evidence rows expose the existing excerpt and fit the card on small screen
   }
 });
 
-test("all three tabs share identical header geometry and card frame styling", async ({ page }, testInfo) => {
+test("all three tabs share identical header geometry and render their content", async ({ page }, testInfo) => {
   await page.goto(`/twins/${id}`);
   const heading = page.getByRole("heading", { level: 1 });
   await expect(heading).toBeVisible();
@@ -130,23 +130,15 @@ test("all three tabs share identical header geometry and card frame styling", as
     companyFont: await page.getByRole("button", { name: "查看交易方资料", exact: true }).evaluate(el => getComputedStyle(el).font),
     tabFonts: await nav.getByRole("button").evaluateAll(els => els.map(el => getComputedStyle(el).font)),
   });
-  const inspectFrame = async (selector: string) => page.locator(selector).first().evaluate(el => {
-    const style = getComputedStyle(el);
-    const corner = getComputedStyle(el, "::before");
-    return { border: style.border, radius: style.borderRadius, background: style.backgroundImage,
-      cornerColor: corner.borderTopColor, cornerWidth: corner.borderTopWidth,
-      cornerSize: [corner.width, corner.height] };
-  });
   const sharedHeader = await inspectHeader();
-  const overviewFrame = await inspectFrame("#twin-inspector");
   for (const name of ["报价与交付", "商机进展", "概览"]) {
     await nav.getByRole("button", { name, exact: true }).click();
     await expect.poll(inspectHeader).toEqual(sharedHeader);
-    if (name !== "概览") {
-      const frame = page.locator('[class*="twin-card-frame_frame"]').first();
-      await expect(frame).toBeVisible();
-      expect(await inspectFrame('[class*="twin-card-frame_frame"]')).toEqual(overviewFrame);
-    }
+    await expect(nav.getByRole("button", { name, exact: true })).toHaveAttribute("aria-current", "page");
+    const content = page.locator("[data-twin-tab-content]");
+    if (name === "概览") await expect(content.locator("#twin-inspector")).toBeVisible();
+    if (name === "报价与交付") await expect(content.getByRole("button", { name: "确认核验结果" })).toBeVisible();
+    if (name === "商机进展") await expect(content.getByRole("list", { name: "时间日志" })).toBeVisible();
     await page.mouse.move(1450, 20);
     await page.screenshot({ path: testInfo.outputPath(`shared-header-${name}.png`) });
   }

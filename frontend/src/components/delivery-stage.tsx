@@ -13,7 +13,7 @@ import type { components } from "@/lib/generated/api";
 import styles from "./delivery-stage.module.css";
 import frameStyles from "./twin-card-frame.module.css";
 import { actualLabel, DeliveryActualForm } from "./delivery-actual";
-import { InfeasibleInputs } from "./delivery-plan-save";
+import { InfeasibleInputs, SavedScheduleImpact } from "./delivery-plan-save";
 
 type Schemas = components["schemas"];
 type Order = Schemas["ScheduledOrder"];
@@ -201,7 +201,7 @@ function plannedValue(value: string | null, fallback: string) {
 
 type CalendarMode = "day" | "manage";
 
-export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspectionReport, readOnly = false, delivery }: {
+export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspectionReport, readOnly = false, delivery, actorNames }: {
   order?: Order;
   error: string;
   refresh: () => Promise<void>;
@@ -358,6 +358,7 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
         <span>{issue.reason}</span>
       </p> : null}
       {inputs && !assignment && <InfeasibleInputs inputs={inputs} />}
+      <SavedScheduleImpact change={record.schedule_change} actorNames={actorNames} />
 
       {editPlan ? <PlanEditor order={order} close={() => setEditingPlan(false)} refresh={refresh} /> : null}
       {!inputs && canWrite && !completed && !editPlan ? <div className={styles.detailActions}>

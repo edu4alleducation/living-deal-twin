@@ -21,7 +21,8 @@ test("buyer confirmation fields have breathing room and preserve their submissio
     const inputBounds = (await input.boundingBox())!;
     const buttonBounds = (await confirm.boundingBox())!;
     expect(buttonBounds.y - inputBounds.y - inputBounds.height).toBeGreaterThanOrEqual(16);
-    expect(buttonBounds.height).toBeLessThanOrEqual(width > 640 ? 36 : 48);
+    expect(buttonBounds.height).toBeGreaterThanOrEqual(width > 640 ? 36 : 44);
+    expect(buttonBounds.height).toBeLessThanOrEqual(width > 640 ? 44 : 49);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await section.screenshot({ path: `/tmp/twin-buyer-form-${width}.png` });
   }

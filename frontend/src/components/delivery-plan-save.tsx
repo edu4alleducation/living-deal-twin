@@ -50,17 +50,34 @@ function Assignment({ value }: { value: Schemas["Assignment"] | null }) {
   </span>;
 }
 
+function ScheduleChanges({ changes, nextLabel }: { changes: Change[]; nextLabel: string }) {
+  return <ul className="grid gap-2">{changes.map(change => <li key={`${change.deal_id}:${change.release_number}`}>
+    <strong>{change.title}</strong>
+    <div>原安排 · <Assignment value={change.before} /></div>
+    <div>{nextLabel} · <Assignment value={change.after} /></div>
+  </li>)}</ul>;
+}
+
+export function SavedScheduleImpact({ change, actorNames = {} }: {
+  change?: Schemas["DeliveryRecord"]["schedule_change"]; actorNames?: Record<string, string>;
+}) {
+  if (!change || !Array.isArray(change.changes) || typeof change.confirmed_at !== "string") return null;
+  const actor = typeof change.confirmed_by_name === "string" ? change.confirmed_by_name :
+    typeof change.confirmed_by === "string" ? actorNames[change.confirmed_by] : undefined;
+  return <details className="grid gap-2 rounded-lg border border-white/15 p-3">
+    <summary>已确认的排程变更 · {date(change.confirmed_at)}（北京时间）</summary>
+    <p>{actor ? `${actor} 已确认。 ` : ""}{typeof change.reason === "string" ? change.reason : "根据共享验收台和交付期限调整。"}</p>
+    <ScheduleChanges changes={change.changes as Change[]} nextLabel="确认后" />
+  </details>;
+}
+
 export function ScheduleImpact({ preview, busy, onConfirm, onCancel }: {
   preview: Preview; busy: boolean; onConfirm: () => void; onCancel: () => void;
 }) {
   return <section className="grid gap-3 rounded-lg border border-amber-400/40 p-3" aria-label="排程变更预览">
     <strong>本次变更影响其他订单（北京时间）</strong>
     <p>共享验收台按验收间隔 {preview.gap_minutes} 分钟、截货和到货期限重新排程。</p>
-    <ul className="grid gap-2">{preview.changes.map(change => <li key={`${change.deal_id}:${change.release_number}`}>
-      <strong>{change.title}</strong>
-      <div>原安排 · <Assignment value={change.before} /></div>
-      <div>拟调整 · <Assignment value={change.after} /></div>
-    </li>)}</ul>
+    <ScheduleChanges changes={preview.changes} nextLabel="拟调整" />
     <div className="flex flex-wrap gap-2">
       <Button type="button" disabled={busy} onClick={onConfirm}>确认变更</Button>
       <Button type="button" tone="quiet" disabled={busy} onClick={onCancel}>取消变更</Button>

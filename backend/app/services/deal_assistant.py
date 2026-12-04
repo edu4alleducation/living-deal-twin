@@ -171,12 +171,22 @@ def evidence_checklist_reply(
         ids = {identifier for item in items for identifier in item.evidence_ids}
         sources = {}
         if ids:
-            for evidence, snapshot, document_id in db.execute(
+            rows = db.execute(
                 select(Evidence, SourceSnapshot, EvidenceDocument.id)
                 .join(SourceSnapshot, SourceSnapshot.id == Evidence.source_snapshot_id)
                 .outerjoin(EvidenceDocument, EvidenceDocument.id == Evidence.id)
                 .where(Evidence.deal_id == deal.id, Evidence.workspace_id == deal.workspace_id, Evidence.id.in_(ids))
-            ):
+            ).all()
+            unresolved = {evidence.source_snapshot_id for evidence, snapshot, document in rows
+                          if document is None and not snapshot.source_url}
+            by_snapshot = dict(db.execute(
+                select(Evidence.source_snapshot_id, EvidenceDocument.id)
+                .join(EvidenceDocument, EvidenceDocument.id == Evidence.id)
+                .where(Evidence.deal_id == deal.id, Evidence.workspace_id == deal.workspace_id,
+                       Evidence.source_snapshot_id.in_(unresolved))
+            ).all()) if unresolved else {}
+            for evidence, snapshot, document_id in rows:
+                document_id = document_id or by_snapshot.get(evidence.source_snapshot_id)
                 if document_id:
                     url = f"/api/v1/deals/{deal.id}/documents/{document_id}/file"
                     if evidence.page_index is not None:

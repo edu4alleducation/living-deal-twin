@@ -1,21 +1,20 @@
 import { expect, test } from '@playwright/test';
 
+import { signInWithFixturePassword } from "./fixture-password";
+
 test('direct login defaults to chat and preserves the compliance destination', async ({ page }) => {
   const response = await page.request.get('/api/v1/auth/local/start', { maxRedirects: 0 });
   expect(response.headers().location).toBe('/');
   await page.goto('/sign-in?return_to=%2Fcompliance');
-  const start = page.locator('a[href^="/api/v1/auth/local/start"]');
-  expect(new URL((await start.getAttribute('href'))!, 'http://localhost').searchParams.get('return_to')).toBe('/compliance');
+  await signInWithFixturePassword(page, '/compliance');
 });
 
 test('ordinary sign-in lands on chat and keeps explicit deep links', async ({ page }) => {
   await page.goto('/sign-in');
-  await page.getByRole('link', { name: '继续本地工作区' }).click();
-  await expect(page).toHaveURL('/');
+  await signInWithFixturePassword(page, '/');
   await expect(page.getByRole('textbox', { name: '输入消息' })).toBeVisible();
   await page.goto('/sign-in?return_to=%2Fschedule');
-  const start = page.locator('a[href^="/api/v1/auth/local/start"]');
-  expect(new URL((await start.getAttribute('href'))!, 'http://localhost').searchParams.get('return_to')).toBe('/schedule');
+  await signInWithFixturePassword(page, '/schedule');
 });
 
 test('the compact navigation still opens the calendar and compliance directly', async ({ page }) => {

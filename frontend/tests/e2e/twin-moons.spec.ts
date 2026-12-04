@@ -86,20 +86,16 @@ test("overview uses four compact controls on one circular path around the dog", 
     const radius = Math.hypot(control.centerX - layout.dog.centerX, control.centerY - layout.dog.centerY);
     expect(Math.abs(radius - ring.width / 2)).toBeLessThan(2);
   }
-  const quadrants: Record<string, (control: Box, dog: Box) => boolean> = {
-    requirements: (control, dog) => control.centerX < dog.centerX && control.centerY < dog.centerY,
-    risks: (control, dog) => control.centerX > dog.centerX && control.centerY < dog.centerY,
-    compliance: (control, dog) => control.centerX < dog.centerX && control.centerY > dog.centerY,
-    evidence: (control, dog) => control.centerX > dog.centerX && control.centerY > dog.centerY,
-  };
-  for (const [id, isQuadrant] of Object.entries(quadrants)) {
+  const directions = { requirements: [0, -1], risks: [1, 0], compliance: [-1, 0], evidence: [0, 1] };
+  for (const [id, [x, y]] of Object.entries(directions)) {
     const control = layout.controls[id];
     expect(control, id + " control is missing").toBeTruthy();
     expect(control.width).toBeGreaterThanOrEqual(44);
     expect(control.height).toBeGreaterThanOrEqual(44);
     expect(Math.abs(control.width - control.height)).toBeLessThanOrEqual(2);
     expect(control.radius).toBeGreaterThanOrEqual(Math.min(control.width, control.height) / 2 - 1);
-    expect(isQuadrant(control, layout.dog), id + " is in the wrong quadrant").toBe(true);
+    expect(control.centerX - layout.dog.centerX).toBeCloseTo(x * ring.width / 2, 0);
+    expect(control.centerY - layout.dog.centerY).toBeCloseTo(y * ring.height / 2, 0);
     // The camera fit check verifies the rendered dog stays within 90% of its transparent canvas.
     const distance = Math.hypot(control.centerX - layout.dog.centerX, control.centerY - layout.dog.centerY);
     expect(distance - control.width / 2, id + " leaves central breathing space").toBeGreaterThan(Math.min(layout.dog.width, layout.dog.height) * .45 + 2);
@@ -153,7 +149,7 @@ test("source-backed pending counts show numeric badges and warning dots", async 
   const graph = await openOverview(page, seedTwin);
   const expectedPending = {
     requirements: 1,
-    risks: 1,
+    risks: 2,
     compliance: 1,
   };
 
@@ -262,7 +258,7 @@ test("moons orbit slowly with upright controls, continue through hover and focus
   expect(Math.hypot(tipAfter.x-tipBefore.x, tipAfter.y-tipBefore.y)).toBeGreaterThan(.5);
   await page.screenshot({ path: "/tmp/twin-orbit-continuous-page.png", fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-  await graph.getByRole("button", { name: "查看交易方资料", exact: true }).focus();
+  await page.getByRole("button", { name: "查看交易方资料", exact: true }).focus();
   const resumed = await sample();
   await page.waitForTimeout(600);
   const moving = await sample();

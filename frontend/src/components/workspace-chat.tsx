@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -245,6 +245,17 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [resolvedChoice, setResolvedChoice] = useState<number | null>(null);
   const reportDelay = Boolean(dealId && onEndInspectionReport);
   const messageInput = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    const element = messageInput.current;
+    if (!welcome || !element || CSS.supports("field-sizing", "content")) return;
+    const resize = () => {
+      element.style.height = "auto";
+      element.style.height = `${element.scrollHeight}px`;
+    };
+    resize();
+    window.addEventListener("resize", resize);
+    return () => window.removeEventListener("resize", resize);
+  }, [draft, welcome]);
   useEffect(() => {
     if (reportDelay) messageInput.current?.focus({ preventScroll: true });
   }, [reportDelay]);
@@ -304,6 +315,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     ? `/api/v1/deals/${dealId}/documents/${order.confirmation_document_id}/file`
     : null;
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
+  const stageReply = visibleItems?.findLast(item => item.role === "assistant" && !item.pending);
+  const stageActions = dealId && threadId && !reportDelay ? <ChatDeliveryActions dealId={dealId} state={deliveryState}
+    onChange={async () => {
+      setFeed(await productApi.getConversation(threadId));
+      onMutation?.();
+    }} /> : null;
   const replying = busy || Boolean(feed?.items.some(item =>
     item.pending && item.details?.action !== "recovery_research"));
   const fresh = !dealId && !savedId;
@@ -690,6 +707,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       <span>{order.accepted_on ? `买方接受 · ${order.accepted_on}`
         : `已登记买方接受 · ${buyerRecordedTime.format(new Date(order.at))}（北京时间）`}</span>
       {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">查看采购确认</a>}
+      {order.quotation_document_id && dealId && <a href={`/api/v1/deals/${dealId}/documents/${order.quotation_document_id}/file`}
+        target="_blank" rel="noreferrer">查看已接受的报价</a>}
     </div>}
     {dealId && !home && <DealChatActions dealId={dealId} onMutation={onMutation} />}
     <div ref={history} className={styles.history} aria-label="聊天记录" data-home-empty={home && empty}
@@ -737,6 +756,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             </div>}
             <ReplySourceDisclosure details={item.details} linkedDeal={linkedDeal}
               candidates={item.position === discoveryChecklist?.position ? candidates : undefined} />
+            {stageReply === item && stageActions}
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
                 onChoose={choice => { void choose(item.position, choice); }} />}
@@ -760,11 +780,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         </article>;
       })}
       {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
-      {dealId && threadId && !reportDelay && <ChatDeliveryActions dealId={dealId} state={deliveryState}
-        onChange={async () => {
-          setFeed(await productApi.getConversation(threadId));
-          onMutation?.();
-        }} />}
+      {!stageReply && stageActions}
 
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {replying && <div className={styles.message} role="status" aria-label="知球正在回复">

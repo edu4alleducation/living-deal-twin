@@ -348,3 +348,35 @@ def test_actual_inspection_and_dispatch_are_matched_to_the_order(webhooks, monke
     actual = client.get(ROUTE).json()["record"]["actual"]
     assert actual["inspection"]["document_id"] == actual["dispatch"]["document_id"]
     assert datetime.fromisoformat(actual["dispatch"]["actual_at"]) > datetime.fromisoformat(actual["inspection"]["actual_at"])
+
+
+def test_buyer_acceptance_checks_the_roles_of_optional_documents(webhooks, monkeypatch, singapore_pdfs):
+    client, _, _, _, sessions = webhooks
+    monkeypatch.setattr(delivery, "quote_checks", lambda *args, **kwargs: ([], []))
+    monkeypatch.setattr(delivery, "_screening_checks", lambda *args, **kwargs: ({}, [], {}))
+    with sessions.begin() as db:
+        deal = start_order(db)
+        deal.commercial_stage = "preparing_quote"
+        deal.delivery = {"quote": {"actor": str(deal.created_by), "at": "2026-12-02T09:00:00+08:00"}}
+        unrelated = attach(db, deal, "compliance-report.pdf", _text_pdf(["Equipment Declaration", f"Buyer: {BUYER}"]))
+        order = attach(db, deal, "order.pdf", singapore_pdfs["buyer-acceptance"])
+        quote = attach(db, deal, "quote.pdf", _text_pdf(["Commercial Quotation", f"Buyer: {BUYER}", "Quotation no: Q-077"]))
+        revision = deal.revision
+
+    decision = {"decision": "confirm_buyer", "base_revision": revision}
+    rejected = client.post(f"{ROUTE}/decision", json={
+        **decision, "confirmation_document_id": str(unrelated),
+    })
+    assert rejected.status_code == 422
+    assert client.get(ROUTE).json()["phase"] == "awaiting_buyer"
+    rejected_quote = client.post(f"{ROUTE}/decision", json={
+        **decision, "quotation_document_id": str(order),
+    })
+    assert rejected_quote.status_code == 422
+
+    accepted = client.post(f"{ROUTE}/decision", json={
+        **decision, "confirmation_document_id": str(order), "quotation_document_id": str(quote),
+    })
+    assert accepted.status_code == 200, accepted.json()
+    assert accepted.json()["record"]["order"]["quotation_document_id"] == str(quote)
+    assert accepted.json()["record"]["order"]["confirmation_document_id"] == str(order)

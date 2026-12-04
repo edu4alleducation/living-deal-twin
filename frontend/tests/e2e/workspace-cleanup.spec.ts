@@ -68,7 +68,11 @@ test("partners show name, country and linked deals in order and open details on 
   await expect(nordicDrawer.getByText("0 条商机", { exact: true })).toBeVisible();
   await expect(nordicDrawer.getByText(/公司简介未提供|没有匹配的商机分身|已核对的字段与 PDF/)).toHaveCount(0);
   await nordicDrawer.getByRole("button", { name: "关闭伙伴详情" }).click();
-  await search.clear();
+  await expect(nordicDrawer).toBeHidden();
+  await expect(nordicPartner).toBeFocused();
+  await search.press("ControlOrMeta+a");
+  await search.press("Backspace");
+  await expect(search).toHaveValue("");
   await market.click();
   await market.press("Home");
   await market.press("Enter");

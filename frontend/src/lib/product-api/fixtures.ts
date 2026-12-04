@@ -721,21 +721,30 @@ export async function fixtureResponse(request: Request, path: string[]): Promise
                 if (Date.now() > s.expires)
                     states.delete(id);
         }
-        if (key === 'auth/local/start') {
-            if (method !== 'GET') fail(405, 'method_not_allowed', '请使用登录入口。');
-            const returnTo = url.searchParams.get('return_to') ?? '/';
+        if (key === 'auth/local/start' || key === 'auth/password') {
+            const passwordEntry = key === 'auth/password';
+            if (method !== (passwordEntry ? 'POST' : 'GET')) fail(405, 'method_not_allowed', '请使用登录入口。');
+            const credentials = passwordEntry ? await request.json() : null;
+            if (passwordEntry && (credentials?.email !== 'browser-test@example.test' || credentials?.password !== 'browser-fixture'))
+                fail(401, 'authentication_required', '本地测试登录凭据无效。');
+            const returnTo = passwordEntry ? credentials?.return_to ?? '/' : url.searchParams.get('return_to') ?? '/';
+            if (typeof returnTo !== 'string') fail(400, 'invalid_return_to', '返回地址无效。');
             const target = new URL(returnTo, 'https://local-fixture.invalid');
             if (!returnTo.startsWith('/') || returnTo.startsWith('//') || /[\\\r\n]/.test(returnTo)
                 || target.origin !== 'https://local-fixture.invalid' || target.pathname.startsWith('/api/'))
                 fail(400, 'invalid_return_to', '返回地址无效。');
             const origin = request.headers.get('origin');
-            if (request.headers.get('sec-fetch-site') === 'cross-site' || (origin && origin !== url.origin))
+            const publicHost = request.headers.get('host');
+            const publicOrigin = publicHost ? `${url.protocol}//${publicHost}` : url.origin;
+            if (request.headers.get('sec-fetch-site') === 'cross-site' ||
+                (origin && origin !== url.origin && origin !== publicOrigin))
                 fail(403, 'operation_forbidden', '请从本地工作区登录入口继续。');
             const member = state.members.find(m => m.user_id === state.session.user.id);
             if (!member || member.status !== 'active') fail(403, 'membership_required', '当前成员未获授权或已停用。');
             // Explicit fixture-mode re-entry only; never a verified Feishu identity.
             state.signedOut = false;
             state.session.csrf_token = crypto.randomUUID();
+            if (passwordEntry) return result({ return_to: target.pathname + target.search + target.hash }, 200, setCookie);
             const headers = new Headers({ Location: target.pathname + target.search + target.hash, 'Cache-Control': 'no-store', 'X-Data-Source': 'fixtures' });
             if (setCookie) headers.set('Set-Cookie', setCookie);
             return new Response(null, { status: 302, headers });

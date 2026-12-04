@@ -791,6 +791,18 @@
             ],
             "title": "Message Id"
           },
+          "quotation_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quotation Document Id"
+          },
           "text": {
             "anyOf": [
               {
@@ -6616,6 +6628,18 @@
             ],
             "title": "Decision",
             "type": "string"
+          },
+          "quotation_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quotation Document Id"
           },
           "reason": {
             "anyOf": [

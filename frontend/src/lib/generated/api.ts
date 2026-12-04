@@ -2234,6 +2234,8 @@ export interface components {
             confirmation_document_id?: string | null;
             /** Message Id */
             message_id?: string | null;
+            /** Quotation Document Id */
+            quotation_document_id?: string | null;
             /** Text */
             text?: string | null;
         };
@@ -4094,6 +4096,8 @@ export interface components {
              * @enum {string}
              */
             decision: "approve_quote" | "confirm_buyer" | "reject_deal";
+            /** Quotation Document Id */
+            quotation_document_id?: string | null;
             /** Reason */
             reason?: string | null;
         };

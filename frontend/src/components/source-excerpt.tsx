@@ -24,13 +24,13 @@ function Excerpt({ quote, translation, language, className }: Parameters<typeof 
     return () => { current = false; };
   }, [foreign, quote, translation, attempt]);
   const chinese = result && !original;
-  if (foreign && !result && !failed) return <span role="status" className="text-xs text-slate-300">正在翻译…</span>;
   return <>
     <span className="text-xs font-semibold text-slate-300">{chinese ? "中文译文" : "原文摘录"}</span>
     <blockquote className={className}>{chinese ? result : quote || "原文摘录未提供。"}</blockquote>
     {result && quote ? <button type="button" className="text-sm text-sky-300 underline" onClick={() => setOriginal(value => !value)}>
       {original ? "查看中文译文" : "查看原文"}
     </button> : null}
+    {foreign && !result && !failed && <span role="status" className="text-xs text-slate-300">正在翻译…</span>}
     {failed && !result && <button type="button" className="text-sm text-sky-300 underline" onClick={() => {
         setFailed(false);
         setAttempt(value => value + 1);

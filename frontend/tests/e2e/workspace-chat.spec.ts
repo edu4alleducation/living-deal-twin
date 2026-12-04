@@ -392,7 +392,8 @@ test("a homepage chat proposal requires confirmation before opening the new deal
   await page.goto("/");
   const panel = page.locator("main");
   await expect(page.getByRole("button", { name: "对话", exact: true })).toBeEnabled();
-  await panel.getByRole("textbox", { name: "输入消息" }).fill(question);
+  await panel.getByRole("textbox", { name: "输入消息" }).focus();
+  await page.keyboard.insertText(question);
   expect(created).toBe(0);
   await panel.getByRole("button", { name: "发送", exact: true }).click();
   await expect(panel.getByText(proposal.content)).toBeVisible();

@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import { useSession } from "@/components/app-shell";
 import { QuoteApprovalHistory } from "@/components/quote-approval-history";
@@ -9,6 +9,7 @@ import { activityDisplayTitle, displayBusinessText, type DealNextStep } from "@/
 import { buildProgressTree, currentTimelineStage, type ProgressNode, type ProgressTone } from "@/lib/deal-progress-tree";
 import type { components } from "@/lib/generated/api";
 import type { Activity, DealDetail } from "@/lib/product-api/types";
+import { productApi } from "@/lib/product-api/client";
 
 import styles from "./deal-progress.module.css";
 import frameStyles from "./twin-card-frame.module.css";
@@ -115,6 +116,7 @@ const milestones: Record<string, [string, ProgressTone]> = {
   "delivery.quote_approved": ["报价已批准", "recorded"],
   "delivery.buyer_confirmed": ["买方确认订单", "recorded"],
   "delivery.inputs_updated": ["确认交付条件", "recorded"],
+  "delivery.actual_recorded": ["实际进度已记录", "recorded"],
   "delivery.deal_rejected": ["商机已结束", "lost"],
   "delivery.inspector_unavailable": ["买方验收员无法到场", "issue"],
   "delivery.remote_buyer_declined": ["买方拒绝视频验收", "issue"],
@@ -313,6 +315,18 @@ export function DealProgress({
   children?: React.ReactNode;
 }) {
   const { session } = useSession();
+  const canInvestigate = session?.capabilities.includes("evidence_investigation");
+  const [investigations, setInvestigations] = useState<Schemas["InvestigationRun"][]>([]);
+  useEffect(() => {
+    if (!canInvestigate) return;
+    let active = true;
+    const refresh = () => void productApi.getInvestigations(deal.id).then(result => {
+      if (active) setInvestigations(result.enabled ? result.items : []);
+    }).catch(() => undefined);
+    refresh();
+    const timer = window.setInterval(refresh, 5000);
+    return () => { active = false; window.clearInterval(timer); };
+  }, [canInvestigate, deal.id]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedButton = useRef<HTMLButtonElement>(null);
   const detailId = useId();
@@ -362,6 +376,14 @@ export function DealProgress({
   };
 
   return <section aria-label="商机进展" className={styles.progress}>
+    {canInvestigate && investigations.length > 0 && <section aria-label="证据核查" className="space-y-2 rounded-lg border border-white/15 p-4">
+      <h3 className="font-semibold">证据核查</h3>
+      {investigations.map(run => <div key={run.id}>
+        <strong>{run.goal}</strong> · {run.status === "waiting" ? "待补充" : run.status === "succeeded" ? "已完成" :
+          run.status === "cancelled" ? "已取消" : run.status === "needs_review" ? "待复核" : "核查中"}
+        {(run.question || run.outcome) && <p>{run.question || run.outcome}</p>}
+      </div>)}
+    </section>}
     {error ? <ErrorState message={error} onRetry={onRetry} /> : null}
     {loading && items.length === 0 ? <LoadingBlock lines={4} /> : <div className={frameStyles.frame}><div className={styles.route}>
       <ProgressConnections path={path} groups={groups} />

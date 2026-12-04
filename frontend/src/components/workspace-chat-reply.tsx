@@ -156,7 +156,7 @@ function replySourceLinks(details: ReplyDetails, linkedDeal: string | null, cand
   return links;
 }
 
-type DiscoveryEntry = { id: string; label: string; url: string };
+type DiscoveryEntry = { id: string; label: string; url: string; detail?: string; documents: string[] };
 
 function discoveryEntries(candidates: unknown) {
   const entries = new Map<string, DiscoveryEntry & { topic: string; jurisdiction: string | null }>();
@@ -168,7 +168,9 @@ function discoveryEntries(candidates: unknown) {
     const topic = text(entry.topic) ? entry.topic : "合规线索";
     const jurisdiction = text(entry.jurisdiction) ? entry.jurisdiction : null;
     const key = JSON.stringify([url, topic, jurisdiction]);
-    if (!entries.has(key)) entries.set(key, { id: entry.evidence_id, label: entry.label, url, topic, jurisdiction });
+    const detail = text(entry.detail) ? entry.detail : undefined;
+    const documents = Array.isArray(entry.documents) ? entry.documents.filter(text) : [];
+    if (!entries.has(key)) entries.set(key, { id: entry.evidence_id, label: entry.label, url, topic, jurisdiction, detail, documents });
   }
   return entries;
 }
@@ -193,6 +195,8 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
     {Array.from(groups, ([key, group]) => <div key={key}>
       <h4 className={styles.discoveryTopic}>{group.topic}{group.jurisdiction && ` · ${regionLabel(group.jurisdiction)}`}</h4>
       {group.entries.map(entry => <div className={styles.sourceCandidate} key={entry.id}>
+        {entry.detail && <p>{entry.detail}</p>}
+        {entry.documents.length > 0 && <p>待核对资料 · {entry.documents.join("、")}</p>}
         <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
         {onDecision && <div className={styles.replyActions}>
           <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "accept")}>采纳</button>

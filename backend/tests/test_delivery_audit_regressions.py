@@ -314,6 +314,14 @@ def test_plan_preview_leaves_other_order_untouched_until_confirmed(webhooks):
     assert impact["gap_minutes"] == 30
     assert other_start() == at(7, 9)
     assert client.get(route).json()["revision"] == original["revision"]
+    edited_freight = [{**body["inputs"]["freight"][0], "cost": 20}]
+    stale = client.put(route, json={
+        **body, "inputs": {**body["inputs"], "freight": edited_freight},
+        "impact_token": impact["impact_token"], "preview_at": impact["preview_at"],
+    })
+    assert stale.status_code == 409, stale.json()
+    assert stale.json()["error"]["details"]["impact_token"] != impact["impact_token"]
+    assert other_start() == at(7, 9)
     accepted = client.put(route, json={
         **body, "impact_token": impact["impact_token"], "preview_at": impact["preview_at"],
     })

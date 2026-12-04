@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import FEISHU_REPORT_ACTION, StrictModel
 from app.auth import Identity
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.db.models import (
     Action, Company, ComplianceLibrary, Deal, DealEvent, Evidence, Finding, FindingEvidence, Membership, Opportunity, Requirement,
     Product, SourceSnapshot, User, Workspace, utc_now,
@@ -152,6 +152,7 @@ class Receipt(StrictModel):
 class BuyerAcceptanceReceipt(Receipt):
     accepted_on: date | None = None
     confirmation_document_id: UUID | None = None
+    quotation_document_id: UUID | None = None
 
 
 class CompletionReceipt(Receipt):
@@ -989,7 +990,8 @@ def lock_workspace(db: Session, identity: Identity) -> Workspace:
     return workspace
 
 
-def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind: str) -> None:
+def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind: str, *,
+         chat_details: dict | None = None) -> None:
     deal.delivery = record.model_dump(mode="json")
     deal.revision += 1
     deal.updated_at = receipt.at
@@ -999,11 +1001,13 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
         payload_json={
             "message_id": receipt.message_id, "summary": receipt.text or "",
             **({"evidence_id": str(receipt.document_id)} if isinstance(receipt, CompletionReceipt) else {}),
+            **(chat_details or {}),
             **({"schedule_change": record.schedule_change} if kind == "delivery.inputs_updated"
-               and record.schedule_change and record.schedule_change["confirmed_at"] == receipt.at.isoformat() else {}),
+               and record.schedule_change and record.schedule_change.get("confirmed_at") == receipt.at.isoformat() else {}),
         },
     ))
-    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated", "delivery.completed"}:
+    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated",
+                "delivery.actual_recorded", "delivery.completed"}:
         from app.db.conversations import Conversation, ConversationMessage
 
         thread = db.scalar(select(Conversation.id).where(
@@ -1014,10 +1018,13 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                 "delivery.quote_approved": "核验结果已签核。买方接受后，请在这里登记。",
                 "delivery.buyer_confirmed": "已登记买方接受。请填写验收与运输信息，安排交付。",
                 "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
+                "delivery.actual_recorded": "实际交付进度已记录。",
                 "delivery.completed": "已核对签收单并完成交付。",
             }[kind]
-            if kind == "delivery.buyer_confirmed" and receipt.text:
+            if kind in {"delivery.buyer_confirmed", "delivery.inputs_updated"} and receipt.text:
                 message = f"{message}\n{receipt.text}"
+            if kind == "delivery.actual_recorded" and chat_details:
+                message = f"{message}\n{chat_details['actual_summary']}"
             db.add(ConversationMessage(
                 conversation_id=thread, role="assistant", content=message,
                 request_key=f"web:delivery:{deal.revision}:{kind}",
@@ -1217,6 +1224,7 @@ def decide_quote(
     *,
     accepted_on: date | None = None,
     confirmation_document_id: UUID | None = None,
+    quotation_document_id: UUID | None = None,
     settings: Settings | None = None,
 ) -> tuple[DeliveryCase, str | None]:
     lock_workspace(db, identity)
@@ -1265,19 +1273,30 @@ def decide_quote(
             raise APIError(409, "quote_approval_required", "请先批准当前版本报价。")
         if accepted_on and accepted_on > receipt.at.astimezone(ZoneInfo("Asia/Shanghai")).date():
             raise APIError(422, "future_buyer_acceptance", "买方接受日期不能晚于今天。")
-        if confirmation_document_id:
-            from app.services.delivery_receipts import reviewed_document
+        if confirmation_document_id or quotation_document_id:
+            from app.services.delivery_receipts import reviewed_document, verify_order_document, verify_quotation_document
 
+        if confirmation_document_id:
             document = reviewed_document(db, deal, confirmation_document_id)
             if document is None:
                 raise APIError(422, "confirmation_document_unavailable", "请选择本商机已核对的采购确认文件。")
             if settings:
-                record.releases = release_records(db, deal, document, settings)
+                order_scope = verify_order_document(db, deal, document, settings)
+                record.releases = [
+                    DeliveryRelease(number=number, items={model.upper(): qty for model, qty in items.items()})
+                    for number, items in enumerate(order_scope.releases, start=1)
+                ]
+        if quotation_document_id:
+            quotation = reviewed_document(db, deal, quotation_document_id)
+            if quotation is None or quotation_document_id == confirmation_document_id:
+                raise APIError(422, "quotation_document_unavailable", "请选择本商机单独审核的报价文件。")
+            verify_quotation_document(db, deal, quotation, settings or get_settings())
         receipt.text = "团队已记录买方接受"
         if reason and reason.strip():
             receipt.text += " · " + reason.strip()
         record.order = BuyerAcceptanceReceipt(
             **receipt.model_dump(), accepted_on=accepted_on, confirmation_document_id=confirmation_document_id,
+            quotation_document_id=quotation_document_id,
         )
         deal.commercial_stage = "won"
         kind = "delivery.buyer_confirmed"
