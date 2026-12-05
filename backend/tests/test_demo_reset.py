@@ -262,6 +262,35 @@ def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webho
     assert client.get("/api/v1/delivery/schedule").json()["orders"] == []
 
 
+def test_reset_restores_generated_dispatch_documents(webhooks):
+    from app.services.demo_delivery_preparation import update_existing_baseline
+
+    client, _, _, _, sessions = webhooks
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        deal.commercial_stage = "won"
+        deal.delivery = {"order": {"actor": str(deal.created_by), "at": "2026-11-20T09:00:00+08:00"}}
+        db.flush()
+        capture_baseline(db, DEMO_WORKSPACE_ID, [deal.id])
+        workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
+        assert update_existing_baseline(db, workspace, {deal.id: "LP-26-063"}) == (1, 1)
+
+    route = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/delivery/preparation"
+    before = [client.get(f"{route}/1/{kind}.pdf") for kind in ("invoice", "packing-list")]
+    assert all(response.status_code == 200 for response in before)
+
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        deal.delivery = {**deal.delivery, "dispatch_draft": None, "dispatch_issues": [], "inspection_checklist": None}
+        deal.revision += 1
+    assert client.get(f"{route}/1/invoice.pdf").status_code == 404
+    assert client.post(RESET, json=CONFIRMATION).status_code == 200
+    assert client.get(route).json()["inspection"]["items"]
+    for kind, expected in zip(("invoice", "packing-list"), before, strict=True):
+        restored = client.get(f"{route}/1/{kind}.pdf")
+        assert restored.status_code == 200 and restored.content == expected.content
+
+
 def test_demo_reset_updates_the_bot_card_without_editing_the_linked_team_message(webhooks, monkeypatch):
     from app.integrations import feishu, feishu_http
 
