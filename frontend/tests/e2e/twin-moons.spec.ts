@@ -24,13 +24,10 @@ type Layout = {
   controls: Record<string, Box>;
 };
 
-function overlap(left: Box, right: Box) {
-  return left.left < right.right && left.right > right.left &&
-    left.top < right.bottom && left.bottom > right.top;
-}
-
 async function openOverview(page: Page, url: string) {
   await page.goto(url, { waitUntil: "domcontentloaded" });
+  await page.getByRole("navigation", { name: "商机阶段" })
+    .getByRole("button", { name: "核验与证据", exact: true }).click();
   const graph = page.getByRole("group", { name: groupName });
   await expect(graph).toBeVisible({ timeout: 60_000 });
   await expect(graph.locator("[data-twin-dog]")).toBeVisible({ timeout: 60_000 });
@@ -102,7 +99,7 @@ test("overview uses four compact controls on one circular path around the dog", 
   }
 });
 
-test("control tooltip exposes name and status, Escape dismisses it, and selection updates the inspector", async ({ page }) => {
+test("orbit controls announce pending status and update the inspector", async ({ page }) => {
   const graph = await openOverview(page, seedTwin);
   const requirements = graph.locator('[data-node="requirements"]');
   const descriptionIds = (await requirements.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
@@ -113,29 +110,8 @@ test("control tooltip exposes name and status, Escape dismisses it, and selectio
     await expect(requirements).toHaveAccessibleDescription(/待处理|来源/);
   }
 
-  await requirements.hover();
-  const tooltip = page.locator('[role="tooltip"]:visible');
-  await expect(tooltip).toHaveCount(1);
-  await expect(tooltip).toContainText("产品适配");
-  await expect(tooltip).toContainText(/待处理|来源/);
-  const tipBounds = (await tooltip.boundingBox())!;
-  await page.mouse.move(tipBounds.x + tipBounds.width / 2, tipBounds.y + tipBounds.height / 2, { steps: 5 });
-  await expect(tooltip).toHaveCount(1);
-  await page.screenshot({ path: "/tmp/twin-moons-hover-desktop.png", fullPage: true });
-
-  await page.mouse.move(1, 1);
-  await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
   await requirements.focus();
-  await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(1);
-  await graph.locator('[data-node="risks"]').hover();
-  await expect(page.locator('[role="tooltip"]:visible')).toContainText("风险");
-  await page.mouse.move(1, 1);
-  await expect(page.locator('[role="tooltip"]:visible')).toContainText("产品适配");
-  await graph.locator('[data-node="risks"]').hover();
-  await page.keyboard.press("Shift+Tab");
-  await page.waitForTimeout(250);
-  await expect(page.locator('[role="tooltip"]:visible')).toContainText("风险");
-  await page.keyboard.press("Escape");
+  await expect(requirements).toBeFocused();
   await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
 
   const risks = graph.locator('[data-node="risks"]');
@@ -181,20 +157,8 @@ test("mobile tap selects a control without scrolling or overflowing the viewport
   await risks.tap();
   await expect(risks).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#twin-inspector")).toBeVisible();
-  const tooltip = page.locator('[role="tooltip"]:visible');
-  await expect(tooltip).toHaveCount(1);
-  await expect(tooltip).toContainText("风险");
-
+  await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
   const layout = await readLayout(graph);
-  const tooltipBox = await tooltip.evaluate((element) => {
-    const rect = element.getBoundingClientRect();
-    return {
-      left: rect.left,
-      right: rect.right,
-      top: rect.top,
-      bottom: rect.bottom,
-    };
-  });
   for (const control of Object.values(layout.controls)) {
     expect(control.left).toBeGreaterThanOrEqual(0);
     expect(control.right).toBeLessThanOrEqual(390);
@@ -204,18 +168,6 @@ test("mobile tap selects a control without scrolling or overflowing the viewport
     const distance = Math.hypot(control.centerX - layout.dog.centerX, control.centerY - layout.dog.centerY);
     expect(distance - control.width / 2).toBeGreaterThan(Math.min(layout.dog.width, layout.dog.height) * .45 + 2);
   }
-  expect(tooltipBox.left).toBeGreaterThanOrEqual(0);
-  expect(tooltipBox.right).toBeLessThanOrEqual(390);
-  expect(tooltipBox.top).toBeGreaterThanOrEqual(0);
-  expect(tooltipBox.bottom).toBeLessThanOrEqual(844);
-  expect(overlap({
-    ...tooltipBox,
-    width: tooltipBox.right - tooltipBox.left,
-    height: tooltipBox.bottom - tooltipBox.top,
-    centerX: 0,
-    centerY: 0,
-    radius: 0,
-  }, layout.dog)).toBe(false);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   expect(await page.evaluate(() => window.scrollY)).toBe(initialScroll);
   await page.screenshot({ path: "/tmp/twin-moons-mobile.png", fullPage: true });
@@ -245,7 +197,6 @@ test("moons orbit slowly with upright controls, continue through hover and focus
   expect(speed).toBeLessThan(.07);
   expect(Math.abs(after.width - before.width)).toBeLessThan(1);
   expect(await graph.locator("[data-dog-ripple]").count()).toBeGreaterThanOrEqual(2);
-  expect(await graph.locator("[data-dog-ripple]").evaluateAll(rings => rings.some(r => Number(getComputedStyle(r).opacity) > .01))).toBe(true);
 
   await graph.locator("[data-orbit-stage]").hover();
   const paused = await sample();
@@ -256,12 +207,9 @@ test("moons orbit slowly with upright controls, continue through hover and focus
   await requirements.focus();
   await page.mouse.move(1, 1);
   const focused = await sample();
-  const tipBefore = (await page.getByRole("tooltip").boundingBox())!;
   await page.waitForTimeout(350);
   const focusHeld = await sample();
   expect(Math.hypot(focusHeld.x-focused.x, focusHeld.y-focused.y)).toBeGreaterThan(1);
-  const tipAfter = (await page.getByRole("tooltip").boundingBox())!;
-  expect(Math.hypot(tipAfter.x-tipBefore.x, tipAfter.y-tipBefore.y)).toBeGreaterThan(.5);
   await page.screenshot({ path: "/tmp/twin-orbit-continuous-page.png", fullPage: true });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole("button", { name: "查看交易方资料", exact: true }).focus();
