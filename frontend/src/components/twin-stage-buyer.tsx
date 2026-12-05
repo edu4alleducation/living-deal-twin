@@ -442,11 +442,20 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
   async function uploadFile(file: File, source: "local" | "workspace") {
     if (!canEdit || !editing || order) throw new ApiError(403, "permission_denied", "当前成员没有上传文件的权限。");
     if (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) throw new ApiError(422, "upload_invalid", "目前只支持 PDF 文件。");
-    const accepted = await productApi.uploadDocument({ subject: { type: "deal", id: deal.id, base_revision: Math.max(revisionRef.current, liveData.revision) }, file });
-    const job = await waitForUpload(accepted.job_id);
-    if (!job.document_id) throw new ApiError(422, "file_document_missing", "文件已处理，但暂未生成商机文件，请稍后刷新。");
-    await refreshDelivery();
-    return { id: job.document_id, name: file.name, detail: job.status === "needs_review" ? "已上传 · 待复核" : "已上传", source } satisfies SelectedDocument;
+    try {
+      const accepted = await productApi.uploadDocument({ subject: { type: "deal", id: deal.id, base_revision: Math.max(revisionRef.current, liveData.revision) }, file });
+      const job = await waitForUpload(accepted.job_id);
+      if (!job.document_id) throw new ApiError(422, "file_document_missing", "文件已处理，但暂未生成商机文件，请稍后刷新。");
+      await refreshDelivery();
+      return { id: job.document_id, name: file.name, detail: job.status === "needs_review" ? "已上传 · 待复核" : "已上传", source } satisfies SelectedDocument;
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "duplicate_document") throw error;
+      const { document_id: id, review_state: reviewState } = error.details;
+      if (reviewState === "rejected") throw new ApiError(422, "confirmation_document_rejected", "此文件已被拒绝，请上传更正后的确认文件。");
+      if (typeof id !== "string" || (reviewState !== "accepted" && reviewState !== "pending")) throw error;
+      await refreshDelivery();
+      return { id, name: file.name, detail: reviewState === "pending" ? "已上传 · 待复核" : "本商机文件 · 已审核", source } satisfies SelectedDocument;
+    }
   }
 
   async function loadWorkspaceOptions() {
@@ -532,12 +541,10 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
   }
 
   function handleDocumentChange(document: SelectedDocument | null) {
-    setDraft(current => {
-      const previous = current ?? fields;
-      const previousDate = previous.date;
-      const useDocumentDate = !previousDate || previousDate === previous.confirmationDocument?.acceptedOn;
-      return { ...previous, date: useDocumentDate ? document?.acceptedOn ?? "" : previousDate, confirmationDocument: document };
-    });
+    const useDocumentDate = !date || date === confirmationDocument?.acceptedOn;
+    const next = { date: useDocumentDate ? document?.acceptedOn ?? "" : date, confirmationDocument: document };
+    setDraft(next);
+    persistDraft(next);
     setSaveStatus("");
   }
 

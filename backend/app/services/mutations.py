@@ -451,7 +451,10 @@ def accept_pdf(
         )
     )
     if existing:
-        raise APIError(409, "duplicate_document", "This PDF is already attached to the case", {})
+        raise APIError(
+            409, "duplicate_document", "This PDF is already attached to the case",
+            {"document_id": str(existing.id), "review_state": existing.review_state},
+        )
     require_revision(deal, base_revision)
     settings = get_settings()
     synthetic = (

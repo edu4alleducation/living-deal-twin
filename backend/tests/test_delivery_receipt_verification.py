@@ -415,3 +415,26 @@ def test_buyer_acceptance_checks_the_roles_of_optional_documents(webhooks, monke
     assert accepted.status_code == 200, accepted.json()
     assert accepted.json()["record"]["order"]["quotation_document_id"] == str(quote)
     assert accepted.json()["record"]["order"]["confirmation_document_id"] == str(order)
+
+
+@pytest.mark.parametrize("review_state", ["pending", "accepted", "rejected"])
+def test_duplicate_upload_identifies_the_existing_document_without_changing_it(webhooks, review_state):
+    client, _, _, _, sessions = webhooks
+    pdf = _text_pdf(["Purchase order confirmation", "Purchase order: PO-REUPLOAD"])
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        revision = deal.revision
+        document_id = attach(db, deal, "buyer-order.pdf", pdf, review_state)
+
+    response = client.post(
+        ROUTE.removesuffix("/delivery") + "/documents",
+        data={"base_revision": revision},
+        files={"file": ("renamed-buyer-order.pdf", pdf, "application/pdf")},
+    )
+    assert response.status_code == 409, response.text
+    error = response.json()["error"]
+    assert error["code"] == "duplicate_document"
+    assert error["details"] == {"document_id": str(document_id), "review_state": review_state}
+    with sessions() as db:
+        assert db.get(Deal, SYNTHETIC_DEAL_ID).revision == revision
+        assert db.get(EvidenceDocument, document_id).review_state == review_state

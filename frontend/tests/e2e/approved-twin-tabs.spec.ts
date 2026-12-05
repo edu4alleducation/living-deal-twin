@@ -532,3 +532,41 @@ for (const freightCharge of [null, "1850", "0"] as const) {
     await expect(table).not.toContainText("EUR 1,600.00");
   });
 }
+
+test("reuploading selects the existing acceptance PDF and refreshes the date for the selected file", async ({ page }) => {
+  const { delivery } = await scenario(page, "quotation");
+  delivery.phase = "awaiting_buyer";
+  delivery.blockers = [];
+  delivery.screening_hold = false;
+  delivery.record.quote = receipt(1, "09:00", "已批准报价");
+  const original = "10000000-0000-4000-8000-000000000010";
+  const replacement = "10000000-0000-4000-8000-000000000011";
+  await page.route(`**/deals/${dealId}/documents`, route => {
+    const revised = route.request().postDataBuffer()?.includes('filename="revised.pdf"');
+    return route.fulfill({
+      status: 409,
+      headers: { "x-data-source": "backend" },
+      json: { error: { code: "duplicate_document", message: "This PDF is already attached to the case",
+        details: { document_id: revised ? replacement : original, review_state: revised ? "accepted" : "pending" } } },
+    });
+  });
+  await page.route("**/documents/*/buyer-acceptance-date", route => route.fulfill({
+    json: { accepted_on: route.request().url().includes(replacement) ? "2026-12-05" : "2026-12-03" },
+  }));
+  await page.goto(`/twins/${dealId}?view=buyer`);
+  const filePicker = page.getByLabel("上传接受确认文件", { exact: true });
+  const dateField = page.getByLabel("买方确认日期");
+  const upload = (name: string) => filePicker.setInputFiles({
+    name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await upload("original.pdf");
+  await expect(dateField).toHaveValue("2026-12-03");
+  await expect(page.getByText("已上传 · 待复核")).toBeVisible();
+  await upload("revised.pdf");
+  await expect(dateField).toHaveValue("2026-12-05");
+  await expect(page.getByText("本商机文件 · 已审核")).toBeVisible();
+  await expect(page.getByText("original.pdf")).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText("revised.pdf")).toBeVisible();
+  await expect(dateField).toHaveValue("2026-12-05");
+});
