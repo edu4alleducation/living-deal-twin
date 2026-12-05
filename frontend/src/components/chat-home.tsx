@@ -190,7 +190,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     router.push(`/?chat=${encodeURIComponent(chat.id)}`, { scroll: false });
   }
 
-  return <div className={styles.page} data-drawer-open={drawerOpen}
+  return <div className={styles.page} data-deal-chat={dealId ? "" : undefined} data-drawer-open={drawerOpen}
     onKeyDown={event => {
       if (event.key === "Escape" && drawerOpen && !renameTarget && !overviewOpen) {
         event.preventDefault();

@@ -8,8 +8,7 @@ import { ApiError, productApi } from "@/lib/product-api/client";
 import { activeAgentChat, agentChatPositions, agentChatScope } from "@/lib/agent-chat-memory";
 import type { components } from "@/lib/generated/api";
 import type { DealDetail, Evidence, Requirement, RequirementReview } from "@/lib/product-api/types";
-import { ChatMascot } from "./chat-mascot";
-import { GuidedDealReply } from "./guided-deal-reply";
+import { DealChatMascotSlot, GuidedDealReply, MessageAuthor } from "./guided-deal-reply";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { DealChatWorkflow, type ChatWorkflowStage } from "./deal-chat-workflow";
 import { ChatDeliveryActions } from "./chat-delivery-actions";
@@ -95,13 +94,6 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
           findingId ? `?finding=${encodeURIComponent(findingId)}` : section ? "?view=delivery" : ""}`)} />
     </aside>}
   </Chat.Provider>;
-}
-
-function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; slot?: number | null; deal: boolean }) {
-  return <div className={styles.messageAuthor}>
-    {assistant && (!deal || slot != null) && <ChatMascot slot={slot} size={26} />}
-    {assistant ? "知球" : "你"}
-  </div>;
 }
 
 function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding, children }: {
@@ -270,7 +262,6 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [openingAttempt, setOpeningAttempt] = useState(0);
   const speech = useRef<SpeechInput | null>(null);
   const upload = useRef<HTMLInputElement>(null);
-  const bottom = useRef<HTMLDivElement>(null);
   const history = useRef<HTMLDivElement>(null);
   const request = useRef<string | null>(null);
   const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
@@ -341,7 +332,14 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const proofDate = proofEvent?.details?.buyer_proof_accepted_on;
   const incomingProof = typeof proofId === "string" ? { id: proofId, acceptedOn: typeof proofDate === "string" ? proofDate : null } : undefined;
   const showWorkflowReply = useCallback(() => {
-    requestAnimationFrame(() => Array.from(history.current?.querySelectorAll('[data-guided-latest="true"]') ?? []).at(-1)?.scrollIntoView({ block: "start" }));
+    requestAnimationFrame(() => {
+      const transcript = history.current;
+      const reply = transcript?.querySelectorAll('[data-guided-latest="true"]');
+      const latest = reply?.item(reply.length - 1);
+      if (transcript && latest) {
+        transcript.scrollTop += latest.getBoundingClientRect().top - transcript.getBoundingClientRect().top;
+      }
+    });
   }, []);
   const workflowChanged = () => {
     if (threadId) void productApi.getConversation(threadId).then(result => {
@@ -555,7 +553,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     else if (position > latest.current || (replying && !wasReplying.current)) {
       const details = feed?.items.at(-1)?.details;
       if (inlineWorkflow && (details?.workflow_step || details?.quote_preview || details?.buyer_proof_document_id)) showWorkflowReply();
-      else bottom.current?.scrollIntoView({ block: "nearest" });
+      else if (history.current) history.current.scrollTop = history.current.scrollHeight;
     }
     latest.current = position;
     wasReplying.current = replying;
@@ -875,20 +873,21 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       })}
       {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
       {!stageReply && stageActions}
-      {inlineWorkflow && workflowFooter && dealId && <DealChatWorkflow dealId={dealId} state={deliveryState}
-        footer={workflowFooter} initialStage={initialWorkflowStage} initialRelease={releaseNumber}
-        onSelectRelease={selected => { request.current = null; setBatch({ initial: initialDeliveryRelease, selected }); }}
-        preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} onShowReply={showWorkflowReply} />}
+      <DealChatMascotSlot.Provider value={feed?.mascot_slot}>
+        {inlineWorkflow && workflowFooter && dealId && <DealChatWorkflow dealId={dealId} state={deliveryState}
+          footer={workflowFooter} initialStage={initialWorkflowStage} initialRelease={releaseNumber}
+          onSelectRelease={selected => { request.current = null; setBatch({ initial: initialDeliveryRelease, selected }); }}
+          preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} onShowReply={showWorkflowReply} />}
 
-      {inlineWorkflow && selectedTaskPanel && <div className={styles.workflowCard}>
-        <GuidedDealReply title="请处理这项核验">{selectedTaskPanel}</GuidedDealReply>
-      </div>}
+        {inlineWorkflow && selectedTaskPanel && <div className={styles.workflowCard}>
+          <GuidedDealReply title="请处理这项核验">{selectedTaskPanel}</GuidedDealReply>
+        </div>}
+      </DealChatMascotSlot.Provider>
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
         <MessageAuthor assistant slot={feed?.mascot_slot} deal={Boolean(dealId)} />
         <div className={`${styles.reply} ${styles.typing}`} aria-hidden="true"><i /><i /><i /></div>
       </div>}
-      <div ref={bottom} />
     </div>
     {error && <div className={styles.error} role="alert">{error}{!fresh && !feed &&
       <button type="button" onClick={() => setOpeningAttempt(value => value + 1)}>重试</button>}</div>}

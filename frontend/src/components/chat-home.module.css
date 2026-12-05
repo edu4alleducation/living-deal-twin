@@ -337,3 +337,7 @@
 }
 .titleForm { display: grid; gap: .8rem; }
 .dialogActions { display: flex; gap: .55rem; justify-content: flex-end; }
+
+.page[data-deal-chat] { flex: 1 1 0; min-height: 0; }
+.page[data-deal-chat] .toolbar { flex-shrink: 0; }
+.page[data-deal-chat] .chat { min-height: 0; }

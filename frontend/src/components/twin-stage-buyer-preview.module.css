@@ -971,7 +971,7 @@
 .preview[data-chat] { height: auto; }
 .preview[data-chat] .layout { grid-template-columns: minmax(0, 1fr); overflow: visible; }
 
-.guidedForm { display: grid; gap: .85rem; }
+.guidedForm { display: grid; }
 .guidedQuote { margin-top: .7rem; }
 .guidedQuote > summary { cursor: pointer; color: #b9dcf7; }
 .guidedReturn { margin-top: .65rem; display: flex; flex-wrap: wrap; gap: .55rem; }

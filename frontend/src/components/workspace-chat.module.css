@@ -34,18 +34,19 @@
 }
 .panel button:disabled, .homeConversation button:disabled { opacity: .5; cursor: default; }
 .history {
+  --message-separation: 1.1rem;
   flex: 1;
+  min-height: 0;
   overflow: auto;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 1.1rem;
+  gap: var(--message-separation);
   padding: .8rem 1rem;
 }
+.message, .guidedReply { display: grid; gap: .35rem; }
 .message {
-  display: grid;
   justify-items: start;
-  gap: .35rem;
   width: fit-content;
   max-width: min(94%, 42rem);
   min-width: 0;
@@ -358,6 +359,8 @@ a.messageFile {
   gap: .55rem;
 }
 
+[data-deal-chat] .homeConversation { max-height: none; }
+[data-deal-chat] .homeConversation > :not(.history) { flex-shrink: 0; }
 .homeConversation[data-empty="true"] { padding-bottom: clamp(1.6rem, 12vh, 7rem); }
 .homeConversation .scope { padding: .3rem 0; }
 .homeConversation .scope a { color: #a9d2ff; }
@@ -481,7 +484,7 @@ a.messageFile {
 .workflowCard { width: 100%; min-width: 0; }
 
 .guidedReply { min-width: 0; }
-.guidedReply + .guidedReply { margin-top: .9rem; }
+.guidedReply + .guidedReply { margin-top: var(--message-separation, 1.1rem); }
 .guidedBubble {
   padding: clamp(.75rem, 2vw, 1.2rem);
   border: 1px solid #39536c;

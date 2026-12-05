@@ -571,6 +571,57 @@ test("reuploading selects the existing acceptance PDF and refreshes the date for
   await expect(dateField).toHaveValue("2026-12-05");
 });
 
+test("a long deal chat keeps the page and composer fixed while history scrolls", async ({ page }) => {
+  const { delivery } = await scenario(page, "quotation");
+  delivery.phase = "awaiting_buyer";
+  delivery.record.quote = receipt(1, "09:00", "已批准报价");
+  const conversationId = "10000000-0000-4000-8000-000000000125";
+  const feed = {
+    id: conversationId, deal_id: dealId, next_cursor: null, mascot_slot: 0,
+    items: Array.from({ length: 50 }, (_, index) => ({
+      position: index + 1, role: "assistant", channel: "web", pending: false,
+      content: `第 ${index + 1} 条核验记录`, details: {}, created_at: at(1, "12:00"),
+    })),
+  };
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/chat/conversations/${conversationId}`, route => route.fulfill({ json: feed }));
+  await page.goto(`/?deal=${dealId}`);
+
+  const heading = page.getByRole("heading", { name: "请上传买方签署的文件" });
+  const toolbar = page.locator('[aria-label="首页对话工具栏"]');
+  const composer = page.getByRole("group", { name: "消息编辑器" });
+  const history = page.locator('[aria-label="聊天记录"]');
+  await expect(heading).toBeInViewport();
+  const regular = history.getByRole("article").filter({ hasText: "第 50 条核验记录" });
+  const guided = history.getByRole("article", { name: "请上传买方签署的文件" });
+  expect(await guided.locator("svg path").first().getAttribute("fill")).toBe(
+    await regular.locator("svg path").first().getAttribute("fill"),
+  );
+  const authorGap = (reply: Element) =>
+    reply.children[1].getBoundingClientRect().top - reply.children[0].getBoundingClientRect().bottom;
+  expect(await guided.evaluate(authorGap)).toBe(await regular.evaluate(authorGap));
+  await expect(toolbar).toBeInViewport({ ratio: 1 });
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  await expect.poll(() => page.evaluate(() => {
+    const root = document.scrollingElement!;
+    return { scrollTop: root.scrollTop, overflow: root.scrollHeight - root.clientHeight };
+  })).toEqual({ scrollTop: 0, overflow: 0 });
+  await history.evaluate(element => { element.scrollTop = 0; });
+  await expect(page.getByText("第 1 条核验记录", { exact: true })).toBeInViewport();
+  const composerBefore = await composer.boundingBox();
+  await history.hover();
+  await page.mouse.wheel(0, 2500);
+  await expect.poll(() => history.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(() => composer.boundingBox()).toEqual(composerBefore);
+  await expect(toolbar).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+
+  await page.setViewportSize({ width: 390, height: 700 });
+  await expect(composer).toBeInViewport({ ratio: 1 });
+  await expect(toolbar).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollHeight)).toBe(700);
+});
+
 for (const withFreight of [false, true]) {
 test(`deal chat guides verification through completion ${withFreight ? "with freight" : "without freight"}`, async ({ page }) => {
   const { deal, delivery } = await scenario(page, "quotation");

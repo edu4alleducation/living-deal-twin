@@ -618,3 +618,19 @@ a.signal-card:hover {
 @media (min-width: 861px) and (max-height: 740px) {
   .signal-app[data-page="/"] > .signal-main { padding-block: 1rem; }
 }
+
+/* Deal chat keeps its toolbar and composer in view while the transcript scrolls. */
+.signal-app[data-page="/"]:has([data-deal-chat]) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  overflow: clip;
+}
+.signal-app[data-page="/"]:has([data-deal-chat]) > .signal-main,
+.signal-app[data-page="/"]:has([data-deal-chat]) > .signal-main > .motion-page-cohort {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}
