@@ -65,8 +65,6 @@ def render(issue: DispatchIssue, kind: DocumentKind, *, logo: bytes | None = Non
         p(f"{'Packing list no.' if packing else 'Invoice no.'} {ref}", strong),
         p(f"Issue date: {issue.issued_on.isoformat()}", small),
     ]
-    if issue.provisional:
-        story.append(p("Draft for verification", strong))
     control = [
         ("Seller / exporter", f"{issue.seller}\n{shipment.seller_address}"),
         ("Buyer / bill to", issue.buyer + (f"\n{shipment.buyer_address}" if shipment.buyer_address else "")),

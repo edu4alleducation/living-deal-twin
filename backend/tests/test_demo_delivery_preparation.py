@@ -28,9 +28,13 @@ def test_seeded_preparation_uses_real_pdf_generator_and_distinct_release_quantit
     le_havre = seed("LP-26-063")
     assert "265 gpm at 110 psi" in le_havre.inspection_checklist.items[0].instruction
     first = le_havre.dispatch_issues[0]
-    assert "14,800.00" in text(render(first, "invoice"))
+    invoice = text(render(first, "invoice"))
+    assert "14,800.00" in invoice
     packing = text(render(first, "packing-list"))
     assert "LP26063-SK01" in packing and "LP26063-CR02" in packing
+    for document in (invoice, packing):
+        assert "draft" not in document.casefold()
+        assert "demo" not in document.casefold()
 
     singapore = seed("TC-26-087", completed=True)
     for release in singapore.releases:
