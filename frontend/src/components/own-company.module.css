@@ -75,7 +75,6 @@
   display: grid;
   width: 8.25rem;
   min-width: 0;
-  gap: 0.4rem;
   justify-items: start;
 }
 
@@ -96,12 +95,25 @@
   object-fit: contain;
 }
 
-.quoteLogoButton:global(.product-button)[data-tone="quiet"] {
-  min-height: 1.85rem;
-  max-width: 100%;
-  box-shadow: none;
-  font-size: 0.75rem;
-  padding: 0.25rem 0.55rem;
+.quoteLogoEditor {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.8rem 1rem;
+  flex-wrap: wrap;
+  padding-block: 0.15rem 1rem;
+}
+
+.quoteLogoControls {
+  display: grid;
+  min-width: 0;
+  gap: 0.35rem;
+  color: var(--company-muted);
+  font-size: 0.875rem;
+}
+
+.quoteLogoFilename {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .mastheadContent {

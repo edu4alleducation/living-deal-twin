@@ -16,7 +16,6 @@ import { ApiError, invalidateApiRead, peekApiRead, productApi } from "@/lib/prod
 import type { Claim, ClaimValue, CompanyDetail, DocumentSummary, Evidence, Job, Knowledge, ProductSummary, VersionedSubject } from "@/lib/product-api/types";
 import { useApiReadVersion } from "@/lib/use-api-read-version";
 import { Button, EmptyState, ErrorState, fieldClass, formatDate, Icon, LoadingBlock, StatusPill } from "@/components/ui";
-import { CompanyQuoteLogo } from "@/components/company-quote-settings";
 import { OwnCompanyProfile } from "@/components/own-company-profile";
 import { FilesWorkspace } from "@/app/files/workspace";
 
@@ -281,8 +280,7 @@ function CompanyOverview() {
 
       <div className={companyStyles.companyFrame}>
         <OwnCompanyProfile key={manufacturer.id} manufacturer={manufacturer} company={companyDetails}
-          canEdit={canEditCompany} onSaved={loadKnowledge} logo={sessionState.source === "backend" ?
-            <CompanyQuoteLogo companyId={manufacturer.id} canEdit={canEditCompany} /> : undefined} />
+          canEdit={canEditCompany} onSaved={loadKnowledge} showQuoteLogo={sessionState.source === "backend"} />
         <section className={companyStyles.catalogue} aria-label="公司产品与文件">
           <div className={companyStyles.tabs} role="tablist" aria-label="公司资料">
             {(Object.entries(companyTabs) as [CompanyTab, string][]).map(([value, label]) => (

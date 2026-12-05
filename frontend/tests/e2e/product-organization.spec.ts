@@ -352,8 +352,9 @@ test("the company masthead retains populated contact fields and the complete sea
     { code: "CN", names: ["China", "中国大陆"], currency: "CNY", prices: { "DT-96": 18000 } },
   ];
   let savedPrice: string | undefined;
+  let logoSaved = false;
   const catalogue = () => ({
-    revision: savedPrice ? "1" : "0", seeded: true, has_logo: true, default_logo: true, markets,
+    revision: logoSaved ? "2" : savedPrice ? "1" : "0", seeded: true, has_logo: true, default_logo: !logoSaved, markets,
     products: products.map(product => ({
       id: product.id, sku: product.sku, name: product.name,
       overrides: product.sku === "DT-96" && savedPrice ? { DE: { currency: "EUR", unit_price: savedPrice } } : {},
@@ -363,6 +364,16 @@ test("the company masthead retains populated contact fields and the complete sea
   await page.route(`**/api/v1/companies/${company.id}/quote-catalogue/logo?*`, route => route.fulfill({
     path: path.resolve(process.cwd(), "../backend/app/data/quotation/hualan-logo.png"), contentType: "image/png",
   }));
+  await page.route(`**/api/v1/companies/${company.id}/quote-catalogue/logo`, route => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().postData()).toContain("replacement.png");
+    logoSaved = true;
+    return route.fulfill({ json: catalogue() });
+  });
+  await page.route(`**/api/v1/workspace/records/company/${company.id}`, route => route.fulfill({ json: {
+    id: company.id, revision: 1, name: company.legal_name, jurisdiction: company.jurisdiction,
+    description: company.description, fields: {}, files: [], sources: [],
+  } }));
   await page.route(`**/api/v1/companies/${company.id}/quote-catalogue/price`, route => {
     expect(route.request().method()).toBe("PUT");
     expect(route.request().postDataJSON()).toEqual({
@@ -387,6 +398,7 @@ test("the company masthead retains populated contact fields and the complete sea
   const logo = profile.getByRole("img", { name: "公司标志" });
   const companyName = profile.getByRole("heading", { name: company.legal_name, exact: true });
   await expect(logo).toBeVisible();
+  await expect(profile.getByRole("button", { name: /更换标志|选择图片|上传标志/ })).toHaveCount(0);
   const logoEdge = await logo.boundingBox();
   const nameEdge = await companyName.boundingBox();
   expect(logoEdge!.x + logoEdge!.width).toBeLessThan(nameEdge!.x);
@@ -424,6 +436,9 @@ test("the company masthead retains populated contact fields and the complete sea
   const editor = page.getByRole("dialog", { name: "编辑 DT-96", exact: true });
   await expect(editor.getByRole("textbox", { name: "产品名称", exact: true })).toHaveValue("工业离心泵");
   await expect(editor.getByRole("textbox", { name: "产品型号", exact: true })).toHaveValue("DT-96");
+  const modelBox = await editor.getByRole("textbox", { name: "产品型号", exact: true }).boundingBox();
+  const capabilityBox = await editor.getByRole("textbox", { name: "产品能力", exact: true }).boundingBox();
+  expect(capabilityBox!.y).toBeGreaterThan(modelBox!.y);
   await editor.getByRole("tab", { name: "产品资料" }).press("ArrowRight");
   const pricing = editor.getByRole("tabpanel", { name: "报价价格" });
   await expect(pricing.getByRole("spinbutton", { name: "单价" })).toHaveValue("2400");
@@ -451,5 +466,17 @@ test("the company masthead retains populated contact fields and the complete sea
     await expect(panel.getByRole("link", { name: /产品详情$/ })).toHaveCount(6);
     await page.screenshot({ path: testInfo.outputPath(`company-complete-profile-${width}.png`), fullPage: true, animations: "disabled" });
   }
+  await profile.getByRole("button", { name: "编辑公司资料", exact: true }).click();
+  await expect(profile.getByRole("button", { name: "选择图片", exact: true })).toBeVisible();
+  await profile.getByLabel("上传公司标志").setInputFiles({
+    name: "replacement.png", mimeType: "image/png", buffer: Buffer.from("mock upload"),
+  });
+  await expect(profile.getByText("replacement.png", { exact: true })).toBeVisible();
+  expect(logoSaved).toBe(false);
+  await profile.getByRole("button", { name: "保存标志", exact: true }).click();
+  await expect(profile.getByRole("status")).toHaveText("公司标志已保存");
+  await profile.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(logo).toHaveAttribute("src", /v=2$/);
+  await expect(profile.getByRole("button", { name: "选择图片", exact: true })).toHaveCount(0);
   expect(pageErrors).toEqual([]);
 });

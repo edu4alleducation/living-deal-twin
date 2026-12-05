@@ -1,7 +1,8 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent } from "react";
 
+import { CompanyQuoteLogo } from "@/components/company-quote-settings";
 import { Dropdown } from "@/components/dropdown";
 import { Button, Icon } from "@/components/ui";
 import { RegionLabel } from "@/components/region-label";
@@ -69,16 +70,17 @@ function IdentifierList({ identifiers }: { identifiers: CompanyDetail["identifie
   </div>;
 }
 
-export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved, logo }: {
+export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved, showQuoteLogo }: {
   manufacturer: CompanySummary;
   company: CompanyDetail | null;
   canEdit: boolean;
-  logo?: ReactNode;
+  showQuoteLogo: boolean;
   onSaved: () => Promise<void>;
 }) {
   const [edit, setEdit] = useState<{ record: WorkspaceRecord; initial: Draft; draft: Draft } | null>(null);
   const [saved, setSaved] = useState<{ previous: CompanySummary; values: Draft } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [logoBusy, setLogoBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const values = edit?.draft ?? (saved?.previous === manufacturer ? saved.values : profileValues(manufacturer));
   const selectedIndustries = industryValues(values.industry);
@@ -105,7 +107,7 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved, log
 
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!edit || !canEdit || busy) return;
+    if (!edit || !canEdit || busy || logoBusy) return;
     const { record, initial, draft } = edit;
     const changed = profileFields.filter(field => draft[field].trim() !== initial[field].trim());
     const fields = Object.fromEntries(changed.filter(field => draft[field].trim()).map(field => [field, draft[field].trim()]));
@@ -155,7 +157,8 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved, log
   return <aside className={styles.profileCard} aria-label="公司档案">
     {!edit ? <>
       <div className={styles.masthead}>
-        {logo ?? <div className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={40} stroke={1.35} /></div>}
+        {showQuoteLogo ? <CompanyQuoteLogo companyId={manufacturer.id} />
+          : <div className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={40} stroke={1.35} /></div>}
         <div className={styles.mastheadContent}>
           <div className={styles.companyIdentity}>
             <h2 className={styles.companyName}>{values.name || "未命名公司"}</h2>
@@ -186,8 +189,9 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved, log
     </> : <form onSubmit={save} className={styles.profileForm}>
       <div className={styles.editFormHeader}>
         <div><h3>编辑公司资料</h3><p>更新公司名称、简介与可选联系信息。</p></div>
-        <Button type="button" tone="quiet" className={styles.quietButton} disabled={busy} onClick={() => { setEdit(null); setError(null); }}>取消</Button>
+        <Button type="button" tone="quiet" className={styles.quietButton} disabled={busy || logoBusy} onClick={() => { setEdit(null); setError(null); }}>取消</Button>
       </div>
+      {showQuoteLogo && <CompanyQuoteLogo companyId={manufacturer.id} editing disabled={busy} onBusyChange={setLogoBusy} />}
       <fieldset disabled={busy} className={styles.fields}>
         <div className={styles.field}>
           <label htmlFor="company-name">公司名称</label>
@@ -249,7 +253,7 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved, log
       {company?.identifiers.length ? <IdentifierList identifiers={company.identifiers} /> : null}
       {error ? <p role="alert" className={styles.formError}>{error}</p> : null}
       <div className={styles.formActions}>
-        <Button type="submit" className={styles.primaryButton} disabled={busy || !values.name.trim()}>{busy ? "正在保存…" : "保存"}</Button>
+        <Button type="submit" className={styles.primaryButton} disabled={busy || logoBusy || !values.name.trim()}>{busy ? "正在保存…" : "保存"}</Button>
       </div>
     </form>}
   </aside>;

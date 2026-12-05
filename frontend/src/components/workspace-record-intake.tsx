@@ -304,7 +304,7 @@ function RecordIntake({ kind, label, recordId, manufacturerId, ourCompany, onSav
         }}>从本次复核移除文件</Button>
       </div>)}
       <form className={styles.panel} onSubmit={(event) => { void confirm(event); }}>
-        <div className={styles.grid}>
+        <div className={productEdit ? `${styles.grid} ${styles.productGrid}` : styles.grid}>
           {fieldsByKind[kind].map((field, index) => <label key={field} className={styles.field}>
             <span>{labels[field]}{citations[field] ? " · 已引用 PDF" : ""}</span>
             <input className={fieldClass()} value={values[field] ?? ""} disabled={busy || priceBusy} required={index === 0 || (product && index === 1)}

@@ -147,3 +147,17 @@
 .compactReview > .review {
   flex-basis: 100%;
 }
+
+.productGrid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.productGrid > :last-child {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 32rem) {
+  .productGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

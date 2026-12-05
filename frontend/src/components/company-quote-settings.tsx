@@ -27,40 +27,63 @@ function useCatalogue(companyId: string) {
   return { data, setData, error, setError, retry: () => { setError(""); setAttempt(value => value+1); } };
 }
 
-export function CompanyQuoteLogo({ companyId, canEdit }: { companyId: string; canEdit: boolean }) {
+export function CompanyQuoteLogo({ companyId, editing = false, disabled = false, onBusyChange }: {
+  companyId: string;
+  editing?: boolean;
+  disabled?: boolean;
+  onBusyChange?: (busy: boolean) => void;
+}) {
   const { data, setData, error, setError, retry } = useCatalogue(companyId);
   const input = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
 
-  async function upload(file: File) {
-    if (!data || !canEdit || busy) return;
+  async function upload() {
+    if (!data || !file || busy || disabled) return;
     setBusy(true);
+    onBusyChange?.(true);
     setError("");
     try {
       const current = await productApi.getQuoteCatalogue(companyId);
       setData(await productApi.saveQuoteLogo(companyId, current.revision, file));
+      setFile(null);
+      setSaved(true);
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "暂时无法保存公司标志。");
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   }
 
-  return <section className={styles.quoteLogo} aria-label="公司标志">
-    {data?.has_logo ? <div className={styles.quoteLogoImage}>
-      {/* eslint-disable-next-line @next/next/no-img-element -- The workspace image is private and must bypass shared image caching. */}
-      <img src={`/api/v1/companies/${companyId}/quote-catalogue/logo?v=${encodeURIComponent(data.revision)}`}
-        alt="公司标志" />
-    </div> : <div className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={32} /></div>}
-    {data && canEdit ? <div>
-      <Button type="button" tone="quiet" className={styles.quoteLogoButton} disabled={busy} onClick={() => input.current?.click()}>{busy ? "保存中…" : data.has_logo ? "更换标志" : "上传标志"}</Button>
+  const preview = data?.has_logo ? <div className={styles.quoteLogoImage}>
+    {/* eslint-disable-next-line @next/next/no-img-element -- The workspace image is private and must bypass shared image caching. */}
+    <img src={`/api/v1/companies/${companyId}/quote-catalogue/logo?v=${encodeURIComponent(data.revision)}`} alt="公司标志" />
+  </div> : <div className={styles.companyIcon} aria-hidden="true"><Icon name="building" size={32} /></div>;
+
+  return <section className={editing ? styles.quoteLogoEditor : styles.quoteLogo} aria-label="公司标志">
+    {editing ? <div className={styles.quoteLogo}>{preview}</div> : preview}
+    {editing && <div className={styles.quoteLogoControls}>
+      <span>公司标志</span>
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" tone="quiet" className={styles.quietButton} disabled={!data || busy || disabled}
+          onClick={() => input.current?.click()}>选择图片</Button>
+        {file && <Button type="button" className={styles.primaryButton} disabled={busy || disabled}
+          onClick={() => { void upload(); }}>{busy ? "保存中…" : "保存标志"}</Button>}
+      </div>
       <input ref={input} hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="上传公司标志" onChange={event => {
-        const file = event.target.files?.[0];
+        const selected = event.target.files?.[0];
         event.currentTarget.value = "";
-        if (file) void upload(file);
+        if (!selected) return;
+        setFile(selected);
+        setSaved(false);
+        setError("");
       }} />
-    </div> : null}
-    {error && <p role="alert" className="text-xs text-rose-200">{error} <button type="button" onClick={retry}>重试</button></p>}
+      {file && <p className={styles.quoteLogoFilename}>{file.name}</p>}
+      {saved && <p role="status" className="text-sm text-emerald-200">公司标志已保存</p>}
+      {error && <p role="alert" className="text-sm text-rose-200">{error} {!data && <button type="button" className="underline" onClick={retry}>重试</button>}</p>}
+    </div>}
   </section>;
 }
 
