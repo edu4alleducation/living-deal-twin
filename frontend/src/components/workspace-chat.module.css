@@ -137,6 +137,10 @@
 .homeConversation .orderAcceptance { padding-inline: 0; }
 .orderMilestone { color: #bfd1e4; font-size: .8125rem; margin-top: .55rem; }
 .orderAcceptance a, .orderMilestone a { color: #a9d2ff; text-decoration: underline; }
+.quoteInHistory { margin-block: .55rem; }
+.quoteInHistory summary { color: #a9d2ff; cursor: pointer; overflow-wrap: anywhere; }
+.quoteInHistory[open] summary { margin-block-end: .7rem; }
+.reply:has(.quoteInHistory[open]) { width: 100%; }
 .messageFile { display: block; }
 a.messageFile {
   width: fit-content;

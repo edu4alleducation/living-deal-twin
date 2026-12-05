@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
@@ -21,8 +21,10 @@ import styles from "./workspace-chat.module.css";
 
 const TwinDeliveryPreparation = dynamic(() => import("./twin-delivery-preparation").then(module => module.TwinDeliveryPreparation));
 const RequirementReviewForm = dynamic(() => import("./twin-detail-sections").then(module => module.RequirementReviewForm));
+const IssuedQuotePreview = dynamic(() => import("./twin-stage-quote").then(module => module.IssuedQuotePreview));
 
 type Feed = components["schemas"]["ConversationFeed"];
+type IssuedQuote = components["schemas"]["SalesIssue"];
 type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
 type SpeechInput = {
   lang: string;
@@ -43,6 +45,14 @@ const buyerRecordedTime = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
+
+function QuoteInHistory({ dealId, quote }: { dealId: string; quote: IssuedQuote }) {
+  const [open, setOpen] = useState(false);
+  return <details className={styles.quoteInHistory} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>查看已批准报价 · {quote.reference}</summary>
+    {open && <IssuedQuotePreview dealId={dealId} documents={quote.documents} />}
+  </details>;
+}
 
 function actionText(error: unknown) {
   return error instanceof ApiError ? error.message : "暂时无法完成，请重试。";
@@ -278,6 +288,44 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     ? `/api/v1/deals/${dealId}/documents/${order.confirmation_document_id}/file`
     : null;
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
+  const buyerEvent = visibleItems?.findLast(item => item.details?.delivery_event === "buyer_confirmed");
+  const issuedQuotes = delivery?.record.sales_offers ?? [];
+  const historicalQuotes = new Map<number | undefined, IssuedQuote[]>();
+  const quoteEvents = new Map<number, IssuedQuote>();
+  for (const quote of issuedQuotes) {
+    const issueEvent = visibleItems?.find(item =>
+      item.details?.delivery_event === "quote_issued" && item.details.quote_reference === quote.reference);
+    if (issueEvent) {
+      quoteEvents.set(issueEvent.position, quote);
+    } else {
+      const next = visibleItems?.find(item => Date.parse(item.created_at) >= Date.parse(quote.issued_at));
+      const position = next?.position ?? buyerEvent?.position;
+      historicalQuotes.set(position, [...(historicalQuotes.get(position) ?? []), quote]);
+    }
+  }
+  const externalQuoteId = delivery?.record.external_quote_document_id;
+  const externalQuoteEvent = externalQuoteId && visibleItems?.findLast(item =>
+    item.details?.delivery_event === "quote_issued" && item.details.quote_document_id === externalQuoteId);
+  const documentUrl = (id: string) => `/api/v1/deals/${dealId}/documents/${encodeURIComponent(id)}/file`;
+  const buyerMilestone = order && <div className={styles.orderMilestone}>
+    {order.accepted_on && <p>买方接受日期 · {order.accepted_on}</p>}
+    <p>登记时间 · {buyerRecordedTime.format(new Date(order.at))}（北京时间）</p>
+    {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">打开采购确认</a>}
+  </div>;
+  const historyAttachments = (position?: number) => {
+    const quotes = historicalQuotes.get(position);
+    const external = externalQuoteId && !externalQuoteEvent && buyerEvent?.position === position;
+    const acceptance = position === undefined && !buyerEvent && buyerMilestone;
+    if (!dealId || !feed || (!quotes?.length && !external && !acceptance)) return null;
+    return <article className={styles.message}>
+      <MessageAuthor assistant slot={feed.mascot_slot} deal />
+      <div className={styles.reply}>
+        {quotes?.map(quote => <QuoteInHistory key={quote.reference} dealId={dealId} quote={quote} />)}
+        {external && <a href={documentUrl(externalQuoteId)} target="_blank" rel="noreferrer">查看已批准报价</a>}
+        {acceptance && <><p>已登记买方接受。</p>{acceptance}</>}
+      </div>
+    </article>;
+  };
   const stageReply = visibleItems?.findLast(item => item.role === "assistant" && !item.pending);
   const [workflowFooter, setWorkflowFooter] = useState<HTMLSpanElement | null>(null);
   const inlineWorkflow = Boolean(dealId && threadId && !reportDelay && source === "backend");
@@ -756,7 +804,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const showReview = reviewTask && (reviewTradeKey
           ? delivery?.trade_reviews?.some(review => review.key === reviewTradeKey && review.document_id)
           : delivery?.packet?.items.some(check => check.label === reviewTask && check.followup_document_id));
-        return <article key={item.position} className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
+        const issuedQuote = quoteEvents.get(item.position);
+        const externalIssue = item.details?.delivery_event === "quote_issued" && typeof item.details.quote_document_id === "string"
+          ? item.details.quote_document_id : null;
+        const attachedProof = typeof item.details?.buyer_proof_document_id === "string" ? item.details.buyer_proof_document_id : null;
+        return <Fragment key={item.position}>
+        {historyAttachments(item.position)}
+        <article className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
           <MessageAuthor assistant={assistant} slot={feed.mascot_slot} deal={Boolean(dealId)} />
           <div className={item.role === "user" ? styles.mine : styles.reply}
             data-enquiry-created={assistant && item.details?.enquiry_created === true ? true : undefined}>
@@ -777,10 +831,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
                 setTask(selected);
                 messageInput.current?.focus();
               } : undefined} /> : item.content && <p>{item.content}</p>}
-            {item.details?.delivery_event === "buyer_confirmed" && order && <div className={styles.orderMilestone}>
-              {order.accepted_on && <p>买方接受日期 · {order.accepted_on}</p>}
-              <p>登记时间 · {buyerRecordedTime.format(new Date(order.at))}（北京时间）</p>
-              {confirmationUrl && <a href={confirmationUrl} target="_blank" rel="noreferrer">打开采购确认</a>}
+            {dealId && issuedQuote && <QuoteInHistory dealId={dealId} quote={issuedQuote} />}
+            {dealId && externalIssue && <div className={styles.orderMilestone}>
+              <a href={documentUrl(externalIssue)} target="_blank" rel="noreferrer">查看已批准报价</a>
+            </div>}
+            {buyerEvent === item && buyerMilestone}
+            {dealId && attachedProof && <div className={styles.orderMilestone}>
+              <a href={documentUrl(attachedProof)} target="_blank" rel="noreferrer">查看买方签署文件</a>
             </div>}
             <ReplySourceDisclosure details={item.details} linkedDeal={linkedDeal}
               candidates={item.position === discoveryChecklist?.position ? candidates : undefined} />
@@ -828,8 +885,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               {linkedDeal && <button type="button" onClick={() => onOpenDeal(linkedDeal)}>打开商机</button>}
             </div>}
           </div>
-        </article>;
+        </article>
+        </Fragment>;
       })}
+      {historyAttachments()}
       {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
       {!stageReply && stageActions}
       <DealChatMascotSlot.Provider value={feed?.mascot_slot}>

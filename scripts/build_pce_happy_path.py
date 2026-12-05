@@ -83,6 +83,28 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
             *(("Written acceptance and an order reference are required before commitments are made.",)
               if not wireless_monitoring else ()),
         )),
+        *((("Buyer scheduling requirements", (
+            "Shipment PCE-2612, two HL-F160 assemblies, DAP Meschede, Germany. All schedule times "
+            "below are Beijing time (UTC+08:00). The buyer's local time zone is Europe/Berlin.",
+            table(("Scheduling field", "Value"), (
+                ("Buyer available for factory inspection", "2026-12-07 15:00 to 16:30"),
+                ("Buyer delivery deadline", "2026-12-09 17:00"),
+            ), (2.2, 2.7)),
+        )), ("Hualan planning assumptions", (
+            "Hualan sets the inspection duration and confirms the transport plan with its carrier. "
+            "Use the following values to prepare the schedule for this rehearsal.",
+            table(("Planning field", "Value"), (
+                ("Earliest supplier inspection readiness", "2026-12-07 15:00"),
+                ("Factory inspection baseline", "60 minutes"),
+                ("Preparation after inspection", "30 minutes"),
+                ("Cargo cutoff", "2026-12-07 17:00"),
+                ("Fixed dispatch", "2026-12-07 18:00"),
+                ("Estimated transit duration", "24 hours"),
+                ("Expected arrival", "2026-12-08 18:00"),
+            ), (2.2, 2.7)),
+            "Confirm the inspection window and the carrier's actual timing before scheduling. "
+            "If the calendar slot is taken, agree a new window and adjust dispatch and arrival together.",
+        )),) if not wireless_monitoring else ()),
     ), style="buyer")
 
     write("02-Buyer-registration", "Buyer identification record", (

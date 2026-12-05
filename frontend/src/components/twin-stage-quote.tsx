@@ -148,6 +148,52 @@ function parseLayout(value: unknown, fallbackReference: string): QuoteLayout {
   return { pdf: payload.pdf, pages, reference: typeof payload.reference === "string" && payload.reference ? payload.reference : fallbackReference };
 }
 
+async function fetchQuoteLayout(dealId: string, language: string, documentId?: string, signal?: AbortSignal) {
+  const query = documentId ? `?document_id=${encodeURIComponent(documentId)}` : "";
+  const response = await fetch(`/api/v1/deals/${encodeURIComponent(dealId)}/seller-quote/preview-layout/${encodeURIComponent(language)}${query}`, {
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { Accept: "application/json" },
+    signal,
+  });
+  if (!response.ok) {
+    let message = `报价预览请求失败（${response.status}）。`;
+    try {
+      const payload = await response.json() as { error?: { message?: unknown }; message?: unknown };
+      if (typeof payload.message === "string" && payload.message) message = payload.message;
+      else if (typeof payload.error?.message === "string" && payload.error.message) message = payload.error.message;
+    } catch { /* retain status message */ }
+    throw new Error(message);
+  }
+  return parseLayout(await response.json(), "");
+}
+
+export function IssuedQuotePreview({ dealId, documents }: { dealId: string; documents: Record<string, string> }) {
+  const languages = Object.keys(documents);
+  const [language, selectLanguage] = useState(languages[0] ?? "");
+  const documentId = documents[language];
+  const [attempt, retry] = useState(0);
+  const [result, setResult] = useState<{ documentId: string; attempt: number; layout: QuoteLayout | null }>();
+  useEffect(() => {
+    if (!documentId) return;
+    const controller = new AbortController();
+    void fetchQuoteLayout(dealId, language, documentId, controller.signal).then(layout => {
+      if (!controller.signal.aborted) setResult({ documentId, attempt, layout });
+    }).catch(() => {
+      if (!controller.signal.aborted) setResult({ documentId, attempt, layout: null });
+    });
+    return () => controller.abort();
+  }, [dealId, language, documentId, attempt]);
+
+  if (!documentId) return null;
+  const current = result?.documentId === documentId && result.attempt === attempt ? result : undefined;
+  return <PreviewPanel
+    languages={languages} selectedLanguage={language} preview={current?.layout ?? null}
+    previewState={current ? current.layout ? "ready" : "error" : "loading"} previewError=""
+    previewIsCurrent downloadUrl={documentHref(dealId, documentId)} downloadName={`quotation-${language}.pdf`}
+    onSelectLanguage={selectLanguage} onRetry={() => retry(value => value + 1)} />;
+}
+
 function PartySummary({ buyer, seller, onEdit, busy }: { buyer: string; seller: string; onEdit?: () => void; busy: boolean }) {
   return <section className={styles.partySummary} data-review={Boolean(onEdit) || undefined} aria-label="报价参与方">
     <div><span>买方</span><strong>{buyer}</strong></div>
@@ -270,22 +316,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     if (generatedRevision !== undefined && getApiSource() === "backend") {
       return parseLayout(await productApi.generateSellerQuotePreview(deal.id, language, generatedRevision), "");
     }
-    const query = documentId ? `?document_id=${encodeURIComponent(documentId)}` : "";
-    const response = await fetch(`/api/v1/deals/${encodeURIComponent(deal.id)}/seller-quote/preview-layout/${encodeURIComponent(language)}${query}`, {
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    });
-    if (!response.ok) {
-      let message = `报价预览请求失败（${response.status}）。`;
-      try {
-        const payload = await response.json() as { error?: { message?: unknown }; message?: unknown };
-        if (typeof payload.message === "string" && payload.message) message = payload.message;
-        else if (typeof payload.error?.message === "string" && payload.error.message) message = payload.error.message;
-      } catch { /* retain status message */ }
-      throw new Error(message);
-    }
-    return parseLayout(await response.json(), "");
+    return fetchQuoteLayout(deal.id, language, documentId);
   }, [deal.id]);
 
   useEffect(() => {

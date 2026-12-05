@@ -10,6 +10,7 @@ from pypdf import PdfReader
 from sqlalchemy import select
 
 from app.auth import Identity
+from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import Company, Deal, DealParty, Evidence, Opportunity, Product
 from app.db.workflows import EvidenceDocument
 from app.db.workspace_files import WorkspaceFile
@@ -132,6 +133,7 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     draft = call(
         "PUT", quote_url, json={"base_revision": verified["revision"], "terms": terms}
     ).json()
+    call("POST", f"{quote_url}/preview-layout/en", json={"base_revision": draft["base_revision"]})
     for code in terms["languages"]:
         file = call("GET", f"{quote_url}/preview/{code}")
         assert file.headers["content-type"] == "application/pdf"
@@ -178,6 +180,12 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     with sessions() as db:
         company_id = db.get(Deal, SYNTHETIC_DEAL_ID).manufacturer_company_id
         product_id = db.get(Deal, SYNTHETIC_DEAL_ID).product_id
+        messages = db.scalars(select(ConversationMessage).join(Conversation).where(
+            Conversation.deal_id == SYNTHETIC_DEAL_ID,
+        )).all()
+        issued = next(message for message in messages if message.details.get("delivery_event") == "quote_issued")
+        assert issued.details["quote_reference"] == issue["reference"]
+        assert any(message.details.get("delivery_event") == "buyer_confirmed" for message in messages)
     catalogue_url = f"/api/v1/companies/{company_id}/quote-catalogue"
     catalogue = call("GET", catalogue_url).json()
     call("PUT", f"{catalogue_url}/price", json={

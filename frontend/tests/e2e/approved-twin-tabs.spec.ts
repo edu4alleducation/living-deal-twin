@@ -688,8 +688,11 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
     delivery.record.quote = receipt(1, "12:10", "已批准报价");
     delivery.record.sales_offers = [{
       number: 1, reference: "Q-PCE-R01", issued_at: at(1, "12:10"), valid_to: null, terms,
-      documents: { en: "issued-quote-en" },
+      documents: { en: "issued-quote-en", de: "issued-quote-de" },
     }];
+    if (withFreight) items.push({ position: items.length + 1, role: "assistant", channel: "web",
+      content: "报价已批准。", pending: false, created_at: at(1, "12:10"),
+      details: { delivery_event: "quote_issued", quote_reference: "Q-PCE-R01" } });
     offer.draft = null;
     offer.offers = delivery.record.sales_offers;
     return route.fulfill({ json: delivery });
@@ -707,7 +710,11 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
     expect(route.request().postDataJSON()).toMatchObject({ confirmation_document_id: proofId, accepted_on: "2026-12-01" });
     advance();
     delivery.phase = "ongoing";
-    delivery.record.order = { ...receipt(1, "13:00", "已接受"), confirmation_document_id: proofId };
+    delivery.record.order = { ...receipt(1, "13:00", "已接受"), confirmation_document_id: proofId,
+      accepted_on: "2026-12-01", quotation_document_id: "issued-quote-en" };
+    if (withFreight) items.push({ position: items.length + 1, role: "assistant", channel: "web",
+      content: "已登记买方接受。", pending: false, created_at: at(1, "13:00"),
+      details: { delivery_event: "buyer_confirmed" } });
     return route.fulfill({ json: delivery });
   });
   const assignment = { slot: original, test_end: original.end, freight, mode: "onsite" as const, lateness_seconds: 0 };
@@ -799,6 +806,16 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
   await expect(workflow.getByRole("article", { name: "交付已完成", exact: true })).toBeVisible();
   await page.reload();
   await expect(workflow.getByRole("article", { name: "交付已完成", exact: true })).toBeVisible();
+  const chatHistory = page.getByLabel("聊天记录", { exact: true });
+  await expect(chatHistory.getByText("已重新生成报价 PDF", { exact: true })).toBeVisible();
+  await expect(chatHistory.getByText("买方接受日期 · 2026-12-01", { exact: true })).toBeVisible();
+  await expect(chatHistory.getByRole("link", { name: "打开采购确认" })).toHaveAttribute("href", new RegExp(`/${proofId}/file$`));
+  await chatHistory.getByText("查看已批准报价 · Q-PCE-R01", { exact: true }).click();
+  await expect(chatHistory.getByRole("img", { name: "报价第 1 页" })).toBeVisible();
+  await expect(chatHistory.getByRole("link", { name: "下载 PDF" })).toHaveAttribute("href", /\/issued-quote-en\/file$/);
+  await chatHistory.getByRole("combobox", { name: "预览语言" }).click();
+  await chatHistory.getByRole("option", { name: "Deutsch" }).click();
+  await expect(chatHistory.getByRole("link", { name: "下载 PDF" })).toHaveAttribute("href", /\/issued-quote-de\/file$/);
   await expect(page).toHaveURL(new RegExp(`\\?deal=${dealId}$`));
 });
 }

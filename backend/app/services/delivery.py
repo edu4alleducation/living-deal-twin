@@ -1089,6 +1089,7 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
 
         thread = db.scalar(select(Conversation.id).where(
             Conversation.deal_id == deal.id, Conversation.workspace_id == deal.workspace_id,
+            Conversation.archived_at.is_(None),
         ))
         if thread:
             message = {
@@ -1120,12 +1121,26 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
             chat_url = f"/?deal={deal.id}&stage={stage}"
             if release:
                 chat_url += f"&release={release}"
+            event_details = {}
+            if kind == "delivery.buyer_confirmed":
+                event_details = {"delivery_event": "buyer_confirmed"}
+            elif kind in {"delivery.quote_approved", "delivery.sales_quote_issued"}:
+                if record.external_quote_document_id:
+                    event_details = {
+                        "delivery_event": "quote_issued",
+                        "quote_document_id": str(record.external_quote_document_id),
+                    }
+                elif record.sales_offers:
+                    event_details = {
+                        "delivery_event": "quote_issued",
+                        "quote_reference": record.sales_offers[-1].reference,
+                    }
             db.add(ConversationMessage(
                 conversation_id=thread, role="assistant", content=message,
                 request_key=f"web:delivery:{deal.revision}:{kind}",
                 details={
                     "revision": deal.revision, "workflow_step": stage,
-                    **({"delivery_event": "buyer_confirmed"} if kind == "delivery.buyer_confirmed" else {}),
+                    **event_details,
                     "sources": [{"label": "打开商机对话", "url": chat_url}],
                 },
             ))
