@@ -1,5 +1,6 @@
 # ruff: noqa: F811
 import json
+from datetime import datetime
 from uuid import uuid4
 
 from sqlalchemy import func, select
@@ -10,9 +11,33 @@ from app.db.models import Company, Deal, Membership, User
 from app.main import app
 from app.seed import SYNTHETIC_DEAL_ID
 from app.services.conversation_worker import process_one
+from app.services.sales_quote_models import SalesLine, SalesTerms
+from app.services.workspace_chat_actions import WorkspaceActionIntent
 from tests.test_api_postgres import client, test_database  # noqa: F401
 
 CHAT = "/api/v1/chat/conversations"
+
+
+def test_workspace_action_intent_carries_structured_quote_and_delivery_fields():
+    terms = SalesTerms(
+        currency="EUR",
+        lines=[SalesLine(sku="HL-F160", quantity=2, unit_price=1200)],
+        languages=["en"],
+    )
+    intent = WorkspaceActionIntent(
+        kind="delivery_actual",
+        sales_terms=terms,
+        stage="arrival",
+        outcome="received",
+        actual_at=datetime.fromisoformat("2026-12-05T09:00:00+08:00"),
+        receipt_confirmed=True,
+    )
+    assert intent.sales_terms == terms
+    assert intent.actual_at.tzinfo is not None
+    assert intent.receipt_confirmed is True
+    assert {"verify_quote", "delivery_plan", "complete_delivery"}.issubset(
+        WorkspaceActionIntent.model_json_schema()["properties"]["kind"]["enum"]
+    )
 
 
 def propose(client, test_database, thread, text, intent):

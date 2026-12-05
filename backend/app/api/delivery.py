@@ -8,7 +8,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
-from pydantic import AwareDatetime, Field
+from pydantic import AwareDatetime, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -69,17 +69,32 @@ class QuoteDecision(RevisionRequest):
 
 
 class DeliveryCompletion(RevisionRequest):
-    document_id: UUID
+    document_id: UUID | None = None
     confirmation_document_id: UUID | None = None
-    reason: str = Field(min_length=1, max_length=500)
+    reason: str = Field(default="团队已确认全部实际交付里程碑", max_length=500)
 
 
 class ActualDeliveryUpdate(RevisionRequest):
-    stage: Literal["inspection", "dispatch"]
-    outcome: Literal["passed", "failed", "dispatched"]
+    stage: Literal["inspection", "dispatch", "arrival"]
+    outcome: Literal["passed", "failed", "dispatched", "received", "issue"]
     actual_at: AwareDatetime
     release_number: int | None = Field(default=None, ge=1, le=100)
-    reason: str = Field(min_length=1, max_length=500)
+    reason: str = Field(default="", max_length=500)
+    document_id: UUID | None = None
+    receipt_confirmed: bool = False
+
+    @model_validator(mode="after")
+    def validate_stage_outcome(self):
+        expected = {
+            "inspection": {"passed", "failed"},
+            "dispatch": {"dispatched", "failed"},
+            "arrival": {"received", "issue"},
+        }
+        if self.outcome not in expected[self.stage]:
+            raise ValueError("实际结果必须与当前阶段匹配。")
+        if self.stage == "arrival" and self.outcome == "received" and not self.receipt_confirmed:
+            raise ValueError("确认已收货时必须确认签收。")
+        return self
 
 
 class RiskDecision(RevisionRequest):
@@ -111,6 +126,11 @@ class DeliveryPlanEdit(RevisionRequest):
     release_number: int | None = Field(default=None, ge=1, le=100)
     impact_token: str | None = Field(default=None, min_length=64, max_length=64)
     preview_at: AwareDatetime | None = None
+
+
+# Keep the name used by the delivery planner while preserving the existing
+# generated contract name for current clients.
+PlanInputChange = DeliveryPlanEdit
 
 
 class ReleaseScheduleSetup(RevisionRequest):
@@ -164,17 +184,12 @@ def record_delivery_actual(
     if not record.order or record.completion:
         raise APIError(409, "delivery_actual_unavailable", "只可登记履约中的订单进度。")
     plan = delivery.release_plan(record, body.release_number)
-    if (body.outcome == "dispatched") != (body.stage == "dispatch") or not body.reason.strip():
-        raise APIError(422, "invalid_delivery_actual", "请选择阶段结果并填写依据。")
-    if not delivery_execution.valid_time(record, plan, body.actual_at):
-        raise APIError(422, "invalid_delivery_actual_time", "实际时间须在买方接受后且不能晚于现在。")
-    inspection = plan.actual.get("inspection")
-    if body.stage == "dispatch" and inspection and (
-        inspection.outcome == "failed" or (inspection.actual_at and body.actual_at < inspection.actual_at)
-    ):
-        raise APIError(409, "dispatch_before_inspection", "请先记录通过的验收，再确认发运时间。")
+    if body.reason and len(body.reason) > 500:
+        raise APIError(422, "invalid_delivery_actual", "实际记录说明最多 500 字。")
     delivery_execution.record_actual(db, deal, identity, record, plan,
-                                     {body.stage: (body.actual_at, body.outcome)}, reason=body.reason.strip())
+                                     {body.stage: (body.actual_at, body.outcome, body.receipt_confirmed)},
+                                     reason=body.reason, document_id=body.document_id,
+                                     receipt_confirmed=body.receipt_confirmed)
     result = delivery.case_view(db, deal)
     db.commit()
     return result
@@ -442,6 +457,36 @@ def apply_recovery_decision(
     return schedule
 
 
+@router.post("/deals/{deal_id}/delivery/preview", response_model=delivery.SharedSchedule)
+def preview_delivery(
+    deal_id: UUID,
+    body: PlanInputChange,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+) -> delivery.SharedSchedule:
+    """Return a proposed shared schedule without persisting the input change."""
+    workspace = delivery.lock_workspace(db, identity)
+    case = lock_deal(db, identity, deal_id)
+    require_revision(case, body.base_revision)
+    record = delivery.record_for(case)
+    if record.completion:
+        raise APIError(409, "delivery_completed", "订单已交付。")
+    if not record.order or case.commercial_stage != "won":
+        raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
+    plan = delivery.release_plan(record, body.release_number)
+    if plan.inputs is None:
+        pending = delivery.case_view(db, case).exceptions
+        if pending:
+            raise APIError(409, "delivery_checks_pending", "请先完成待处理的核验事项，再安排验收。", {
+                "items": pending,
+            })
+    now = utc_now()
+    proposed_at = body.preview_at if body.preview_at and now - timedelta(minutes=10) <= body.preview_at <= now else now
+    plan.inputs = body.inputs
+    plan.automatic_from = plan.automatic_from or proposed_at
+    return delivery.schedule(db, workspace, override=(case.id, record))
+
+
 @router.put("/deals/{deal_id}/delivery", response_model=delivery.DeliveryCase)
 def update_delivery(
     deal_id: UUID,
@@ -515,6 +560,7 @@ def update_delivery(
     current_order = next((item for item in proposed.orders
                           if item.deal_id == case.id and item.release_number == body.release_number), None)
     assignment = current_order.assignment if current_order else None
+    plan.last_assignment = assignment
     if assignment:
         beijing = ZoneInfo("Asia/Shanghai")
         start = assignment.slot.start.astimezone(beijing)

@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import re
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from hashlib import sha256
 from typing import Literal
 from uuid import UUID
@@ -34,10 +35,18 @@ from app.integrations.due_diligence import market_label
 from app.services import delivery, mutations, workspace_records
 from app.services.company_knowledge import visible_partner
 from app.services.documents import parse_enquiry_pdf
+from app.services.sales_quote_models import SalesTerms
 
 ActionKind = Literal[
     "edit_deal",
     "quote_decision",
+    "verify_quote",
+    "save_seller_quote",
+    "issue_seller_quote",
+    "approve_external_quote",
+    "delivery_plan",
+    "delivery_actual",
+    "complete_delivery",
     "inspection_decision",
     "create_partner",
     "edit_partner",
@@ -78,6 +87,25 @@ class WorkspaceActionIntent(StrictModel):
     status: DealStatus | None = None
     quote_decision: QuoteAction | None = None
     inspection_decision: InspectionAction | None = None
+    # Commercial and delivery actions intentionally carry their structured input in
+    # the proposal.  Keep the short aliases accepted as well: the website planner
+    # and older clients use ``sales_terms``/``delivery_inputs`` while the API
+    # payloads call these fields ``terms``/``inputs``.
+    sales_terms: SalesTerms | None = None
+    terms: SalesTerms | None = None
+    delivery_inputs: delivery.DeliveryInputs | None = None
+    inputs: delivery.DeliveryInputs | None = None
+    accepted_on: date | None = None
+    confirmation_document_id: UUID | None = None
+    quotation_document_id: UUID | None = None
+    stage: Literal["inspection", "dispatch", "arrival"] | None = None
+    outcome: Literal["passed", "failed", "dispatched", "received", "issue"] | None = None
+    actual_at: AwareDatetime | None = None
+    release_number: int | None = Field(default=None, ge=1, le=100)
+    receipt_confirmed: bool = False
+    document_id: UUID | None = None
+    impact_token: str | None = Field(default=None, min_length=64, max_length=64)
+    preview_at: AwareDatetime | None = None
     new_start: AwareDatetime | None = None
     reason: str | None = Field(default=None, max_length=500)
 
@@ -101,15 +129,46 @@ explicit request to carry out one of these workspace actions, and leave sources 
 empty and public_topic null when you do. Use null for questions, external messages, records
 described in quoted text, read-only operations, explanations, manual deal creation, and
 hypotheticals. The current message is the only authority to make a proposal.
-If pending_workspace_action contains a question that the current message directly answers,
-you can continue that same action kind, using exact values from the new reply and the supplied
-original request. Ignore the pending action if the employee asks a different question.
+Do not use conversation history or pending_workspace_action as authority, and do not copy a
+missing value from an earlier turn. If a reply supplies only part of a pending action, leave
+the other fields null so the existing clarification flow asks for them. Ignore the pending
+action if the employee asks a different question.
 - edit_deal: change title (name), commercial_stage (evaluating, preparing_quote, negotiating,
   lost), or status (active for restore, archived for archive). Set target to the deal name
   or identifier copied verbatim, or null if the message refers to the open deal.
 - quote_decision: use quote_decision=approve_quote, confirm_buyer, or reject_deal to record
   a decision on an existing quote or deal. Copy any supplied reason exactly. Use confirm_buyer
-  only when user says the buyer has already accepted and requests that this be recorded.
+  only when the current message says the buyer has already accepted and requests that this be
+  recorded. Copy accepted_on, confirmation_document_id and quotation_document_id only when
+  they are explicitly supplied in the current message. Never create a date or document ID.
+- verify_quote: use when the employee explicitly confirms that the existing quotation checks
+  are complete. It does not save a quote or approve a buyer.
+- save_seller_quote: use when the employee explicitly asks to save an editable seller quote
+  draft. Put the exact current-message commercial terms in sales_terms (market, currency,
+  lines with SKU/quantity/unit_price, languages, validity, delivery term/place, deposit,
+  balance and notes). Do not invent prices, quantities, currency or languages; ask for missing
+  terms through the clarification flow.
+- issue_seller_quote: use only when the employee explicitly asks to issue/send the saved seller
+  quote. Do not issue merely because a draft exists.
+- approve_external_quote: use only when the employee explicitly asks to approve an uploaded
+  seller quotation and supplies its exact document_id. Never select an arbitrary document.
+- delivery_plan: use only for an explicit request to set or update actual delivery inputs.
+  Put exact current-message inputs in delivery_inputs (or inputs): ready_at, due_at,
+  test_minutes, release_minutes, freight and buyer_timezone, plus any transit_minutes,
+  buyer_available_from, buyer_available_until, cargo_cutoff or departure_at fields supported
+  by the schema. Preserve the existing freight entries when the user is not changing them.
+  Never invent dates, durations or transport values. A preview must disclose every affected
+  order move; it is not permission to skip the shared impact review.
+- delivery_actual: use only for an explicit actual milestone update, not a planned date.
+  Copy stage (inspection, dispatch or arrival), matching outcome (inspection passed/failed,
+  dispatch dispatched/failed, arrival received/issue), aware actual_at, optional reason,
+  release_number and document_id exactly from the current message. For arrival+received set
+  receipt_confirmed=true only when the current message explicitly says the complete and
+  correct shipment was received; otherwise ask for that confirmation.
+- complete_delivery: use only when the employee explicitly asks to complete the delivery.
+  Copy optional receipt document_id and reason from the current message. Never infer completion
+  because a planned date has passed; all releases need successful actual milestones and the
+  normal receipt validation still applies.
 - inspection_decision: only from an open deal. Use inspection_decision for recording actual
   buyer approval (buyer), QA schedule or video confirmation (qa_time, qa_video), buyer video
   refusal (decline_video), restoring onsite (restore_onsite), or a confirmed agreement to move
@@ -169,6 +228,15 @@ QUOTE_LABELS = {
     "confirm_buyer": "记录买方已接受报价",
     "reject_deal": "终止商机",
 }
+ACTION_LABELS = {
+    "verify_quote": "确认报价核验结果",
+    "save_seller_quote": "保存我方报价草稿",
+    "issue_seller_quote": "签发我方报价",
+    "approve_external_quote": "批准上传的我方报价",
+    "delivery_plan": "更新交付排程",
+    "delivery_actual": "记录实际交付进度",
+    "complete_delivery": "完成交付",
+}
 INSPECTION_LABELS = {
     "buyer": "记录买方同意视频验收",
     "qa_time": "确认质检档期",
@@ -178,6 +246,19 @@ INSPECTION_LABELS = {
     "decline_video": "记录买方拒绝视频验收",
 }
 BEIJING = ZoneInfo("Asia/Shanghai")
+RECEIPT_CONFIRMATION = re.compile(
+    r"(?:完整|全部|齐全|无误|正确).{0,12}(?:收到|签收|收货)|"
+    r"(?:收到|签收|收货).{0,12}(?:完整|全部|齐全|无误|正确)|"
+    r"(?:received|signed for|receipt).{0,36}(?:in full|complete|correct|without discrepancy)|"
+    r"(?:complete|correct).{0,24}(?:receipt|delivery)",
+    re.IGNORECASE,
+)
+COMPLETION_REQUEST = re.compile(
+    r"完成交付|交付完成|标记(?:订单|交付)已完成|结案|"
+    r"\b(?:complete|finish|close)\s+(?:the\s+)?(?:delivery|order)\b|"
+    r"\bmark\s+(?:the\s+)?(?:delivery|order)\s+as\s+complete\b",
+    re.IGNORECASE,
+)
 SAVE_PDF = re.compile(
     r"(?:保存到|存到|放到|上传到|加到)\s*(?:公司文件|工作区文件)"
     r"|\b(?:save|store|upload|add)\b.{0,80}\b(?:company|workspace)\s+files\b",
@@ -301,13 +382,138 @@ def _own_company(db, actor):
 
 
 def _proposal(kind, subject, body, *, target_id=None, file_snapshot=None):
+    payload = (
+        json.loads(json.dumps(body, default=_json_default))
+        if isinstance(body, dict)
+        else body.model_dump(mode="json", exclude_unset=True)
+    )
     return WorkspaceActionProposal(
         kind=kind,
         subject=subject,
-        body=body.model_dump(mode="json", exclude_unset=True),
+        body=payload,
         target_id=target_id,
         file_snapshot=file_snapshot,
     )
+
+
+def _json_default(value):
+    if isinstance(value, (datetime, date)):
+        return value.isoformat()
+    if isinstance(value, UUID):
+        return str(value)
+    raise TypeError(f"Unsupported proposal value: {type(value)!r}")
+
+
+def _sales_terms(intent: WorkspaceActionIntent) -> SalesTerms | None:
+    return intent.sales_terms or intent.terms
+
+
+def _delivery_inputs(intent: WorkspaceActionIntent) -> delivery.DeliveryInputs | None:
+    return intent.delivery_inputs or intent.inputs
+
+
+def _explicit_identifier(text: str, value: UUID | None) -> bool:
+    return value is None or str(value).casefold() in text.casefold()
+
+
+def _release_number_for_action(deal: Deal, requested: int | None) -> int | None:
+    releases = delivery.record_for(deal).releases
+    if not releases:
+        return requested
+    if requested is None:
+        if len(releases) == 1:
+            return releases[0].number
+        raise APIError(422, "action_needs_details", "请明确要操作第几批交付。")
+    if requested not in {release.number for release in releases}:
+        raise APIError(422, "action_needs_details", "请提供当前订单中存在的交付批次。")
+    return requested
+
+
+def _terms_summary(terms: SalesTerms) -> list[str]:
+    values: list[str] = []
+    if terms.currency:
+        values.append(f"币种：{terms.currency}")
+    if terms.market:
+        values.append(f"市场：{terms.market}")
+    if terms.languages:
+        values.append(f"语言：{'、'.join(terms.languages)}")
+    for line in terms.lines:
+        price = f"，单价：{line.unit_price}" if line.unit_price is not None else ""
+        values.append(f"产品：{line.sku} × {line.quantity}{price}")
+    if terms.delivery_term:
+        place = f" {terms.delivery_place}" if terms.delivery_place else ""
+        values.append(f"贸易条款：{terms.delivery_term}{place}")
+    return values
+
+
+def _slot_summary(order) -> str:
+    if order is None:
+        return "暂无排程"
+    assignment = order.assignment
+    if assignment is None:
+        return "暂无可行排程"
+    return f"{_beijing_time(assignment.slot.start)}（北京时间）"
+
+
+def _delivery_plan_preview(
+    db: Session,
+    workspace: Workspace,
+    deal: Deal,
+    inputs: delivery.DeliveryInputs,
+    release_number: int | None,
+    preview_at: datetime | None,
+) -> tuple[delivery.SharedSchedule, list[dict], str | None, datetime]:
+    """Build a schedule proposal without assigning anything to the database.
+
+    The shared scheduler is the source of truth for both the current and
+    proposed assignments.  The copied record is only an in-memory override;
+    ``delivery.schedule`` itself is read-only.  The impact token mirrors the
+    delivery API handshake so a confirmed proposal cannot silently apply a
+    stale move.
+    """
+
+    before = delivery.schedule(db, workspace)
+    record = delivery.record_for(deal).model_copy(deep=True)
+    plan = delivery.release_plan(record, release_number)
+    plan.inputs = inputs
+    now = datetime.now(UTC)
+    proposed_at = (
+        preview_at
+        if preview_at and now - timedelta(minutes=10) <= preview_at <= now
+        else now
+    )
+    plan.automatic_from = plan.automatic_from or proposed_at
+    proposed = delivery.schedule(db, workspace, override=(deal.id, record))
+    previous = {order.key: order for order in before.orders}
+    changes: list[dict] = []
+    for order in proposed.orders:
+        old = previous.get(order.key)
+        if old is None or (
+            old.assignment == order.assignment and old.infeasible_slot == order.infeasible_slot
+        ):
+            continue
+        changes.append({
+            "deal_id": str(order.deal_id),
+            "title": order.title,
+            "release_number": order.release_number,
+            "revision": old.revision,
+            "confirmed": delivery.fixed_slot(old) is not None,
+            "before": old.assignment.model_dump(mode="json") if old.assignment else None,
+            "after": order.assignment.model_dump(mode="json") if order.assignment else None,
+        })
+    affected = [change for change in changes if change["deal_id"] != str(deal.id)]
+    token = None
+    if affected:
+        token = sha256(json.dumps({
+            "revision": deal.revision,
+            "inputs": inputs.model_dump(mode="json"),
+            "release": release_number,
+            "at": proposed_at.isoformat(),
+            "changes": changes,
+            "hours": before.working_hours.model_dump(mode="json")
+            if before.working_hours else None,
+        }, sort_keys=True).encode()).hexdigest()
+    return proposed, changes, token, proposed_at
 
 
 def prepare(
@@ -317,8 +523,11 @@ def prepare(
     deal: Deal | None,
     text: str,
     intent: WorkspaceActionIntent,
+    *,
+    current_text: str | None = None,
 ) -> tuple[str, WorkspaceActionProposal]:
     mutations.require_editor(actor)
+    latest_message = text if current_text is None else current_text
     target = _ground(text, intent.target)
     destination = _ground(text, intent.destination)
     name = _ground(text, intent.name)
@@ -343,23 +552,209 @@ def prepare(
     if kind == "quote_decision":
         from app.api.delivery import QuoteDecision
 
+        if intent.target and not _ground(latest_message, intent.target):
+            raise APIError(422, "action_needs_details", "请在当前消息中说明要操作的商机名称或记录 ID。")
         row = _deal_target(db, actor, deal, target)
         if not intent.quote_decision:
             raise APIError(422, "action_needs_details", "请说明要记录的报价决定。")
         if intent.quote_decision == "reject_deal" and not reason:
             raise APIError(422, "action_needs_details", "请说明终止这笔商机的原因。")
+        current_message = latest_message
+        if not _explicit_identifier(current_message, intent.confirmation_document_id) or not _explicit_identifier(
+            current_message, intent.quotation_document_id
+        ):
+            raise APIError(422, "action_needs_details", "请在当前消息中提供准确的确认文件或报价文件 ID。")
         body = QuoteDecision(
             base_revision=row.revision,
             decision=intent.quote_decision,
             reason=reason,
+            accepted_on=intent.accepted_on,
+            confirmation_document_id=intent.confirmation_document_id,
+            quotation_document_id=intent.quotation_document_id,
         )
         values = [f"原因：{reason}"] if reason else []
+        if intent.accepted_on:
+            values.append(f"买方接受日期：{intent.accepted_on}")
+        if intent.confirmation_document_id:
+            values.append(f"买方确认文件：{intent.confirmation_document_id}")
+        if intent.quotation_document_id:
+            values.append(f"报价文件：{intent.quotation_document_id}")
         label = QUOTE_LABELS[intent.quote_decision]
         return _summary(f"{label}「{row.title}」", values), _proposal(
             kind,
             row.title,
             body,
             target_id=row.id,
+        )
+
+    if kind in {
+        "verify_quote",
+        "save_seller_quote",
+        "issue_seller_quote",
+        "approve_external_quote",
+        "delivery_plan",
+        "delivery_actual",
+        "complete_delivery",
+    }:
+        if intent.target and not _ground(latest_message, intent.target):
+            raise APIError(422, "action_needs_details", "请在当前消息中说明要操作的商机名称或记录 ID。")
+        row = _deal_target(db, actor, deal, target)
+
+        if kind == "verify_quote":
+            body = {"base_revision": row.revision}
+            return _summary(
+                f"{ACTION_LABELS[kind]}「{row.title}」",
+                ["仅确认当前已完成的报价前核验，不保存报价或确认买方。"],
+            ), _proposal(kind, row.title, body, target_id=row.id)
+
+        if kind == "save_seller_quote":
+            terms = _sales_terms(intent)
+            if terms is None:
+                raise APIError(
+                    422, "action_needs_details", "请补充报价币种、型号、数量、单价和语言。"
+                )
+            body = {"base_revision": row.revision, "terms": terms.model_dump(mode="json")}
+            return _summary(
+                f"{ACTION_LABELS[kind]}「{row.title}」",
+                _terms_summary(terms),
+            ), _proposal(kind, row.title, body, target_id=row.id)
+
+        if kind == "issue_seller_quote":
+            body = {"base_revision": row.revision}
+            return _summary(
+                f"{ACTION_LABELS[kind]}「{row.title}」",
+                ["使用当前已保存的报价草稿生成报价版本。"],
+            ), _proposal(kind, row.title, body, target_id=row.id)
+
+        if kind == "approve_external_quote":
+            if intent.document_id is None:
+                raise APIError(422, "action_needs_details", "请提供要批准的已审核报价文件 ID。")
+            if not _explicit_identifier(latest_message, intent.document_id):
+                raise APIError(422, "action_needs_details", "请在当前消息中提供准确的报价文件 ID。")
+            body = {"base_revision": row.revision, "document_id": intent.document_id}
+            return _summary(
+                f"{ACTION_LABELS[kind]}「{row.title}」",
+                [f"报价文件：{intent.document_id}"],
+            ), _proposal(kind, row.title, body, target_id=row.id)
+
+        if kind == "delivery_plan":
+            inputs = _delivery_inputs(intent)
+            if inputs is None:
+                raise APIError(
+                    422, "action_needs_details", "请补充交付条件和运输时间，才能预览排程。"
+                )
+            release_number = _release_number_for_action(row, intent.release_number)
+            proposed, changes, impact_token, proposed_at = _delivery_plan_preview(
+                db, workspace, row, inputs, release_number, intent.preview_at,
+            )
+            body = {
+                "base_revision": row.revision,
+                "inputs": inputs.model_dump(mode="json"),
+                **({"release_number": release_number} if release_number else {}),
+                **({"impact_token": impact_token} if impact_token else {}),
+                "preview_at": proposed_at,
+            }
+            values = ["排程预览（尚未保存）："]
+            current = next(
+                (order for order in proposed.orders
+                 if order.key == (row.id, release_number)),
+                None,
+            )
+            values.append(f"本订单：{_slot_summary(current)}")
+            affected = [change for change in changes if change["deal_id"] != str(row.id)]
+            if affected:
+                values.append("受影响订单：")
+                for change in affected:
+                    before = change["before"]
+                    after = change["after"]
+                    before_at = (
+                        _beijing_time(datetime.fromisoformat(before["slot"]["start"]))
+                        if before else "暂无排程"
+                    )
+                    after_at = (
+                        _beijing_time(datetime.fromisoformat(after["slot"]["start"]))
+                        if after else "暂无排程"
+                    )
+                    values.append(f"{change['title']}：{before_at} → {after_at}")
+                values.append("确认时仍会校验影响令牌；排程变化后需要重新预览。")
+            else:
+                values.append("没有发现其他订单移动。")
+            return _summary(f"{ACTION_LABELS[kind]}「{row.title}」", values), _proposal(
+                kind, row.title, body, target_id=row.id,
+            )
+
+        if kind == "delivery_actual":
+            if intent.stage is None or intent.outcome is None or intent.actual_at is None:
+                raise APIError(
+                    422, "action_needs_details", "请补充实际阶段、结果和带时区的实际时间。"
+                )
+            expected_outcomes = {
+                "inspection": {"passed", "failed"},
+                "dispatch": {"dispatched", "failed"},
+                "arrival": {"received", "issue"},
+            }
+            if intent.outcome not in expected_outcomes[intent.stage]:
+                raise APIError(
+                    422,
+                    "action_needs_details",
+                    "请匹配阶段和结果：验收通过/失败、发运已发运/失败、到货已收齐/有问题。",
+                )
+            if intent.stage == "arrival" and intent.outcome == "received":
+                if not intent.receipt_confirmed or not RECEIPT_CONFIRMATION.search(
+                    latest_message
+                ):
+                    raise APIError(
+                        422,
+                        "action_needs_details",
+                        "请明确说明货物已完整、正确收到后，再记录到货完成。",
+                    )
+            release_number = _release_number_for_action(row, intent.release_number)
+            if not _explicit_identifier(latest_message, intent.document_id):
+                raise APIError(422, "action_needs_details", "请在当前消息中提供准确的依据文件 ID。")
+            body = {
+                "base_revision": row.revision,
+                "stage": intent.stage,
+                "outcome": intent.outcome,
+                "actual_at": intent.actual_at,
+                "reason": reason or "",
+                "receipt_confirmed": intent.receipt_confirmed,
+                **({"release_number": release_number} if release_number else {}),
+                **({"document_id": intent.document_id} if intent.document_id else {}),
+            }
+            values = [
+                f"阶段：{intent.stage}",
+                f"结果：{intent.outcome}",
+                f"实际时间：{_beijing_time(intent.actual_at)}（北京时间）",
+            ]
+            if release_number:
+                values.append(f"批次：{release_number}")
+            if reason:
+                values.append(f"依据：{reason}")
+            if intent.document_id:
+                values.append(f"依据文件：{intent.document_id}")
+            return _summary(f"{ACTION_LABELS[kind]}「{row.title}」", values), _proposal(
+                kind, row.title, body, target_id=row.id,
+            )
+
+        # complete_delivery intentionally accepts no receipt document at intake:
+        # the domain completion function validates any supplied file and requires
+        # all release milestones to have succeeded.
+        if not COMPLETION_REQUEST.search(latest_message):
+            raise APIError(422, "action_needs_details", "请明确确认要完成这笔交付，而不是仅说明计划日期已到。")
+        body = {
+            "base_revision": row.revision,
+            "reason": reason or "",
+            **({"document_id": intent.document_id} if intent.document_id else {}),
+        }
+        if not _explicit_identifier(latest_message, intent.document_id):
+            raise APIError(422, "action_needs_details", "请在当前消息中提供准确的签收文件 ID。")
+        values = ["仅在各批次实际验收、发运和到货均成功并通过签收校验后完成。"]
+        if intent.document_id:
+            values.append(f"签收文件：{intent.document_id}")
+        if reason:
+            values.append(f"依据：{reason}")
+        return _summary(f"{ACTION_LABELS[kind]}「{row.title}」", values), _proposal(
+            kind, row.title, body, target_id=row.id,
         )
 
     if kind == "inspection_decision":
@@ -652,6 +1047,76 @@ def apply(
             from app.api.delivery import QuoteDecision, apply_delivery_decision
 
             apply_delivery_decision(target, QuoteDecision.model_validate(body), db, actor, settings)
+            return f"/twins/{target}?view=delivery"
+        if kind == "verify_quote" and target:
+            from app.services import sales_quotes
+
+            sales_quotes.verify_checks(db, actor, target, body["base_revision"])
+            return f"/twins/{target}?view=quote"
+        if kind == "save_seller_quote" and target:
+            from app.services import sales_quotes
+
+            sales_quotes.save_draft(
+                db,
+                actor,
+                target,
+                body["base_revision"],
+                SalesTerms.model_validate(body["terms"]),
+            )
+            return f"/twins/{target}?view=quote"
+        if kind == "issue_seller_quote" and target:
+            from app.integrations.feishu import enqueue_delivery_update
+            from app.services import sales_quotes
+
+            result, event_kind = sales_quotes.issue(db, actor, target, body["base_revision"])
+            if event_kind:
+                enqueue_delivery_update(
+                    db, settings, actor.workspace_id, target, result.revision, event_kind,
+                )
+            return f"/twins/{target}?view=quote"
+        if kind == "approve_external_quote" and target:
+            from app.integrations.feishu import enqueue_delivery_update
+            from app.services import sales_quotes
+
+            result, event_kind = sales_quotes.approve_external(
+                db, actor, target, body["base_revision"], UUID(body["document_id"]),
+            )
+            if event_kind:
+                enqueue_delivery_update(
+                    db, settings, actor.workspace_id, target, result.revision, event_kind,
+                )
+            return f"/twins/{target}?view=quote"
+        if kind == "delivery_plan" and target:
+            from app.api.delivery import DeliveryPlanEdit, update_delivery
+
+            update_delivery(
+                target,
+                DeliveryPlanEdit.model_validate(body),
+                db,
+                actor,
+                settings,
+            )
+            return f"/twins/{target}?view=delivery"
+        if kind == "delivery_actual" and target:
+            from app.api.delivery import ActualDeliveryUpdate, record_delivery_actual
+
+            record_delivery_actual(
+                target,
+                ActualDeliveryUpdate.model_validate(body),
+                db,
+                actor,
+            )
+            return f"/twins/{target}?view=delivery"
+        if kind == "complete_delivery" and target:
+            from app.api.delivery import DeliveryCompletion, complete_delivery
+
+            complete_delivery(
+                target,
+                DeliveryCompletion.model_validate(body),
+                db,
+                actor,
+                settings,
+            )
             return f"/twins/{target}?view=delivery"
         if kind == "inspection_decision" and target:
             from app.api.delivery import RecoveryDecision, apply_recovery_decision

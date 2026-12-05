@@ -510,6 +510,7 @@ def accept_pdf(
     db.flush()
     changed = _update_quantity(db, deal, evidence_id) if synthetic else None
     milestones = {}
+    actual_proposals = {}
     if deal.commercial_stage == "won":
         from app.services import delivery, delivery_execution
 
@@ -518,8 +519,16 @@ def accept_pdf(
             db, deal, record, delivery_execution.execution_lines(parsed), settings,
         )
         if milestones:
-            document.review_state = "accepted"
-            document.reviewed_by = identity.user_id
+            actual_proposals = delivery_execution.append_actual_proposals(
+                record,
+                plan,
+                milestones,
+                actor_id=identity.user_id,
+                document_id=evidence_id,
+            )
+            # Upload extraction is audit metadata only. Actual progress changes
+            # require an explicit delivery/actual confirmation.
+            deal.delivery = record.model_dump(mode="json")
     _event(
         db,
         deal,
@@ -530,15 +539,16 @@ def accept_pdf(
             "filename": safe_filename,
             **_quantity_payload(changed),
             "review_state": document.review_state,
+            **({
+                "actual_proposals": {
+                    stage: [item.model_dump(mode="json") for item in proposals]
+                    for stage, proposals in actual_proposals.items()
+                },
+                "actual_progress_recorded": False,
+            } if actual_proposals else {}),
         },
         notify=notify_feishu and changed is not None,
     )
-    if milestones:
-        delivery_execution.record_actual(
-            db, deal, identity, record, plan, milestones,
-            reason="已依据本订单文件记录" + "、".join(delivery_execution.ACTUAL_LABELS[stage] for stage in milestones),
-            document_id=evidence_id,
-        )
     return _record_job(
         db,
         deal,

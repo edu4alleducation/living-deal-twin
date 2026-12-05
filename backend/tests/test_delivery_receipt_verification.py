@@ -1,7 +1,7 @@
 """Completing an order requires evidence of actual receipt for its entire scope."""
 
 import hashlib
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid4
 
 import pytest
@@ -61,6 +61,33 @@ def start_order(db, confirmation=None, **record):
     return deal
 
 
+def confirm_actuals(deal, *, release_numbers=None, at=None):
+    """Seed explicit successful actual milestones for legacy verifier tests."""
+    at = at or datetime.fromisoformat("2026-12-10T09:00:00+08:00")
+    receipt = delivery.Receipt(actor=deal.created_by, at=at)
+    parsed = delivery.DeliveryRecord.model_validate(deal.delivery)
+    plans = parsed.releases or [parsed]
+    allowed = set(release_numbers) if release_numbers is not None else {plan.number for plan in parsed.releases}
+    if not parsed.releases:
+        allowed = {None}
+    for plan in plans:
+        if parsed.releases and plan.number not in allowed:
+            continue
+        for offset, (stage, outcome) in enumerate((
+            ("inspection", "passed"), ("dispatch", "dispatched"), ("arrival", "received")
+        )):
+            milestone = delivery.ActualMilestone(
+                actual_at=at + timedelta(minutes=offset * 10),
+                outcome=outcome,
+                receipt=receipt,
+                receipt_confirmed=stage == "arrival",
+            )
+            plan.actual[stage] = milestone
+            plan.actual_history.setdefault(stage, []).append(milestone)
+    deal.delivery = parsed.model_dump(mode="json")
+    return parsed
+
+
 @pytest.fixture
 def singapore_pdfs(tmp_path):
     pytest.importorskip("reportlab")
@@ -114,6 +141,7 @@ def test_singapore_completion_reconciles_reviewed_pdf_content(
                 ]
             ),
         )
+        confirm_actuals(deal)
         revision = deal.revision
 
     result = client.post(
@@ -134,7 +162,7 @@ def test_singapore_completion_reconciles_reviewed_pdf_content(
         assert state["revision"] == revision
 
 
-def test_complete_receipt_cannot_precede_confirmed_inspection_and_freight(
+def test_completion_does_not_wait_for_planned_inspection_or_freight(
     webhooks,
     monkeypatch,
     singapore_pdfs,
@@ -182,6 +210,7 @@ def test_complete_receipt_cannot_precede_confirmed_inspection_and_freight(
             },
         )
         consolidated = attach(db, deal, "receiving.pdf", singapore_pdfs["receipt-consolidated"])
+        confirm_actuals(deal)
         revision = deal.revision
 
     result = client.post(
@@ -192,8 +221,8 @@ def test_complete_receipt_cannot_precede_confirmed_inspection_and_freight(
             "reason": "Reviewed delivery",
         },
     )
-    assert result.status_code == 409, result.text
-    assert client.get(ROUTE).json()["phase"] == "ongoing"
+    assert result.status_code == 200, result.text
+    assert client.get(ROUTE).json()["phase"] == "completed"
 
 
 @pytest.mark.parametrize(
@@ -255,6 +284,7 @@ def test_completion_validates_buyer_reference_every_model_and_review(
             ),
             review_state=change.get("review_state", "accepted"),
         )
+        confirm_actuals(deal)
         revision = deal.revision
 
     response = client.post(
@@ -290,6 +320,7 @@ def test_tembusu_consolidated_receiving_note_closes_an_accepted_order(
         receipt_path = tmp_path / "TC-26-087-goods-receipt.pdf"
         confirmation = attach(db, deal, confirmation_path.name, confirmation_path.read_bytes())
         receipt = attach(db, deal, receipt_path.name, receipt_path.read_bytes())
+        confirm_actuals(deal, at=datetime.fromisoformat("2026-12-02T10:30:00+08:00"))
         revision = deal.revision
 
     result = client.post(
@@ -345,9 +376,13 @@ def test_actual_inspection_and_dispatch_are_matched_to_the_order(webhooks, monke
         files={"file": ("inspection-and-dispatch.pdf", _text_pdf([f"purchase order: {reference}", *baseline]), "application/pdf")},
     )
     assert result.status_code == 200, result.text
-    actual = client.get(ROUTE).json()["record"]["actual"]
-    assert actual["inspection"]["document_id"] == actual["dispatch"]["document_id"]
-    assert datetime.fromisoformat(actual["dispatch"]["actual_at"]) > datetime.fromisoformat(actual["inspection"]["actual_at"])
+    record = client.get(ROUTE).json()["record"]
+    assert record["actual"] == {}
+    proposals = record["actual_proposals"]
+    assert proposals["inspection"][0]["document_id"] == proposals["dispatch"][0]["document_id"]
+    assert datetime.fromisoformat(proposals["dispatch"][0]["actual_at"]) > datetime.fromisoformat(
+        proposals["inspection"][0]["actual_at"]
+    )
 
 
 def test_buyer_acceptance_checks_the_roles_of_optional_documents(webhooks, monkeypatch, singapore_pdfs):

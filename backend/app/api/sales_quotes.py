@@ -6,14 +6,16 @@ from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
+from app.api.schemas import StrictModel
 from app.api.workflows import RevisionRequest
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
 from app.db.models import Workspace
 from app.db.session import get_db
 from app.integrations.feishu import enqueue_delivery_update
-from app.services import delivery, sales_quotes
+from app.services import delivery, sales_quote_preview, sales_quotes
 from app.services import quote_catalogue as catalogue
+from app.services.mutations import require_revision
 from app.services.sales_quote_models import SalesOffer, SalesTerms
 
 router = APIRouter(prefix="/api/v1", tags=["seller quotations"])
@@ -25,6 +27,55 @@ class SaveSalesQuote(RevisionRequest):
 
 class ApproveExternalQuote(RevisionRequest):
     document_id: UUID
+
+
+class QuotePreviewPage(StrictModel):
+    src: str
+    width: int
+    height: int
+
+
+class QuotePreviewLayout(StrictModel):
+    pdf: str
+    pages: list[QuotePreviewPage]
+    reference: str
+
+
+@router.get("/deals/{deal_id}/seller-quote/preview-layout/{language}", response_model=QuotePreviewLayout)
+def preview_layout(
+    deal_id: UUID,
+    language: str,
+    response: Response,
+    document_id: UUID | None = None,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    deal = _get_deal(db, identity, deal_id)
+    data, reference, pdf_url = sales_quote_preview.source(db, identity, settings, deal, language, document_id)
+    return sales_quote_preview.layout(data, deal.id, language, deal.revision, reference, pdf_url, document_id)
+
+
+@router.get("/deals/{deal_id}/seller-quote/preview-page/{language}/{page}", response_class=Response)
+def preview_page(
+    deal_id: UUID,
+    language: str,
+    page: int,
+    revision: int | None = None,
+    document_id: UUID | None = None,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+):
+    deal = _get_deal(db, identity, deal_id)
+    if document_id is None and revision is not None:
+        require_revision(deal, revision)
+    data, _, _ = sales_quote_preview.source(db, identity, settings, deal, language, document_id)
+    return Response(
+        sales_quote_preview.page_png(data, page), media_type="image/png",
+        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/companies/{company_id}/quote-catalogue", response_model=catalogue.Catalogue)

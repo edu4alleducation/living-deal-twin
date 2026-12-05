@@ -348,7 +348,7 @@ def reply(
             source = f"{earlier}\n{text}".strip()
             try:
                 summary, proposal = workspace_chat_actions.prepare(
-                    db, actor, workspace, deal, source, intent,
+                    db, actor, workspace, deal, source, intent, current_text=text,
                 )
             except ValidationError:
                 return AssistantReply("变更资料的格式不正确，请核对后重新发送。")

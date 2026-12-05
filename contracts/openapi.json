@@ -201,20 +201,39 @@
             "title": "Base Revision",
             "type": "integer"
           },
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
           "outcome": {
             "enum": [
               "passed",
               "failed",
-              "dispatched"
+              "dispatched",
+              "received",
+              "issue"
             ],
             "title": "Outcome",
             "type": "string"
           },
           "reason": {
+            "default": "",
             "maxLength": 500,
-            "minLength": 1,
             "title": "Reason",
             "type": "string"
+          },
+          "receipt_confirmed": {
+            "default": false,
+            "title": "Receipt Confirmed",
+            "type": "boolean"
           },
           "release_number": {
             "anyOf": [
@@ -232,7 +251,8 @@
           "stage": {
             "enum": [
               "inspection",
-              "dispatch"
+              "dispatch",
+              "arrival"
             ],
             "title": "Stage",
             "type": "string"
@@ -242,8 +262,7 @@
           "base_revision",
           "stage",
           "outcome",
-          "actual_at",
-          "reason"
+          "actual_at"
         ],
         "title": "ActualDeliveryUpdate",
         "type": "object"
@@ -292,13 +311,19 @@
               "passed",
               "failed",
               "dispatched",
-              "received"
+              "received",
+              "issue"
             ],
             "title": "Outcome",
             "type": "string"
           },
           "receipt": {
             "$ref": "#/components/schemas/Receipt"
+          },
+          "receipt_confirmed": {
+            "default": false,
+            "title": "Receipt Confirmed",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1734,9 +1759,16 @@
             "type": "string"
           },
           "document_id": {
-            "format": "uuid",
-            "title": "Document Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
           },
           "message_id": {
             "anyOf": [
@@ -1763,8 +1795,7 @@
         },
         "required": [
           "actor",
-          "at",
-          "document_id"
+          "at"
         ],
         "title": "CompletionReceipt",
         "type": "object"
@@ -3348,21 +3379,26 @@
             "title": "Confirmation Document Id"
           },
           "document_id": {
-            "format": "uuid",
-            "title": "Document Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
           },
           "reason": {
+            "default": "团队已确认全部实际交付里程碑",
             "maxLength": 500,
-            "minLength": 1,
             "title": "Reason",
             "type": "string"
           }
         },
         "required": [
-          "base_revision",
-          "document_id",
-          "reason"
+          "base_revision"
         ],
         "title": "DeliveryCompletion",
         "type": "object"
@@ -3370,6 +3406,30 @@
       "DeliveryInputs": {
         "additionalProperties": false,
         "properties": {
+          "buyer_available_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Available From"
+          },
+          "buyer_available_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Available Until"
+          },
           "buyer_timezone": {
             "anyOf": [
               {
@@ -3382,6 +3442,30 @@
             ],
             "title": "Buyer Timezone"
           },
+          "cargo_cutoff": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cargo Cutoff"
+          },
+          "departure_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Departure At"
+          },
           "due_at": {
             "format": "date-time",
             "title": "Due At",
@@ -3392,7 +3476,6 @@
               "$ref": "#/components/schemas/Freight"
             },
             "maxItems": 4,
-            "minItems": 1,
             "title": "Freight",
             "type": "array"
           },
@@ -3413,6 +3496,19 @@
             "minimum": 1.0,
             "title": "Test Minutes",
             "type": "integer"
+          },
+          "transit_minutes": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 10080.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transit Minutes"
           }
         },
         "required": [
@@ -3505,6 +3601,40 @@
             "title": "Actual",
             "type": "object"
           },
+          "actual_history": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/ActualMilestone"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "inspection",
+                "dispatch",
+                "arrival"
+              ]
+            },
+            "title": "Actual History",
+            "type": "object"
+          },
+          "actual_proposals": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/ActualMilestone"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "inspection",
+                "dispatch",
+                "arrival"
+              ]
+            },
+            "title": "Actual Proposals",
+            "type": "object"
+          },
           "approved_findings": {
             "items": {
               "format": "uuid",
@@ -3561,6 +3691,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DeliveryInputs"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Assignment"
               },
               {
                 "type": "null"
@@ -3708,6 +3848,40 @@
             "title": "Actual",
             "type": "object"
           },
+          "actual_history": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/ActualMilestone"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "inspection",
+                "dispatch",
+                "arrival"
+              ]
+            },
+            "title": "Actual History",
+            "type": "object"
+          },
+          "actual_proposals": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/ActualMilestone"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "inspection",
+                "dispatch",
+                "arrival"
+              ]
+            },
+            "title": "Actual Proposals",
+            "type": "object"
+          },
           "automatic_from": {
             "anyOf": [
               {
@@ -3746,6 +3920,16 @@
             },
             "title": "Items",
             "type": "object"
+          },
+          "last_assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Assignment"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "number": {
             "maximum": 100.0,
@@ -7151,6 +7335,57 @@
           "evidence_ids"
         ],
         "title": "QuotePacketItem",
+        "type": "object"
+      },
+      "QuotePreviewLayout": {
+        "additionalProperties": false,
+        "properties": {
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/QuotePreviewPage"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "pdf": {
+            "title": "Pdf",
+            "type": "string"
+          },
+          "reference": {
+            "title": "Reference",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pdf",
+          "pages",
+          "reference"
+        ],
+        "title": "QuotePreviewLayout",
+        "type": "object"
+      },
+      "QuotePreviewPage": {
+        "additionalProperties": false,
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "src": {
+            "title": "Src",
+            "type": "string"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "src",
+          "width",
+          "height"
+        ],
+        "title": "QuotePreviewPage",
         "type": "object"
       },
       "Receipt": {
@@ -15721,6 +15956,108 @@
         ]
       }
     },
+    "/api/v1/deals/{deal_id}/delivery/preview": {
+      "post": {
+        "description": "Return a proposed shared schedule without persisting the input change.",
+        "operationId": "preview_delivery_api_v1_deals__deal_id__delivery_preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeliveryPlanEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SharedSchedule"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Delivery",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
     "/api/v1/deals/{deal_id}/delivery/recovery": {
       "post": {
         "operationId": "update_recovery_api_v1_deals__deal_id__delivery_recovery_post",
@@ -19503,6 +19840,258 @@
           }
         },
         "summary": "Issue Quote",
+        "tags": [
+          "seller quotations"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/seller-quote/preview-layout/{language}": {
+      "get": {
+        "operationId": "preview_layout_api_v1_deals__deal_id__seller_quote_preview_layout__language__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "language",
+            "required": true,
+            "schema": {
+              "title": "Language",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotePreviewLayout"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Layout",
+        "tags": [
+          "seller quotations"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/seller-quote/preview-page/{language}/{page}": {
+      "get": {
+        "operationId": "preview_page_api_v1_deals__deal_id__seller_quote_preview_page__language___page__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "language",
+            "required": true,
+            "schema": {
+              "title": "Language",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "page",
+            "required": true,
+            "schema": {
+              "title": "Page",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "revision",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Revision"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Page",
         "tags": [
           "seller quotations"
         ]

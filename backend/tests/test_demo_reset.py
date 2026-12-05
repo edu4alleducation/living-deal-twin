@@ -176,7 +176,7 @@ def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webho
 
     from app.services import delivery as delivery_service
     from app.db.models import Opportunity
-    from tests.test_delivery_receipt_verification import attach
+    from tests.test_delivery_receipt_verification import attach, confirm_actuals
 
     monkeypatch.setattr(
         delivery_service, "utc_now", lambda: datetime.fromisoformat("2026-12-02T10:00:00+08:00"),
@@ -196,6 +196,7 @@ def test_completed_delivery_survives_demo_reset_and_stays_off_the_schedule(webho
         }
         deal.commercial_stage = "won"
         deal.delivery = {"order": buyer_receipt}
+        confirm_actuals(deal, at=datetime.fromisoformat("2026-11-25T09:00:00+08:00"))
         evidence = db.get(Evidence, SYNTHETIC_EVIDENCE_ID)
         data = _text_pdf([
             "Goods receipt", f"Buyer: {buyer}", "Purchase order: PO-101",

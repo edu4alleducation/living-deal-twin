@@ -128,8 +128,29 @@ class DeliveryInputs(StrictModel):
     due_at: AwareDatetime
     test_minutes: int = Field(ge=1, le=1440)
     release_minutes: int = Field(default=0, ge=0, le=10080)
-    freight: list[Freight] = Field(min_length=1, max_length=4)
+    freight: list[Freight] = Field(max_length=4)
+    transit_minutes: int | None = Field(default=None, gt=0, le=10080)
+    cargo_cutoff: AwareDatetime | None = None
+    departure_at: AwareDatetime | None = None
+    buyer_available_from: AwareDatetime | None = None
+    buyer_available_until: AwareDatetime | None = None
     buyer_timezone: str | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_transport_and_availability(self):
+        if not self.freight and self.transit_minutes is None:
+            raise ValueError("请提供运输选项，或填写运输时长以生成动态运输选项。")
+        if (
+            self.buyer_available_from is not None
+            and self.buyer_available_until is not None
+            and self.buyer_available_until <= self.buyer_available_from
+        ):
+            raise ValueError("买方可用时间窗口的结束时间必须晚于开始时间。")
+        if self.cargo_cutoff is not None and self.cargo_cutoff < self.ready_at:
+            raise ValueError("截货时间不能早于备货时间。")
+        if self.departure_at is not None and self.departure_at < self.ready_at:
+            raise ValueError("固定发运时间不能早于备货时间。")
+        return self
 
     @field_validator("buyer_timezone")
     @classmethod
@@ -159,7 +180,7 @@ class BuyerAcceptanceReceipt(Receipt):
 
 
 class CompletionReceipt(Receipt):
-    document_id: UUID
+    document_id: UUID | None = None
 
 
 class RecoveryLead(StrictModel):
@@ -293,21 +314,74 @@ class ScreeningDecision(StrictModel):
     receipt: Receipt
 
 
+ActualStage = Literal["inspection", "dispatch", "arrival"]
+ActualOutcome = Literal["passed", "failed", "dispatched", "received", "issue"]
+
+
 class ActualMilestone(StrictModel):
     actual_at: AwareDatetime | None = None
     actual_date: date | None = None
-    outcome: Literal["passed", "failed", "dispatched", "received"]
+    outcome: ActualOutcome
     receipt: Receipt
     document_id: UUID | None = None
+    receipt_confirmed: bool = False
+
+
+class Assignment(StrictModel):
+    slot: TestSlot
+    test_end: AwareDatetime
+    freight: Freight
+    mode: Literal["onsite", "remote", "remote_pending", "remote_declined"]
+    lateness_seconds: int
+
+    def recovery_priority(self) -> tuple[datetime, datetime, int]:
+        return self.freight.arrival, self.test_end, self.freight.cost
 
 
 class DeliveryPlan(StrictModel):
+    last_assignment: Assignment | None = None
     automatic_from: AwareDatetime | None = None
-    actual: dict[Literal["inspection", "dispatch", "arrival"], ActualMilestone] = Field(default_factory=dict)
+    actual: dict[ActualStage, ActualMilestone] = Field(default_factory=dict)
+    actual_history: dict[ActualStage, list[ActualMilestone]] = Field(default_factory=dict)
+    actual_proposals: dict[ActualStage, list[ActualMilestone]] = Field(default_factory=dict)
     inputs: DeliveryInputs | None = None
     disruption: Disruption | None = None
     reschedules: list[Reschedule] = Field(default_factory=list)
     onsite_restorations: list[OnsiteRestoration] = Field(default_factory=list)
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_actual_history(cls, value):
+        """Upgrade legacy latest-only actuals without duplicating history entries."""
+        if not isinstance(value, dict):
+            return value
+        result = dict(value)
+        actual = dict(result.get("actual") or {})
+        raw_history = result.get("actual_history") or {}
+        history = {}
+        for stage, entries in raw_history.items():
+            parsed = []
+            for entry in entries or []:
+                milestone = ActualMilestone.model_validate(entry)
+                if milestone not in parsed:
+                    parsed.append(milestone)
+            history[stage] = parsed
+        for stage, milestone in actual.items():
+            entries = history.setdefault(stage, [])
+            if not entries:
+                entries.append(milestone)
+                continue
+            candidate = ActualMilestone.model_validate(milestone)
+            if candidate not in entries:
+                entries.append(candidate)
+            else:
+                actual[stage] = entries[-1]
+        for stage, entries in history.items():
+            if entries and stage not in actual:
+                actual[stage] = entries[-1]
+        result["actual"] = actual
+        result["actual_history"] = history
+        return result
 
 
 class DeliveryRelease(DeliveryPlan):
@@ -362,17 +436,6 @@ class DeliveryCase(StrictModel):
     trade_reviews: list[TradeReviewItem] = Field(default_factory=list)
     trade_reviewer_id: UUID | None = None
     qa_owner: str | None = None
-
-
-class Assignment(StrictModel):
-    slot: TestSlot
-    test_end: AwareDatetime
-    freight: Freight
-    mode: Literal["onsite", "remote", "remote_pending", "remote_declined"]
-    lateness_seconds: int
-
-    def recovery_priority(self) -> tuple[datetime, datetime, int]:
-        return self.freight.arrival, self.test_end, self.freight.cost
 
 
 class RecoveryWindow(StrictModel):
@@ -1007,7 +1070,8 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
         sequence=1, kind=kind, actor_id=receipt.actor, occurred_at=receipt.at,
         payload_json={
             "message_id": receipt.message_id, "summary": receipt.text or "",
-            **({"evidence_id": str(receipt.document_id)} if isinstance(receipt, CompletionReceipt) else {}),
+            **({"evidence_id": str(receipt.document_id)}
+               if isinstance(receipt, CompletionReceipt) and receipt.document_id else {}),
             **(chat_details or {}),
             **({"schedule_change": record.schedule_change} if kind == "delivery.inputs_updated"
                and record.schedule_change and record.schedule_change.get("confirmed_at") == receipt.at.isoformat() else {}),
@@ -1026,7 +1090,11 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                 "delivery.buyer_confirmed": "已登记买方接受。请填写验收与运输信息，安排交付。",
                 "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
                 "delivery.actual_recorded": "实际交付进度已记录。",
-                "delivery.completed": "已核对签收单并完成交付。",
+                "delivery.completed": (
+                    "已核对签收单并完成交付。"
+                    if isinstance(receipt, CompletionReceipt) and receipt.document_id
+                    else "已确认全部实际交付里程碑并完成交付。"
+                ),
             }[kind]
             if kind in {"delivery.buyer_confirmed", "delivery.inputs_updated"} and receipt.text:
                 message = f"{message}\n{receipt.text}"
@@ -1344,8 +1412,8 @@ def release_records(
 
 
 def complete_order(
-    db: Session, actor: Identity, deal: Deal, revision: int, document_id: UUID, reason: str,
-    *, settings: Settings, scheduled_orders: list[ScheduledOrder],
+    db: Session, actor: Identity, deal: Deal, revision: int, document_id: UUID | None, reason: str,
+    *, settings: Settings, scheduled_orders: list[ScheduledOrder] | None = None,
     confirmation_document_id: UUID | None = None,
 ) -> DeliveryCase:
     from app.services.delivery_receipts import reviewed_document, verify_receipt
@@ -1356,51 +1424,57 @@ def complete_order(
         raise APIError(409, "delivery_completed", "订单已交付。")
     if not record.order or deal.commercial_stage != "won":
         raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
-    if any((inspection := plan.actual.get("inspection")) and inspection.outcome == "failed"
-           for plan in (record.releases or [record])):
-        raise APIError(409, "inspection_failed", "请先处理未通过的验收，并记录复验结果。")
-    document = reviewed_document(db, deal, document_id)
-    if document is None or not reason.strip():
-        raise APIError(422, "delivery_receipt_required", "请关联已审核的签收单并填写确认依据。")
-    confirmation_id = record.order.confirmation_document_id or confirmation_document_id
-    order, received_dates = verify_receipt(db, deal, confirmation_id, document, settings)
-    now = utc_now()
-    zone = ZoneInfo((record.inputs.buyer_timezone if record.inputs else None) or "Asia/Shanghai")
-    accepted_on = max(
-        (day for day in (record.order.accepted_on, order.accepted_on) if day is not None),
-        default=record.order.at.astimezone(zone).date(),
-    )
-    if min(received_dates) < accepted_on or max(received_dates) > now.astimezone(zone).date():
-        raise APIError(422, "delivery_receipt_date_invalid", "签收日期须在买方接受订单之后，且不得晚于今天。")
-    if record.releases:
-        if len(received_dates) != len(record.releases):
-            raise APIError(422, "delivery_receipt_scope_mismatch", "签收单须列明每批实际签收日期。")
-        if len(scheduled_orders) != len(record.releases) or any(
-            not item.assignment for item in scheduled_orders
-        ):
-            raise APIError(409, "delivery_milestones_pending", "请先安排订单中各批的验收及运输。")
-    for item in scheduled_orders:
-        assignment = item.assignment
-        if (record.releases or fixed_slot(item)) and (
-            not assignment or assignment.mode in {"remote_pending", "remote_declined"}
-        ):
-            raise APIError(409, "delivery_milestones_pending", "请先解决当前验收安排。")
-        if assignment:
-            milestone = max(assignment.test_end, assignment.freight.departure, assignment.freight.arrival)
-            local_zone = (
-                ZoneInfo(item.record.inputs.buyer_timezone)
-                if item.record.inputs and item.record.inputs.buyer_timezone else zone
+    plans = record.releases or [record]
+    required = {
+        "inspection": "passed",
+        "dispatch": "dispatched",
+        "arrival": "received",
+    }
+    for index, plan in enumerate(plans, start=1):
+        missing = [stage for stage, outcome in required.items()
+                   if (milestone := plan.actual.get(stage)) is None
+                   or milestone.outcome != outcome
+                   or (stage == "arrival" and not milestone.receipt_confirmed)]
+        if missing:
+            label = f"第 {index} 批" if record.releases else "当前订单"
+            raise APIError(
+                409,
+                "delivery_milestones_pending",
+                f"{label}须先明确确认验收、发运和到货三个实际里程碑。",
+                {"missing": missing, "release_number": plan.number if record.releases else None},
             )
-            received = received_dates[item.release_number - 1] if item.release_number else max(received_dates)
-            if now < milestone or received < milestone.astimezone(local_zone).date():
-                raise APIError(409, "delivery_milestones_pending", "请在当前排程的验收和运输里程碑之后核对最终签收。")
-    record.order.confirmation_document_id = confirmation_id
-    receipt = CompletionReceipt(actor=actor.user_id, at=now, document_id=document.id, text=reason.strip())
-    for plan, received in zip(record.releases or [record],
-                              received_dates if record.releases else [max(received_dates)], strict=True):
-        plan.actual["arrival"] = ActualMilestone(
-            actual_date=received, outcome="received", receipt=receipt, document_id=document.id,
+
+    # Completed orders leave the live queue; retain their last planned milestones.
+    for scheduled in scheduled_orders or []:
+        plan = release_plan(record, scheduled.release_number)
+        plan.last_assignment = scheduled.assignment
+
+    document = reviewed_document(db, deal, document_id) if document_id else None
+    if document_id and document is None:
+        raise APIError(422, "delivery_receipt_required", "请选择本商机已审核的签收单。")
+    confirmation_id = record.order.confirmation_document_id or confirmation_document_id
+    if document is not None:
+        # Keep the legacy strict verifier for an explicitly supplied receipt, but
+        # never use its dates to manufacture an actual arrival milestone.
+        order, received_dates = verify_receipt(db, deal, confirmation_id, document, settings)
+        now = utc_now()
+        zone = ZoneInfo((record.inputs.buyer_timezone if record.inputs else None) or "Asia/Shanghai")
+        accepted_on = max(
+            (day for day in (record.order.accepted_on, order.accepted_on) if day is not None),
+            default=record.order.at.astimezone(zone).date(),
         )
+        if min(received_dates) < accepted_on or max(received_dates) > now.astimezone(zone).date():
+            raise APIError(422, "delivery_receipt_date_invalid", "签收日期须在买方接受订单之后，且不得晚于今天。")
+        if record.releases and len(received_dates) != len(record.releases):
+            raise APIError(422, "delivery_receipt_scope_mismatch", "签收单须列明每批实际签收日期。")
+    now = utc_now()
+    if confirmation_id:
+        record.order.confirmation_document_id = confirmation_id
+    confirmation_text = reason.strip() or "团队已确认全部实际交付里程碑"
+    receipt = CompletionReceipt(
+        actor=actor.user_id, at=now, document_id=document.id if document else None,
+        text=confirmation_text,
+    )
     record.completion = receipt
     record.latest_update = receipt
     save(db, deal, record, receipt, "delivery.completed")
@@ -1414,11 +1488,27 @@ def candidate(
     inputs = record.inputs
     if inputs is None or slot.start < inputs.ready_at:
         return None
+    if inputs.buyer_available_from and slot.start < inputs.buyer_available_from:
+        return None
     end = slot.start + timedelta(minutes=inputs.test_minutes)
     if end > slot.end or (hours and not hours.contains(slot.start, end)):
         return None
+    if inputs.buyer_available_until and end > inputs.buyer_available_until:
+        return None
     available = end + timedelta(minutes=inputs.release_minutes)
-    freight = [option for option in inputs.freight if available <= option.cutoff]
+    if inputs.freight:
+        freight = [option for option in inputs.freight if available <= option.cutoff]
+    elif inputs.transit_minutes is not None:
+        departure = inputs.departure_at or available
+        cutoff = inputs.cargo_cutoff or departure
+        if departure < available or cutoff < available or cutoff > departure:
+            return None
+        freight = [Freight(
+            label="动态运输", cutoff=cutoff, departure=departure,
+            arrival=departure + timedelta(minutes=inputs.transit_minutes), cost=0,
+        )]
+    else:
+        freight = []
     if not freight:
         return None
     if fastest or record.disruption or record.reschedules or record.onsite_restorations:
@@ -1552,6 +1642,8 @@ def scheduled_items(deal: Deal, record: DeliveryRecord) -> list[ScheduledOrder]:
                 "disruption": release.disruption,
                 "reschedules": release.reschedules, "onsite_restorations": release.onsite_restorations,
                 "actual": release.actual,
+                "actual_history": release.actual_history,
+                "actual_proposals": release.actual_proposals,
                 "releases": [],
             }),
         )
@@ -1571,14 +1663,26 @@ def _automatic_windows(
     if inputs is None:
         return
     zone = ZoneInfo(hours.timezone)
-    earliest = max(not_before, inputs.ready_at).astimezone(UTC)
+    earliest = max(
+        not_before,
+        inputs.ready_at,
+        inputs.buyer_available_from or inputs.ready_at,
+    ).astimezone(UTC)
     if earliest.second or earliest.microsecond:
         earliest = earliest.replace(second=0, microsecond=0) + timedelta(minutes=1)
     duration = timedelta(minutes=inputs.test_minutes)
     gap = timedelta(minutes=hours.gap_minutes)
-    latest = max(item.cutoff for item in inputs.freight).astimezone(UTC) - duration - timedelta(
-        minutes=inputs.release_minutes
-    )
+    if inputs.freight:
+        latest = max(item.cutoff for item in inputs.freight).astimezone(UTC) - duration - timedelta(
+            minutes=inputs.release_minutes
+        )
+    elif inputs.transit_minutes is not None:
+        upper_bound = inputs.cargo_cutoff or inputs.departure_at or inputs.due_at
+        latest = upper_bound.astimezone(UTC) - duration - timedelta(minutes=inputs.release_minutes)
+    else:
+        return
+    if inputs.buyer_available_until:
+        latest = min(latest, inputs.buyer_available_until.astimezone(UTC) - duration)
     start_day = earliest.astimezone(zone).date()
     if latest < earliest:
         return
@@ -1674,7 +1778,11 @@ def schedule(db: Session, workspace: Workspace, *, override: tuple[UUID, Deliver
     ]
     # Give batches with the tightest freight cutoff first choice of the remaining bench time.
     unscheduled.sort(key=lambda order: (
-        max(freight.cutoff for freight in order.record.inputs.freight)
+        max((freight.cutoff for freight in order.record.inputs.freight), default=(
+            order.record.inputs.cargo_cutoff
+            or order.record.inputs.departure_at
+            or order.record.inputs.due_at
+        ))
         - timedelta(minutes=order.record.inputs.test_minutes + order.record.inputs.release_minutes),
         order.record.inputs.due_at,
     ))

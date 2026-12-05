@@ -5,7 +5,13 @@ from uuid import uuid4
 from app.db.models import Workspace
 from app.seed import DEMO_WORKSPACE_ID
 from app.services import delivery
-from tests.test_delivery_receipt_verification import ROUTE, attach, singapore_pdfs, start_order
+from tests.test_delivery_receipt_verification import (
+    ROUTE,
+    attach,
+    confirm_actuals,
+    singapore_pdfs,
+    start_order,
+)
 from tests.test_feishu import webhooks
 
 __all__ = ["singapore_pdfs", "webhooks"]
@@ -70,53 +76,46 @@ def test_reviewed_buyer_confirmation_identifies_split_quantities():
     assert scope.releases == ({"hl-c90": 3}, {"hl-c90": 3})
 
 
-def test_completion_waits_for_each_release_and_its_receiving_date(webhooks, singapore_pdfs, monkeypatch):
+def test_completion_requires_successful_actuals_for_each_release(webhooks, singapore_pdfs, monkeypatch):
     client, _, _, _, sessions = webhooks
+    from app.services import delivery_execution
+
     monkeypatch.setattr(delivery, "utc_now", lambda: moment(20, 12))
+    monkeypatch.setattr(delivery_execution, "utc_now", lambda: moment(20, 12))
     monkeypatch.setattr(delivery, "quote_checks", lambda *args, **kwargs: ([], []))
     monkeypatch.setattr(delivery, "_screening_checks", lambda *args, **kwargs: ({}, [], {}))
     with sessions.begin() as db:
         deal = start_order(db)
         confirmation = attach(db, deal, "confirmed-order.pdf", singapore_pdfs["buyer-acceptance"])
-        receipt = attach(db, deal, "final-receipt.pdf", singapore_pdfs["receipt-consolidated"])
-        slots = [
-            delivery.TestSlot(label=f"Bench {day}", start=moment(day, 9), end=moment(day, 11))
-            for day in (8, 15)
-        ]
-        db.get(Workspace, DEMO_WORKSPACE_ID).test_slots = [slot.model_dump(mode="json") for slot in slots]
-        release_plans = [
-            delivery.DeliveryInputs(
-                ready_at=moment(ready, 8), due_at=moment(due, 12), test_minutes=60,
-                freight=[delivery.Freight(label="Freight", cutoff=moment(ready, 12),
-                    departure=moment(ready, 13), arrival=moment(arrival, 10))],
-            ).model_dump(mode="json")
-            for ready, due, arrival in ((8, 10, 9), (15, 17, 18))
-        ]
         start_order(db, confirmation, releases=[
-            {"number": 1, "items": {"HL-C90": 3}, "inputs": release_plans[0]},
+            {"number": 1, "items": {"HL-C90": 3}},
             {"number": 2, "items": {"HL-C90": 3}},
         ])
+        confirm_actuals(deal, release_numbers={1}, at=moment(8, 9))
         revision = deal.revision
 
     def complete(rev):
-        return client.post(f"{ROUTE}/complete", json={
-            "base_revision": rev, "document_id": str(receipt), "reason": "Verified all receipts",
-        })
+        return client.post(f"{ROUTE}/complete", json={"base_revision": rev})
 
     first_try = complete(revision)
     assert first_try.status_code == 409, first_try.text
-    latest_plan = client.put(ROUTE, json={
-        "base_revision": revision, "release_number": 2, "inputs": release_plans[1],
-    })
-    assert latest_plan.status_code == 200, latest_plan.text
-    before_second_arrival = complete(latest_plan.json()["revision"])
-    assert before_second_arrival.status_code == 409, before_second_arrival.text
-    release_plans[1]["freight"][0]["arrival"] = moment(17, 10).isoformat()
-    revised = client.put(ROUTE, json={
-        "base_revision": latest_plan.json()["revision"], "release_number": 2, "inputs": release_plans[1],
-    })
-    assert revised.status_code == 200, revised.text
-    closed = complete(revised.json()["revision"])
+    actuals = [
+        ("inspection", "passed", moment(10, 9)),
+        ("dispatch", "dispatched", moment(11, 9)),
+        ("arrival", "received", moment(12, 9)),
+    ]
+    for stage, outcome, actual_at in actuals:
+        response = client.post(f"{ROUTE}/actual", json={
+            "base_revision": revision,
+            "release_number": 2,
+            "stage": stage,
+            "outcome": outcome,
+            "actual_at": actual_at.isoformat(),
+            **({"receipt_confirmed": True} if outcome == "received" else {}),
+        })
+        assert response.status_code == 200, response.text
+        revision = response.json()["revision"]
+    closed = complete(revision)
     assert closed.status_code == 200, closed.text
     assert closed.json()["phase"] == "completed"
 
