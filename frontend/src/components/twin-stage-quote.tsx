@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import { Button, Icon } from "./ui";
 import { TwinDog } from "./twin-dog";
@@ -11,7 +11,6 @@ import type { components } from "@/lib/generated/api";
 import { regionLabel } from "@/lib/display-format";
 import { ApiError, invalidateApiRead, productApi } from "@/lib/product-api/client";
 import type { DealDetail } from "@/lib/product-api/types";
-import type { WorkspaceFile } from "@/lib/product-api/workspace-files";
 
 type Schemas = components["schemas"];
 type Offer = Schemas["SalesOffer"];
@@ -36,16 +35,7 @@ export type TwinQuoteStageProps = {
   onAskAgent: () => void;
 };
 
-type QuoteMode = "generate" | "upload";
 type PreviewState = "idle" | "loading" | "ready" | "stale" | "error";
-type WorkspaceOption = { file: WorkspaceFile; path: string[] };
-type UploadSelection = {
-  documentId: string;
-  fileName: string;
-  pdfUrl: string;
-  source: "workspace" | "deal";
-  detail?: string;
-};
 type QuoteLayout = {
   pdf: string;
   pages: { src: string; width: number; height: number }[];
@@ -140,158 +130,104 @@ function parseLayout(value: unknown, fallbackReference: string): QuoteLayout {
   return { pdf: payload.pdf, pages, reference: typeof payload.reference === "string" && payload.reference ? payload.reference : fallbackReference };
 }
 
-function PartySummary({ buyer, seller }: { buyer: string; seller: string }) {
-  return <section className={styles.partySummary} aria-label="报价参与方">
+function PartySummary({ buyer, seller, onEdit, busy }: { buyer: string; seller: string; onEdit?: () => void; busy: boolean }) {
+  return <section className={styles.partySummary} data-review={Boolean(onEdit) || undefined} aria-label="报价参与方">
     <div><span>买方</span><strong>{buyer}</strong></div>
     <div><span>卖方</span><strong>{seller}</strong></div>
+    {onEdit && <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={busy} onClick={onEdit}>编辑</Button>}
   </section>;
 }
 
 function PreviewPanel({
-  mode,
-  terms,
-  reference,
-  selectedLanguage,
-  preview,
-  previewState,
-  previewError,
-  previewIsCurrent,
-  uploadSelection,
-  onSelectLanguage,
-  onRetry,
+  languages, selectedLanguage, preview, previewState, previewError, previewIsCurrent,
+  downloadUrl, downloadName, onSelectLanguage, onRetry,
 }: {
-  mode: QuoteMode;
-  terms: Terms;
-  reference: string;
+  languages: string[];
   selectedLanguage: string;
   preview: QuoteLayout | null;
   previewState: PreviewState;
   previewError: string;
   previewIsCurrent: boolean;
-  uploadSelection: UploadSelection | null;
+  downloadUrl?: string;
+  downloadName?: string;
   onSelectLanguage: (language: string) => void;
   onRetry: () => void;
 }) {
-  const generatedStale = mode === "generate" && preview !== null && !previewIsCurrent;
-  const generatedLoading = mode === "generate" && previewState === "loading";
-  const previewUrl = mode === "upload" ? uploadSelection?.pdfUrl : previewIsCurrent ? preview?.pdf : undefined;
-
   return <aside className={styles.previewPanel} aria-label="报价预览">
     <header className={styles.panelHeader}>
-      <div><span className={styles.eyebrow}>报价预览</span><h3>{reference}</h3></div>
-      <div className={styles.previewLanguages} role="group" aria-label="预览语言">
-        {mode === "generate" && terms.languages.map(language => <button key={language} type="button" className={styles.previewLanguage} data-selected={selectedLanguage === language || undefined} aria-pressed={selectedLanguage === language} onClick={() => onSelectLanguage(language)}>{languageLabel(language)}</button>)}
-        {previewUrl && <a className={styles.previewOpen} href={previewUrl} target="_blank" rel="noreferrer" aria-label="查看当前报价 PDF 原文" title="查看 PDF 原文"><Icon name="external" size={14} /></a>}
+      <h3>报价预览</h3>
+      <div className={styles.previewLanguages}>
+        {languages.length > 1 && (preview || downloadUrl) ? <select
+          className={styles.previewLanguage} aria-label="预览语言" value={selectedLanguage}
+          disabled={previewState === "loading"} onChange={event => onSelectLanguage(event.target.value)}>
+          {languages.map(language => <option key={language} value={language}>{languageLabel(language)}</option>)}
+        </select> : null}
+        {downloadUrl && <a className={styles.fileButton} href={downloadUrl} download={downloadName}>下载 PDF</a>}
       </div>
     </header>
-    <div className={styles.previewBody}>
-      {mode === "upload" ? uploadSelection ? <div className={styles.uploadPreview}>
-        <div className={styles.uploadPreviewMeta}><Icon name="file" size={18} /><div><strong>{uploadSelection.fileName}</strong><span>{uploadSelection.source === "workspace" ? "工作区文件" : "本商机文件"} · 原始 PDF</span></div></div>
-        <iframe className={styles.pdfFrame} title={`${uploadSelection.fileName} PDF 预览`} src={uploadSelection.pdfUrl} />
-        <p className={styles.previewCaption}>原始报价 PDF · 需人工复核价格与条款。</p>
-      </div> : <div className={styles.previewEmpty}><Icon name="file" size={22} /><strong>选择一个报价 PDF</strong><span>上传或从工作区选择后，在这里查看原始文件。</span></div>
-        : previewState === "error" ? <div className={styles.previewError} role="alert"><Icon name="warning" size={20} /><strong>报价预览生成失败</strong><p>{previewError || "暂时无法生成报价 PDF。"}</p><Button type="button" tone="quiet" onClick={onRetry}><Icon name="refresh" size={14} />重试</Button></div>
-        : preview ? <div className={styles.paperViewport} data-stale={generatedStale || undefined}>
-          {generatedLoading || generatedStale ? <div className={styles.previewNotice} role="status">{generatedLoading ? "正在生成新预览…" : "内容已修改，请重新生成预览"}</div> : null}
-          {preview.pages.map((page, index) => <figure key={`${preview.reference}-${index}`} className={styles.paper}>
+    <div className={styles.previewBody} aria-busy={previewState === "loading"}>
+      {previewState === "error" ? <div className={styles.previewError} role="alert"><Icon name="warning" size={20} /><strong>无法显示报价预览</strong><p>{previewError || "暂时无法读取报价 PDF。"}</p><Button type="button" tone="quiet" onClick={onRetry}><Icon name="refresh" size={14} />重试</Button></div>
+        : previewState === "loading" ? <div className={styles.previewEmpty} role="status"><strong>正在读取报价预览…</strong></div>
+        : preview && previewIsCurrent ? <div className={styles.paperViewport}>
+          {preview.pages.map((page, index) => <figure key={page.src} className={styles.paper}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={page.src} alt={`${languageLabel(selectedLanguage)}报价第 ${index + 1} 页`} width={page.width} height={page.height} />
+            <img src={page.src} alt={`报价第 ${index + 1} 页`} width={page.width} height={page.height} />
             <figcaption>{index + 1} / {preview.pages.length}</figcaption>
           </figure>)}
-        </div> : <div className={styles.previewEmpty}><Icon name="spark" size={22} /><strong>等待生成报价预览</strong><span>生成后将在这里显示报价文件。</span></div>}
+        </div> : <div className={styles.previewEmpty}><Icon name="file" size={22} /><strong>{preview ? "报价内容已修改" : "还没有报价预览"}</strong><span>{preview ? "请重新生成预览。" : "核对左侧内容后，点击「生成预览」。"}</span></div>}
     </div>
   </aside>;
 }
 
-function ApprovedSummary({
-  deal,
-  records,
-  external,
-  approvedAt,
-  onCreateVersion,
-}: {
-  deal: DealDetail;
+function ApprovedSummary({ records, external, approvedAt, buyerConfirmed, onCreateVersion }: {
   records: Issue[];
-  external: { id: string; fileName: string } | null;
+  external: { fileName: string } | null;
   approvedAt: string | null | undefined;
-  onCreateVersion: () => void;
+  buyerConfirmed: boolean;
+  onCreateVersion?: () => void;
 }) {
-  const latest = records.at(-1);
-  if (!latest && !external) return null;
+  const latest = external ? undefined : records.at(-1);
+  const history = external ? records : records.slice(0, -1);
   const issueTerms = latest ? cloneTerms(latest.terms) : null;
-  const reference = external?.fileName ?? latest?.reference ?? "";
-  const approvedDate = external ? dateLabel(approvedAt) : dateLabel(latest?.issued_at);
-  const files = external
-    ? [{ code: "source", label: "原始 PDF", fileName: external.fileName, url: documentHref(deal.id, external.id) }]
-    : latest ? Object.entries(latest.documents).map(([code, id]) => ({
-      code,
-      label: `${languageLabel(code)} PDF`,
-      fileName: `${latest.reference}-${code}.pdf`,
-      url: documentHref(deal.id, id),
-    })) : [];
-  return <section className={styles.approvedSummary} aria-label="已批准的我方报价">
+  return <section className={styles.approvedSummary} aria-label={buyerConfirmed ? "已批准的我方报价" : "我方报价记录"}>
     <header className={styles.approvedHeader}>
-      <div><span className={styles.eyebrow}>报价已批准</span><h3>{reference}</h3></div>
-      <span className={styles.approvedMark}><Icon name="check" size={13} />已批准</span>
+      <h3>{external?.fileName ?? latest?.reference ?? "报价记录"}</h3>
+      {buyerConfirmed
+        ? <span className={styles.approvedMark}><Icon name="check" size={13} />已批准</span>
+        : onCreateVersion
+          ? <Button type="button" tone="quiet" className={styles.secondaryAction} onClick={onCreateVersion}><Icon name="plus" size={14} />创建新版本</Button>
+          : <span className={styles.pendingMark}>待买方确认</span>}
     </header>
     <dl className={styles.approvedFacts}>
-      <div><dt>版本 / 日期</dt><dd>{external ? `已上传 · ${approvedDate}` : `R${String(latest?.number ?? 0).padStart(2, "0")} · ${approvedDate}`}</dd></div>
-      <div><dt>未税合计</dt><dd>{external || !issueTerms ? "见报价原文" : formatMoney(totalAmount(issueTerms), issueTerms.currency)}</dd></div>
-      <div><dt>报价语言</dt><dd>{external || !issueTerms ? "见报价原文" : issueTerms.languages.map(languageLabel).join(" · ")}</dd></div>
+      {latest ? <div><dt>版本</dt><dd>R{String(latest.number).padStart(2, "0")}</dd></div> : null}
+      <div><dt>{latest ? "报价日期" : "记录日期"}</dt><dd>{dateLabel(latest?.issued_at ?? approvedAt)}</dd></div>
+      {issueTerms ? <div><dt>未税合计</dt><dd>{formatMoney(totalAmount(issueTerms), issueTerms.currency)}</dd></div> : null}
     </dl>
-    <div className={styles.approvedFiles} aria-label="报价 PDF 文件">
-      {files.map(file => <a key={file.code} className={styles.fileButton} href={file.url} download={file.fileName} target="_blank" rel="noreferrer"><Icon name="file" size={14} />{file.label}<Icon name="external" size={12} /></a>)}
-    </div>
-    {records.length ? <details className={styles.versionHistory}>
-      <summary>版本记录 <span>{records.length}</span></summary>
+    {history.length ? <details className={styles.versionHistory}>
+      <summary>版本记录 <span>{history.length}</span></summary>
       <div className={styles.versionList}>
-        {[...records].reverse().map(record => <div key={`${record.reference}-${record.number}`} className={styles.versionRow}><strong>{record.reference}</strong><span>{dateLabel(record.issued_at)} · {formatMoney(totalAmount(cloneTerms(record.terms)), record.terms.currency)}</span></div>)}
+        {[...history].reverse().map(record => <div key={record.number} className={styles.versionRow}>
+          <strong>R{String(record.number).padStart(2, "0")} · {record.reference}</strong>
+          <span>{dateLabel(record.issued_at)} · {formatMoney(totalAmount(cloneTerms(record.terms)), record.terms.currency)}</span>
+        </div>)}
       </div>
     </details> : null}
-    <Button type="button" tone="quiet" className={styles.newVersionButton} onClick={onCreateVersion}><Icon name="plus" size={14} />创建新版本</Button>
   </section>;
-}
-
-async function waitForUpload(jobId: string) {
-  for (let attempt = 0; attempt < 24; attempt += 1) {
-    const job = await productApi.getJob(jobId);
-    if (job.status === "needs_review" || job.status === "succeeded") return job;
-    if (job.status === "failed") throw new ApiError(422, job.error_code ?? "upload_failed", job.error ?? "文件处理未能完成，请重试。");
-    await new Promise<void>(resolve => window.setTimeout(resolve, 700));
-  }
-  throw new ApiError(408, "upload_pending", "文件仍在后台处理，请稍后刷新商机文件。");
-}
-
-async function walkWorkspaceFiles(folderId: string | undefined, path: string[], seen: Set<string>, output: WorkspaceOption[]) {
-  const listing = await productApi.listWorkspaceFiles(folderId);
-  for (const file of listing.files) {
-    if (/\.pdf$/i.test(file.filename) && !seen.has(file.id)) {
-      seen.add(file.id);
-      output.push({ file, path });
-    }
-  }
-  await Promise.all(listing.folders.map(folder => walkWorkspaceFiles(folder.id, [...path, folder.name], seen, output)));
 }
 
 export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent }: TwinQuoteStageProps) {
   const inputId = useId();
-  const fileInput = useRef<HTMLInputElement>(null);
   const [localData, setLocalData] = useState<Delivery | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [terms, setTerms] = useState<Terms | null>(null);
-  const [mode, setMode] = useState<QuoteMode>("generate");
   const [selectedLanguage, setSelectedLanguage] = useState("");
   const [preview, setPreview] = useState<QuoteLayout | null>(null);
   const [previewKeyValue, setPreviewKeyValue] = useState("");
   const [previewState, setPreviewState] = useState<PreviewState>("idle");
   const [previewError, setPreviewError] = useState("");
   const [baselineFingerprint, setBaselineFingerprint] = useState("");
-  const [uploadSelection, setUploadSelection] = useState<UploadSelection | null>(null);
-  const [uploadReviewed, setUploadReviewed] = useState(false);
-  const [workspaceOptions, setWorkspaceOptions] = useState<WorkspaceOption[]>([]);
-  const [workspaceLoading, setWorkspaceLoading] = useState(false);
-  const [workspaceError, setWorkspaceError] = useState("");
   const [editing, setEditing] = useState(false);
+  const [termsEditable, setTermsEditable] = useState(true);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [draftStatus, setDraftStatus] = useState("");
@@ -304,6 +240,30 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   const currentTermsRef = useRef<Terms | null>(null);
 
   const liveData = localData && localData.revision >= data.revision ? localData : data;
+  const buyerConfirmed = Boolean(liveData.record.order) || liveData.phase === "ongoing" || liveData.phase === "completed";
+  const canReviseQuote = canEdit && !buyerConfirmed;
+
+  const previewStorageKey = `seller-quote-preview:${deal.id}`;
+
+  const requestPreview = useCallback(async (language: string, documentId?: string) => {
+    if (!language) throw new Error("请选择报价语言。");
+    const query = documentId ? `?document_id=${encodeURIComponent(documentId)}` : "";
+    const response = await fetch(`/api/v1/deals/${encodeURIComponent(deal.id)}/seller-quote/preview-layout/${encodeURIComponent(language)}${query}`, {
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) {
+      let message = `报价预览请求失败（${response.status}）。`;
+      try {
+        const payload = await response.json() as { error?: { message?: unknown }; message?: unknown };
+        if (typeof payload.message === "string" && payload.message) message = payload.message;
+        else if (typeof payload.error?.message === "string" && payload.error.message) message = payload.error.message;
+      } catch { /* retain status message */ }
+      throw new Error(message);
+    }
+    return parseLayout(await response.json(), "");
+  }, [deal.id]);
 
   useEffect(() => {
     currentTermsRef.current = terms;
@@ -339,15 +299,37 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
         setSelectedLanguage(currentTerms && nextTerms.languages.includes(selectedLanguage)
           ? selectedLanguage
           : nextTerms.languages[0] ?? result.supported_languages[0] ?? "");
-        setEditing(canEdit && (Boolean(result.draft) || (!result.offers.length && !liveData.record.external_quote_document_id)));
+        setEditing(canReviseQuote && (Boolean(result.draft) || (!result.offers.length && !liveData.record.external_quote_document_id)));
         if (initialLoad) {
-          setMode("generate");
           setPreview(null);
           setPreviewKeyValue("");
           setPreviewState("idle");
-          setUploadSelection(null);
-          setUploadReviewed(false);
-        } else if (mode === "generate" && backendTermsChanged) {
+          setTermsEditable(true);
+          let savedLanguage: string | undefined;
+          if (canReviseQuote && result.draft) {
+            try {
+              const [revision, language] = (window.sessionStorage.getItem(previewStorageKey) ?? "").split(":");
+              if (revision === String(result.base_revision) && nextTerms.languages.includes(language)) savedLanguage = language;
+            } catch { /* a preview can still be generated without browser storage */ }
+          }
+          if (savedLanguage) {
+            const language = savedLanguage;
+            setTermsEditable(false);
+            setSelectedLanguage(language);
+            setPreviewState("loading");
+            void requestPreview(language).then(layout => {
+              if (!active) return;
+              setPreview(layout);
+              setPreviewKeyValue(JSON.stringify({ terms: inputTerms(nextTerms), language }));
+              setPreviewState("ready");
+            }).catch(() => {
+              if (!active) return;
+              setTermsEditable(true);
+              setPreviewState("idle");
+            });
+          }
+        } else if (backendTermsChanged) {
+          setTermsEditable(true);
           setPreview(null);
           setPreviewKeyValue("");
           setPreviewState("stale");
@@ -387,10 +369,6 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   const externalDocumentId = liveData.record.external_quote_document_id ?? null;
   const externalDocument = externalDocumentId ? deal.documents.find(document => document.id === externalDocumentId) : undefined;
   const hasApprovedQuote = Boolean(records.length || externalDocumentId || liveData.record.quote);
-  const approvedDocumentIds = new Set(records.flatMap(record => Object.values(record.documents)));
-  if (externalDocumentId) approvedDocumentIds.add(externalDocumentId);
-  const availableDealDocuments = deal.documents.filter(document => document.review_state === "accepted" && !approvedDocumentIds.has(document.id));
-
   const refreshDelivery = useCallback(async () => {
     invalidateApiRead("getDelivery", deal.id);
     const updated = await productApi.getDelivery(deal.id);
@@ -409,11 +387,6 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   function updateLine(index: number, change: Partial<Line>) {
     if (!currentTerms) return;
     patchTerms({ lines: currentTerms.lines.map((line, row) => row === index ? { ...line, ...change } : line) });
-  }
-
-  function defaultPriceFor(sku: string, market = currentTerms?.market ?? "") {
-    const entry = offer?.catalogue[market]?.[sku.trim().toUpperCase()];
-    return entry?.unit_price ? { currency: entry.currency, unit_price: entry.unit_price } : null;
   }
 
   function updateMarket(market: string) {
@@ -458,29 +431,8 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     patchTerms({ languages: [...currentTerms.languages, language], notes: { ...currentTerms.notes, [language]: "" } });
   }
 
-  const requestPreview = useCallback(async (language: string, documentId?: string) => {
-    if (!language) throw new Error("请选择报价语言。");
-    const fallback = offer?.reference ?? "";
-    const query = documentId ? `?document_id=${encodeURIComponent(documentId)}` : "";
-    const response = await fetch(`/api/v1/deals/${encodeURIComponent(deal.id)}/seller-quote/preview-layout/${encodeURIComponent(language)}${query}`, {
-      credentials: "same-origin",
-      cache: "no-store",
-      headers: { Accept: "application/json" },
-    });
-    if (!response.ok) {
-      let message = `报价预览请求失败（${response.status}）。`;
-      try {
-        const payload = await response.json() as { error?: { message?: unknown }; message?: unknown };
-        if (typeof payload.message === "string" && payload.message) message = payload.message;
-        else if (typeof payload.error?.message === "string" && payload.error.message) message = payload.error.message;
-      } catch { /* retain status message */ }
-      throw new Error(message);
-    }
-    return parseLayout(await response.json(), fallback);
-  }, [deal.id, offer?.reference]);
-
   async function persistDraft() {
-    if (!currentTerms || !canEdit) throw new Error("当前成员没有编辑报价的权限。");
+    if (!currentTerms || !canReviseQuote) throw new Error("当前成员没有编辑报价的权限。");
     const result = await productApi.saveSellerQuote(deal.id, { base_revision: latestRevision, terms: inputTerms(currentTerms) });
     const nextTerms = cloneTerms(result.draft?.terms ?? currentTerms);
     setOffer(result);
@@ -495,14 +447,12 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   }
 
   async function saveDraft() {
-    if (busy || !currentTerms || !canEdit) return;
+    if (busy || !currentTerms || !canReviseQuote) return;
     setBusy(true);
     setError("");
     try {
       await persistDraft();
       setDraftStatus("草稿已保存");
-      setPreviewState("stale");
-      setPreviewKeyValue("");
     } catch (reason) {
       setError(apiMessage(reason, "暂时无法保存报价草稿，请重试。"));
     } finally {
@@ -510,18 +460,23 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     }
   }
 
-  async function generatePreview() {
-    if (busy || !currentTerms || !canEdit || mode !== "generate") return;
+  async function generatePreview(language = currentLanguage) {
+    if (busy || !currentTerms || !canReviseQuote) return;
+    setSelectedLanguage(language);
     setBusy(true);
     setPreviewState("loading");
     setPreviewError("");
     setError("");
     try {
-      if (dirty || !offer?.draft) await persistDraft();
-      const next = await requestPreview(currentLanguage);
+      const saved = dirty || !offer?.draft ? await persistDraft() : offer;
+      const next = await requestPreview(language);
       setPreview(next);
-      setPreviewKeyValue(JSON.stringify({ terms: inputTerms(currentTerms), language: currentLanguage }));
+      setPreviewKeyValue(JSON.stringify({ terms: inputTerms(saved.draft ? cloneTerms(saved.draft.terms) : currentTerms), language }));
       setPreviewState("ready");
+      setTermsEditable(false);
+      try {
+        window.sessionStorage.setItem(previewStorageKey, `${saved.base_revision}:${language}`);
+      } catch { /* the current preview remains available */ }
     } catch (reason) {
       setPreviewState("error");
       setPreviewError(apiMessage(reason, "暂时无法生成报价 PDF。"));
@@ -530,91 +485,16 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     }
   }
 
-  async function loadWorkspaceOptions() {
-    if (workspaceLoading || workspaceOptions.length) return;
-    setWorkspaceLoading(true);
-    setWorkspaceError("");
-    try {
-      const output: WorkspaceOption[] = [];
-      await walkWorkspaceFiles(undefined, [], new Set<string>(), output);
-      setWorkspaceOptions(output);
-    } catch (reason) {
-      setWorkspaceError(apiMessage(reason, "暂时无法读取工作区文件。"));
-    } finally {
-      setWorkspaceLoading(false);
-    }
-  }
-
-  async function uploadDealFile(file: File, source: "workspace" | "deal") {
-    if (!canEdit || busy) return;
-    if (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) {
-      setError("目前只支持 PDF 文件。");
-      return;
-    }
-    setBusy(true);
-    setError("");
-    try {
-      const accepted = await productApi.uploadDocument({ subject: { type: "deal", id: deal.id, base_revision: latestRevision }, file });
-      const job = await waitForUpload(accepted.job_id);
-      if (!job.document_id) throw new ApiError(422, "file_document_missing", "文件已处理，但暂未生成商机文件，请稍后刷新。");
-      await refreshDelivery();
-      setUploadSelection({ documentId: job.document_id, fileName: file.name, pdfUrl: documentHref(deal.id, job.document_id), source, detail: job.status === "needs_review" ? "已上传 · 待复核" : "已上传" });
-      setUploadReviewed(false);
-    } catch (reason) {
-      setError(apiMessage(reason, "文件上传未能完成，请重试。"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function selectLocalPdf(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (file) void uploadDealFile(file, "deal");
-  }
-
-  function selectDealDocument(documentId: string) {
-    if (!documentId) {
-      setUploadSelection(null);
-      setUploadReviewed(false);
-      return;
-    }
-    const document = availableDealDocuments.find(item => item.id === documentId);
-    if (!document) return;
-    setUploadSelection({ documentId, fileName: document.title || document.latest_version.file_name, pdfUrl: documentHref(deal.id, documentId), source: "deal", detail: "本商机文件 · 已审核" });
-    setUploadReviewed(false);
-  }
-
-  function selectDocumentOption(value: string) {
-    if (value.startsWith("workspace:")) {
-      const workspaceId = value.slice("workspace:".length);
-      const option = workspaceOptions.find(item => item.file.id === workspaceId);
-      if (option) selectWorkspaceFile(option.file);
-      return;
-    }
-    selectDealDocument(value);
-  }
-
-  function selectWorkspaceFile(file: WorkspaceFile) {
-    void productApi.readWorkspacePdf(file).then(value => uploadDealFile(value, "workspace")).catch(reason => setError(apiMessage(reason, "工作区文件读取失败，请重试。")));
-  }
-
-  function switchMode(nextMode: QuoteMode) {
-    setMode(nextMode);
-    setError("");
-    setPreviewError("");
-    if (nextMode === "upload") {
-      setPreviewState(uploadSelection ? "ready" : "idle");
-      setPreviewKeyValue("");
-    } else {
-      setPreviewState(preview && previewKeyValue === currentPreviewKey ? "ready" : "stale");
-    }
+  function editTerms() {
+    setTermsEditable(true);
+    try { window.sessionStorage.removeItem(previewStorageKey); } catch { /* only the current view needs to unlock */ }
   }
 
   function createNewVersion() {
     const source = records.at(-1)?.terms ?? offer?.defaults;
-    if (!source) return;
+    if (!canReviseQuote || !source) return;
     const nextTerms = cloneTerms(source);
+    editTerms();
     setTerms(nextTerms);
     setBaselineFingerprint("");
     baselineFingerprintRef.current = "";
@@ -624,31 +504,22 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     }
     setSyncConflict("");
     setSelectedLanguage(nextTerms.languages[0] ?? offer?.supported_languages[0] ?? "");
-    setMode("generate");
-    setUploadSelection(null);
-    setUploadReviewed(false);
     setPreview(null);
     setPreviewKeyValue("");
-    setPreviewState("stale");
+    setPreviewState("idle");
     setPreviewError("");
     setEditing(true);
     setError("");
   }
 
   async function approve() {
-    if (busy || !canEdit) return;
+    if (busy || !canReviseQuote) return;
     setBusy(true);
     setError("");
     try {
-      let result: Delivery;
-      if (mode === "upload") {
-        if (!uploadSelection || !uploadReviewed) throw new Error("请先复核报价 PDF。");
-        result = await productApi.approveExternalQuote(deal.id, latestRevision, uploadSelection.documentId);
-      } else {
-        if (!currentTerms || dirty || !offer?.draft) throw new Error("请先保存报价草稿。");
-        if (previewState !== "ready" || previewKeyValue !== currentPreviewKey || !preview) throw new Error("请先生成当前报价预览。");
-        result = await productApi.issueSellerQuote(deal.id, latestRevision);
-      }
+      if (!currentTerms || dirty || !offer?.draft) throw new Error("请先保存报价草稿。");
+      if (!approvalReady) throw new Error("请先生成当前报价预览。");
+      const result = await productApi.issueSellerQuote(deal.id, latestRevision);
       setLocalData(result);
       onChanged(result);
       setEditing(false);
@@ -661,55 +532,45 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     }
   }
 
-  const approvedIssue = records.at(-1);
-  const approvedLanguage = approvedIssue?.terms.languages.includes(currentLanguage)
-    ? currentLanguage
-    : approvedIssue?.terms.languages[0] ?? currentLanguage;
+  const approvedIssue = externalDocumentId ? undefined : records.at(-1);
+  const approvedLanguages = approvedIssue?.terms.languages.filter(language => approvedIssue.documents[language]) ?? [];
+  const approvedLanguage = approvedLanguages.includes(currentLanguage) ? currentLanguage : approvedLanguages[0] ?? "en";
+  const approvedDocumentId = externalDocumentId ?? approvedIssue?.documents[approvedLanguage];
+  const external = externalDocumentId ? { fileName: externalDocument?.title || externalDocument?.latest_version.file_name || "报价 PDF" } : null;
+  const [approvedPreview, setApprovedPreview] = useState<{ id: string; layout?: QuoteLayout; error?: string } | null>(null);
+  const [approvedAttempt, setApprovedAttempt] = useState(0);
   useEffect(() => {
-    if (editing || (!approvedIssue && !externalDocumentId)) return;
-    const language = approvedLanguage || offer?.supported_languages[0] || "";
-    const documentId = externalDocumentId ?? approvedIssue?.documents[language];
-    if (!language || !documentId) return;
+    if ((editing && canReviseQuote) || !approvedDocumentId) return;
     let active = true;
-    void requestPreview(language, documentId).then(layout => {
-      if (!active) return;
-      setPreview(layout);
-      setPreviewKeyValue(approvedIssue ? JSON.stringify({ terms: inputTerms(cloneTerms(approvedIssue.terms)), language }) : "");
-      setPreviewState("ready");
+    void requestPreview(approvedLanguage, approvedDocumentId).then(layout => {
+      if (active) setApprovedPreview({ id: approvedDocumentId, layout });
     }).catch(reason => {
-      if (!active) return;
-      setPreviewState("error");
-      setPreviewError(apiMessage(reason, "暂时无法读取报价 PDF。"));
+      if (active) setApprovedPreview({ id: approvedDocumentId, error: apiMessage(reason, "暂时无法读取报价 PDF。") });
     });
     return () => { active = false; };
-  }, [approvedIssue, approvedIssue?.reference, approvedLanguage, editing, externalDocumentId, offer?.supported_languages, requestPreview]);
+  }, [approvedDocumentId, approvedLanguage, editing, canReviseQuote, requestPreview, approvedAttempt]);
 
-  const previewReference = preview?.reference ?? offer?.reference ?? "";
-  const approvalReady = mode === "upload"
-    ? Boolean(uploadSelection && uploadReviewed)
-    : Boolean(currentTerms && !dirty && previewState === "ready" && previewKeyValue === currentPreviewKey && preview);
+  const currentApprovedPreview = approvedPreview?.id === approvedDocumentId ? approvedPreview : null;
+  const approvalReady = Boolean(!termsEditable && currentTerms && !dirty && previewState === "ready" && previewKeyValue === currentPreviewKey && preview);
 
   return <section className={styles.preview} aria-label="我方报价">
     <header className={styles.header}>
-      <div className={styles.headerCopy}><h2>我方报价</h2><p>核对价格与条款，生成并确认我方报价。</p></div>
+      <div className={styles.headerCopy}><h2>我方报价</h2>{editing && canReviseQuote && <p>核对价格和条款，预览 PDF 后批准报价。</p>}</div>
       <div className={styles.assistCluster}>
         <span className={styles.assistDog}><TwinDog onOpenChat={onAskAgent} /></span>
         <button type="button" className={styles.chatBubble} onClick={onAskAgent}><Icon name="message" size={14} />让知球协助</button>
       </div>
     </header>
 
-    {editing ? <>
+    {editing && canReviseQuote ? <>
       <div className={styles.layout}>
         <section className={styles.editorPanel} aria-label="报价编辑器">
-          <div className={styles.modeRow} role="group" aria-label="报价来源">
-            <button type="button" className={styles.modeButton} data-selected={mode === "generate" || undefined} aria-pressed={mode === "generate"} onClick={() => switchMode("generate")}>生成报价</button>
-            <button type="button" className={styles.modeButton} data-selected={mode === "upload" || undefined} aria-pressed={mode === "upload"} onClick={() => switchMode("upload")}>使用已有报价</button>
-          </div>
           <div className={styles.editorScroll}>
-            <PartySummary buyer={offer?.buyer ?? ""} seller={offer?.seller ?? deal.manufacturer.legal_name} />
+            <PartySummary buyer={offer?.buyer ?? ""} seller={offer?.seller ?? deal.manufacturer.legal_name}
+              onEdit={termsEditable ? undefined : editTerms} busy={busy || previewState === "loading"} />
 
             {loading && !currentTerms ? <div className={styles.previewEmpty}><strong>正在读取报价设置…</strong></div> : null}
-            {currentTerms && mode === "generate" ? <>
+            {currentTerms ? <fieldset className={styles.editorFields} disabled={busy || !termsEditable} aria-label="报价设置">
               <section className={styles.editorSection} aria-labelledby={`${inputId}-market`}>
                 <header className={styles.sectionHeader}><div><h3 id={`${inputId}-market`}>市场与币种</h3></div></header>
                 <div className={styles.compactGrid}>
@@ -719,30 +580,28 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
               </section>
 
               <section className={styles.editorSection} aria-labelledby={`${inputId}-products`}>
-                <header className={styles.sectionHeader}><div><h3 id={`${inputId}-products`}>报价明细</h3></div><span className={styles.sectionCount}>{currentTerms.lines.length} 项</span></header>
+                <header className={styles.sectionHeader}>
+                  <div className={styles.productHeading}><h3 id={`${inputId}-products`}>报价明细</h3><span className={styles.sectionCount}>{currentTerms.lines.length} 项</span></div>
+                  {termsEditable && <Button type="button" tone="quiet" className={styles.smallButton} disabled={currentTerms.lines.length >= 12} onClick={addLine}><Icon name="plus" size={13} />添加产品</Button>}
+                </header>
                 <div className={styles.productRows}>
-                  {currentTerms.lines.map((line, index) => {
-                    const defaultPrice = defaultPriceFor(line.sku);
-                    return <article key={index} className={styles.productRow}>
-                      <div className={styles.productInputs}>
-                        <label className={`${styles.field} ${styles.skuField}`}><span>型号</span><input value={line.sku} aria-label={`第 ${index + 1} 项型号`} onChange={event => updateLine(index, { sku: event.target.value.toUpperCase() })} /></label>
-                        <label className={`${styles.field} ${styles.quantityField}`}><span>数量</span><input type="number" min={1} max={9999999} value={line.quantity || ""} aria-label={`${line.sku || `第 ${index + 1} 项`}数量`} onChange={event => updateLine(index, { quantity: Math.max(1, Number(event.target.value) || 1) })} /></label>
+                  {currentTerms.lines.map((line, index) => (
+                    <article key={index} className={styles.productRow}>
+                      <div className={styles.productInputs} data-review={!termsEditable || undefined}>
+                        <label className={styles.field}><span>型号</span><input value={line.sku} aria-label={`第 ${index + 1} 项型号`} onChange={event => updateLine(index, { sku: event.target.value.toUpperCase() })} /></label>
+                        <label className={styles.field}><span>数量</span><input type="number" min={1} max={9999999} value={line.quantity || ""} aria-label={`${line.sku || `第 ${index + 1} 项`}数量`} onChange={event => updateLine(index, { quantity: Math.max(1, Number(event.target.value) || 1) })} /></label>
                         <label className={`${styles.field} ${styles.priceField}`}><span>未税单价</span><input type="number" min={0} step="0.001" value={line.unit_price ?? ""} aria-label={`${line.sku || `第 ${index + 1} 项`}未税单价`} onChange={event => updateLine(index, { unit_price: event.target.value || null })} /></label>
                         <div className={styles.amountCell}><span>金额</span><strong>{formatMoney(lineAmount(line), currentTerms.currency)}</strong></div>
+                        {termsEditable && <Button type="button" tone="quiet" className={styles.removeProduct} aria-label={`移除第 ${index + 1} 项产品`} title="移除产品" disabled={currentTerms.lines.length <= 1} onClick={() => removeLine(index)}><Icon name="trash" size={15} /></Button>}
+                        <details className={styles.lineDetails}>
+                          <summary>产品说明 <span>{line.description ? "已填写" : "选填"}</span></summary>
+                          <textarea rows={2} maxLength={240} value={line.description} aria-label={`${line.sku || `第 ${index + 1} 项`}产品说明`} onChange={event => updateLine(index, { description: event.target.value })} />
+                        </details>
                       </div>
-                      <div className={styles.productActions}>
-                        <span className={styles.defaultPrice}>{defaultPrice ? `默认价 ${formatMoney(defaultPrice.unit_price, defaultPrice.currency)}` : "无默认价"}</span>
-                        <Button type="button" tone="quiet" className={styles.smallButton} disabled={!defaultPrice || defaultPrice.currency !== currentTerms.currency || line.unit_price === defaultPrice.unit_price} onClick={() => defaultPrice && updateLine(index, { unit_price: defaultPrice.unit_price })}>恢复默认价</Button>
-                        <Button type="button" tone="quiet" className={styles.smallButton} disabled={currentTerms.lines.length <= 1} onClick={() => removeLine(index)}><Icon name="trash" size={13} />移除</Button>
-                      </div>
-                      <details className={styles.lineDetails}>
-                        <summary>产品说明 <span>{line.description ? "已填写" : "选填"}</span></summary>
-                        <textarea rows={2} maxLength={240} value={line.description} aria-label={`${line.sku || `第 ${index + 1} 项`}产品说明`} onChange={event => updateLine(index, { description: event.target.value })} />
-                      </details>
-                    </article>;
-                  })}
+                    </article>
+                  ))}
                 </div>
-                <div className={styles.productFooter}><Button type="button" tone="quiet" className={styles.smallButton} disabled={currentTerms.lines.length >= 12} onClick={addLine}><Icon name="plus" size={13} />添加产品</Button><strong className={styles.totalInline}>未税合计 {formatMoney(totalAmount(currentTerms), currentTerms.currency)}</strong></div>
+                <div className={styles.productFooter}><strong className={styles.totalInline}>未税合计 {formatMoney(totalAmount(currentTerms), currentTerms.currency)}</strong></div>
               </section>
 
               <section className={styles.editorSection} aria-labelledby={`${inputId}-business`}>
@@ -764,8 +623,8 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
               <section className={styles.editorSection} aria-labelledby={`${inputId}-language`}>
                 <header className={styles.sectionHeader}><div><h3 id={`${inputId}-language`}>报价语言</h3></div></header>
                 <div className={styles.languageRow}>
-                  {currentTerms.languages.map(language => <span key={language} className={styles.languageChip} data-active={currentLanguage === language || undefined}>
-                    <button type="button" aria-label={`预览 ${languageLabel(language)}`} onClick={() => setSelectedLanguage(language)}>{languageLabel(language)}</button>
+                  {currentTerms.languages.map(language => <span key={language} className={styles.languageChip}>
+                    <span>{languageLabel(language)}</span>
                     <button type="button" aria-label={`移除 ${languageLabel(language)}`} disabled={currentTerms.languages.length <= 1} onClick={() => removeLanguage(language)}><Icon name="close" size={12} /></button>
                   </span>)}
                   <select className={styles.addLanguage} value="" disabled={currentTerms.languages.length >= 12} aria-label="添加报价语言" onChange={event => addLanguage(event.target.value)}>
@@ -780,50 +639,40 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
                   </div>
                 </details>
               </section>
-            </> : null}
-
-            {mode === "upload" ? <section className={styles.editorSection} aria-labelledby={`${inputId}-upload`}>
-              <header className={styles.sectionHeader}><div><h3 id={`${inputId}-upload`}>选择报价 PDF</h3></div></header>
-              <div className={styles.uploadControls}>
-                <Button type="button" tone="quiet" className={styles.smallButton} disabled={!canEdit || busy} onClick={() => fileInput.current?.click()}><Icon name="upload" size={14} />上传报价 PDF</Button>
-                <label className={styles.workspaceSelect}><span>工作区</span><select aria-label="工作区报价文件" value={uploadSelection?.documentId ?? ""} disabled={!canEdit || busy} onFocus={() => { void loadWorkspaceOptions(); }} onChange={event => selectDocumentOption(event.target.value)}>
-                  <option value="">选择已审核的商机文件</option>
-                  {availableDealDocuments.map(document => <option key={document.id} value={document.id}>{document.title || document.latest_version.file_name}</option>)}
-                  {uploadSelection && !availableDealDocuments.some(document => document.id === uploadSelection.documentId) ? <option value={uploadSelection.documentId}>{uploadSelection.fileName}</option> : null}
-                  {workspaceOptions.map(option => <option key={`workspace-${option.file.id}`} value={`workspace:${option.file.id}`}>{option.file.filename}{option.path.length ? ` · ${option.path.join(" / ")}` : ""}</option>)}
-                </select></label>
-              </div>
-              {workspaceLoading ? <p className={styles.footerStatus} role="status">正在读取工作区文件…</p> : null}
-              {workspaceError ? <p className={styles.footerStatus} role="alert">{workspaceError}</p> : null}
-              {uploadSelection ? <div className={styles.selectedUpload}><Icon name="file" size={15} /><span>{uploadSelection.fileName}</span><button type="button" aria-label="移除报价 PDF" onClick={() => { setUploadSelection(null); setUploadReviewed(false); }}><Icon name="close" size={13} /></button></div> : null}
-              {uploadSelection ? <label className={styles.reviewCheck}><input type="checkbox" checked={uploadReviewed} onChange={event => setUploadReviewed(event.target.checked)} />我已复核报价 PDF，可批准此文件</label> : null}
-              <input id={inputId} ref={fileInput} className={styles.hiddenInput} type="file" accept="application/pdf,.pdf" aria-label="上传报价 PDF" onChange={selectLocalPdf} />
-            </section> : null}
+            </fieldset> : null}
           </div>
         </section>
 
-        <PreviewPanel mode={mode} terms={currentTerms ?? (offer ? cloneTerms(offer.defaults) : { market: "", currency: "", lines: [], languages: [], validity_days: 14, delivery_term: "DAP", delivery_place: "", deposit_percent: 30, balance_due: "factory_inspection", notes: {} })} reference={previewReference} selectedLanguage={currentLanguage} preview={preview} previewState={previewState} previewError={previewError || error} previewIsCurrent={previewKeyValue === currentPreviewKey} uploadSelection={uploadSelection} onSelectLanguage={language => { setSelectedLanguage(language); setPreviewState("stale"); setPreviewKeyValue(""); }} onRetry={() => void generatePreview()} />
+        <PreviewPanel languages={termsEditable ? [] : currentTerms?.languages ?? []} selectedLanguage={currentLanguage}
+          preview={preview} previewState={previewState} previewError={previewError}
+          previewIsCurrent={previewKeyValue === currentPreviewKey}
+          downloadUrl={approvalReady ? preview?.pdf : undefined}
+          onSelectLanguage={language => { void generatePreview(language); }}
+          onRetry={() => void generatePreview()} />
       </div>
 
       <footer className={styles.sharedFooter}>
-        <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || draftStatus || (mode === "generate" && previewState === "stale" ? "需要重新生成预览" : mode === "upload" && uploadSelection && !uploadReviewed ? "待复核文件" : "")}</span>
+        <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || draftStatus}</span>
         <div className={styles.actionRow}>
-          <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!canEdit || busy} onClick={() => void saveDraft()}>保存草稿</Button>
-          <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!canEdit || mode !== "generate" || busy} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : "生成预览"}</Button>
-          <Button type="button" className={handoverStyles.handover} disabled={!canEdit || !approvalReady || busy} onClick={() => void approve()}>{busy ? "正在处理…" : "批准报价，进入买方确认"}</Button>
+          {termsEditable && <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!currentTerms || busy || (!dirty && Boolean(offer?.draft))} onClick={() => void saveDraft()}>保存草稿</Button>}
+          {approvalReady
+            ? <Button type="button" className={handoverStyles.handover} disabled={busy} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
+            : <Button type="button" className={handoverStyles.handover} disabled={!currentTerms || busy || previewState === "loading"} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : "生成预览"}</Button>}
         </div>
       </footer>
     </> : hasApprovedQuote ? <>
-      <div className={styles.layout}>
-        <div className={styles.editorPanel}><div className={styles.editorScroll}><ApprovedSummary deal={deal} records={records} external={externalDocument ? { id: externalDocument.id, fileName: externalDocument.title || externalDocument.latest_version.file_name } : externalDocumentId ? { id: externalDocumentId, fileName: "报价 PDF" } : null} approvedAt={liveData.record.quote?.at} onCreateVersion={createNewVersion} /></div></div>
-        {approvedIssue ? <PreviewPanel mode="generate" terms={cloneTerms(approvedIssue.terms)} reference={preview?.reference ?? approvedIssue.reference} selectedLanguage={approvedLanguage} preview={preview} previewState={previewState} previewError={previewError} previewIsCurrent={previewState === "ready"} uploadSelection={null} onSelectLanguage={language => setSelectedLanguage(language)} onRetry={() => {
-          const documentId = approvedIssue.documents[approvedLanguage];
-          if (!documentId) return;
-          setPreviewState("loading");
-          void requestPreview(approvedLanguage, documentId).then(layout => { setPreview(layout); setPreviewState("ready"); }).catch(reason => { setPreviewState("error"); setPreviewError(apiMessage(reason, "暂时无法读取报价 PDF。")); });
-        }} /> : <PreviewPanel mode="upload" terms={currentTerms ?? (offer ? cloneTerms(offer.defaults) : { market: "", currency: "", lines: [], languages: [], validity_days: 14, delivery_term: "DAP", delivery_place: "", deposit_percent: 30, balance_due: "factory_inspection", notes: {} })} reference={externalDocument?.title ?? ""} selectedLanguage={currentLanguage} preview={null} previewState="idle" previewError="" previewIsCurrent={false} uploadSelection={externalDocumentId ? { documentId: externalDocumentId, fileName: externalDocument?.title ?? "报价 PDF", pdfUrl: documentHref(deal.id, externalDocumentId), source: "deal" } : null} onSelectLanguage={() => undefined} onRetry={() => undefined} />}
+      <div className={styles.layout} data-approved={approvedDocumentId ? true : undefined}>
+        <ApprovedSummary records={records} external={external} approvedAt={liveData.record.quote?.at}
+          buyerConfirmed={buyerConfirmed} onCreateVersion={canReviseQuote && offer ? createNewVersion : undefined} />
+        {approvedDocumentId ? <PreviewPanel languages={approvedLanguages} selectedLanguage={approvedLanguage}
+          preview={currentApprovedPreview?.layout ?? null}
+          previewState={currentApprovedPreview?.error ? "error" : currentApprovedPreview?.layout ? "ready" : "loading"}
+          previewError={currentApprovedPreview?.error ?? ""} previewIsCurrent={Boolean(currentApprovedPreview?.layout)}
+          downloadUrl={documentHref(deal.id, approvedDocumentId)}
+          downloadName={external?.fileName ?? `${approvedIssue?.reference}-${approvedLanguage}.pdf`}
+          onSelectLanguage={setSelectedLanguage}
+          onRetry={() => { setApprovedPreview(null); setApprovedAttempt(value => value + 1); }} /> : null}
       </div>
-      <footer className={styles.sharedFooter}><span className={styles.footerStatus}>此版本已批准；修改请创建新版本。</span><Button type="button" tone="quiet" className={styles.secondaryAction} onClick={createNewVersion}><Icon name="plus" size={14} />创建新版本</Button></footer>
-    </> : <p className={styles.footerStatus} role={error ? "alert" : undefined}>{error || "报价尚未准备好。"}</p>}
+    </> : <p className={styles.footerStatus} role={error ? "alert" : undefined}>{error || (loading ? "正在读取报价设置…" : "报价尚未准备好。")}</p>}
   </section>;
 }
