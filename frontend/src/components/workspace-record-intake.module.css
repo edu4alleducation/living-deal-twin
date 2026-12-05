@@ -103,3 +103,47 @@
   justify-content: flex-start;
   text-align: left;
 }
+
+.panel {
+  display: grid;
+  min-width: 0;
+  gap: 1rem;
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.tabs {
+  display: flex;
+  gap: 1.25rem;
+  border-bottom: 1px solid var(--line, #343d4b);
+}
+
+.tabs button {
+  border-bottom: 2px solid transparent;
+  padding: 0.45rem 0.2rem 0.65rem;
+  color: #b8c5d6;
+  font-size: 0.9rem;
+}
+
+.tabs button[aria-selected="true"] {
+  border-bottom-color: #1688ff;
+  color: var(--text, #edf3fb);
+  font-weight: 650;
+}
+
+.tabs button:disabled {
+  opacity: 0.5;
+}
+
+.compactReview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.compactReview > .review {
+  flex-basis: 100%;
+}

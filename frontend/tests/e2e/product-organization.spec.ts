@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import path from "node:path";
 
 const productId = "00000000-0000-4000-8000-000000000012";
 
@@ -346,6 +347,30 @@ test("the company masthead retains populated contact fields and the complete sea
     ...knowledge.products[0], id: `00000000-0000-4000-8000-00000000010${index}`,
     manufacturer_company_id: company.id, sku, name,
   }));
+  const markets = [
+    { code: "DE", names: ["Germany", "德国"], currency: "EUR", prices: { "DT-96": 2400 } },
+    { code: "CN", names: ["China", "中国大陆"], currency: "CNY", prices: { "DT-96": 18000 } },
+  ];
+  let savedPrice: string | undefined;
+  const catalogue = () => ({
+    revision: savedPrice ? "1" : "0", seeded: true, has_logo: true, default_logo: true, markets,
+    products: products.map(product => ({
+      id: product.id, sku: product.sku, name: product.name,
+      overrides: product.sku === "DT-96" && savedPrice ? { DE: { currency: "EUR", unit_price: savedPrice } } : {},
+    })),
+  });
+  await page.route(`**/api/v1/companies/${company.id}/quote-catalogue`, route => route.fulfill({ json: catalogue() }));
+  await page.route(`**/api/v1/companies/${company.id}/quote-catalogue/logo?*`, route => route.fulfill({
+    path: path.resolve(process.cwd(), "../backend/app/data/quotation/hualan-logo.png"), contentType: "image/png",
+  }));
+  await page.route(`**/api/v1/companies/${company.id}/quote-catalogue/price`, route => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().postDataJSON()).toEqual({
+      revision: "0", product_id: products[0].id, market: "DE", currency: "EUR", unit_price: "2450",
+    });
+    savedPrice = "2450";
+    return route.fulfill({ json: catalogue() });
+  });
   let showContactDetails = true;
   await page.route("**/api/v1/session", route => route.fulfill({
     json: { ...session, role: "owner" }, headers: { "x-data-source": "backend" },
@@ -359,12 +384,19 @@ test("the company masthead retains populated contact fields and the complete sea
   await page.goto("/knowledge");
   const profile = page.getByRole("complementary", { name: "公司档案" });
   await expect(profile.getByRole("heading", { name: company.legal_name, exact: true })).toBeVisible();
+  const logo = profile.getByRole("img", { name: "公司标志" });
+  const companyName = profile.getByRole("heading", { name: company.legal_name, exact: true });
+  await expect(logo).toBeVisible();
+  const logoEdge = await logo.boundingBox();
+  const nameEdge = await companyName.boundingBox();
+  expect(logoEdge!.x + logoEdge!.width).toBeLessThan(nameEdge!.x);
   await expect(profile.getByText(company.description, { exact: true })).toBeVisible();
   for (const field of ["website", "phone", "email", "address", "registration"]) {
     await expect(profile.getByText(company.profile_details[field].value, { exact: true })).toBeVisible();
   }
   const panel = page.getByRole("tabpanel", { name: "产品目录", exact: true });
   await expect(panel.getByRole("link", { name: /产品详情$/ })).toHaveCount(6);
+  await expect(panel.getByText("默认报价单价", { exact: true })).toHaveCount(0);
   await expect(panel.getByRole("button", { name: /^编辑 / })).toHaveCount(6);
   await expect(profile.getByRole("button", { name: "编辑公司资料", exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("company-complete-profile-desktop.png"), fullPage: true, animations: "disabled" });
@@ -392,6 +424,26 @@ test("the company masthead retains populated contact fields and the complete sea
   const editor = page.getByRole("dialog", { name: "编辑 DT-96", exact: true });
   await expect(editor.getByRole("textbox", { name: "产品名称", exact: true })).toHaveValue("工业离心泵");
   await expect(editor.getByRole("textbox", { name: "产品型号", exact: true })).toHaveValue("DT-96");
+  await editor.getByRole("tab", { name: "产品资料" }).press("ArrowRight");
+  const pricing = editor.getByRole("tabpanel", { name: "报价价格" });
+  await expect(pricing.getByRole("spinbutton", { name: "单价" })).toHaveValue("2400");
+  const market = pricing.getByRole("combobox", { name: "报价市场" });
+  await market.click();
+  await editor.getByRole("option", { name: /中国大陆/ }).click();
+  await expect(pricing.getByRole("textbox", { name: "币种代码" })).toHaveValue("CNY");
+  await expect(pricing.getByRole("spinbutton", { name: "单价" })).toHaveValue("18000");
+  await market.click();
+  await editor.getByRole("option", { name: /德国/ }).click();
+  await pricing.getByRole("spinbutton", { name: "单价" }).fill("2450");
+  await pricing.getByRole("button", { name: "保存价格" }).click();
+  await expect(pricing.getByRole("status")).toHaveText("价格已保存");
+  await page.screenshot({ path: testInfo.outputPath("product-quote-pricing.png"), animations: "disabled" });
+  await editor.getByRole("button", { name: "关闭", exact: true }).click();
+  await panel.getByRole("button", { name: "编辑 DT-96", exact: true }).click();
+  await editor.getByRole("tab", { name: "报价价格" }).click();
+  await expect(pricing.getByRole("spinbutton", { name: "单价" })).toHaveValue("2450");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await editor.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await editor.getByRole("button", { name: "关闭", exact: true }).click();
   for (const width of [768, 390]) {
     await page.setViewportSize({ width, height: 844 });

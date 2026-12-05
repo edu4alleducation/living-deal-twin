@@ -52,7 +52,7 @@
 .masthead {
   display: grid;
   min-width: 0;
-  grid-template-columns: 5.25rem minmax(0, 1fr);
+  grid-template-columns: max-content minmax(0, 1fr);
   align-items: start;
   gap: 1.1rem 1.5rem;
   padding: 0;
@@ -71,6 +71,39 @@
   box-shadow: inset 0 1px rgb(255 255 255 / 0.1), 0 3px 10px rgb(0 0 0 / 0.12);
 }
 
+.quoteLogo {
+  display: grid;
+  width: 8.25rem;
+  min-width: 0;
+  gap: 0.4rem;
+  justify-items: start;
+}
+
+.quoteLogoImage {
+  display: grid;
+  width: 100%;
+  height: 3.5rem;
+  place-items: center;
+  border-radius: 0.5rem;
+  background: white;
+  padding: 0.45rem 0.55rem;
+}
+
+.quoteLogoImage img {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  object-fit: contain;
+}
+
+.quoteLogoButton:global(.product-button)[data-tone="quiet"] {
+  min-height: 1.85rem;
+  max-width: 100%;
+  box-shadow: none;
+  font-size: 0.75rem;
+  padding: 0.25rem 0.55rem;
+}
+
 .mastheadContent {
   display: grid;
   min-width: 0;
@@ -82,7 +115,8 @@
   min-width: 0;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 1.5rem;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.5rem;
 }
 
 .companyName {
@@ -675,7 +709,6 @@
   }
 
   .masthead {
-    grid-template-columns: 4rem minmax(0, 1fr);
     gap: 0.9rem 1rem;
   }
 
@@ -706,6 +739,10 @@
   .companyIcon {
     width: 4rem;
     height: 4rem;
+  }
+
+  .quoteLogo {
+    width: 6.5rem;
   }
 
   .mastheadContent {

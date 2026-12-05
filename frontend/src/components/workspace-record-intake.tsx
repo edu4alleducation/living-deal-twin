@@ -2,6 +2,7 @@
 
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
+import { ProductQuotePrices } from "@/components/company-quote-settings";
 import { Button, fieldClass, Icon } from "@/components/ui";
 import { shortRecordId } from "@/lib/display-format";
 import { ApiError, workspaceRecordApi } from "@/lib/product-api/client";
@@ -66,12 +67,14 @@ export function IntakeDialog({ title, busy, close, children }: {
   </dialog>;
 }
 
-export function IntakePdf({ kind, disabled, load, onLoaded }: {
+export function IntakePdf({ kind, disabled, load, onLoaded, compact = false }: {
   kind: ReviewKind;
+  compact?: boolean;
   disabled: boolean;
   load: (promise: Promise<RecordReview>, onLoaded: (value: RecordReview) => void) => void;
   onLoaded: (value: RecordReview) => void;
 }) {
+  const uploadInput = useRef<HTMLInputElement>(null);
   const [library, setLibrary] = useState<Awaited<ReturnType<typeof workspaceRecordApi.files>> | null>(null);
   const [folder, setFolder] = useState<string>();
   const [pickerBusy, setPickerBusy] = useState(false);
@@ -92,16 +95,19 @@ export function IntakePdf({ kind, disabled, load, onLoaded }: {
     }
   }
 
-  return <div className={styles.review}>
-    <label className={styles.field}>
+  return <div className={compact ? styles.compactReview : styles.review}>
+    <label className={compact ? "sr-only" : styles.field}>
       <span>上传 PDF</span>
-      <input className={fieldClass()} type="file" accept=".pdf,application/pdf" disabled={disabled || pickerBusy} onChange={(event) => {
+      <input ref={uploadInput} className={compact ? undefined : fieldClass()} tabIndex={compact ? -1 : undefined} type="file" accept=".pdf,application/pdf" disabled={disabled || pickerBusy} onChange={(event) => {
         const file = event.target.files?.[0];
         event.target.value = "";
         if (file) load(workspaceRecordApi.review(kind, file), onLoaded);
       }} />
     </label>
-    {!library ? <Button type="button" tone="quiet" disabled={disabled || pickerBusy} onClick={() => { void browse(undefined, []); }}>从工作区文件选择</Button> : <>
+    {compact ? <Button type="button" tone="quiet" disabled={disabled || pickerBusy} onClick={() => uploadInput.current?.click()}>
+      <Icon name="upload" size={15} />上传 PDF
+    </Button> : null}
+    {!library ? <Button type="button" tone="quiet" disabled={disabled || pickerBusy} onClick={() => { void browse(undefined, []); }}>从工作区文件选择</Button> : <div className={styles.review}>
       <div className={styles.header}>
         {previous.length ? <Button type="button" tone="quiet" disabled={pickerBusy || disabled} onClick={() => { void browse(previous.at(-1), previous.slice(0, -1)); }}>返回上一级</Button> : <span>工作区文件</span>}
         <Button type="button" tone="quiet" disabled={pickerBusy || disabled} onClick={() => setLibrary(null)}>收起</Button>
@@ -116,7 +122,7 @@ export function IntakePdf({ kind, disabled, load, onLoaded }: {
       }}>{item.filename}{library.files.filter(({ filename }) => filename === item.filename).length > 1
         ? ` · ${shortRecordId(item.id)}` : ""}</Button>)}
       {!library.files.length && !library.folders.length ? <p>此位置没有文件。</p> : null}
-    </>}
+    </div>}
     {pickerBusy && !library ? <p role="status">正在读取文件…</p> : null}
     {pickerError ? <p className={styles.error} role="alert">{pickerError}</p> : null}
   </div>;
@@ -178,6 +184,11 @@ function RecordIntake({ kind, label, recordId, manufacturerId, ourCompany, onSav
   const [busy, setBusy] = useState(Boolean(recordId));
   const [failure, setFailure] = useState<string | null>(null);
   const product = kind === "product";
+  const productEdit = product && Boolean(recordId);
+  const [activePanel, setActivePanel] = useState<"details" | "pricing">("details");
+  const [pricingOpened, setPricingOpened] = useState(false);
+  const [priceBusy, setPriceBusy] = useState(false);
+  const panelId = useId();
   const identityField = product ? "product_model" : "company_name";
   const manufacturer = current?.manufacturer_id ?? manufacturerId;
   const values = current ? { ...valuesFromRecord(kind, current), ...editing } : editing;
@@ -220,7 +231,7 @@ function RecordIntake({ kind, label, recordId, manufacturerId, ourCompany, onSav
 
   async function confirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || (recordId && !current)) return;
+    if (busy || priceBusy || (recordId && !current)) return;
     if (matches === null) {
       await run(workspaceRecordApi.matches(kind, values[identityField].trim(), manufacturer), (result) => {
         setMatches(result.items.filter((item) => item.id !== current?.id));
@@ -247,56 +258,85 @@ function RecordIntake({ kind, label, recordId, manufacturerId, ourCompany, onSav
     || !values.jurisdiction || item.jurisdiction === values.jurisdiction);
   const canSave = !conflicts?.length || Boolean(current);
 
-  return <IntakeDialog title={label} busy={busy} close={close}>
-    <IntakePdf kind={kind} disabled={busy || reviews.length >= 10}
-      load={(request, done) => { void run(request, done); }} onLoaded={(review) => {
-        setReviews((current) => current.some(({ file }) => file.id === review.file.id) ? current : [...current, review]);
-        setMatches(null);
-      }} />
-    {reviews.map((review) => <div className={styles.review} key={review.file.id}>
-      <ReviewExcerpt review={review} />
-      {review.fields.map((proposal) => <div className={styles.review} key={JSON.stringify(proposal)}>
-        <strong>{labels[proposal.field]} · {proposal.value}</strong>
-        <span className={styles.secondary}>第 {proposal.page} 页 · {proposal.quote}</span>
-        <Button type="button" tone="quiet" disabled={busy || citations[proposal.field] === proposal}
-          onClick={() => change(proposal.field, proposal.field === "jurisdiction" ? proposal.value.toUpperCase() : proposal.value, proposal)}>
-          {citations[proposal.field] === proposal ? "已采用" : "采用此字段"}
-        </Button>
+  function selectPanel(panel: "details" | "pricing") {
+    setActivePanel(panel);
+    if (panel === "pricing") setPricingOpened(true);
+  }
+
+  return <IntakeDialog title={label} busy={busy || priceBusy} close={close}>
+    {productEdit ? <div className={styles.tabs} role="tablist" aria-label="编辑产品">
+      {(["details", "pricing"] as const).map(panel => <button key={panel} type="button" role="tab"
+        id={`${panelId}-${panel}`} aria-controls={`${panelId}-${panel}-panel`}
+        aria-selected={activePanel === panel} tabIndex={activePanel === panel ? 0 : -1}
+        disabled={panel === "pricing" && !manufacturer}
+        onClick={() => selectPanel(panel)}
+        onKeyDown={event => {
+          if (!manufacturer || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const next = event.key === "Home" ? "details" : event.key === "End" ? "pricing"
+            : panel === "details" ? "pricing" : "details";
+          selectPanel(next);
+          document.getElementById(`${panelId}-${next}`)?.focus();
+        }}>{panel === "details" ? "产品资料" : "报价价格"}</button>)}
+    </div> : null}
+    <div className={styles.panel} hidden={activePanel !== "details"}
+      role={productEdit ? "tabpanel" : undefined} id={productEdit ? `${panelId}-details-panel` : undefined}
+      aria-labelledby={productEdit ? `${panelId}-details` : undefined}>
+      <IntakePdf kind={kind} compact={productEdit} disabled={busy || priceBusy || reviews.length >= 10}
+        load={(request, done) => { void run(request, done); }} onLoaded={(review) => {
+          setReviews((current) => current.some(({ file }) => file.id === review.file.id) ? current : [...current, review]);
+          setMatches(null);
+        }} />
+      {reviews.map((review) => <div className={styles.review} key={review.file.id}>
+        <ReviewExcerpt review={review} />
+        {review.fields.map((proposal) => <div className={styles.review} key={JSON.stringify(proposal)}>
+          <strong>{labels[proposal.field]} · {proposal.value}</strong>
+          <span className={styles.secondary}>第 {proposal.page} 页 · {proposal.quote}</span>
+          <Button type="button" tone="quiet" disabled={busy || citations[proposal.field] === proposal}
+            onClick={() => change(proposal.field, proposal.field === "jurisdiction" ? proposal.value.toUpperCase() : proposal.value, proposal)}>
+            {citations[proposal.field] === proposal ? "已采用" : "采用此字段"}
+          </Button>
+        </div>)}
+        <Button type="button" tone="quiet" disabled={busy} onClick={() => {
+          setReviews((items) => items.filter(({ file }) => file.id !== review.file.id));
+          setCitations((old) => Object.fromEntries(Object.entries(old).filter(([, citation]) => citation.file_id !== review.file.id)));
+          setMatches(null);
+        }}>从本次复核移除文件</Button>
       </div>)}
-      <Button type="button" tone="quiet" disabled={busy} onClick={() => {
-        setReviews((items) => items.filter(({ file }) => file.id !== review.file.id));
-        setCitations((old) => Object.fromEntries(Object.entries(old).filter(([, citation]) => citation.file_id !== review.file.id)));
-        setMatches(null);
-      }}>从本次复核移除文件</Button>
-    </div>)}
-    <form className={styles.content} onSubmit={(event) => { void confirm(event); }}>
-      <div className={styles.grid}>
-        {fieldsByKind[kind].map((field, index) => <label key={field} className={styles.field}>
-          <span>{labels[field]}{citations[field] ? " · 已引用 PDF" : ""}</span>
-          <input className={fieldClass()} value={values[field] ?? ""} disabled={busy} required={index === 0 || (product && index === 1)}
-            maxLength={field === "jurisdiction" ? 2 : field === "product_model" ? 100 : index === 0 ? 255 : 500}
-            pattern={field === "jurisdiction" ? "[A-Za-z]{2}" : undefined}
-            onChange={(event) => change(field, field === "jurisdiction" ? event.target.value.toUpperCase() : event.target.value)} />
-        </label>)}
-      </div>
-      {matches !== null ? <div className={styles.review} role="status">
-        <strong>{matches.length ? "匹配到已有记录" : current ? "将更新当前记录" : "将创建新记录"}</strong>
-        {matches.map((item) => <Button type="button" tone="quiet" key={item.id} className={styles.match}
-          disabled={busy || Boolean(recordId)} onClick={() => {
-            setCurrent(item);
-            setMatches(matches.filter(({ id }) => id !== item.id));
-          }}>使用现有记录 · {item.name}{item.jurisdiction ? ` · ${item.jurisdiction}` : ""}</Button>)}
-        {current ? <span>复核对象 · {current.name}</span> : null}
-        {!canSave ? <span>请选用现有记录，或核对是否为不同注册地的公司。</span> : null}
-      </div> : null}
-      {failure ? <p role="alert" className={styles.error}>{failure}</p> : null}
-      <div className={styles.actions}>
-        <Button type="button" tone="quiet" disabled={busy} onClick={close}>取消</Button>
-        <Button type="submit" disabled={busy || (matches !== null && !canSave) || Boolean(recordId && !current)}>
-          {busy ? "处理中…" : matches === null ? "核对匹配记录" : "确认保存"}
-        </Button>
-      </div>
-    </form>
+      <form className={styles.panel} onSubmit={(event) => { void confirm(event); }}>
+        <div className={styles.grid}>
+          {fieldsByKind[kind].map((field, index) => <label key={field} className={styles.field}>
+            <span>{labels[field]}{citations[field] ? " · 已引用 PDF" : ""}</span>
+            <input className={fieldClass()} value={values[field] ?? ""} disabled={busy || priceBusy} required={index === 0 || (product && index === 1)}
+              maxLength={field === "jurisdiction" ? 2 : field === "product_model" ? 100 : index === 0 ? 255 : 500}
+              pattern={field === "jurisdiction" ? "[A-Za-z]{2}" : undefined}
+              onChange={(event) => change(field, field === "jurisdiction" ? event.target.value.toUpperCase() : event.target.value)} />
+          </label>)}
+        </div>
+        {matches !== null ? <div className={styles.review} role="status">
+          <strong>{matches.length ? "匹配到已有记录" : current ? "将更新当前记录" : "将创建新记录"}</strong>
+          {matches.map((item) => <Button type="button" tone="quiet" key={item.id} className={styles.match}
+            disabled={busy || Boolean(recordId)} onClick={() => {
+              setCurrent(item);
+              setMatches(matches.filter(({ id }) => id !== item.id));
+            }}>使用现有记录 · {item.name}{item.jurisdiction ? ` · ${item.jurisdiction}` : ""}</Button>)}
+          {current ? <span>复核对象 · {current.name}</span> : null}
+          {!canSave ? <span>请选用现有记录，或核对是否为不同注册地的公司。</span> : null}
+        </div> : null}
+        {failure ? <p role="alert" className={styles.error}>{failure}</p> : null}
+        <div className={styles.actions}>
+          <Button type="button" tone="quiet" disabled={busy || priceBusy} onClick={close}>取消</Button>
+          <Button type="submit" disabled={busy || priceBusy || (matches !== null && !canSave) || Boolean(recordId && !current)}>
+            {busy ? "处理中…" : matches === null ? "核对匹配记录" : "确认保存"}
+          </Button>
+        </div>
+      </form>
+    </div>
+    {productEdit && <div className={styles.panel} hidden={activePanel !== "pricing"} role="tabpanel"
+      id={`${panelId}-pricing-panel`} aria-labelledby={`${panelId}-pricing`}>
+      {pricingOpened && manufacturer && recordId &&
+        <ProductQuotePrices companyId={manufacturer} productId={recordId} busy={priceBusy} onBusyChange={setPriceBusy} />}
+    </div>}
   </IntakeDialog>;
 }
 
