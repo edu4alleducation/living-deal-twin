@@ -1225,8 +1225,8 @@ def test_chat_routes_unscoped_shipment_pdf_to_trade_review(webhooks, check, kind
     assert preview.json()["can_accept"] is (expected == "商品编码 841370")
 
 
-@pytest.mark.parametrize("matches_shipment", [True, False])
-def test_chat_routes_combined_customs_pdf_without_a_selected_task(webhooks, matches_shipment):
+@pytest.mark.parametrize(("matches_shipment", "combined"), [(True, True), (False, True), (True, False)])
+def test_chat_routes_customs_pdf_without_a_selected_task(webhooks, matches_shipment, combined):
     from app.db.models import Opportunity
     from app.integrations.compliance_library import catalogue_rule_checks
     from app.integrations.feishu_documents import _persist_trade_check
@@ -1254,10 +1254,10 @@ def test_chat_routes_combined_customs_pdf_without_a_selected_task(webhooks, matc
     packet = _text_pdf([
         f"Buyer: {buyer}", f"Shipment reference: {shipment if matches_shipment else 'OTHER-711'}",
         "Model: P100", "Origin country: China", "Destination country: Germany",
-        f"Exporter: {exporter}", f"Importer: {buyer}", "Shipment: P100 pump",
-        "Commodity code: 841370", "Review conclusion: Shipment documents agree.",
-        "Export review: No additional permits are required.",
-        "Import review: No additional permits are required.",
+        *([f"Exporter: {exporter}", f"Importer: {buyer}", "Shipment: P100 pump",
+           "Commodity code: 841370", "Review conclusion: Shipment documents agree.",
+           "Export review: No additional permits are required.",
+           "Import review: No additional permits are required."] if combined else []),
         *[line for index, label in enumerate(("Customs declaration", "Commercial and transport documents",
                                              "Permit determination"), start=1)
           for line in (f"Document type: {label}", "Issuer: Meridian Trade Services",
@@ -1273,8 +1273,9 @@ def test_chat_routes_combined_customs_pdf_without_a_selected_task(webhooks, matc
     answer = client.get(f"{route}/{thread}").json()["items"][-1]
     checklist = {section["label"]: section["text"] for section in answer["details"]["sections"]}
     for label in ("确认进出口货物申报", "出口合规", "进口合规"):
-        assert (label in checklist["已核对"]) == matches_shipment
-        assert (label in checklist["待处理"]) != matches_shipment
+        verified = matches_shipment and (combined or label == "确认进出口货物申报")
+        assert (label in checklist["已核对"]) == verified
+        assert (label in checklist["待处理"]) != verified
     if matches_shipment:
         assert answer["details"]["finding_status"] == "met"
     else:
@@ -2203,7 +2204,8 @@ def test_catalogue_compliance_pdf_clears_only_with_grounded_shipment_documents(w
     task = "确认电磁兼容性"
     base = "/api/v1/chat/conversations"
     chat = client.post(base, json={"deal_id": deal_id}).json()["id"]
-    sent = client.post(f"{base}/{chat}/messages", data={"request_id": str(uuid4()), "task": task},
+    task_context = {} if evidence_kind == "structured_without_provider" else {"task": task}
+    sent = client.post(f"{base}/{chat}/messages", data={"request_id": str(uuid4()), **task_context},
                        files={"file": ("proof.pdf", _text_pdf(evidence), "application/pdf")})
     assert sent.status_code == 202
     with sessions() as db:

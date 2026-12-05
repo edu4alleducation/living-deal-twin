@@ -50,3 +50,39 @@ def test_uploaded_pdf_preview_is_scoped_and_does_not_require_approval(webhooks):
     assert client.get(f"{path}/preview-layout/en?document_id={uuid4()}").status_code == 404
     stale = client.get(f"{path}/preview-page/en/0?revision=-1")
     assert stale.status_code == 409
+
+
+def test_draft_quote_previews_freight_charge_before_carrier_is_selected(webhooks):
+    from pypdf import PdfReader
+
+    from app.api.sales_quotes import router
+    from app.db.models import Workspace
+    from app.services import delivery, quote_catalogue, sales_quotes
+    from app.services.sales_quote_models import SalesDraft, SalesTerms
+
+    client, _, _, _, sessions = webhooks
+    client.app.include_router(router)
+    terms = SalesTerms(
+        market="DE", currency="EUR",
+        lines=[{"sku": "HL-F160", "quantity": 2, "unit_price": "8200"}],
+        languages=["en"], freight={"charge": "10"},
+    )
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        workspace = db.get(Workspace, deal.workspace_id)
+        record = delivery.record_for(deal)
+        record.sales_draft = SalesDraft(
+            terms=terms, catalogue_revision=quote_catalogue.revision(workspace, deal.manufacturer_company_id),
+        )
+        deal.delivery = record.model_dump(mode="json")
+    path = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/seller-quote"
+    response = client.get(f"{path}/preview-layout/en")
+    assert response.status_code == 200, response.text
+    pdf = client.get(response.json()["pdf"])
+    assert pdf.status_code == 200, pdf.text
+    text = PdfReader(BytesIO(pdf.content)).pages[0].extract_text()
+    assert "Freight charge" in text
+    assert "16,410.00" in text
+    with pytest.raises(APIError) as error:
+        sales_quotes._validate(terms, "Buyer", for_issue=True)
+    assert error.value.code == "incomplete_quote_freight"

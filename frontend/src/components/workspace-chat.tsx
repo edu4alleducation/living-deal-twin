@@ -14,7 +14,7 @@ import { ChatDeliveryActions } from "./chat-delivery-actions";
 import { Icon, fieldClass } from "./ui";
 import { TwinDeliveryPreparation } from "./twin-delivery-preparation";
 import { DealChatActions } from "./deal-chat-actions";
-import { ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
+import { EvidenceRejection, ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
 import { RequirementReviewForm } from "./twin-detail-sections";
 import { useSession } from "./app-shell";
 import { PendingDiscoveries, ReplyBody, ReplyChoices, ReplySourceDisclosure, type ReplyChoice } from "./workspace-chat-reply";
@@ -46,11 +46,6 @@ export function useWorkspaceChat() { return useContext(Chat).launch; }
 
 function actionText(error: unknown) {
   return error instanceof ApiError ? error.message : "暂时无法完成，请重试。";
-}
-
-function tradeUploadAnswer(feed: Feed, position: number | null) {
-  return position === null ? undefined : feed.items.find(item =>
-    item.role === "assistant" && item.details?.attachment_position === position);
 }
 
 function suggestedReviewTask(answer: Feed["items"][number] | undefined) {
@@ -123,12 +118,17 @@ function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprov
     });
     return () => request.abort();
   }, [threadId, task]);
+  const [instruction, ...details] = guidance.split("\n").filter(line => line.trim());
   return <div className={`${styles.attachment} ${styles.selectedTask} ${styles.taskMention}`}>
     <div>
       <span>待处理 · {task}</span>
       <div id={guidanceId} className={styles.taskGuidance} role="status">
-        {guidance || "正在读取任务要求…"}
+        {instruction || "正在读取任务要求…"}
       </div>
+      {details.length > 0 && <details className={styles.taskDetails}>
+        <summary>查看任务说明</summary>
+        <p>{details.join("\n")}</p>
+      </details>}
       {onViewFinding && <button type="button" className={styles.findingLink} onClick={onViewFinding}>查看核验记录</button>}
       {guidance && onApprove && <div className={styles.taskDecision}>
         <button type="button" disabled={disabled} onClick={onApprove}>批准继续</button>
@@ -178,9 +178,9 @@ function ChatRequirementReview({ dealId, documents, requirement, busy, onReview 
   </>;
 }
 
-function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onRemove, fallback }: {
+function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onReject, fallback }: {
   dealId: string; documentId: string; busy: boolean;
-  onApprove?: () => void; onRemove: () => void; fallback: ReactNode;
+  onApprove?: () => void; onReject?: (reason: string) => void; fallback: ReactNode;
 }) {
   const [preview, setPreview] = useState<components["schemas"]["BuyerRegistrationPreview"] | null>();
   useEffect(() => {
@@ -206,7 +206,7 @@ function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onRemove, 
       </a>)}
     {preview?.can_accept ? onApprove && <div className={styles.taskDecision}>
       <button type="button" disabled={busy} onClick={onApprove}>复核通过</button>
-      <button type="button" disabled={busy} onClick={onRemove}>暂不复核</button>
+      {onReject && <EvidenceRejection busy={busy} onReject={onReject} />}
     </div> : <>
       <p className={styles.taskGuidance}>{preview?.warning || "暂时无法读取登记信息，请查看原件后复核。"}</p>
       {fallback}
@@ -270,7 +270,6 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const bottom = useRef<HTMLDivElement>(null);
   const history = useRef<HTMLDivElement>(null);
   const request = useRef<string | null>(null);
-  const pendingTradeUpload = useRef<number | null>(null);
   const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
   const latest = useRef(0);
   const wasReplying = useRef(false);
@@ -346,7 +345,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       }} />
   );
 
-  async function approveTask() {
+  async function approveTask(decision: "accept" | "reject" = "accept", reason?: string) {
     if (!dealId || !delivery || !threadId || replying) return;
     const tradeDocument = tradeReview?.document_id;
     const approval = screeningCheck
@@ -355,7 +354,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         base_revision: delivery.revision, finding_id: newsReview, reason: "在商机对话中批准继续。",
       }) : tradeReview && tradeDocument && canReviewTrade
         ? () => productApi.decideTradeEvidence(dealId, tradeReview.key, {
-          base_revision: delivery.revision, document_id: tradeDocument, decision: "accept",
+          base_revision: delivery.revision, document_id: tradeDocument, decision, reason,
         }) : null;
     if (!approval) return;
     setBusy(true);
@@ -498,12 +497,6 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       }
       void productApi.getConversation(threadId).then(result => {
         if (!current) return;
-        const answer = tradeUploadAnswer(result, pendingTradeUpload.current);
-        if (answer) {
-          pendingTradeUpload.current = null;
-          const suggested = suggestedReviewTask(answer);
-          if (suggested) setTask(active => active || suggested);
-        }
         setFeed(value => {
           if (!value || value.id !== result.id) return value;
           const first = result.items[0]?.position;
@@ -550,6 +543,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     }
     setBusy(true);
     setError("");
+    const submittedTask = reportDelay || prompt ? "" : task;
+    setTask("");
     const id = request.current ?? crypto.randomUUID();
     request.current = id;
     try {
@@ -560,20 +555,15 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         target = created.id;
       }
       const result = await productApi.sendConversationMessage(
-        target, id, text, file, reportDelay ? "report_delay" : "message", reportDelay || prompt ? undefined : task, reportDelay ? undefined : releaseNumber,
+        target, id, text, file, reportDelay ? "report_delay" : "message", submittedTask || undefined, reportDelay ? undefined : releaseNumber,
       );
       setFeed(result);
       setDraft("");
       onEndInspectionReport?.();
       setFile(null);
-      const uploaded = dealId && file ? result.items.findLast(item =>
-        item.role === "user" && item.details?.filename === file.name) : undefined;
-      const answer = tradeUploadAnswer(result, uploaded?.position ?? null);
-      pendingTradeUpload.current = answer ? null : uploaded?.position ?? null;
-      const suggested = suggestedReviewTask(answer);
-      if (suggested || !file || prompt || !tradeKey || tradeKey === "counterparty_identity") setTask(suggested);
       request.current = null;
     } catch (reason) {
+      if (submittedTask) setTask(submittedTask);
       setError(actionText(reason));
     } finally {
       setBusy(false);
@@ -739,6 +729,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           && typeof attachmentPosition === "number";
         const confirmLead = !dealId && threadId && assistant && Boolean(item.details?.manual_lead);
         const confirmWorkspace = threadId && assistant && item.details?.workspace_action === true;
+        const reviewTask = dealId && assistant ? suggestedReviewTask(item) : "";
+        const reviewTradeKey = tradeTaskKeys[reviewTask as keyof typeof tradeTaskKeys];
+        const showReview = reviewTask && (reviewTradeKey
+          ? delivery?.trade_reviews?.some(review => review.key === reviewTradeKey && review.document_id)
+          : delivery?.packet?.items.some(check => check.label === reviewTask && check.followup_document_id));
         return <article key={item.position} className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
           <MessageAuthor assistant={assistant} slot={feed.mascot_slot} deal={Boolean(dealId)} />
           <div className={item.role === "user" ? styles.mine : styles.reply}
@@ -785,6 +780,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               </div>;
             })()}
             {stageReply === item && stageActions}
+            {showReview && <div className={styles.replyActions}>
+              <button type="button" disabled={replying || reportDelay} onClick={() => {
+                request.current = null;
+                setTask(reviewTask);
+              }}>复核资料 · {reviewTask}</button>
+            </div>}
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
                 onChoose={choice => { void choose(item.position, choice); }} />}
@@ -841,7 +842,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         {dealId && registrationDocument && <ChatBuyerRegistration
           key={`${dealId}:${registrationDocument}`} dealId={dealId} documentId={registrationDocument}
           busy={replying} onApprove={canReviewTrade ? () => void approveTask() : undefined}
-          onRemove={() => { request.current = null; setTask(""); }} fallback={tradeReviewForm} />}
+          onReject={canReviewTrade ? reason => void approveTask("reject", reason) : undefined} fallback={tradeReviewForm} />}
         {dealId && followupDocument && <>
           <a className={styles.findingLink} href={`/api/v1/deals/${dealId}/documents/${followupDocument}/file`}
             target="_blank" rel="noreferrer">查看买方回复 PDF</a>
@@ -854,7 +855,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           <ShipmentTradeReview key={shipmentDocument} dealId={dealId}
             check={tradeKey} documentId={shipmentDocument} filename={tradeReview?.filename}
             busy={replying || Boolean(file) || Boolean(revision && delivery && delivery.revision < revision)}
-            onApprove={canReviewTrade ? () => void approveTask() : undefined} />}
+            onApprove={canReviewTrade ? () => void approveTask() : undefined}
+            onReject={canReviewTrade ? reason => void approveTask("reject", reason) : undefined} />}
       </SelectedTask>}
       {dealId && threadId && !reportDelay && order && !file && !task &&
         <div className={styles.scope} aria-label="交付协助">

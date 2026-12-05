@@ -451,28 +451,29 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
     item = next((item for item in view.packet.items if item.label == task), None) if view.packet else None
     finding = db.get(Finding, item.finding_id) if item and item.finding_id else None
     if finding and finding.kind == DISCOVERY_FOLLOWUP:
-        topic, _, scope = finding.explanation.partition("｜")
+        from app.services.shipment_compliance import _rule
+
+        topic = finding.explanation.partition("｜")[0]
         if finding.check_key == SCOPE_CHECK:
             return (
-                f"{scope} 上传说明实际路线、产品类别和用途的 PDF，并附上对应的主管机构核验依据。"
+                "上传说明实际路线、产品类别和用途的 PDF，并附主管机构核验依据。"
                 if not item.followup_document_id else
                 "请核对上传文件是否明确实际路线、每项产品的类别和用途，以及对应的合规核验依据。"
             )
         if finding.check_key.startswith(CATALOGUE_CHECK_PREFIX):
-            return f"{scope} 上传本批货物的实际文件。知球会核对文件及对应页码，缺少的资料仍会列在待处理。"
+            documents = (_rule(db, deal, finding) or {}).get("documents", [])
+            return f"上传本批货物的 PDF：{'、'.join(documents)}。" if documents else "上传本批货物的适用证明 PDF。"
         if item.followup_document_id:
-            return f"请打开书面回复，核对它是否对应本批货物，是否写明责任方并附上适用的证明。{scope}"
-        return (
-            f"请向责任方确认「{topic}」是否适用于本批货物。如适用，请提供负责公司的法定名称，"
-            f"以及相关登记编号或证明文件。如不适用，请说明依据。\n{scope}\n"
-            "收到回复后，请将书面回复和相关证明合并成一份 PDF，在此上传。"
-        )
+            return "复核已上传的回复，确认本批货物、责任方及适用证明。"
+        documents = (_rule(db, deal, finding) or {}).get("documents", [])
+        needed = f"上传关于「{topic}」的 PDF：{'、'.join(documents)}。" if documents else f"上传关于「{topic}」的书面回复及证明 PDF。"
+        return f"{needed}\n请注明适用性、责任方法定名称及登记编号或证明；如不适用，请注明依据。"
     if finding and finding.check_key == CLEARANCE_CHECK:
         instruction = ("请买方或其报关行提供本批货物的书面确认。"
                        if finding.kind == BUYER else "请向我方负责清关的团队索取本批货物的书面确认。")
         return (
-            f"{instruction}\n上传 PDF，写明买方法定全称、本批货物的进口申报主体及对应的 EORI。"
-            "知球会查询欧盟登记库并核对申报主体名称。"
+            "上传清关确认 PDF，写明买方法定全称、进口申报主体及 EORI。\n"
+            f"{instruction}"
         )
     followups = [
         feishu_workspace_answers.compliance_followup_text(followup)
@@ -503,18 +504,15 @@ def task_guidance(db: Session, deal: Deal, task: str, view: DeliveryCase) -> str
             if CHECK_LABELS[review.key] == task and review.filename:
                 if review.key == "counterparty_identity":
                     return "请核对登记资料中的买方名称和登记编号。"
-                return "\n".join(["请确认从 PDF 提取的资料与本批货物一致。", *followups])
+                return "复核已上传的 PDF，确认与本批货物一致。"
         guidance = f"上传{document}，列明{fields}。"
-        if followups:
-            guidance = "\n".join([*followups, guidance])
+        action = "已上传请回复文件名和对应页码。"
         reason = item.explanation if item else ""
         if len(reason) <= 160:
             _, _, request = reason.partition("请补充")
             if request and task in {CHECK_LABELS["market_export"], CHECK_LABELS["market_import"]}:
-                return f"请回复{request.rstrip('。')}。\n有书面依据时，{guidance}"
-            if any(word in reason for word in ("缺少", "缺失", "未确认")):
-                guidance = f"{reason} {guidance}"
-        return f"{guidance}\n已上传请回复文件名和对应页码。"
+                action = f"也可先回复{request.rstrip('。')}。"
+        return "\n".join([guidance, action, *followups])
     if task in SCREENING_LABELS.values():
         decision = "是否批准结束此项筛查待办，继续处理商机？"
         if not item or not item.explanation:
@@ -975,9 +973,9 @@ def upload(
         is_revision = re.search(r"修订|询盘|\b(?:revised|enquiry|RFQ)\b", attachment_note, re.I)
         if not confirmed_enquiry and not is_revision:
             from app.integrations.compliance_library import discovery_followup_label
-            from app.services.shipment_compliance import customs_packet_findings
+            from app.services.shipment_compliance import shipment_packet_findings
 
-            matches = customs_packet_findings(db, deal, parsed)
+            matches = shipment_packet_findings(db, deal, parsed)
             if matches:
                 view = delivery.case_view(db, deal)
                 pending = view.exceptions if view.phase == "ongoing" else view.blockers
@@ -987,13 +985,13 @@ def upload(
                     return _reply_to_task(db, actor, provider, deal, active[0], "", attachment, settings=settings)
                 if len(active) > 1:
                     return evidence_checklist_reply(db, deal, AssistantReply(
-                        "这份报关资料对应多项待办，请先在清单中选中要核对的项目。"
+                        "这份 PDF 对应多项待办，请从清单中选择要核对的项目。"
                     ), uploaded=False)
                 if view.packet and all(any(
                     item.label == label and item.checklist_status == "verified" for item in view.packet.items
                 ) for label in labels):
                     return AssistantReply(
-                        "这份报关资料对应的事项已核对。", {"finding_status": "met", "revision": deal.revision}
+                        "这份 PDF 对应的事项已核对。", {"finding_status": "met", "revision": deal.revision}
                     )
         if (
             not confirmed_enquiry and import_clearance.submission(parsed.passage)

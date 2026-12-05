@@ -106,6 +106,10 @@ export function QuotationDocumentReview({ item, dealId, revision, canUpload, can
               document_id: documentId,
               decision: "accept",
             }));
+          } : undefined} onReject={canReview && item.status !== "met" ? reason => {
+            void run(() => productApi.decideTradeEvidence(dealId, item.key, {
+              base_revision: revision, document_id: documentId, decision: "reject", reason,
+            }));
           } : undefined} />
       </div> : null}
     </> : null}

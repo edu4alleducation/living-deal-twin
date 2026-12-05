@@ -190,14 +190,19 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
   }
   if (!groups.size) return null;
   return <section className={styles.replySection} aria-label="待采纳">
-    <h3>待采纳</h3>
-    <p>采纳后，此线索将保存到工作区合规库，并加入本商机待处理。</p>
-    {Array.from(groups, ([key, group]) => <div key={key}>
-      <h4 className={styles.discoveryTopic}>{group.topic}{group.jurisdiction && ` · ${regionLabel(group.jurisdiction)}`}</h4>
+    <header>
+      <h3>待采纳</h3>
+      <p className={styles.discoveryHint}>采纳后，此线索将保存到工作区合规库，并加入本商机待处理。</p>
+    </header>
+    {Array.from(groups, ([key, group]) => <article className={styles.discoveryCard} key={key}>
+      <header className={styles.discoveryHeading}>
+        <h4 className={styles.discoveryTopic}>{group.topic}</h4>
+        {group.jurisdiction && <span>{regionLabel(group.jurisdiction)}</span>}
+      </header>
       {group.entries.map(entry => <div className={styles.sourceCandidate} key={entry.id}>
-        {entry.detail && <p>{entry.detail}</p>}
-        {entry.documents.length > 0 && <p>待核对资料 · {entry.documents.join("、")}</p>}
         <a className={styles.findingLink} href={entry.url} target="_blank" rel="noreferrer">{entry.label}</a>
+        {entry.documents.length > 0 && <p>待核对资料 · {entry.documents.join("、")}</p>}
+        {entry.detail && <details className={styles.taskDetails}><summary>查看来源摘录</summary><p>{entry.detail}</p></details>}
         {onDecision && <div className={styles.replyActions}>
           <button type="button" disabled={disabled} onClick={() => onDecision(entry.id, "accept")}>采纳</button>
           <button type="button" disabled={disabled} onClick={() => setDismissal({ id: entry.id, reason: "" })}>略过</button>
@@ -213,7 +218,7 @@ export function PendingDiscoveries({ candidates, disabled, onDecision }: {
           <button type="button" onClick={() => setDismissal(undefined)}>取消</button>
         </form>}
       </div>)}
-    </div>)}
+    </article>)}
   </section>;
 }
 

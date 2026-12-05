@@ -122,6 +122,7 @@
 .findingLink:hover, .findingLink:focus-visible { text-decoration-thickness: 2px; }
 .selectedTask .findingLink { margin-top: .35rem; }
 .selectedTask a.findingLink { display: inline-block; }
+.selectedTask .findingLink + .findingLink { margin-inline-start: .75rem; }
 .taskMention { color: #f7cf75; overflow-wrap: anywhere; }
 .orderAcceptance {
   display: flex;
@@ -166,9 +167,14 @@ a.messageFile {
 .sourceDisclosure > summary:hover { color: #e3f0ff; }
 .sourceDisclosure > summary:focus-visible { outline: 2px solid #9ccfff; }
 .sourceDisclosure > .replySection { margin-top: .3rem; }
-.discoveryTopic { margin: .25rem 0 0; color: #b9cee5; font-size: .8rem; font-weight: 650; }
-.sourceCandidate { margin-top: .3rem; }
-.sourceCandidate > .replyActions { margin-top: .25rem; }
+.discoveryHint { margin: .25rem 0 .35rem; color: #b9cee5; font-size: .8rem; }
+.discoveryCard { padding: .7rem .8rem; border: 1px solid #6889aa4d; border-radius: .65rem; background: #152336; }
+.discoveryHeading { display: flex; flex-wrap: wrap; align-items: baseline; gap: .35rem .6rem; }
+.discoveryHeading > span { padding: .08rem .38rem; border-radius: .3rem; background: #22364d; color: #b9cee5; font-size: .75rem; }
+.discoveryTopic { margin: 0; color: #e8f1fe; font-size: .875rem; font-weight: 650; }
+.sourceCandidate { display: grid; justify-items: start; gap: .35rem; margin-top: .45rem; }
+.sourceCandidate + .sourceCandidate { padding-top: .5rem; border-top: 1px solid #6889aa4d; }
+.sourceCandidate > .replyActions { margin-top: .15rem; }
 .replySources, .replyChoices {
   display: flex;
   flex-wrap: wrap;
@@ -216,6 +222,13 @@ a.messageFile {
   flex-wrap: wrap;
   gap: .4rem;
   margin-top: .6rem;
+}
+.quoteHandover { display: grid; justify-items: start; gap: .5rem; width: 100%; }
+.quoteHandover > p { margin: 0; }
+.reply .quoteHandoverButton:enabled {
+  border: 1px solid #62b8ff;
+  background: #244766;
+  box-shadow: 0 0 .9rem #2499ff63, inset 0 0 .55rem #2499ff26;
 }
 .typing { display: flex; align-items: center; gap: .32rem; min-height: 2.4rem; }
 .typing i {
@@ -288,6 +301,9 @@ a.messageFile {
 }
 .taskGuidance { color: #fff4cf; font-size: .8125rem; line-height: 1.5; white-space: pre-line; }
 .taskGuidance:not(:empty) { margin-top: .25rem; }
+.taskDetails { margin-top: .25rem; color: #b9cee5; font-size: .8rem; }
+.taskDetails > summary { cursor: pointer; }
+.taskDetails > p { margin: .25rem 0 0; white-space: pre-line; }
 .error, .notice { padding: .5rem 1rem; font-size: .875rem; }
 .error { color: #ffb3ad; }
 .mascotButton { cursor: pointer; touch-action: manipulation; }

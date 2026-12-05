@@ -477,13 +477,30 @@ export function DeliveryWorkflow({ dealId, state, onTransition, onEvidence, docu
   </section>;
 }
 
-export function ShipmentTradeReview({ dealId, check, documentId, filename, busy, onApprove }: {
+export function EvidenceRejection({ busy, onReject }: { busy: boolean; onReject: (reason: string) => void }) {
+  return <details className="mt-2">
+    <summary className="cursor-pointer text-slate-300">复核未通过</summary>
+    <form className="mt-2 grid gap-2" onSubmit={event => {
+      event.preventDefault();
+      const reason = String(new FormData(event.currentTarget).get("reason") ?? "").trim();
+      if (reason) onReject(reason);
+    }}>
+      <label className="grid gap-1">未通过原因
+        <textarea className={fieldClass()} name="reason" rows={2} maxLength={500} required disabled={busy} />
+      </label>
+      <div><Button type="submit" tone="quiet" disabled={busy}>确认复核未通过</Button></div>
+    </form>
+  </details>;
+}
+
+export function ShipmentTradeReview({ dealId, check, documentId, filename, busy, onApprove, onReject }: {
   dealId: string;
   check: "market_import" | "market_export";
   documentId: string;
   filename?: string | null;
   busy: boolean;
   onApprove?: () => void;
+  onReject?: (reason: string) => void;
 }) {
   const [preview, setPreview] = useState<Schemas["ShipmentTradePreview"] | null>();
   const [attempt, setAttempt] = useState(0);
@@ -524,6 +541,7 @@ export function ShipmentTradeReview({ dealId, check, documentId, filename, busy,
     {preview?.can_accept && onApprove && <div className="pt-1">
       <Button type="button" tone="quiet" disabled={busy} onClick={onApprove}>复核通过</Button>
     </div>}
+    {onReject && <EvidenceRejection busy={busy} onReject={onReject} />}
   </div>;
 }
 
@@ -593,6 +611,10 @@ export function TradeEvidenceForm({ item, dealId, revision, canUpload, canReview
       documentId={documentId} filename={item.filename} busy={busy} onApprove={canReview ? () => {
         void run(() => productApi.decideTradeEvidence(dealId, item.key, {
           base_revision: revision, document_id: documentId, decision: "accept",
+        }));
+      } : undefined} onReject={canReview ? reason => {
+        void run(() => productApi.decideTradeEvidence(dealId, item.key, {
+          base_revision: revision, document_id: documentId, decision: "reject", reason,
         }));
       } : undefined} />}
     {documentId && buyerIdentity ? <button type="button" className={styles.documentButton}

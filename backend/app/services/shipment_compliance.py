@@ -422,14 +422,11 @@ def _rule(db: Session, deal: Deal, finding: Finding) -> dict | None:
     return None
 
 
-def customs_packet_findings(db: Session, deal: Deal, parsed: ParsedEvidence) -> list[Finding]:
-    """Identify candidate checklist items from the packet's documented record types."""
+def shipment_packet_findings(db: Session, deal: Deal, parsed: ParsedEvidence) -> list[Finding]:
+    """Route explicitly typed records to candidate checks before verifying them."""
     from app.integrations.compliance_library import CATALOGUE_CHECK_PREFIX
-    from app.services.trade_review import CODE_FIELD, PARTY_FIELDS, SHIPMENT_FIELD
 
-    passage = parsed.passage or ""
-    if not (CODE_FIELD.search(passage) and SHIPMENT_FIELD.search(passage)
-            and all(field.search(passage) for field in PARTY_FIELDS.values())):
+    if not DOCUMENT_TYPE.search(parsed.passage or ""):
         return []
     pages = {page: text for page, text in parsed.pages if page not in parsed.ocr_pages}
     candidates = []
@@ -439,10 +436,14 @@ def customs_packet_findings(db: Session, deal: Deal, parsed: ParsedEvidence) -> 
         Finding.check_key.startswith(CATALOGUE_CHECK_PREFIX),
     )):
         rule = _rule(db, deal, finding)
-        if rule and rule.get("kind") == "customs" and rule.get("documents"):
-            if _structured_records(pages, rule["documents"]):
-                candidates.append(finding)
-    return candidates
+        if not rule or not (documents := rule.get("documents")):
+            continue
+        matched = {record.requirement for record in _structured_records(pages, documents)}
+        if matched:
+            candidates.append((finding, len(matched) == len(documents)))
+    return [finding for finding, complete in candidates if complete] or [
+        finding for finding, _ in candidates
+    ]
 
 
 def _radio_declaration(

@@ -233,7 +233,7 @@ def view(db: Session, workspace: Workspace, deal: Deal) -> SalesOffer:
     )
 
 
-def _validate(terms: SalesTerms, buyer: str, for_issue: bool = False) -> None:
+def _validate(terms: SalesTerms, buyer: str, *, for_pdf: bool = False, for_issue: bool = False) -> None:
     if set(terms.languages) - sales_quote_pdf.languages().keys():
         raise APIError(422, "unsupported_quote_language", "请选择支持的报价语言。")
     if terms.market and terms.market not in catalogue.markets():
@@ -246,7 +246,7 @@ def _validate(terms: SalesTerms, buyer: str, for_issue: bool = False) -> None:
             raise APIError(422, "incomplete_quote_freight", "请选择承运报价并填写向买方收取的运费。")
         if freight.option.valid_to < utc_now().astimezone(ZONE).date():
             raise APIError(422, "expired_quote_freight", "所选承运报价已过期，请更新运费方案。")
-    if for_issue and (
+    if (for_pdf or for_issue) and (
         not buyer
         or not terms.currency
         or not terms.lines
@@ -279,10 +279,10 @@ def save_draft(db: Session, identity: Identity, deal_id: UUID, revision: int, te
     return view(db, workspace, deal)
 
 
-def _pdf_context(db: Session, workspace: Workspace, deal: Deal, draft: SalesDraft) -> dict:
+def _pdf_context(db: Session, workspace: Workspace, deal: Deal, draft: SalesDraft, *, for_issue: bool) -> dict:
     seller = _seller(db, deal)
     buyer = _buyer(db, deal)
-    _validate(draft.terms, buyer, for_issue=True)
+    _validate(draft.terms, buyer, for_pdf=True, for_issue=for_issue)
     if draft.catalogue_revision != catalogue.revision(workspace, seller.id):
         raise APIError(409, "catalogue_changed", "公司报价资料已更新，请重新保存草稿并核对。")
     profile = company_profile(db, workspace.id, seller.id)
@@ -311,7 +311,7 @@ def preview(db: Session, workspace: Workspace, deal: Deal, language: str) -> byt
         reference=_reference(deal, number),
         issued=date,
         valid_to=_valid_to(date, draft.terms),
-        **_pdf_context(db, workspace, deal, draft),
+        **_pdf_context(db, workspace, deal, draft, for_issue=False),
     )
 
 
@@ -429,7 +429,7 @@ def issue(db: Session, identity: Identity, deal_id: UUID, revision: int):
         raise APIError(422, "quote_draft_required", "请先保存并核对报价草稿。")
     if len(record.sales_offers) >= MAX_VERSIONS:
         raise APIError(409, "quote_revision_limit", "此商机已达到报价版本上限。")
-    context = _pdf_context(db, workspace, deal, draft)
+    context = _pdf_context(db, workspace, deal, draft, for_issue=True)
     number = record.sales_offers[-1].number + 1 if record.sales_offers else 1
     ref = _reference(deal, number)
     now = utc_now()

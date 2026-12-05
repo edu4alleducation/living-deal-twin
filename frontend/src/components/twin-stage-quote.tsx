@@ -478,7 +478,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
       } catch { /* the current preview remains available */ }
     } catch (reason) {
       setPreviewState("error");
-      setPreviewError(apiMessage(reason, "暂时无法生成报价 PDF。"));
+      setPreviewError(reason instanceof Error ? reason.message : "暂时无法生成报价 PDF。");
     } finally {
       setBusy(false);
     }
@@ -551,6 +551,12 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
 
   const currentApprovedPreview = approvedPreview?.id === approvedDocumentId ? approvedPreview : null;
   const approvalReady = Boolean(!termsEditable && currentTerms && !dirty && previewState === "ready" && previewKeyValue === currentPreviewKey && preview);
+  const freight = currentTerms?.freight;
+  const freightOption = freight?.selected == null ? undefined : freight.options?.[freight.selected];
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+  const freightIssue = freight && (!freightOption || freight.charge == null
+    ? "批准前，请选定承运报价并填写运费，或移除报价运费。"
+    : freightOption.valid_to < today ? "所选承运报价已过期，请更新或移除报价运费。" : "");
 
   return <section className={styles.preview} aria-label="我方报价">
     <header className={styles.header}>
@@ -651,11 +657,11 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
       </div>
 
       <footer className={styles.sharedFooter}>
-        <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || draftStatus}</span>
+        <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || (approvalReady && freightIssue) || draftStatus}</span>
         <div className={styles.actionRow}>
           {termsEditable && <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!currentTerms || busy || (!dirty && Boolean(offer?.draft))} onClick={() => void saveDraft()}>保存草稿</Button>}
           {approvalReady
-            ? <Button type="button" className={handoverStyles.handover} disabled={busy} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
+            ? <Button type="button" className={handoverStyles.handover} disabled={busy || Boolean(freightIssue)} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
             : <Button type="button" className={handoverStyles.handover} disabled={!currentTerms || busy || previewState === "loading"} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : "生成预览"}</Button>}
         </div>
       </footer>

@@ -68,7 +68,10 @@ export function ChatDeliveryActions({ dealId, state, onChange, onOpenWorkflow }:
   }
   return <div className={styles.replyActions}>
     {data.phase === "review" && !data.blockers.length && !data.screening_hold && (data.record.quotation_verified
-      ? open("准备我方报价") : <><p>必要核验已完成，确认后可准备我方报价。</p><Button type="button" disabled={busy} onClick={() => void verify()}>确认核验，进入报价</Button></>)}
+      ? open("准备我方报价") : <div className={styles.quoteHandover}>
+        <p>必要核验已完成。</p>
+        <Button type="button" className={styles.quoteHandoverButton} disabled={busy} onClick={() => void verify()}>确认核验，进入报价</Button>
+      </div>)}
     {data.phase === "awaiting_buyer" && open("记录买方接受")}
     {data.phase === "ongoing" && open("查看交付安排")}
     {data.phase === "completed" && deal && <DeliveryArchiveAction deal={deal} onUpdate={updated => { setDeal(updated); void onChange().catch(failure => setError(errorText(failure))); }} />}

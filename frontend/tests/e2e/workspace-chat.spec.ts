@@ -657,7 +657,7 @@ for (const [check, label, partyLabel] of [
   ["market_import", "进口合规", "进口申报方"],
   ["market_export", "出口合规", "出口方"],
 ]) {
-  test(`${label} opens the inline one-click review after uploading a PDF`, async ({ page }) => {
+  test(`${label} closes the task on send and offers a separate review action`, async ({ page }) => {
     const dealId = "10000000-0000-4000-8000-000000000001";
     const chatId = "00000000-0000-4000-8000-000000000321";
     const docId = "00000000-0000-4000-8000-000000000347";
@@ -718,6 +718,8 @@ for (const [check, label, partyLabel] of [
       name: "Trade.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4"),
     });
     await composer.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(composer.getByRole("button", { name: "移除待处理事项" })).toHaveCount(0);
+    await page.getByRole("button", { name: `复核资料 · ${label}` }).click();
     await expect(composer.getByText("商品编码：841370")).toBeVisible({ timeout: 12_000 });
     await expect(composer.getByText(`${partyLabel}：Example Company Ltd.`)).toBeVisible();
     await expect(composer.getByRole("link", { name: "贸易资料 · 第 1 页" }))
@@ -778,7 +780,8 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   await expect(page.getByRole("heading", { name: "合规 · 待确认资料" })).toHaveCount(0);
   await expect(page.getByText(guidance)).toBeHidden();
   const discoveries = page.getByRole("region", { name: "待采纳" });
-  const topic = discoveries.getByRole("heading", { name: "清关补充资料 · 德国", exact: true });
+  const topic = discoveries.getByRole("heading", { name: "清关补充资料", exact: true });
+  await expect(discoveries.getByText("德国", { exact: true })).toBeVisible();
   await expect(page.locator("article h3")).toHaveText(["待处理", "待采纳", "已批准继续"]);
   const sources = page.locator("article details").filter({ has: page.getByText("来源", { exact: true }) });
   await sources.getByText("来源", { exact: true }).click();

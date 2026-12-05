@@ -25,7 +25,7 @@ export function QuoteFreightEditor({ freight, currency, onChange }: {
   }
   return <fieldset className="grid gap-3 rounded-lg border border-white/15 p-3">
     <legend className="px-2 font-semibold">报价运费</legend>
-    <p className="text-sm text-slate-300">录入承运方报价并比较。成本、运价有效期及毛利仅供内部核对。</p>
+    <p className="text-sm text-slate-300">报价需包含运费时，先录入并选择承运报价，再填写向买方收取的运费。无需报价运费时，可移除此项。</p>
     {options.map((option, index) => <div key={index} className="grid items-end gap-2 rounded border border-white/10 p-3 sm:grid-cols-2">
       <label className="grid gap-1">承运方／服务<input required className={fieldClass()} maxLength={160}
         value={option.carrier} onChange={event => edit(index, { carrier: event.target.value })} /></label>
