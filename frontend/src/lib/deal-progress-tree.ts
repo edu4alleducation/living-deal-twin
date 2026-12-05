@@ -7,7 +7,7 @@ type Schemas = components["schemas"];
 type Context = NonNullable<DealNextStep["context"]>;
 type Disruption = Schemas["Disruption"];
 type Order = Schemas["ScheduledOrder"];
-type Receipt = { actor?: string | null; at: string; text?: string | null; document_id?: string };
+type Receipt = { actor?: string | null; at: string; text?: string | null; document_id?: string | null };
 
 export type ProgressTone = "recorded" | "issue" | "success" | "lost";
 export type ProgressNode = {

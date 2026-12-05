@@ -213,14 +213,14 @@ function isRequirementHistory(requirement: Requirement) {
   return ["rejected", "retired", "superseded"].includes(requirement.review_status);
 }
 
-function citedEvidenceIds(deal: DealDetail) {
+export function citedEvidenceIds(deal: DealDetail) {
   return Array.from(new Set([
     ...deal.findings.flatMap((finding) => [...(finding.evidence_ids ?? []), ...[finding.provider_response_evidence_id, finding.zhihu_discovery_evidence_id, finding.zhihu_search_evidence_id].filter((id): id is string => Boolean(id))]),
     ...deal.requirements.flatMap((requirement) => requirement.clause_evidence_id ? [requirement.clause_evidence_id] : []),
   ]));
 }
 
-type EvidenceSource = {
+export type EvidenceSource = {
   key: string;
   title: string;
   kind: string;
@@ -229,13 +229,23 @@ type EvidenceSource = {
   document?: DealDetail["documents"][number];
 };
 
-type EvidenceMetadata = Pick<Evidence, "id" | "provenance" | "document_version_id">;
+export type EvidenceMetadata = Pick<Evidence, "id" | "provenance" | "document_version_id">;
+
+export function documentReviewContext(deal: DealDetail, evidenceIds: string[]) {
+  const linked = deal.findings.filter(finding => finding.is_current && finding.evidence_ids?.some(id => evidenceIds.includes(id)));
+  return {
+    hasQuantityRule: deal.requirements.some(requirement => requirement.rule_type === "minimum_quantity"),
+    packing: linked.some(finding => finding.kind === "supplier_compliance_evidence"),
+    measurement: linked.some(finding => deal.requirements.some(requirement => requirement.id === finding.requirement_id && requirement.rule_type === "documented_minimum_performance")),
+  };
+}
+
 
 function sourceUrlKey(value: string | null | undefined) {
   return value?.replace(/#.*$/, "") || undefined;
 }
 
-function evidenceSources(deal: DealDetail, resolved: Map<string, EvidenceMetadata>): EvidenceSource[] {
+export function evidenceSources(deal: DealDetail, resolved: Map<string, EvidenceMetadata>): EvidenceSource[] {
   const sources = new Map<string, EvidenceSource>();
   const documentsByUrl = new Map(deal.documents.flatMap(document => {
     const url = sourceUrlKey(document.latest_version.provenance.source_url);
@@ -281,14 +291,15 @@ function evidenceSources(deal: DealDetail, resolved: Map<string, EvidenceMetadat
   return Array.from(sources.values());
 }
 
-export function getTwinOverviewCounts(deal: DealDetail, packet?: QuotePacket | null) {
+export function getTwinOverviewCounts(deal: DealDetail, packet?: QuotePacket | null, screeningTasks?: Record<string, string>) {
   const { pendingRequirements, pendingCompliance } = getAssessmentCounts(deal, packet);
   const riskGroups = getAssessmentGroups(deal, packet, "risks");
   const pendingRiskRows = riskGroups.all.filter(({ display }) => !display.clean &&
     display.state !== "not_applicable" && display.state !== "reference").length;
   const hasCompanyScreening = deal.findings.some((finding) => finding.is_current && finding.check_key === screeningKey);
   const hasPersonScreening = deal.findings.some((finding) => finding.is_current && finding.check_key === personScreeningKey);
-  const pendingRisks = pendingRiskRows + (hasCompanyScreening && !hasPersonScreening ? 1 : 0);
+  const missingScreens = screeningTasks ? Object.values(screeningTasks).filter(check => !deal.findings.some(finding => finding.is_current && finding.check_key === check)).length : (hasCompanyScreening && !hasPersonScreening ? 1 : 0);
+  const pendingRisks = pendingRiskRows + missingScreens;
   const metadata = new Map<string, EvidenceMetadata>(deal.evidence_sources?.map(item => [item.id, item]) ?? []);
   return {
     pendingRequirements,

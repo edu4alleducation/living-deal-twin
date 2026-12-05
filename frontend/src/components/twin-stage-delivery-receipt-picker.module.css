@@ -1,0 +1,10 @@
+.invalid {
+  border-color: rgba(241, 160, 160, .56);
+}
+
+.error {
+  margin: 8px 0 0;
+  color: #f1a0a0;
+  font-size: 12px;
+  line-height: 1.45;
+}

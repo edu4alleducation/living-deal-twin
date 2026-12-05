@@ -22,7 +22,7 @@ export function DeliveryActualForm({ dealId, revision, release, stage, refresh }
     try {
       const outcome = stage === "dispatch" ? "dispatched" : fields.get("outcome") === "failed" ? "failed" : "passed";
       await productApi.recordDeliveryActual(dealId, {
-        stage, outcome, base_revision: revision, release_number: release ?? undefined,
+        stage, outcome, receipt_confirmed: false, base_revision: revision, release_number: release ?? undefined,
         actual_at: `${fields.get("at")}:00+08:00`, reason: String(fields.get("reason")).trim(),
       });
       await refresh();
@@ -52,7 +52,7 @@ const actualDate = new Intl.DateTimeFormat("zh-CN", {
 
 export function actualLabel(value?: Schemas["ActualMilestone"]) {
   if (!value) return null;
-  const name = { passed: "验收已通过", failed: "验收未通过", dispatched: "已发运", received: "已签收" }[value.outcome];
+  const name = { passed: "验收已通过", failed: "验收未通过", dispatched: "已发运", received: "已签收", issue: "到货异常" }[value.outcome];
   const at = value.actual_at ? actualDate.format(new Date(value.actual_at)) : value.actual_date;
   return at ? `${name} · 实际 ${at}` : name;
 }

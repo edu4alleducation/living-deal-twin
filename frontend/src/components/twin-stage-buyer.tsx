@@ -1,0 +1,582 @@
+"use client";
+
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from "react";
+
+import { Button, Icon } from "./ui";
+import { TwinDog } from "./twin-dog";
+import handoverStyles from "./twin-stage-handover.module.css";
+import styles from "./twin-stage-buyer-preview.module.css";
+import type { components } from "@/lib/generated/api";
+import { ApiError, invalidateApiRead, productApi } from "@/lib/product-api/client";
+import type { DealDetail } from "@/lib/product-api/types";
+import type { WorkspaceFile } from "@/lib/product-api/workspace-files";
+import { quotationReferenceFromIssue, type QuotationReference } from "@/lib/twin-stage-quotation-reference";
+
+type Schemas = components["schemas"];
+type Delivery = Schemas["DeliveryCase"];
+type Offer = Schemas["SalesOffer"];
+type WorkspaceOption = { file: WorkspaceFile; path: string[] };
+
+export type TwinBuyerStageProps = {
+  deal: DealDetail;
+  data: Delivery;
+  canEdit: boolean;
+  onChanged: (data: Delivery) => void;
+  onProceed: () => void;
+  onAskAgent: () => void;
+  quotation?: QuotationReference | null;
+};
+
+type WorkspaceDocument = {
+  id: string;
+  name: string;
+  detail: string;
+};
+
+type SelectedDocument = {
+  id: string;
+  name: string;
+  detail: string;
+  source: "local" | "workspace";
+};
+
+type BuyerConfirmationRecord = {
+  date: string;
+  confirmationDocument: SelectedDocument | null;
+  recordedAt: string;
+};
+
+type BuyerDraft = Pick<BuyerConfirmationRecord, "date" | "confirmationDocument"> & { consent: boolean };
+
+function draftEventName(key: string) {
+  return `buyer-confirmation-draft-changed:${key}`;
+}
+
+function subscribeDraft(key: string, listener: () => void) {
+  const eventName = draftEventName(key);
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === key || event.key === null) listener();
+  };
+  const onDraftChanged = () => listener();
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(eventName, onDraftChanged);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(eventName, onDraftChanged);
+  };
+}
+
+function draftSnapshot(key: string) {
+  try { return window.sessionStorage.getItem(key) ?? ""; }
+  catch { return ""; }
+}
+
+function emptyDraftSnapshot() { return ""; }
+
+function readDraft(snapshot: string): BuyerDraft | null {
+  if (!snapshot) return null;
+  try {
+    const draft = JSON.parse(snapshot) as Partial<BuyerDraft>;
+    if (typeof draft.date !== "string" || typeof draft.consent !== "boolean") return null;
+    const document = draft.confirmationDocument;
+    return {
+      date: draft.date,
+      consent: draft.consent,
+      confirmationDocument: document && typeof document.id === "string" && typeof document.name === "string" ? document : null,
+    };
+  } catch { return null; }
+}
+
+function documentFileName(document: { title: string; latest_version: { file_name: string } }) {
+  return document.title || document.latest_version.file_name;
+}
+
+function documentHref(dealId: string, documentId: string) {
+  return `/api/v1/deals/${encodeURIComponent(dealId)}/documents/${encodeURIComponent(documentId)}/file`;
+}
+
+function formatRecordedAt(value: string) {
+  const date = new Date(value);
+  if (!Number.isFinite(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(date);
+}
+
+function formatCompactDate(value: string | null | undefined) {
+  return value || "未填写";
+}
+
+function apiMessage(error: unknown, fallback: string) {
+  return error instanceof ApiError ? error.message : fallback;
+}
+
+function selectedDocumentFromDeal(deal: DealDetail, documentId: string | null | undefined): SelectedDocument | null {
+  if (!documentId) return null;
+  const document = deal.documents.find(item => item.id === documentId);
+  if (!document) return { id: documentId, name: "已关联的确认文件", detail: "本商机文件", source: "workspace" };
+  return { id: document.id, name: documentFileName(document), detail: "本商机文件 · 已审核", source: "workspace" };
+}
+
+async function waitForUpload(jobId: string) {
+  for (let attempt = 0; attempt < 24; attempt += 1) {
+    const job = await productApi.getJob(jobId);
+    if (job.status === "needs_review" || job.status === "succeeded") return job;
+    if (job.status === "failed") throw new ApiError(422, job.error_code ?? "upload_failed", job.error ?? "文件处理未能完成，请重试。");
+    await new Promise<void>(resolve => window.setTimeout(resolve, 700));
+  }
+  throw new ApiError(408, "upload_pending", "文件仍在后台处理，请稍后刷新商机文件。");
+}
+
+async function walkWorkspaceFiles(folderId: string | undefined, path: string[], seen: Set<string>, output: WorkspaceOption[]) {
+  const listing = await productApi.listWorkspaceFiles(folderId);
+  for (const file of listing.files) {
+    if (/\.pdf$/i.test(file.filename) && !seen.has(file.id)) {
+      seen.add(file.id);
+      output.push({ file, path });
+    }
+  }
+  await Promise.all(listing.folders.map(folder => walkWorkspaceFiles(folder.id, [...path, folder.name], seen, output)));
+}
+
+function QuoteCard({ quotation }: { quotation: QuotationReference | null }) {
+  const [documentsOpen, setDocumentsOpen] = useState(false);
+  const quotationControl = useRef<HTMLDivElement>(null);
+  const quotationTrigger = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    if (!documentsOpen) return;
+    const firstOption = quotationControl.current?.querySelector<HTMLButtonElement>('[role="menuitem"]');
+    firstOption?.focus();
+    function handlePointerDown(event: PointerEvent) {
+      if (!(event.target instanceof Node) || !quotationControl.current?.contains(event.target)) setDocumentsOpen(false);
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      setDocumentsOpen(false);
+      quotationTrigger.current?.focus();
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [documentsOpen]);
+
+  function openDocument(document?: QuotationReference["documents"][number]) {
+    setDocumentsOpen(false);
+    quotationTrigger.current?.focus();
+    if (!document?.url) return;
+    window.open(document.url, "_blank", "noopener,noreferrer");
+  }
+
+  return <aside className={styles.quoteCard} aria-labelledby="buyer-stage-quote-heading">
+    <header className={styles.quoteHeader}>
+      <div>
+        <span className={styles.eyebrow}>报价编号</span>
+        <h3 id="buyer-stage-quote-heading">{quotation?.reference ?? ""}</h3>
+      </div>
+      {quotation ? <div ref={quotationControl} className={styles.quotationControl}>
+        <button
+          ref={quotationTrigger}
+          type="button"
+          className={styles.quotationLink}
+          aria-label="查看报价原文"
+          aria-haspopup={quotation.documents.length > 1 ? "menu" : undefined}
+          aria-expanded={quotation.documents.length > 1 ? documentsOpen : undefined}
+          onClick={() => quotation.documents.length > 1 ? setDocumentsOpen(current => !current) : openDocument(quotation.documents[0])}
+        >
+          <span>查看报价原文</span>
+          <Icon name={quotation.documents.length > 1 ? "chevron" : "external"} size={14} />
+        </button>
+        {quotation.documents.length > 1 && documentsOpen ? <div className={styles.quotationDocuments} role="menu" aria-label="选择报价原文语言" onKeyDown={event => {
+          if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+          event.preventDefault();
+          const options = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button"));
+          const index = options.findIndex(option => option === document.activeElement);
+          const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1
+            : (index + (event.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+          options[next]?.focus();
+        }}>
+          {quotation.documents.map(document => <button key={`${document.id}-${document.language}`} type="button" className={styles.quotationDocumentOption} role="menuitem" onClick={() => openDocument(document)}><strong>{document.language}</strong><span>{document.label}</span></button>)}
+        </div> : null}
+      </div> : null}
+    </header>
+
+    {quotation ? <div className={styles.cardBody}>
+      <section className={styles.quoteSection} aria-labelledby="buyer-stage-quote-information-heading">
+        <h4 id="buyer-stage-quote-information-heading">报价信息</h4>
+        <dl className={styles.quoteMeta}>
+          <div className={styles.quoteMetaBuyer}><dt>买方</dt><dd>{quotation.buyer}</dd></div>
+          <div><dt>报价日期</dt><dd>{quotation.issuedOn}</dd></div>
+          {quotation.validTo ? <div><dt>有效期至</dt><dd>{quotation.validTo}</dd></div> : null}
+        </dl>
+      </section>
+
+      <section className={styles.quoteSection} aria-labelledby="buyer-stage-quote-details-heading">
+        <h4 id="buyer-stage-quote-details-heading">报价明细</h4>
+        <div className={styles.quoteTableWrap}>
+          <table className={styles.quoteTable} aria-labelledby="buyer-stage-quote-details-heading">
+            <colgroup><col className={styles.quoteColumnItem} /><col className={styles.quoteColumnQuantity} /><col className={styles.quoteColumnPrice} /><col className={styles.quoteColumnAmount} /></colgroup>
+            <thead><tr><th scope="col">型号与配置</th><th scope="col">数量</th><th scope="col">未税单价</th><th scope="col">未税金额</th></tr></thead>
+            <tbody>{quotation.lines.map((line, index) => <tr key={`${line.sku}-${index}`}>
+              <td className={styles.quoteCellItem}><strong>{line.sku}</strong>{line.description ? <span className={styles.quoteDescription}>{line.description}</span> : null}</td>
+              <td className={styles.quoteCellQuantity}>{line.quantity}</td><td className={styles.quoteCellPrice}>{quotation.currency} {line.unitPrice}</td><td className={styles.quoteCellAmount}>{quotation.currency} {line.lineTotal}</td>
+            </tr>)}</tbody>
+            <tfoot><tr><th scope="row" colSpan={3}>未税合计</th><td className={styles.quoteCellAmount}><strong>{quotation.currency} {quotation.total}</strong></td></tr></tfoot>
+          </table>
+        </div>
+      </section>
+
+      <section className={styles.quoteSection} aria-labelledby="buyer-stage-quote-terms-heading">
+        <h4 id="buyer-stage-quote-terms-heading">商务条款</h4>
+        <dl className={styles.quoteFacts}><div><dt>交货</dt><dd>{quotation.delivery}</dd></div><div><dt>付款</dt><dd>{quotation.payment}</dd></div></dl>
+        {quotation.notes.length ? <details className={styles.quotationNotes}><summary>备注</summary><div>{quotation.notes.map((note, index) => <p key={`${index}-${note}`}>{note}</p>)}</div></details> : null}
+      </section>
+    </div> : <div className={styles.cardBody}><p className={styles.documentHint}>报价尚未签发。</p></div>}
+  </aside>;
+}
+
+function DocumentPicker({
+  title,
+  hint,
+  documents,
+  workspaceOptions,
+  workspaceLoading,
+  workspaceError,
+  selected,
+  canEdit,
+  onLoadWorkspace,
+  onSelectWorkspace,
+  onUploadFile,
+  onChange,
+}: {
+  title: string;
+  hint: string;
+  documents: WorkspaceDocument[];
+  workspaceOptions: WorkspaceOption[];
+  workspaceLoading: boolean;
+  workspaceError: string;
+  selected: SelectedDocument | null;
+  canEdit: boolean;
+  onLoadWorkspace: () => void;
+  onSelectWorkspace: (file: WorkspaceFile) => Promise<void>;
+  onUploadFile: (file: File) => Promise<SelectedDocument>;
+  onChange: (document: SelectedDocument | null) => void;
+}) {
+  const pickerId = useId();
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [listOpen, setListOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [pickerError, setPickerError] = useState("");
+  const listId = `${pickerId}-workspace-list`;
+
+  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || !canEdit) return;
+    setBusy(true);
+    setPickerError("");
+    try {
+      onChange(await onUploadFile(file));
+    } catch (reason) {
+      setPickerError(apiMessage(reason, "文件上传未能完成，请重试。"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function chooseWorkspaceFile(file: WorkspaceFile) {
+    if (!canEdit || busy) return;
+    setBusy(true);
+    setPickerError("");
+    try {
+      await onSelectWorkspace(file);
+    } catch (reason) {
+      setPickerError(apiMessage(reason, "工作区文件未能添加，请重试。"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <fieldset className={styles.documentPicker}>
+    <legend className={styles.documentLegend}><span>{title}</span><span className={styles.optionalLabel}>选填</span></legend>
+    <p className={styles.documentHint}>{hint}</p>
+    <div className={styles.documentActions}>
+      <button type="button" className={styles.documentAction} disabled={!canEdit || busy} onClick={() => fileInput.current?.click()}><Icon name="upload" size={15} />上传本地文件</button>
+      <button type="button" className={styles.documentAction} disabled={!canEdit || busy} aria-expanded={listOpen} aria-controls={listId} onClick={() => { setListOpen(current => !current); onLoadWorkspace(); }}><Icon name="file" size={15} />从工作区选择</button>
+    </div>
+    {listOpen ? <div id={listId} className={styles.workspaceList} role="listbox" aria-label={`${title}可选工作区文档`}>
+      <div className={styles.workspaceListHeading}>本商机文件</div>
+      {documents.map(document => <button key={document.id} type="button" role="option" aria-selected={selected?.id === document.id} className={`${styles.workspaceOption} ${selected?.id === document.id ? styles.workspaceOptionSelected : ""}`} onClick={() => { onChange({ id: document.id, name: document.name, detail: document.detail, source: "workspace" }); setListOpen(false); }}>
+        <Icon name="file" size={15} /><span><strong>{document.name}</strong><small>{document.detail}</small></span>{selected?.id === document.id ? <Icon name="check" size={14} /> : null}
+      </button>)}
+      <div className={styles.workspaceListHeading}>知球文件库</div>
+      {workspaceLoading ? <span className={styles.workspaceListHeading}>正在读取文件…</span> : null}
+      {!workspaceLoading && workspaceOptions.map(option => <button key={option.file.id} type="button" role="option" aria-selected={false} className={styles.workspaceOption} onClick={() => void chooseWorkspaceFile(option.file)}>
+        <Icon name="file" size={15} /><span><strong>{option.file.filename}</strong><small>{option.path.length ? option.path.join(" / ") : "工作区文件"}</small></span>
+      </button>)}
+      {!workspaceLoading && !workspaceOptions.length ? <span className={styles.workspaceListHeading}>此位置没有可用的 PDF 文件。</span> : null}
+    </div> : null}
+    {workspaceError ? <p className={styles.consentError} role="alert">{workspaceError}</p> : null}
+    {pickerError ? <p className={styles.consentError} role="alert">{pickerError}</p> : null}
+    {selected ? <div className={styles.selectedDocument} role="status"><span className={styles.selectedDocumentIcon}><Icon name="file" size={15} /></span><span className={styles.selectedDocumentText}><strong>{selected.name}</strong><small>{selected.detail}</small></span><button type="button" className={styles.removeDocument} disabled={busy || !canEdit} aria-label={`移除${selected.name}`} onClick={() => onChange(null)}><Icon name="close" size={14} /></button></div> : null}
+    <input ref={fileInput} className={styles.fileInput} type="file" accept="application/pdf,.pdf" aria-label={`上传${title}`} onChange={event => void handleFileChange(event)} />
+  </fieldset>;
+}
+
+function ConfirmationSummary({ record, quotation, onEdit, canEdit }: { record: BuyerConfirmationRecord; quotation: QuotationReference | null; onEdit: () => void; canEdit: boolean }) {
+  return <section className={styles.formCard} aria-labelledby="buyer-stage-summary-heading">
+    <header className={styles.summaryHeader}>
+      <div><span className={styles.confirmedMark}><Icon name="check" size={14} />已记录买方接受</span><h3 id="buyer-stage-summary-heading">接受摘要</h3></div>
+      <Button type="button" tone="quiet" className={styles.editAction} disabled={!canEdit} onClick={onEdit}><Icon name="edit" size={14} />编辑</Button>
+    </header>
+    <div className={styles.cardBody}><dl className={styles.summaryFacts}>
+      <div><dt>买方确认日期</dt><dd>{formatCompactDate(record.date)}</dd></div>
+      <div><dt>接受确认文件</dt><dd>{record.confirmationDocument?.name ?? "未附加"}</dd></div>
+      <div><dt>报价引用</dt><dd>{quotation?.reference ?? ""}</dd></div>
+      <div><dt>记录时间</dt><dd>{record.recordedAt}</dd></div>
+    </dl></div>
+  </section>;
+}
+
+export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, quotation }: TwinBuyerStageProps) {
+  const formId = useId();
+  const consentInput = useRef<HTMLInputElement>(null);
+  const consentGroup = useRef<HTMLDivElement>(null);
+  const revisionRef = useRef(data.revision);
+  const [localData, setLocalData] = useState<Delivery | null>(null);
+  const [draft, setDraft] = useState<BuyerDraft | null>(null);
+  const [editing, setEditing] = useState(!Boolean(data.record.order));
+  const [saveStatus, setSaveStatus] = useState("");
+  const [consentError, setConsentError] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [workspaceOptions, setWorkspaceOptions] = useState<WorkspaceOption[]>([]);
+  const [workspaceLoading, setWorkspaceLoading] = useState(false);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [quoteOffer, setQuoteOffer] = useState<Offer | null>(null);
+  const draftStorageKey = `twin-stage-buyer-confirmation-draft:${deal.id}`;
+  const storedDraft = useSyncExternalStore(
+    useCallback(listener => subscribeDraft(draftStorageKey, listener), [draftStorageKey]),
+    useCallback(() => draftSnapshot(draftStorageKey), [draftStorageKey]),
+    emptyDraftSnapshot,
+  );
+
+  const liveData = localData && localData.revision >= data.revision ? localData : data;
+  const latestIssue = liveData.record.sales_offers?.at(-1);
+  const externalQuotationDocumentId = liveData.record.external_quote_document_id ?? null;
+  const externalQuotationDocument = externalQuotationDocumentId
+    ? deal.documents.find(document => document.id === externalQuotationDocumentId)
+    : undefined;
+
+  useEffect(() => {
+    if (quotation || !latestIssue) return;
+    let active = true;
+    productApi.getSellerQuote(deal.id).then(result => { if (active) setQuoteOffer(result); }).catch(() => undefined);
+    return () => { active = false; };
+  }, [deal.id, latestIssue, quotation]);
+
+  const resolvedQuotation = (() => {
+    if (quotation) {
+      return {
+        ...quotation,
+        documents: quotation.documents.map(document => ({ ...document, url: document.url ?? documentHref(deal.id, document.id) })),
+      };
+    }
+    if (!latestIssue) return null;
+    const urls = Object.fromEntries(Object.values(latestIssue.documents).map(id => [id, documentHref(deal.id, id)]));
+    return quotationReferenceFromIssue(quoteOffer?.buyer ?? "", latestIssue, urls);
+  })();
+
+  const externalQuotation = externalQuotationDocument ? {
+    reference: documentFileName(externalQuotationDocument),
+    buyer: "",
+    issuedOn: "见报价原文",
+    validTo: null,
+    currency: "",
+    lines: [],
+    total: "见报价原文",
+    payment: "见报价原文",
+    delivery: "见报价原文",
+    notes: [],
+    documents: [{
+      id: externalQuotationDocument.id,
+      language: "",
+      label: "PDF 原文",
+      url: documentHref(deal.id, externalQuotationDocument.id),
+    }],
+  } satisfies QuotationReference : null;
+
+  const displayedQuotation = externalQuotationDocumentId ? externalQuotation : resolvedQuotation;
+
+  const confirmationDocuments: WorkspaceDocument[] = deal.documents
+    .filter(document => document.review_state === "accepted")
+    .map(document => ({ id: document.id, name: documentFileName(document), detail: "本商机文件 · 已审核" }));
+  const order = liveData.record.order;
+  const orderDocument = selectedDocumentFromDeal(deal, order?.confirmation_document_id);
+  const stored = readDraft(storedDraft);
+  const fields = draft ?? stored ?? {
+    date: order?.accepted_on ?? "",
+    confirmationDocument: orderDocument,
+    consent: Boolean(order),
+  };
+  const { date, confirmationDocument, consent } = fields;
+  const showSummary = Boolean(order);
+  const formCanEdit = canEdit && editing && !order && !busy;
+
+  useLayoutEffect(() => {
+    if (!consentError) return;
+    consentGroup.current?.scrollIntoView({ block: "nearest" });
+    consentInput.current?.focus({ preventScroll: true });
+  }, [consentError]);
+
+  const refreshDelivery = useCallback(async () => {
+    invalidateApiRead("getDelivery", deal.id);
+    const updated = await productApi.getDelivery(deal.id);
+    setLocalData(updated);
+    revisionRef.current = updated.revision;
+    onChanged(updated);
+    return updated;
+  }, [deal.id, onChanged]);
+
+  async function uploadFile(file: File, source: "local" | "workspace") {
+    if (!canEdit || !editing || order) throw new ApiError(403, "permission_denied", "当前成员没有上传文件的权限。");
+    if (file.type !== "application/pdf" && !/\.pdf$/i.test(file.name)) throw new ApiError(422, "upload_invalid", "目前只支持 PDF 文件。");
+    const accepted = await productApi.uploadDocument({ subject: { type: "deal", id: deal.id, base_revision: Math.max(revisionRef.current, liveData.revision) }, file });
+    const job = await waitForUpload(accepted.job_id);
+    if (!job.document_id) throw new ApiError(422, "file_document_missing", "文件已处理，但暂未生成商机文件，请稍后刷新。");
+    await refreshDelivery();
+    return { id: job.document_id, name: file.name, detail: job.status === "needs_review" ? "已上传 · 待复核" : "已上传", source } satisfies SelectedDocument;
+  }
+
+  async function loadWorkspaceOptions() {
+    if (workspaceLoading || workspaceOptions.length) return;
+    setWorkspaceLoading(true);
+    setWorkspaceError("");
+    try {
+      const output: WorkspaceOption[] = [];
+      await walkWorkspaceFiles(undefined, [], new Set<string>(), output);
+      setWorkspaceOptions(output);
+    } catch (reason) {
+      setWorkspaceError(apiMessage(reason, "暂时无法读取工作区文件。"));
+    } finally {
+      setWorkspaceLoading(false);
+    }
+  }
+
+  async function selectWorkspaceFile(file: WorkspaceFile) {
+    const storedFile = await productApi.readWorkspacePdf(file);
+    const selected = await uploadFile(storedFile, "workspace");
+    setDraft(current => ({ ...(current ?? fields), confirmationDocument: selected }));
+    setSaveStatus("");
+  }
+
+  function persistDraft(next: BuyerDraft) {
+    try {
+      window.sessionStorage.setItem(draftStorageKey, JSON.stringify(next));
+      window.dispatchEvent(new Event(draftEventName(draftStorageKey)));
+    } catch {
+      // Browser session storage is best effort; backend confirmation remains authoritative.
+    }
+  }
+
+  function handleSaveDraft() {
+    if (!canEdit || !editing || order) return;
+    const next: BuyerDraft = { date, confirmationDocument, consent };
+    persistDraft(next);
+    setDraft(next);
+    setSaveStatus("草稿已保存");
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canEdit || !editing || busy || order) return;
+    if (!consent) {
+      setConsentError(true);
+      return;
+    }
+    setBusy(true);
+    setSubmitError("");
+    try {
+      const result = await productApi.decideDelivery(deal.id, {
+        base_revision: Math.max(revisionRef.current, liveData.revision),
+        decision: "confirm_buyer",
+        accepted_on: date || undefined,
+        confirmation_document_id: confirmationDocument?.id || undefined,
+        quotation_document_id: displayedQuotation?.documents[0]?.id || undefined,
+      });
+      setLocalData(result);
+      revisionRef.current = result.revision;
+      onChanged(result);
+      setEditing(false);
+      setDraft(null);
+      setSaveStatus("");
+      try {
+        window.sessionStorage.removeItem(draftStorageKey);
+        window.dispatchEvent(new Event(draftEventName(draftStorageKey)));
+      } catch { /* best effort */ }
+      if (result.record.order || result.phase === "ongoing") onProceed();
+    } catch (reason) {
+      setSubmitError(apiMessage(reason, "暂时无法记录买方接受，请重试。"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function handleDateChange(value: string) {
+    setDraft({ ...fields, date: value });
+    setSaveStatus("");
+  }
+
+  function handleDocumentChange(document: SelectedDocument | null) {
+    setDraft({ ...fields, confirmationDocument: document });
+    setSaveStatus("");
+  }
+
+  return <section className={styles.preview} aria-labelledby={`${formId}-title`}>
+    <header className={styles.header}>
+      <div className={styles.headerCopy}><h2 id={`${formId}-title`}>买方确认</h2><p>记录接受日期与文件，确认后进入交付。</p></div>
+      <div className={styles.assistCluster}><TwinDog onOpenChat={onAskAgent} /><button type="button" className={styles.chatBubble} onClick={onAskAgent}><Icon name="spark" size={15} />让知球协助填写</button></div>
+    </header>
+
+    <form className={styles.confirmationForm} onSubmit={event => void handleSubmit(event)}>
+      <div className={styles.layout}>
+        {showSummary ? <ConfirmationSummary record={{ date: order?.accepted_on ?? "", confirmationDocument: orderDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} canEdit={false} onEdit={() => undefined} /> : <section className={styles.formCard} aria-labelledby={`${formId}-form-heading`}>
+          <header className={styles.sectionHeading}><div><h3 id={`${formId}-form-heading`}>接受信息</h3></div></header>
+          <div className={styles.cardBody}>
+            <label htmlFor={`${formId}-date`} className={styles.fieldLabel}><span>买方确认日期 <em>选填</em></span><input id={`${formId}-date`} className={styles.field} type="date" value={date} disabled={!formCanEdit} onChange={event => handleDateChange(event.target.value)} /></label>
+            <DocumentPicker
+              title="接受确认文件"
+              hint="可上传买方确认文件，或从工作区选择。"
+              documents={confirmationDocuments}
+              workspaceOptions={workspaceOptions}
+              workspaceLoading={workspaceLoading}
+              workspaceError={workspaceError}
+              selected={confirmationDocument}
+              canEdit={formCanEdit}
+              onLoadWorkspace={() => { void loadWorkspaceOptions(); }}
+              onSelectWorkspace={selectWorkspaceFile}
+              onUploadFile={file => uploadFile(file, "local")}
+              onChange={handleDocumentChange}
+            />
+            <div ref={consentGroup} className={styles.consentGroup}>
+              <label className={styles.consentLabel}><input ref={consentInput} type="checkbox" aria-required="true" aria-invalid={consentError || undefined} aria-describedby={consentError ? `${formId}-consent-error` : undefined} checked={consent} disabled={!formCanEdit} onChange={event => { setDraft({ ...fields, consent: event.target.checked }); if (event.target.checked) setConsentError(false); setSaveStatus(""); }} /><span>已收到买方对本次报价的接受确认<span className={styles.requiredMark} aria-hidden="true">*</span></span></label>
+              {consentError && <p id={`${formId}-consent-error`} className={styles.consentError} role="alert">请先确认已收到买方的接受确认。</p>}
+            </div>
+          </div>
+        </section>}
+        <QuoteCard quotation={displayedQuotation} />
+      </div>
+
+      <footer className={styles.sharedFooter}>
+        {submitError ? <span className={styles.saveStatus} role="alert" aria-live="polite">{submitError}</span> : saveStatus ? <span className={styles.saveStatus} role="status" aria-live="polite">{saveStatus}</span> : null}
+        <div className={styles.actionRow}>
+          <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!formCanEdit} onClick={handleSaveDraft}>保存草稿</Button>
+          <Button type="submit" className={handoverStyles.handover} disabled={!formCanEdit}>{busy ? "正在处理…" : "确认接受，进入交付"}</Button>
+        </div>
+      </footer>
+    </form>
+  </section>;
+}

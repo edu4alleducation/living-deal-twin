@@ -354,6 +354,8 @@ const uncachedProductApi = {
         request<Schemas["ShipmentTradePreview"]>(
             `/deals/${id(dealId)}/delivery/trade/${check}/evidence/${id(documentId)}/preview`,
         ),
+    previewDelivery: (dealId: string, body: Schemas["DeliveryPlanEdit"]) =>
+        request<Schemas["SharedSchedule"]>(`/deals/${id(dealId)}/delivery/preview`, json("POST", body)),
     updateDelivery: (dealId: string, body: Schemas["DeliveryPlanEdit"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`, json("PUT", body)),
     decideRecovery: (dealId: string, body: Schemas["RecoveryDecision"]) =>

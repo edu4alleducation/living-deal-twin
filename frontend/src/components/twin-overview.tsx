@@ -20,7 +20,7 @@ export function getCounterparties(deal: DealDetail) {
   ];
 }
 
-export function TwinCounterparty({ deal }: { deal: DealDetail }) {
+export function TwinCounterparty({ deal, compact = false, className }: { deal: DealDetail; compact?: boolean; className?: string }) {
   const party = getCounterparties(deal)[0];
   const name = party?.company_name ?? deal.opportunity?.buyer_label ?? "交易方待确认";
   const companyId = party?.company_id?.trim();
@@ -29,9 +29,9 @@ export function TwinCounterparty({ deal }: { deal: DealDetail }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const content = <><span>{role}</span><span aria-hidden="true">·</span><span>{name}</span>{market ? <><span aria-hidden="true">·</span><span className={styles.market}><span role="img" aria-label={regionLabel(market)}>{regionFlag(market)}</span>{regionLabel(market)}</span></> : null}</>;
-  return <div className={styles.counterpartyRow}>
-    {companyId ? <button ref={trigger} type="button" className={styles.counterparty} aria-label="查看交易方资料" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{content}<Icon name="chevron" size={14} /></button>
-      : <div className={styles.counterparty}>{content}</div>}
+  return <div className={styles.counterpartyRow} style={compact ? { flex: "0 1 auto" } : undefined}>
+    {companyId ? <button ref={trigger} type="button" className={className ?? styles.counterparty} aria-label="查看交易方资料" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{content}<Icon name="chevron" size={14} /></button>
+      : <div className={className ?? styles.counterparty}>{content}</div>}
     {companyId && open ? <CompanyProfileDrawer companyId={companyId} companyName={name} onClose={() => { setOpen(false); window.requestAnimationFrame(() => trigger.current?.focus({ preventScroll: true })); }} /> : null}
   </div>;
 }
@@ -46,6 +46,8 @@ type TwinOverviewProps = {
   counts: TwinOverviewCounts;
   onSelect: (section: TwinPanel, options?: { reveal?: boolean }) => void;
   onOpenChat: () => void;
+  showTooltips?: boolean;
+  graphHeading?: ReactNode;
   panelRef: RefObject<HTMLElement | null>;
   children: ReactNode;
 };
@@ -71,7 +73,7 @@ function pendingStatus(count: number) {
   return count ? `${count} 项待处理` : "暂无待处理";
 }
 
-export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef, children }: TwinOverviewProps) {
+export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef, children, showTooltips = true, graphHeading }: TwinOverviewProps) {
   const graphRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const dogRef = useRef<HTMLDivElement>(null);
@@ -217,6 +219,7 @@ export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef,
   }
 
   function showTooltip(node: GraphNode, button: HTMLButtonElement, pointerType?: string) {
+    if (!showTooltips) return;
     cancelTooltipHide();
     const position = positionTooltip(node, button) ?? tooltipPositions.current.get(node) ?? null;
     setActiveTooltip(node);
@@ -257,6 +260,7 @@ export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef,
           }
         }}
       >
+        {graphHeading ? <div data-graph-heading>{graphHeading}</div> : null}
         <div
           ref={stageRef}
           className={styles.orbitStage}
@@ -313,7 +317,7 @@ export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef,
             <TwinDog trackingAreaRef={graphRef} onOpenChat={onOpenChat} />
           </div>
 
-          {activeNode && tooltipPosition ? (
+          {showTooltips && activeNode && tooltipPosition ? (
             <span
               className={styles.orbitTooltip}
               role="tooltip"

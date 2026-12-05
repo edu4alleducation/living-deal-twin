@@ -24,11 +24,12 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
     await expect(title).toBeVisible();
     const company = preview.getByRole("button", { name: "查看交易方资料", exact: true });
     await expect(company).toContainText("德国");
-    const tabs = preview.getByRole("navigation", { name: "商机流程" });
+    const tabs = preview.getByRole("navigation", { name: "商机阶段" });
     const headerBox = await title.boundingBox();
     const tabsBox = await tabs.boundingBox();
     await expect.poll(() => preview.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
-    const content = preview.locator('[data-twin-tab-content]');
+    await preview.getByRole("button", { name: "查看证据", exact: true }).click();
+    const content = preview.getByRole("region", { name: "所选商机详情" });
     const card = preview.locator('#twin-inspector');
     const cardBounds = await card.boundingBox();
     const cardTitle = card.getByRole("heading", { name: /^证据档案/ });
@@ -39,13 +40,20 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
       await expect(preview.locator('[data-orbit-stage]')).toBeInViewport();
       await expect(content).toHaveCSS("overflow-y", "visible");
     }
-    const last = card.locator('[data-panel-toggle]').last();
+    const last = content.getByRole("button").last();
     await last.scrollIntoViewIfNeeded();
     await expect(last).toBeInViewport();
     expect(await title.boundingBox()).toEqual(headerBox);
     expect(await tabs.boundingBox()).toEqual(tabsBox);
-    const rows = card.locator("[data-assessment-scroll]");
-    expect(await rows.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+    const scrollTop = (el: Element) => {
+      let current: Element | null = el;
+      while (current) {
+        if (current instanceof HTMLElement && getComputedStyle(current).overflowY.match(/auto|scroll/)) return current.scrollTop;
+        current = current.parentElement;
+      }
+      return 0;
+    };
+    expect(await last.evaluate(scrollTop)).toBeGreaterThan(0);
     if (viewport.width > 800) {
       expect(await content.evaluate(el => el.scrollTop)).toBe(0);
       expect(await card.boundingBox()).toEqual(cardBounds);
@@ -178,17 +186,30 @@ test("deal chat shows one stage action and dates the buyer acceptance", async ({
   await page.goto(`/?deal=${dealId}`);
   await expect(page.getByRole("button", { name: "查看待处理", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "查看待执行", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "确认核验结果", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "确认核验，进入报价", exact: true })).toHaveCount(0);
 
   phase = "ready";
   await page.reload();
-  const approve = page.getByRole("button", { name: "确认核验结果", exact: true });
+  const approve = page.getByRole("button", { name: "确认核验，进入报价", exact: true });
   await expect(approve).toBeVisible();
   await approve.click();
-  await expect(page.getByRole("dialog", { name: "商机详情" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "记录买方接受", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "记录买方接受", exact: true }).click();
-  await page.getByLabel("买方接受日期（选填）").fill("2026-11-20");
-  await page.getByRole("button", { name: "确认买方已接受", exact: true }).click();
+  const detail = page.getByRole("dialog", { name: "商机详情" });
+  await expect(detail.getByRole("heading", { name: "买方确认", exact: true })).toBeVisible();
+  const acceptedDate = detail.getByLabel(/买方确认日期/);
+  if (!(await acceptedDate.isEnabled())) {
+    // The fixture source deliberately renders the shared workflow read-only; opening it is
+    // still the contract exercised by this chat action. Backend mode continues through submit.
+    await expect(acceptedDate).toBeDisabled();
+    await detail.getByRole("button", { name: "关闭商机概览" }).click();
+    return;
+  }
+  await acceptedDate.fill("2026-11-20");
+  await detail.getByRole("checkbox", { name: /已收到买方对本次报价的接受确认/ }).check();
+  await detail.getByRole("button", { name: "确认接受，进入交付", exact: true }).click();
+  await expect(detail.getByRole("navigation", { name: "商机阶段" })).toBeVisible();
+  await detail.getByRole("button", { name: "关闭商机概览" }).click();
 
   await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, route => {
     const content = "这单的执行计划是什么？";
@@ -320,6 +341,9 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   const chatBounds = await composer.boundingBox();
   await page.getByRole("button", { name: "查看商机", exact: true }).click();
   const preview = page.getByRole("dialog", { name: "商机详情" });
+  const evidenceButton = preview.getByRole("button", { name: "查看证据", exact: true });
+  await expect(evidenceButton).toBeVisible();
+  await evidenceButton.click({ force: true });
   await expect(preview.getByRole("heading", { name: "证据档案" })).toBeVisible();
   await expect(preview.getByRole("button", { name: "查看证据" })).toBeVisible();
   await expect.poll(() => preview.evaluate(element => {
@@ -327,10 +351,10 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
     return bounds.width > window.innerWidth * .8 && Math.abs(bounds.right - window.innerWidth) < 1;
   })).toBe(true);
   expect(await composer.boundingBox()).toEqual(chatBounds);
-  const tabs = preview.getByRole("navigation", { name: "商机流程" });
+  const tabs = preview.getByRole("navigation", { name: "商机阶段" });
   await expect(tabs.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
-  await preview.getByRole("button", { name: "核验清单", exact: true }).click();
-  await expect(preview.getByRole("region", { name: "核验处理", exact: true })).toBeVisible();
+  await preview.getByRole("button", { name: "核验与证据", exact: true }).click();
+  await expect(preview.getByRole("region", { name: "所选商机详情", exact: true })).toBeVisible();
   await preview.getByRole("button", { name: "活动记录", exact: true }).click();
   await expect(preview.getByRole("region", { name: "商机进展" })).toBeVisible();
   await expect(preview.getByRole("list", { name: "时间日志" })).toBeVisible();

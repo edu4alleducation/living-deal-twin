@@ -316,7 +316,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     : null;
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
   const stageReply = visibleItems?.findLast(item => item.role === "assistant" && !item.pending);
-  const stageActions = dealId && threadId && !reportDelay ? <ChatDeliveryActions dealId={dealId} state={deliveryState}
+  const stageActions = dealId && threadId && !reportDelay ? <ChatDeliveryActions dealId={dealId} state={deliveryState} onOpenWorkflow={onViewDeal ? () => onViewDeal("delivery") : undefined}
     onChange={async () => {
       setFeed(await productApi.getConversation(threadId));
       onMutation?.();

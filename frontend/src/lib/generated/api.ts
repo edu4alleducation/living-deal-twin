@@ -765,6 +765,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Delivery
+         * @description Return a proposed shared schedule without persisting the input change.
+         */
+        post: operations["preview_delivery_api_v1_deals__deal_id__delivery_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/delivery/recovery": {
         parameters: {
             query?: never;
@@ -1238,6 +1258,40 @@ export interface paths {
         put?: never;
         /** Issue Quote */
         post: operations["issue_quote_api_v1_deals__deal_id__seller_quote_issue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/seller-quote/preview-layout/{language}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Layout */
+        get: operations["preview_layout_api_v1_deals__deal_id__seller_quote_preview_layout__language__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/seller-quote/preview-page/{language}/{page}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Preview Page */
+        get: operations["preview_page_api_v1_deals__deal_id__seller_quote_preview_page__language___page__get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2151,20 +2205,30 @@ export interface components {
             actual_at: string;
             /** Base Revision */
             base_revision: number;
+            /** Document Id */
+            document_id?: string | null;
             /**
              * Outcome
              * @enum {string}
              */
-            outcome: "passed" | "failed" | "dispatched";
-            /** Reason */
+            outcome: "passed" | "failed" | "dispatched" | "received" | "issue";
+            /**
+             * Reason
+             * @default
+             */
             reason: string;
+            /**
+             * Receipt Confirmed
+             * @default false
+             */
+            receipt_confirmed: boolean;
             /** Release Number */
             release_number?: number | null;
             /**
              * Stage
              * @enum {string}
              */
-            stage: "inspection" | "dispatch";
+            stage: "inspection" | "dispatch" | "arrival";
         };
         /** ActualMilestone */
         ActualMilestone: {
@@ -2178,8 +2242,13 @@ export interface components {
              * Outcome
              * @enum {string}
              */
-            outcome: "passed" | "failed" | "dispatched" | "received";
+            outcome: "passed" | "failed" | "dispatched" | "received" | "issue";
             receipt: components["schemas"]["Receipt"];
+            /**
+             * Receipt Confirmed
+             * @default false
+             */
+            receipt_confirmed: boolean;
         };
         /** AdditionalQualifyingReferenceUnitsAssumption */
         AdditionalQualifyingReferenceUnitsAssumption: {
@@ -2662,11 +2731,8 @@ export interface components {
              * Format: date-time
              */
             at: string;
-            /**
-             * Document Id
-             * Format: uuid
-             */
-            document_id: string;
+            /** Document Id */
+            document_id?: string | null;
             /** Message Id */
             message_id?: string | null;
             /** Text */
@@ -3175,18 +3241,26 @@ export interface components {
             base_revision: number;
             /** Confirmation Document Id */
             confirmation_document_id?: string | null;
+            /** Document Id */
+            document_id?: string | null;
             /**
-             * Document Id
-             * Format: uuid
+             * Reason
+             * @default 团队已确认全部实际交付里程碑
              */
-            document_id: string;
-            /** Reason */
             reason: string;
         };
         /** DeliveryInputs */
         DeliveryInputs: {
+            /** Buyer Available From */
+            buyer_available_from?: string | null;
+            /** Buyer Available Until */
+            buyer_available_until?: string | null;
             /** Buyer Timezone */
             buyer_timezone?: string | null;
+            /** Cargo Cutoff */
+            cargo_cutoff?: string | null;
+            /** Departure At */
+            departure_at?: string | null;
             /**
              * Due At
              * Format: date-time
@@ -3206,6 +3280,8 @@ export interface components {
             release_minutes: number;
             /** Test Minutes */
             test_minutes: number;
+            /** Transit Minutes */
+            transit_minutes?: number | null;
         };
         /** DeliveryPlanEdit */
         DeliveryPlanEdit: {
@@ -3227,6 +3303,14 @@ export interface components {
             actual?: {
                 [key: string]: components["schemas"]["ActualMilestone"];
             };
+            /** Actual History */
+            actual_history?: {
+                [key: string]: components["schemas"]["ActualMilestone"][];
+            };
+            /** Actual Proposals */
+            actual_proposals?: {
+                [key: string]: components["schemas"]["ActualMilestone"][];
+            };
             /** Approved Findings */
             approved_findings?: string[];
             /** Automatic From */
@@ -3236,6 +3320,7 @@ export interface components {
             /** External Quote Document Id */
             external_quote_document_id?: string | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
+            last_assignment?: components["schemas"]["Assignment"] | null;
             latest_update?: components["schemas"]["Receipt"] | null;
             /** Onsite Restorations */
             onsite_restorations?: components["schemas"]["OnsiteRestoration"][];
@@ -3267,6 +3352,14 @@ export interface components {
             actual?: {
                 [key: string]: components["schemas"]["ActualMilestone"];
             };
+            /** Actual History */
+            actual_history?: {
+                [key: string]: components["schemas"]["ActualMilestone"][];
+            };
+            /** Actual Proposals */
+            actual_proposals?: {
+                [key: string]: components["schemas"]["ActualMilestone"][];
+            };
             /** Automatic From */
             automatic_from?: string | null;
             disruption?: components["schemas"]["Disruption"] | null;
@@ -3275,6 +3368,7 @@ export interface components {
             items: {
                 [key: string]: number;
             };
+            last_assignment?: components["schemas"]["Assignment"] | null;
             /** Number */
             number: number;
             /** Onsite Restorations */
@@ -4382,6 +4476,24 @@ export interface components {
             pending_evidence_review: boolean;
             /** Status */
             status: string;
+        };
+        /** QuotePreviewLayout */
+        QuotePreviewLayout: {
+            /** Pages */
+            pages: components["schemas"]["QuotePreviewPage"][];
+            /** Pdf */
+            pdf: string;
+            /** Reference */
+            reference: string;
+        };
+        /** QuotePreviewPage */
+        QuotePreviewPage: {
+            /** Height */
+            height: number;
+            /** Src */
+            src: string;
+            /** Width */
+            width: number;
         };
         /** Receipt */
         Receipt: {
@@ -7650,6 +7762,45 @@ export interface operations {
             };
         };
     };
+    preview_delivery_api_v1_deals__deal_id__delivery_preview_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeliveryPlanEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SharedSchedule"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_recovery_api_v1_deals__deal_id__delivery_recovery_post: {
         parameters: {
             query?: never;
@@ -9338,6 +9489,82 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DeliveryCase"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_layout_api_v1_deals__deal_id__seller_quote_preview_layout__language__get: {
+        parameters: {
+            query?: {
+                document_id?: string | null;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                language: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotePreviewLayout"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_page_api_v1_deals__deal_id__seller_quote_preview_page__language___page__get: {
+        parameters: {
+            query?: {
+                revision?: number | null;
+                document_id?: string | null;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                language: string;
+                page: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {
