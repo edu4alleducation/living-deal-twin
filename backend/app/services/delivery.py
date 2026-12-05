@@ -1081,7 +1081,8 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                and record.schedule_change and record.schedule_change.get("confirmed_at") == receipt.at.isoformat() else {}),
         },
     ))
-    if kind in {"delivery.quote_approved", "delivery.buyer_confirmed", "delivery.inputs_updated",
+    if kind in {"delivery.quotation_checks_verified", "delivery.quote_approved", "delivery.sales_quote_issued",
+                "delivery.buyer_confirmed", "delivery.inputs_updated",
                 "delivery.actual_recorded", "delivery.completed"}:
         from app.db.conversations import Conversation, ConversationMessage
 
@@ -1090,7 +1091,9 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
         ))
         if thread:
             message = {
-                "delivery.quote_approved": "核验结果已签核。买方接受后，请在这里登记。",
+                "delivery.quotation_checks_verified": "核验已确认。请核对报价信息并生成 PDF。",
+                "delivery.quote_approved": "报价已批准。收到买方签署的报价或采购订单后，请上传确认文件。",
+                "delivery.sales_quote_issued": "新版报价已批准。请上传与当前报价对应的买方确认文件。",
                 "delivery.buyer_confirmed": "已登记买方接受。请填写验收与运输信息，安排交付。",
                 "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
                 "delivery.actual_recorded": "实际交付进度已记录。",
@@ -1104,10 +1107,18 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                 message = f"{message}\n{receipt.text}"
             if kind == "delivery.actual_recorded" and chat_details:
                 message = f"{message}\n{chat_details['actual_summary']}"
+            stage = (
+                "quote" if kind == "delivery.quotation_checks_verified" else
+                "buyer" if kind in {"delivery.quote_approved", "delivery.sales_quote_issued"} else "delivery"
+            )
             db.add(ConversationMessage(
                 conversation_id=thread, role="assistant", content=message,
                 request_key=f"web:delivery:{deal.revision}:{kind}",
-                details={"sources": [{"label": "查看报价与交付", "url": f"/twins/{deal.id}?view=delivery"}]},
+                details={
+                    "revision": deal.revision,
+                    **({"delivery_event": "buyer_confirmed"} if kind == "delivery.buyer_confirmed" else {}),
+                    "sources": [{"label": "打开商机流程", "url": f"/?deal={deal.id}&stage={stage}"}],
+                },
             ))
     db.flush()
 

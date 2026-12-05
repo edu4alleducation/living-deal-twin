@@ -119,3 +119,75 @@ def test_read_buyer_acceptance_date_while_document_is_pending(webhooks, lines, a
     assert response.status_code == 200, response.text
     assert response.json() == {"accepted_on": accepted_on}
     assert client.get(url.replace(str(document), str(uuid4()))).status_code == 404
+
+
+def test_generated_previews_and_feishu_buyer_proof_share_the_deal_chat(webhooks, monkeypatch):
+    from app.api.sales_quotes import router
+    from app.db.models import Workspace, utc_now
+    from app.integrations.feishu import enqueue_delivery_update
+    from app.services import delivery, quote_catalogue
+    from app.services.sales_quote_models import SalesDraft, SalesTerms
+    from tests.test_feishu import DRAIN_AUTH, ROOT, _message
+
+    client, settings, deliveries, _, sessions = webhooks
+    client.app.include_router(router)
+    monkeypatch.setattr(delivery, "quote_checks", lambda *args, **kwargs: ([], []))
+    monkeypatch.setattr(delivery, "_screening_checks", lambda *args, **kwargs: ({}, [], {}))
+    deal_id = str(SYNTHETIC_DEAL_ID)
+    assert client.post(f"/api/v1/chat/feishu/deals/{deal_id}", json={}).status_code == 202
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    origin = "/api/v1/chat/conversations"
+    thread = client.post(origin, json={"deal_id": deal_id}).json()["id"]
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        workspace = db.get(Workspace, deal.workspace_id)
+        record = delivery.record_for(deal)
+        record.quote = None
+        record.order = None
+        record.completion = None
+        record.sales_draft = SalesDraft(
+            terms=SalesTerms(
+                market="DE", currency="EUR",
+                lines=[{"sku": "HL-F160", "quantity": 2, "unit_price": "8200"}],
+                languages=["en"],
+            ),
+            catalogue_revision=quote_catalogue.revision(workspace, deal.manufacturer_company_id),
+        )
+        deal.delivery = record.model_dump(mode="json")
+        revision = deal.revision
+
+    path = f"/api/v1/deals/{deal_id}/seller-quote/preview-layout/en"
+    assert client.get(path).status_code == 200
+    for key in ("generate", "generate", "regenerate"):
+        response = client.post(path, json={"base_revision": revision}, headers={"Idempotency-Key": key})
+        assert response.status_code == 200, response.text
+    messages = [item for item in client.get(f"{origin}/{thread}").json()["items"] if item["details"].get("quote_preview")]
+    assert ["已生成" in item["content"] for item in messages] == [True, False]
+    assert "已重新生成" in messages[-1]["content"]
+    assert "EUR 16,400.00" in messages[-1]["content"]
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 2
+    assert "已重新生成" in deliveries[-1]["content"]
+    assert "stage=quote" in deliveries[-1]["content"]
+
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        record = delivery.record_for(deal)
+        record.quote = delivery.Receipt(actor=deal.created_by, at=utc_now())
+        deal.delivery = record.model_dump(mode="json")
+        enqueue_delivery_update(db, settings, deal.workspace_id, deal.id, deal.revision, "delivery.quote_approved")
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "stage=buyer" in deliveries[-1]["content"]
+    buyer_card = "om_" + deliveries[-1]["uuid"]
+    event_id = "workflow-buyer-proof"
+    event = _message(event_id, {"file_key": "proof", "file_name": "buyer-proof.pdf"}, message_type="file")
+    event["event"]["message"].update(parent_id=buyer_card, root_id=buyer_card)
+    settings.files[f"/open-apis/im/v1/messages/om_{event_id}/resources/proof"] = _text_pdf([
+        "Purchase order confirmation", "Purchase order: PO-PCE-2612", "Accepted on: 2025-11-20",
+    ])
+    assert client.post(f"{ROOT}/events", json=event).status_code == 200
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "2025-11-20" in deliveries[-1]["content"]
+    proof = client.get(f"{origin}/{thread}").json()["items"][-1]["details"]
+    assert proof["buyer_proof_accepted_on"] == "2025-11-20"
+    assert proof["buyer_proof_document_id"]
+    assert client.get(f"/api/v1/deals/{deal_id}/delivery").json()["phase"] == "awaiting_buyer"

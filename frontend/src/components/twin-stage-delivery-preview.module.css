@@ -1375,3 +1375,5 @@
 .transportTiming { margin-top:4px; padding-top:14px; border-top:1px solid #6b8ba32a; }
 .transportTiming h4 { margin:0; font-size:13px; line-height:1.5; font-weight:500; color:#b9ccdd; }
 .contextFields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px 14px; margin-top:12px; }
+
+.preview[data-chat] .layout { grid-template-columns: minmax(0, 1fr); }

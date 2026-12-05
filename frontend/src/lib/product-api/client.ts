@@ -311,6 +311,9 @@ const uncachedProductApi = {
         return request<Schemas["Catalogue"]>(`/companies/${id(companyId)}/quote-catalogue/logo`, { method: "PUT", body });
     },
     getSellerQuote: (dealId: string) => request<Schemas["SalesOffer"]>(`/deals/${id(dealId)}/seller-quote`),
+    generateSellerQuotePreview: (dealId: string, language: string, revision: number) =>
+        request<Schemas["QuotePreviewLayout"]>(`/deals/${id(dealId)}/seller-quote/preview-layout/${id(language)}`,
+            json("POST", { base_revision: revision })),
     saveSellerQuote: (dealId: string, body: Schemas["SaveSalesQuote"]) =>
         request<Schemas["SalesOffer"]>(`/deals/${id(dealId)}/seller-quote`, json("PUT", body)),
     verifySellerQuoteChecks: (dealId: string, revision: number) =>

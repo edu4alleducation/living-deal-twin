@@ -940,3 +940,8 @@
     transition: none;
   }
 }
+
+.preview[data-chat] { height: auto; }
+.preview[data-chat] .layout { grid-template-columns: minmax(0, 1fr); overflow: visible; }
+.preview[data-chat] .editorScroll { overflow: visible; }
+.preview[data-chat] .previewBody { max-height: min(70vh, 48rem); }

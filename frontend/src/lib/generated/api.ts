@@ -1359,7 +1359,8 @@ export interface paths {
         /** Preview Layout */
         get: operations["preview_layout_api_v1_deals__deal_id__seller_quote_preview_layout__language__get"];
         put?: never;
-        post?: never;
+        /** Generate Preview Layout */
+        post: operations["generate_preview_layout_api_v1_deals__deal_id__seller_quote_preview_layout__language__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -10284,6 +10285,47 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotePreviewLayout"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_preview_layout_api_v1_deals__deal_id__seller_quote_preview_layout__language__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                language: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevisionRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

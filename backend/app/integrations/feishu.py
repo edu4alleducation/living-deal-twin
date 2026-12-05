@@ -1079,6 +1079,9 @@ def _attach_pdf(
             identity,
             attachment=(message_id, parameters["file_key"], parameters["filename"]),
         )
+    buyer_card = _thread_card(db, job, identity.workspace_id, ("delivery_update", "conversation", "ask"))
+    if buyer_card and (buyer_card.response or {}).get("buyer_proof_context"):
+        return _attach_buyer_proof(db, settings, upstream, job, identity, buyer_card)
     intake = _thread_card(db, job, identity.workspace_id, (*INTAKE_OPERATIONS, HANDOFF))
     if not intake and (prompt := _thread_card(db, job, identity.workspace_id, ("investigation_update",))):
         intake = _delivery_thread(db, settings, identity.workspace_id, uuid.UUID(prompt.parameters["deal_id"]))
@@ -1145,6 +1148,53 @@ def _attach_pdf(
     return _verification_card(
         db, settings, deal, "已接收证据", result=f"修订版本：{updated.result_revision}",
     )
+
+
+def _attach_buyer_proof(db, settings, upstream, job, identity, card):
+    from app.db.workflows import CaseJob, EvidenceDocument
+    from app.services.conversations import lock_workspace
+    from app.services.delivery_receipts import buyer_acceptance_date
+    from app.services.mutations import accept_pdf, lock_deal
+
+    deal_id = uuid.UUID(card.parameters["deal_id"])
+    _get_deal(db, identity, deal_id)
+    parameters = job.parameters
+    data, filename = upstream.download_pdf(
+        parameters["message_id"], parameters["file_key"], parameters["filename"]
+    )
+    lock_workspace(db, identity.workspace_id)
+    deal = lock_deal(db, identity, deal_id)
+    if case_view(db, deal).phase != "awaiting_buyer":
+        raise APIError(409, "buyer_confirmation_closed", "请查看当前商机阶段。")
+    try:
+        result = accept_pdf(
+            db, identity, deal.id, deal.revision, data, filename,
+            idempotency_key=str(job.event_key), notify_feishu=False, commit=False,
+        )
+        document_id = db.get(CaseJob, result.job_id).related_document_id
+    except APIError as error:
+        if error.code != "duplicate_document" or error.details["review_state"] == "rejected":
+            raise
+        document_id = uuid.UUID(error.details["document_id"])
+    document = db.get(EvidenceDocument, document_id)
+    signed = buyer_acceptance_date(document, settings)
+    date_label = signed.isoformat() if signed else None
+    status = "已审核" if document.review_state == "accepted" else "待复核"
+    instruction = f"已收到买方确认文件 · {status}。"
+    instruction += f"签署日期：{date_label}。" if date_label else "未能读取签署日期，可手动填写。"
+    source = f"{settings.web_base_url.rstrip('/')}/?deal={deal.id}&stage=buyer" if _case_link(settings, deal.id) else ""
+    job.parameters = {**parameters, "deal_id": str(deal.id), "reply_to": card.parameters["sent_message_id"]}
+    return {
+        **_card("买方确认文件已接收", instruction, source),
+        "website_reply": {
+            "text": instruction,
+            "details": {
+                "buyer_proof_document_id": str(document_id), "buyer_proof_accepted_on": date_label,
+                "revision": deal.revision,
+                "sources": [{"label": "打开买方确认", "url": source}] if source else [],
+            },
+        },
+    }
 
 
 def _enquiry_attachment(upstream: FeishuClient, job: FeishuInbox) -> tuple[str, str, str | None]:
@@ -1776,6 +1826,9 @@ def _delivery_card(
                 if check not in disruption.qa_blocked:
                     buttons.append(action(decline_label, f"decline_qa_{check}", "danger"))
     if twin_url:
+        buttons.append(_button("在对话中打开交付", {
+            "type": "open_url", "default_url": f"{settings.web_base_url.rstrip('/')}/?deal={deal.id}&stage=delivery",
+        }))
         buttons.append(_button("查看排程", {
             "type": "open_url", "default_url": twin_url + "#shared-bench-calendar",
         }))
@@ -1813,24 +1866,33 @@ def _delivery_notification(
             "商机已拒绝", deal.title, _case_link(settings, deal.id),
             sections=(("拒绝原因", receipt.text if receipt and receipt.text else ""),),
         )
+    case_url = _case_link(settings, deal.id)
+    chat_url = f"{settings.web_base_url.rstrip('/')}/?deal={deal.id}" if case_url else ""
     if case_view.phase == "review":
+        if case_view.record.quotation_verified and not case_view.blockers:
+            return _card("准备我方报价", deal.title, f"{chat_url}&stage=quote" if chat_url else "",
+                         sections=(("下一步", "打开商机对话，核对价格、运费和语言，再生成报价 PDF。"),))
         return _verification_card(
             db, settings, deal, "报价核验待完成" if case_view.blockers else "报价待审批",
             result=_card_bullets(case_view.blockers),
             template="orange" if case_view.blockers else "green",
         )
     if case_view.phase == "awaiting_buyer":
-        return _card("报价已批准", deal.title, _case_link(settings, deal.id),
-                     sections=(("下一步", "收到买方同意后，请在网页确认买方已接受。"),))
+        issue = case_view.record.sales_offers[-1] if case_view.record.sales_offers else None
+        sections = (("下一步", "回复此卡片上传签署的报价或采购订单，或打开商机对话上传。核对签署日期后确认接受。"),)
+        if issue:
+            sections = (("报价编号", issue.reference), *sections)
+        return {**_card("报价已批准", deal.title, f"{chat_url}&stage=buyer" if chat_url else "", sections=sections),
+                "buyer_proof_context": True}
     if not case_view.record.inputs:
         handoff = (f"{case_view.qa_owner} 请确认验收可用时段，再填写交付条件。"
                    if case_view.qa_owner else "请填写交付条件。")
-        return _card("买方已接受 · 团队已记录", deal.title, _case_link(settings, deal.id),
+        return _card("买方已接受 · 团队已记录", deal.title, f"{chat_url}&stage=delivery" if chat_url else "",
                      sections=(("下一步", handoff),))
     workspace = db.get(Workspace, deal.workspace_id)
     snapshot = delivery.schedule(db, workspace)
-    kind = job.parameters["kind"]
-    current_revision = job.parameters["revision"] == deal.revision
+    kind = job.parameters.get("kind")
+    current_revision = job.parameters.get("revision") == deal.revision
     title, sections, leads = describe_schedule(
         snapshot, deal.id, show_move=current_revision and kind == "delivery.test_rescheduled",
     )
@@ -1983,6 +2045,10 @@ def _response_for(
                 "deal_id": card.parameters["deal_id"],
                 "reply_to": card.parameters["sent_message_id"],
             }
+        workflow_commands = {"商机流程", "当前阶段", "我方报价", "买方确认", "交付"}
+        if card and (job.parameters.get("question") or "").strip() in workflow_commands:
+            deal = _get_deal(db, identity, uuid.UUID(card.parameters["deal_id"]))
+            return _delivery_notification(db, settings, deal, job)
         if job.operation == "conversation" and not re.search(r"[?？]", job.parameters["question"]):
             from app.services.evidence_investigation import list_runs, policy, wake
 
@@ -2484,7 +2550,8 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
         if job.response["msg_type"] == "interactive" and _identifier(message_id):
             job.parameters = {**job.parameters, "sent_card_id": message_id}
         if job.operation in {"enquiry_prompt", "investigation_update"} or job.parameters.get("document_context") or (
-            job.response.get("delivery_context") and job.parameters.get("deal_id")
+            (job.response.get("delivery_context") or job.response.get("buyer_proof_context"))
+            and job.parameters.get("deal_id")
         ) or (
             job.parameters.get("answer_deals")
         ) or (

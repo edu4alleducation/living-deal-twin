@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -10,6 +10,7 @@ import type { components } from "@/lib/generated/api";
 import type { DealDetail, Evidence, Requirement, RequirementReview } from "@/lib/product-api/types";
 import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
+import { DealChatWorkflow, type ChatWorkflowStage } from "./deal-chat-workflow";
 import { ChatDeliveryActions } from "./chat-delivery-actions";
 import { Icon, fieldClass } from "./ui";
 import { TwinDeliveryPreparation } from "./twin-delivery-preparation";
@@ -214,10 +215,11 @@ function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onReject, 
   </>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease, initialWorkflowStage }: {
   dealId: string | null;
   savedId?: string;
   initialDeliveryRelease?: number;
+  initialWorkflowStage?: ChatWorkflowStage;
   onOpenDeal: (id: string) => void;
   onOpenDealChat?: (id: string) => void;
   onCompliance?: (file?: File) => void;
@@ -231,7 +233,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   welcome?: ReactNode;
 }) {
   const [feed, setFeed] = useState<Feed | null>(null);
-  const { session } = useSession();
+  const { session, source } = useSession();
   const memoryScope = welcome && session ? agentChatScope(session) : null;
   const routeHref = dealId ? `/?deal=${dealId}` : savedId ? `/?chat=${savedId}` : null;
   const href = routeHref ?? (feed?.id ? `/?chat=${feed.id}` : null);
@@ -325,7 +327,28 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     : null;
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
   const stageReply = visibleItems?.findLast(item => item.role === "assistant" && !item.pending);
-  const stageActions = dealId && threadId && !reportDelay ? <ChatDeliveryActions dealId={dealId} state={deliveryState} onOpenWorkflow={onViewDeal ? () => onViewDeal("delivery") : undefined}
+  const [workflowFooter, setWorkflowFooter] = useState<HTMLDivElement | null>(null);
+  const inlineWorkflow = Boolean(dealId && threadId && !reportDelay && source === "backend");
+  const previewEvent = visibleItems?.findLast(item => item.details?.quote_preview === true);
+  const previewRevision = previewEvent?.details?.revision;
+  const previewLanguage = previewEvent?.details?.quote_language;
+  const chatPreview = useMemo(() => typeof previewRevision === "number" && typeof previewLanguage === "string"
+    ? { revision: previewRevision, language: previewLanguage } : undefined, [previewRevision, previewLanguage]);
+  const proofEvent = visibleItems?.findLast(item => typeof item.details?.buyer_proof_document_id === "string");
+  const proofId = proofEvent?.details?.buyer_proof_document_id;
+  const proofDate = proofEvent?.details?.buyer_proof_accepted_on;
+  const incomingProof = typeof proofId === "string" ? { id: proofId, acceptedOn: typeof proofDate === "string" ? proofDate : null } : undefined;
+  const workflowChanged = () => {
+    if (threadId) void productApi.getConversation(threadId).then(result => {
+      setFeed(current => {
+        if (!current || current.id !== result.id || !result.items.length) return current;
+        const older = current.items.filter(item => item.position < result.items[0].position);
+        return { ...result, items: [...older, ...result.items], next_cursor: older.length ? current.next_cursor : result.next_cursor };
+      });
+    }).catch(() => undefined);
+    onMutation?.();
+  };
+  const stageActions = dealId && threadId && !reportDelay && !inlineWorkflow ? <ChatDeliveryActions dealId={dealId} state={deliveryState} onOpenWorkflow={onViewDeal ? () => onViewDeal("delivery") : undefined}
     onChange={async () => {
       setFeed(await productApi.getConversation(threadId));
       onMutation?.();
@@ -810,6 +833,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       })}
       {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
       {!stageReply && stageActions}
+      {inlineWorkflow && workflowFooter && dealId && <DealChatWorkflow dealId={dealId} state={deliveryState}
+        footer={workflowFooter} initialStage={initialWorkflowStage} initialRelease={initialDeliveryRelease}
+        preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} />}
 
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
@@ -924,6 +950,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           void send(shortcut);
         }}>{shortcut === EXECUTION_PROMPT ? "查看待执行" : "查看待处理"}</button>
     </div>}
+    {inlineWorkflow && <div ref={setWorkflowFooter} className={styles.workflowFooter} aria-label="当前阶段操作" />}
     {home && empty && !savedId && <div className={styles.shortcuts}>
       <button type="button" disabled={replying || recording} onClick={() => {
         const details = draft.trim();

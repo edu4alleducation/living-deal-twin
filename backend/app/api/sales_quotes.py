@@ -1,8 +1,9 @@
 from typing import Annotated
-from uuid import UUID
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, UploadFile
 from fastapi.responses import Response
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.routes import _get_deal
@@ -10,12 +11,15 @@ from app.api.schemas import StrictModel
 from app.api.workflows import RevisionRequest
 from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
+from app.db.conversations import ConversationMessage
 from app.db.models import Workspace
 from app.db.session import get_db
-from app.integrations.feishu import enqueue_delivery_update
+from app.integrations.feishu import _delivery_thread, enqueue_delivery_update
+from app.services.conversations import open_conversation
+from app.services.feishu_deal_links import queue_message
 from app.services import delivery, sales_quote_preview, sales_quotes
 from app.services import quote_catalogue as catalogue
-from app.services.mutations import require_revision
+from app.services.mutations import lock_deal, require_revision
 from app.services.sales_quote_models import SalesOffer, SalesTerms
 
 router = APIRouter(prefix="/api/v1", tags=["seller quotations"])
@@ -55,6 +59,60 @@ def preview_layout(
     deal = _get_deal(db, identity, deal_id)
     data, reference, pdf_url = sales_quote_preview.source(db, identity, settings, deal, language, document_id)
     return sales_quote_preview.layout(data, deal.id, language, deal.revision, reference, pdf_url, document_id)
+
+
+@router.post("/deals/{deal_id}/seller-quote/preview-layout/{language}", response_model=QuotePreviewLayout)
+def generate_preview_layout(
+    deal_id: UUID,
+    language: str,
+    body: RevisionRequest,
+    response: Response,
+    key: Annotated[str | None, Header(alias="Idempotency-Key", max_length=120)] = None,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    delivery.lock_workspace(db, identity)
+    deal = lock_deal(db, identity, deal_id)
+    require_revision(deal, body.base_revision)
+    data, reference, pdf_url = sales_quote_preview.source(db, identity, settings, deal, language)
+    layout = sales_quote_preview.layout(data, deal.id, language, deal.revision, reference, pdf_url)
+
+    chat = open_conversation(db, identity, deal.id)
+    request_key = f"web:quote-preview:{key or uuid4()}"
+    if db.scalar(select(ConversationMessage.position).where(
+        ConversationMessage.conversation_id == chat.id, ConversationMessage.request_key == request_key,
+    )) is None:
+        previous = db.scalar(select(ConversationMessage.position).where(
+            ConversationMessage.conversation_id == chat.id,
+            ConversationMessage.details["quote_reference"].as_string() == reference,
+            ConversationMessage.details["quote_preview"].as_boolean().is_(True),
+        ).limit(1))
+        draft = delivery.record_for(deal).sales_draft
+        terms = draft.terms
+        total = sum(line.unit_price * line.quantity for line in terms.lines)
+        if terms.freight and terms.freight.charge is not None:
+            total += terms.freight.charge
+        formatted = f"{total:,.3f}"
+        if formatted.endswith("0"):
+            formatted = formatted[:-1]
+        message = ConversationMessage(
+            conversation_id=chat.id, role="assistant", request_key=request_key,
+            content=f"{'已重新生成' if previous is not None else '已生成'}报价 PDF · {reference} · {terms.currency} {formatted} · 待批准",
+            details={
+                "quote_preview": True, "quote_reference": reference, "quote_language": language,
+                "revision": deal.revision,
+                "sources": [{"label": "打开对话中的报价", "url": f"/?deal={deal.id}&stage=quote"}],
+            },
+        )
+        db.add(message)
+        thread = _delivery_thread(db, settings, deal.workspace_id, deal.id)
+        if thread:
+            db.flush()
+            queue_message(db, thread, message)
+    db.commit()
+    return layout
 
 
 @router.get("/deals/{deal_id}/seller-quote/preview-page/{language}/{page}", response_class=Response)
@@ -148,8 +206,11 @@ def verify_quote_checks(
     body: RevisionRequest,
     db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
 ):
     result = sales_quotes.verify_checks(db, identity, deal_id, body.base_revision)
+    if result.revision != body.base_revision:
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "delivery.quotation_checks_verified")
     db.commit()
     return result
 

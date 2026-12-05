@@ -13,6 +13,7 @@ import { useNavigationState } from "./navigation-state";
 import { useSession } from "./app-shell";
 import { TemporaryComplianceChat } from "./temporary-compliance-chat";
 import { TwinDog } from "./twin-dog";
+import { chatWorkflowStage, type ChatWorkflowStage } from "./deal-chat-workflow";
 import { Conversation } from "./workspace-chat";
 import { Icon } from "./ui";
 import styles from "./chat-home.module.css";
@@ -47,10 +48,10 @@ export function ChatHome() {
   const saved = params.get("chat") ?? "";
   const dealId = uuid.test(deal) ? deal : null;
   const savedId = !dealId && uuid.test(saved) ? saved : undefined;
-  return <ChatWorkspace key={dealId ?? savedId ?? `home-${homeVersion}`} dealId={dealId} savedId={savedId} inspectionReport={Boolean(dealId && params.get("inspection_report") === "1")} />;
+  return <ChatWorkspace key={dealId ?? savedId ?? `home-${homeVersion}`} dealId={dealId} savedId={savedId} workflowStage={chatWorkflowStage(params.get("stage"))} inspectionReport={Boolean(dealId && params.get("inspection_report") === "1")} />;
 }
 
-function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string | null; savedId?: string; inspectionReport: boolean }) {
+function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage }: { dealId: string | null; savedId?: string; inspectionReport: boolean; workflowStage?: ChatWorkflowStage }) {
   const router = useRouter();
   const { session } = useSession();
   const memoryScope = session ? agentChatScope(session) : null;
@@ -211,6 +212,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport }: { dealId: string |
       }} />}
       <div className={styles.chat} ref={composer} hidden={Boolean(intake)} aria-label="知球对话">
         <Conversation key={dealId ?? savedId ?? "home"} dealId={dealId} savedId={savedId}
+          initialWorkflowStage={workflowStage}
           initialDeliveryRelease={deliveryRelease && deliveryRelease.dealId === dealId ? deliveryRelease.number : undefined}
           newChatControl={intake ? null : newChatControl}
           renamed={renamed} onRename={setRenameTarget} onViewDeal={(section, findingId) => setOverviewOpen({ section, findingId })}

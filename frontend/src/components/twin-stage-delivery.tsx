@@ -55,6 +55,7 @@ export type TwinDeliveryStageProps = {
   canEdit: boolean;
   canManageLifecycle?: boolean;
   initialRelease?: number;
+  chatActions?: HTMLElement | null;
   onChanged: () => void;
   onAskAgent: (release?: number) => void;
 };
@@ -310,6 +311,7 @@ export function TwinDeliveryStage({
   initialRelease,
   onChanged,
   onAskAgent,
+  chatActions,
 }: TwinDeliveryStageProps) {
   const data = state.data;
   const formId = useId();
@@ -634,7 +636,7 @@ export function TwinDeliveryStage({
     const margin = arrival && values.dueAt ? (parseLocal(values.dueAt) - parseLocal(arrival)) / MS_PER_MINUTE : Number.NaN;
     return <div className={styles.layout}>
       <section className={styles.card} aria-labelledby={`${formId}-planning-heading`}>
-        <form className={styles.plannerForm} onSubmit={handlePreview}>
+        <form id={`${formId}-planning-form`} className={styles.plannerForm} onSubmit={handlePreview}>
           <div className={styles.cardScroll}>
             <header className={styles.cardHeader}><h3 id={`${formId}-planning-heading`}>交付条件</h3><span className={styles.localTag}>北京时间</span></header>
             <div className={styles.planningFields}>
@@ -661,7 +663,7 @@ export function TwinDeliveryStage({
             {scheduleError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{scheduleError}<button type="button" className={styles.contextLink} onClick={retrySchedule}>重试</button></p> : null}
             {saveError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{saveError}</p> : null}
           </div>
-          <footer className={styles.formActions}><Button type="submit" className={handoverStyles.handover} disabled={!editable || planningBusy}>{planningBusy ? "正在预览…" : "预览安排"}</Button></footer>
+          {!chatActions && <footer className={styles.formActions}><Button type="submit" className={handoverStyles.handover} disabled={!editable || planningBusy}>{planningBusy ? "正在预览…" : "预览安排"}</Button></footer>}
         </form>
       </section>
       <section className={styles.card} aria-labelledby={`${formId}-proposal-heading`}>
@@ -677,7 +679,7 @@ export function TwinDeliveryStage({
           </> : <div className={styles.emptyProposal} data-error="true"><Icon name="warning" size={24} /><strong>当前条件无法满足</strong><p>{proposalError}</p></div>}
           {planSave.pending ? <ScheduleImpact preview={planSave.pending.preview} busy={planningBusy} onConfirm={confirmImpact} onCancel={planSave.cancel} /> : null}
         </div>
-        <footer className={styles.formActions}><Button type="button" className={handoverStyles.handover} disabled={!previewAssignment || !editable || planningBusy} onClick={confirmPlan}>确认安排</Button></footer>
+        {!chatActions && <footer className={styles.formActions}><Button type="button" className={handoverStyles.handover} disabled={!previewAssignment || !editable || planningBusy} onClick={confirmPlan}>确认安排</Button></footer>}
       </section>
     </div>;
   }
@@ -784,11 +786,20 @@ export function TwinDeliveryStage({
           })}
         </div>
         {selectedDetail()}
-        <footer className={styles.completionFooter}>
+        {(!chatActions || completed) && <footer className={styles.completionFooter}>
           <div>{completed ? <><strong>交付已完成</strong><small>实际到货 {displayTime(actualArrival?.actual_at ?? actualArrival?.actual_date)}</small></> : null}{archiveError ? <small role="alert">{archiveError}</small> : null}</div>
           <div className={styles.completionActions}>
             {completed && canManageLifecycle ? <Button type="button" className={styles.archiveButton} disabled={archiveBusy} onClick={() => void toggleArchive()}>{archived ? "恢复商机" : "归档商机"}</Button> : null}
-            <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy || completed || !allReleasesSuccessful} onClick={() => {
+            {completionButton}
+          </div>
+        </footer>}
+        {saveError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{saveError}</p> : null}
+      </section>
+    </div>;
+  }
+
+  const nextMilestone = (["inspection", "dispatch", "arrival"] as const).find(stage => !isSuccessful(stage, actualByMilestone[stage]));
+  const completionButton = <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy || completed || !allReleasesSuccessful} onClick={() => {
               if (!data || !allReleasesSuccessful) return;
               setPlanningBusy(true);
               setSaveError("");
@@ -798,21 +809,26 @@ export function TwinDeliveryStage({
               }).catch(reason => {
                 setSaveError(reason instanceof ApiError ? reason.message : "交付未能完成，请重试。");
               }).finally(() => setPlanningBusy(false));
-            }}>{completed ? "交付已完成" : "完成交付"}</Button>
-          </div>
-        </footer>
-        {saveError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{saveError}</p> : null}
-      </section>
-    </div>;
-  }
+            }}>{completed ? "交付已完成" : "完成交付"}</Button>;
+  const fixedActions = showPlanning ? <>
+    <Button type="submit" form={`${formId}-planning-form`} tone="quiet" disabled={!editable || planningBusy}>预览安排</Button>
+    <Button type="button" className={handoverStyles.handover} disabled={!previewAssignment || !editable || planningBusy} onClick={confirmPlan}>确认安排</Button>
+  </> : !completed ? <>
+    {nextMilestone && <Button type="button" disabled={!editable || planningBusy} onClick={() => {
+      setSelectedMilestone(nextMilestone);
+      openActual(nextMilestone);
+    }}>记录{milestoneTitle(nextMilestone)}结果</Button>}
+    {completionButton}
+  </> : null;
 
   const planningHeader = <header className={styles.header}>
     <div><h2>交付安排</h2><p>确认安排，跟进验收、发运与到货。</p></div>
-    <div className={styles.assistCluster}><TwinDog onOpenChat={() => onAskAgent(activeRelease)} /><button type="button" className={styles.chatBubble} onClick={() => onAskAgent(activeRelease)}><Icon name="spark" size={14} />让知球协助安排</button></div>
+    {!chatActions && <div className={styles.assistCluster}><TwinDog onOpenChat={() => onAskAgent(activeRelease)} /><button type="button" className={styles.chatBubble} onClick={() => onAskAgent(activeRelease)}><Icon name="spark" size={14} />让知球协助安排</button></div>}
   </header>;
 
-  return <div className={styles.preview}>
+  return <div className={styles.preview} data-chat={Boolean(chatActions) || undefined}>
     {planningHeader}
+    {chatActions && createPortal(fixedActions, chatActions)}
     {renderReleaseSwitch()}
     {scheduleError && !schedule && !showPlanning ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{scheduleError}<button type="button" className={styles.contextLink} onClick={retrySchedule}>重试</button></p> : null}
     {showPlanning && data?.record.order && <div className={styles.timelineTools}>

@@ -477,3 +477,34 @@ a.messageFile {
   .renameTitle { opacity: 0; }
   .scopeName:is(:hover, :focus-within) .renameTitle { opacity: 1; }
 }
+
+.workflowCard {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: .9rem;
+  border: 1px solid #385771;
+  border-radius: .85rem;
+  background: #151f2e;
+}
+
+.workflowNavigation,
+.workflowFooter,
+.workflowBack {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+
+.workflowNavigation { margin-bottom: .85rem; }
+.workflowNavigation button[aria-current="step"] { border-color: #65acdf; color: #e4f3ff; }
+.workflowFooter {
+  flex: 0 0 auto;
+  margin: .4rem 1rem .65rem;
+  gap: .65rem;
+  justify-content: flex-end;
+}
+.workflowFooter:empty, .workflowBack:empty { display: none; }
+.workflowBack { order: -1; margin-right: auto; }
+.workflowFooter footer { padding: 0; border: 0; }

@@ -453,7 +453,7 @@ def issue(db: Session, identity: Identity, deal_id: UUID, revision: int):
         return delivery.decide_quote(db, identity, deal_id, revision, "approve_quote")
     receipt = delivery.Receipt(actor=identity.user_id, at=now, text=f"已批准报价 {ref}")
     delivery.save(db, deal, record, receipt, "delivery.sales_quote_issued")
-    return delivery.case_view(db, deal), None
+    return delivery.case_view(db, deal), "delivery.sales_quote_issued"
 
 
 def approve_external(
@@ -474,4 +474,4 @@ def approve_external(
     case.record.sales_draft = None
     receipt = delivery.Receipt(actor=identity.user_id, at=utc_now(), text="已批准上传的我方报价")
     delivery.save(db, deal, case.record, receipt, "delivery.sales_quote_issued")
-    return delivery.case_view(db, deal), None
+    return delivery.case_view(db, deal), "delivery.sales_quote_issued"

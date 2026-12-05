@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { createPortal } from "react-dom";
+
 import { Dropdown } from "./dropdown";
 import { Button, Icon } from "./ui";
 import { TwinDog } from "./twin-dog";
@@ -10,7 +12,7 @@ import handoverStyles from "./twin-stage-handover.module.css";
 import styles from "./twin-stage-quote-preview.module.css";
 import type { components } from "@/lib/generated/api";
 import { regionLabel } from "@/lib/display-format";
-import { ApiError, invalidateApiRead, productApi } from "@/lib/product-api/client";
+import { ApiError, getApiSource, invalidateApiRead, productApi } from "@/lib/product-api/client";
 import type { DealDetail } from "@/lib/product-api/types";
 
 type Schemas = components["schemas"];
@@ -34,6 +36,9 @@ export type TwinQuoteStageProps = {
   onChanged: (data: Delivery) => void;
   onProceed: () => void;
   onAskAgent: () => void;
+  chatActions?: HTMLElement | null;
+  chatPreview?: { revision: number; language: string };
+  onPreviewGenerated?: () => void;
 };
 
 type PreviewState = "idle" | "loading" | "ready" | "stale" | "error";
@@ -228,7 +233,7 @@ function ApprovedSummary({ records, external, approvedAt, buyerConfirmed, onCrea
   </section>;
 }
 
-export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent }: TwinQuoteStageProps) {
+export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, chatActions, chatPreview, onPreviewGenerated }: TwinQuoteStageProps) {
   const inputId = useId();
   const [localData, setLocalData] = useState<Delivery | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -259,8 +264,11 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
 
   const previewStorageKey = `seller-quote-preview:${deal.id}`;
 
-  const requestPreview = useCallback(async (language: string, documentId?: string) => {
+  const requestPreview = useCallback(async (language: string, documentId?: string, generatedRevision?: number) => {
     if (!language) throw new Error("请选择报价语言。");
+    if (generatedRevision !== undefined && getApiSource() === "backend") {
+      return parseLayout(await productApi.generateSellerQuotePreview(deal.id, language, generatedRevision), "");
+    }
     const query = documentId ? `?document_id=${encodeURIComponent(documentId)}` : "";
     const response = await fetch(`/api/v1/deals/${encodeURIComponent(deal.id)}/seller-quote/preview-layout/${encodeURIComponent(language)}${query}`, {
       credentials: "same-origin",
@@ -369,6 +377,22 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     return () => window.clearTimeout(timer);
   }, [draftStatus]);
 
+  // A preview created in another open view uses the same saved draft.
+  useEffect(() => {
+    if (!chatPreview || !offer?.draft || offer.base_revision !== chatPreview.revision || !terms
+      || termsKey(terms) !== baselineFingerprint || !["idle", "stale"].includes(previewState)) return;
+    let active = true;
+    void requestPreview(chatPreview.language).then(layout => {
+      if (!active || (currentTermsRef.current && termsKey(currentTermsRef.current) !== baselineFingerprint)) return;
+      setSelectedLanguage(chatPreview.language);
+      setPreview(layout);
+      setPreviewKeyValue(JSON.stringify({ terms: inputTerms(terms), language: chatPreview.language }));
+      setPreviewState("ready");
+      setTermsEditable(false);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [chatPreview, offer, terms, baselineFingerprint, previewState, requestPreview]);
+
   const currentTerms = terms;
   const freightWarning = freightPreviewWarning(currentTerms?.freight);
   const currentLanguage = selectedLanguage || currentTerms?.languages[0] || offer?.supported_languages[0] || "";
@@ -476,7 +500,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     }
   }
 
-  async function generatePreview(language = currentLanguage) {
+  async function generatePreview(language = currentLanguage, deliberate = true) {
     if (busy || !currentTerms || !canReviseQuote) return;
     if (freightWarning) {
       setShowFreightWarning(true);
@@ -491,11 +515,12 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     setError("");
     try {
       const saved = dirty || !offer?.draft ? await persistDraft() : offer;
-      const next = await requestPreview(language);
+      const next = await requestPreview(language, undefined, deliberate ? saved.base_revision : undefined);
       setPreview(next);
       setPreviewKeyValue(JSON.stringify({ terms: inputTerms(saved.draft ? cloneTerms(saved.draft.terms) : currentTerms), language }));
       setPreviewState("ready");
       setTermsEditable(false);
+      if (deliberate) onPreviewGenerated?.();
       try {
         window.sessionStorage.setItem(previewStorageKey, `${saved.base_revision}:${language}`);
       } catch { /* the current preview remains available */ }
@@ -576,13 +601,25 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   const approvalReady = Boolean(!freightWarning && !termsEditable && currentTerms && !dirty
     && previewState === "ready" && previewKeyValue === currentPreviewKey && preview);
 
-  return <section className={styles.preview} aria-label="我方报价">
+  const actions = <footer className={styles.sharedFooter}>
+    <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || draftStatus}</span>
+    <div className={styles.actionRow}>
+      {termsEditable && <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!currentTerms || busy || (!dirty && Boolean(offer?.draft))} onClick={() => void saveDraft()}>保存草稿</Button>}
+      {chatActions && !termsEditable && <Button type="button" tone="quiet" disabled={busy || previewState === "loading"} onClick={editTerms}>编辑报价</Button>}
+      {chatActions && approvalReady && <Button type="button" tone="quiet" disabled={busy} onClick={() => void generatePreview()}>重新生成</Button>}
+      {approvalReady
+        ? <Button type="button" className={handoverStyles.handover} disabled={busy} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
+        : <Button type="button" className={handoverStyles.handover} disabled={!currentTerms || busy || previewState === "loading"} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : "生成预览"}</Button>}
+    </div>
+  </footer>;
+
+  return <section className={styles.preview} data-chat={Boolean(chatActions) || undefined} aria-label="我方报价">
     <header className={styles.header}>
       <div className={styles.headerCopy}><h2>我方报价</h2>{editing && canReviseQuote && <p>核对价格和条款，预览 PDF 后批准报价。</p>}</div>
-      <div className={styles.assistCluster}>
+      {!chatActions && <div className={styles.assistCluster}>
         <span className={styles.assistDog}><TwinDog onOpenChat={onAskAgent} /></span>
         <button type="button" className={styles.chatBubble} onClick={onAskAgent}><Icon name="message" size={14} />让知球协助</button>
-      </div>
+      </div>}
     </header>
 
     {editing && canReviseQuote ? <>
@@ -590,7 +627,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
         <section className={styles.editorPanel} aria-label="报价编辑器">
           <div className={styles.editorScroll}>
             <PartySummary buyer={offer?.buyer ?? ""} seller={offer?.seller ?? deal.manufacturer.legal_name}
-              onEdit={termsEditable ? undefined : editTerms} busy={busy || previewState === "loading"} />
+              onEdit={termsEditable || chatActions ? undefined : editTerms} busy={busy || previewState === "loading"} />
 
             {loading && !currentTerms ? <div className={styles.previewEmpty}><strong>正在读取报价设置…</strong></div> : null}
             {currentTerms ? <fieldset className={styles.editorFields} disabled={busy || !termsEditable} aria-label="报价设置">
@@ -670,19 +707,11 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
           preview={preview} previewState={previewState} previewError={previewError}
           previewIsCurrent={previewKeyValue === currentPreviewKey} freightWarning={showFreightWarning ? freightWarning : undefined}
           downloadUrl={approvalReady ? preview?.pdf : undefined}
-          onSelectLanguage={language => { void generatePreview(language); }}
+          onSelectLanguage={language => { void generatePreview(language, false); }}
           onRetry={() => void generatePreview()} />
       </div>
 
-      <footer className={styles.sharedFooter}>
-        <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || draftStatus}</span>
-        <div className={styles.actionRow}>
-          {termsEditable && <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!currentTerms || busy || (!dirty && Boolean(offer?.draft))} onClick={() => void saveDraft()}>保存草稿</Button>}
-          {approvalReady
-            ? <Button type="button" className={handoverStyles.handover} disabled={busy} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
-            : <Button type="button" className={handoverStyles.handover} disabled={!currentTerms || busy || previewState === "loading"} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : "生成预览"}</Button>}
-        </div>
-      </footer>
+      {chatActions ? createPortal(actions, chatActions) : actions}
     </> : hasApprovedQuote ? <>
       <div className={styles.layout} data-approved={approvedDocumentId ? true : undefined}>
         <ApprovedSummary records={records} external={external} approvedAt={liveData.record.quote?.at}

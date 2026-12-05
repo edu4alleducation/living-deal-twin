@@ -570,3 +570,156 @@ test("reuploading selects the existing acceptance PDF and refreshes the date for
   await expect(page.getByText("revised.pdf")).toBeVisible();
   await expect(dateField).toHaveValue("2026-12-05");
 });
+
+test("deal chat guides verification, previews and regenerates quotes, and opens buyer proof and delivery in place", async ({ page }) => {
+  const { deal, delivery } = await scenario(page, "quotation");
+  delivery.blockers = [];
+  delivery.screening_hold = false;
+  const terms: Schemas["SalesTerms-Output"] = {
+    market: "DE", currency: "EUR", lines: [{ sku: "HL-F160", quantity: 2, unit_price: "8200", description: "" }],
+    languages: ["en"], validity_days: 14, delivery_term: "DAP", delivery_place: "Meschede",
+    deposit_percent: 30, balance_due: "factory_inspection",
+  };
+  const conversationId = "10000000-0000-4000-8000-000000000123";
+  const proofId = "10000000-0000-4000-8000-000000000124";
+  const items: Schemas["ChatMessage"][] = [];
+  const offer: Schemas["SalesOffer"] = {
+    base_revision: 8, reference: "Q-PCE-R01", buyer: "PCE", seller: "Hualan", next_number: 1,
+    defaults: terms, draft: null, offers: [], supported_languages: ["en"], catalogue: {}, default_languages_by_market: {},
+  };
+  const feed = () => ({ id: conversationId, deal_id: dealId, items, next_cursor: null, mascot_slot: 0 });
+  await page.route(url => url.pathname === "/api/v1/deals", route => route.fulfill({
+    headers: { "x-data-source": "backend" }, json: { items: [], next_cursor: null, total: 0 },
+  }));
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/chat/conversations/${conversationId}`, route => route.fulfill({ json: feed() }));
+  await page.route(`**/api/v1/deals/${dealId}/revision`, route => route.fulfill({ json: { revision: delivery.revision } }));
+  const advance = () => {
+    delivery.revision++;
+    deal.revision = delivery.revision;
+    offer.base_revision = delivery.revision;
+  };
+  await page.route(`**/deals/${dealId}/seller-quote/verify`, route => {
+    advance();
+    delivery.record.quotation_verified = receipt(1, "09:00", "已确认核验结果");
+    return route.fulfill({ json: delivery });
+  });
+  await page.route(`**/deals/${dealId}/seller-quote`, route => {
+    if (route.request().method() === "PUT") {
+      advance();
+      offer.draft = { terms: route.request().postDataJSON().terms, catalogue_revision: "current" };
+    }
+    return route.fulfill({ json: offer });
+  });
+  const preview = { pdf: "/quote.pdf", pages: [{ src: "/artwork/navbar-dog-front-144.webp", width: 144, height: 144 }] };
+  let generations = 0;
+  await page.route("**/seller-quote/preview-layout/**", route => {
+    if (route.request().method() === "POST") {
+      generations++;
+      items.push({ position: generations, role: "assistant", channel: "web",
+        content: generations === 1 ? "已生成报价 PDF" : "已重新生成报价 PDF", pending: false,
+        created_at: at(1, "12:00"), details: { quote_preview: true, quote_language: "en", revision: delivery.revision } });
+    }
+    return route.fulfill({ json: preview });
+  });
+  await page.route(`**/deals/${dealId}/seller-quote/issue`, route => {
+    advance();
+    delivery.phase = "awaiting_buyer";
+    delivery.record.quote = receipt(1, "12:10", "已批准报价");
+    delivery.record.sales_offers = [{
+      number: 1, reference: "Q-PCE-R01", issued_at: at(1, "12:10"), valid_to: null, terms,
+      documents: { en: "issued-quote-en" },
+    }];
+    offer.draft = null;
+    offer.offers = delivery.record.sales_offers;
+    return route.fulfill({ json: delivery });
+  });
+  await page.route(`**/deals/${dealId}/documents`, route => {
+    advance();
+    return route.fulfill({ headers: { "x-data-source": "backend" }, json: { job_id: "chat-proof", deal: nativeDeal(deal) } });
+  });
+  await page.route("**/api/v1/jobs/chat-proof", route => route.fulfill({ headers: { "x-data-source": "backend" }, json: {
+    id: "chat-proof", deal_id: dealId, document_id: proofId, status: "succeeded", kind: "evidence_upload",
+    attempts: 1, created_at: at(1, "12:30"), updated_at: at(1, "12:30"),
+  } }));
+  await page.route(`**/documents/${proofId}/buyer-acceptance-date`, route => route.fulfill({ json: { accepted_on: "2026-12-01" } }));
+  await page.route(`**/deals/${dealId}/delivery/decision`, route => {
+    expect(route.request().postDataJSON()).toMatchObject({ confirmation_document_id: proofId, accepted_on: "2026-12-01" });
+    advance();
+    delivery.phase = "ongoing";
+    delivery.record.order = { ...receipt(1, "13:00", "已接受"), confirmation_document_id: proofId };
+    return route.fulfill({ json: delivery });
+  });
+  const assignment = { slot: original, test_end: original.end, freight, mode: "onsite" as const, lateness_seconds: 0 };
+  const order = () => ({ deal_id: dealId, title: deal.title, revision: delivery.revision, record: delivery.record, assignment });
+  await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: {
+    slots: [original], orders: delivery.record.inputs ? [order()] : [],
+  } }));
+  await page.route(`**/deals/${dealId}/delivery/preview`, route => route.fulfill({ json: { slots: [original], orders: [order()] } }));
+  await page.route(`**/deals/${dealId}/delivery`, route => {
+    if (route.request().method() === "PUT") {
+      advance();
+      delivery.record.inputs = route.request().postDataJSON().inputs;
+    }
+    return route.fulfill({ json: delivery });
+  });
+  await page.route(`**/deals/${dealId}/delivery/actual`, route => {
+    const body: Schemas["ActualDeliveryUpdate"] = route.request().postDataJSON();
+    advance();
+    delivery.record.actual = { ...delivery.record.actual, [body.stage]: { ...actual(body.outcome), actual_at: body.actual_at } };
+    return route.fulfill({ json: delivery });
+  });
+  await page.route(`**/deals/${dealId}/delivery/complete`, route => {
+    expect(delivery.record.actual?.arrival?.outcome).toBe("received");
+    advance();
+    delivery.phase = "completed";
+    deal.delivery_completed = true;
+    return route.fulfill({ json: delivery });
+  });
+  await page.goto(`/?deal=${dealId}`);
+  const workflow = page.getByRole("region", { name: "对话中的商机流程" });
+  const footer = page.locator('[aria-label="当前阶段操作"]');
+  await expect(workflow.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
+  await footer.getByRole("button", { name: "确认核验，进入报价" }).click();
+  await footer.getByRole("button", { name: "生成预览", exact: true }).click();
+  await expect(workflow.getByRole("img", { name: "报价第 1 页" })).toBeVisible();
+  await expect(page.getByText("已生成报价 PDF", { exact: true })).toBeVisible();
+  await footer.getByRole("button", { name: "重新生成", exact: true }).click();
+  await expect(page.getByText("已重新生成报价 PDF", { exact: true })).toBeVisible();
+  expect(generations).toBe(2);
+  await page.reload();
+  await expect(workflow.getByRole("img", { name: "报价第 1 页" })).toBeVisible();
+  await expect(page.getByText("已重新生成报价 PDF", { exact: true })).toBeVisible();
+  expect(generations).toBe(2);
+  await footer.getByRole("button", { name: "批准报价，进入买方确认" }).click();
+  await expect(footer.getByRole("button", { name: "确认接受，进入交付" })).toBeDisabled();
+  await workflow.getByLabel("上传接受确认文件", { exact: true }).setInputFiles({
+    name: "chat-signed.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await expect(workflow.getByLabel("买方确认日期")).toHaveValue("2026-12-01");
+  await footer.getByRole("button", { name: "返回查看报价" }).click();
+  await expect(workflow.getByRole("link", { name: "下载 PDF" })).toBeVisible();
+  await workflow.getByRole("button", { name: "买方确认", exact: true }).click();
+  await expect(workflow.getByText("chat-signed.pdf")).toBeVisible();
+  await footer.getByRole("button", { name: "确认接受，进入交付" }).click();
+  await expect(workflow.getByRole("heading", { name: "交付条件" })).toBeVisible();
+  await workflow.getByLabel("买方到货期限").fill("2026-12-06T17:00");
+  await workflow.getByLabel("预计运输时长").fill("24");
+  await workflow.getByLabel("我方最早可验收").fill("2026-12-03T08:30");
+  await workflow.getByLabel("验收时长").fill("120");
+  await workflow.getByLabel("买方可验收开始").fill("2026-12-03T09:00");
+  await workflow.getByLabel("买方可验收结束").fill("2026-12-03T11:00");
+  await footer.getByRole("button", { name: "预览安排" }).click();
+  await footer.getByRole("button", { name: "确认安排" }).click();
+  for (const milestone of ["验收", "发运", "到货"]) {
+    await footer.getByRole("button", { name: `记录${milestone}结果` }).click();
+    const dialog = page.getByRole("dialog", { name: `记录${milestone}结果` });
+    if (milestone === "到货") await dialog.getByRole("checkbox").check();
+    await dialog.getByRole("button", { name: `保存${milestone}结果` }).click();
+  }
+  await footer.getByRole("button", { name: "完成交付" }).click();
+  await expect(workflow.getByText("交付已完成", { exact: true }).first()).toBeVisible();
+  await page.reload();
+  await expect(workflow.getByText("交付已完成", { exact: true }).first()).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`\\?deal=${dealId}$`));
+});
