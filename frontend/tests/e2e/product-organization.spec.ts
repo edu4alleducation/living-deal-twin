@@ -399,9 +399,13 @@ test("the company masthead retains populated contact fields and the complete sea
   const companyName = profile.getByRole("heading", { name: company.legal_name, exact: true });
   await expect(logo).toBeVisible();
   await expect(profile.getByRole("button", { name: /更换标志|选择图片|上传标志/ })).toHaveCount(0);
-  const logoEdge = await logo.boundingBox();
+  const tile = await logo.locator("..").boundingBox();
   const nameEdge = await companyName.boundingBox();
-  expect(logoEdge!.x + logoEdge!.width).toBeLessThan(nameEdge!.x);
+  const country = await profile.getByText(/中国大陆$/).boundingBox();
+  expect(tile!.x + tile!.width).toBeLessThan(nameEdge!.x);
+  expect(tile!.y).toBeCloseTo(nameEdge!.y, 0);
+  expect(country!.y - nameEdge!.y - nameEdge!.height).toBeLessThan(15);
+  expect(tile!.y + tile!.height).toBeCloseTo(country!.y + country!.height, 0);
   await expect(profile.getByText(company.description, { exact: true })).toBeVisible();
   for (const field of ["website", "phone", "email", "address", "registration"]) {
     await expect(profile.getByText(company.profile_details[field].value, { exact: true })).toBeVisible();
