@@ -239,7 +239,7 @@ def download_dispatch_document(
     if issue is None:
         raise APIError(404, "dispatch_document_missing", "未找到本批发运单据。")
     return Response(
-        render(issue, kind), media_type="application/pdf",
+        render(issue, kind, logo=delivery_preparation.dispatch_logo(db, deal)), media_type="application/pdf",
         headers={"Content-Disposition": f'inline; filename="{issue.reference}-{kind}.pdf"',
                  "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
     )

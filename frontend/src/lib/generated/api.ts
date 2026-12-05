@@ -3555,10 +3555,25 @@ export interface components {
         /** DispatchDraft */
         "DispatchDraft-Input": {
             /**
+             * Authorised By
+             * @default
+             */
+            authorised_by: string;
+            /**
              * Buyer Address
              * @default
              */
             buyer_address: string;
+            /**
+             * Buyer Tax Id
+             * @default
+             */
+            buyer_tax_id: string;
+            /**
+             * Carrier
+             * @default
+             */
+            carrier: string;
             /**
              * Consignee
              * @default
@@ -3578,6 +3593,10 @@ export interface components {
             delivery_term: string;
             /** Dispatch Date */
             dispatch_date?: string | null;
+            /** Freight Charge */
+            freight_charge?: number | string | null;
+            /** Insurance Charge */
+            insurance_charge?: number | string | null;
             /** Lines */
             lines?: components["schemas"]["ShipmentLine-Input"][];
             /**
@@ -3585,6 +3604,11 @@ export interface components {
              * @default
              */
             order_reference: string;
+            /**
+             * Origin Location
+             * @default
+             */
+            origin_location: string;
             /** Packages */
             packages?: components["schemas"]["ShipmentPackage-Input"][];
             /**
@@ -3597,14 +3621,49 @@ export interface components {
              * @default
              */
             seller_address: string;
+            /**
+             * Seller Tax Id
+             * @default
+             */
+            seller_tax_id: string;
+            /**
+             * Shipper
+             * @default
+             */
+            shipper: string;
+            /**
+             * Transport Mode
+             * @default
+             */
+            transport_mode: string;
+            /**
+             * Transport Reference
+             * @default
+             */
+            transport_reference: string;
         };
         /** DispatchDraft */
         "DispatchDraft-Output": {
+            /**
+             * Authorised By
+             * @default
+             */
+            authorised_by: string;
             /**
              * Buyer Address
              * @default
              */
             buyer_address: string;
+            /**
+             * Buyer Tax Id
+             * @default
+             */
+            buyer_tax_id: string;
+            /**
+             * Carrier
+             * @default
+             */
+            carrier: string;
             /**
              * Consignee
              * @default
@@ -3624,6 +3683,10 @@ export interface components {
             delivery_term: string;
             /** Dispatch Date */
             dispatch_date?: string | null;
+            /** Freight Charge */
+            freight_charge?: string | null;
+            /** Insurance Charge */
+            insurance_charge?: string | null;
             /** Lines */
             lines?: components["schemas"]["ShipmentLine-Output"][];
             /**
@@ -3631,6 +3694,11 @@ export interface components {
              * @default
              */
             order_reference: string;
+            /**
+             * Origin Location
+             * @default
+             */
+            origin_location: string;
             /** Packages */
             packages?: components["schemas"]["ShipmentPackage-Output"][];
             /**
@@ -3643,6 +3711,26 @@ export interface components {
              * @default
              */
             seller_address: string;
+            /**
+             * Seller Tax Id
+             * @default
+             */
+            seller_tax_id: string;
+            /**
+             * Shipper
+             * @default
+             */
+            shipper: string;
+            /**
+             * Transport Mode
+             * @default
+             */
+            transport_mode: string;
+            /**
+             * Transport Reference
+             * @default
+             */
+            transport_reference: string;
         };
         /** DispatchIssue */
         DispatchIssue: {
@@ -4429,6 +4517,11 @@ export interface components {
              * @default 1
              */
             quantity: number;
+            /**
+             * Serials
+             * @default
+             */
+            serials: string;
             /**
              * Sku
              * @default
@@ -5476,6 +5569,11 @@ export interface components {
             quantity: number;
             /** Sku */
             sku: string;
+            /**
+             * Unit
+             * @default pcs
+             */
+            unit: string;
             /** Unit Price */
             unit_price?: number | string | null;
         };
@@ -5497,6 +5595,11 @@ export interface components {
             quantity: number;
             /** Sku */
             sku: string;
+            /**
+             * Unit
+             * @default pcs
+             */
+            unit: string;
             /** Unit Price */
             unit_price?: string | null;
         };

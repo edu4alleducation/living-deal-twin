@@ -4266,10 +4266,28 @@
       "DispatchDraft-Input": {
         "additionalProperties": false,
         "properties": {
+          "authorised_by": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Authorised By",
+            "type": "string"
+          },
           "buyer_address": {
             "default": "",
             "maxLength": 500,
             "title": "Buyer Address",
+            "type": "string"
+          },
+          "buyer_tax_id": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Buyer Tax Id",
+            "type": "string"
+          },
+          "carrier": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Carrier",
             "type": "string"
           },
           "consignee": {
@@ -4314,6 +4332,36 @@
             ],
             "title": "Dispatch Date"
           },
+          "freight_charge": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freight Charge"
+          },
+          "insurance_charge": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insurance Charge"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/ShipmentLine-Input"
@@ -4326,6 +4374,12 @@
             "default": "",
             "maxLength": 80,
             "title": "Order Reference",
+            "type": "string"
+          },
+          "origin_location": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Origin Location",
             "type": "string"
           },
           "packages": {
@@ -4347,6 +4401,30 @@
             "maxLength": 500,
             "title": "Seller Address",
             "type": "string"
+          },
+          "seller_tax_id": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Seller Tax Id",
+            "type": "string"
+          },
+          "shipper": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Shipper",
+            "type": "string"
+          },
+          "transport_mode": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Transport Mode",
+            "type": "string"
+          },
+          "transport_reference": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Transport Reference",
+            "type": "string"
           }
         },
         "title": "DispatchDraft",
@@ -4355,10 +4433,28 @@
       "DispatchDraft-Output": {
         "additionalProperties": false,
         "properties": {
+          "authorised_by": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Authorised By",
+            "type": "string"
+          },
           "buyer_address": {
             "default": "",
             "maxLength": 500,
             "title": "Buyer Address",
+            "type": "string"
+          },
+          "buyer_tax_id": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Buyer Tax Id",
+            "type": "string"
+          },
+          "carrier": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Carrier",
             "type": "string"
           },
           "consignee": {
@@ -4403,6 +4499,28 @@
             ],
             "title": "Dispatch Date"
           },
+          "freight_charge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Freight Charge"
+          },
+          "insurance_charge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Insurance Charge"
+          },
           "lines": {
             "items": {
               "$ref": "#/components/schemas/ShipmentLine-Output"
@@ -4415,6 +4533,12 @@
             "default": "",
             "maxLength": 80,
             "title": "Order Reference",
+            "type": "string"
+          },
+          "origin_location": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Origin Location",
             "type": "string"
           },
           "packages": {
@@ -4435,6 +4559,30 @@
             "default": "",
             "maxLength": 500,
             "title": "Seller Address",
+            "type": "string"
+          },
+          "seller_tax_id": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Seller Tax Id",
+            "type": "string"
+          },
+          "shipper": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Shipper",
+            "type": "string"
+          },
+          "transport_mode": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Transport Mode",
+            "type": "string"
+          },
+          "transport_reference": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Transport Reference",
             "type": "string"
           }
         },
@@ -6802,6 +6950,12 @@
             "minimum": 1.0,
             "title": "Quantity",
             "type": "integer"
+          },
+          "serials": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Serials",
+            "type": "string"
           },
           "sku": {
             "default": "",
@@ -9932,6 +10086,12 @@
             "title": "Sku",
             "type": "string"
           },
+          "unit": {
+            "default": "pcs",
+            "maxLength": 80,
+            "title": "Unit",
+            "type": "string"
+          },
           "unit_price": {
             "anyOf": [
               {
@@ -9985,6 +10145,12 @@
           "sku": {
             "maxLength": 80,
             "title": "Sku",
+            "type": "string"
+          },
+          "unit": {
+            "default": "pcs",
+            "maxLength": 80,
+            "title": "Unit",
             "type": "string"
           },
           "unit_price": {

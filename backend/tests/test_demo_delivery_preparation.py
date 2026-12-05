@@ -36,7 +36,8 @@ def test_seeded_preparation_uses_real_pdf_generator_and_distinct_release_quantit
     for release in singapore.releases:
         issue = release.dispatch_issues[0]
         assert issue.release_number == release.number
-        assert len(issue.shipment.packages) == issue.shipment.lines[0].quantity == 3
+        assert issue.shipment.packages[0].items[0].quantity == issue.shipment.lines[0].quantity == 3
+        assert ("C90-261117" if release.number == 1 else "C90-261124") in text(render(issue, "packing-list"))
         invoice = text(render(issue, "invoice"))
         assert "55,200.00" in invoice and "110,400.00" not in invoice
         assert f"B{release.number:02}" in invoice

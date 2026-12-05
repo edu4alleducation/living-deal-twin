@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.db.models import Deal, Workspace
 from app.services.delivery import DeliveryPlan, DeliveryRecord, DeliveryRelease, record_for
+from app.services.quote_catalogue import DEFAULT_LOGO
 from app.services.delivery_preparation import accepted_offer, materialize_issue
 from app.services.delivery_preparation_models import (
     DispatchDraft,
@@ -46,7 +47,7 @@ def _packet(deal_id: UUID, plan: DeliveryPlan, draft: DispatchDraft, *, referenc
     plan.dispatch_draft = draft
     plan.dispatch_issues.append(materialize_issue(
         deal_id=deal_id, plan=plan, draft=draft, seller=SELLER, buyer=buyer, quotation_reference=quote,
-        issued_on=issued, provisional=True, reference_prefix=f"HPS-{reference}",
+        issued_on=issued, logo=DEFAULT_LOGO.read_bytes(), provisional=True, reference_prefix=f"HPS-{reference}",
     ))
 
 
@@ -64,8 +65,9 @@ def seed_record(workspace_id: UUID, deal_id: UUID, record: DeliveryRecord) -> bo
         offer = accepted_offer(record)
         priced = next((line for line in offer.terms.lines if line.sku.upper() == "HL-F160D"), None) if offer else None
         _packet(deal_id, record, DispatchDraft(
-            seller_address=SELLER_ADDRESS, buyer_address="Le Havre terminal project, France",
-            order_reference=reference, currency=offer.terms.currency if offer else "EUR",
+            seller_address=SELLER_ADDRESS, buyer_address="42 Hafenring, Duisburg, Germany",
+            consignee="Rheinkai Anlagenbau GmbH · Le Havre terminal project, France",
+            order_reference=reference, origin_location="Ningbo, China", currency=offer.terms.currency if offer else "EUR",
             delivery_term="CPT", delivery_place="Le Havre terminal, France",
             payment_terms="30% advance. 70% against the agreed shipment documents.",
             lines=[ShipmentLine(
@@ -74,8 +76,8 @@ def seed_record(workspace_id: UUID, deal_id: UUID, record: DeliveryRecord) -> bo
             )],
             packages=[
                 ShipmentPackage(mark="LP26063-SK01", kind="Welded steel transport frame",
-                                items=[PackageItem(sku="HL-F160D")]),
-                ShipmentPackage(mark="LP26063-CR02", kind="Plywood crate with polymer runners",
+                                items=[PackageItem(sku="HL-F160D", serials="HPS-D160-063 (nameplate to verify)")]),
+                ShipmentPackage(mark="LP26063-CR02", kind="Plywood crate with polymer runners", checked=True,
                                 items=[PackageItem(description="Auxiliary controller kit")]),
             ],
         ), reference=reference, buyer="Rheinkai Anlagenbau GmbH", issued=date(2026, 11, 20),
@@ -96,17 +98,18 @@ def seed_record(workspace_id: UUID, deal_id: UUID, record: DeliveryRecord) -> bo
                 ("Reconcile three HL-C90 cabinet serial numbers against this release.", ""),
             ])
             day = 17 if plan.number == 1 else 24
-            marks = [f"C90-2611{day}-{index:02}" for index in range(1, 4)]
+            serials = f"C90-2611{day}-01 to C90-2611{day}-03"
             _packet(deal_id, plan, DispatchDraft(
-                seller_address=SELLER_ADDRESS, buyer_address="Jurong plant, Singapore",
-                order_reference=reference, currency="SGD", delivery_term="FCA",
+                seller_address=SELLER_ADDRESS, buyer_address="26 Pioneer Sector Walk, Singapore",
+                consignee="Tembusu Controls Pte. Ltd. · Jurong plant, Singapore",
+                order_reference=reference, origin_location="Ningbo, China", currency="SGD", delivery_term="FCA",
                 delivery_place="Ningbo freight terminal", payment_terms="30 days from accepted final receipt",
                 lines=[ShipmentLine(
                     sku="HL-C90", description="Fire pump control cabinet", quantity=3,
-                    unit_price=18400, origin="China",
+                    unit_price=18400, hs_code="853710", origin="China",
                 )],
-                packages=[ShipmentPackage(mark=mark, kind="Cabinet packing unit", checked=True,
-                                          items=[PackageItem(sku="HL-C90")]) for mark in marks],
+                packages=[ShipmentPackage(mark=f"{plan.number}-01", kind="Cartons on plastic pallet", checked=True,
+                                          items=[PackageItem(sku="HL-C90", quantity=3, serials=serials)])],
             ), reference=reference, buyer="Tembusu Controls Pte. Ltd.", issued=date(2026, 11, day),
                 quote="HPS-Q-TC-26-087")
     return record.model_dump(mode="json") != before

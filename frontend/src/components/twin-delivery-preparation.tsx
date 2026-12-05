@@ -101,6 +101,21 @@ function DispatchEditor({ shipment, onChange, lockedPrices, readOnly }: {
       <Field label="币种"><input className={fieldClass()} value={shipment.currency ?? ""} maxLength={3}
         readOnly={lockedPrices} onChange={event => onChange({ ...shipment, currency: event.target.value.toUpperCase() || null })} /></Field>
     </div>
+    <details className="grid rounded-lg border border-white/15 p-3">
+      <summary className="cursor-pointer font-semibold">运输及报关信息</summary>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {([["shipper", "发货方"], ["origin_location", "起运地"], ["transport_mode", "运输方式"],
+          ["carrier", "承运人"], ["transport_reference", "提单／运单／追踪编号"],
+          ["seller_tax_id", "出口方登记号"], ["buyer_tax_id", "进口方登记号"],
+          ["authorised_by", "签发人"]] as const).map(([key, label]) =>
+          <TextInput key={key} label={label} value={shipment[key]}
+            maxLength={["shipper", "origin_location", "carrier"].includes(key) ? 500 : 80}
+            onChange={value => onChange({ ...shipment, [key]: value })} />)}
+        {([["freight_charge", "另计运费"], ["insurance_charge", "另计保险费"]] as const).map(([key, label]) =>
+          <Field key={key} label={label}><input type="number" min="0" step="0.001" className={fieldClass()}
+            value={shipment[key] ?? ""} onChange={event => onChange({ ...shipment, [key]: event.target.value || null })} /></Field>)}
+      </div>
+    </details>
     <h3 className="font-semibold">本批货物</h3>
     {lines.map((line, index) => <fieldset key={index} className="grid gap-3 rounded-lg border border-white/15 p-3 sm:grid-cols-2">
       <legend className="px-1 text-sm font-semibold">{line.sku || `货物 ${index + 1}`}</legend>
@@ -108,6 +123,7 @@ function DispatchEditor({ shipment, onChange, lockedPrices, readOnly }: {
         onChange={event => patchLine(index, { sku: event.target.value })} /></Field>
       <Field label="数量"><input className={fieldClass()} type="number" min="1" max="9999999" value={line.quantity || ""}
         readOnly={lockedPrices} onChange={event => patchLine(index, { quantity: event.target.valueAsNumber || 0 })} /></Field>
+      <TextInput label="计量单位" value={line.unit ?? "pcs"} maxLength={80} onChange={unit => patchLine(index, { unit })} />
       <TextInput label="品名" value={line.description} onChange={description => patchLine(index, { description })} />
       <Field label="成交单价"><input className={fieldClass()} type="number" min="0" step="0.001"
         value={line.unit_price ?? ""} readOnly={lockedPrices}
@@ -118,7 +134,7 @@ function DispatchEditor({ shipment, onChange, lockedPrices, readOnly }: {
         onClick={() => onChange({ ...shipment, lines: lines.filter((_, row) => row !== index) })}>移除货物</Button>}
     </fieldset>)}
     {!lockedPrices && !readOnly && <Button type="button" tone="quiet" className="justify-self-start" disabled={lines.length >= 30}
-      onClick={() => onChange({ ...shipment, lines: [...lines, { sku: "", description: "", quantity: 1, hs_code: "", origin: "" }] })}>添加货物</Button>}
+      onClick={() => onChange({ ...shipment, lines: [...lines, { sku: "", description: "", quantity: 1, unit: "pcs", hs_code: "", origin: "" }] })}>添加货物</Button>}
     <h3 className="font-semibold">装箱明细 <span className="ml-2 text-sm font-normal text-slate-300">{packages.filter(item => item.checked).length}/{packages.length} 已核对</span></h3>
     {packages.map((item, index) => <fieldset key={index} className="grid min-w-0 gap-3 rounded-lg border border-white/15 p-3">
       <legend className="px-1 text-sm font-semibold">包装 {index + 1}</legend>
@@ -139,6 +155,7 @@ function DispatchEditor({ shipment, onChange, lockedPrices, readOnly }: {
             <option value="">随箱配件</option>
             {lines.filter(line => line.sku).map((line, key) => <option key={key} value={line.sku}>{line.sku}</option>)}
           </select></Field>
+          <TextInput label="序列号或标签范围" value={content.serials} onChange={serials => change({ serials })} />
           <TextInput label="包装内品名" value={content.description} onChange={description => change({ description })} />
           <Field label="包装内数量"><input className={fieldClass()} type="number" min="1" max="9999999" value={content.quantity || ""}
             onChange={event => change({ quantity: event.target.valueAsNumber || 0 })} /></Field>
@@ -152,7 +169,7 @@ function DispatchEditor({ shipment, onChange, lockedPrices, readOnly }: {
           onChange={event => patchPackage(index, { checked: event.target.checked })} />已核对包装</label>
         {!readOnly && <>
           <Button type="button" tone="quiet" disabled={(item.items?.length ?? 0) >= 30} onClick={() => patchPackage(index, {
-            items: [...item.items ?? [], { sku: lines[0]?.sku ?? "", quantity: 1, description: "" }], checked: false,
+            items: [...item.items ?? [], { sku: lines[0]?.sku ?? "", quantity: 1, description: "", serials: "" }], checked: false,
           })}>添加内容</Button>
           <Button type="button" tone="quiet" onClick={() => onChange({
             ...shipment, packages: packages.filter((_, row) => row !== index),
@@ -161,7 +178,7 @@ function DispatchEditor({ shipment, onChange, lockedPrices, readOnly }: {
       </div>
     </fieldset>)}
     {!readOnly && <Button type="button" tone="quiet" className="justify-self-start" disabled={packages.length >= 60}
-      onClick={() => onChange({ ...shipment, packages: [...packages, { checked: false, mark: "", kind: "", items: [{ sku: lines[0]?.sku ?? "", quantity: 1, description: "" }] }] })}>添加包装</Button>}
+      onClick={() => onChange({ ...shipment, packages: [...packages, { checked: false, mark: "", kind: "", items: [{ sku: lines[0]?.sku ?? "", quantity: 1, description: "", serials: "" }] }] })}>添加包装</Button>}
   </div>;
 }
 

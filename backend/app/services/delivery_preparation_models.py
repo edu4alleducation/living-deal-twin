@@ -34,6 +34,7 @@ class ShipmentLine(StrictModel):
     description: Text
     quantity: Quantity
     unit_price: MONEY | None = None
+    unit: Code = "pcs"
     hs_code: Code = ""
     origin: Code = ""
 
@@ -42,6 +43,7 @@ class PackageItem(StrictModel):
     sku: Code = ""
     description: Text = ""
     quantity: Quantity = 1
+    serials: Text = ""
 
 
 class ShipmentPackage(StrictModel):
@@ -66,11 +68,21 @@ class DispatchDraft(StrictModel):
     seller_address: Text = ""
     buyer_address: Text = ""
     consignee: Text = ""
+    shipper: Text = ""
+    transport_mode: Code = ""
+    carrier: Text = ""
+    transport_reference: Code = ""
+    origin_location: Text = ""
+    seller_tax_id: Code = ""
+    buyer_tax_id: Code = ""
+    authorised_by: Code = ""
     order_reference: Code = ""
     currency: CURRENCY | None = None
     delivery_term: Code = ""
     delivery_place: Text = ""
     payment_terms: Text = ""
+    freight_charge: MONEY | None = None
+    insurance_charge: MONEY | None = None
     dispatch_date: date | None = None
     lines: list[ShipmentLine] = Field(default_factory=list, max_length=30)
     packages: list[ShipmentPackage] = Field(default_factory=list, max_length=60)

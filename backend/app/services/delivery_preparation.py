@@ -10,10 +10,10 @@ from sqlalchemy.orm import Session
 
 from app.auth import Identity
 from app.config import get_settings
-from app.db.models import Company, Deal, Requirement, utc_now
+from app.db.models import Company, Deal, Requirement, Workspace, utc_now
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
-from app.services import delivery, delivery_receipts
+from app.services import delivery, delivery_receipts, quote_catalogue
 from app.services.company_knowledge import company_profile
 from app.services.delivery_preparation_models import (
     DeliveryPreparation,
@@ -38,6 +38,12 @@ def _parties(db: Session, deal: Deal) -> tuple[str, str, str]:
     address = profile.get("details", {}).get("address", {}).get("value", "")
     return (seller.legal_name if seller else "", delivery_receipts._order_buyer(db, deal) or "",
             address or "")
+
+
+def dispatch_logo(db: Session, deal: Deal) -> bytes | None:
+    seller = db.get(Company, deal.manufacturer_company_id)
+    workspace = db.get(Workspace, deal.workspace_id)
+    return quote_catalogue.logo(workspace, seller) if workspace and seller else None
 
 
 def _procedure_options(db: Session, deal: Deal) -> dict[UUID, str]:
@@ -176,7 +182,7 @@ def _validate_issue(draft: DispatchDraft) -> None:
 
 def materialize_issue(*, deal_id: UUID, plan: delivery.DeliveryPlan, draft: DispatchDraft,
                       seller: str, buyer: str, quotation_reference: str, issued_on: date,
-                      provisional: bool = False, reference_prefix: str = "") -> DispatchIssue:
+                      provisional: bool = False, reference_prefix: str = "", logo: bytes | None = None) -> DispatchIssue:
     """Shared by the live issue action and curated delivery examples."""
     if not provisional:
         if not seller.strip() or not buyer.strip():
@@ -195,7 +201,7 @@ def materialize_issue(*, deal_id: UUID, plan: delivery.DeliveryPlan, draft: Disp
     )
     # Exercise both renderers before recording the document version.
     for kind in ("invoice", "packing-list"):
-        delivery_preparation_pdf.render(issue, kind)
+        delivery_preparation_pdf.render(issue, kind, logo=logo)
     return issue
 
 
@@ -223,6 +229,7 @@ def save_dispatch(db: Session, deal: Deal, actor: Identity, record: delivery.Del
         packet = materialize_issue(
             deal_id=deal.id, plan=plan, draft=draft, seller=seller, buyer=buyer,
             quotation_reference=offer.reference if offer else "", issued_on=now.astimezone(ZoneInfo("Asia/Shanghai")).date(),
+            logo=dispatch_logo(db, deal),
         )
         plan.dispatch_issues.append(packet)
         summary = f"已生成商业发票及装箱单 · {packet.reference}"
