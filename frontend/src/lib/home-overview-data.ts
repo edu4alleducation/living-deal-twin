@@ -1,14 +1,13 @@
 import { markets } from "@/app/compliance/markets";
-import { activityDisplayTitle, displayActionText, displayBusinessText, getListNextStep } from "@/lib/deal-presentation";
+import { activityDisplayTitle, displayActionText, displayBusinessText, getListNextStep, workflowStageLabels } from "@/lib/deal-presentation";
 import { regionCode, regionLabel } from "@/lib/display-format";
 import type { components } from "@/lib/generated/api";
 import type { Activity, DealDetail, DealListItem } from "@/lib/product-api/types";
 
 type Schemas = components["schemas"];
 export type HomeSchedule = Schemas["SharedSchedule"];
-export type HomeCommercial = Schemas["DeliveryCase"] | Schemas["HomeAttentionState"];
 type Order = Schemas["ScheduledOrder"];
-export type HomeAttention = { id: string; title: string; company: string; model: string; action: string; label: string; blocksExecution: boolean };
+export type HomeAttention = { id: string; title: string; action: string; label: string; closed: boolean; waiting: boolean };
 export type HomeDay = { key: string; weekday: string; day: string; dateLabel: string; today: boolean; hasDelivery: boolean };
 export type HomeDelivery = { id: string; dealId: string; dealTitle: string; buyer: string; title: string; model: string; dateKey: string; status: string;
   kind: "acceptance" | "freight"; timeLabel: string; sortAt: string };
@@ -32,39 +31,57 @@ export function activeHomeDeals(items: DealListItem[]) {
     .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
 }
 
-function finished(deal: DealListItem) {
-  return deal.commercial_stage === "lost" || ("delivery_completed" in deal && Boolean(deal.delivery_completed));
+function needsReplan(order: Order) {
+  return Boolean(order.infeasible_slot || order.assignment?.mode === "remote_declined"
+    || Object.keys(order.record.disruption?.qa_blocked ?? {}).length);
 }
 
-function needsReplan(order?: Order) {
-  return Boolean(order?.infeasible_slot || order?.assignment?.mode === "remote_declined"
-    || (order?.record.disruption && !order.assignment));
-}
+type DeliveryTask = { waiting: boolean; action: string; received?: boolean };
 
-function schedulePriority(order?: Order) {
-  if (needsReplan(order)) return 0;
-  if (order?.assignment?.mode === "remote_pending") return 1;
-  if (order?.assignment?.lateness_seconds || (order?.release_number && !order.assignment)) return 2;
-  return 3;
-}
-
-export function homeAttentionOrders(schedule: HomeSchedule | null) {
-  const orders = new Map<string, Order>();
-  for (const order of schedule?.orders ?? []) {
-    const previous = orders.get(order.deal_id);
-    if (!previous || schedulePriority(order) < schedulePriority(previous)) orders.set(order.deal_id, order);
+function deliveryTask(order: Order, now: number): DeliveryTask {
+  const { assignment, record } = order;
+  const actual = record.actual;
+  if (actual?.arrival?.outcome === "received") return { waiting: false, action: "核对并完成交付", received: true };
+  if (needsReplan(order) || actual?.inspection?.outcome === "failed"
+    || actual?.dispatch?.outcome === "failed" || actual?.arrival?.outcome === "issue") {
+    return { waiting: false, action: "处理交付异常" };
   }
-  return orders;
+  const hasNewProposal = (["inspection", "dispatch", "arrival"] as const).some(stage => {
+    const latest = actual?.[stage];
+    const recorded = record.actual_history?.[stage] ?? (latest ? [latest] : []);
+    return record.actual_proposals?.[stage]?.some(proposal => !recorded.some(event =>
+      Date.parse(event.actual_at ?? "") === Date.parse(proposal.actual_at ?? "")
+      && event.outcome === proposal.outcome && event.document_id === proposal.document_id));
+  });
+  if (hasNewProposal) {
+    return { waiting: false, action: "复核交付进展" };
+  }
+  if (assignment?.mode === "remote_pending") return { waiting: true, action: "等待买方确认视频验收" };
+  if (!assignment) return { waiting: false, action: record.inputs ? "确认验收与发运安排" : "填写交付条件" };
+  if (assignment.lateness_seconds > 0) return { waiting: false, action: "处理交期风险" };
+  const next = actual?.dispatch?.outcome === "dispatched"
+    ? { at: assignment.freight.arrival, name: "到货" }
+    : actual?.inspection?.outcome === "passed"
+      ? { at: assignment.freight.departure, name: "发运" }
+      : { at: assignment.test_end, name: "验收" };
+  return Date.parse(next.at) <= now
+    ? { waiting: false, action: `记录${next.name}结果` }
+    : { waiting: true, action: `等待${next.name}` };
 }
 
-export function selectHomeAttention(deals: DealListItem[], schedule: HomeSchedule | null) {
-  const orders = homeAttentionOrders(schedule);
-  const priority = (deal: DealListItem) => Math.min(
-    schedulePriority(orders.get(deal.id)), deal.active_jobs.some(job => job.status === "needs_review") ? 2 : 3,
-  );
-  return activeHomeDeals(deals).filter(deal => !finished(deal) && (Boolean(deal.next_action)
-    || deal.recommendation_state === "clarify_and_prepare" || priority(deal) < 3))
-    .sort((a, b) => priority(a) - priority(b) || Date.parse(b.updated_at) - Date.parse(a.updated_at));
+function dealDeliveryTask(orders: Order[], scheduleAvailable: boolean, now: number): DeliveryTask {
+  if (!orders.length) return scheduleAvailable
+    ? { waiting: false, action: "填写交付条件" }
+    : { waiting: true, action: "" };
+  const tasks = orders.map(order => ({ order, task: deliveryTask(order, now) }));
+  if (tasks.every(({ task }) => task.received)) return { waiting: false, action: "核对并完成交付" };
+  const next = tasks.find(({ task }) => !task.waiting && !task.received)
+    ?? tasks.find(({ task }) => task.waiting);
+  if (!next) return { waiting: false, action: "核对并完成交付" };
+  return {
+    waiting: next.task.waiting,
+    action: next.order.release_number ? `第 ${next.order.release_number} 批 · ${next.task.action}` : next.task.action,
+  };
 }
 
 export function homeModel(detail?: DealDetail) {
@@ -76,27 +93,26 @@ function buyer(deal: Pick<DealListItem, "title" | "counterparty_name">, detail?:
   return detail?.parties.find(party => party.role === "buyer")?.company_name || deal.counterparty_name || deal.title;
 }
 
-export function buildHomeAttention(deal: DealListItem, detail: DealDetail | undefined,
-  commercial: HomeCommercial | undefined, order: Order | undefined): HomeAttention {
-  const sourceAction = detail?.actions.find(action => action.id === deal.next_action?.id);
-  const finding = detail?.findings.find(item => item.id === sourceAction?.finding_id && item.is_current);
-  const disruption = order?.record.disruption;
-  const replan = needsReplan(order);
-  const explanation = displayActionText(deal.home_context?.action_explanation ?? finding?.explanation);
-  const waitingForRelease = Boolean(order?.release_number && !order.assignment);
-  const action = replan
-    ? disruption?.buyer_video_declined ? "确认新的现场验收时段" : "选择新的验收安排"
-    : waitingForRelease ? "安排本批次验收与运输" : explanation || getListNextStep(deal);
-  const blockingLabel = replan ? "待重排" : order?.assignment?.mode === "remote_pending" ? "待确认"
-    : waitingForRelease ? "待排程" : order?.assignment?.lateness_seconds ? "交期风险"
-    : deal.active_jobs.some(job => job.status === "needs_review") ? "待复核"
-    : commercial?.phase === "awaiting_buyer" ? "待买方确认" : null;
-  const hasOrder = commercial && ("record" in commercial ? commercial.record.order : commercial.has_order);
-  const label = blockingLabel ?? (hasOrder ? "待处理" : "待核验");
-  return { id: deal.id, title: deal.title, company: deal.home_context?.buyer_name || buyer(deal, detail),
-    model: deal.home_context?.model ?? homeModel(detail), label,
-    action: order?.release_number && schedulePriority(order) < 3 ? `第 ${order.release_number} 批 · ${action}` : action,
-    blocksExecution: Boolean(blockingLabel) };
+export function buildHomeAttention(deal: DealListItem, orders: Order[], scheduleAvailable: boolean, now: number): HomeAttention {
+  const stage = deal.list_stage ?? (deal.delivery_completed ? "delivered" : deal.commercial_stage === "lost" ? "closed"
+    : deal.commercial_stage === "won" ? "fulfillment" : "verification");
+  const closed = stage === "closed" || stage === "delivered";
+  const label = stage === "closed" ? "已结束"
+    : stage === "delivered" ? workflowStageLabels.fulfillment
+    : stage === "quote_approval" && deal.home_context?.quotation_started === false ? workflowStageLabels.verification
+    : workflowStageLabels[stage];
+  const evidenceNeedsReview = deal.attention_context === "evidence" && deal.needs_attention
+    || deal.active_jobs.some(job => job.status === "needs_review");
+  const evaluating = deal.active_jobs.some(job => job.status === "queued" || job.status === "running");
+  const explanation = displayActionText(deal.home_context?.action_explanation);
+  const task = closed ? { waiting: false, action: "" }
+    : evidenceNeedsReview ? { waiting: false, action: stage === "buyer_confirmation" ? "复核买方确认资料" : "复核新上传的资料" }
+    : stage === "fulfillment" ? dealDeliveryTask(orders, scheduleAvailable, now)
+    : stage === "buyer_confirmation" ? { waiting: true, action: "等待买方确认报价" }
+    : stage === "quote_approval" ? { waiting: false, action: label === workflowStageLabels.verification ? "确认核验结果" : "准备或核对我方报价" }
+    : deal.needs_attention || Boolean(deal.next_action) ? { waiting: false, action: explanation || getListNextStep(deal) }
+    : { waiting: true, action: evaluating ? "正在更新评估" : "等待核验更新" };
+  return { id: deal.id, title: deal.title, label, closed, ...task };
 }
 
 export function buildHomeCalendar(now: Date, schedule: HomeSchedule | null, details: Map<string, DealDetail>, deals: DealListItem[] = []) {

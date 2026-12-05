@@ -199,6 +199,7 @@ class DealHomeContext(StrictModel):
     market: str | None
     company_ids: list[uuid.UUID]
     action_explanation: str | None
+    quotation_started: bool = False
 
 
 class DealListStage(StrEnum):

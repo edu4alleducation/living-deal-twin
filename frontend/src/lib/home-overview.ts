@@ -3,15 +3,16 @@
 import { useEffect, useState } from "react";
 import { useSession } from "@/components/app-shell";
 import { ApiError, getApiSource, invalidateApiRead, productApi } from "@/lib/product-api/client";
-import type { DealDetail, DealListItem } from "@/lib/product-api/types";
-import { buildHomeAttention, buildHomeDeliveries, homeAttentionOrders, selectHomeAttention,
-  type HomeAttention, type HomeCommercial, type HomeDelivery, type HomeSchedule } from "./home-overview-data";
+import type { DealListItem } from "@/lib/product-api/types";
+import { buildHomeAttention, buildHomeDeliveries,
+  type HomeAttention, type HomeDelivery, type HomeSchedule } from "./home-overview-data";
 
-type TaskErrors = Partial<Record<"deals" | "attention" | "schedule", string>>;
+type TaskErrors = Partial<Record<"deals" | "schedule", string>>;
 type Tasks = { scope: string; attention: HomeAttention[]; deliveries: HomeDelivery[]; errors: TaskErrors; activeIds: string[]; dealSearchTerms: Map<string, string> };
 const filters = () => ({
   status: "active" as const,
   limit: 100,
+  include_list_state: "true" as const,
   ...(getApiSource() === "backend" ? { include_home: "true" as const } : {}),
 });
 
@@ -38,38 +39,6 @@ async function withRetry<T>(read: () => Promise<T>): Promise<T> {
   }
 }
 
-async function readAttention(deals: DealListItem[], schedule: HomeSchedule | null, active: () => boolean) {
-  const candidates = selectHomeAttention(deals, schedule);
-  const orders = homeAttentionOrders(schedule);
-  const details = new Map<string, DealDetail>();
-  const checks = new Map<string, HomeCommercial>();
-  let failed = false;
-  for (let start = 0; start < candidates.length && active(); start += 3) {
-    const batch = candidates.slice(start, start + 3);
-    if (getApiSource() === "backend") {
-      try {
-        for (const check of await withRetry(() => productApi.getHomeAttention(batch.map(deal => deal.id)))) {
-          checks.set(check.deal_id, check);
-        }
-      } catch {
-        failed = true;
-      }
-    } else {
-      for (const deal of batch) {
-        if (!active()) break;
-        const [detail, check] = await Promise.allSettled([
-          deal.home_context ? Promise.resolve(undefined) : withRetry(() => productApi.getDeal(deal.id)),
-          withRetry(() => productApi.getDelivery(deal.id)),
-        ]);
-        if (detail.status === "fulfilled" && detail.value) details.set(deal.id, detail.value);
-        if (check.status === "fulfilled") checks.set(deal.id, check.value);
-        if (detail.status === "rejected" || check.status === "rejected") failed = true;
-      }
-    }
-  }
-  return { failed, items: candidates.map(deal => buildHomeAttention(deal, details.get(deal.id), checks.get(deal.id), orders.get(deal.id))) };
-}
-
 export function useHomeTasks(refreshVersion: number) {
   const { session } = useSession();
   const scope = session ? `${session.workspace.id}:${session.user.id}` : null;
@@ -88,11 +57,16 @@ export function useHomeTasks(refreshVersion: number) {
       const schedule = scheduleResult.status === "fulfilled" ? scheduleResult.value : null;
       if (dealResult.status === "rejected") errors.deals = "商机暂时无法读取";
       if (scheduleResult.status === "rejected") errors.schedule = "排程暂时无法读取";
-      const { failed, items } = await readAttention(deals, schedule, () => current);
-      if (!current) return;
-      if (failed) errors.attention = "部分商机流程暂时无法读取";
+      const orders = new Map<string, HomeSchedule["orders"]>();
+      for (const order of schedule?.orders ?? []) {
+        const batch = orders.get(order.deal_id) ?? [];
+        batch.push(order);
+        orders.set(order.deal_id, batch);
+      }
+      const now = Date.now();
+      const attention = deals.map(deal => buildHomeAttention(deal, orders.get(deal.id) ?? [], schedule !== null, now));
       setState({
-        scope, errors, attention: items, activeIds: deals.map(deal => deal.id),
+        scope, errors, attention, activeIds: deals.map(deal => deal.id),
         dealSearchTerms: new Map(deals.map(deal => [
           deal.id, [deal.counterparty_name, deal.home_context?.buyer_name, deal.home_context?.model].filter(Boolean).join(" "),
         ])),

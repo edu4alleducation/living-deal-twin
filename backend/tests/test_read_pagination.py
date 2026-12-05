@@ -499,6 +499,7 @@ def test_home_deal_list_includes_compact_context_for_its_page(read_api) -> None:
         "market": "Germany",
         "company_ids": [str(COMPANY_START)],
         "action_explanation": None,
+        "quotation_started": False,
     }
     recent = response.json()["home_activity"]
     assert len(recent) == 3

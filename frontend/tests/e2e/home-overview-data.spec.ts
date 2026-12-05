@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import backendTwin from '../../../contracts/fixtures/twin-detail.json';
 import twinList from '../../../contracts/fixtures/twin-list.json';
 import { backendDeal, backendDealListItem } from '../../src/lib/product-api/backend';
-import { buildHomeAttention, buildHomeCalendar, buildHomeChange, buildHomeMarkets, selectHomeAttention } from '../../src/lib/home-overview-data';
+import { buildHomeAttention, buildHomeCalendar, buildHomeChange, buildHomeMarkets } from '../../src/lib/home-overview-data';
 import type { HomeSchedule } from '../../src/lib/home-overview-data';
 import type { Activity, DealDetail } from '../../src/lib/product-api/types';
 import type { components } from '../../src/lib/generated/api';
@@ -46,7 +46,27 @@ test('home distinguishes split delivery events and keeps a blocked release in at
   const { deliveries } = buildHomeCalendar(new Date('2026-11-26T20:00:00Z'), split, new Map([[deal.id, detail]]));
   expect(new Set(deliveries.map(event => event.id)).size).toBe(4);
   const waiting = { ...split, orders: [{ ...first, assignment: null }, second] };
-  expect(selectHomeAttention([won], waiting).map(item => item.id)).toEqual([deal.id]);
+  const now = Date.parse('2026-11-27T00:00:00Z');
+  expect(buildHomeAttention(won, waiting.orders, true, now))
+    .toMatchObject({ label: '交付', waiting: false, action: '第 1 批 · 填写交付条件' });
+  expect(buildHomeAttention(won, split.orders, true, now))
+    .toMatchObject({ label: '交付', waiting: true });
+  expect(buildHomeAttention(won, split.orders, true, Date.parse('2026-12-03T00:00:00Z')))
+    .toMatchObject({ waiting: false, action: '第 1 批 · 记录验收结果' });
+});
+
+test('a clean quote awaits us and an issued quote awaits the buyer until evidence needs review', () => {
+  const ready = { ...deal, next_action: null, needs_attention: false, list_stage: 'quote_approval' as const,
+    home_context: { buyer_name: null, market: null, model: '', company_ids: [], action_explanation: null, quotation_started: true } };
+  const awaiting = { ...ready, list_stage: 'buyer_confirmation' as const };
+  expect(buildHomeAttention(ready, [], true, 0))
+    .toMatchObject({ label: '我方报价', waiting: false });
+  expect(buildHomeAttention({ ...ready, home_context: { ...ready.home_context, quotation_started: false } }, [], true, 0))
+    .toMatchObject({ label: '核验与证据', waiting: false, action: '确认核验结果' });
+  expect(buildHomeAttention(awaiting, [], true, 0))
+    .toMatchObject({ label: '买方确认', waiting: true });
+  expect(buildHomeAttention({ ...awaiting, needs_attention: true, attention_context: 'evidence' }, [], true, 0))
+    .toMatchObject({ label: '买方确认', waiting: false });
 });
 
 test('a provenance tag is not treated as a geographic market', () => {
@@ -58,8 +78,8 @@ test('a provenance tag is not treated as a geographic market', () => {
 test('a delivery requiring replanning enters attention even without an open next action', () => {
   const won = { ...deal, commercial_stage: 'won' as const, next_action: null, recommendation_state: 'ready_for_next_step' as const };
   const changed: HomeSchedule = { ...schedule, orders: [{ ...schedule.orders[0], infeasible_slot: schedule.orders[0].assignment!.slot }] };
-  expect(selectHomeAttention([won], changed).map(item => item.id)).toEqual([deal.id]);
-  expect(buildHomeAttention(won, detail, undefined, changed.orders[0]).label).toBe('待重排');
+  expect(buildHomeAttention(won, changed.orders, true, Date.parse('2026-11-27T00:00:00Z')))
+    .toMatchObject({ label: '交付', waiting: false, action: '处理交付异常' });
 });
 
 test('procurement updates display the recorded count and line items with actual actor attribution', () => {

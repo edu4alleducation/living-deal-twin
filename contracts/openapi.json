@@ -2899,6 +2899,11 @@
           "model": {
             "title": "Model",
             "type": "string"
+          },
+          "quotation_started": {
+            "default": false,
+            "title": "Quotation Started",
+            "type": "boolean"
           }
         },
         "required": [

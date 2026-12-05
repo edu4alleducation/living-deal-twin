@@ -17,7 +17,7 @@ import { Button, EmptyState, ErrorState, fieldClass, Icon, LoadingBlock, StatusP
 import { DealProgress } from "@/components/deal-progress";
 import { TwinCounterparty, type TwinPanel } from "@/components/twin-overview";
 import { sectionForFinding } from "@/components/twin-detail-sections";
-import { getDetailNextStep } from "@/lib/deal-presentation";
+import { getDetailNextStep, workflowStageLabels } from "@/lib/deal-presentation";
 import { useWorkspaceChat } from "@/components/workspace-chat";
 import styles from "./twin-detail-workspace.module.css";
 import stageStyles from "./twin-stages-preview.module.css";
@@ -483,10 +483,10 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   const canUpload = canWrite && deal.allowed_commands.includes("upload_evidence") &&
     Boolean(sessionState.session?.capabilities.includes("evidence_upload"));
   const workflowSteps = [
-    { id: "overview", title: "核验与证据", reached: true },
-    { id: "quote", title: "我方报价", reached: quoteReached },
-    { id: "buyer", title: "买方确认", reached: buyerReached },
-    { id: "delivery", title: "交付", reached: deliveryReached },
+    { id: "overview", title: workflowStageLabels.verification, reached: true },
+    { id: "quote", title: workflowStageLabels.quote_approval, reached: quoteReached },
+    { id: "buyer", title: workflowStageLabels.buyer_confirmation, reached: buyerReached },
+    { id: "delivery", title: workflowStageLabels.fulfillment, reached: deliveryReached },
   ] as const;
   const stageIndex = currentTab === "quote" ? 1 : currentTab === "buyer" ? 2 : currentTab === "delivery" ? 3 : 0;
   const progress = deliveryReached ? 3 : buyerReached ? 2 : quoteReached ? 1 : 0;

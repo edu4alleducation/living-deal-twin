@@ -960,8 +960,8 @@ def _home_contexts(
         parties.setdefault(deal_id, []).append((role, company_id, name))
 
     contexts = {}
-    for deal_id, market, sku, purchase in db.execute(
-        select(Deal.id, Opportunity.market, Product.sku, purchase_schedule_payload(Deal))
+    for deal_id, market, sku, purchase, record in db.execute(
+        select(Deal.id, Opportunity.market, Product.sku, purchase_schedule_payload(Deal), Deal.delivery)
         .outerjoin(Opportunity, and_(
             Opportunity.id == Deal.opportunity_id, Opportunity.workspace_id == Deal.workspace_id,
         ))
@@ -983,6 +983,7 @@ def _home_contexts(
             market=market,
             company_ids=list(dict.fromkeys(company_id for _, company_id, _ in contacts)),
             action_explanation=explanations.get(action.finding_id) if action else None,
+            quotation_started=bool((record or {}).get("quotation_verified") or (record or {}).get("quote")),
         )
     return contexts
 

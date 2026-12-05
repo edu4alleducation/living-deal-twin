@@ -38,7 +38,7 @@ test('closing the task drawer with Escape restores focus', async ({ page }) => {
   await expect(toggle).toBeFocused();
 });
 
-test('confirmed acceptance enters green execution until receipt confirms completion', async ({ page }) => {
+test('future delivery waits with a stage badge and completed deals are closed', async ({ page }) => {
   await page.clock.install({ time: new Date('2026-11-27T04:00:00Z') });
   await page.route('**/api/v1/delivery/schedule', async route => {
     const response = await route.fetch();
@@ -48,6 +48,7 @@ test('confirmed acceptance enters green execution until receipt confirms complet
     order.assignment.mode = 'onsite';
     order.assignment.slot.start = '2026-12-16T05:00:00Z';
     order.assignment.slot.end = '2026-12-16T07:00:00Z';
+    order.assignment.test_end = order.assignment.slot.end;
     order.assignment.lateness_seconds = 0;
     order.assignment.freight.departure = '2026-12-16T09:00:00Z';
     order.assignment.freight.label = '优先空运';
@@ -73,9 +74,10 @@ test('confirmed acceptance enters green execution until receipt confirms complet
   await expect(calendar).toContainText('17:00');
   await expect(calendar).toContainText('验收');
   await expect(calendar).toContainText('计划发运');
-  const execution = calendar.getByRole('heading', { name: /^待执行/ });
-  await expect(execution).toHaveCSS('color', 'rgb(237, 244, 255)');
-  await expect(execution.locator('..').getByRole('button', { name: /现场验收.*已排程.*优先空运.*计划发运/ })).toHaveCount(1);
+  const waiting = calendar.getByRole('heading', { name: '等待后续' });
+  const deliveryRow = waiting.locator('..').getByRole('button', { name: /现场验收.*已排程.*优先空运.*计划发运/ });
+  await expect(deliveryRow).toHaveCount(1);
+  await expect(deliveryRow.getByText('交付', { exact: true })).toBeVisible();
   await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveCSS('color', 'rgb(237, 244, 255)');
   await expect(calendar.getByRole('button', { name: /展开对话栏|缩小对话栏/ })).toHaveCount(0);
   await expect(calendar.getByText(/^已处理/)).toHaveCount(0);
@@ -112,12 +114,12 @@ test('attention includes a priority Twin returned on a later API page', async ({
   await expect(page).toHaveURL('/?deal=10000000-0000-4000-8000-000000000099');
 });
 
-test('unavailable workflow details show a warning while the Twin links remain usable', async ({ page }) => {
-  await page.route('**/api/v1/deals/*/delivery', route => route.fulfill({ status: 503,
+test('an unavailable deal list shows a warning while saved conversations remain usable', async ({ page }) => {
+  await page.route(/\/api\/v1\/deals(?:\?.*)?$/, route => route.fulfill({ status: 503,
     json: { error: { code: 'provider_unavailable', message: 'Delivery unavailable' } } }));
   await page.goto('/');
   await page.getByRole('button', { name: '对话', exact: true }).click();
   const attention = page.getByRole('dialog', { name: '待办与对话' });
-  await expect(attention.getByText('部分商机流程暂时无法读取')).toBeVisible();
+  await expect(attention.getByRole('alert').filter({ hasText: '商机暂时无法读取' })).toBeVisible();
   await expect(attention.getByRole('listitem').first()).toBeVisible();
 });

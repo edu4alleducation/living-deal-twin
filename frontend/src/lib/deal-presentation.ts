@@ -64,6 +64,13 @@ export function sortOpenActions(deal: DealDetail): Action[] {
     actionPriority(deal, a) - actionPriority(deal, b) || a.id.localeCompare(b.id));
 }
 
+export const workflowStageLabels = {
+  verification: "核验与证据",
+  quote_approval: "我方报价",
+  buyer_confirmation: "买方确认",
+  fulfillment: "交付",
+} as const;
+
 export function getListNextStep(deal: DealListItem): string {
   if (deal.delivery_completed) return "查看签收记录";
   if (deal.status === "archived" || deal.commercial_stage === "lost") return "—";

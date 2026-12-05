@@ -3139,6 +3139,11 @@ export interface components {
             market: string | null;
             /** Model */
             model: string;
+            /**
+             * Quotation Started
+             * @default false
+             */
+            quotation_started: boolean;
         };
         /** DealListItem */
         DealListItem: {
