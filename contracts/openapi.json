@@ -15743,6 +15743,16 @@
           },
           {
             "in": "query",
+            "name": "include_home_activity",
+            "required": false,
+            "schema": {
+              "default": true,
+              "title": "Include Home Activity",
+              "type": "boolean"
+            }
+          },
+          {
+            "in": "query",
             "name": "include_list_state",
             "required": false,
             "schema": {

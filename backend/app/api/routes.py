@@ -667,6 +667,7 @@ def list_deals(
     q: str | None = Query(default=None, max_length=200),
     limit: int = Query(default=25, ge=1, le=100),
     include_home: bool = Query(default=False),
+    include_home_activity: bool = Query(default=True),
     include_list_state: bool = Query(default=False),
     list_stage: DealListStage | None = Query(default=None),
 ) -> TwinListResponse:
@@ -905,7 +906,7 @@ def list_deals(
             for deal in deals
         ],
         next_cursor=next_cursor,
-        home_activity=_home_activity(db, identity.workspace_id, deals[:6]) if include_home else None,
+        home_activity=_home_activity(db, identity.workspace_id, deals[:6]) if include_home and include_home_activity else None,
     )
 
 
@@ -960,8 +961,9 @@ def _home_contexts(
         parties.setdefault(deal_id, []).append((role, company_id, name))
 
     contexts = {}
-    for deal_id, market, sku, purchase, record in db.execute(
-        select(Deal.id, Opportunity.market, Product.sku, purchase_schedule_payload(Deal), Deal.delivery)
+    delivery_by_deal = {deal.id: deal.delivery or {} for deal in deals}
+    for deal_id, market, sku, purchase in db.execute(
+        select(Deal.id, Opportunity.market, Product.sku, purchase_schedule_payload(Deal))
         .outerjoin(Opportunity, and_(
             Opportunity.id == Deal.opportunity_id, Opportunity.workspace_id == Deal.workspace_id,
         ))
@@ -976,6 +978,7 @@ def _home_contexts(
             if isinstance(item, dict) and isinstance(model := item.get("model"), str) and model.strip()
         )
         contacts = parties.get(deal_id, [])
+        record = delivery_by_deal[deal_id]
         action = actions.get(deal_id)
         contexts[deal_id] = DealHomeContext(
             buyer_name=next((name for role, _, name in contacts if role == "buyer"), None),
@@ -983,7 +986,7 @@ def _home_contexts(
             market=market,
             company_ids=list(dict.fromkeys(company_id for _, company_id, _ in contacts)),
             action_explanation=explanations.get(action.finding_id) if action else None,
-            quotation_started=bool((record or {}).get("quotation_verified") or (record or {}).get("quote")),
+            quotation_started=bool(record.get("quotation_verified") or record.get("quote")),
         )
     return contexts
 

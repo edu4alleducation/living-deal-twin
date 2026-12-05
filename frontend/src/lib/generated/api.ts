@@ -7721,6 +7721,7 @@ export interface operations {
                 q?: string | null;
                 limit?: number;
                 include_home?: boolean;
+                include_home_activity?: boolean;
                 include_list_state?: boolean;
                 list_stage?: components["schemas"]["DealListStage"] | null;
             };

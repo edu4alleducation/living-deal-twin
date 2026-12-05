@@ -13,7 +13,7 @@ const filters = () => ({
   status: "active" as const,
   limit: 100,
   include_list_state: "true" as const,
-  ...(getApiSource() === "backend" ? { include_home: "true" as const } : {}),
+  ...(getApiSource() === "backend" ? { include_home: "true" as const, include_home_activity: "false" as const } : {}),
 });
 
 async function readDeals() {

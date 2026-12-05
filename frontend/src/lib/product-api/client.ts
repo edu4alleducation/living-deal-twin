@@ -280,6 +280,7 @@ const uncachedProductApi = {
         cursor?: string;
         limit?: number;
         include_home?: "true";
+        include_home_activity?: "false";
         include_list_state?: "true";
         list_stage?: DealListStage;
     } = {}): Promise<CountedPage<DealListItem> & { homeActivity?: { dealId: string; activity: Activity }[] }> => {

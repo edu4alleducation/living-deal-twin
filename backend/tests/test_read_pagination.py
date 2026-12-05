@@ -506,6 +506,13 @@ def test_home_deal_list_includes_compact_context_for_its_page(read_api) -> None:
     assert recent[0]["deal_id"] == str(first_deal_id)
     assert recent[0]["activity"]["kind"] == "enquiry.purchase_schedule"
     assert {event["deal_id"] for event in recent} <= {item["id"] for item in items}
+    with _queries(engine) as compact_statements:
+        compact = client.get("/api/v1/deals?status=active&limit=3&include_home=true&include_home_activity=false")
+    assert compact.status_code == 200, compact.text
+    assert compact.json()["items"] == items
+    assert compact.json().get("home_activity") is None
+    assert len(compact_statements) == len(statements) - 1
+    assert len(compact.content) < len(response.content)
     assert client.get("/api/v1/deals?limit=1").json()["items"][0].get("home_context") is None
 
 
