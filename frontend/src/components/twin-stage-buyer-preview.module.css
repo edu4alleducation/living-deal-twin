@@ -970,3 +970,11 @@
 
 .preview[data-chat] { height: auto; }
 .preview[data-chat] .layout { grid-template-columns: minmax(0, 1fr); overflow: visible; }
+
+.guidedForm { display: grid; gap: .85rem; }
+.guidedQuote { margin-top: .7rem; }
+.guidedQuote > summary { cursor: pointer; color: #b9dcf7; }
+.guidedReturn { margin-top: .65rem; display: flex; flex-wrap: wrap; gap: .55rem; }
+.guidedReturn > label { flex-basis: 100%; }
+.guidedReturn textarea { display: block; width: 100%; min-height: 3rem; }
+.preview[data-chat] .sharedFooter { position: static; margin-top: .75rem; }

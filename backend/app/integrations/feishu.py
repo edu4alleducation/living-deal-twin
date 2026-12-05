@@ -1884,6 +1884,24 @@ def _delivery_notification(
             sections = (("报价编号", issue.reference), *sections)
         return {**_card("报价已批准", deal.title, f"{chat_url}&stage=buyer" if chat_url else "", sections=sections),
                 "buyer_proof_context": True}
+    kind = job.parameters.get("kind")
+    if kind in {"delivery.actual_recorded", "delivery.dispatch_documents_issued"}:
+        from app.db.models import DealEvent
+
+        event = db.scalar(select(DealEvent).where(
+            DealEvent.deal_id == deal.id, DealEvent.workspace_id == deal.workspace_id,
+            DealEvent.revision == job.parameters.get("revision"), DealEvent.kind == kind,
+        ))
+        if event:
+            payload = event.payload_json
+            url = f"{chat_url}&stage=delivery" if chat_url else ""
+            if url and payload.get("release_number"):
+                url += f"&release={payload['release_number']}"
+            if kind == "delivery.dispatch_documents_issued":
+                return _card("商业发票与装箱单已生成", deal.title, url,
+                             sections=(("下一步", "打开商机对话查看并下载本批单据。"),))
+            summary = "。".join(filter(None, (payload.get("actual_summary"), payload.get("follow_up"))))
+            return _card("交付进度已记录", deal.title, url, sections=(("结果与下一步", summary),))
     if not case_view.record.inputs:
         handoff = (f"{case_view.qa_owner} 请确认验收可用时段，再填写交付条件。"
                    if case_view.qa_owner else "请填写交付条件。")
@@ -1891,7 +1909,6 @@ def _delivery_notification(
                      sections=(("下一步", handoff),))
     workspace = db.get(Workspace, deal.workspace_id)
     snapshot = delivery.schedule(db, workspace)
-    kind = job.parameters.get("kind")
     current_revision = job.parameters.get("revision") == deal.revision
     title, sections, leads = describe_schedule(
         snapshot, deal.id, show_move=current_revision and kind == "delivery.test_rescheduled",

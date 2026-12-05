@@ -223,15 +223,39 @@ def record_actual(
         recorded[stage] = milestone
     record.latest_update = receipt
     labels = {
-        "passed": "验收通过", "failed": "验收未通过，请先处理并记录复验",
-        "dispatched": "已发运", "received": "已确认收货", "issue": "到货存在问题，请先处理并记录复验",
+        ("inspection", "passed"): "验收通过",
+        ("inspection", "failed"): "验收未通过",
+        ("dispatch", "dispatched"): "已发运",
+        ("dispatch", "failed"): "未能发运",
+        ("arrival", "received"): "已确认收货",
+        ("arrival", "issue"): "到货存在问题",
     }
     summary = "。".join(
-        f"{labels[outcome]} · {at.astimezone(ZoneInfo('Asia/Shanghai')):%m-%d %H:%M}（北京时间）"
-        for at, outcome in (raw[:2] for raw in milestones.values())
+        f"{labels[(stage, raw[1])]} · {raw[0].astimezone(ZoneInfo('Asia/Shanghai')):%m-%d %H:%M}（北京时间）"
+        for stage, raw in milestones.items()
     )
+    if isinstance(plan, delivery.DeliveryRelease):
+        summary = f"第 {plan.number} 批 · {summary}"
+    if plan.actual.get("arrival") and plan.actual["arrival"].outcome == "received":
+        readiness = all(
+            batch.actual.get("arrival") and batch.actual["arrival"].outcome == "received"
+            for batch in record.releases
+        )
+        follow_up = "请核对并完成交付。" if readiness else "请继续跟进其余批次。"
+    elif plan.actual.get("arrival") and plan.actual["arrival"].outcome == "issue":
+        follow_up = "请处理到货问题后再记录收货。"
+    elif plan.actual.get("dispatch") and plan.actual["dispatch"].outcome == "dispatched":
+        follow_up = "收到买方收货确认后，请记录实际到货。"
+    elif plan.actual.get("dispatch") and plan.actual["dispatch"].outcome == "failed":
+        follow_up = "请处理发运问题后再记录发运。"
+    elif plan.actual.get("inspection") and plan.actual["inspection"].outcome == "passed":
+        follow_up = "发运后请记录实际结果，可按需准备商业发票与装箱单。"
+    else:
+        follow_up = "请处理验收问题后再记录复验。"
     delivery.save(db, deal, record, receipt, "delivery.actual_recorded", chat_details={
         "actual_summary": summary,
+        "follow_up": follow_up,
+        **({"release_number": plan.number} if isinstance(plan, delivery.DeliveryRelease) else {}),
         "before": before,
         "actual": {stage: milestone.model_dump(mode="json") for stage, milestone in recorded.items()},
         "actual_history": {

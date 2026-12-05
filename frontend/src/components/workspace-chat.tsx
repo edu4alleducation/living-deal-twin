@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { usePathname, useRouter } from "next/navigation";
 import type { ReactNode } from "react";
@@ -9,6 +9,7 @@ import { activeAgentChat, agentChatPositions, agentChatScope } from "@/lib/agent
 import type { components } from "@/lib/generated/api";
 import type { DealDetail, Evidence, Requirement, RequirementReview } from "@/lib/product-api/types";
 import { ChatMascot } from "./chat-mascot";
+import { GuidedDealReply } from "./guided-deal-reply";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { DealChatWorkflow, type ChatWorkflowStage } from "./deal-chat-workflow";
 import { ChatDeliveryActions } from "./chat-delivery-actions";
@@ -315,19 +316,20 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     (session?.role === "editor" && session.user.id === delivery?.trade_reviewer_id);
   const shortcut = delivery?.phase === "ongoing"
     ? delivery.exceptions?.length ? CHECKLIST_PROMPT : EXECUTION_PROMPT
-    : delivery?.phase === "review" ? CHECKLIST_PROMPT : null;
+    : delivery?.phase === "review" || (source === "backend" && delivery?.phase === "awaiting_buyer") ? CHECKLIST_PROMPT : null;
   const [batch, setBatch] = useState<{ initial?: number; selected?: number }>();
   const [preparationPosition, showPreparation] = useState<number>();
   const releases = delivery?.record.releases ?? [];
   const requestedRelease = batch?.initial === initialDeliveryRelease && batch ? batch.selected : initialDeliveryRelease;
-  const releaseNumber = releases.some(release => release.number === requestedRelease) ? requestedRelease : undefined;
+  const releaseNumber = releases.some(release => release.number === requestedRelease)
+    ? requestedRelease : source === "backend" ? releases[0]?.number : undefined;
   const order = delivery?.record.order;
   const confirmationUrl = order?.confirmation_document_id && dealId
     ? `/api/v1/deals/${dealId}/documents/${order.confirmation_document_id}/file`
     : null;
   const visibleItems = feed?.items.filter(item => item.details?.investigation_status !== "waiting");
   const stageReply = visibleItems?.findLast(item => item.role === "assistant" && !item.pending);
-  const [workflowFooter, setWorkflowFooter] = useState<HTMLDivElement | null>(null);
+  const [workflowFooter, setWorkflowFooter] = useState<HTMLSpanElement | null>(null);
   const inlineWorkflow = Boolean(dealId && threadId && !reportDelay && source === "backend");
   const previewEvent = visibleItems?.findLast(item => item.details?.quote_preview === true);
   const previewRevision = previewEvent?.details?.revision;
@@ -338,6 +340,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const proofId = proofEvent?.details?.buyer_proof_document_id;
   const proofDate = proofEvent?.details?.buyer_proof_accepted_on;
   const incomingProof = typeof proofId === "string" ? { id: proofId, acceptedOn: typeof proofDate === "string" ? proofDate : null } : undefined;
+  const showWorkflowReply = useCallback(() => {
+    requestAnimationFrame(() => Array.from(history.current?.querySelectorAll('[data-guided-latest="true"]') ?? []).at(-1)?.scrollIntoView({ block: "start" }));
+  }, []);
   const workflowChanged = () => {
     if (threadId) void productApi.getConversation(threadId).then(result => {
       setFeed(current => {
@@ -541,12 +546,20 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   }, [dealId, threadId, busy]);
 
   useEffect(() => {
+    if (inlineWorkflow && task) showWorkflowReply();
+  }, [inlineWorkflow, task, showWorkflowReply]);
+
+  useEffect(() => {
     const position = feed?.items.at(-1)?.position ?? 0;
     if (position > 0 && latest.current === 0 && resume && history.current) history.current.scrollTop = resume.scroll;
-    else if (position > latest.current || (replying && !wasReplying.current)) bottom.current?.scrollIntoView({ block: "nearest" });
+    else if (position > latest.current || (replying && !wasReplying.current)) {
+      const details = feed?.items.at(-1)?.details;
+      if (inlineWorkflow && (details?.workflow_step || details?.quote_preview || details?.buyer_proof_document_id)) showWorkflowReply();
+      else bottom.current?.scrollIntoView({ block: "nearest" });
+    }
     latest.current = position;
     wasReplying.current = replying;
-  }, [feed, replying, resume]);
+  }, [feed, replying, resume, inlineWorkflow, showWorkflowReply]);
 
   async function send(prompt?: string) {
     if ((!threadId && !fresh) || busy || recording || (!prompt && !sendable)) return;
@@ -711,6 +724,35 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const home = Boolean(welcome);
   const chatTitle = renamed && renamed.id === threadId ? renamed.title : feed?.title || "新对话";
   const empty = !dealId && !replying && (fresh || feed !== null) && !feed?.items.length;
+  const selectedTaskPanel = task && threadId && !reportDelay && <SelectedTask key={`${task}:${shipmentDocument ?? followupDocument ?? ""}`} threadId={threadId} task={task}
+        guidanceId={taskGuidanceId} disabled={replying}
+        onViewFinding={openFinding(task)}
+        onApprove={(screeningCheck || newsReview) && session?.role === "owner" ? () => void approveTask() : undefined}
+        onRemove={() => { request.current = null; setTask(""); }}>
+        {dealId && delivery && requirementDetail && requirementReview && session && session.role !== "viewer" &&
+          <ChatRequirementReview key={`${dealId}:${requirementReview.id}:${requirementReview.clause_evidence_id}`}
+            dealId={dealId} documents={requirementDetail.documents} requirement={requirementReview}
+            busy={replying} onReview={reviewRequirement} />}
+        {dealId && registrationDocument && <ChatBuyerRegistration
+          key={`${dealId}:${registrationDocument}`} dealId={dealId} documentId={registrationDocument}
+          busy={replying} onApprove={canReviewTrade ? () => void approveTask() : undefined}
+          onReject={canReviewTrade ? reason => void approveTask("reject", reason) : undefined} fallback={tradeReviewForm} />}
+        {dealId && followupDocument && <>
+          <a className={styles.findingLink} href={`/api/v1/deals/${dealId}/documents/${followupDocument}/file`}
+            target="_blank" rel="noreferrer">查看买方回复 PDF</a>
+          {session && session.role !== "viewer" && <div className={styles.taskDecision}>
+            <button type="button" disabled={replying} onClick={() => void reviewFollowup("accept")}>复核通过</button>
+            <button type="button" disabled={replying} onClick={() => void reviewFollowup("reject")}>复核未通过</button>
+          </div>}
+        </>}
+        {dealId && shipmentDocument && (tradeKey === "market_export" || tradeKey === "market_import") &&
+          <ShipmentTradeReview key={shipmentDocument} dealId={dealId}
+            check={tradeKey} documentId={shipmentDocument} filename={tradeReview?.filename}
+            busy={replying || Boolean(file) || Boolean(revision && delivery && delivery.revision < revision)}
+            onApprove={canReviewTrade ? () => void approveTask() : undefined}
+            onReject={canReviewTrade ? reason => void approveTask("reject", reason) : undefined} />}
+      </SelectedTask>;
+
   return <div className={home ? styles.homeConversation : styles.conversation} data-empty={empty}>
     {!empty && newChatControl && createPortal(
       <button className={styles.newChat} type="button" onClick={restart} disabled={busy || recording}>
@@ -834,9 +876,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
       {!stageReply && stageActions}
       {inlineWorkflow && workflowFooter && dealId && <DealChatWorkflow dealId={dealId} state={deliveryState}
-        footer={workflowFooter} initialStage={initialWorkflowStage} initialRelease={initialDeliveryRelease}
-        preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} />}
+        footer={workflowFooter} initialStage={initialWorkflowStage} initialRelease={releaseNumber}
+        onSelectRelease={selected => { request.current = null; setBatch({ initial: initialDeliveryRelease, selected }); }}
+        preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} onShowReply={showWorkflowReply} />}
 
+      {inlineWorkflow && selectedTaskPanel && <div className={styles.workflowCard}>
+        <GuidedDealReply title="请处理这项核验">{selectedTaskPanel}</GuidedDealReply>
+      </div>}
       {!fresh && !feed && !error && <p role="status">正在加载…</p>}
       {replying && <div className={styles.message} role="status" aria-label="知球正在回复">
         <MessageAuthor assistant slot={feed?.mascot_slot} deal={Boolean(dealId)} />
@@ -856,34 +902,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       }}>取消报告</button>
     </div>}
     <div className={styles.composer} role="group" aria-label="消息编辑器">
-      {task && threadId && !reportDelay && <SelectedTask key={`${task}:${shipmentDocument ?? followupDocument ?? ""}`} threadId={threadId} task={task}
-        guidanceId={taskGuidanceId} disabled={replying}
-        onViewFinding={openFinding(task)}
-        onApprove={(screeningCheck || newsReview) && session?.role === "owner" ? () => void approveTask() : undefined}
-        onRemove={() => { request.current = null; setTask(""); }}>
-        {dealId && delivery && requirementDetail && requirementReview && session && session.role !== "viewer" &&
-          <ChatRequirementReview key={`${dealId}:${requirementReview.id}:${requirementReview.clause_evidence_id}`}
-            dealId={dealId} documents={requirementDetail.documents} requirement={requirementReview}
-            busy={replying} onReview={reviewRequirement} />}
-        {dealId && registrationDocument && <ChatBuyerRegistration
-          key={`${dealId}:${registrationDocument}`} dealId={dealId} documentId={registrationDocument}
-          busy={replying} onApprove={canReviewTrade ? () => void approveTask() : undefined}
-          onReject={canReviewTrade ? reason => void approveTask("reject", reason) : undefined} fallback={tradeReviewForm} />}
-        {dealId && followupDocument && <>
-          <a className={styles.findingLink} href={`/api/v1/deals/${dealId}/documents/${followupDocument}/file`}
-            target="_blank" rel="noreferrer">查看买方回复 PDF</a>
-          {session && session.role !== "viewer" && <div className={styles.taskDecision}>
-            <button type="button" disabled={replying} onClick={() => void reviewFollowup("accept")}>复核通过</button>
-            <button type="button" disabled={replying} onClick={() => void reviewFollowup("reject")}>复核未通过</button>
-          </div>}
-        </>}
-        {dealId && shipmentDocument && (tradeKey === "market_export" || tradeKey === "market_import") &&
-          <ShipmentTradeReview key={shipmentDocument} dealId={dealId}
-            check={tradeKey} documentId={shipmentDocument} filename={tradeReview?.filename}
-            busy={replying || Boolean(file) || Boolean(revision && delivery && delivery.revision < revision)}
-            onApprove={canReviewTrade ? () => void approveTask() : undefined}
-            onReject={canReviewTrade ? reason => void approveTask("reject", reason) : undefined} />}
-      </SelectedTask>}
+      {!inlineWorkflow && selectedTaskPanel}
       {dealId && threadId && !reportDelay && order && !file && !task &&
         <div className={styles.scope} aria-label="交付协助">
           {releases.length > 0 && <label>交付批次 <select className={fieldClass()} value={releaseNumber ?? ""}
@@ -941,16 +960,16 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </button>}
       </form>
     </div>
-    {dealId && !reportDelay && shortcut && <div className={styles.shortcuts}>
-      <button type="button" disabled={replying || recording || Boolean(file) ||
+    {dealId && !reportDelay && (shortcut || inlineWorkflow) && <div className={styles.shortcuts} aria-label={inlineWorkflow ? "商机对话导航" : undefined}>
+      {shortcut && <button type="button" disabled={replying || recording || Boolean(file) ||
           Boolean(draft.trim() && ![CHECKLIST_PROMPT, EXECUTION_PROMPT].includes(draft))} onClick={() => {
           if (draft !== shortcut || task) request.current = null;
           setTask("");
           setDraft(shortcut);
           void send(shortcut);
-        }}>{shortcut === EXECUTION_PROMPT ? "查看待执行" : "查看待处理"}</button>
+        }}>{shortcut === EXECUTION_PROMPT ? "查看待执行" : "查看待处理"}</button>}
+      {inlineWorkflow && <span className={styles.workflowLinks} ref={setWorkflowFooter} />}
     </div>}
-    {inlineWorkflow && <div ref={setWorkflowFooter} className={styles.workflowFooter} aria-label="当前阶段操作" />}
     {home && empty && !savedId && <div className={styles.shortcuts}>
       <button type="button" disabled={replying || recording} onClick={() => {
         const details = draft.trim();

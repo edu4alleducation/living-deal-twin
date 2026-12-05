@@ -48,10 +48,12 @@ export function ChatHome() {
   const saved = params.get("chat") ?? "";
   const dealId = uuid.test(deal) ? deal : null;
   const savedId = !dealId && uuid.test(saved) ? saved : undefined;
-  return <ChatWorkspace key={dealId ?? savedId ?? `home-${homeVersion}`} dealId={dealId} savedId={savedId} workflowStage={chatWorkflowStage(params.get("stage"))} inspectionReport={Boolean(dealId && params.get("inspection_report") === "1")} />;
+  const release = params.get("release") ?? "";
+  const workflowRelease = /^(?:[1-9][0-9]?|100)$/.test(release) ? Number(release) : undefined;
+  return <ChatWorkspace workflowRelease={workflowRelease} key={dealId ?? savedId ?? `home-${homeVersion}`} dealId={dealId} savedId={savedId} workflowStage={chatWorkflowStage(params.get("stage"))} inspectionReport={Boolean(dealId && params.get("inspection_report") === "1")} />;
 }
 
-function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage }: { dealId: string | null; savedId?: string; inspectionReport: boolean; workflowStage?: ChatWorkflowStage }) {
+function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workflowRelease }: { dealId: string | null; savedId?: string; inspectionReport: boolean; workflowStage?: ChatWorkflowStage; workflowRelease?: number }) {
   const router = useRouter();
   const { session } = useSession();
   const memoryScope = session ? agentChatScope(session) : null;
@@ -213,7 +215,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage }: { d
       <div className={styles.chat} ref={composer} hidden={Boolean(intake)} aria-label="知球对话">
         <Conversation key={dealId ?? savedId ?? "home"} dealId={dealId} savedId={savedId}
           initialWorkflowStage={workflowStage}
-          initialDeliveryRelease={deliveryRelease && deliveryRelease.dealId === dealId ? deliveryRelease.number : undefined}
+          initialDeliveryRelease={deliveryRelease && deliveryRelease.dealId === dealId ? deliveryRelease.number : workflowRelease}
           newChatControl={intake ? null : newChatControl}
           renamed={renamed} onRename={setRenameTarget} onViewDeal={(section, findingId) => setOverviewOpen({ section, findingId })}
           onEndInspectionReport={inspectionReport ? () => router.replace(`/?deal=${dealId}`, { scroll: false }) : undefined}

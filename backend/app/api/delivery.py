@@ -244,10 +244,12 @@ def update_inspection_checklist(
 @router.put("/deals/{deal_id}/delivery/preparation/dispatch", response_model=delivery.DeliveryCase)
 def update_dispatch_preparation(
     deal_id: UUID, body: DispatchPreparationEdit, db: Session = Depends(get_db),
-    identity: Identity = Depends(get_current_identity),
+    identity: Identity = Depends(get_current_identity), settings: Settings = Depends(get_settings),
 ):
     deal, record, plan = _editable_preparation(db, identity, deal_id, body.base_revision, body.release_number)
     delivery_preparation.save_dispatch(db, deal, identity, record, plan, body.shipment, issue=body.issue)
+    if body.issue:
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal.id, deal.revision, "delivery.dispatch_documents_issued")
     result = delivery.case_view(db, deal)
     db.commit()
     return result
@@ -276,6 +278,7 @@ def download_dispatch_document(
 def record_delivery_actual(
     deal_id: UUID, body: ActualDeliveryUpdate, db: Session = Depends(get_db),
     identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
 ):
     from app.services import delivery_execution
 
@@ -291,6 +294,7 @@ def record_delivery_actual(
                                      {body.stage: (body.actual_at, body.outcome, body.receipt_confirmed)},
                                      reason=body.reason, document_id=body.document_id,
                                      receipt_confirmed=body.receipt_confirmed)
+    enqueue_delivery_update(db, settings, identity.workspace_id, deal.id, deal.revision, "delivery.actual_recorded")
     result = delivery.case_view(db, deal)
     db.commit()
     return result

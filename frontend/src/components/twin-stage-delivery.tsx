@@ -3,6 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { createPortal } from "react-dom";
+import { GuidedDealReply } from "./guided-deal-reply";
 
 import { Button, Icon } from "./ui";
 import { TwinDog } from "./twin-dog";
@@ -55,7 +56,9 @@ export type TwinDeliveryStageProps = {
   canEdit: boolean;
   canManageLifecycle?: boolean;
   initialRelease?: number;
-  chatActions?: HTMLElement | null;
+  guided?: boolean;
+  onShowReply?: () => void;
+  onSelectRelease?: (release: number) => void;
   onChanged: () => void;
   onAskAgent: (release?: number) => void;
 };
@@ -311,7 +314,9 @@ export function TwinDeliveryStage({
   initialRelease,
   onChanged,
   onAskAgent,
-  chatActions,
+  guided,
+  onShowReply,
+  onSelectRelease,
 }: TwinDeliveryStageProps) {
   const data = state.data;
   const formId = useId();
@@ -358,8 +363,9 @@ export function TwinDeliveryStage({
     return (data?.record.releases ?? []).map(release => ({ number: release.number, items: release.items }));
   }, [data?.record.releases, deal.id, schedule?.orders]);
 
-  const activeRelease = selectedRelease !== undefined && releaseRows.some(row => row.number === selectedRelease)
-    ? selectedRelease
+  const requestedRelease = onSelectRelease ? initialRelease : selectedRelease;
+  const activeRelease = requestedRelease !== undefined && releaseRows.some(row => row.number === requestedRelease)
+    ? requestedRelease
     : initialRelease !== undefined && releaseRows.some(row => row.number === initialRelease)
       ? initialRelease
       : releaseRows[0]?.number;
@@ -413,6 +419,7 @@ export function TwinDeliveryStage({
     try {
       const proposed = await productApi.previewDelivery(deal.id, prepared.body);
       setResult({ body: prepared.body, schedule: proposed, order: orderForRelease(proposed, deal.id, activeRelease) });
+      onShowReply?.();
     } catch (reason) {
       setResult(null);
       setError(reason instanceof ApiError ? reason.message : "暂时无法生成安排预览，请重试。");
@@ -518,6 +525,7 @@ export function TwinDeliveryStage({
     const actual = proposal ?? actualByMilestone[milestone];
     const planned = milestone === "inspection" ? assignment?.test_end : milestone === "dispatch" ? assignment?.freight.departure : assignment?.freight.arrival;
     setActualModal(milestone);
+    onShowReply?.();
     setActualError("");
     setActualFieldErrors({});
     setActualDate(actual?.actual_at ? localInput(actual.actual_at) : localInput(planned) || localInput(new Date().toISOString()));
@@ -594,6 +602,7 @@ export function TwinDeliveryStage({
         setSelectedMilestone(actualModal === "inspection" ? "dispatch" : actualModal === "dispatch" ? "arrival" : "arrival");
       }
       closeActual();
+      onShowReply?.();
     } catch (reason) {
       setActualError(reason instanceof ApiError ? reason.message : "实际结果未能保存，请重试。");
       if (reason instanceof ApiError && reason.code === "stale_revision") state.retry();
@@ -663,7 +672,7 @@ export function TwinDeliveryStage({
             {scheduleError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{scheduleError}<button type="button" className={styles.contextLink} onClick={retrySchedule}>重试</button></p> : null}
             {saveError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{saveError}</p> : null}
           </div>
-          {!chatActions && <footer className={styles.formActions}><Button type="submit" className={handoverStyles.handover} disabled={!editable || planningBusy}>{planningBusy ? "正在预览…" : "预览安排"}</Button></footer>}
+          {!guided && <footer className={styles.formActions}><Button type="submit" className={handoverStyles.handover} disabled={!editable || planningBusy}>{planningBusy ? "正在预览…" : "预览安排"}</Button></footer>}
         </form>
       </section>
       <section className={styles.card} aria-labelledby={`${formId}-proposal-heading`}>
@@ -679,7 +688,7 @@ export function TwinDeliveryStage({
           </> : <div className={styles.emptyProposal} data-error="true"><Icon name="warning" size={24} /><strong>当前条件无法满足</strong><p>{proposalError}</p></div>}
           {planSave.pending ? <ScheduleImpact preview={planSave.pending.preview} busy={planningBusy} onConfirm={confirmImpact} onCancel={planSave.cancel} /> : null}
         </div>
-        {!chatActions && <footer className={styles.formActions}><Button type="button" className={handoverStyles.handover} disabled={!previewAssignment || !editable || planningBusy} onClick={confirmPlan}>确认安排</Button></footer>}
+        {!guided && <footer className={styles.formActions}><Button type="button" className={handoverStyles.handover} disabled={!previewAssignment || !editable || planningBusy} onClick={confirmPlan}>确认安排</Button></footer>}
       </section>
     </div>;
   }
@@ -722,9 +731,9 @@ export function TwinDeliveryStage({
       </div>
       <div className={styles.detailActions}>
         {data?.record.order && selectedMilestone !== "arrival" && <Button type="button" className={styles.secondaryButton}
-          onClick={() => setPreparation(selectedMilestone)}>{selectedMilestone === "inspection" ? "验收清单" : "发运单据"}</Button>}
+          onClick={() => { setPreparation(selectedMilestone); onShowReply?.(); }}>{selectedMilestone === "inspection" ? "验收清单" : "发运单据"}</Button>}
         {selectedMilestone === "inspection" && awaitingRecovery ? <Button type="button" className={styles.secondaryButton} disabled={!editable || !schedule} onClick={() => { setCalendarMode("manage"); setCalendarOpen(true); }}>处理验收安排</Button> : null}
-        {!isSuccessful(selectedMilestone, actual) ? <Button type="button" className={styles.secondaryButton} disabled={!editable || planningBusy || blocked} onClick={() => openActual(selectedMilestone)}>记录{milestoneTitle(selectedMilestone)}结果</Button> : null}
+        {!isSuccessful(selectedMilestone, actual) && (!guided || selectedMilestone !== nextMilestone) ? <Button type="button" className={styles.secondaryButton} disabled={!editable || planningBusy || blocked} onClick={() => openActual(selectedMilestone)}>记录{milestoneTitle(selectedMilestone)}结果</Button> : null}
       </div>
     </section>;
   }
@@ -747,6 +756,7 @@ export function TwinDeliveryStage({
     return <div className={styles.timelineTools} role="group" aria-label="交付批次">
       {releaseRows.map(row => <button key={row.number} type="button" className={styles.headerTool} aria-pressed={activeRelease === row.number} onClick={() => {
         setSelectedRelease(row.number);
+        onSelectRelease?.(row.number);
         setPreviewPlan(null);
         setSelectedMilestone("inspection");
       }}>
@@ -786,7 +796,7 @@ export function TwinDeliveryStage({
           })}
         </div>
         {selectedDetail()}
-        {(!chatActions || completed) && <footer className={styles.completionFooter}>
+        {(!guided || completed) && <footer className={styles.completionFooter}>
           <div>{completed ? <><strong>交付已完成</strong><small>实际到货 {displayTime(actualArrival?.actual_at ?? actualArrival?.actual_date)}</small></> : null}{archiveError ? <small role="alert">{archiveError}</small> : null}</div>
           <div className={styles.completionActions}>
             {completed && canManageLifecycle ? <Button type="button" className={styles.archiveButton} disabled={archiveBusy} onClick={() => void toggleArchive()}>{archived ? "恢复商机" : "归档商机"}</Button> : null}
@@ -818,71 +828,15 @@ export function TwinDeliveryStage({
       setSelectedMilestone(nextMilestone);
       openActual(nextMilestone);
     }}>记录{milestoneTitle(nextMilestone)}结果</Button>}
-    {completionButton}
+    {allReleasesSuccessful && completionButton}
   </> : null;
 
   const planningHeader = <header className={styles.header}>
     <div><h2>交付安排</h2><p>确认安排，跟进验收、发运与到货。</p></div>
-    {!chatActions && <div className={styles.assistCluster}><TwinDog onOpenChat={() => onAskAgent(activeRelease)} /><button type="button" className={styles.chatBubble} onClick={() => onAskAgent(activeRelease)}><Icon name="spark" size={14} />让知球协助安排</button></div>}
+    {!guided && <div className={styles.assistCluster}><TwinDog onOpenChat={() => onAskAgent(activeRelease)} /><button type="button" className={styles.chatBubble} onClick={() => onAskAgent(activeRelease)}><Icon name="spark" size={14} />让知球协助安排</button></div>}
   </header>;
 
-  return <div className={styles.preview} data-chat={Boolean(chatActions) || undefined}>
-    {planningHeader}
-    {chatActions && createPortal(fixedActions, chatActions)}
-    {renderReleaseSwitch()}
-    {scheduleError && !schedule && !showPlanning ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{scheduleError}<button type="button" className={styles.contextLink} onClick={retrySchedule}>重试</button></p> : null}
-    {showPlanning && data?.record.order && <div className={styles.timelineTools}>
-      <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("inspection")}>验收清单</Button>
-      <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("dispatch")}>发运单据</Button>
-    </div>}
-    {showPlanning ? renderPlanning() : renderTimeline()}
-    {preparation && <Modal wide title={preparation === "inspection" ? "验收清单" : "发运单据"} close={() => setPreparation(null)}>
-      <TwinDeliveryPreparation dealId={deal.id} releaseNumber={activeRelease} mode={preparation}
-        editable={editable && !completed} onSave={updated => {
-          state.setData(updated);
-          onChanged();
-        }} />
-    </Modal>}
-    {recordsOpen ? <Modal title="交付记录" close={() => setRecordsOpen(false)}>
-      {renderHistorySection("inspection")}
-      {renderHistorySection("dispatch")}
-      {renderHistorySection("arrival")}
-    </Modal> : null}
-    {calendarOpen && schedule ? <InspectionScheduleDrawer
-      schedule={schedule}
-      dealId={deal.id}
-      releaseNumber={activeRelease}
-      date={assignment?.slot.start}
-      mode={calendarMode}
-      onUpdate={setSchedule}
-      readOnly={!editable}
-      onClose={() => setCalendarOpen(false)}
-    /> : null}
-    {editingMilestone && editDraft ? <Modal title={`编辑${milestoneTitle(editingMilestone)}安排`} close={() => {
-      setEditingMilestone(null);
-      setEditDraft(null);
-      setEditPreview(null);
-      planSave.cancel();
-    }}>
-      <form className={styles.modalForm} onSubmit={previewEdit}>
-        {editingMilestone === "inspection" ? <div className={styles.modalGrid}>
-          <InputField label="备货就绪" required><input type="datetime-local" required value={editDraft.readyAt} onChange={event => updateEdit("readyAt", event.target.value)} /></InputField>
-          <InputField label="验收时长" required><div className={styles.inputWithUnit}><input type="number" min="1" required value={editDraft.testMinutes} onChange={event => updateEdit("testMinutes", event.target.value)} /><span>分钟</span></div></InputField>
-        </div> : null}
-        {editingMilestone === "dispatch" ? <div className={styles.modalGrid}>
-          <InputField label="固定发运"><input type="datetime-local" value={editDraft.departureAt} onChange={event => updateEdit("departureAt", event.target.value)} /></InputField>
-          <InputField label="预计运输时长"><div className={styles.inputWithUnit}><input type="number" min="0.0166666667" step="any" value={editDraft.transitHours} onChange={event => updateEdit("transitHours", event.target.value)} /><span>小时</span></div></InputField>
-          <InputField label="截货时间"><input type="datetime-local" value={editDraft.cargoCutoff} onChange={event => updateEdit("cargoCutoff", event.target.value)} /></InputField>
-        </div> : null}
-        {editingMilestone === "arrival" ? <InputField label="买方到货期限" required><input type="datetime-local" required value={editDraft.dueAt} onChange={event => updateEdit("dueAt", event.target.value)} /></InputField> : null}
-        <div className={styles.modalActions}><Button type="submit" className={styles.previewButton} disabled={planningBusy}>预览修订安排</Button><Button type="button" className={styles.secondaryButton} onClick={() => { setEditingMilestone(null); setEditDraft(null); setEditPreview(null); planSave.cancel(); }}>取消</Button></div>
-        {editPreview ? <div className={styles.revisionPreview} data-error={!editPreview.order?.assignment || undefined}>{editPreview.order?.assignment ? <><strong>调整后安排</strong><p>{displayTime(editPreview.order.assignment.slot.start)}–{displayTime(editPreview.order.assignment.test_end)} 验收 · {displayTime(editPreview.order.assignment.freight.departure)} 发运 · {displayTime(editPreview.order.assignment.freight.arrival)} 到货</p><Button type="button" className={`${handoverStyles.handover} ${styles.confirmButton}`} disabled={planningBusy} onClick={confirmEdit}>确认修改</Button></> : <p role="alert"><Icon name="warning" size={14} />当前条件无法满足，请调整时间后重试。</p>}</div> : null}
-        {planSave.pending ? <ScheduleImpact preview={planSave.pending.preview} busy={planningBusy} onConfirm={confirmImpact} onCancel={planSave.cancel} /> : null}
-        {saveError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{saveError}</p> : null}
-      </form>
-    </Modal> : null}
-    {actualModal ? <Modal title={`记录${milestoneTitle(actualModal)}结果`} close={closeActual}>
-      <form className={styles.modalForm} onSubmit={event => void submitActual(event)} noValidate>
+  const actualForm = actualModal && <form className={styles.modalForm} onSubmit={event => void submitActual(event)} noValidate>
         <InputField label="实际时间" required error={actualFieldErrors.date || actualError} errorId={`${actualFieldId}-date-error`}>
           <input type="datetime-local" required aria-label="实际时间" aria-invalid={Boolean(actualFieldErrors.date || actualError) || undefined} aria-describedby={actualFieldErrors.date || actualError ? `${actualFieldId}-date-error` : undefined} value={actualDate} onChange={event => { setActualDate(event.target.value); setActualError(""); setActualFieldErrors(current => ({ ...current, date: undefined })); }} />
         </InputField>
@@ -922,7 +876,82 @@ export function TwinDeliveryStage({
           </> : null}
         </> : null}
         <div className={styles.modalActions}><Button type="submit" className={`${handoverStyles.handover} ${styles.confirmButton}`} disabled={planningBusy || (actualModal === "dispatch" ? !isSuccessful("inspection", actualInspection) : actualModal === "arrival" ? !isSuccessful("dispatch", actualDispatch) : false)}>保存{milestoneTitle(actualModal)}结果</Button><Button type="button" className={styles.secondaryButton} onClick={closeActual}>取消</Button></div>
+      </form>;
+  const preparationForm = preparation && <TwinDeliveryPreparation dealId={deal.id} releaseNumber={activeRelease} mode={preparation}
+    editable={editable && !completed} onSave={updated => {
+      state.setData(updated);
+      onChanged();
+    }} />;
+  const screen = <div className={styles.preview} data-chat={Boolean(guided) || undefined}>
+    {!guided && planningHeader}
+    {renderReleaseSwitch()}
+    {scheduleError && !schedule && !showPlanning ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{scheduleError}<button type="button" className={styles.contextLink} onClick={retrySchedule}>重试</button></p> : null}
+    {showPlanning && data?.record.order && <div className={styles.timelineTools}>
+      <Button type="button" className={styles.secondaryButton} onClick={() => { setPreparation("inspection"); onShowReply?.(); }}>验收清单</Button>
+      <Button type="button" className={styles.secondaryButton} onClick={() => { setPreparation("dispatch"); onShowReply?.(); }}>发运单据</Button>
+    </div>}
+    {showPlanning ? renderPlanning() : renderTimeline()}
+    {guided && !completed && <div className={styles.guidedActionRow}>{fixedActions}</div>}
+    {!guided && preparation && <Modal wide title={preparation === "inspection" ? "验收清单" : "发运单据"} close={() => setPreparation(null)}>
+      {preparationForm}
+    </Modal>}
+    {recordsOpen ? <Modal title="交付记录" close={() => setRecordsOpen(false)}>
+      {renderHistorySection("inspection")}
+      {renderHistorySection("dispatch")}
+      {renderHistorySection("arrival")}
+    </Modal> : null}
+    {calendarOpen && schedule ? <InspectionScheduleDrawer
+      schedule={schedule}
+      dealId={deal.id}
+      releaseNumber={activeRelease}
+      date={assignment?.slot.start}
+      mode={calendarMode}
+      onUpdate={setSchedule}
+      readOnly={!editable}
+      onClose={() => setCalendarOpen(false)}
+    /> : null}
+    {editingMilestone && editDraft ? <Modal title={`编辑${milestoneTitle(editingMilestone)}安排`} close={() => {
+      setEditingMilestone(null);
+      setEditDraft(null);
+      setEditPreview(null);
+      planSave.cancel();
+    }}>
+      <form className={styles.modalForm} onSubmit={previewEdit}>
+        {editingMilestone === "inspection" ? <div className={styles.modalGrid}>
+          <InputField label="备货就绪" required><input type="datetime-local" required value={editDraft.readyAt} onChange={event => updateEdit("readyAt", event.target.value)} /></InputField>
+          <InputField label="验收时长" required><div className={styles.inputWithUnit}><input type="number" min="1" required value={editDraft.testMinutes} onChange={event => updateEdit("testMinutes", event.target.value)} /><span>分钟</span></div></InputField>
+        </div> : null}
+        {editingMilestone === "dispatch" ? <div className={styles.modalGrid}>
+          <InputField label="固定发运"><input type="datetime-local" value={editDraft.departureAt} onChange={event => updateEdit("departureAt", event.target.value)} /></InputField>
+          <InputField label="预计运输时长"><div className={styles.inputWithUnit}><input type="number" min="0.0166666667" step="any" value={editDraft.transitHours} onChange={event => updateEdit("transitHours", event.target.value)} /><span>小时</span></div></InputField>
+          <InputField label="截货时间"><input type="datetime-local" value={editDraft.cargoCutoff} onChange={event => updateEdit("cargoCutoff", event.target.value)} /></InputField>
+        </div> : null}
+        {editingMilestone === "arrival" ? <InputField label="买方到货期限" required><input type="datetime-local" required value={editDraft.dueAt} onChange={event => updateEdit("dueAt", event.target.value)} /></InputField> : null}
+        <div className={styles.modalActions}><Button type="submit" className={styles.previewButton} disabled={planningBusy}>预览修订安排</Button><Button type="button" className={styles.secondaryButton} onClick={() => { setEditingMilestone(null); setEditDraft(null); setEditPreview(null); planSave.cancel(); }}>取消</Button></div>
+        {editPreview ? <div className={styles.revisionPreview} data-error={!editPreview.order?.assignment || undefined}>{editPreview.order?.assignment ? <><strong>调整后安排</strong><p>{displayTime(editPreview.order.assignment.slot.start)}–{displayTime(editPreview.order.assignment.test_end)} 验收 · {displayTime(editPreview.order.assignment.freight.departure)} 发运 · {displayTime(editPreview.order.assignment.freight.arrival)} 到货</p><Button type="button" className={`${handoverStyles.handover} ${styles.confirmButton}`} disabled={planningBusy} onClick={confirmEdit}>确认修改</Button></> : <p role="alert"><Icon name="warning" size={14} />当前条件无法满足，请调整时间后重试。</p>}</div> : null}
+        {planSave.pending ? <ScheduleImpact preview={planSave.pending.preview} busy={planningBusy} onConfirm={confirmImpact} onCancel={planSave.cancel} /> : null}
+        {saveError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{saveError}</p> : null}
       </form>
     </Modal> : null}
+    {!guided && actualModal && <Modal title={`记录${milestoneTitle(actualModal)}结果`} close={closeActual}>{actualForm}</Modal>}
   </div>;
+  if (!guided) return screen;
+  const failed = nextMilestone && actualByMilestone[nextMilestone];
+  const title = completed ? "交付已完成" : showPlanning ? previewAssignment ? "请核对预览的交付安排" : "我们先安排交付"
+    : nextMilestone ? failed ? `请处理${milestoneTitle(nextMilestone)}问题` : `请记录${milestoneTitle(nextMilestone)}结果`
+    : allReleasesSuccessful ? "到货已核对，可以完成交付" : "本批进度已记录";
+  const guidance = completed ? "验收、发运和收货已记录，可随时查看交付记录。"
+    : showPlanning ? previewAssignment ? "请核对验收、发运及预计到货时间，确认后我会提示记录实际结果。" : "请核对验收时段、运输和买方到货期限。验收清单、商业发票和装箱单可按需准备。"
+    : failed ? "请先处理已记录的问题，再记录新的结果。"
+    : nextMilestone ? "实际结果发生后再记录。本批的计划与记录可在下方查看。"
+    : allReleasesSuccessful ? "已记录全部交付里程碑，请核对后完成交付。" : "请切换到尚未完成的批次，继续记录。";
+  return <>
+    <GuidedDealReply title={title} guidance={guidance}>{screen}</GuidedDealReply>
+    {actualModal && <GuidedDealReply title={`记录${milestoneTitle(actualModal)}结果`} guidance="请核对实际时间与结果，再保存本次记录。">{actualForm}</GuidedDealReply>}
+    {preparation && <GuidedDealReply title={preparation === "inspection" ? "请核对本批验收清单" : "请核对本批发运单据"}
+      guidance={preparation === "inspection" ? "核对验收项目，按需记录结果。" : "核对本批货物、价格和包装数据，再生成商业发票与装箱单。"}>
+      {preparationForm}
+      <Button type="button" tone="quiet" onClick={() => setPreparation(null)}>收起</Button>
+    </GuidedDealReply>}
+  </>;
 }

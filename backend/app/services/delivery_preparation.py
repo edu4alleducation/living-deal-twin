@@ -159,7 +159,8 @@ def save_inspection(db: Session, deal: Deal, actor: Identity, record: delivery.D
         raise APIError(422, "inspection_observation_required", "请填写未通过项目的观察记录。")
     plan.inspection_checklist = checklist
     delivery.save(db, deal, record, delivery.Receipt(
-        actor=actor.user_id, at=utc_now(), text="已保存验收清单"), "delivery.inspection_checklist_saved")
+        actor=actor.user_id, at=utc_now(), text="已保存验收清单"), "delivery.inspection_checklist_saved",
+        chat_details={"release_number": plan.number} if isinstance(plan, delivery.DeliveryRelease) else None)
 
 
 def _validate_issue(draft: DispatchDraft) -> None:
@@ -240,4 +241,5 @@ def save_dispatch(db: Session, deal: Deal, actor: Identity, record: delivery.Del
         plan.dispatch_issues.append(packet)
         summary = f"已生成商业发票及装箱单 · {packet.reference}"
     delivery.save(db, deal, record, delivery.Receipt(actor=actor.user_id, at=now, text=summary),
-                  "delivery.dispatch_documents_issued" if issue else "delivery.dispatch_preparation_saved")
+                  "delivery.dispatch_documents_issued" if issue else "delivery.dispatch_preparation_saved",
+                  chat_details={"release_number": plan.number} if isinstance(plan, delivery.DeliveryRelease) else None)

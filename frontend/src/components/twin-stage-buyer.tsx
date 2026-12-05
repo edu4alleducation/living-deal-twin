@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from "react";
 
-import { createPortal } from "react-dom";
+import { GuidedDealReply } from "./guided-deal-reply";
 
 import { Button, Icon } from "./ui";
 import { useSession } from "./app-shell";
@@ -28,7 +28,8 @@ export type TwinBuyerStageProps = {
   onProceed: () => void;
   onAskAgent: () => void;
   quotation?: QuotationReference | null;
-  chatActions?: HTMLElement | null;
+  guided?: boolean;
+  onShowReply?: () => void;
   incomingProof?: { id: string; acceptedOn: string | null };
 };
 
@@ -350,7 +351,7 @@ function ConfirmationSummary({ record, quotation, onEdit, canEdit }: { record: B
   </section>;
 }
 
-export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, quotation, chatActions, incomingProof }: TwinBuyerStageProps) {
+export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, quotation, guided, onShowReply, incomingProof }: TwinBuyerStageProps) {
   const formId = useId();
   const { session } = useSession();
   const revisionRef = useRef(data.revision);
@@ -438,6 +439,8 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
     confirmationDocument: orderDocument ?? fromFeishu,
   };
   const { date, confirmationDocument } = fields;
+  const [returnReason, setReturnReason] = useState<string | null>(null);
+  const [returnedProof, setReturnedProof] = useState(false);
   const selectedReview = deal.documents.find(document => document.id === confirmationDocument?.id)?.review_state;
   const needsReview = selectedReview ? selectedReview !== "accepted" : confirmationDocument?.detail.includes("待复核");
   const showSummary = Boolean(order);
@@ -518,18 +521,26 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
     setSaveStatus("草稿已保存");
   }
 
-  async function reviewProof() {
+  async function reviewProof(decision: "accept" | "reject") {
     if (!formCanEdit || !confirmationDocument || !session?.capabilities.includes("fact_review")) return;
     setBusy(true);
     setSubmitError("");
     try {
       const job = await productApi.reviewDealDocument(deal.id, confirmationDocument.id,
-        Math.max(revisionRef.current, liveData.revision), "accept", undefined, undefined, "已核对买方确认文件");
+        Math.max(revisionRef.current, liveData.revision), decision, undefined, undefined,
+        decision === "accept" ? "已核对买方确认文件" : returnReason?.trim());
       await waitForUpload(job.job_id);
       await refreshDelivery();
-      const next = { date, confirmationDocument: { ...confirmationDocument, detail: "本商机文件 · 已审核" } };
-      setDraft(next);
-      persistDraft(next);
+      if (decision === "reject") {
+        handleDocumentChange(null);
+        setReturnedProof(true);
+      } else {
+        const next = { date, confirmationDocument: { ...confirmationDocument, detail: "本商机文件 · 已审核" } };
+        setDraft(next);
+        persistDraft(next);
+      }
+      setReturnReason(null);
+      onShowReply?.();
     } catch (reason) {
       setSubmitError(apiMessage(reason, "文件复核未能提交。"));
     } finally {
@@ -539,7 +550,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!formCanEdit || !confirmationDocument || (chatActions && needsReview)) return;
+    if (!formCanEdit || !confirmationDocument || (guided && needsReview)) return;
     setBusy(true);
     setSubmitError("");
     try {
@@ -579,59 +590,89 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
     setDraft(next);
     persistDraft(next);
     setSaveStatus("");
+    setReturnReason(null);
+    if (document) {
+      setReturnedProof(false);
+      onShowReply?.();
+    }
   }
 
   const actions = <footer className={styles.sharedFooter}>
         {submitError ? <span className={styles.saveStatus} role="alert" aria-live="polite">{submitError}</span> : saveStatus ? <span className={styles.saveStatus} role="status" aria-live="polite">{saveStatus}</span> : null}
         <div className={styles.actionRow}>
           <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!formCanEdit} onClick={handleSaveDraft}>保存草稿</Button>
-          <Button type="submit" form={`${formId}-form`} className={handoverStyles.handover} disabled={!formCanEdit || !confirmationDocument || Boolean(chatActions && needsReview)}>{busy ? "正在处理…" : "确认接受，进入交付"}</Button>
+          <Button type="submit" form={`${formId}-form`} className={handoverStyles.handover} disabled={!formCanEdit || !confirmationDocument || Boolean(guided && needsReview)}>{busy ? "正在处理…" : "确认接受，进入交付"}</Button>
         </div>
       </footer>;
 
-  return <section className={styles.preview} data-chat={Boolean(chatActions) || undefined} aria-labelledby={`${formId}-title`}>
+  const documentPicker = <DocumentPicker
+    title="接受确认文件"
+    hint="上传已签署的报价或买方确认文件，也可从工作区选择。"
+    documents={confirmationDocuments}
+    workspaceOptions={workspaceOptions}
+    workspaceLoading={workspaceLoading}
+    workspaceError={workspaceError}
+    selected={confirmationDocument}
+    canEdit={canEditForm}
+    uploadSource={uploadSource}
+    onUploadSourceChange={setUploadSource}
+    onReadDate={readAcceptanceDate}
+    onLoadWorkspace={() => { void loadWorkspaceOptions(); }}
+    onSelectWorkspace={selectWorkspaceFile}
+    onUploadFile={file => uploadFile(file, "local")}
+    onChange={handleDocumentChange}
+  />;
+  const dateField = <>
+    <label htmlFor={`${formId}-date`} className={styles.fieldLabel}><span>买方确认日期 <em>选填</em></span><input id={`${formId}-date`} className={styles.field} type="date" value={date} disabled={!formCanEdit} onChange={event => handleDateChange(event.target.value)} /></label>
+    {confirmationDocument?.acceptedOn === null && !date ? <p className={styles.documentHint} role="status">未能读取买方签署日期，可手动填写。</p> : null}
+  </>;
+  const summary = <ConfirmationSummary record={{ date: order?.accepted_on ?? "", confirmationDocument: orderDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} canEdit={false} onEdit={() => undefined} />;
+  if (guided) return <section className={styles.preview} data-chat aria-label="买方确认">
+    <form id={`${formId}-form`} className={styles.guidedForm} onSubmit={event => void handleSubmit(event)}>
+      <GuidedDealReply title={showSummary ? "买方已确认" : returnedProof ? "文件已退回，请上传更正件" : "请上传买方签署的文件"}
+        guidance={showSummary ? "这是已记录的接受日期与确认文件。" : "请上传已签署的报价或买方确认文件。我会尝试读取签署日期。"}>
+        {showSummary ? summary : <>
+          {documentPicker}
+          {fromFeishu && confirmationDocument?.id !== fromFeishu.id && <Button type="button" tone="quiet"
+            disabled={!formCanEdit} onClick={() => handleDocumentChange(fromFeishu)}>使用飞书上传的确认文件</Button>}
+          {displayedQuotation && <details className={styles.guidedQuote}><summary>查看报价与商务条款</summary><QuoteCard quotation={displayedQuotation} /></details>}
+          {!confirmationDocument && actions}
+        </>}
+      </GuidedDealReply>
+      {!showSummary && confirmationDocument && <GuidedDealReply
+        title={confirmationDocument.acceptedOn ? "我读到了签署日期" : "请核对买方确认文件"}
+        guidance={needsReview ? "请打开原件，核对文件与当前报价以及签署日期。复核通过后可确认接受。" : "文件已可用于买方确认。请核对签署日期，必要时可手动修改。"}>
+        {dateField}
+        {needsReview && <div className={styles.documentActions}>
+          <a href={documentHref(deal.id, confirmationDocument.id)} target="_blank" rel="noreferrer">查看确认文件 PDF</a>
+          {selectedReview !== "rejected" && session?.capabilities.includes("fact_review") && <>
+            <Button type="button" tone="quiet" disabled={!formCanEdit} onClick={() => setReturnReason("")}>退回确认文件</Button>
+            <Button type="button" disabled={!formCanEdit} onClick={() => void reviewProof("accept")}>复核通过</Button>
+          </>}
+        </div>}
+        {returnReason !== null && <div className={styles.guidedReturn}>
+          <label>退回原因<textarea className={styles.field} maxLength={500} value={returnReason} onChange={event => setReturnReason(event.target.value)} /></label>
+          <Button type="button" tone="quiet" onClick={() => setReturnReason(null)}>取消</Button>
+          <Button type="button" disabled={!returnReason.trim() || !formCanEdit} onClick={() => void reviewProof("reject")}>确认退回</Button>
+        </div>}
+        {actions}
+      </GuidedDealReply>}
+    </form>
+  </section>;
+  return <section className={styles.preview} aria-labelledby={`${formId}-title`}>
     <header className={styles.header}>
       <div className={styles.headerCopy}><h2 id={`${formId}-title`}>买方确认</h2><p>记录接受日期与文件，确认后进入交付。</p></div>
-      {!chatActions && <div className={styles.assistCluster}><TwinDog onOpenChat={onAskAgent} /><button type="button" className={styles.chatBubble} onClick={onAskAgent}><Icon name="spark" size={15} />让知球协助填写</button></div>}
+      <div className={styles.assistCluster}><TwinDog onOpenChat={onAskAgent} /><button type="button" className={styles.chatBubble} onClick={onAskAgent}><Icon name="spark" size={15} />让知球协助填写</button></div>
     </header>
-
     <form id={`${formId}-form`} className={styles.confirmationForm} onSubmit={event => void handleSubmit(event)}>
       <div className={styles.layout}>
-        {showSummary ? <ConfirmationSummary record={{ date: order?.accepted_on ?? "", confirmationDocument: orderDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} canEdit={false} onEdit={() => undefined} /> : <section className={styles.formCard} aria-labelledby={`${formId}-form-heading`}>
+        {showSummary ? summary : <section className={styles.formCard} aria-labelledby={`${formId}-form-heading`}>
           <header className={styles.sectionHeading}><div><h3 id={`${formId}-form-heading`}>接受信息</h3></div></header>
-          <div className={styles.cardBody}>
-            <DocumentPicker
-              title="接受确认文件"
-              hint="上传已签署的报价或买方确认文件，也可从工作区选择。"
-              documents={confirmationDocuments}
-              workspaceOptions={workspaceOptions}
-              workspaceLoading={workspaceLoading}
-              workspaceError={workspaceError}
-              selected={confirmationDocument}
-              canEdit={canEditForm}
-              uploadSource={uploadSource}
-              onUploadSourceChange={setUploadSource}
-              onReadDate={readAcceptanceDate}
-              onLoadWorkspace={() => { void loadWorkspaceOptions(); }}
-              onSelectWorkspace={selectWorkspaceFile}
-              onUploadFile={file => uploadFile(file, "local")}
-              onChange={handleDocumentChange}
-            />
-            {fromFeishu && confirmationDocument?.id !== fromFeishu.id && <Button type="button" tone="quiet"
-              disabled={!formCanEdit} onClick={() => handleDocumentChange(fromFeishu)}>使用飞书上传的确认文件</Button>}
-            {chatActions && confirmationDocument && needsReview && <div className={styles.documentActions}>
-              <a href={documentHref(deal.id, confirmationDocument.id)} target="_blank" rel="noreferrer">查看确认文件 PDF</a>
-              {selectedReview !== "rejected" && session?.capabilities.includes("fact_review")
-                && <Button type="button" tone="quiet" disabled={!formCanEdit} onClick={() => void reviewProof()}>复核通过</Button>}
-            </div>}
-            <label htmlFor={`${formId}-date`} className={styles.fieldLabel}><span>买方确认日期 <em>选填</em></span><input id={`${formId}-date`} className={styles.field} type="date" value={date} disabled={!formCanEdit} onChange={event => handleDateChange(event.target.value)} /></label>
-            {confirmationDocument?.acceptedOn === null && !date ? <p className={styles.documentHint} role="status">未能读取买方签署日期，可手动填写。</p> : null}
-          </div>
+          <div className={styles.cardBody}>{documentPicker}{dateField}</div>
         </section>}
         <QuoteCard quotation={displayedQuotation} />
       </div>
-
-      {chatActions ? createPortal(actions, chatActions) : actions}
+      {actions}
     </form>
   </section>;
 }

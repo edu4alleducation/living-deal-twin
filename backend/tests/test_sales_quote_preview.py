@@ -191,3 +191,30 @@ def test_generated_previews_and_feishu_buyer_proof_share_the_deal_chat(webhooks,
     assert proof["buyer_proof_accepted_on"] == "2025-11-20"
     assert proof["buyer_proof_document_id"]
     assert client.get(f"/api/v1/deals/{deal_id}/delivery").json()["phase"] == "awaiting_buyer"
+
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        record = delivery.record_for(deal)
+        record.order = delivery.BuyerAcceptanceReceipt(actor=deal.created_by, at=utc_now())
+        record.inputs = None
+        record.actual = {}
+        record.actual_history = {}
+        record.releases = [
+            delivery.DeliveryRelease(number=1, items={"HL-F160": 1}),
+            delivery.DeliveryRelease(number=2, items={"HL-F160": 1}),
+        ]
+        deal.delivery = record.model_dump(mode="json")
+        revision = deal.revision
+    response = client.post(f"/api/v1/deals/{deal_id}/delivery/actual", json={
+        "base_revision": revision, "stage": "inspection", "release_number": 2,
+        "outcome": "passed", "actual_at": utc_now().isoformat(),
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["record"]["releases"][0]["actual"] == {}
+    reply = client.get(f"{origin}/{thread}").json()["items"][-1]
+    assert "第 2 批 · 验收通过" in reply["content"]
+    assert "发运后请记录实际结果" in reply["content"]
+    assert reply["details"]["sources"][0]["url"].endswith("stage=delivery&release=2")
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert "第 2 批 · 验收通过" in deliveries[-1]["content"]
+    assert "stage=delivery&release=2" in deliveries[-1]["content"]

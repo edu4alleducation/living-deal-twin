@@ -945,3 +945,12 @@
 .preview[data-chat] .layout { grid-template-columns: minmax(0, 1fr); overflow: visible; }
 .preview[data-chat] .editorScroll { overflow: visible; }
 .preview[data-chat] .previewBody { max-height: min(70vh, 48rem); }
+
+.preview[data-chat] .sharedFooter { position: static; margin-top: .75rem; }
+.preview[data-chat] details.editorSection > summary {
+  display: list-item;
+  cursor: pointer;
+  color: #d5e8f8;
+  font-weight: 650;
+}
+.preview[data-chat] details.editorSection[open] > summary { margin-bottom: .7rem; }

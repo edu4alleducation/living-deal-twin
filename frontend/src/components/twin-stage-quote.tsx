@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
-import { createPortal } from "react-dom";
+import { GuidedDealReply } from "./guided-deal-reply";
 
 import { Dropdown } from "./dropdown";
 import { Button, Icon } from "./ui";
@@ -36,7 +36,8 @@ export type TwinQuoteStageProps = {
   onChanged: (data: Delivery) => void;
   onProceed: () => void;
   onAskAgent: () => void;
-  chatActions?: HTMLElement | null;
+  guided?: boolean;
+  onShowReply?: () => void;
   chatPreview?: { revision: number; language: string };
   onPreviewGenerated?: () => void;
 };
@@ -233,7 +234,7 @@ function ApprovedSummary({ records, external, approvedAt, buyerConfirmed, onCrea
   </section>;
 }
 
-export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, chatActions, chatPreview, onPreviewGenerated }: TwinQuoteStageProps) {
+export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, guided, onShowReply, chatPreview, onPreviewGenerated }: TwinQuoteStageProps) {
   const inputId = useId();
   const [localData, setLocalData] = useState<Delivery | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
@@ -493,6 +494,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     try {
       await persistDraft();
       setDraftStatus("草稿已保存");
+      onShowReply?.();
     } catch (reason) {
       setError(apiMessage(reason, "暂时无法保存报价草稿，请重试。"));
     } finally {
@@ -505,6 +507,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     if (freightWarning) {
       setShowFreightWarning(true);
       setTermsEditable(true);
+      onShowReply?.();
       return;
     }
     setShowFreightWarning(false);
@@ -520,7 +523,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
       setPreviewKeyValue(JSON.stringify({ terms: inputTerms(saved.draft ? cloneTerms(saved.draft.terms) : currentTerms), language }));
       setPreviewState("ready");
       setTermsEditable(false);
-      if (deliberate) onPreviewGenerated?.();
+      if (deliberate) { onPreviewGenerated?.(); onShowReply?.(); }
       try {
         window.sessionStorage.setItem(previewStorageKey, `${saved.base_revision}:${language}`);
       } catch { /* the current preview remains available */ }
@@ -534,6 +537,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
 
   function editTerms() {
     setTermsEditable(true);
+    onShowReply?.();
     try { window.sessionStorage.removeItem(previewStorageKey); } catch { /* only the current view needs to unlock */ }
   }
 
@@ -605,29 +609,38 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || draftStatus}</span>
     <div className={styles.actionRow}>
       {termsEditable && <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!currentTerms || busy || (!dirty && Boolean(offer?.draft))} onClick={() => void saveDraft()}>保存草稿</Button>}
-      {chatActions && !termsEditable && <Button type="button" tone="quiet" disabled={busy || previewState === "loading"} onClick={editTerms}>编辑报价</Button>}
-      {chatActions && approvalReady && <Button type="button" tone="quiet" disabled={busy} onClick={() => void generatePreview()}>重新生成</Button>}
+      {guided && !termsEditable && <Button type="button" tone="quiet" disabled={busy || previewState === "loading"} onClick={editTerms}>编辑报价</Button>}
+      {guided && approvalReady && <Button type="button" tone="quiet" disabled={busy} onClick={() => void generatePreview()}>重新生成</Button>}
       {approvalReady
         ? <Button type="button" className={handoverStyles.handover} disabled={busy} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
-        : <Button type="button" className={handoverStyles.handover} disabled={!currentTerms || busy || previewState === "loading"} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : "生成预览"}</Button>}
+        : <Button type="button" className={handoverStyles.handover} disabled={!currentTerms || busy || previewState === "loading"} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : guided ? "保存并生成报价" : "生成预览"}</Button>}
     </div>
   </footer>;
 
-  return <section className={styles.preview} data-chat={Boolean(chatActions) || undefined} aria-label="我方报价">
-    <header className={styles.header}>
+  const draftPreview = <PreviewPanel languages={termsEditable ? [] : currentTerms?.languages ?? []} selectedLanguage={currentLanguage}
+    preview={preview} previewState={previewState} previewError={previewError}
+    previewIsCurrent={Boolean(preview) && previewKeyValue === currentPreviewKey} freightWarning={showFreightWarning ? freightWarning : undefined}
+    downloadUrl={approvalReady ? preview?.pdf : undefined}
+    onSelectLanguage={language => { void generatePreview(language, false); }}
+    onRetry={() => void generatePreview()} />;
+  const reviewing = Boolean(guided && !termsEditable);
+  const Section = guided ? "details" : "section";
+  const Heading = guided ? "summary" : "header";
+  const screen = <section className={styles.preview} data-chat={Boolean(guided) || undefined} aria-label="我方报价">
+    {!guided && <header className={styles.header}>
       <div className={styles.headerCopy}><h2>我方报价</h2>{editing && canReviseQuote && <p>核对价格和条款，预览 PDF 后批准报价。</p>}</div>
-      {!chatActions && <div className={styles.assistCluster}>
+      <div className={styles.assistCluster}>
         <span className={styles.assistDog}><TwinDog onOpenChat={onAskAgent} /></span>
         <button type="button" className={styles.chatBubble} onClick={onAskAgent}><Icon name="message" size={14} />让知球协助</button>
-      </div>}
-    </header>
+      </div>
+    </header>}
 
     {editing && canReviseQuote ? <>
       <div className={styles.layout}>
-        <section className={styles.editorPanel} aria-label="报价编辑器">
+        {!reviewing && <section className={styles.editorPanel} aria-label="报价编辑器">
           <div className={styles.editorScroll}>
             <PartySummary buyer={offer?.buyer ?? ""} seller={offer?.seller ?? deal.manufacturer.legal_name}
-              onEdit={termsEditable || chatActions ? undefined : editTerms} busy={busy || previewState === "loading"} />
+              onEdit={termsEditable || guided ? undefined : editTerms} busy={busy || previewState === "loading"} />
 
             {loading && !currentTerms ? <div className={styles.previewEmpty}><strong>正在读取报价设置…</strong></div> : null}
             {currentTerms ? <fieldset className={styles.editorFields} disabled={busy || !termsEditable} aria-label="报价设置">
@@ -664,8 +677,8 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
                 <div className={styles.productFooter}><strong className={styles.totalInline}>未税合计 {formatMoney(totalAmount(currentTerms), currentTerms.currency)}</strong></div>
               </section>
 
-              <section className={styles.editorSection} aria-labelledby={`${inputId}-business`}>
-                <header className={styles.sectionHeader}><div><h3 id={`${inputId}-business`}>交付与付款</h3></div></header>
+              <Section className={styles.editorSection} aria-labelledby={`${inputId}-business`}>
+                <Heading className={styles.sectionHeader}><span id={`${inputId}-business`}>交付与付款</span></Heading>
                 <div className={styles.termGrid}>
                   <label className={styles.field}><span>贸易术语</span><select value={currentTerms.delivery_term} onChange={event => patchTerms({ delivery_term: event.target.value as Terms["delivery_term"] })}>{DELIVERY_TERMS.map(term => <option key={term}>{term}</option>)}</select></label>
                   <label className={styles.field}><span>交货地点</span><input value={currentTerms.delivery_place} onChange={event => patchTerms({ delivery_place: event.target.value })} /></label>
@@ -673,15 +686,16 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
                   <label className={styles.field}><span>预付比例（%）</span><input type="number" min={0} max={100} value={currentTerms.deposit_percent} onChange={event => patchTerms({ deposit_percent: Math.min(100, Math.max(0, Number(event.target.value) || 0)) })} /></label>
                   <label className={styles.field}><span>余款支付条件</span><select value={currentTerms.balance_due} onChange={event => patchTerms({ balance_due: event.target.value as Terms["balance_due"] })}><option value="factory_inspection">出厂验收后、发运前</option><option value="shipment_documents">凭约定装运单证</option></select></label>
                 </div>
-              </section>
+              </Section>
 
-              <section className={styles.editorSection} aria-label="报价运费">
+              <Section className={styles.editorSection} aria-label="报价运费" open={guided && Boolean(currentTerms.freight) ? true : undefined}>
+                {guided && <summary className={styles.sectionHeader}>报价运费{!currentTerms.freight && " · 选填"}</summary>}
                 <QuoteFreightEditor freight={currentTerms.freight} currency={currentTerms.currency}
                   onChange={freight => patchTerms({ freight })} />
-              </section>
+              </Section>
 
-              <section className={styles.editorSection} aria-labelledby={`${inputId}-language`}>
-                <header className={styles.sectionHeader}><div><h3 id={`${inputId}-language`}>报价语言</h3></div></header>
+              <Section className={styles.editorSection} aria-labelledby={`${inputId}-language`}>
+                <Heading className={styles.sectionHeader}><span id={`${inputId}-language`}>报价语言{guided && "与备注"}</span></Heading>
                 <div className={styles.languageRow}>
                   {currentTerms.languages.map(language => <span key={language} className={styles.languageChip}>
                     <span>{languageLabel(language)}</span>
@@ -698,20 +712,14 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
                     {currentTerms.languages.map(language => <label key={language} className={styles.field}><span>{languageLabel(language)}备注</span><textarea rows={2} maxLength={700} value={currentTerms.notes[language] ?? ""} onChange={event => patchTerms({ notes: { ...currentTerms.notes, [language]: event.target.value } })} /></label>)}
                   </div>
                 </details>
-              </section>
+              </Section>
             </fieldset> : null}
           </div>
-        </section>
-
-        <PreviewPanel languages={termsEditable ? [] : currentTerms?.languages ?? []} selectedLanguage={currentLanguage}
-          preview={preview} previewState={previewState} previewError={previewError}
-          previewIsCurrent={previewKeyValue === currentPreviewKey} freightWarning={showFreightWarning ? freightWarning : undefined}
-          downloadUrl={approvalReady ? preview?.pdf : undefined}
-          onSelectLanguage={language => { void generatePreview(language, false); }}
-          onRetry={() => void generatePreview()} />
+        </section>}
+        {(!guided || reviewing || showFreightWarning || previewState === "error" || previewState === "loading") && draftPreview}
       </div>
 
-      {chatActions ? createPortal(actions, chatActions) : actions}
+      {actions}
     </> : hasApprovedQuote ? <>
       <div className={styles.layout} data-approved={approvedDocumentId ? true : undefined}>
         <ApprovedSummary records={records} external={external} approvedAt={liveData.record.quote?.at}
@@ -727,4 +735,14 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
       </div>
     </> : <p className={styles.footerStatus} role={error ? "alert" : undefined}>{error || (loading ? "正在读取报价设置…" : "报价尚未准备好。")}</p>}
   </section>;
+  if (!guided) return screen;
+
+  return <GuidedDealReply
+    title={editing && canReviseQuote ? reviewing ? "报价已生成，请核对" : "一起核对报价信息" : "这是已批准的报价"}
+    guidance={editing && canReviseQuote ? reviewing
+      ? "可切换语言核对 PDF，编辑或重新生成。确认金额和条款后再批准。"
+      : "我带入了商机和产品目录中可用的资料。请核对产品、数量、单价、交付和付款。需要单列运费时，可展开报价运费。"
+      : "可以切换语言查看原文并下载 PDF。"}>
+    {screen}
+  </GuidedDealReply>;
 }

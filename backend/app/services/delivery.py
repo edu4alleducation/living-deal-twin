@@ -1083,7 +1083,8 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
     ))
     if kind in {"delivery.quotation_checks_verified", "delivery.quote_approved", "delivery.sales_quote_issued",
                 "delivery.buyer_confirmed", "delivery.inputs_updated",
-                "delivery.actual_recorded", "delivery.completed"}:
+                "delivery.actual_recorded", "delivery.completed", "delivery.sales_quote_drafted",
+                "delivery.inspection_checklist_saved", "delivery.dispatch_preparation_saved", "delivery.dispatch_documents_issued"}:
         from app.db.conversations import Conversation, ConversationMessage
 
         thread = db.scalar(select(Conversation.id).where(
@@ -1097,6 +1098,10 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                 "delivery.buyer_confirmed": "已登记买方接受。请填写验收与运输信息，安排交付。",
                 "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
                 "delivery.actual_recorded": "实际交付进度已记录。",
+                "delivery.sales_quote_drafted": "报价草稿已保存。可以继续核对，确认后生成 PDF。",
+                "delivery.inspection_checklist_saved": "验收清单已保存。验收结束后，可以记录实际结果。",
+                "delivery.dispatch_preparation_saved": "本批发运资料已保存。核对包装和货物信息后，可生成单据。",
+                "delivery.dispatch_documents_issued": "本批商业发票与装箱单已生成。可以在发运单据中查看并下载。",
                 "delivery.completed": (
                     "已核对签收单并完成交付。"
                     if isinstance(receipt, CompletionReceipt) and receipt.document_id
@@ -1106,18 +1111,22 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
             if kind in {"delivery.buyer_confirmed", "delivery.inputs_updated"} and receipt.text:
                 message = f"{message}\n{receipt.text}"
             if kind == "delivery.actual_recorded" and chat_details:
-                message = f"{message}\n{chat_details['actual_summary']}"
+                message = f"{chat_details['actual_summary']}。{chat_details.get('follow_up', '')}"
             stage = (
-                "quote" if kind == "delivery.quotation_checks_verified" else
+                "quote" if kind in {"delivery.quotation_checks_verified", "delivery.sales_quote_drafted"} else
                 "buyer" if kind in {"delivery.quote_approved", "delivery.sales_quote_issued"} else "delivery"
             )
+            release = (chat_details or {}).get("release_number")
+            chat_url = f"/?deal={deal.id}&stage={stage}"
+            if release:
+                chat_url += f"&release={release}"
             db.add(ConversationMessage(
                 conversation_id=thread, role="assistant", content=message,
                 request_key=f"web:delivery:{deal.revision}:{kind}",
                 details={
-                    "revision": deal.revision,
+                    "revision": deal.revision, "workflow_step": stage,
                     **({"delivery_event": "buyer_confirmed"} if kind == "delivery.buyer_confirmed" else {}),
-                    "sources": [{"label": "打开商机流程", "url": f"/?deal={deal.id}&stage={stage}"}],
+                    "sources": [{"label": "打开商机对话", "url": chat_url}],
                 },
             ))
     db.flush()

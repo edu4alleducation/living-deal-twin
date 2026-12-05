@@ -571,7 +571,8 @@ test("reuploading selects the existing acceptance PDF and refreshes the date for
   await expect(dateField).toHaveValue("2026-12-05");
 });
 
-test("deal chat guides verification, previews and regenerates quotes, and opens buyer proof and delivery in place", async ({ page }) => {
+for (const withFreight of [false, true]) {
+test(`deal chat guides verification through completion ${withFreight ? "with freight" : "without freight"}`, async ({ page }) => {
   const { deal, delivery } = await scenario(page, "quotation");
   delivery.blockers = [];
   delivery.screening_hold = false;
@@ -607,7 +608,10 @@ test("deal chat guides verification, previews and regenerates quotes, and opens 
   await page.route(`**/deals/${dealId}/seller-quote`, route => {
     if (route.request().method() === "PUT") {
       advance();
-      offer.draft = { terms: route.request().postDataJSON().terms, catalogue_revision: "current" };
+      const updated = route.request().postDataJSON().terms;
+      if (withFreight) expect(updated.freight).toMatchObject({ selected: 0, charge: "1850" });
+      else expect(updated.freight).toBeNull();
+      offer.draft = { terms: updated, catalogue_revision: "current" };
     }
     return route.fulfill({ json: offer });
   });
@@ -678,30 +682,48 @@ test("deal chat guides verification, previews and regenerates quotes, and opens 
   });
   await page.goto(`/?deal=${dealId}`);
   const workflow = page.getByRole("region", { name: "对话中的商机流程" });
-  const footer = page.locator('[aria-label="当前阶段操作"]');
-  await expect(workflow.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
-  await footer.getByRole("button", { name: "确认核验，进入报价" }).click();
-  await footer.getByRole("button", { name: "生成预览", exact: true }).click();
+  const navigation = page.locator('[aria-label="商机对话导航"]');
+  await expect(workflow.getByRole("navigation", { name: "对话商机阶段" })).toHaveCount(0);
+  await workflow.getByRole("button", { name: "确认核验，进入报价" }).click();
+  await expect(workflow.getByRole("heading", { name: "一起核对报价信息" })).toBeVisible();
+  if (withFreight) {
+    await workflow.getByText("报价运费 · 选填", { exact: true }).click();
+    await workflow.getByRole("button", { name: "添加报价运费", exact: true }).click();
+    await workflow.getByRole("button", { name: "保存并生成报价" }).click();
+    await expect(workflow.getByText("请先核对报价运费", { exact: true })).toBeVisible();
+    expect(generations).toBe(0);
+    await workflow.getByRole("button", { name: "添加承运报价" }).click();
+    await workflow.getByLabel("承运方／服务").fill("Sea freight");
+    await workflow.getByLabel("运费成本（EUR）").fill("1600");
+    await workflow.getByLabel("预计运输天数").fill("42");
+    await workflow.getByLabel("承运报价有效至").fill("2099-12-20");
+    await workflow.getByRole("button", { name: "选择此方案" }).click();
+    await workflow.getByLabel("向买方收取的运费（EUR）").fill("1850");
+  }
+  await workflow.getByRole("button", { name: "保存并生成报价", exact: true }).click();
+  await expect(workflow.getByRole("heading", { name: "报价已生成，请核对" })).toBeVisible();
   await expect(workflow.getByRole("img", { name: "报价第 1 页" })).toBeVisible();
   await expect(page.getByText("已生成报价 PDF", { exact: true })).toBeVisible();
-  await footer.getByRole("button", { name: "重新生成", exact: true }).click();
+  await workflow.getByRole("button", { name: "重新生成", exact: true }).click();
   await expect(page.getByText("已重新生成报价 PDF", { exact: true })).toBeVisible();
   expect(generations).toBe(2);
   await page.reload();
   await expect(workflow.getByRole("img", { name: "报价第 1 页" })).toBeVisible();
   await expect(page.getByText("已重新生成报价 PDF", { exact: true })).toBeVisible();
   expect(generations).toBe(2);
-  await footer.getByRole("button", { name: "批准报价，进入买方确认" }).click();
-  await expect(footer.getByRole("button", { name: "确认接受，进入交付" })).toBeDisabled();
+  await workflow.getByRole("button", { name: "批准报价，进入买方确认" }).click();
+  await expect(workflow.getByRole("button", { name: "确认接受，进入交付" })).toBeDisabled();
   await workflow.getByLabel("上传接受确认文件", { exact: true }).setInputFiles({
     name: "chat-signed.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF"),
   });
   await expect(workflow.getByLabel("买方确认日期")).toHaveValue("2026-12-01");
-  await footer.getByRole("button", { name: "返回查看报价" }).click();
+  await expect(workflow.getByRole("heading", { name: "我读到了签署日期" })).toBeVisible();
+  await expect(navigation.getByRole("button", { name: "查看待处理" })).toBeVisible();
+  await navigation.getByRole("button", { name: "返回查看报价" }).click();
   await expect(workflow.getByRole("link", { name: "下载 PDF" })).toBeVisible();
-  await workflow.getByRole("button", { name: "买方确认", exact: true }).click();
+  await navigation.getByRole("button", { name: "回到当前步骤" }).click();
   await expect(workflow.getByText("chat-signed.pdf")).toBeVisible();
-  await footer.getByRole("button", { name: "确认接受，进入交付" }).click();
+  await workflow.getByRole("button", { name: "确认接受，进入交付" }).click();
   await expect(workflow.getByRole("heading", { name: "交付条件" })).toBeVisible();
   await workflow.getByLabel("买方到货期限").fill("2026-12-06T17:00");
   await workflow.getByLabel("预计运输时长").fill("24");
@@ -709,17 +731,18 @@ test("deal chat guides verification, previews and regenerates quotes, and opens 
   await workflow.getByLabel("验收时长").fill("120");
   await workflow.getByLabel("买方可验收开始").fill("2026-12-03T09:00");
   await workflow.getByLabel("买方可验收结束").fill("2026-12-03T11:00");
-  await footer.getByRole("button", { name: "预览安排" }).click();
-  await footer.getByRole("button", { name: "确认安排" }).click();
+  await workflow.getByRole("button", { name: "预览安排" }).click();
+  await workflow.getByRole("button", { name: "确认安排" }).click();
   for (const milestone of ["验收", "发运", "到货"]) {
-    await footer.getByRole("button", { name: `记录${milestone}结果` }).click();
-    const dialog = page.getByRole("dialog", { name: `记录${milestone}结果` });
-    if (milestone === "到货") await dialog.getByRole("checkbox").check();
-    await dialog.getByRole("button", { name: `保存${milestone}结果` }).click();
+    await workflow.getByRole("button", { name: `记录${milestone}结果` }).click();
+    const reply = page.getByRole("article", { name: `记录${milestone}结果`, exact: true });
+    if (milestone === "到货") await reply.getByRole("checkbox").check();
+    await reply.getByRole("button", { name: `保存${milestone}结果` }).click();
   }
-  await footer.getByRole("button", { name: "完成交付" }).click();
-  await expect(workflow.getByText("交付已完成", { exact: true }).first()).toBeVisible();
+  await workflow.getByRole("button", { name: "完成交付" }).click();
+  await expect(workflow.getByRole("article", { name: "交付已完成", exact: true })).toBeVisible();
   await page.reload();
-  await expect(workflow.getByText("交付已完成", { exact: true }).first()).toBeVisible();
+  await expect(workflow.getByRole("article", { name: "交付已完成", exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`\\?deal=${dealId}$`));
 });
+}
