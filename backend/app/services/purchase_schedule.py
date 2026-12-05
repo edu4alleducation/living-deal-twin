@@ -6,6 +6,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 
 from app.db.models import DealEvent, Evidence, utc_now
+from app.services.rfq_delivery_timing import parse_buyer_delivery_timing
 
 MODEL = r"[A-Z][A-Z0-9.-]*\d[A-Z0-9.-]*"
 QUANTITY = r"(?P<quantity>[1-9]\d{0,6})"
@@ -90,9 +91,9 @@ def parse_purchase_lines(parsed) -> list[dict]:
 
 def record_purchase_schedule(db, deal, actor, source, parsed) -> None:
     lines = parse_purchase_lines(parsed)
-    if not lines:
+    timing = parse_buyer_delivery_timing(parsed)
+    if not lines and not timing:
         return
-    from app.db.models import DealEvent
 
     scope = (DealEvent.workspace_id == deal.workspace_id, DealEvent.deal_id == deal.id)
     sequence = (
@@ -127,9 +128,13 @@ def record_purchase_schedule(db, deal, actor, source, parsed) -> None:
             deal_id=deal.id,
             revision=deal.revision,
             sequence=sequence + 1,
-            kind="enquiry.purchase_schedule",
+            kind="enquiry.purchase_schedule" if lines else "enquiry.delivery_timing",
             actor_id=actor.user_id,
-            payload_json={"items": items, "summary": f"记录 {len(items)} 项采购明细。"},
+            payload_json={
+                "items": items,
+                "buyer_delivery_timing": timing,
+                "summary": f"记录 {len(items)} 项采购明细。" if lines else "记录询盘中的交付时间要求。",
+            },
             occurred_at=utc_now(),
         )
     )
@@ -142,6 +147,20 @@ def purchase_schedule_payload(deal):
             DealEvent.workspace_id == deal.workspace_id,
             DealEvent.deal_id == deal.id,
             DealEvent.kind == "enquiry.purchase_schedule",
+        )
+        .order_by(DealEvent.revision.desc(), DealEvent.sequence.desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+
+
+def buyer_delivery_timing_payload(deal):
+    return (
+        select(DealEvent.payload_json["buyer_delivery_timing"])
+        .where(
+            DealEvent.workspace_id == deal.workspace_id,
+            DealEvent.deal_id == deal.id,
+            DealEvent.kind.in_(("enquiry.purchase_schedule", "enquiry.delivery_timing")),
         )
         .order_by(DealEvent.revision.desc(), DealEvent.sequence.desc())
         .limit(1)

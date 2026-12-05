@@ -1,5 +1,6 @@
 from app.services.documents import parse_enquiry_pdf
 from app.services.purchase_schedule import parse_purchase_lines
+from app.services.rfq_delivery_timing import parse_buyer_delivery_timing
 from tests.test_feishu import _text_pdf
 
 
@@ -42,3 +43,29 @@ def test_three_column_german_and_hong_kong_purchase_tables():
     hk = _text_pdf(["Item", "Model", "Quantity", "Electric fire pump", "HL-F160", "2 sets"])
     assert parse_purchase_lines(parse_enquiry_pdf(german))[0]["model"] == "DT-96"
     assert parse_purchase_lines(parse_enquiry_pdf(hk))[0]["quantity"] == 2
+
+
+def test_buyer_schedule_extracts_only_explicit_zoned_rfq_times():
+    pdf = _text_pdf([
+        "Times are shown in Beijing time (UTC+08:00).",
+        "Buyer available for factory inspection",
+        "2026-12-07 15:00 to 16:30",
+        "Buyer delivery deadline",
+        "2026-12-09 17:00",
+        "Inspection duration: 200 minutes",
+        "Supplier dispatch: 2026-12-08 18:00",
+    ])
+    assert parse_buyer_delivery_timing(parse_enquiry_pdf(pdf)) == {
+        "due_at": "2026-12-09T17:00:00+08:00",
+        "buyer_available_from": "2026-12-07T15:00:00+08:00",
+        "buyer_available_until": "2026-12-07T16:30:00+08:00",
+    }
+
+
+def test_conflicting_deadlines_and_unzoned_windows_are_omitted():
+    pdf = _text_pdf([
+        "Buyer delivery deadline: 2026-12-09 17:00+08:00",
+        "Buyer delivery deadline: 2026-12-10 17:00+08:00",
+        "Buyer witness window: 2026-12-07 15:00 to 16:30",
+    ])
+    assert parse_buyer_delivery_timing(parse_enquiry_pdf(pdf)) == {}

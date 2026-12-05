@@ -2788,6 +2788,8 @@ export interface components {
         CompanyReviewInput: {
             /** Clear Fields */
             clear_fields?: ("company_name" | "jurisdiction" | "description" | "registration" | "address" | "market" | "language" | "industry" | "website" | "phone" | "email" | "product_model" | "product_name" | "capability" | "certificate" | "rated_flow" | "rated_head" | "rated_power" | "voltage" | "material")[];
+            /** Default Inspection Minutes */
+            default_inspection_minutes?: number | null;
             /** Description */
             description?: string | null;
             /** Fields */
@@ -3304,6 +3306,7 @@ export interface components {
              * @enum {string}
              */
             phase: "review" | "awaiting_buyer" | "ongoing" | "completed" | "rejected";
+            plan_defaults?: components["schemas"]["DeliveryPlanDefaults"] | null;
             /** Qa Owner */
             qa_owner?: string | null;
             record: components["schemas"]["DeliveryRecord"];
@@ -3380,6 +3383,17 @@ export interface components {
             test_minutes: number;
             /** Transit Minutes */
             transit_minutes?: number | null;
+        };
+        /** DeliveryPlanDefaults */
+        DeliveryPlanDefaults: {
+            /** Buyer Available From */
+            buyer_available_from?: string | null;
+            /** Buyer Available Until */
+            buyer_available_until?: string | null;
+            /** Due At */
+            due_at?: string | null;
+            /** Test Minutes */
+            test_minutes: number;
         };
         /** DeliveryPlanEdit */
         DeliveryPlanEdit: {
@@ -5020,6 +5034,8 @@ export interface components {
         };
         /** RecordSummary */
         RecordSummary: {
+            /** Default Inspection Minutes */
+            default_inspection_minutes?: number | null;
             /** Description */
             description?: string | null;
             /** Fields */

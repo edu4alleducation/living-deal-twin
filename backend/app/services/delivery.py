@@ -425,6 +425,13 @@ class TradeReviewItem(StrictModel):
     filename: str | None = None
 
 
+class DeliveryPlanDefaults(StrictModel):
+    test_minutes: int
+    due_at: AwareDatetime | None = None
+    buyer_available_from: AwareDatetime | None = None
+    buyer_available_until: AwareDatetime | None = None
+
+
 class DeliveryCase(StrictModel):
     revision: int
     phase: Literal["review", "awaiting_buyer", "ongoing", "completed", "rejected"]
@@ -440,6 +447,7 @@ class DeliveryCase(StrictModel):
     trade_reviews: list[TradeReviewItem] = Field(default_factory=list)
     trade_reviewer_id: UUID | None = None
     qa_owner: str | None = None
+    plan_defaults: DeliveryPlanDefaults | None = None
 
 
 class RecoveryWindow(StrictModel):
@@ -1147,6 +1155,24 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
     db.flush()
 
 
+def delivery_plan_defaults(db: Session, deal: Deal, record: DeliveryRecord) -> DeliveryPlanDefaults | None:
+    if not record.order or (all(release.inputs is not None for release in record.releases)
+                            if record.releases else record.inputs is not None):
+        return None
+    from app.services.purchase_schedule import buyer_delivery_timing_payload
+    from app.services.workspace_records import RECORDS, inspection_minutes
+
+    settings = Workspace.setup[RECORDS][str(deal.manufacturer_company_id)]
+    timing = buyer_delivery_timing_payload(deal)
+    company, buyer = db.execute(
+        select(settings, timing).where(Workspace.id == deal.workspace_id)
+    ).one()
+    return DeliveryPlanDefaults(
+        test_minutes=inspection_minutes(company),
+        **(buyer if isinstance(buyer, dict) and not record.releases else {}),
+    )
+
+
 def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> DeliveryCase:
     from app.services.trade_review import review_items
 
@@ -1231,6 +1257,7 @@ def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> Deliv
         waivable_risks=waivable,
         trade_reviews=review_items(db, deal, current_findings=current_findings),
         trade_reviewer_id=owners.get("compliance", (None, None))[0],
+        plan_defaults=delivery_plan_defaults(db, deal, record),
         qa_owner=owners.get("qa", (None, None))[1]
         if (deal.workflow or {}).get("key") == "buyer_inspection" else None,
     )

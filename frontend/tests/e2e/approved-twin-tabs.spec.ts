@@ -710,6 +710,12 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
     expect(route.request().postDataJSON()).toMatchObject({ confirmation_document_id: proofId, accepted_on: "2026-12-01" });
     advance();
     delivery.phase = "ongoing";
+    delivery.plan_defaults = {
+      test_minutes: withFreight ? 90 : 60,
+      due_at: at(6, "17:00"),
+      buyer_available_from: at(3, "09:00"),
+      buyer_available_until: at(3, "11:00"),
+    };
     delivery.record.order = { ...receipt(1, "13:00", "已接受"), confirmation_document_id: proofId,
       accepted_on: "2026-12-01", quotation_document_id: "issued-quote-en" };
     if (withFreight) items.push({ position: items.length + 1, role: "assistant", channel: "web",
@@ -788,7 +794,10 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
   await expect(workflow.getByText("chat-signed.pdf")).toBeVisible();
   await workflow.getByRole("button", { name: "确认接受，进入交付" }).click();
   await expect(workflow.getByRole("heading", { name: "交付条件" })).toBeVisible();
-  await workflow.getByLabel("买方到货期限").fill("2026-12-06T17:00");
+  await expect(workflow.getByLabel("验收时长")).toHaveValue(withFreight ? "90" : "60");
+  await expect(workflow.getByLabel("买方到货期限")).toHaveValue("2026-12-06T17:00");
+  await expect(workflow.getByLabel("买方可验收开始")).toHaveValue("2026-12-03T09:00");
+  await expect(workflow.getByLabel("买方可验收结束")).toHaveValue("2026-12-03T11:00");
   await workflow.getByLabel("预计运输时长").fill("24");
   await workflow.getByLabel("我方最早可验收").fill("2026-12-03T08:30");
   await workflow.getByLabel("验收时长").fill("120");

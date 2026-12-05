@@ -28,7 +28,7 @@ const industries = [
 ];
 const profileFields = ["industry", "website", "phone", "email", "address", "registration"] as const;
 type ProfileField = (typeof profileFields)[number];
-type Draft = Record<ProfileField | "name" | "jurisdiction" | "description", string>;
+type Draft = Record<ProfileField | "name" | "jurisdiction" | "description" | "inspectionMinutes", string>;
 
 const countryCodes = Array.from({ length: 26 * 26 }, (_, index) => String.fromCharCode(
   65 + Math.floor(index / 26), 65 + index % 26,
@@ -50,6 +50,7 @@ function profileValues(manufacturer: CompanySummary, record?: WorkspaceRecord): 
     name: record?.name ?? manufacturer.legal_name,
     description: record ? record.description ?? "" : manufacturer.description ?? "",
     jurisdiction: record ? record.jurisdiction ?? "" : manufacturer.jurisdiction ?? "",
+    inspectionMinutes: String(record?.default_inspection_minutes ?? 60),
   };
 }
 
@@ -123,6 +124,8 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved, sho
         ...(draft.description.trim() !== initial.description.trim() ? { description: draft.description.trim() || null } : {}),
         fields,
         clear_fields: clearFields,
+        ...(draft.inspectionMinutes !== initial.inspectionMinutes
+          ? { default_inspection_minutes: Number(draft.inspectionMinutes) } : {}),
         file_ids: [],
         sources: [],
       });
@@ -248,6 +251,11 @@ export function OwnCompanyProfile({ manufacturer, company, canEdit, onSaved, sho
         <div className={styles.field}>
           <label htmlFor="company-registration">注册编号</label>
           {textField("registration", "注册编号")}
+        </div>
+        <div className={styles.field}>
+          <label htmlFor="company-inspection-minutes">默认验收时长（分钟）</label>
+          <input id="company-inspection-minutes" type="number" min={1} max={1440} step={1} required
+            value={values.inspectionMinutes} onChange={event => change("inspectionMinutes", event.target.value)} />
         </div>
       </fieldset>
       {company?.identifiers.length ? <IdentifierList identifiers={company.identifiers} /> : null}

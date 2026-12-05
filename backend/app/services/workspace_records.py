@@ -6,7 +6,7 @@ import unicodedata
 from typing import Annotated, Literal
 from uuid import UUID, uuid4
 
-from pydantic import Field, StringConstraints, model_validator
+from pydantic import Field, StrictInt, StringConstraints, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -45,6 +45,7 @@ FieldKey = Literal[
 ]
 FieldValue = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 RECORDS = "reviewed_records"
+DEFAULT_INSPECTION_MINUTES = 60
 COMPANY_DETAILS = {"registration", "address", "market", "language"}
 COMPANY_PROFILE_DETAILS = COMPANY_DETAILS | {"industry", "website", "phone", "email"}
 PRODUCT_DETAILS = {
@@ -83,6 +84,7 @@ class RecordSummary(StrictModel):
     fields: dict[str, str] = Field(default_factory=dict)
     sources: list[Citation] = Field(default_factory=list)
     files: list[RecordFile] = Field(default_factory=list)
+    default_inspection_minutes: int | None = None
 
 
 class RecordMatches(StrictModel):
@@ -109,6 +111,7 @@ class CompanyReviewInput(ReviewInput):
     description: FieldValue | None = None
     our_company: bool = False
     clear_fields: set[FieldKey] = Field(default_factory=set, max_length=8)
+    default_inspection_minutes: StrictInt | None = Field(default=None, ge=1, le=1440)
 
 
 class ProductReviewInput(ReviewInput):
@@ -122,6 +125,11 @@ def normalize(value: str) -> str:
 
 def registry_item(workspace: Workspace, record_id: UUID) -> dict:
     return (workspace.setup or {}).get(RECORDS, {}).get(str(record_id), {})
+
+
+def inspection_minutes(registry: dict | None) -> int:
+    value = (registry or {}).get("default_inspection_minutes")
+    return value if type(value) is int and 1 <= value <= 1440 else DEFAULT_INSPECTION_MINUTES
 
 
 def workspace_record(
@@ -152,6 +160,7 @@ def describe(workspace: Workspace, row: Company | Product) -> RecordSummary:
             name=row.legal_name,
             jurisdiction=row.jurisdiction,
             description=row.description,
+            default_inspection_minutes=inspection_minutes(registry) if row.is_our_company else None,
         )
     return RecordSummary(
         **shared,
@@ -224,6 +233,7 @@ def confirm(
 
     updates: dict[str, str | None] = dict(body.fields)
     cleared_fields = set()
+    inspection_default = old.get("default_inspection_minutes")
     if isinstance(body, CompanyReviewInput):
         jurisdiction = body.jurisdiction
         description = body.description
@@ -235,6 +245,10 @@ def confirm(
         own = row.is_our_company if isinstance(row, Company) else body.our_company
         if own and actor.role != "owner":
             raise APIError(403, "owner_required", "只有工作区所有者可以设置本公司资料。")
+        if "default_inspection_minutes" in body.model_fields_set:
+            if not own:
+                raise APIError(422, "invalid_record_fields", "默认验收时长仅可在本公司资料中设置。")
+            inspection_default = body.default_inspection_minutes
         if (body.fields.keys() | body.clear_fields) - COMPANY_PROFILE_DETAILS:
             raise APIError(422, "invalid_record_fields", "公司资料包含不适用的字段。")
         if body.fields.keys() & body.clear_fields:
@@ -351,6 +365,8 @@ def confirm(
         **setup.get(RECORDS, {}),
         str(row.id): {**registry, "fields": effective, "revision": revision + 1 if old else 1},
     }
+    if inspection_default is not None:
+        setup[RECORDS][str(row.id)]["default_inspection_minutes"] = inspection_default
     if body.id is not None and not old:
         setup[RECORDS][str(row.id)]["revision"] = 2
     workspace.setup = setup

@@ -1662,6 +1662,19 @@
             "type": "array",
             "uniqueItems": true
           },
+          "default_inspection_minutes": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Inspection Minutes"
+          },
           "description": {
             "anyOf": [
               {
@@ -3302,6 +3315,16 @@
             "title": "Phase",
             "type": "string"
           },
+          "plan_defaults": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeliveryPlanDefaults"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "qa_owner": {
             "anyOf": [
               {
@@ -3558,6 +3581,56 @@
           "freight"
         ],
         "title": "DeliveryInputs",
+        "type": "object"
+      },
+      "DeliveryPlanDefaults": {
+        "additionalProperties": false,
+        "properties": {
+          "buyer_available_from": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Available From"
+          },
+          "buyer_available_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Available Until"
+          },
+          "due_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due At"
+          },
+          "test_minutes": {
+            "title": "Test Minutes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "test_minutes"
+        ],
+        "title": "DeliveryPlanDefaults",
         "type": "object"
       },
       "DeliveryPlanEdit": {
@@ -8410,6 +8483,17 @@
       "RecordSummary": {
         "additionalProperties": false,
         "properties": {
+          "default_inspection_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Inspection Minutes"
+          },
           "description": {
             "anyOf": [
               {

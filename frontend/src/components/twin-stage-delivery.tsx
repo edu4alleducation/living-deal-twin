@@ -66,7 +66,7 @@ export type TwinDeliveryStageProps = {
 const EMPTY_VALUES: PlanValues = {
   readyAt: "",
   dueAt: "",
-  testMinutes: "",
+  testMinutes: "60",
   releaseMinutes: "0",
   buyerAvailableFrom: "",
   buyerAvailableUntil: "",
@@ -373,7 +373,14 @@ export function TwinDeliveryStage({
   const currentPlan = planForRelease(data?.record, activeRelease);
   const savedInputs = currentOrder?.record.inputs ?? currentPlan?.inputs ?? null;
   const releaseKey = activeRelease === undefined ? "single" : String(activeRelease);
-  const values = drafts[releaseKey] ?? planValuesFromInputs(savedInputs, currentOrder?.assignment?.freight);
+  const planDefaults = data?.plan_defaults;
+  const values = drafts[releaseKey] ?? (savedInputs ? planValuesFromInputs(savedInputs, currentOrder?.assignment?.freight) : {
+    ...EMPTY_VALUES,
+    testMinutes: String(planDefaults?.test_minutes ?? EMPTY_VALUES.testMinutes),
+    dueAt: localInput(planDefaults?.due_at),
+    buyerAvailableFrom: localInput(planDefaults?.buyer_available_from),
+    buyerAvailableUntil: localInput(planDefaults?.buyer_available_until),
+  });
   const hasSavedInputs = Boolean(savedInputs);
   const completed = Boolean(data?.phase === "completed" || deal.delivery_completed);
   const hasExecution = Boolean(currentPlan && (["inspection", "dispatch", "arrival"] as Milestone[]).some(stage => latestActual(currentPlan, stage) || currentPlan.actual_proposals?.[stage]?.length));
@@ -652,7 +659,7 @@ export function TwinDeliveryStage({
               <InputField label="买方到货期限" required><input type="datetime-local" required value={values.dueAt} disabled={!editable || planningBusy} onChange={event => updateValue("dueAt", event.target.value)} /></InputField>
               <InputField label="预计运输时长" required={!activeFreight.length}><div className={styles.inputWithUnit}><input type="number" min="0.0166666667" step="any" required={!activeFreight.length} value={values.transitHours} disabled={!editable || planningBusy} onChange={event => updateValue("transitHours", event.target.value)} /><span>小时</span></div></InputField>
               <InputField label="我方最早可验收" required><input type="datetime-local" required value={values.readyAt} disabled={!editable || planningBusy} onChange={event => updateValue("readyAt", event.target.value)} /></InputField>
-              <InputField label="验收时长" required><div className={styles.inputWithUnit}><input type="number" min="1" step="1" required value={values.testMinutes} disabled={!editable || planningBusy} onChange={event => updateValue("testMinutes", event.target.value)} /><span>分钟</span></div></InputField>
+              <InputField label="验收时长" required><div className={styles.inputWithUnit}><input type="number" min="1" max="1440" step="1" required value={values.testMinutes} disabled={!editable || planningBusy} onChange={event => updateValue("testMinutes", event.target.value)} /><span>分钟</span></div></InputField>
               <InputField label="买方可验收开始" required><input type="datetime-local" required value={values.buyerAvailableFrom} disabled={!editable || planningBusy} onChange={event => updateValue("buyerAvailableFrom", event.target.value)} /></InputField>
               <InputField label="买方可验收结束" required><input type="datetime-local" required value={values.buyerAvailableUntil} disabled={!editable || planningBusy} onChange={event => updateValue("buyerAvailableUntil", event.target.value)} /></InputField>
             </div>

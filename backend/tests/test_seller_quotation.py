@@ -56,6 +56,8 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
                 "Please quote 2 units of HL-F160 Electric vertical turbine fire pump assembly.",
                 "Delivery terms: DAP Meschede, Germany.",
                 "Include one Moxa AWK-1137C-EU bridge per pump.",
+                "Buyer delivery deadline: 2026-12-09 17:00+08:00",
+                "Buyer witness window: 2026-12-07 15:00+08:00 to 16:30",
             ]
         )
         source = db.get(Evidence, SYNTHETIC_EVIDENCE_ID)
@@ -174,6 +176,12 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
         },
     ).json()
     assert decision["phase"] == "ongoing"
+    assert decision["plan_defaults"] == {
+        "test_minutes": 60,
+        "due_at": "2026-12-09T17:00:00+08:00",
+        "buyer_available_from": "2026-12-07T15:00:00+08:00",
+        "buyer_available_until": "2026-12-07T16:30:00+08:00",
+    }
     assert decision["record"]["order"]["quotation_document_id"] in issue["documents"].values()
     assert call("GET", f"{DEAL_PATH}/documents/{saved_id}/file").content == saved_file
 

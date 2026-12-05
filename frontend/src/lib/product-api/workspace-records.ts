@@ -34,6 +34,7 @@ export type WorkspaceRecord = {
   fields: Record<string, string>;
   sources: RecordCitation[];
   files: RecordFile[];
+  default_inspection_minutes?: number | null;
 };
 
 export type RecordEdits = {
@@ -44,6 +45,7 @@ export type RecordEdits = {
   description?: string | null;
   our_company?: boolean;
   clear_fields?: string[];
+  default_inspection_minutes?: number;
   manufacturer_id?: string;
   sku?: string;
   fields: Record<string, string>;

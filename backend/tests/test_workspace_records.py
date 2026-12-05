@@ -95,9 +95,11 @@ def test_own_company_profile_persists_industries_and_clears_optional_details(web
     client, _, _, _, _ = webhooks
     company = client.get("/api/v1/knowledge").json()["manufacturer"]
     record = client.get(f"{PATH}/company/{company['id']}").json()
+    assert record["default_inspection_minutes"] == 60
     payload = {
         "id": record["id"], "revision": record["revision"], "name": record["name"],
         "jurisdiction": "CN",
+        "default_inspection_minutes": 75,
         "fields": {
             "industry": "消防设备\n工业机械",
             "website": "https://example.com",
@@ -107,17 +109,21 @@ def test_own_company_profile_persists_industries_and_clears_optional_details(web
     }
     result = client.post(f"{PATH}/company", json=payload)
     assert result.status_code == 200, result.text
+    assert result.json()["default_inspection_minutes"] == 75
     assert {
         key: result.json()["fields"][key] for key in payload["fields"]
     } == payload["fields"]
     payload.update(revision=result.json()["revision"], fields={}, clear_fields=["website"])
+    del payload["default_inspection_minutes"]
     cleared = client.post(f"{PATH}/company", json=payload)
     assert cleared.status_code == 200, cleared.text
     assert "website" not in cleared.json()["fields"]
+    assert cleared.json()["default_inspection_minutes"] == 75
     profile = client.get("/api/v1/knowledge").json()["manufacturer"]
     assert profile["jurisdiction"] == "CN"
     assert profile["profile_details"]["industry"]["value"] == "消防设备\n工业机械"
     assert "website" not in profile["profile_details"]
+    assert "default_inspection_minutes" not in profile
     payload.update(revision=cleared.json()["revision"], clear_fields=["industry"])
     cleared_industry = client.post(f"{PATH}/company", json=payload)
     assert cleared_industry.status_code == 200, cleared_industry.text
