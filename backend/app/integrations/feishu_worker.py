@@ -22,10 +22,12 @@ from app.services.product_documents import reassess_catalog_jobs
 from app.services.screening_retry import process_one as process_screening_retry
 
 
-def _process_retries(session, settings, provider) -> bool:
-    screening = process_screening_retry(session, provider)
-    compliance = process_compliance_retry(session, provider)
-    return screening or compliance
+def _process_screening(session, settings, provider) -> bool:
+    return process_screening_retry(session, provider)
+
+
+def _process_compliance(session, settings, provider) -> bool:
+    return process_compliance_retry(session, provider)
 
 
 def _process_lane(settings, process) -> bool:
@@ -39,7 +41,7 @@ def main() -> None:
     args = parser.parse_args()
     settings = get_settings()
     next_escalation = 0.0
-    lanes = (process_evidence, process_chat, _process_retries)
+    lanes = (process_evidence, process_chat, _process_screening, _process_compliance)
     executor = ThreadPoolExecutor(max_workers=len(lanes), thread_name_prefix="feishu-assistant")
     pending = {}
     try:

@@ -20,7 +20,7 @@ export function chatWorkflowStage(value: string | null): ChatWorkflowStage | und
   return value === "verification" || value === "quote" || value === "buyer" || value === "delivery" ? value : undefined;
 }
 
-export function DealChatWorkflow({ dealId, state, footer, initialStage, initialRelease, preview, incomingProof, onChange, onShowReply, onSelectRelease }: {
+export function DealChatWorkflow({ dealId, state, footer, initialStage, initialRelease, preview, incomingProof, onChange, onShowReply, onShowVerification, onSelectRelease }: {
   dealId: string;
   state: ReturnType<typeof useDeliveryCase>;
   footer: HTMLSpanElement;
@@ -30,6 +30,7 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, initialR
   incomingProof?: { id: string; acceptedOn: string | null };
   onChange: () => void;
   onShowReply: () => void;
+  onShowVerification: () => void;
   onSelectRelease: (release: number) => void;
 }) {
   const { session } = useSession();
@@ -47,12 +48,15 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, initialR
     || stage === "buyer" && buyerReached || stage === "delivery" && delivered;
   const stage = requestedStage && reached(requestedStage) ? requestedStage : current;
   const loaded = Boolean(data && deal);
-  useEffect(() => {
-    if (loaded) onShowReply();
-  }, [stage, data?.phase, loaded, onShowReply]);
   const { schedule, setSchedule, error: scheduleError, retry } = useSchedule(stage === "delivery" && Boolean(data));
   const canWrite = Boolean(session?.capabilities.includes("deal_write") && deal?.status === "active");
   const canWriteCommercial = canWrite && !delivered && !data?.blockers.length && data?.phase !== "rejected";
+  const canConfirmVerification = canWriteCommercial && !data?.screening_hold && !quoteReached;
+  useEffect(() => {
+    if (!loaded) return;
+    if (stage === "verification" && !canConfirmVerification) onShowVerification();
+    else onShowReply();
+  }, [stage, data?.phase, loaded, canConfirmVerification, onShowReply, onShowVerification]);
 
   useEffect(() => {
     let current = true;
@@ -88,10 +92,9 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, initialR
   const navigate = (target?: ChatWorkflowStage) => setRequestedStage(target);
 
   return <section className={styles.workflowCard} aria-label="对话中的商机流程">
-    {stage === "verification" && <GuidedDealReply title="核验与证据"
-      guidance={quoteReached ? "核验结果已记录，可以继续查看当前商机进度。" : data.blockers.length || data.screening_hold
-        ? "请先核对对话中列出的待处理事项。核验完成后，我会带你准备报价。" : "必要核验已完成。请核对结论，确认后我会带入已核对的资料来准备报价。"}>
-      {canWriteCommercial && !data.screening_hold && !quoteReached && <div className={styles.guidedActions}>
+    {stage === "verification" && (canConfirmVerification || error) && <GuidedDealReply title="核验已完成，请确认"
+      guidance="请核对结论。确认后，我会用已核对的资料准备报价。">
+      {canConfirmVerification && <div className={styles.guidedActions}>
         <Button type="button" disabled={busy} onClick={() => void verify()}>确认核验，进入报价</Button>
       </div>}
       {error && <p role="alert">{error}</p>}

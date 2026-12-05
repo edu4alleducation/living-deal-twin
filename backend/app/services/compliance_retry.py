@@ -1,5 +1,6 @@
 """Resume interrupted Zhihu compliance research across deal intake channels."""
 
+import logging
 from datetime import datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -18,7 +19,8 @@ from app.services.enquiry_intake import reassess_deal_rules
 from app.services.purchase_scope_revision import _current_schedule
 
 KIND = "compliance_research_retry"
-BACKOFF = (60, 300, 1800, 7200)
+BACKOFF = (10, 60, 300, 1800)
+logger = logging.getLogger(__name__)
 
 
 def _coverage(db: Session, deal: Deal) -> Finding | None:
@@ -31,8 +33,7 @@ def _coverage(db: Session, deal: Deal) -> Finding | None:
 def _existing_job():
     return select(CaseJob.id).where(
         CaseJob.workspace_id == Deal.workspace_id, CaseJob.deal_id == Deal.id, CaseJob.kind == KIND,
-        or_(CaseJob.status == "queued", CaseJob.request_key.is_(None),
-            CaseJob.request_key == func.replace(cast(Finding.id, String), "-", "")),
+        CaseJob.status == "queued",
     ).exists()
 
 
@@ -47,13 +48,21 @@ def _enqueue(
     coverage = _coverage(db, deal)
     if not coverage or coverage.status != "unresolved":
         return False
-    existing = db.scalar(select(CaseJob.id).where(
+    existing = db.scalars(select(CaseJob).where(
         CaseJob.workspace_id == deal.workspace_id, CaseJob.deal_id == deal.id, CaseJob.kind == KIND,
-        or_(CaseJob.status == "queued", CaseJob.request_key.is_(None),
+        or_(CaseJob.status == "queued",
             CaseJob.request_key == coverage.id.hex),
-    ).limit(1))
-    if existing:
+    ).order_by((CaseJob.status == "queued").desc(), CaseJob.created_at.desc(), CaseJob.id)).first()
+    if existing and existing.status == "queued":
         return False
+    if existing:
+        # Reopen jobs that hit the former limit, retaining their original RFQ.
+        # The worker checks the provider cooldown again before making any request.
+        payload = existing.result_payload or {}
+        existing.status = "queued"
+        existing.result_payload = {**payload, "attempts": payload.get("attempts", 0),
+                                   "next_at": (ready_at or utc_now()).isoformat()}
+        return True
     schedule = _current_schedule(db, deal)
     db.add(CaseJob(
         id=uuid4(), workspace_id=deal.workspace_id, deal_id=deal.id, actor_id=user_id,
@@ -99,7 +108,7 @@ def _enquiry_text(db: Session, provider: ProviderClient, deal: Deal, job: CaseJo
     file = db.get(WorkspaceFile, job.related_document_id) if job.related_document_id else None
     if (
         file and file.workspace_id == deal.workspace_id and file.digest == job.input_digest
-        and job.result_payload["schedule_id"] == (str(schedule.id) if schedule else None)
+        and (job.result_payload or {}).get("schedule_id") == (str(schedule.id) if schedule else None)
     ):
         return parse_enquiry_pdf(file.data).passage or deal.title
 
@@ -188,6 +197,8 @@ def process_one(db: Session, provider: ProviderClient) -> bool:
     cooldowns = [provider.zhihu_retry_at(name) for name in ("zhihu_search", "zhida_openai")]
     if cooldown := max((value for value in cooldowns if value is not None), default=None):
         job.result_payload = {**payload, "next_at": (cooldown + timedelta(seconds=5)).isoformat()}
+        logger.warning("Zhihu compliance retry for deal %s deferred by provider cooldown until %s.",
+                       deal.id, cooldown.isoformat())
         db.commit()
         return True
 
@@ -199,14 +210,13 @@ def process_one(db: Session, provider: ProviderClient) -> bool:
     delay = timedelta(seconds=BACKOFF[min(attempts, len(BACKOFF) - 1)])
     cooldowns = [provider.zhihu_retry_at(name) for name in ("zhihu_search", "zhida_openai")]
     cooldown = max((value + timedelta(seconds=5) for value in cooldowns if value), default=now)
-    if refreshed:
-        job.request_key = refreshed.id.hex
     if refreshed and refreshed.status == "met":
         job.status = "completed"
-    elif attempts >= len(BACKOFF):
-        job.status = "failed"
     job.result_payload = {**payload, "attempts": attempts,
                           "next_at": max(utc_now() + delay, cooldown).isoformat()}
+    if job.status == "queued":
+        logger.warning("Zhihu compliance retry %d for deal %s incomplete; next attempt at %s.",
+                       attempts, deal.id, job.result_payload["next_at"])
     if changed:
         deal.revision += 1
         deal.updated_at = utc_now()

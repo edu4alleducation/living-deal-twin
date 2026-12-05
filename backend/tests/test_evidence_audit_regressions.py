@@ -963,7 +963,9 @@ def test_latest_deal_checklist_tracks_current_state_without_a_new_message(webhoo
     assert reply["details"]["checklist_revision"] == revision
     assert news in sections[verified]
     assert news not in sections[pending]
-    assert "知乎合规检索" not in sections and "Zhihu compliance search" not in sections
+    research = sections[original[2]["label"]]
+    assert ("会自动重试" if verified == "已核对" else "retry automatically") in research
+    assert "Search coverage was incomplete." not in sections.values()
     with sessions() as db:
         assert db.get(ConversationMessage, reply["position"]).details["sections"] == original
 
@@ -1892,7 +1894,7 @@ def test_existing_buyer_contact_news_only_blocks_when_relevant(webhooks, explana
 
 
 @pytest.mark.parametrize(("provider_status", "completed"), [("no_results", True), ("unavailable", False)])
-def test_checklist_keeps_search_coverage_in_the_deal_record(webhooks, provider_status, completed):
+def test_checklist_shows_search_coverage_as_a_separate_chat_section(webhooks, provider_status, completed):
     from app.integrations.compliance_library import research_coverage
     from app.integrations.feishu_workspace_answers import progress_checklist
 
@@ -1904,7 +1906,8 @@ def test_checklist_keeps_search_coverage_in_the_deal_record(webhooks, provider_s
         checklist = dict(progress_checklist(view))
 
     assert "知乎合规检索" not in checklist["已核对"]
-    assert "知乎合规检索" not in checklist
+    assert ("会自动重试" in checklist["知乎合规检索"]) is not completed
+    assert ("本次未返回结果" in checklist["知乎合规检索"]) is completed
     [coverage] = [item for item in view.packet.items if item.label == "知乎合规检索"]
     assert (coverage.status == "met") is completed
 
@@ -1969,6 +1972,76 @@ def test_compliance_retry_survives_cooldown_and_resumes_once(webhooks, monkeypat
         assert db.get(Deal, deal_id).revision == revision + 1
         assert not compliance_retry.process_one(db, Provider())
     assert calls == [deal_id]
+
+
+def test_compliance_retry_resumes_exhausted_jobs_and_stops_only_on_recovery(webhooks, monkeypatch):
+    from datetime import timedelta
+    from uuid import UUID
+
+    from app.db.conversations import ConversationMessage
+    from app.db.workflows import CaseJob
+    from app.integrations.compliance_library import RESEARCH_COVERAGE
+    from app.services import compliance_retry
+
+    client, *_, sessions = webhooks
+    now = utc_now()
+    calls = []
+    monkeypatch.setattr(compliance_retry, "utc_now", lambda: now)
+
+    class Provider:
+        def analysis_ready(self):
+            return True
+
+        def zhihu_retry_at(self, name):
+            return None
+
+    def reassess(db, deal, provider, **kwargs):
+        calls.append(deal.id)
+        if len(calls) < 3:
+            return False
+        coverage = compliance_retry._coverage(db, deal)
+        coverage.status = "met"
+        coverage.explanation = "知乎检索已完成，本次未返回结果。"
+        return True
+
+    monkeypatch.setattr(compliance_retry, "reassess_deal_rules", reassess)
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check(RESEARCH_COVERAGE, RESEARCH_COVERAGE, "unresolved", "Pending research"),
+        ])
+        assert compliance_retry._enqueue(db, ACTOR.user_id, deal, ready_at=now)
+        db.flush()
+        job = db.scalar(select(CaseJob).where(CaseJob.kind == compliance_retry.KIND))
+        job.status = "failed"
+        job.result_payload = {**job.result_payload, "attempts": 4}
+        job_id, deal_id = job.id, deal.id
+
+    route = "/api/v1/chat/conversations"
+    thread = UUID(client.post(route, json={"deal_id": str(deal_id)}).json()["id"])
+    with sessions.begin() as db:
+        db.add(ConversationMessage(
+            conversation_id=thread, role="assistant", content="报价前还有核验事项。",
+            request_key="retry-checklist", details={"sections": [
+                {"label": "已核对", "text": "已核对"},
+                {"label": "待处理", "text": "待处理"},
+            ]},
+        ))
+
+    def chat_status():
+        message = client.get(f"{route}/{thread}").json()["items"][-1]
+        return next(row["text"] for row in message["details"]["sections"] if row["label"] == "知乎合规检索")
+
+    assert "会自动重试" in chat_status()
+    for attempt in (5, 6, 7):
+        with sessions() as db:
+            assert compliance_retry.process_one(db, Provider())
+            [job] = db.scalars(select(CaseJob).where(CaseJob.kind == compliance_retry.KIND))
+            assert job.id == job_id and job.result_payload["attempts"] == attempt
+            assert job.status == ("completed" if attempt == 7 else "queued")
+            assert not compliance_retry.process_one(db, Provider())
+        now += timedelta(seconds=compliance_retry.BACKOFF[-1] + 1)
+    assert calls == [deal_id] * 3
+    assert "本次未返回结果" in chat_status()
 
 
 @pytest.mark.parametrize("source_kind", ["feishu_pdf", "feishu_purchase_schedule", "typed", "existing"])

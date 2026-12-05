@@ -348,6 +348,16 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       }
     });
   }, []);
+  const showVerification = useCallback(() => {
+    requestAnimationFrame(() => {
+      const transcript = history.current;
+      if (!transcript) return;
+      const checklists = transcript.querySelectorAll("[data-verification-checklist]");
+      const intro = transcript.querySelector("[data-verification-intro]");
+      const target = checklists.length > 1 ? checklists.item(checklists.length - 1) : intro ?? checklists.item(0);
+      if (target) transcript.scrollTop += target.getBoundingClientRect().top - transcript.getBoundingClientRect().top;
+    });
+  }, []);
   const workflowChanged = () => {
     if (threadId) void productApi.getConversation(threadId).then(result => {
       setFeed(current => {
@@ -716,8 +726,15 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const complianceDecision = session?.role === "owner" || session?.role === "editor"
     ? (id: string, decision: "accept" | "dismiss", reason?: string) => void reviewComplianceDiscovery(id, decision, reason)
     : undefined;
-  const discoveryChecklist = dealId ? visibleItems?.findLast(item =>
+  const verificationChecklists = dealId ? visibleItems?.filter(item =>
     item.role === "assistant" && typeof item.details?.checklist_revision === "number") : undefined;
+  const discoveryChecklist = verificationChecklists?.at(-1);
+  const verificationIntro = inlineWorkflow && <div className={styles.workflowCard} data-verification-intro>
+    <DealChatMascotSlot.Provider value={feed?.mascot_slot}>
+      <GuidedDealReply title="核验与证据" latest={false}
+        guidance="请核对下面的待处理事项。核验完成后，我会带你准备报价。" />
+    </DealChatMascotSlot.Provider>
+  </div>;
   const discoveryRevision = discoveryChecklist?.details?.checklist_revision;
   const candidates = delivery && (typeof discoveryRevision !== "number" || delivery.revision >= discoveryRevision)
     ? delivery.packet?.compliance_discoveries
@@ -810,7 +827,9 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const attachedProof = typeof item.details?.buyer_proof_document_id === "string" ? item.details.buyer_proof_document_id : null;
         return <Fragment key={item.position}>
         {historyAttachments(item.position)}
-        <article className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}>
+        {verificationChecklists?.[0] === item && verificationIntro}
+        <article className={`${styles.message} ${item.role === "user" ? styles.outgoing : ""}`}
+          data-verification-checklist={assistant && typeof item.details?.checklist_revision === "number" || undefined}>
           <MessageAuthor assistant={assistant} slot={feed.mascot_slot} deal={Boolean(dealId)} />
           <div className={item.role === "user" ? styles.mine : styles.reply}
             data-enquiry-created={assistant && item.details?.enquiry_created === true ? true : undefined}>
@@ -889,13 +908,15 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         </Fragment>;
       })}
       {historyAttachments()}
+      {!discoveryChecklist && delivery?.phase === "review" && !delivery.record.quotation_verified && verificationIntro}
       {!discoveryChecklist && pendingDiscoveries && <div className={styles.reply}>{pendingDiscoveries}</div>}
       {!stageReply && stageActions}
       <DealChatMascotSlot.Provider value={feed?.mascot_slot}>
         {inlineWorkflow && workflowFooter && dealId && <DealChatWorkflow dealId={dealId} state={deliveryState}
           footer={workflowFooter} initialStage={initialWorkflowStage} initialRelease={releaseNumber}
           onSelectRelease={selected => { request.current = null; setBatch({ initial: initialDeliveryRelease, selected }); }}
-          preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} onShowReply={showWorkflowReply} />}
+          preview={chatPreview} incomingProof={incomingProof} onChange={workflowChanged} onShowReply={showWorkflowReply}
+          onShowVerification={showVerification} />}
 
         {inlineWorkflow && selectedTaskPanel && <div className={styles.workflowCard}>
           <GuidedDealReply title="请处理这项核验">{selectedTaskPanel}</GuidedDealReply>

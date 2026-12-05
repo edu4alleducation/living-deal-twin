@@ -11,13 +11,14 @@ export function MessageAuthor({ assistant, slot, deal }: { assistant: boolean; s
   </div>;
 }
 
-export function GuidedDealReply({ title, guidance, children }: {
+export function GuidedDealReply({ title, guidance, children, latest = true }: {
   title: string;
   guidance?: string;
   children?: ReactNode;
+  latest?: boolean;
 }) {
   const slot = useContext(DealChatMascotSlot);
-  return <article className={styles.guidedReply} aria-label={title} data-guided-latest="true">
+  return <article className={styles.guidedReply} aria-label={title} data-guided-latest={latest || undefined}>
     <MessageAuthor assistant slot={slot} deal />
     <div className={styles.guidedBubble}>
       <h2>{title}</h2>

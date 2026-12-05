@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal
@@ -48,6 +49,8 @@ from app.services.mutations import lock_deal
 if TYPE_CHECKING:
     from app.integrations.feishu_workspace_answers import Source
     from app.services.delivery import DeliveryCase
+
+logger = logging.getLogger(__name__)
 
 SUPPLIER_EVIDENCE = "supplier_compliance_evidence"
 DISCOVERY_FOLLOWUP = "compliance_discovery_followup"
@@ -674,7 +677,11 @@ def catalogue_rule_checks(
 
 def research_coverage(searches: list[ProviderResult | None], decisions: list[str]) -> Check:
     successful = [item for item in searches if item and item.status in {"ok", "no_results"}]
-    if not successful or "unavailable" in decisions or len(successful) != len(searches):
+    incomplete = not successful or "unavailable" in decisions or len(successful) != len(searches)
+    if incomplete:
+        for item in searches:
+            if item and item.status not in {"ok", "no_results"}:
+                logger.warning("Zhihu compliance search: %s (%s)", item.status, item.message)
         message = "知乎合规检索覆盖不完整，仍待核对适用规则。"
     elif "reviewed" in decisions:
         message = "已核对本次知乎检索返回的资料。"
@@ -682,7 +689,7 @@ def research_coverage(searches: list[ProviderResult | None], decisions: list[str
         message = "知乎检索已完成，本次返回内容未形成可核对的新线索。"
     else:
         message = "知乎检索已完成，本次未返回结果。"
-    status = "unresolved" if not successful or "unavailable" in decisions or len(successful) != len(searches) else "met"
+    status = "unresolved" if incomplete else "met"
     return Check(RESEARCH_COVERAGE, RESEARCH_COVERAGE, status, message)
 
 
@@ -783,6 +790,7 @@ def suggest_uncovered_requirements(
     if not search or search.status != "ok" or not provider.analysis_ready():
         if evaluation is not None and search and search.status == "ok":
             evaluation.append("unavailable")
+            logger.warning("Zhihu compliance evidence analysis is unavailable with the current configuration.")
         return checks
     candidates = list({
         item.source_url: item for item in search.items if item.quote and _public_zhihu_url(item.source_url)
@@ -866,13 +874,16 @@ def suggest_uncovered_requirements(
             json.dumps(context, ensure_ascii=False),
         )
         suggestions = json.loads(_bare_json(raw))
-    except (UpstreamError, ValueError):
+    except (UpstreamError, ValueError) as error:
         if evaluation is not None:
             evaluation.append("unavailable")
+            logger.warning("Zhihu compliance evidence analysis failed: %s",
+                           error.message if isinstance(error, UpstreamError) else "invalid JSON")
         return checks
     if not isinstance(suggestions, list):
         if evaluation is not None:
             evaluation.append("unavailable")
+            logger.warning("Zhihu compliance evidence analysis returned a result in an unexpected format.")
         return checks
     additions: dict[str, list[ProviderItem]] = {}
     topics: set[str] = set()

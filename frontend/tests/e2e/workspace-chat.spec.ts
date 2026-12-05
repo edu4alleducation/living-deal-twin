@@ -822,11 +822,18 @@ test("pending discoveries refresh in an open deal chat without a new message", a
     role: "assistant", position: 1, content: "仍需核对进口资料。",
     details: {
       checklist_revision: 1, compliance_discoveries: [original],
-      sections: [{ label: "待处理", text: "• 进口合规" }],
+      sections: [{ label: "待处理", text: "• 进口合规" },
+        { label: "知乎合规检索", text: "本次检索尚未完成，知球会自动重试。" }],
     },
   }] };
   let revision = 1;
   let pending = [original];
+  await page.route("**/api/v1/session", async route => {
+    const session = await route.fetch();
+    await route.fulfill({ response: session, headers: {
+      ...session.headers(), "X-Data-Source": "backend",
+    } });
+  });
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
   await page.route(`**/api/v1/chat/conversations/${threadId}`, route => route.fulfill({ json: feed }));
   await page.route(`**/api/v1/deals/${dealId}/revision`, route => route.fulfill({ json: { revision } }));
@@ -836,6 +843,13 @@ test("pending discoveries refresh in an open deal chat without a new message", a
   }));
 
   await page.goto(`/?deal=${dealId}`);
+  const intro = page.getByRole("article", { name: "核验与证据", exact: true });
+  await expect(intro).toHaveCount(1);
+  expect(await intro.evaluate(node => {
+    const checklist = document.querySelector("[data-verification-checklist]");
+    return Boolean(checklist && (node.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING));
+  })).toBe(true);
+  await expect(page.getByText("本次检索尚未完成，知球会自动重试。", { exact: true })).toBeVisible();
   const discoveries = page.getByRole("region", { name: "待采纳" });
   await expect(discoveries.getByRole("link", { name: original.label })).toBeVisible();
   await expect(discoveries.getByRole("button", { name: "采纳", exact: true })).toBeEnabled();
@@ -843,9 +857,12 @@ test("pending discoveries refresh in an open deal chat without a new message", a
     response.url().endsWith(`/deals/${dealId}/delivery`) && response.ok());
   revision = 2;
   pending = [discovered];
+  feed.items[0].details.sections[1].text = "已核对本次知乎检索返回的资料。";
   await delivery;
   await expect(discoveries.getByRole("link", { name: discovered.label })).toBeVisible();
   await expect(discoveries.getByRole("link", { name: original.label })).toHaveCount(0);
+  await expect(page.getByText("已核对本次知乎检索返回的资料。", { exact: true })).toBeVisible();
+  await expect(intro).toHaveCount(1);
   await expect(discoveries.getByRole("button", { name: "采纳", exact: true })).toBeEnabled();
 
   revision = 3;
