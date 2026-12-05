@@ -2,7 +2,7 @@
 
 **知己知彼，出海有底**
 
-An evidence-backed overseas opportunity workspace built with Next.js and FastAPI. The frontend MVP includes Twins, shared company and product knowledge, and Feishu connection settings. The FastAPI backend supports case creation, PDF evidence, provider research, revision history, and an internal Feishu bot. The web app can run against FastAPI or use an explicit frontend-only fixture mode for design previews.
+An evidence-backed overseas opportunity workspace built with Next.js and FastAPI. The frontend MVP includes Twins, shared company and product knowledge, and Feishu connection settings. The FastAPI backend supports case creation, PDF evidence, provider research, revision history, and an internal Feishu bot. The web app can run against FastAPI or use an explicit frontend-only fixture mode for design previews
 
 | Folder | Responsibility |
 | --- | --- |
