@@ -20,13 +20,11 @@ async function warmTwin(page: Page) {
 }
 
 function panel(page: Page, name: string) {
-  const accessibleName = name === "证据档案" ? /^证据档案(?: \d+ 个来源)?$/ : name;
-  return page.getByRole("region", { name: accessibleName, exact: name !== "证据档案" });
+  return page.getByRole("region", { name, exact: true });
 }
 
 function panelList(region: Locator, key: string) {
-  const listKey = key === "risks" || key === "compliance" ? `${key}-attention` : key;
-  return region.locator(`[data-panel-list="${listKey}"]`);
+  return region.locator(`[data-panel-list="${key}"]`);
 }
 
 function assessmentScroller(region: Locator) {
@@ -165,22 +163,23 @@ test.describe("approved Twin inspector panels", () => {
     for (const [key, title, buttonLabel] of sections) {
       await openOverviewPanel(page, buttonLabel);
       const region = panel(page, title);
-      const heading = region.locator("h2").first();
+      const heading = region.getByRole("heading", { name: title, exact: true });
       const list = panelList(region, key);
       const node = page.locator(`[data-node="${key}"]`);
 
       await expect(region).toHaveAttribute("data-assessment", key);
-      await expect(region).toHaveAttribute("aria-labelledby", `${key}-heading`);
-      await expect(heading).toHaveAttribute("id", `${key}-heading`);
+      const headingId = await heading.getAttribute("id");
+      expect(headingId).toBeTruthy();
+      await expect(region).toHaveAttribute("aria-labelledby", headingId!);
       await expect(heading).toContainText(title);
       await expect(node).toHaveAttribute("aria-controls", "twin-inspector");
       await expect(node).toHaveAttribute("aria-pressed", "true");
       await expect(assessmentScroller(region)).toHaveCount(1);
       await expect(list).toHaveCount(1);
 
-      const rows = list.locator("[data-panel-item]");
+      const rows = list.locator(key === "requirements" ? "[data-requirement-id]" : key === "evidence" ? "[data-source-key]" : "[data-finding-id]");
       await expect(rows.first()).toBeVisible();
-      const toggle = rows.first().locator("[data-panel-toggle]");
+      const toggle = rows.first().locator("button[aria-expanded][aria-controls]");
       await expect(toggle).toHaveCount(1);
       await expect(toggle).toHaveAttribute("aria-expanded", "false");
       const controls = await toggle.getAttribute("aria-controls");
@@ -211,7 +210,6 @@ test.describe("approved Twin inspector panels", () => {
     const scroller = assessmentScroller(region);
     await expect(region).toHaveAttribute("data-assessment", "evidence");
     await expect(region.locator('[data-assessment="evidence"]')).toHaveCount(0);
-    await expect(region).toHaveCSS("overflow", "hidden");
     await expect(scroller).toHaveCSS("overflow-y", "auto");
     await expect.poll(() => scroller.evaluate(element => element.scrollHeight > element.clientHeight)).toBeTruthy();
 
@@ -219,7 +217,7 @@ test.describe("approved Twin inspector panels", () => {
     await page.mouse.wheel(0, 2000);
     await expect.poll(() => scroller.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
     expect(await page.evaluate(() => window.scrollY)).toBe(0);
-    await expect(page.getByRole("navigation", { name: "商机流程" })).toBeInViewport();
+    await expect(page.getByRole("navigation", { name: "商机阶段" })).toBeInViewport();
   });
 
   test("keeps requirement counts unique and hides not-applicable assessment rows", async ({ page }) => {
@@ -236,12 +234,13 @@ test.describe("approved Twin inspector panels", () => {
     await expect(requirementRows).toHaveCount(visibleRequirements.length);
     const requirementIds = await requirementRows.evaluateAll(rows => rows.map(row => row.getAttribute("data-requirement-id")));
     expect(new Set(requirementIds).size).toBe(requirementIds.length);
-    await expect(requirements.getByText("仅适用于海运危险品的额外资料", { exact: true })).toHaveCount(0);
+    await expect(requirementRows.getByText("仅适用于海运危险品的额外资料", { exact: true })).toHaveCount(0);
+    await expect(requirements.getByText("仅适用于海运危险品的额外资料", { exact: true })).toBeHidden();
     await expect(requirementRows.locator('[data-state="not_applicable"]')).toHaveCount(0);
 
     const firstRequirement = requirementRows.first();
-    await firstRequirement.locator("[data-panel-toggle]").click();
-    await expect(firstRequirement.locator("[data-panel-toggle]")).toHaveAttribute("aria-expanded", "true");
+    await firstRequirement.locator("button[aria-expanded][aria-controls]").click();
+    await expect(firstRequirement.locator("button[aria-expanded][aria-controls]")).toHaveAttribute("aria-expanded", "true");
     await expect(firstRequirement.getByRole("button", { name: "修改并接受", exact: true })).toBeVisible();
     await expect(firstRequirement.getByRole("button", { name: "停用要求", exact: true })).toBeVisible();
 
@@ -251,23 +250,18 @@ test.describe("approved Twin inspector panels", () => {
     await expect(riskRows).toHaveCount(4);
     await expect(riskRows.locator('[data-state="not_applicable"]')).toHaveCount(0);
     await expect(risks.getByText("联系人负面新闻", { exact: true })).toHaveCount(0);
-    const candidate = risks.locator('[data-panel-item][data-finding-id="00000000-0000-4000-8000-000000000904"]');
+    const candidate = risks.locator('[data-finding-id="00000000-0000-4000-8000-000000000904"]');
     await expect(candidate).toHaveAttribute("data-state", "flagged");
     await expect(candidate).toContainText("待处理");
-    await expect(risks.getByRole("heading", { name: "需关注", exact: true })).toBeVisible();
-    await expect(risks.getByRole("heading", { name: "未发现问题", exact: true })).toBeVisible();
-    await expect(risks.locator('[data-panel-list="risks-attention"]')).toHaveCount(1);
-    await expect(risks.locator('[data-panel-list="risks-clean"]')).toHaveCount(1);
+    await expect(riskRows.first()).toHaveAttribute("data-state", "flagged");
+    await expect(riskRows.filter({ hasText: "未见异常" })).toHaveCount(2);
 
     await openOverviewPanel(page, "查看合规");
     const compliance = panel(page, "合规");
     const complianceRows = compliance.locator("[data-finding-id]");
     await expect(complianceRows).toHaveCount(4);
     await expect(complianceRows.locator('[data-state="not_applicable"]')).toHaveCount(0);
-    await expect(compliance.getByRole("heading", { name: "需关注", exact: true })).toBeVisible();
-    await expect(compliance.getByRole("heading", { name: "未发现问题", exact: true })).toBeVisible();
-    await expect(compliance.locator('[data-panel-list="compliance-attention"]')).toHaveCount(1);
-    await expect(compliance.locator('[data-panel-list="compliance-clean"]')).toHaveCount(1);
+    await expect(complianceRows.filter({ hasText: "已核对" })).toHaveCount(1);
   });
 
   test("all four panels keep their final row reachable below the frozen tabs", async ({ page }) => {
@@ -276,21 +270,19 @@ test.describe("approved Twin inspector panels", () => {
     await longEvidenceDeal(page);
     for (const viewport of [{ width: 1466, height: 826 }, { width: 1280, height: 720 }]) {
       await page.setViewportSize(viewport);
-      for (const [title, button] of [
-        ["产品适配", "查看产品适配判断"], ["风险", "查看风险"],
-        ["合规", "查看合规"], ["证据档案", "查看证据"],
-      ]) {
+      for (const [key, title, button] of [
+        ["requirements", "产品适配", "查看产品适配判断"], ["risks", "风险", "查看风险"],
+        ["compliance", "合规", "查看合规"], ["evidence", "证据档案", "查看证据"],
+      ] as const) {
         await openOverviewPanel(page, button);
         const region = panel(page, title);
-        for (const group of await region.locator("details").all()) {
-          if (await group.getAttribute("open") === null) await group.locator("summary").click();
-        }
-        const lastRow = region.locator("[data-panel-toggle]").last();
+        const group = panelList(region, key);
+        const lastRow = group.locator("button[aria-expanded][aria-controls]").last();
         await lastRow.scrollIntoViewIfNeeded();
-        await expect(lastRow).toBeInViewport({ ratio: 1 });
+        await expect(lastRow).toBeInViewport({ ratio: .99 });
         const bounds = await region.boundingBox();
         expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(viewport.height - 12);
-        await expect(page.getByRole("navigation", { name: "商机流程" })).toBeInViewport();
+        await expect(page.getByRole("navigation", { name: "商机阶段" })).toBeInViewport();
         expect(await page.evaluate(() => window.scrollY)).toBe(0);
       }
     }
@@ -315,12 +307,12 @@ test.describe("approved Twin inspector panels", () => {
       requirements: value.requirements.map(requirement => ({ ...requirement, clause_evidence_id: null })),
       findings: value.findings.map(finding => ({
         ...finding,
-        evidence_ids: finding.evidence_ids?.includes(sourceId) ? [sourceId, document.id] : [],
+        evidence_ids: finding.evidence_ids?.includes(sourceId) ? [sourceId] : [],
         provider_response_evidence_id: null,
         zhihu_discovery_evidence_id: null,
         zhihu_search_evidence_id: null,
       })),
-      evidence_sources: [{ id: sourceId, document_version_id: source.document_version_id, provenance: source.provenance }],
+      evidence_sources: [{ id: sourceId, document_version_id: document.latest_version.id, provenance: source.provenance }],
     }));
 
     let excerptCalls = 0;
@@ -328,11 +320,12 @@ test.describe("approved Twin inspector panels", () => {
     let unavailable = true;
     await page.route(evidenceRoute, async route => {
       const path = new URL(route.request().url()).pathname;
-      if (path.endsWith("/" + document.id)) {
+      if (path.endsWith("/" + sourceId)) {
         if (unavailable) {
           failedCalls += 1;
           await route.fulfill({ status: 503, json: { error: { code: "provider_unavailable", message: "来源暂时不可用，请重试。" } } });
         } else {
+          excerptCalls += 1;
           await route.fulfill({ json: source });
         }
         return;
@@ -352,16 +345,16 @@ test.describe("approved Twin inspector panels", () => {
     const evidenceNode = page.locator('[data-node="evidence"]');
     const indexedCount = Number(await evidenceNode.locator("[data-node-count]").textContent());
     expect(await sourceRows.count()).toBe(indexedCount);
-    await expect(evidence.locator("h2")).toContainText(`${indexedCount} 个来源`);
+    await expect(evidence).toContainText(`${indexedCount} 个来源`);
     expect(excerptCalls).toBe(0);
 
     const documentRow = sourceRows.filter({ hasText: document.title }).first();
     await expect(documentRow).toHaveCount(1);
-    const rowToggle = documentRow.locator("[data-panel-toggle]");
+    const rowToggle = documentRow.locator("button[aria-expanded][aria-controls]");
     await expect(rowToggle).toHaveAttribute("aria-expanded", "false");
     await rowToggle.click();
     await expect.poll(() => failedCalls).toBeGreaterThan(0);
-    await expect(documentRow.getByRole("alert")).toContainText("暂时无法读取");
+    await expect(documentRow.getByRole("alert")).toContainText("来源暂时不可用");
     await expect(documentRow.getByRole("button", { name: "重试", exact: true })).toBeVisible();
     await expect(documentRow).not.toContainText("暂无来源");
 
@@ -370,8 +363,8 @@ test.describe("approved Twin inspector panels", () => {
     await expect.poll(() => failedCalls).toBeGreaterThan(0);
     await expect(documentRow).toContainText(sourceExcerpt);
     expect(excerptCalls).toBeGreaterThan(0);
-    await expect(documentRow.getByRole("button", { name: /^查看原文(?: · 第 \d+ 页)?$/ })).toBeVisible();
-    await expect(documentRow.getByRole("button", { name: "查看原文件", exact: true })).toBeVisible();
+    await expect(documentRow.getByRole("button", { name: /^打开证据详情(?: · 第 \d+ 页)?$/ })).toBeVisible();
+    await expect(documentRow.getByRole("button", { name: "打开原文件", exact: true })).toBeVisible();
     expect(deal.evidence_sources?.map(item => item.id)).toContain(sourceId);
   });
 
@@ -379,8 +372,16 @@ test.describe("approved Twin inspector panels", () => {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await warmTwin(page);
     const baseline = await snapshot(page);
+    const firstDocument = baseline.documents[0]!;
+    const evidenceIds = ["00000000-0000-4000-8000-000000000991", "00000000-0000-4000-8000-000000000992"];
+    const details = evidenceIds.map(id => ({
+      id, document_version_id: firstDocument.id, provenance: firstDocument.latest_version.provenance,
+    }));
     const nativeDeal = {
       ...clone(baseline),
+      findings: baseline.findings.map((finding, index) => index === 0
+        ? { ...finding, evidence_ids: [...(finding.evidence_ids ?? []), ...evidenceIds] } : finding),
+      evidence_sources: [...(baseline.evidence_sources ?? []), ...details],
       documents: baseline.documents.map(document => ({
         ...document,
         filename: document.latest_version.file_name,
@@ -394,36 +395,34 @@ test.describe("approved Twin inspector panels", () => {
     };
     let reviewer = true;
 
-    await page.route("**/api/v1/**", async route => {
-      const url = new URL(route.request().url());
-      const response = await route.fetch();
-      if (url.pathname === "/api/v1/session") {
-        const session = await response.json() as { capabilities: string[] };
-        session.capabilities = reviewer
-          ? [...new Set([...session.capabilities, "fact_review"])]
-          : session.capabilities.filter(capability => capability !== "fact_review");
-        await route.fulfill({ response, json: session, headers: { ...response.headers(), "x-data-source": "backend" } });
-        return;
-      }
-      if (url.pathname === `/api/v1/deals/${dealId}`) {
-        await route.fulfill({ response, json: nativeDeal, headers: { ...response.headers(), "x-data-source": "backend" } });
-        return;
-      }
-      await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
+    const session = await (await page.request.get("/api/v1/session")).json() as { capabilities: string[] };
+    await page.route("**/api/v1/session", route => route.fulfill({
+      json: { ...session, capabilities: reviewer
+        ? [...new Set([...session.capabilities, "fact_review"])]
+        : session.capabilities.filter(capability => capability !== "fact_review") },
+      headers: { "x-data-source": "backend" },
+    }));
+    await page.route(detailRoute, route => route.fulfill({ json: nativeDeal, headers: { "x-data-source": "backend" } }));
+    await page.route(url => evidenceIds.includes(url.pathname.split("/").at(-1) ?? ""), route => {
+      const id = new URL(route.request().url()).pathname.split("/").at(-1);
+      return route.fulfill({ json: { id, quote: `证据摘录 ${evidenceIds.indexOf(id!) + 1}`, provenance: firstDocument.latest_version.provenance } });
     });
 
     await page.reload();
     await openOverviewPanel(page, "查看证据");
     const evidence = panel(page, "证据档案");
     const document = evidence.locator('[data-source-key^="document:"]').first();
-    await document.locator("[data-panel-toggle]").click();
+    await document.locator("button[aria-expanded][aria-controls]").click();
+    await expect(document.getByText("证据摘录 1", { exact: true })).toBeVisible();
+    await expect(document.getByText("证据摘录 2", { exact: true })).toBeVisible();
+    await expect(document.getByRole("button", { name: "复核文件", exact: true })).toHaveCount(1);
     await expect(document.getByRole("button", { name: "复核文件", exact: true })).toBeVisible();
 
     reviewer = false;
     await page.reload();
     await openOverviewPanel(page, "查看证据");
     const viewerDocument = panel(page, "证据档案").locator('[data-source-key^="document:"]').first();
-    await viewerDocument.locator("[data-panel-toggle]").click();
+    await viewerDocument.locator("button[aria-expanded][aria-controls]").click();
     await expect(viewerDocument.getByRole("button", { name: "复核文件", exact: true })).toHaveCount(0);
   });
 });

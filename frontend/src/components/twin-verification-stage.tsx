@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 
 import { getTwinOverviewCounts, type TwinSectionProps } from "./twin-detail-sections";
 import { TwinOverview, type TwinPanel } from "./twin-overview";
@@ -49,6 +49,7 @@ function activeJob(job: Job | null | undefined, deal: DealDetail) {
 
 export function TwinVerificationStage({ deal, state, sectionProps, selected, onSelect, onAskAgent, onProceed, job = null }: TwinVerificationStageProps) {
   const panelRef = useRef<HTMLElement | null>(null);
+  const panelHeadingId = useId();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const data = state.data;
@@ -106,10 +107,11 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
         counts={counts}
         onSelect={next => onSelect(next)}
         panelRef={panelRef}
+        panelHeadingId={panelHeadingId}
         onOpenChat={onAskAgent}
       >
-        <header className={styles.panelHead}><div><h3>{panelLabels[activePanel]}</h3></div><span className={styles.inlineStatus} data-pending={pendingForPanel > 0 || undefined}><Icon name={activePanel === "evidence" ? "layers" : pendingForPanel > 0 ? "clock" : "check"} size={14} />{panelStatus}</span></header>
-        <div className={styles.panelScroll}>
+        <header className={styles.panelHead}><div><h3 id={panelHeadingId}>{panelLabels[activePanel]}</h3></div><span className={styles.inlineStatus} data-pending={pendingForPanel > 0 || undefined}><Icon name={activePanel === "evidence" ? "layers" : pendingForPanel > 0 ? "clock" : "check"} size={14} />{panelStatus}</span></header>
+        <div className={styles.panelScroll} data-assessment-scroll>
           {activePanel === "requirements" ? <TwinProduct key={`product:${sectionProps.initialFinding ?? ""}`} deal={deal} sectionProps={sectionProps} /> : <TwinReview key={`${activePanel}:${sectionProps.initialFinding ?? ""}`} kind={activePanel} deal={deal} data={data} state={state} sectionProps={sectionProps} />}
         </div>
       </TwinOverview>

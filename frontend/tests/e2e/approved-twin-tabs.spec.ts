@@ -119,6 +119,11 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: "wait" });
+});
+
 function actual(outcome: Schemas["ActualMilestone"]["outcome"], time = "12:00"): Schemas["ActualMilestone"] {
   return { actual_at: at(3, time), outcome, receipt: receipt(3, time, "人工确认"), receipt_confirmed: outcome === "received" };
 }

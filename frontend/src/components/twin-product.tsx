@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Button, Icon } from "./ui";
 import { RequirementReviewForm, type TwinSectionProps } from "./twin-detail-sections";
@@ -50,9 +50,10 @@ function SourceEvidence({
   const documentId = document?.id;
   const directDocumentId = documentId && evidenceId === documentId;
   const cached = directDocumentId ? null : peekApiRead("getEvidence", deal.id, evidenceId);
-  const resultKey = `${deal.id}:${evidenceId}`;
-  const [result, setResult] = useState<{ key: string; record: Evidence | null; error?: string }>(() => ({ key: resultKey, record: cached ?? null }));
-  const current = result.key === resultKey ? result : null;
+  const [attempt, setAttempt] = useState(0);
+  const resultKey = `${deal.id}:${evidenceId}:${attempt}`;
+  const [result, setResult] = useState<{ key: string; record: Evidence | null; error?: string } | null>(() => cached ? { key: resultKey, record: cached } : null);
+  const current = result?.key === resultKey ? result : null;
   const record = current?.record ?? null;
   const loading = !directDocumentId && !current;
   const error = current?.error ?? "";
@@ -73,10 +74,11 @@ function SourceEvidence({
     return () => { active = false; };
   }, [deal.id, evidenceId, directDocumentId, resultKey]);
 
+  const retry = error ? <><p role="alert">{error}</p><Button type="button" tone="quiet" onClick={() => setAttempt(value => value + 1)}>重试</Button></> : null;
   return <>
     {document ? <div className={styles.sourceExcerpt}>
       <span>{document.title || document.latest_version.file_name}</span>
-      {record ? <SourceExcerpt quote={record.quote || record.summary} translation={record.translation_zh} language={record.language} className="m-0 whitespace-pre-wrap" /> : <p>{document.latest_version.parse_state === "failed" ? "文件解析失败，暂不能读取摘录。" : "已关联文件，可打开原文件查看。"}</p>}
+      {retry ?? (loading ? <p role="status">正在读取来源…</p> : record ? <SourceExcerpt quote={record.quote || record.summary} translation={record.translation_zh} language={record.language} className="m-0 whitespace-pre-wrap" /> : <p>{document.latest_version.parse_state === "failed" ? "文件解析失败，暂不能读取摘录。" : "已关联文件，可打开原文件查看。"}</p>)}
       {document.latest_version.version_no > 1 ? <span>版本 {document.latest_version.version_no}</span> : null}
       {record?.page_index != null ? <span>第 {record.page_index + 1} 页</span> : null}
       {sectionProps.onDocument ? <Button type="button" tone="quiet" onClick={() => sectionProps.onDocument?.(document.latest_version.id)}><Icon name="external" size={13} />打开原文件</Button> : null}
@@ -87,7 +89,7 @@ function SourceEvidence({
         onSubmit={(decision, referenceId, units, reason) => sectionProps.onReviewDocument(document.id, decision, referenceId, units, reason)}
         onCancel={() => sectionProps.onSelectDocumentReview(null)} /> : null}
     </div> : loading ? <p className={styles.sourceExcerpt} role="status">正在读取来源…</p>
-      : error ? <p className={styles.sourceExcerpt} role="alert">{error}</p>
+      : retry ? <div className={styles.sourceExcerpt}>{retry}</div>
         : <div className={styles.sourceExcerpt}>
           {record?.page_index != null ? <span>第 {record.page_index + 1} 页</span> : null}
           {record ? <SourceExcerpt quote={record.quote || record.summary} translation={record.translation_zh} language={record.language} className="m-0 whitespace-pre-wrap" /> : <p>此来源未提供文本摘要，可打开原文查看。</p>}
@@ -106,6 +108,13 @@ function sourceTitle(deal: DealDetail, evidenceId: string, requirement: Requirem
   return sourceForId(deal, evidenceId)?.title ?? "核验依据";
 }
 
+function RequirementSource({ label, children }: { label: ReactNode; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <details onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{label}</summary>{open ? children : null}
+  </details>;
+}
+
 export function TwinProduct({ deal, sectionProps }: TwinProductProps) {
   const [openId, setOpenId] = useState<string | null>(() => deal.findings.find(finding => finding.is_current && (finding.id === sectionProps.initialFinding || finding.check_key === sectionProps.initialFinding))?.requirement_id ?? null);
   const history = deal.requirements.filter(item => ["rejected", "retired", "superseded"].includes(item.review_status) || item.applicability === "not_applicable");
@@ -120,7 +129,7 @@ export function TwinProduct({ deal, sectionProps }: TwinProductProps) {
     return Array.from(sourceIndex.values()).find(source => source.ids.includes(evidenceId));
   }
 
-  return <div>
+  return <div data-panel-list="requirements">
     {deal.purchase_schedule?.length ? <div className={styles.purchase}>{deal.purchase_schedule.map(item => {
       const purchaseId = `purchase:${item.evidence_id}`;
       const source = sourceFor(item.evidence_id);
@@ -136,20 +145,22 @@ export function TwinProduct({ deal, sectionProps }: TwinProductProps) {
       const label = requirement.label.replace(deal.product?.sku ? deal.product.sku + " · " : "\u0000", "").replace(/water flow/ig, "流量");
       const expanded = openId === requirement.id;
       const sources = Array.from(new Set([requirement.clause_evidence_id, ...(finding ? findingEvidenceIds(finding) : [])].filter((id): id is string => Boolean(id))));
-      return <article className={styles.requirement} key={requirement.id}>
+      return <article className={styles.requirement} key={requirement.id} data-requirement-id={requirement.id}>
         <button type="button" className={styles.row} aria-label={`我方可提供：${supported ? "已有证据支持" : "待核验"}；买方要求：${label}`} aria-expanded={expanded} aria-controls={`verification-requirement-${requirement.id}`} onClick={() => setOpenId(expanded ? null : requirement.id)}>
           <span className={styles.circleTick}>{supported ? <Icon name="check" size={15} /> : <Icon name="clock" size={15} />}</span>
           <span className={styles.summaryCopy}><span className={styles.summaryField}><strong>{supported ? "已有证据支持" : "待核验"}</strong></span><span className={styles.summaryField}><strong>{label}</strong></span></span>
           <span className={styles.chevron}><Icon name="chevron" size={15} /></span>
         </button>
         <div className={styles.detail} id={`verification-requirement-${requirement.id}`} hidden={!expanded}>
+          {expanded ? <>
           <dl><dt>核验说明</dt><dd>{displayBusinessText(packetExplanation(sectionProps, finding)) ?? "尚无核验结果"}</dd>{requirement.test_conditions?.length ? <><dt>测试条件</dt><dd>{requirement.test_conditions.join("、")}</dd></> : null}</dl>
-          <div className={styles.sources}><span>来源</span>{sources.map(evidenceId => <details key={evidenceId}><summary><Icon name="quote" size={13} />{sourceTitle(deal, evidenceId, requirement)}</summary><SourceEvidence deal={deal} evidenceId={evidenceId} source={sourceFor(evidenceId)} sectionProps={sectionProps} /></details>)}</div>
+          <div className={styles.sources}><span>来源</span>{sources.map(evidenceId => <RequirementSource key={evidenceId} label={<><Icon name="quote" size={13} />{sourceTitle(deal, evidenceId, requirement)}</>}><SourceEvidence deal={deal} evidenceId={evidenceId} source={sourceFor(evidenceId)} sectionProps={sectionProps} /></RequirementSource>)}</div>
           {sectionProps.nativeEvidence && deal.status === "active" && sectionProps.capabilities.includes("evidence_upload") && deal.allowed_commands.includes("upload_evidence") && requirement.review_status !== "proposed" && ["buyer_document", "documented_minimum_performance"].includes(requirement.rule_type ?? "") ? <Button type="button" tone="quiet" disabled={sectionProps.busyAction !== null} onClick={() => sectionProps.onEvaluateRequirement(requirement.id)}>上传核验资料</Button> : null}
           {canReview ? <div className={styles.review}><RequirementReviewForm requirement={requirement} busy={sectionProps.busyAction !== null} onReview={sectionProps.onReviewRequirement} /></div> : null}
+          </> : null}
         </div>
       </article>;
     })}
-    {history.length ? <details className={styles.detail}><summary>要求历史</summary>{history.map(requirement => <div key={requirement.id}><strong>{requirement.label}</strong><p>{requirement.applicability === "not_applicable" ? "不适用" : requirement.review_status === "retired" ? "已停用" : requirement.review_status === "rejected" ? "已拒绝" : "已被替代"}</p>{requirement.clause_evidence_id ? <details><summary>买方要求原文</summary><SourceEvidence deal={deal} evidenceId={requirement.clause_evidence_id} source={sourceFor(requirement.clause_evidence_id)} sectionProps={sectionProps} /></details> : null}</div>)}</details> : null}
+    {history.length ? <details className={styles.detail}><summary>要求历史</summary>{history.map(requirement => <div key={requirement.id}><strong>{requirement.label}</strong><p>{requirement.applicability === "not_applicable" ? "不适用" : requirement.review_status === "retired" ? "已停用" : requirement.review_status === "rejected" ? "已拒绝" : "已被替代"}</p>{requirement.clause_evidence_id ? <RequirementSource label="买方要求原文"><SourceEvidence deal={deal} evidenceId={requirement.clause_evidence_id} source={sourceFor(requirement.clause_evidence_id)} sectionProps={sectionProps} /></RequirementSource> : null}</div>)}</details> : null}
   </div>;
 }

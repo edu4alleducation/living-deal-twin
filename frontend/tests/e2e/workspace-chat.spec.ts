@@ -29,7 +29,7 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
     const tabsBox = await tabs.boundingBox();
     await expect.poll(() => preview.evaluate(el => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
     await preview.getByRole("button", { name: "查看证据", exact: true }).click();
-    const content = preview.getByRole("region", { name: "所选商机详情" });
+    const content = preview.getByRole("region", { name: "证据档案", exact: true });
     const card = preview.locator('#twin-inspector');
     const cardBounds = await card.boundingBox();
     const cardTitle = card.getByRole("heading", { name: /^证据档案/ });
@@ -354,7 +354,7 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   const tabs = preview.getByRole("navigation", { name: "商机阶段" });
   await expect(tabs.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
   await preview.getByRole("button", { name: "核验与证据", exact: true }).click();
-  await expect(preview.getByRole("region", { name: "所选商机详情", exact: true })).toBeVisible();
+  await expect(preview.locator("#twin-inspector")).toBeVisible();
   await preview.getByRole("button", { name: "活动记录", exact: true }).click();
   await expect(preview.getByRole("region", { name: "商机进展" })).toBeVisible();
   await expect(preview.getByRole("list", { name: "时间日志" })).toBeVisible();
