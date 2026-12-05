@@ -15,6 +15,8 @@ export type QuotationReference = {
   validTo: string | null;
   currency: string;
   lines: { sku: string; quantity: number; description: string; unitPrice: string; lineTotal: string }[];
+  equipmentSubtotal: string;
+  freightCharge: string | null;
   total: string;
   payment: string;
   delivery: string;
@@ -59,10 +61,11 @@ export function quotationReferenceFromIssue(
     unitPrice: amount(mills(line.unit_price)),
     lineTotal: amount(mills(line.unit_price) * BigInt(line.quantity)),
   }));
-  const total = (terms.lines ?? []).reduce(
+  const equipmentSubtotal = (terms.lines ?? []).reduce(
     (sum, line) => sum + mills(line.unit_price) * BigInt(line.quantity),
     BigInt(0),
   );
+  const freightCharge = terms.freight?.charge == null ? null : mills(terms.freight.charge);
   const balance = terms.balance_due === "shipment_documents" ? "凭约定装运单证支付" : "出厂验收后、发运前支付";
   const displayLanguages = new Intl.DisplayNames("zh-CN", { type: "language" });
   return {
@@ -72,7 +75,9 @@ export function quotationReferenceFromIssue(
     validTo: issue.valid_to,
     currency: terms.currency ?? "—",
     lines,
-    total: amount(total),
+    equipmentSubtotal: amount(equipmentSubtotal),
+    freightCharge: freightCharge === null ? null : amount(freightCharge),
+    total: amount(equipmentSubtotal + (freightCharge ?? BigInt(0))),
     payment: `订单确认后支付 ${terms.deposit_percent}%；余款 ${100 - terms.deposit_percent}% ${balance}`,
     delivery: [terms.delivery_term, terms.delivery_place].filter(Boolean).join(" · "),
     notes: (terms.notes?.[language ?? ""] ?? "")

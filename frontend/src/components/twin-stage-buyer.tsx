@@ -224,7 +224,13 @@ function QuoteCard({ quotation }: { quotation: QuotationReference | null }) {
               <td className={styles.quoteCellItem}><strong>{line.sku}</strong>{line.description ? <span className={styles.quoteDescription}>{line.description}</span> : null}</td>
               <td className={styles.quoteCellQuantity}>{line.quantity}</td><td className={styles.quoteCellPrice}>{quotation.currency} {line.unitPrice}</td><td className={styles.quoteCellAmount}>{quotation.currency} {line.lineTotal}</td>
             </tr>)}</tbody>
-            <tfoot><tr><th scope="row" colSpan={3}>未税合计</th><td className={styles.quoteCellAmount}><strong>{quotation.currency} {quotation.total}</strong></td></tr></tfoot>
+            <tfoot>
+              {quotation.freightCharge !== null && <>
+                <tr><th scope="row" colSpan={3}>货品小计</th><td className={styles.quoteCellAmount}>{quotation.currency} {quotation.equipmentSubtotal}</td></tr>
+                <tr><th scope="row" colSpan={3}>运费</th><td className={styles.quoteCellAmount}>{quotation.currency} {quotation.freightCharge}</td></tr>
+              </>}
+              <tr><th scope="row" colSpan={3}>未税合计</th><td className={styles.quoteCellAmount}><strong>{quotation.currency} {quotation.total}</strong></td></tr>
+            </tfoot>
           </table>
         </div>
       </section>
@@ -393,6 +399,8 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
     validTo: null,
     currency: "",
     lines: [],
+    equipmentSubtotal: "见报价原文",
+    freightCharge: null,
     total: "见报价原文",
     payment: "见报价原文",
     delivery: "见报价原文",

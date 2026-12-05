@@ -497,3 +497,38 @@ test("buyer confirmation stays uploading until it can autofill the signed date",
   await expect(page.getByRole("button", { name: "上传本地文件" })).toBeEnabled();
   await expect(page.getByText("已上传 · 待复核")).toBeVisible();
 });
+
+for (const freightCharge of [null, "1850", "0"] as const) {
+  test(`buyer confirmation shows the issued net total with freight ${freightCharge ?? "omitted"}`, async ({ page }) => {
+    const { delivery } = await scenario(page, "quotation");
+    delivery.phase = "awaiting_buyer";
+    delivery.blockers = [];
+    delivery.screening_hold = false;
+    delivery.record.quote = receipt(1, "09:00", "已批准报价");
+    const terms = {
+      market: "DE", currency: "EUR", lines: [{ sku: "HL-F160", quantity: 2, unit_price: "8200", description: "" }],
+      languages: ["de"], delivery_term: "DAP", delivery_place: "Meschede",
+      deposit_percent: 30, balance_due: "factory_inspection", validity_days: 14,
+      freight: freightCharge === null ? null : { charge: freightCharge, selected: 0,
+        options: [{ carrier: "Example Air", cost: "1600", transit_days: 5, valid_to: "2099-01-01" }] },
+    } satisfies Schemas["SalesTerms-Output"];
+    delivery.record.sales_offers = [{
+      number: 3, reference: "Q-PCE-R03", issued_at: at(1, "09:00"), valid_to: null, terms,
+      documents: { de: "quote-de" },
+    }];
+    await page.goto(`/twins/${dealId}?view=buyer`);
+    const table = page.getByRole("table", { name: "报价明细" });
+    const subtotal = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "货品小计", exact: true }) });
+    const freight = table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "运费", exact: true }) });
+    if (freightCharge === null) {
+      await expect(subtotal).toHaveCount(0);
+      await expect(freight).toHaveCount(0);
+    } else {
+      await expect(subtotal).toContainText("EUR 16,400.00");
+      await expect(freight).toContainText(freightCharge === "1850" ? "EUR 1,850.00" : "EUR 0.00");
+    }
+    await expect(table.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "未税合计" }) }))
+      .toContainText(freightCharge === "1850" ? "EUR 18,250.00" : "EUR 16,400.00");
+    await expect(table).not.toContainText("EUR 1,600.00");
+  });
+}
