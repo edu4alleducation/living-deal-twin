@@ -24,9 +24,9 @@ SELLER_ADDRESS = "7 Yonggang Works Road, Ningbo, China"
 REFERENCES = ("LP-26-063", "RA-26-204", "TC-26-087")
 
 
-def _reference(workspace_id: UUID, deal_id: UUID) -> str | None:
-    return next((ref for ref in REFERENCES
-                 if deal_id == uuid5(NAMESPACE_URL, f"{workspace_id}/portfolio/2026-11/{ref}")), None)
+def _reference(workspace_id: UUID, deal_id: UUID, references: dict[UUID, str] | None = None) -> str | None:
+    return (references or {}).get(deal_id) or next((ref for ref in REFERENCES
+        if deal_id == uuid5(NAMESPACE_URL, f"{workspace_id}/portfolio/2026-11/{ref}")), None)
 
 
 def _inspection(plan: DeliveryPlan, checks: list[tuple[str, str]]) -> None:
@@ -51,8 +51,8 @@ def _packet(deal_id: UUID, plan: DeliveryPlan, draft: DispatchDraft, *, referenc
     ))
 
 
-def seed_record(workspace_id: UUID, deal_id: UUID, record: DeliveryRecord) -> bool:
-    reference = _reference(workspace_id, deal_id)
+def seed_record(workspace_id: UUID, deal_id: UUID, record: DeliveryRecord, references: dict[UUID, str] | None = None) -> bool:
+    reference = _reference(workspace_id, deal_id, references)
     if not reference or not record.order:
         return False
     before = record.model_dump(mode="json")
@@ -115,8 +115,9 @@ def seed_record(workspace_id: UUID, deal_id: UUID, record: DeliveryRecord) -> bo
     return record.model_dump(mode="json") != before
 
 
-def seed_deals(db: Session, workspace: Workspace, ids: list[UUID]) -> int:
-    candidates = [deal_id for deal_id in ids if _reference(workspace.id, deal_id)]
+def seed_deals(db: Session, workspace: Workspace, ids: list[UUID],
+               references: dict[UUID, str] | None = None) -> int:
+    candidates = [deal_id for deal_id in ids if _reference(workspace.id, deal_id, references)]
     if not candidates:
         return 0
     updated = 0
@@ -124,7 +125,7 @@ def seed_deals(db: Session, workspace: Workspace, ids: list[UUID]) -> int:
         Deal.workspace_id == workspace.id, Deal.id.in_(candidates),
     ).order_by(Deal.id).with_for_update()):
         record = record_for(deal)
-        if seed_record(workspace.id, deal.id, record):
+        if seed_record(workspace.id, deal.id, record, references):
             deal.delivery = record.model_dump(mode="json")
             deal.revision += 1
             updated += 1
@@ -132,7 +133,8 @@ def seed_deals(db: Session, workspace: Workspace, ids: list[UUID]) -> int:
     return updated
 
 
-def update_existing_baseline(db: Session, workspace: Workspace) -> tuple[int, int]:
+def update_existing_baseline(db: Session, workspace: Workspace,
+                             references: dict[UUID, str] | None = None) -> tuple[int, int]:
     """Append only preparation fields to the existing snapshot. Do not re-capture live edits."""
     setup = workspace.setup or {}
     baseline = setup.get("demo_baseline")
@@ -143,15 +145,15 @@ def update_existing_baseline(db: Session, workspace: Workspace) -> tuple[int, in
     new_deals = []
     for snapshot in rows["deals"]:
         deal_id = UUID(snapshot["id"])
-        if not _reference(workspace.id, deal_id):
+        if not _reference(workspace.id, deal_id, references):
             new_deals.append(snapshot)
             continue
         record = DeliveryRecord.model_validate(snapshot.get("delivery") or {})
-        if seed_record(workspace.id, deal_id, record):
+        if seed_record(workspace.id, deal_id, record, references):
             snapshot = {**snapshot, "delivery": record.model_dump(mode="json")}
             changed += 1
         new_deals.append(snapshot)
-    live = seed_deals(db, workspace, [UUID(snapshot["id"]) for snapshot in new_deals])
+    live = seed_deals(db, workspace, [UUID(snapshot["id"]) for snapshot in new_deals], references)
     if changed:
         workspace.setup = {**setup, "demo_baseline": {**baseline, "rows": {**rows, "deals": new_deals}}}
     return changed, live
