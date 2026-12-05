@@ -153,4 +153,3 @@ export function TwinProduct({ deal, sectionProps }: TwinProductProps) {
     {history.length ? <details className={styles.detail}><summary>要求历史</summary>{history.map(requirement => <div key={requirement.id}><strong>{requirement.label}</strong><p>{requirement.applicability === "not_applicable" ? "不适用" : requirement.review_status === "retired" ? "已停用" : requirement.review_status === "rejected" ? "已拒绝" : "已被替代"}</p>{requirement.clause_evidence_id ? <details><summary>买方要求原文</summary><SourceEvidence deal={deal} evidenceId={requirement.clause_evidence_id} source={sourceFor(requirement.clause_evidence_id)} sectionProps={sectionProps} /></details> : null}</div>)}</details> : null}
   </div>;
 }
-

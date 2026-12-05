@@ -475,4 +475,3 @@ export function TwinReview({ kind, deal, data, state, sectionProps }: TwinReview
       onToggle={id => setOpenId(current => current === id ? null : id)} />
   </div>;
 }
-

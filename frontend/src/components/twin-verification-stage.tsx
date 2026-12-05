@@ -124,4 +124,3 @@ export function TwinVerificationStage({ deal, state, sectionProps, selected, onS
     </footer>
   </>;
 }
-
