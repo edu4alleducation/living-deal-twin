@@ -137,7 +137,9 @@ action if the employee asks a different question.
   lost), or status (active for restore, archived for archive). Set target to the deal name
   or identifier copied verbatim, or null if the message refers to the open deal.
 - quote_decision: use quote_decision=approve_quote, confirm_buyer, or reject_deal to record
-  a decision on an existing quote or deal. Copy any supplied reason exactly. Use confirm_buyer
+  a decision on an existing quote or deal. Use verify_quote for check signoff and
+  issue_seller_quote for issuing a saved quotation; do not use approve_quote to skip quotation
+  preparation. Copy any supplied reason exactly. Use confirm_buyer
   only when the current message says the buyer has already accepted and requests that this be
   recorded. Copy accepted_on, confirmation_document_id and quotation_document_id only when
   they are explicitly supplied in the current message. Never create a date or document ID.
@@ -559,6 +561,13 @@ def prepare(
             raise APIError(422, "action_needs_details", "请说明要记录的报价决定。")
         if intent.quote_decision == "reject_deal" and not reason:
             raise APIError(422, "action_needs_details", "请说明终止这笔商机的原因。")
+        if intent.quote_decision == "approve_quote" and not delivery.record_for(row).quote:
+            # Older classifiers use this name for readiness sign-off. Keep the new
+            # quote-preparation gate even if a model emits that legacy action.
+            return _summary(
+                f"{ACTION_LABELS['verify_quote']}「{row.title}」",
+                ["确认报价前核验；下一步准备我方报价，尚未批准或发送报价。"],
+            ), _proposal("verify_quote", row.title, {"base_revision": row.revision}, target_id=row.id)
         current_message = latest_message
         if not _explicit_identifier(current_message, intent.confirmation_document_id) or not _explicit_identifier(
             current_message, intent.quotation_document_id

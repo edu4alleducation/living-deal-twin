@@ -564,3 +564,19 @@ def test_workspace_action_intent_accepts_structured_lifecycle_values():
     assert intent.sales_terms == terms
     assert intent.receipt_confirmed
     assert "delivery_plan" in ACTION_INTAKE
+
+
+def test_legacy_approve_quote_intent_cannot_skip_quotation_preparation(client, test_database, action_case):
+    thread = _thread(client)
+    before_revision, before_record = _state(test_database)
+    draft = propose(
+        client, test_database, thread, "核验已完成，请批准继续准备报价。",
+        {"kind": "quote_decision", "quote_decision": "approve_quote"},
+    )
+    assert _proposal(test_database, draft)["kind"] == "verify_quote"
+    assert _state(test_database) == (before_revision, before_record)
+    _confirm(client, thread, draft)
+    _, record = _state(test_database)
+    assert record.get("quotation_verified")
+    assert not record.get("quote")
+    assert not record.get("order")
