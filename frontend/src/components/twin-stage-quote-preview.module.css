@@ -34,7 +34,7 @@
 .headerCopy p {
   margin: 6px 0 0;
   color: #91a5bb;
-  font-size: 12px;
+  font-size: .875rem;
   line-height: 1.6;
 }
 
@@ -66,7 +66,7 @@
   border-radius: 8px;
   background: rgba(15, 24, 36, .72);
   color: #c7dbea;
-  font-size: 12px;
+  font-size: .875rem;
   line-height: 1.3;
   white-space: nowrap;
 }
@@ -184,7 +184,7 @@
 .field > span,
 .amountCell > span {
   color: #8fa6bd;
-  font-size: 10px;
+  font-size: .8125rem;
   line-height: 1.35;
 }
 
@@ -192,7 +192,7 @@
   min-width: 0;
   overflow: hidden;
   color: #d9e6f2;
-  font-size: 12px;
+  font-size: .875rem;
   font-weight: 500;
   line-height: 1.4;
   text-overflow: ellipsis;
@@ -236,7 +236,7 @@
 
 .sectionCount {
   color: #829bb3;
-  font-size: 10px;
+  font-size: .8125rem;
   line-height: 1.35;
 }
 
@@ -262,7 +262,7 @@
   min-width: 0;
   gap: 6px;
   color: #cddbe8;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.35;
 }
 
@@ -278,7 +278,7 @@
   outline: none;
   background: rgba(255, 255, 255, .035);
   color: #e4edf6;
-  font-size: 12px;
+  font-size: .875rem;
   line-height: 1.35;
 }
 
@@ -340,7 +340,7 @@
 .amountCell strong {
   overflow: hidden;
   color: #dce9f4;
-  font-size: 12px;
+  font-size: .875rem;
   font-weight: 500;
   line-height: 36px;
   text-overflow: ellipsis;
@@ -363,7 +363,7 @@
   min-height: 28px;
   padding: 4px 8px;
   border-radius: 6px;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.25;
 }
 
@@ -397,7 +397,7 @@
   min-height: 27px;
   align-items: center;
   color: #8ebedf;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.35;
   cursor: pointer;
   list-style: none;
@@ -429,7 +429,7 @@
 .lineDetails > summary span {
   margin-left: 7px;
   color: #718aa3;
-  font-size: 10px;
+  font-size: .8125rem;
 }
 
 .lineDetails > textarea {
@@ -441,7 +441,7 @@
   outline: none;
   background: rgba(255, 255, 255, .025);
   color: #dbe8f3;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.5;
   resize: vertical;
 }
@@ -456,7 +456,7 @@
 
 .totalInline {
   color: #e7f0f8;
-  font-size: 12px;
+  font-size: .875rem;
   font-weight: 500;
   line-height: 1.35;
   text-align: right;
@@ -483,7 +483,7 @@
 .languageChip > span {
   padding-inline: 10px 3px;
   color: #dce9f4;
-  font-size: 12px;
+  font-size: .875rem;
 }
 
 .languageChip button {
@@ -509,7 +509,7 @@
   border-radius: 6px;
   background: rgba(255, 255, 255, .035);
   color: #a9c0d5;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.25;
 }
 
@@ -530,9 +530,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   min-height: 64px;
-  padding: 14px 16px;
+  padding: 10px 16px;
   border-bottom: 1px solid rgba(103, 135, 164, .38);
   flex-shrink: 0;
 }
@@ -542,27 +543,27 @@
   align-items: center;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 8px;
 }
 
-.previewLanguage,
-.fileButton {
-  min-height: 34px;
-  padding: 6px 10px;
-  border: 1px solid rgba(103, 135, 164, .55);
-  border-radius: 6px;
-  background: #192433;
-  color: #dcebf7;
-  font-size: 12px;
+.previewLanguage {
+  min-width: 7.5rem;
+  font-size: .875rem;
 }
 
 .fileButton {
   display: inline-flex;
   align-items: center;
+  min-height: 2.625rem;
+  padding: 6px 10px;
+  border: 1px solid rgba(103, 135, 164, .55);
+  border-radius: 6px;
+  background: #192433;
+  color: #dcebf7;
+  font-size: .875rem;
   white-space: nowrap;
 }
 
-.previewLanguage:focus-visible,
 .fileButton:focus-visible,
 .fileButton:hover {
   border-color: #82b4d9;
@@ -604,7 +605,7 @@
   padding: 4px 7px;
   background: #f5f6f7;
   color: #6c7176;
-  font: 10px/1.3 Arial, sans-serif;
+  font: .8125rem/1.3 Arial, sans-serif;
   text-align: right;
 }
 
@@ -632,7 +633,7 @@
   max-width: 260px;
   margin: 0;
   color: #829bb3;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.5;
 }
 
@@ -660,7 +661,7 @@
   min-width: 0;
   margin-right: auto;
   color: #91adbf;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.4;
 }
 
@@ -707,14 +708,14 @@
   border: 1px solid rgba(123, 202, 161, .38);
   border-radius: 999px;
   color: #a8ddb9;
-  font-size: 10px;
+  font-size: .8125rem;
   line-height: 1.25;
   white-space: nowrap;
 }
 
 .pendingMark {
   color: #a9c0d5;
-  font-size: 11px;
+  font-size: .8125rem;
   white-space: nowrap;
 }
 
@@ -724,8 +725,8 @@
 
 .approvedFacts {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
   margin: 18px 0 0;
   padding: 15px 0 0;
   border-top: 1px solid rgba(103, 135, 164, .27);
@@ -738,20 +739,18 @@
 }
 
 .approvedFacts dt {
-  color: #829bb3;
-  font-size: 10px;
+  color: #a4b7cb;
+  font-size: .8125rem;
   line-height: 1.3;
 }
 
 .approvedFacts dd {
   min-width: 0;
   margin: 0;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   color: #dce9f4;
-  font-size: 11px;
+  font-size: .9375rem;
   line-height: 1.4;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .versionHistory {
@@ -791,13 +790,13 @@
 
 .versionRow strong {
   color: #cbdbe9;
-  font-size: 10px;
+  font-size: .8125rem;
   font-weight: 500;
 }
 
 .versionRow span {
   color: #829bb3;
-  font-size: 10px;
+  font-size: .8125rem;
 }
 
 @media (min-width: 901px) {

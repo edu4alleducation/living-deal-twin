@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
+import { Dropdown } from "./dropdown";
 import { Button, Icon } from "./ui";
 import { TwinDog } from "./twin-dog";
 import { QuoteFreightEditor } from "./quote-freight-editor";
@@ -157,11 +158,10 @@ function PreviewPanel({
     <header className={styles.panelHeader}>
       <h3>报价预览</h3>
       <div className={styles.previewLanguages}>
-        {languages.length > 1 && (preview || downloadUrl) ? <select
-          className={styles.previewLanguage} aria-label="预览语言" value={selectedLanguage}
-          disabled={previewState === "loading"} onChange={event => onSelectLanguage(event.target.value)}>
-          {languages.map(language => <option key={language} value={language}>{languageLabel(language)}</option>)}
-        </select> : null}
+        {languages.length > 1 && (preview || downloadUrl) ? <Dropdown
+          className={styles.previewLanguage} label="预览语言" value={selectedLanguage}
+          disabled={previewState === "loading"} onChange={onSelectLanguage}
+          options={languages.map(language => ({ value: language, label: languageLabel(language), lang: language }))} /> : null}
         {downloadUrl && <a className={styles.fileButton} href={downloadUrl} download={downloadName}>下载 PDF</a>}
       </div>
     </header>
@@ -199,7 +199,6 @@ function ApprovedSummary({ records, external, approvedAt, buyerConfirmed, onCrea
           : <span className={styles.pendingMark}>待买方确认</span>}
     </header>
     <dl className={styles.approvedFacts}>
-      {latest ? <div><dt>版本</dt><dd>R{String(latest.number).padStart(2, "0")}</dd></div> : null}
       <div><dt>{latest ? "报价日期" : "记录日期"}</dt><dd>{dateLabel(latest?.issued_at ?? approvedAt)}</dd></div>
       {issueTerms ? <div><dt>未税合计</dt><dd>{formatMoney(totalAmount(issueTerms), issueTerms.currency)}</dd></div> : null}
     </dl>

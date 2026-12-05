@@ -33,14 +33,14 @@
   max-width: 680px;
   margin: 6px 0 0;
   color: #91a5bb;
-  font-size: 12px;
+  font-size: .875rem;
   line-height: 1.6;
 }
 
 .eyebrow {
   display: block;
   color: #9bb2cc;
-  font-size: 11px;
+  font-size: .8125rem;
   letter-spacing: .07em;
   line-height: 1.35;
 }
@@ -74,7 +74,7 @@
   background: rgba(15, 24, 36, .72);
   color: #c7dbea;
   cursor: pointer;
-  font-size: 12px;
+  font-size: .875rem;
   line-height: 1.3;
   white-space: nowrap;
 }
@@ -193,7 +193,7 @@
 
 .fieldLabel em {
   color: #8fa9c2;
-  font-size: 11px;
+  font-size: .8125rem;
   font-style: normal;
   font-weight: 400;
 }
@@ -249,7 +249,7 @@
   border: 1px solid rgba(67, 102, 129, .7);
   border-radius: 999px;
   color: #92a9c1;
-  font-size: 10px;
+  font-size: .8125rem;
   font-weight: 400;
   line-height: 1.2;
   white-space: nowrap;
@@ -258,7 +258,7 @@
 .documentHint {
   margin: 6px 0 10px;
   color: #94a7bc;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.45;
 }
 
@@ -279,7 +279,7 @@
   background: rgba(255, 255, 255, .035);
   color: #afc9e1;
   cursor: pointer;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.25;
 }
 
@@ -306,7 +306,7 @@
 .workspaceListHeading {
   padding: 4px 7px 6px;
   color: #829bb3;
-  font-size: 10px;
+  font-size: .8125rem;
   line-height: 1.3;
 }
 
@@ -345,7 +345,7 @@
 .selectedDocument strong {
   overflow: hidden;
   color: inherit;
-  font-size: 11px;
+  font-size: .8125rem;
   font-weight: 500;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -356,7 +356,7 @@
 .selectedDocument small {
   overflow: hidden;
   color: #829bb3;
-  font-size: 10px;
+  font-size: .8125rem;
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -432,7 +432,7 @@
 .consentError {
   margin: 0 0 0 23px;
   color: #f1a0a0;
-  font-size: 12px;
+  font-size: .875rem;
   line-height: 1.45;
 }
 
@@ -473,7 +473,7 @@
 .saveStatus {
   margin-right: auto;
   color: #91adbf;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.4;
 }
 
@@ -582,7 +582,7 @@
 .quoteFacts dt,
 .summaryFacts dt {
   color: #839bb2;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.35;
 }
 
@@ -590,7 +590,7 @@
 .quoteFacts dd {
   margin: 0;
   color: #d2deea;
-  font-size: 12px;
+  font-size: .875rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -608,7 +608,7 @@
   border-collapse: collapse;
   table-layout: fixed;
   color: #d2deea;
-  font-size: 12px;
+  font-size: .875rem;
 }
 
 .quoteColumnItem {
@@ -634,7 +634,7 @@
   border-bottom: 1px solid rgba(67, 102, 129, .52);
   background: rgba(255, 255, 255, .035);
   color: #8fa5ba;
-  font-size: 11px;
+  font-size: .8125rem;
   font-weight: 500;
   line-height: 1.35;
   text-align: left;
@@ -655,7 +655,7 @@
 .quoteTable tbody td {
   border-bottom: 1px solid rgba(67, 102, 129, .3);
   color: #d2deea;
-  font-size: 12px;
+  font-size: .875rem;
   line-height: 1.45;
 }
 
@@ -691,7 +691,7 @@
   padding-top: 10px;
   border-top: 1px solid rgba(67, 102, 129, .52);
   color: #9eb4ca;
-  font-size: 12px;
+  font-size: .875rem;
   font-weight: 500;
   line-height: 1.4;
 }
@@ -727,14 +727,14 @@
   padding-top: 6px;
   border-top: 1px solid rgba(67, 102, 129, .45);
   color: #a8bdd0;
-  font-size: 11px;
+  font-size: .8125rem;
 }
 
 .quotationNotes summary {
   padding: 0 0 8px;
   color: #a4c5de;
   cursor: pointer;
-  font-size: 12px;
+  font-size: .875rem;
 }
 
 .quotationNotes > div {
@@ -753,7 +753,7 @@
   display: block;
   margin-top: 3px;
   color: #b5c7d8;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.45;
   overflow-wrap: anywhere;
   white-space: pre-line;
@@ -775,7 +775,7 @@
   background: transparent;
   color: #9cc6e5;
   cursor: pointer;
-  font-size: 12px;
+  font-size: .875rem;
   line-height: 1.4;
 }
 
@@ -834,7 +834,7 @@
 
 .quotationDocumentOption strong {
   color: inherit;
-  font-size: 11px;
+  font-size: .8125rem;
   font-weight: 500;
   line-height: 1.35;
 }
@@ -842,7 +842,7 @@
 .quotationDocumentOption span {
   overflow: hidden;
   color: #829bb3;
-  font-size: 10px;
+  font-size: .8125rem;
   line-height: 1.3;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -857,7 +857,7 @@
   align-items: center;
   gap: 5px;
   color: #a6c9e4;
-  font-size: 11px;
+  font-size: .8125rem;
   line-height: 1.3;
 }
 
@@ -868,7 +868,7 @@
 .editAction:global(.product-button) {
   min-height: 31px;
   padding: 4px 10px;
-  font-size: 11px;
+  font-size: .8125rem;
 }
 
 .summaryFacts {
