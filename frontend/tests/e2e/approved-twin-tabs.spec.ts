@@ -358,3 +358,33 @@ test("split-only batch controls remain available before either batch has a plan"
   await batches.getByRole("button",{name:/第 1 批/}).click();
   await expect(page.getByLabel("买方到货期限")).toHaveValue("2026-12-06T17:00");
 });
+
+test("quote language dropdown stays aligned inside the zoomed deal workspace", async ({ page }) => {
+  const { delivery } = await scenario(page, "delivery", true);
+  const terms = {
+    market: "FR", currency: "EUR", lines: [{ sku: "HL-F160D", quantity: 1, unit_price: "14800", description: "" }],
+    languages: ["fr", "en"], delivery_term: "CPT", delivery_place: "Le Havre",
+    deposit_percent: 30, balance_due: "shipment_documents", notes: {}, validity_days: 14,
+  } satisfies Schemas["SalesTerms-Output"];
+  delivery.record.sales_offers = [{
+    number: 1, reference: "HPS-Q-LP-26-063", issued_at: at(1, "09:00"), valid_to: null, terms,
+    documents: { fr: "quote-fr", en: "quote-en" },
+  }];
+  await page.route("**/seller-quote/preview-layout/**", route => route.fulfill({ json: {
+    pdf: "/quote.pdf", pages: [{ src: "/artwork/navbar-dog-front-144.webp", width: 144, height: 144 }],
+  } }));
+  await page.goto(`/twins/${dealId}?view=quote`);
+  const language = page.getByRole("combobox", { name: "预览语言" });
+  const menu = page.getByRole("listbox", { name: "预览语言" });
+  await language.click();
+  await expect(menu).toBeVisible();
+  const anchor = await language.boundingBox();
+  const popup = await menu.boundingBox();
+  expect(anchor && popup).toBeTruthy();
+  expect(Math.abs(popup!.x - anchor!.x)).toBeLessThan(2);
+  expect(Math.abs(popup!.y - (anchor!.y + anchor!.height + 6))).toBeLessThan(2);
+  expect(popup!.x + popup!.width).toBeLessThan(page.viewportSize()!.width);
+  await menu.getByRole("option", { name: "English" }).click();
+  await expect(page.getByRole("link", { name: "下载 PDF" })).toHaveAttribute("href", /quote-en/);
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+});

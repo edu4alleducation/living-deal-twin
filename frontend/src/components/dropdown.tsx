@@ -72,17 +72,20 @@ export function Dropdown({
       const viewportHeight = viewport?.height ?? document.documentElement.clientHeight;
       const viewportRight = viewportLeft + viewportWidth;
       const viewportBottom = viewportTop + viewportHeight;
+      // The anchor reports viewport pixels. CSS zoom scales the popup's inline lengths.
+      const zoom = popup.currentCSSZoom ?? 1;
       const gutter = 8;
       const gap = 6;
       const width = Math.min(Math.max(bounds.width, 160), viewportWidth - gutter * 2);
       const below = viewportBottom - bounds.bottom - gap - gutter;
       const above = bounds.top - viewportTop - gap - gutter;
-      const preferAbove = below < Math.min(popup.scrollHeight || 304, 304) && above > below;
-      popup.style.left = `${Math.max(viewportLeft + gutter, Math.min(bounds.left, viewportRight - width - gutter))}px`;
-      popup.style.width = `${width}px`;
-      popup.style.maxHeight = `${Math.max(0, Math.min(preferAbove ? above : below, 304, viewportHeight * .55))}px`;
-      popup.style.top = preferAbove ? "auto" : `${bounds.bottom + gap}px`;
-      popup.style.bottom = preferAbove ? `${document.documentElement.clientHeight - bounds.top + gap}px` : "auto";
+      const preferAbove = below < Math.min(popup.scrollHeight * zoom || 304, 304) && above > below;
+      const left = Math.max(viewportLeft + gutter, Math.min(bounds.left, viewportRight - width - gutter));
+      popup.style.left = `${left / zoom}px`;
+      popup.style.width = `${width / zoom}px`;
+      popup.style.maxHeight = `${Math.max(0, Math.min(preferAbove ? above : below, 304, viewportHeight * .55)) / zoom}px`;
+      popup.style.top = preferAbove ? "auto" : `${(bounds.bottom + gap) / zoom}px`;
+      popup.style.bottom = preferAbove ? `${(document.documentElement.clientHeight - bounds.top + gap) / zoom}px` : "auto";
     };
 
     // The top layer keeps the popup above scrolling panels and inside modal dialogs.
