@@ -72,7 +72,7 @@ test("overview uses four compact controls on one circular path around the dog", 
   await expect(controls).toHaveCount(4);
   await expect(graph.locator("[data-node-count]")).toHaveCount(4);
   await expect(graph.locator("[data-node-count]:visible")).toHaveCount(4);
-  await expect(graph.locator("[data-warning-dot]")).toHaveCount(0);
+  await expect(graph.locator("[data-node-count][data-pending=true]")).toHaveCount(0);
   await expect(page.locator('[role="tooltip"]:visible')).toHaveCount(0);
 
   for (const count of await graph.locator("[data-node-count]").all()) {
@@ -145,7 +145,7 @@ test("control tooltip exposes name and status, Escape dismisses it, and selectio
   await expect(page.locator("#twin-inspector").getByRole("heading", { name: "风险", exact: true })).toBeVisible();
 });
 
-test("source-backed pending counts show numeric badges and warning dots", async ({ page }) => {
+test("only pending counts get a glowing badge", async ({ page }) => {
   const graph = await openOverview(page, seedTwin);
   const expectedPending = {
     requirements: 1,
@@ -156,12 +156,18 @@ test("source-backed pending counts show numeric badges and warning dots", async 
   for (const [id, count] of Object.entries(expectedPending)) {
     const control = graph.locator('[data-node="' + id + '"]');
     await expect(control.locator("[data-node-count]")).toHaveText(String(count));
-    await expect(control.locator("[data-warning-dot]")).toHaveCount(1);
+    await expect(control.locator("[data-node-count][data-pending=true]")).toHaveCount(1);
   }
   const evidence = graph.locator('[data-node="evidence"]');
   await expect(evidence.locator("[data-node-count]")).toHaveText(/^\d+$/);
-  await expect(evidence.locator("[data-warning-dot]")).toHaveCount(0);
-  await expect(graph.locator("[data-warning-dot]")).toHaveCount(3);
+  await expect(evidence.locator("[data-node-count][data-pending=true]")).toHaveCount(0);
+  const pending = graph.locator("[data-node-count][data-pending=true]");
+  await expect(pending).toHaveCount(3);
+  await expect(graph.locator("[data-warning-dot]")).toHaveCount(0);
+  const neutralBackground = await evidence.locator("[data-node-count]").evaluate(element => getComputedStyle(element).backgroundImage);
+  for (const badge of await pending.all()) {
+    expect(await badge.evaluate(element => getComputedStyle(element).backgroundImage)).not.toBe(neutralBackground);
+  }
 });
 
 test("mobile tap selects a control without scrolling or overflowing the viewport", async ({ browser }) => {

@@ -304,8 +304,8 @@ export function TwinOverview({ selected, counts, onSelect, onOpenChat, panelRef,
                   <span className={styles.nodeCounter}>
                     <Icon name={node.icon} size={27} />
                     <span className={styles.nodeLabel}>{node.label}</span>
-                    <span className={styles.nodeBadge} data-node-count aria-hidden="true">{node.count}</span>
-                    {node.warn ? <span className={styles.nodeWarning} data-warning-dot aria-hidden="true" /> : null}
+                    <span className={styles.nodeBadge} data-node-count data-pending={node.warn || undefined}
+                      aria-hidden="true">{node.count}</span>
                   </span>
                   <span id={`twin-node-${node.id}-description`} className={styles.nodeDescription}>{`${node.label}：${node.status}`}</span>
                 </button>
