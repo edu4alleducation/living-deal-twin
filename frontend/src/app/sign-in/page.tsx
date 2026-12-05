@@ -23,7 +23,7 @@ export default async function SignInPage({ searchParams }: {
       <section className={styles.loginShell} aria-labelledby="sign-in-title">
         <div className={styles.loginArtwork}>
           <Image
-            src="/artwork/navbar-dog-front.png"
+            src="/artwork/navbar-dog-front.webp"
             alt="知球吉祥物"
             width={512}
             height={512}

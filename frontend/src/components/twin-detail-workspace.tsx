@@ -18,7 +18,7 @@ import { DealProgress } from "@/components/deal-progress";
 import { TwinCounterparty, type TwinPanel } from "@/components/twin-overview";
 import { sectionForFinding } from "@/components/twin-detail-sections";
 import { getDetailNextStep, workflowStageLabels } from "@/lib/deal-presentation";
-import { useWorkspaceChat } from "@/components/workspace-chat";
+import { useWorkspaceChat } from "@/components/workspace-chat-host";
 import styles from "./twin-detail-workspace.module.css";
 import stageStyles from "./twin-stages-preview.module.css";
 import { TwinVerificationStage } from "./twin-verification-stage";

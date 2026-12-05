@@ -1,8 +1,8 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { usePathname, useRouter } from "next/navigation";
+import dynamic from "next/dynamic";
 import type { ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import { activeAgentChat, agentChatPositions, agentChatScope } from "@/lib/agent-chat-memory";
@@ -13,13 +13,14 @@ import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { DealChatWorkflow, type ChatWorkflowStage } from "./deal-chat-workflow";
 import { ChatDeliveryActions } from "./chat-delivery-actions";
 import { Icon, fieldClass } from "./ui";
-import { TwinDeliveryPreparation } from "./twin-delivery-preparation";
 import { DealChatActions } from "./deal-chat-actions";
 import { EvidenceRejection, ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
-import { RequirementReviewForm } from "./twin-detail-sections";
 import { useSession } from "./app-shell";
 import { PendingDiscoveries, ReplyBody, ReplyChoices, ReplySourceDisclosure, type ReplyChoice } from "./workspace-chat-reply";
 import styles from "./workspace-chat.module.css";
+
+const TwinDeliveryPreparation = dynamic(() => import("./twin-delivery-preparation").then(module => module.TwinDeliveryPreparation));
+const RequirementReviewForm = dynamic(() => import("./twin-detail-sections").then(module => module.RequirementReviewForm));
 
 type Feed = components["schemas"]["ConversationFeed"];
 type SpeechResult = { results: ArrayLike<ArrayLike<{ transcript: string }>> };
@@ -33,7 +34,6 @@ type SpeechInput = {
   abort(): void;
 };
 type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkitSpeechRecognition?: new () => SpeechInput };
-const Chat = createContext<{ launch: (release?: number) => void }>({ launch: () => {} });
 const CHECKLIST_PROMPT = "这单还需要什么？";
 const EXECUTION_PROMPT = "这单的执行计划是什么？";
 const NEW_DEAL_PROMPT = "我想新建商机。";
@@ -43,7 +43,6 @@ const buyerRecordedTime = new Intl.DateTimeFormat("sv-SE", {
   timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit",
   hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 });
-export function useWorkspaceChat() { return useContext(Chat).launch; }
 
 function actionText(error: unknown) {
   return error instanceof ApiError ? error.message : "暂时无法完成，请重试。";
@@ -54,46 +53,6 @@ function suggestedReviewTask(answer: Feed["items"][number] | undefined) {
   if (typeof followup === "string") return followup;
   const label = answer?.details?.trade_review_task;
   return typeof label === "string" && Object.hasOwn(tradeTaskKeys, label) ? label : "";
-}
-
-export function WorkspaceChatHost({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
-  const router = useRouter();
-  const dealId = /^\/twins\/([0-9a-f-]{36})$/i.exec(pathname)?.[1] ?? null;
-  const [open, setOpen] = useState(false);
-  const launchFocus = useRef<HTMLElement | null>(null);
-
-  const [initialRelease, setInitialRelease] = useState<number>();
-
-  function launch(release?: number) {
-    if (!dealId) {
-      router.push("/");
-      return;
-    }
-    launchFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setInitialRelease(typeof release === "number" ? release : undefined);
-    setOpen(true);
-  }
-
-  function close() {
-    setOpen(false);
-    const trigger = launchFocus.current;
-    window.requestAnimationFrame(() => trigger?.focus());
-  }
-
-  return <Chat.Provider value={{ launch }}>
-    {children}
-    {open && dealId && <aside role="dialog" aria-label="商机分身聊天" className={styles.panel}
-      onKeyDown={event => { if (event.key === "Escape") close(); }}>
-      <header className={styles.header}>
-        <strong>问这笔商机</strong>
-        <button type="button" aria-label="关闭聊天" onClick={close}>×</button>
-      </header>
-      <Conversation key={dealId} dealId={dealId} initialDeliveryRelease={initialRelease} onOpenDeal={id => router.push(`/twins/${id}`)}
-        onViewDeal={(section, findingId) => router.push(`/twins/${dealId}${
-          findingId ? `?finding=${encodeURIComponent(findingId)}` : section ? "?view=delivery" : ""}`)} />
-    </aside>}
-  </Chat.Provider>;
 }
 
 function SelectedTask({ threadId, task, guidanceId, disabled, onRemove, onApprove, onViewFinding, children }: {

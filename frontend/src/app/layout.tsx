@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { WorkspaceChatHost } from "@/components/workspace-chat";
+import { WorkspaceChatHost } from "@/components/workspace-chat-host";
 import { NavigationProvider } from "@/components/navigation-state";
 import { CompliancePageHost } from "@/components/compliance-page-host";
 import "./globals.css";
