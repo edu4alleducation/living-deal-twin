@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type ChangeEvent, type FormEvent } from "react";
 
 import { Button, Icon } from "./ui";
 import { TwinDog } from "./twin-dog";
@@ -38,6 +38,7 @@ type SelectedDocument = {
   name: string;
   detail: string;
   source: "local" | "workspace";
+  acceptedOn?: string | null;
 };
 
 type BuyerConfirmationRecord = {
@@ -46,7 +47,7 @@ type BuyerConfirmationRecord = {
   recordedAt: string;
 };
 
-type BuyerDraft = Pick<BuyerConfirmationRecord, "date" | "confirmationDocument"> & { consent: boolean };
+type BuyerDraft = Pick<BuyerConfirmationRecord, "date" | "confirmationDocument">;
 
 function draftEventName(key: string) {
   return `buyer-confirmation-draft-changed:${key}`;
@@ -77,11 +78,10 @@ function readDraft(snapshot: string): BuyerDraft | null {
   if (!snapshot) return null;
   try {
     const draft = JSON.parse(snapshot) as Partial<BuyerDraft>;
-    if (typeof draft.date !== "string" || typeof draft.consent !== "boolean") return null;
+    if (typeof draft.date !== "string") return null;
     const document = draft.confirmationDocument;
     return {
       date: draft.date,
-      consent: draft.consent,
       confirmationDocument: document && typeof document.id === "string" && typeof document.name === "string" ? document : null,
     };
   } catch { return null; }
@@ -247,6 +247,9 @@ function DocumentPicker({
   workspaceError,
   selected,
   canEdit,
+  uploadSource,
+  onUploadSourceChange,
+  onReadDate,
   onLoadWorkspace,
   onSelectWorkspace,
   onUploadFile,
@@ -260,69 +263,64 @@ function DocumentPicker({
   workspaceError: string;
   selected: SelectedDocument | null;
   canEdit: boolean;
+  uploadSource: SelectedDocument["source"] | null;
+  onUploadSourceChange: (source: SelectedDocument["source"] | null) => void;
+  onReadDate: (document: SelectedDocument) => Promise<SelectedDocument>;
   onLoadWorkspace: () => void;
-  onSelectWorkspace: (file: WorkspaceFile) => Promise<void>;
+  onSelectWorkspace: (file: WorkspaceFile) => Promise<SelectedDocument>;
   onUploadFile: (file: File) => Promise<SelectedDocument>;
   onChange: (document: SelectedDocument | null) => void;
 }) {
   const pickerId = useId();
   const fileInput = useRef<HTMLInputElement>(null);
   const [listOpen, setListOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
   const [pickerError, setPickerError] = useState("");
+  const busy = uploadSource !== null;
   const listId = `${pickerId}-workspace-list`;
 
-  async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
+  async function selectDocument(source: SelectedDocument["source"], load: () => Promise<SelectedDocument>) {
+    if (!canEdit || busy) return;
+    onUploadSourceChange(source);
+    setPickerError("");
+    setListOpen(false);
+    try {
+      onChange(await onReadDate(await load()));
+    } catch (reason) {
+      setPickerError(apiMessage(reason, source === "local" ? "文件上传未能完成，请重试。" : "工作区文件未能添加，请重试。"));
+    } finally {
+      onUploadSourceChange(null);
+    }
+  }
+
+  function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || !canEdit) return;
-    setBusy(true);
-    setPickerError("");
-    try {
-      onChange(await onUploadFile(file));
-    } catch (reason) {
-      setPickerError(apiMessage(reason, "文件上传未能完成，请重试。"));
-    } finally {
-      setBusy(false);
-    }
+    if (file) void selectDocument("local", () => onUploadFile(file));
   }
 
-  async function chooseWorkspaceFile(file: WorkspaceFile) {
-    if (!canEdit || busy) return;
-    setBusy(true);
-    setPickerError("");
-    try {
-      await onSelectWorkspace(file);
-    } catch (reason) {
-      setPickerError(apiMessage(reason, "工作区文件未能添加，请重试。"));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return <fieldset className={styles.documentPicker}>
-    <legend className={styles.documentLegend}><span>{title}</span><span className={styles.optionalLabel}>选填</span></legend>
+  return <fieldset className={styles.documentPicker} aria-busy={busy}>
+    <legend className={styles.documentLegend}><span>{title}</span><span className={styles.requiredMark} aria-label="必填">*</span></legend>
     <p className={styles.documentHint}>{hint}</p>
     <div className={styles.documentActions}>
-      <button type="button" className={styles.documentAction} disabled={!canEdit || busy} onClick={() => fileInput.current?.click()}><Icon name="upload" size={15} />上传本地文件</button>
-      <button type="button" className={styles.documentAction} disabled={!canEdit || busy} aria-expanded={listOpen} aria-controls={listId} onClick={() => { setListOpen(current => !current); onLoadWorkspace(); }}><Icon name="file" size={15} />从工作区选择</button>
+      <button type="button" className={styles.documentAction} disabled={!canEdit || busy} onClick={() => fileInput.current?.click()}><Icon name="upload" size={15} />{uploadSource === "local" ? "上传中…" : "上传本地文件"}</button>
+      <button type="button" className={styles.documentAction} disabled={!canEdit || busy} aria-expanded={listOpen} aria-controls={listId} onClick={() => { setListOpen(current => !current); onLoadWorkspace(); }}><Icon name="file" size={15} />{uploadSource === "workspace" ? "处理中…" : "从工作区选择"}</button>
     </div>
     {listOpen ? <div id={listId} className={styles.workspaceList} role="listbox" aria-label={`${title}可选工作区文档`}>
       <div className={styles.workspaceListHeading}>本商机文件</div>
-      {documents.map(document => <button key={document.id} type="button" role="option" aria-selected={selected?.id === document.id} className={`${styles.workspaceOption} ${selected?.id === document.id ? styles.workspaceOptionSelected : ""}`} onClick={() => { onChange({ id: document.id, name: document.name, detail: document.detail, source: "workspace" }); setListOpen(false); }}>
+      {documents.map(document => <button key={document.id} type="button" role="option" aria-selected={selected?.id === document.id} className={`${styles.workspaceOption} ${selected?.id === document.id ? styles.workspaceOptionSelected : ""}`} disabled={!canEdit || busy} onClick={() => void selectDocument("workspace", async () => ({ ...document, source: "workspace" }))}>
         <Icon name="file" size={15} /><span><strong>{document.name}</strong><small>{document.detail}</small></span>{selected?.id === document.id ? <Icon name="check" size={14} /> : null}
       </button>)}
       <div className={styles.workspaceListHeading}>知球文件库</div>
       {workspaceLoading ? <span className={styles.workspaceListHeading}>正在读取文件…</span> : null}
-      {!workspaceLoading && workspaceOptions.map(option => <button key={option.file.id} type="button" role="option" aria-selected={false} className={styles.workspaceOption} onClick={() => void chooseWorkspaceFile(option.file)}>
+      {!workspaceLoading && workspaceOptions.map(option => <button key={option.file.id} type="button" role="option" aria-selected={false} className={styles.workspaceOption} disabled={!canEdit || busy} onClick={() => void selectDocument("workspace", () => onSelectWorkspace(option.file))}>
         <Icon name="file" size={15} /><span><strong>{option.file.filename}</strong><small>{option.path.length ? option.path.join(" / ") : "工作区文件"}</small></span>
       </button>)}
       {!workspaceLoading && !workspaceOptions.length ? <span className={styles.workspaceListHeading}>此位置没有可用的 PDF 文件。</span> : null}
     </div> : null}
-    {workspaceError ? <p className={styles.consentError} role="alert">{workspaceError}</p> : null}
-    {pickerError ? <p className={styles.consentError} role="alert">{pickerError}</p> : null}
+    {workspaceError ? <p className={styles.documentError} role="alert">{workspaceError}</p> : null}
+    {pickerError ? <p className={styles.documentError} role="alert">{pickerError}</p> : null}
     {selected ? <div className={styles.selectedDocument} role="status"><span className={styles.selectedDocumentIcon}><Icon name="file" size={15} /></span><span className={styles.selectedDocumentText}><strong>{selected.name}</strong><small>{selected.detail}</small></span><button type="button" className={styles.removeDocument} disabled={busy || !canEdit} aria-label={`移除${selected.name}`} onClick={() => onChange(null)}><Icon name="close" size={14} /></button></div> : null}
-    <input ref={fileInput} className={styles.fileInput} type="file" accept="application/pdf,.pdf" aria-label={`上传${title}`} onChange={event => void handleFileChange(event)} />
+    <input ref={fileInput} className={styles.fileInput} type="file" accept="application/pdf,.pdf" aria-label={`上传${title}`} disabled={!canEdit || busy} onChange={handleFileChange} />
   </fieldset>;
 }
 
@@ -343,16 +341,14 @@ function ConfirmationSummary({ record, quotation, onEdit, canEdit }: { record: B
 
 export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, quotation }: TwinBuyerStageProps) {
   const formId = useId();
-  const consentInput = useRef<HTMLInputElement>(null);
-  const consentGroup = useRef<HTMLDivElement>(null);
   const revisionRef = useRef(data.revision);
   const [localData, setLocalData] = useState<Delivery | null>(null);
   const [draft, setDraft] = useState<BuyerDraft | null>(null);
   const [editing, setEditing] = useState(!Boolean(data.record.order));
   const [saveStatus, setSaveStatus] = useState("");
-  const [consentError, setConsentError] = useState(false);
   const [submitError, setSubmitError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [uploadSource, setUploadSource] = useState<SelectedDocument["source"] | null>(null);
   const [workspaceOptions, setWorkspaceOptions] = useState<WorkspaceOption[]>([]);
   const [workspaceLoading, setWorkspaceLoading] = useState(false);
   const [workspaceError, setWorkspaceError] = useState("");
@@ -420,17 +416,11 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
   const fields = draft ?? stored ?? {
     date: order?.accepted_on ?? "",
     confirmationDocument: orderDocument,
-    consent: Boolean(order),
   };
-  const { date, confirmationDocument, consent } = fields;
+  const { date, confirmationDocument } = fields;
   const showSummary = Boolean(order);
-  const formCanEdit = canEdit && editing && !order && !busy;
-
-  useLayoutEffect(() => {
-    if (!consentError) return;
-    consentGroup.current?.scrollIntoView({ block: "nearest" });
-    consentInput.current?.focus({ preventScroll: true });
-  }, [consentError]);
+  const canEditForm = canEdit && editing && !order && !busy;
+  const formCanEdit = canEditForm && uploadSource === null;
 
   const refreshDelivery = useCallback(async () => {
     invalidateApiRead("getDelivery", deal.id);
@@ -468,9 +458,16 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
 
   async function selectWorkspaceFile(file: WorkspaceFile) {
     const storedFile = await productApi.readWorkspacePdf(file);
-    const selected = await uploadFile(storedFile, "workspace");
-    setDraft(current => ({ ...(current ?? fields), confirmationDocument: selected }));
-    setSaveStatus("");
+    return uploadFile(storedFile, "workspace");
+  }
+
+  async function readAcceptanceDate(document: SelectedDocument) {
+    try {
+      const result = await productApi.getBuyerAcceptanceDate(deal.id, document.id);
+      return { ...document, acceptedOn: result.accepted_on };
+    } catch {
+      return { ...document, acceptedOn: null };
+    }
   }
 
   function persistDraft(next: BuyerDraft) {
@@ -483,8 +480,8 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
   }
 
   function handleSaveDraft() {
-    if (!canEdit || !editing || order) return;
-    const next: BuyerDraft = { date, confirmationDocument, consent };
+    if (!formCanEdit) return;
+    const next: BuyerDraft = { date, confirmationDocument };
     persistDraft(next);
     setDraft(next);
     setSaveStatus("草稿已保存");
@@ -492,11 +489,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canEdit || !editing || busy || order) return;
-    if (!consent) {
-      setConsentError(true);
-      return;
-    }
+    if (!formCanEdit || !confirmationDocument) return;
     setBusy(true);
     setSubmitError("");
     try {
@@ -504,7 +497,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
         base_revision: Math.max(revisionRef.current, liveData.revision),
         decision: "confirm_buyer",
         accepted_on: date || undefined,
-        confirmation_document_id: confirmationDocument?.id || undefined,
+        confirmation_document_id: confirmationDocument.id,
         quotation_document_id: displayedQuotation?.documents[0]?.id || undefined,
       });
       setLocalData(result);
@@ -531,7 +524,12 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
   }
 
   function handleDocumentChange(document: SelectedDocument | null) {
-    setDraft({ ...fields, confirmationDocument: document });
+    setDraft(current => {
+      const previous = current ?? fields;
+      const previousDate = previous.date;
+      const useDocumentDate = !previousDate || previousDate === previous.confirmationDocument?.acceptedOn;
+      return { ...previous, date: useDocumentDate ? document?.acceptedOn ?? "" : previousDate, confirmationDocument: document };
+    });
     setSaveStatus("");
   }
 
@@ -546,25 +544,25 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
         {showSummary ? <ConfirmationSummary record={{ date: order?.accepted_on ?? "", confirmationDocument: orderDocument, recordedAt: formatRecordedAt(order?.at ?? "") }} quotation={displayedQuotation} canEdit={false} onEdit={() => undefined} /> : <section className={styles.formCard} aria-labelledby={`${formId}-form-heading`}>
           <header className={styles.sectionHeading}><div><h3 id={`${formId}-form-heading`}>接受信息</h3></div></header>
           <div className={styles.cardBody}>
-            <label htmlFor={`${formId}-date`} className={styles.fieldLabel}><span>买方确认日期 <em>选填</em></span><input id={`${formId}-date`} className={styles.field} type="date" value={date} disabled={!formCanEdit} onChange={event => handleDateChange(event.target.value)} /></label>
             <DocumentPicker
               title="接受确认文件"
-              hint="可上传买方确认文件，或从工作区选择。"
+              hint="上传已签署的报价或买方确认文件，也可从工作区选择。"
               documents={confirmationDocuments}
               workspaceOptions={workspaceOptions}
               workspaceLoading={workspaceLoading}
               workspaceError={workspaceError}
               selected={confirmationDocument}
-              canEdit={formCanEdit}
+              canEdit={canEditForm}
+              uploadSource={uploadSource}
+              onUploadSourceChange={setUploadSource}
+              onReadDate={readAcceptanceDate}
               onLoadWorkspace={() => { void loadWorkspaceOptions(); }}
               onSelectWorkspace={selectWorkspaceFile}
               onUploadFile={file => uploadFile(file, "local")}
               onChange={handleDocumentChange}
             />
-            <div ref={consentGroup} className={styles.consentGroup}>
-              <label className={styles.consentLabel}><input ref={consentInput} type="checkbox" aria-required="true" aria-invalid={consentError || undefined} aria-describedby={consentError ? `${formId}-consent-error` : undefined} checked={consent} disabled={!formCanEdit} onChange={event => { setDraft({ ...fields, consent: event.target.checked }); if (event.target.checked) setConsentError(false); setSaveStatus(""); }} /><span>已收到买方对本次报价的接受确认<span className={styles.requiredMark} aria-hidden="true">*</span></span></label>
-              {consentError && <p id={`${formId}-consent-error`} className={styles.consentError} role="alert">请先确认已收到买方的接受确认。</p>}
-            </div>
+            <label htmlFor={`${formId}-date`} className={styles.fieldLabel}><span>买方确认日期 <em>选填</em></span><input id={`${formId}-date`} className={styles.field} type="date" value={date} disabled={!formCanEdit} onChange={event => handleDateChange(event.target.value)} /></label>
+            {confirmationDocument?.acceptedOn === null && !date ? <p className={styles.documentHint} role="status">未能读取买方签署日期，可手动填写。</p> : null}
           </div>
         </section>}
         <QuoteCard quotation={displayedQuotation} />
@@ -574,7 +572,7 @@ export function TwinBuyerStage({ deal, data, canEdit, onChanged, onProceed, onAs
         {submitError ? <span className={styles.saveStatus} role="alert" aria-live="polite">{submitError}</span> : saveStatus ? <span className={styles.saveStatus} role="status" aria-live="polite">{saveStatus}</span> : null}
         <div className={styles.actionRow}>
           <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!formCanEdit} onClick={handleSaveDraft}>保存草稿</Button>
-          <Button type="submit" className={handoverStyles.handover} disabled={!formCanEdit}>{busy ? "正在处理…" : "确认接受，进入交付"}</Button>
+          <Button type="submit" className={handoverStyles.handover} disabled={!formCanEdit || !confirmationDocument}>{busy ? "正在处理…" : "确认接受，进入交付"}</Button>
         </div>
       </footer>
     </form>

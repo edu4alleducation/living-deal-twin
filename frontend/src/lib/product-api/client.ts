@@ -326,6 +326,8 @@ const uncachedProductApi = {
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/preparation/inspection`, json("PUT", body)),
     saveDispatchPreparation: (dealId: string, body: Schemas["DispatchPreparationEdit"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/preparation/dispatch`, json("PUT", body)),
+    getBuyerAcceptanceDate: (dealId: string, documentId: string) =>
+        request<Schemas["BuyerAcceptanceDate"]>(`/deals/${id(dealId)}/documents/${id(documentId)}/buyer-acceptance-date`),
     getDelivery: (dealId: string) => request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`),
     getHomeAttention(dealIds: string[]) {
         const params = new URLSearchParams(dealIds.map(dealId => ["deal_ids", dealId]));

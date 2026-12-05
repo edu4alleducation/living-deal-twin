@@ -9,8 +9,9 @@ added together. See docs/delivery-receipts.md for the supported document layouts
 import re
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,6 +22,7 @@ from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.services.documents import PrivateStorage, parse_enquiry_pdf
 from app.services.purchase_schedule import MODEL
+from app.services.sales_quote_pdf import BUYER_ACCEPTANCE
 
 ORDER_ID = r"[A-Z0-9][A-Z0-9.-]{0,49}"
 COUNT = r"[1-9][0-9]{0,6}"
@@ -73,12 +75,17 @@ def reviewed_document(
     )
 
 
-def _lines(document: EvidenceDocument, settings: Settings) -> list[str]:
-    data = (
+def _document_bytes(document: EvidenceDocument, settings: Settings) -> bytes | None:
+    return (
         PrivateStorage(settings).get(document.storage_key)
         if document.storage_key
         else document.local_bytes
     )
+def _lines(document: EvidenceDocument, settings: Settings) -> list[str]:
+    return _pdf_lines(_document_bytes(document, settings))
+
+
+def _pdf_lines(data: bytes | None) -> list[str]:
     if not data:
         return []
     try:
@@ -135,6 +142,54 @@ def _read_date(value: str | None) -> date | None:
         return date(int(year), MONTHS[month], int(day))
     except (ValueError, KeyError):
         return None
+
+
+def buyer_acceptance_date(document: EvidenceDocument, settings: Settings) -> date | None:
+    """Read explicit buyer date fields, ignoring issue, validity and delivery dates."""
+    from io import BytesIO
+
+    from pypdf import PdfReader
+    from pypdf.errors import PyPdfError
+
+    data = _document_bytes(document, settings)
+    lines = _pdf_lines(data)
+    if not lines:
+        return None
+
+    dates = set()
+    labels = ("accepted on", "date signed", "date de signature", "签署日期", "簽署日期",
+              "签字日期", "买方确认日期", "買方確認日期")
+    labeled = _field_values([line.replace("：", ":") for line in lines], *labels)
+    dates.update(parsed for value in labeled if (parsed := _read_date(value)))
+    try:
+        field = (PdfReader(BytesIO(data)).get_fields() or {}).get("acceptance_date", {})
+        if value := field.get("/V"):
+            if parsed := _read_date(str(value).strip().casefold()):
+                dates.add(parsed)
+    except (PyPdfError, ValueError):
+        pass
+
+    stops = {title.casefold() for title in ORDER_TITLES}
+    for title, _, fields in BUYER_ACCEPTANCE.values():
+        heading = title.casefold()
+        label = fields[-1].casefold()
+        for index, line in enumerate(lines):
+            if line != heading:
+                continue
+            # Flattened copies can append form values after all printed field labels.
+            for offset, candidate in enumerate(lines[index + 1:index + 9], index + 1):
+                if candidate in stops:
+                    break
+                if candidate == label:
+                    for value in lines[offset + 1:offset + 6]:
+                        if value in stops or ":" in value:
+                            break
+                        if parsed := _read_date(value):
+                            dates.add(parsed)
+                    break
+
+    found = next(iter(dates)) if len(dates) == 1 else None
+    return found if found and found <= datetime.now(ZoneInfo("Asia/Shanghai")).date() else None
 
 
 def _table_rows(lines: list[str], headings: tuple[str, ...], columns: tuple[str, ...]):

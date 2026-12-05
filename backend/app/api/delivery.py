@@ -20,9 +20,10 @@ from app.auth import Identity, get_current_identity
 from app.config import Settings, get_settings
 from app.db.models import Deal, User, Workspace, utc_now
 from app.db.session import get_db
+from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_delivery_update
-from app.services import delivery, delivery_preparation, trade_review
+from app.services import delivery, delivery_preparation, delivery_receipts, trade_review
 from app.services.delivery_preparation_models import DeliveryPreparation, DispatchDraft, InspectionChecklist
 from app.services.delivery_preparation_pdf import DocumentKind, render
 from app.services.documents import MAX_PDF_BYTES
@@ -61,6 +62,32 @@ def home_attention(
             ready=not view.screening_hold and not view.blockers,
         ))
     return results
+
+
+class BuyerAcceptanceDate(StrictModel):
+    accepted_on: date | None
+
+
+@router.get("/deals/{deal_id}/documents/{document_id}/buyer-acceptance-date", response_model=BuyerAcceptanceDate)
+def read_buyer_acceptance_date(
+    deal_id: UUID,
+    document_id: UUID,
+    response: Response,
+    db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+    settings: Settings = Depends(get_settings),
+) -> BuyerAcceptanceDate:
+    deal = _get_deal(db, identity, deal_id)
+    document = db.scalar(select(EvidenceDocument).where(
+        EvidenceDocument.id == document_id,
+        EvidenceDocument.workspace_id == deal.workspace_id,
+        EvidenceDocument.deal_id == deal.id,
+        EvidenceDocument.review_state.in_(("pending", "accepted")),
+    ))
+    if document is None:
+        raise APIError(404, "not_found", "Document not found")
+    response.headers["Cache-Control"] = "private, no-store"
+    return BuyerAcceptanceDate(accepted_on=delivery_receipts.buyer_acceptance_date(document, settings))
 
 
 class QuoteDecision(RevisionRequest):

@@ -241,20 +241,6 @@
   font-weight: 600;
 }
 
-.optionalLabel {
-  display: inline-flex;
-  align-items: center;
-  min-height: 20px;
-  padding: 2px 6px;
-  border: 1px solid rgba(67, 102, 129, .7);
-  border-radius: 999px;
-  color: #92a9c1;
-  font-size: .8125rem;
-  font-weight: 400;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-
 .documentHint {
   margin: 6px 0 10px;
   color: #94a7bc;
@@ -418,45 +404,16 @@
   white-space: nowrap;
 }
 
-.consentGroup {
-  display: grid;
-  gap: 6px;
-  padding: 4px;
-}
-
 .requiredMark {
   margin-left: 4px;
   color: #f1a0a0;
 }
 
-.consentError {
+.documentError {
   margin: 0 0 0 23px;
   color: #f1a0a0;
   font-size: .875rem;
   line-height: 1.45;
-}
-
-.consentLabel input[aria-invalid="true"] {
-  outline: 1px solid #dd7a7a;
-  outline-offset: 2px;
-}
-
-.consentLabel {
-  display: flex;
-  align-items: flex-start;
-  gap: 9px;
-  color: #e8f0f8;
-  cursor: pointer;
-  font-size: 13px;
-  line-height: 1.45;
-}
-
-.consentLabel input[type="checkbox"] {
-  width: 14px;
-  height: 14px;
-  margin: 2px 0 0;
-  flex-shrink: 0;
-  accent-color: #5b9ecb;
 }
 
 .sharedFooter {

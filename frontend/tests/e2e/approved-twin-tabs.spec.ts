@@ -451,3 +451,49 @@ for (const remedy of ["complete", "remove"] as const) {
     expect(offer.draft?.terms.freight ?? null).toEqual(remedy === "remove" ? null : expect.objectContaining({ selected: 0, charge: "10" }));
   });
 }
+
+test("buyer confirmation stays uploading until it can autofill the signed date", async ({ page }) => {
+  const { deal, delivery } = await scenario(page, "quotation");
+  delivery.phase = "awaiting_buyer";
+  delivery.blockers = [];
+  delivery.screening_hold = false;
+  delivery.record.quote = receipt(1, "09:00", "已批准报价");
+  const documentId = "10000000-0000-4000-8000-000000000010";
+  await page.route(`**/deals/${dealId}/documents`, route => route.fulfill({
+    headers: { "x-data-source": "backend" },
+    json: { job_id: "upload-buyer-confirmation", deal: nativeDeal(deal) },
+  }));
+  await page.route("**/api/v1/jobs/upload-buyer-confirmation", route => route.fulfill({
+    headers: { "x-data-source": "backend" },
+    json: { id: "upload-buyer-confirmation", deal_id: dealId, document_id: documentId, status: "needs_review",
+      kind: "evidence_upload", attempts: 1, created_at: at(3, "12:00"), updated_at: at(3, "12:00") },
+  }));
+  let finishReading = () => {};
+  const reading = new Promise<void>(resolve => { finishReading = resolve; });
+  await page.route(`**/documents/${documentId}/buyer-acceptance-date`, async route => {
+    await reading;
+    await route.fulfill({ json: { accepted_on: "2026-12-03" } });
+  });
+  await page.goto(`/twins/${dealId}?view=buyer`);
+  const confirm = page.getByRole("button", { name: "确认接受，进入交付" });
+  await expect(confirm).toBeDisabled();
+  await expect(page.getByRole("checkbox", { name: /已收到买方/ })).toHaveCount(0);
+  const dateRequest = page.waitForRequest(req => req.url().endsWith("/buyer-acceptance-date"));
+  await page.getByLabel("上传接受确认文件", { exact: true }).setInputFiles({
+    name: "10-Buyer-order-acceptance.pdf", mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF"),
+  });
+  await dateRequest;
+  try {
+    await expect(page.getByRole("button", { name: "上传中…" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "从工作区选择" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "确认接受，进入交付" })).toBeDisabled();
+  } finally {
+    finishReading();
+  }
+  const dateField = page.getByLabel("买方确认日期");
+  await expect(dateField).toHaveValue("2026-12-03");
+  await expect(dateField).toBeEditable();
+  await expect(confirm).toBeEnabled();
+  await expect(page.getByRole("button", { name: "上传本地文件" })).toBeEnabled();
+  await expect(page.getByText("已上传 · 待复核")).toBeVisible();
+});

@@ -1007,6 +1007,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/documents/{document_id}/buyer-acceptance-date": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Buyer Acceptance Date */
+        get: operations["read_buyer_acceptance_date_api_v1_deals__deal_id__documents__document_id__buyer_acceptance_date_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/documents/{document_id}/file": {
         parameters: {
             query?: never;
@@ -2509,6 +2526,11 @@ export interface components {
         Body_upload_onboarding_document_api_v1_workspace_onboarding_documents_post: {
             /** File */
             file: string;
+        };
+        /** BuyerAcceptanceDate */
+        BuyerAcceptanceDate: {
+            /** Accepted On */
+            accepted_on: string | null;
         };
         /** BuyerAcceptanceReceipt */
         BuyerAcceptanceReceipt: {
@@ -8943,6 +8965,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    read_buyer_acceptance_date_api_v1_deals__deal_id__documents__document_id__buyer_acceptance_date_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BuyerAcceptanceDate"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

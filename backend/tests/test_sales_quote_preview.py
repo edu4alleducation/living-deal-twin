@@ -98,3 +98,24 @@ def test_draft_quote_preview_requires_complete_optional_freight(webhooks, freigh
     text = PdfReader(BytesIO(pdf.content)).pages[0].extract_text()
     assert ("Freight charge" in text) == bool(freight)
     assert total in text
+
+
+@pytest.mark.parametrize(("lines", "accepted_on"), [
+    (["Issue date: 2025-11-01", "Valid through: 2025-12-01", "Accepted on: 2025-11-20"], "2025-11-20"),
+    (["Buyer acceptance", "Date signed", "Mara Feldwick", "2025-11-20"], "2025-11-20"),
+    (["Buyer acceptance", "Date signed", "2025-11-20", "Accepted on: 2025-11-21"], None),
+    (["Issue date: 2025-11-01", "Valid through: 2025-12-01"], None),
+])
+def test_read_buyer_acceptance_date_while_document_is_pending(webhooks, lines, accepted_on):
+    from app.api.delivery import router
+
+    client, _, _, _, sessions = webhooks
+    client.app.include_router(router)
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        document = attach(db, deal, "buyer-confirmation.pdf", _text_pdf(lines), "pending")
+    url = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/documents/{document}/buyer-acceptance-date"
+    response = client.get(url)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"accepted_on": accepted_on}
+    assert client.get(url.replace(str(document), str(uuid4()))).status_code == 404
