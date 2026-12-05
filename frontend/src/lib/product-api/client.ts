@@ -319,6 +319,12 @@ const uncachedProductApi = {
     approveExternalQuote: (dealId: string, revision: number, documentId: string) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/seller-quote/external`,
             json("POST", { base_revision: revision, document_id: documentId })),
+    getDeliveryPreparation: (dealId: string, releaseNumber?: number) =>
+        request<Schemas["DeliveryPreparation"]>(`/deals/${id(dealId)}/delivery/preparation${query({ release_number: releaseNumber })}`),
+    saveInspectionChecklist: (dealId: string, body: Schemas["InspectionPreparationEdit"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/preparation/inspection`, json("PUT", body)),
+    saveDispatchPreparation: (dealId: string, body: Schemas["DispatchPreparationEdit"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/preparation/dispatch`, json("PUT", body)),
     getDelivery: (dealId: string) => request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery`),
     getHomeAttention(dealIds: string[]) {
         const params = new URLSearchParams(dealIds.map(dealId => ["deal_ids", dealId]));

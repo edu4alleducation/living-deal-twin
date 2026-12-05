@@ -32,6 +32,7 @@ from app.services.news_evidence import (
 )
 
 from app.services.sales_quote_models import SalesDraft, SalesIssue
+from app.services.delivery_preparation_models import DispatchDraft, DispatchIssue, InspectionChecklist
 
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 WallTime = Annotated[str, StringConstraints(pattern=r"^(?:[01]\d|2[0-3]):[0-5]\d$")]
@@ -339,6 +340,9 @@ class Assignment(StrictModel):
 
 
 class DeliveryPlan(StrictModel):
+    inspection_checklist: InspectionChecklist | None = None
+    dispatch_draft: DispatchDraft | None = None
+    dispatch_issues: list[DispatchIssue] = Field(default_factory=list, max_length=30)
     last_assignment: Assignment | None = None
     automatic_from: AwareDatetime | None = None
     actual: dict[ActualStage, ActualMilestone] = Field(default_factory=dict)

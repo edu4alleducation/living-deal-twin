@@ -9,6 +9,7 @@ import { TwinDog } from "./twin-dog";
 import { InspectionScheduleDrawer } from "./inspection-schedule-drawer";
 import { ScheduleImpact, useDeliveryPlanSave } from "./delivery-plan-save";
 import { useDeliveryCase } from "./delivery-workspace";
+import { TwinDeliveryPreparation } from "./twin-delivery-preparation";
 import { DeliveryReceiptPicker } from "./twin-stage-delivery-receipt-picker";
 import handoverStyles from "./twin-stage-handover.module.css";
 import styles from "./twin-stage-delivery-preview.module.css";
@@ -269,7 +270,7 @@ function InputField({ label, required = false, error, errorId, children }: {
   </label>;
 }
 
-function Modal({ title, children, close }: { title: string; children: ReactNode; close: () => void }) {
+function Modal({ title, children, close, wide = false }: { title: string; children: ReactNode; close: () => void; wide?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -282,7 +283,7 @@ function Modal({ title, children, close }: { title: string; children: ReactNode;
   }, []);
   return createPortal(<dialog
     ref={dialog}
-    className={styles.modal}
+    className={wide ? `${styles.modal} ${styles.preparationModal}` : styles.modal}
     aria-label={title}
     onCancel={event => {
       event.preventDefault();
@@ -320,6 +321,7 @@ export function TwinDeliveryStage({
   const [saveError, setSaveError] = useState("");
   const [planningBusy, setPlanningBusy] = useState(false);
   const [selectedMilestone, setSelectedMilestone] = useState<Milestone>("inspection");
+  const [preparation, setPreparation] = useState<"inspection" | "dispatch" | null>(null);
   const [actualModal, setActualModal] = useState<Milestone | null>(null);
   const [actualDate, setActualDate] = useState("");
   const [actualError, setActualError] = useState("");
@@ -717,6 +719,8 @@ export function TwinDeliveryStage({
         {blocked ? <p className={styles.blockedNote}>{selectedMilestone === "dispatch" ? "验收通过后才能确认发运。" : "确认发运后才能确认到货。"}</p> : null}
       </div>
       <div className={styles.detailActions}>
+        {data?.record.order && selectedMilestone !== "arrival" && <Button type="button" className={styles.secondaryButton}
+          onClick={() => setPreparation(selectedMilestone)}>{selectedMilestone === "inspection" ? "验收清单" : "发运单据"}</Button>}
         {selectedMilestone === "inspection" && awaitingRecovery ? <Button type="button" className={styles.secondaryButton} disabled={!editable || !schedule} onClick={() => { setCalendarMode("manage"); setCalendarOpen(true); }}>处理验收安排</Button> : null}
         {!isSuccessful(selectedMilestone, actual) ? <Button type="button" className={styles.secondaryButton} disabled={!editable || planningBusy || blocked} onClick={() => openActual(selectedMilestone)}>记录{milestoneTitle(selectedMilestone)}结果</Button> : null}
       </div>
@@ -811,7 +815,18 @@ export function TwinDeliveryStage({
     {planningHeader}
     {renderReleaseSwitch()}
     {scheduleError && !schedule && !showPlanning ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{scheduleError}<button type="button" className={styles.contextLink} onClick={retrySchedule}>重试</button></p> : null}
+    {showPlanning && data?.record.order && <div className={styles.timelineTools}>
+      <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("inspection")}>验收清单</Button>
+      <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("dispatch")}>发运单据</Button>
+    </div>}
     {showPlanning ? renderPlanning() : renderTimeline()}
+    {preparation && <Modal wide title={preparation === "inspection" ? "验收清单" : "发运单据"} close={() => setPreparation(null)}>
+      <TwinDeliveryPreparation dealId={deal.id} releaseNumber={activeRelease} mode={preparation}
+        editable={editable && !completed} onSave={updated => {
+          state.setData(updated);
+          onChanged();
+        }} />
+    </Modal>}
     {recordsOpen ? <Modal title="交付记录" close={() => setRecordsOpen(false)}>
       {renderHistorySection("inspection")}
       {renderHistorySection("dispatch")}

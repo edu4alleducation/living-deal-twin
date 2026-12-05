@@ -3577,6 +3577,56 @@
         "title": "DeliveryPlanEdit",
         "type": "object"
       },
+      "DeliveryPreparation": {
+        "additionalProperties": false,
+        "properties": {
+          "dispatch": {
+            "$ref": "#/components/schemas/DispatchDraft-Output"
+          },
+          "inspection": {
+            "$ref": "#/components/schemas/InspectionChecklist"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/DispatchIssue"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "locked_prices": {
+            "default": false,
+            "title": "Locked Prices",
+            "type": "boolean"
+          },
+          "procedures": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Procedures",
+            "type": "object"
+          },
+          "quotation_reference": {
+            "default": "",
+            "title": "Quotation Reference",
+            "type": "string"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "revision",
+          "inspection",
+          "dispatch",
+          "issues"
+        ],
+        "title": "DeliveryPreparation",
+        "type": "object"
+      },
       "DeliveryRecord": {
         "additionalProperties": false,
         "properties": {
@@ -3665,6 +3715,24 @@
               }
             ]
           },
+          "dispatch_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DispatchDraft-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dispatch_issues": {
+            "items": {
+              "$ref": "#/components/schemas/DispatchIssue"
+            },
+            "maxItems": 30,
+            "title": "Dispatch Issues",
+            "type": "array"
+          },
           "disruption": {
             "anyOf": [
               {
@@ -3691,6 +3759,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DeliveryInputs"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inspection_checklist": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectionChecklist"
               },
               {
                 "type": "null"
@@ -3894,6 +3972,24 @@
             ],
             "title": "Automatic From"
           },
+          "dispatch_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DispatchDraft-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dispatch_issues": {
+            "items": {
+              "$ref": "#/components/schemas/DispatchIssue"
+            },
+            "maxItems": 30,
+            "title": "Dispatch Issues",
+            "type": "array"
+          },
           "disruption": {
             "anyOf": [
               {
@@ -3908,6 +4004,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DeliveryInputs"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "inspection_checklist": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InspectionChecklist"
               },
               {
                 "type": "null"
@@ -4155,6 +4261,286 @@
           "retrieved_at"
         ],
         "title": "DiscoveredOpportunity",
+        "type": "object"
+      },
+      "DispatchDraft-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "buyer_address": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Buyer Address",
+            "type": "string"
+          },
+          "consignee": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Consignee",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "delivery_place": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Delivery Place",
+            "type": "string"
+          },
+          "delivery_term": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Delivery Term",
+            "type": "string"
+          },
+          "dispatch_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispatch Date"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ShipmentLine-Input"
+            },
+            "maxItems": 30,
+            "title": "Lines",
+            "type": "array"
+          },
+          "order_reference": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Order Reference",
+            "type": "string"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/ShipmentPackage-Input"
+            },
+            "maxItems": 60,
+            "title": "Packages",
+            "type": "array"
+          },
+          "payment_terms": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Payment Terms",
+            "type": "string"
+          },
+          "seller_address": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Seller Address",
+            "type": "string"
+          }
+        },
+        "title": "DispatchDraft",
+        "type": "object"
+      },
+      "DispatchDraft-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "buyer_address": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Buyer Address",
+            "type": "string"
+          },
+          "consignee": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Consignee",
+            "type": "string"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "pattern": "^[A-Z]{3}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "delivery_place": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Delivery Place",
+            "type": "string"
+          },
+          "delivery_term": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Delivery Term",
+            "type": "string"
+          },
+          "dispatch_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispatch Date"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/ShipmentLine-Output"
+            },
+            "maxItems": 30,
+            "title": "Lines",
+            "type": "array"
+          },
+          "order_reference": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Order Reference",
+            "type": "string"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/ShipmentPackage-Output"
+            },
+            "maxItems": 60,
+            "title": "Packages",
+            "type": "array"
+          },
+          "payment_terms": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Payment Terms",
+            "type": "string"
+          },
+          "seller_address": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Seller Address",
+            "type": "string"
+          }
+        },
+        "title": "DispatchDraft",
+        "type": "object"
+      },
+      "DispatchIssue": {
+        "additionalProperties": false,
+        "properties": {
+          "buyer": {
+            "maxLength": 500,
+            "title": "Buyer",
+            "type": "string"
+          },
+          "issued_on": {
+            "format": "date",
+            "title": "Issued On",
+            "type": "string"
+          },
+          "number": {
+            "minimum": 1.0,
+            "title": "Number",
+            "type": "integer"
+          },
+          "provisional": {
+            "default": false,
+            "title": "Provisional",
+            "type": "boolean"
+          },
+          "quotation_reference": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Quotation Reference",
+            "type": "string"
+          },
+          "reference": {
+            "maxLength": 80,
+            "title": "Reference",
+            "type": "string"
+          },
+          "release_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Number"
+          },
+          "seller": {
+            "maxLength": 500,
+            "title": "Seller",
+            "type": "string"
+          },
+          "shipment": {
+            "$ref": "#/components/schemas/DispatchDraft-Output"
+          }
+        },
+        "required": [
+          "number",
+          "reference",
+          "issued_on",
+          "seller",
+          "buyer",
+          "shipment"
+        ],
+        "title": "DispatchIssue",
+        "type": "object"
+      },
+      "DispatchPreparationEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "issue": {
+            "default": false,
+            "title": "Issue",
+            "type": "boolean"
+          },
+          "release_number": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Number"
+          },
+          "shipment": {
+            "$ref": "#/components/schemas/DispatchDraft-Input"
+          }
+        },
+        "required": [
+          "base_revision",
+          "shipment"
+        ],
+        "title": "DispatchPreparationEdit",
         "type": "object"
       },
       "Disruption": {
@@ -5278,6 +5664,115 @@
         "title": "HomeAttentionState",
         "type": "object"
       },
+      "InspectionChecklist": {
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InspectionItem"
+            },
+            "maxItems": 60,
+            "title": "Items",
+            "type": "array"
+          },
+          "reviewed": {
+            "default": false,
+            "title": "Reviewed",
+            "type": "boolean"
+          }
+        },
+        "title": "InspectionChecklist",
+        "type": "object"
+      },
+      "InspectionItem": {
+        "additionalProperties": false,
+        "properties": {
+          "instruction": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "observation": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Observation",
+            "type": "string"
+          },
+          "procedure_document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Procedure Document Id"
+          },
+          "requirement_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requirement Id"
+          },
+          "result": {
+            "default": "pending",
+            "enum": [
+              "pending",
+              "passed",
+              "failed",
+              "not_applicable"
+            ],
+            "title": "Result",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instruction"
+        ],
+        "title": "InspectionItem",
+        "type": "object"
+      },
+      "InspectionPreparationEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "checklist": {
+            "$ref": "#/components/schemas/InspectionChecklist"
+          },
+          "release_number": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Number"
+          }
+        },
+        "required": [
+          "base_revision",
+          "checklist"
+        ],
+        "title": "InspectionPreparationEdit",
+        "type": "object"
+      },
       "InvestigationList": {
         "additionalProperties": false,
         "properties": {
@@ -6290,6 +6785,32 @@
           "status"
         ],
         "title": "OpportunitySummary",
+        "type": "object"
+      },
+      "PackageItem": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "quantity": {
+            "default": 1,
+            "maximum": 9999999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Sku",
+            "type": "string"
+          }
+        },
+        "title": "PackageItem",
         "type": "object"
       },
       "PageExcerpt": {
@@ -9378,6 +9899,311 @@
           "orders"
         ],
         "title": "SharedSchedule",
+        "type": "object"
+      },
+      "ShipmentLine-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "hs_code": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Hs Code",
+            "type": "string"
+          },
+          "origin": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Origin",
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 9999999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "maxLength": 80,
+            "title": "Sku",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "required": [
+          "sku",
+          "description",
+          "quantity"
+        ],
+        "title": "ShipmentLine",
+        "type": "object"
+      },
+      "ShipmentLine-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "description": {
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "hs_code": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Hs Code",
+            "type": "string"
+          },
+          "origin": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Origin",
+            "type": "string"
+          },
+          "quantity": {
+            "maximum": 9999999.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "type": "integer"
+          },
+          "sku": {
+            "maxLength": 80,
+            "title": "Sku",
+            "type": "string"
+          },
+          "unit_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unit Price"
+          }
+        },
+        "required": [
+          "sku",
+          "description",
+          "quantity"
+        ],
+        "title": "ShipmentLine",
+        "type": "object"
+      },
+      "ShipmentPackage-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "default": false,
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "gross_kg": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Kg"
+          },
+          "height_cm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height Cm"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PackageItem"
+            },
+            "maxItems": 30,
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Kind",
+            "type": "string"
+          },
+          "length_cm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length Cm"
+          },
+          "mark": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Mark",
+            "type": "string"
+          },
+          "net_kg": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Kg"
+          },
+          "width_cm": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 100000.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width Cm"
+          }
+        },
+        "title": "ShipmentPackage",
+        "type": "object"
+      },
+      "ShipmentPackage-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "checked": {
+            "default": false,
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "gross_kg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gross Kg"
+          },
+          "height_cm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Height Cm"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PackageItem"
+            },
+            "maxItems": 30,
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Kind",
+            "type": "string"
+          },
+          "length_cm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Length Cm"
+          },
+          "mark": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Mark",
+            "type": "string"
+          },
+          "net_kg": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Net Kg"
+          },
+          "width_cm": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Width Cm"
+          }
+        },
+        "title": "ShipmentPackage",
         "type": "object"
       },
       "ShipmentTradePreview": {
@@ -15951,6 +16777,444 @@
           }
         },
         "summary": "Delivery Decision",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/preparation": {
+      "get": {
+        "operationId": "get_delivery_preparation_api_v1_deals__deal_id__delivery_preparation_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "release_number",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Release Number"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryPreparation"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Delivery Preparation",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/preparation/dispatch": {
+      "put": {
+        "operationId": "update_dispatch_preparation_api_v1_deals__deal_id__delivery_preparation_dispatch_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DispatchPreparationEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Dispatch Preparation",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/preparation/inspection": {
+      "put": {
+        "operationId": "update_inspection_checklist_api_v1_deals__deal_id__delivery_preparation_inspection_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectionPreparationEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Inspection Checklist",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/preparation/{number}/{kind}.pdf": {
+      "get": {
+        "operationId": "download_dispatch_document_api_v1_deals__deal_id__delivery_preparation__number___kind__pdf_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "number",
+            "required": true,
+            "schema": {
+              "title": "Number",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "invoice",
+                "packing-list"
+              ],
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "release_number",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maximum": 100,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Release Number"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/pdf": {}
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download Dispatch Document",
         "tags": [
           "delivery"
         ]

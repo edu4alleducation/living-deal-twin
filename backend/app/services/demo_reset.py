@@ -135,6 +135,10 @@ def capture_baseline(db: Session, workspace_id: UUID, deal_ids: list[UUID]) -> N
     )
     if not deals or active != set(deal_ids) or len(deals) != len(deal_ids):
         raise ValueError("The demo baseline must name every active deal in the workspace")
+    from app.services.demo_delivery_preparation import seed_deals
+
+    if seed_deals(db, workspace, deal_ids):
+        deals = _deal_rows(db, Deal, workspace_id, deal_ids)
     conversations = _deal_rows(db, Conversation, workspace_id, deal_ids)
     message_table = ConversationMessage.__table__
     messages = db.execute(

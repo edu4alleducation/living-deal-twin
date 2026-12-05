@@ -1,0 +1,230 @@
+"""Build and save preparation scoped to the accepted order and release."""
+
+from collections import Counter
+from datetime import date
+from uuid import UUID
+from zoneinfo import ZoneInfo
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.auth import Identity
+from app.config import get_settings
+from app.db.models import Company, Deal, Requirement, utc_now
+from app.db.workflows import EvidenceDocument
+from app.errors import APIError
+from app.services import delivery, delivery_receipts
+from app.services.company_knowledge import company_profile
+from app.services.delivery_preparation_models import (
+    DeliveryPreparation,
+    DispatchDraft,
+    DispatchIssue,
+    InspectionChecklist,
+    InspectionItem,
+    ShipmentLine,
+)
+
+
+def accepted_offer(record: delivery.DeliveryRecord):
+    if record.order and record.order.quotation_document_id:
+        return next((offer for offer in record.sales_offers
+                     if record.order.quotation_document_id in offer.documents.values()), None)
+    return None
+
+
+def _parties(db: Session, deal: Deal) -> tuple[str, str, str]:
+    seller = db.get(Company, deal.manufacturer_company_id)
+    profile = company_profile(db, deal.workspace_id, deal.manufacturer_company_id)
+    address = profile.get("details", {}).get("address", {}).get("value", "")
+    return (seller.legal_name if seller else "", delivery_receipts._order_buyer(db, deal) or "",
+            address or "")
+
+
+def _procedure_options(db: Session, deal: Deal) -> dict[UUID, str]:
+    return dict(db.execute(select(EvidenceDocument.id, EvidenceDocument.filename).where(
+        EvidenceDocument.workspace_id == deal.workspace_id, EvidenceDocument.deal_id == deal.id,
+        EvidenceDocument.review_state == "accepted",
+    ).order_by(EvidenceDocument.filename).limit(200)).all())
+
+
+def suggest_inspection(db: Session, deal: Deal, plan: delivery.DeliveryPlan) -> InspectionChecklist:
+    scope = (Requirement.deal_id == deal.id, Requirement.workspace_id == deal.workspace_id)
+    replaced = select(Requirement.supersedes_id).where(*scope, Requirement.supersedes_id.is_not(None))
+    requirements = db.scalars(select(Requirement).where(
+        *scope, Requirement.id.not_in(replaced),
+        Requirement.review_status.in_(["accepted", "legacy"]),
+        Requirement.applicability == "applicable",
+        (Requirement.type == "technical") |
+        Requirement.rule_type.in_(["documented_minimum_performance", "documented_product_specification"]),
+    ).order_by(Requirement.label, Requirement.id)).all()
+    items = []
+    for requirement in requirements:
+        model = (requirement.rule_inputs_json.get("model") or "").upper()
+        if isinstance(plan, delivery.DeliveryRelease) and model and model not in plan.items:
+            continue
+        items.append(InspectionItem(instruction=requirement.label[:500], requirement_id=requirement.id))
+    for document_id, filename in _procedure_options(db, deal).items():
+        name = filename.casefold().replace(" ", "-").replace("_", "-")
+        if any(term in name for term in ("inspection-plan", "inspection-procedure", "witness-test", "验收方案", "验收规程")):
+            items.append(InspectionItem(
+                instruction=f"按 {filename} 核对验收步骤、见证点及放行条件。"[:500],
+                procedure_document_id=document_id,
+            ))
+    return InspectionChecklist(items=items[:60])
+
+
+def _order_scope(db: Session, deal: Deal, record: delivery.DeliveryRecord):
+    if not record.order:
+        return None
+    document = delivery_receipts.reviewed_document(db, deal, record.order.confirmation_document_id)
+    if not document:
+        return None
+    try:
+        return delivery_receipts.verify_order_document(db, deal, document, get_settings())
+    except APIError as error:
+        if error.status_code != 422:
+            raise
+        return None
+
+
+def _defaults(db: Session, deal: Deal, record: delivery.DeliveryRecord, plan: delivery.DeliveryPlan) -> DispatchDraft:
+    _, _, address = _parties(db, deal)
+    offer = accepted_offer(record)
+    terms = offer.terms if offer else None
+    scope = _order_scope(db, deal, record)
+    quantities = (plan.items if isinstance(plan, delivery.DeliveryRelease)
+                  else {line.sku.upper(): line.quantity for line in terms.lines} if terms
+                  else scope.quantities if scope else {})
+    priced = {line.sku.upper(): line for line in terms.lines} if terms else {}
+    actual = plan.actual.get("dispatch")
+    return DispatchDraft(
+        seller_address=address,
+        order_reference=scope.reference if scope else "",
+        currency=terms.currency if terms else None,
+        delivery_term=terms.delivery_term if terms else "",
+        delivery_place=terms.delivery_place if terms else "",
+        payment_terms=(f"{terms.deposit_percent}% advance. "
+                       f"{100 - terms.deposit_percent}% against "
+                       f"{'shipment documents' if terms.balance_due == 'shipment_documents' else 'factory inspection'}.")
+                      if terms else "",
+        dispatch_date=actual.actual_date if actual else None,
+        lines=[ShipmentLine(
+            sku=sku.upper(), description=(priced[sku.upper()].description or sku) if sku.upper() in priced else sku,
+            quantity=quantity, unit_price=priced[sku.upper()].unit_price if sku.upper() in priced else None,
+        ) for sku, quantity in quantities.items()],
+    )
+
+
+def view(db: Session, deal: Deal, release_number: int | None) -> DeliveryPreparation:
+    record = delivery.record_for(deal)
+    if not record.order:
+        raise APIError(409, "order_confirmation_required", "请先确认买方已接受。")
+    plan = delivery.release_plan(record, release_number)
+    offer = accepted_offer(record)
+    return DeliveryPreparation(
+        revision=deal.revision,
+        inspection=plan.inspection_checklist or suggest_inspection(db, deal, plan),
+        dispatch=plan.dispatch_draft or _defaults(db, deal, record, plan),
+        quotation_reference=offer.reference if offer else (
+            plan.dispatch_issues[-1].quotation_reference if plan.dispatch_issues else ""),
+        locked_prices=offer is not None,
+        issues=plan.dispatch_issues,
+        procedures=_procedure_options(db, deal),
+    )
+
+
+def save_inspection(db: Session, deal: Deal, actor: Identity, record: delivery.DeliveryRecord,
+                    plan: delivery.DeliveryPlan, checklist: InspectionChecklist) -> None:
+    allowed = {item.requirement_id for item in suggest_inspection(db, deal, plan).items}
+    allowed.update(item.requirement_id for item in (plan.inspection_checklist or InspectionChecklist()).items)
+    procedures = _procedure_options(db, deal)
+    if any((item.requirement_id and item.requirement_id not in allowed)
+           or (item.procedure_document_id and item.procedure_document_id not in procedures)
+           for item in checklist.items):
+        raise APIError(422, "inspection_source_unavailable", "请选择本订单的要求及已核对的程序文件。")
+    if checklist.reviewed and not checklist.items:
+        raise APIError(422, "inspection_checklist_empty", "请先添加验收项目。")
+    if any(item.result == "failed" and not item.observation for item in checklist.items):
+        raise APIError(422, "inspection_observation_required", "请填写未通过项目的观察记录。")
+    plan.inspection_checklist = checklist
+    delivery.save(db, deal, record, delivery.Receipt(
+        actor=actor.user_id, at=utc_now(), text="已保存验收清单"), "delivery.inspection_checklist_saved")
+
+
+def _validate_issue(draft: DispatchDraft) -> None:
+    if (not draft.lines or not draft.packages or not draft.seller_address or not draft.buyer_address
+            or not draft.currency or not draft.dispatch_date or not draft.delivery_term or not draft.delivery_place):
+        raise APIError(422, "dispatch_fields_required", "请补齐双方地址、币种、发运日期、贸易条件、货物及包装资料。")
+    if any(not line.description or not line.sku or line.unit_price is None for line in draft.lines):
+        raise APIError(422, "dispatch_prices_required", "请核对每项货物的型号、品名和成交单价。")
+    marks = {package.mark.casefold() for package in draft.packages}
+    if len(marks) != len(draft.packages):
+        raise APIError(422, "dispatch_duplicate_marks", "每件包装需使用独立的包装标记。")
+    quantities = Counter()
+    for package in draft.packages:
+        if not all((package.mark, package.kind, package.length_cm, package.width_cm, package.height_cm,
+                    package.net_kg, package.gross_kg, package.items)):
+            raise APIError(422, "dispatch_package_required", "请补齐每件包装的标记、类型、尺寸、净重、毛重及内容。")
+        for item in package.items:
+            if item.sku:
+                quantities[item.sku.upper()] += item.quantity
+            elif not item.description:
+                raise APIError(422, "dispatch_accessory_description", "请填写无独立报价的随箱物品名称。")
+    if quantities != Counter({line.sku.upper(): line.quantity for line in draft.lines}):
+        raise APIError(422, "dispatch_package_quantity_mismatch", "包装内的型号及数量须与本批发运明细一致。")
+
+
+def materialize_issue(*, deal_id: UUID, plan: delivery.DeliveryPlan, draft: DispatchDraft,
+                      seller: str, buyer: str, quotation_reference: str, issued_on: date,
+                      provisional: bool = False, reference_prefix: str = "") -> DispatchIssue:
+    """Shared by the live issue action and curated delivery examples."""
+    if not provisional:
+        if not seller.strip() or not buyer.strip():
+            raise APIError(422, "dispatch_parties_required", "请补齐买卖双方的公司名称。")
+        _validate_issue(draft)
+    from app.services import delivery_preparation_pdf
+
+    number = len(plan.dispatch_issues) + 1
+    release = plan.number if isinstance(plan, delivery.DeliveryRelease) else None
+    prefix = reference_prefix or f"HPS-{deal_id.hex[:12].upper()}"
+    suffix = f"-B{release:02}" if release is not None else ""
+    issue = DispatchIssue(
+        number=number, reference=f"{prefix}{suffix}-{number:02}", issued_on=issued_on,
+        release_number=release, seller=seller, buyer=buyer, quotation_reference=quotation_reference,
+        shipment=draft, provisional=provisional,
+    )
+    # Exercise both renderers before recording the document version.
+    for kind in ("invoice", "packing-list"):
+        delivery_preparation_pdf.render(issue, kind)
+    return issue
+
+
+def save_dispatch(db: Session, deal: Deal, actor: Identity, record: delivery.DeliveryRecord,
+                  plan: delivery.DeliveryPlan, draft: DispatchDraft, *, issue: bool) -> None:
+    offer = accepted_offer(record)
+    effective = _defaults(db, deal, record, plan)
+    expected = {line.sku.upper(): line.quantity for line in effective.lines}
+    submitted = {line.sku.upper(): line.quantity for line in draft.lines}
+    if (len(submitted) != len(draft.lines) or (expected and expected != submitted)):
+        raise APIError(422, "dispatch_order_scope_mismatch", "发运明细必须与本批已确认的订单型号和数量一致。")
+    if offer:
+        prices = {line.sku.upper(): line.unit_price for line in effective.lines}
+        draft = draft.model_copy(update={
+            "currency": effective.currency,
+            "lines": [line.model_copy(update={"unit_price": prices.get(line.sku.upper())}) for line in draft.lines],
+        })
+    now = utc_now()
+    plan.dispatch_draft = draft
+    summary = "已保存发运资料"
+    if issue:
+        if len(plan.dispatch_issues) >= 30:
+            raise APIError(409, "dispatch_issue_limit", "本批发运单据已达版本上限。")
+        seller, buyer, _ = _parties(db, deal)
+        packet = materialize_issue(
+            deal_id=deal.id, plan=plan, draft=draft, seller=seller, buyer=buyer,
+            quotation_reference=offer.reference if offer else "", issued_on=now.astimezone(ZoneInfo("Asia/Shanghai")).date(),
+        )
+        plan.dispatch_issues.append(packet)
+        summary = f"已生成商业发票及装箱单 · {packet.reference}"
+    delivery.save(db, deal, record, delivery.Receipt(actor=actor.user_id, at=now, text=summary),
+                  "delivery.dispatch_documents_issued" if issue else "delivery.dispatch_preparation_saved")

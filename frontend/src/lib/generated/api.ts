@@ -765,6 +765,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/preparation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Delivery Preparation */
+        get: operations["get_delivery_preparation_api_v1_deals__deal_id__delivery_preparation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/delivery/preparation/dispatch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Dispatch Preparation */
+        put: operations["update_dispatch_preparation_api_v1_deals__deal_id__delivery_preparation_dispatch_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/delivery/preparation/inspection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Inspection Checklist */
+        put: operations["update_inspection_checklist_api_v1_deals__deal_id__delivery_preparation_inspection_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/delivery/preparation/{number}/{kind}.pdf": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Dispatch Document */
+        get: operations["download_dispatch_document_api_v1_deals__deal_id__delivery_preparation__number___kind__pdf_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/delivery/preview": {
         parameters: {
             query?: never;
@@ -3295,6 +3363,29 @@ export interface components {
             /** Release Number */
             release_number?: number | null;
         };
+        /** DeliveryPreparation */
+        DeliveryPreparation: {
+            dispatch: components["schemas"]["DispatchDraft-Output"];
+            inspection: components["schemas"]["InspectionChecklist"];
+            /** Issues */
+            issues: components["schemas"]["DispatchIssue"][];
+            /**
+             * Locked Prices
+             * @default false
+             */
+            locked_prices: boolean;
+            /** Procedures */
+            procedures?: {
+                [key: string]: string;
+            };
+            /**
+             * Quotation Reference
+             * @default
+             */
+            quotation_reference: string;
+            /** Revision */
+            revision: number;
+        };
         /** DeliveryRecord */
         DeliveryRecord: {
             /** Accepted Risks */
@@ -3316,10 +3407,14 @@ export interface components {
             /** Automatic From */
             automatic_from?: string | null;
             completion?: components["schemas"]["CompletionReceipt"] | null;
+            dispatch_draft?: components["schemas"]["DispatchDraft-Output"] | null;
+            /** Dispatch Issues */
+            dispatch_issues?: components["schemas"]["DispatchIssue"][];
             disruption?: components["schemas"]["Disruption"] | null;
             /** External Quote Document Id */
             external_quote_document_id?: string | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
+            inspection_checklist?: components["schemas"]["InspectionChecklist"] | null;
             last_assignment?: components["schemas"]["Assignment"] | null;
             latest_update?: components["schemas"]["Receipt"] | null;
             /** Onsite Restorations */
@@ -3362,8 +3457,12 @@ export interface components {
             };
             /** Automatic From */
             automatic_from?: string | null;
+            dispatch_draft?: components["schemas"]["DispatchDraft-Output"] | null;
+            /** Dispatch Issues */
+            dispatch_issues?: components["schemas"]["DispatchIssue"][];
             disruption?: components["schemas"]["Disruption"] | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
+            inspection_checklist?: components["schemas"]["InspectionChecklist"] | null;
             /** Items */
             items: {
                 [key: string]: number;
@@ -3452,6 +3551,140 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /** DispatchDraft */
+        "DispatchDraft-Input": {
+            /**
+             * Buyer Address
+             * @default
+             */
+            buyer_address: string;
+            /**
+             * Consignee
+             * @default
+             */
+            consignee: string;
+            /** Currency */
+            currency?: string | null;
+            /**
+             * Delivery Place
+             * @default
+             */
+            delivery_place: string;
+            /**
+             * Delivery Term
+             * @default
+             */
+            delivery_term: string;
+            /** Dispatch Date */
+            dispatch_date?: string | null;
+            /** Lines */
+            lines?: components["schemas"]["ShipmentLine-Input"][];
+            /**
+             * Order Reference
+             * @default
+             */
+            order_reference: string;
+            /** Packages */
+            packages?: components["schemas"]["ShipmentPackage-Input"][];
+            /**
+             * Payment Terms
+             * @default
+             */
+            payment_terms: string;
+            /**
+             * Seller Address
+             * @default
+             */
+            seller_address: string;
+        };
+        /** DispatchDraft */
+        "DispatchDraft-Output": {
+            /**
+             * Buyer Address
+             * @default
+             */
+            buyer_address: string;
+            /**
+             * Consignee
+             * @default
+             */
+            consignee: string;
+            /** Currency */
+            currency?: string | null;
+            /**
+             * Delivery Place
+             * @default
+             */
+            delivery_place: string;
+            /**
+             * Delivery Term
+             * @default
+             */
+            delivery_term: string;
+            /** Dispatch Date */
+            dispatch_date?: string | null;
+            /** Lines */
+            lines?: components["schemas"]["ShipmentLine-Output"][];
+            /**
+             * Order Reference
+             * @default
+             */
+            order_reference: string;
+            /** Packages */
+            packages?: components["schemas"]["ShipmentPackage-Output"][];
+            /**
+             * Payment Terms
+             * @default
+             */
+            payment_terms: string;
+            /**
+             * Seller Address
+             * @default
+             */
+            seller_address: string;
+        };
+        /** DispatchIssue */
+        DispatchIssue: {
+            /** Buyer */
+            buyer: string;
+            /**
+             * Issued On
+             * Format: date
+             */
+            issued_on: string;
+            /** Number */
+            number: number;
+            /**
+             * Provisional
+             * @default false
+             */
+            provisional: boolean;
+            /**
+             * Quotation Reference
+             * @default
+             */
+            quotation_reference: string;
+            /** Reference */
+            reference: string;
+            /** Release Number */
+            release_number?: number | null;
+            /** Seller */
+            seller: string;
+            shipment: components["schemas"]["DispatchDraft-Output"];
+        };
+        /** DispatchPreparationEdit */
+        DispatchPreparationEdit: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Issue
+             * @default false
+             */
+            issue: boolean;
+            /** Release Number */
+            release_number?: number | null;
+            shipment: components["schemas"]["DispatchDraft-Input"];
         };
         /** Disruption */
         Disruption: {
@@ -3819,6 +4052,44 @@ export interface components {
             /** Ready */
             ready: boolean;
         };
+        /** InspectionChecklist */
+        InspectionChecklist: {
+            /** Items */
+            items?: components["schemas"]["InspectionItem"][];
+            /**
+             * Reviewed
+             * @default false
+             */
+            reviewed: boolean;
+        };
+        /** InspectionItem */
+        InspectionItem: {
+            /** Instruction */
+            instruction: string;
+            /**
+             * Observation
+             * @default
+             */
+            observation: string;
+            /** Procedure Document Id */
+            procedure_document_id?: string | null;
+            /** Requirement Id */
+            requirement_id?: string | null;
+            /**
+             * Result
+             * @default pending
+             * @enum {string}
+             */
+            result: "pending" | "passed" | "failed" | "not_applicable";
+        };
+        /** InspectionPreparationEdit */
+        InspectionPreparationEdit: {
+            /** Base Revision */
+            base_revision: number;
+            checklist: components["schemas"]["InspectionChecklist"];
+            /** Release Number */
+            release_number?: number | null;
+        };
         /** InvestigationList */
         InvestigationList: {
             /** Enabled */
@@ -4145,6 +4416,24 @@ export interface components {
             status: string;
             /** Title */
             title: string;
+        };
+        /** PackageItem */
+        PackageItem: {
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Quantity
+             * @default 1
+             */
+            quantity: number;
+            /**
+             * Sku
+             * @default
+             */
+            sku: string;
         };
         /** PageExcerpt */
         PageExcerpt: {
@@ -5168,6 +5457,108 @@ export interface components {
              * @default false
              */
             working_hours_configured: boolean;
+        };
+        /** ShipmentLine */
+        "ShipmentLine-Input": {
+            /** Description */
+            description: string;
+            /**
+             * Hs Code
+             * @default
+             */
+            hs_code: string;
+            /**
+             * Origin
+             * @default
+             */
+            origin: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /** Unit Price */
+            unit_price?: number | string | null;
+        };
+        /** ShipmentLine */
+        "ShipmentLine-Output": {
+            /** Description */
+            description: string;
+            /**
+             * Hs Code
+             * @default
+             */
+            hs_code: string;
+            /**
+             * Origin
+             * @default
+             */
+            origin: string;
+            /** Quantity */
+            quantity: number;
+            /** Sku */
+            sku: string;
+            /** Unit Price */
+            unit_price?: string | null;
+        };
+        /** ShipmentPackage */
+        "ShipmentPackage-Input": {
+            /**
+             * Checked
+             * @default false
+             */
+            checked: boolean;
+            /** Gross Kg */
+            gross_kg?: number | string | null;
+            /** Height Cm */
+            height_cm?: number | string | null;
+            /** Items */
+            items?: components["schemas"]["PackageItem"][];
+            /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /** Length Cm */
+            length_cm?: number | string | null;
+            /**
+             * Mark
+             * @default
+             */
+            mark: string;
+            /** Net Kg */
+            net_kg?: number | string | null;
+            /** Width Cm */
+            width_cm?: number | string | null;
+        };
+        /** ShipmentPackage */
+        "ShipmentPackage-Output": {
+            /**
+             * Checked
+             * @default false
+             */
+            checked: boolean;
+            /** Gross Kg */
+            gross_kg?: string | null;
+            /** Height Cm */
+            height_cm?: string | null;
+            /** Items */
+            items?: components["schemas"]["PackageItem"][];
+            /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /** Length Cm */
+            length_cm?: string | null;
+            /**
+             * Mark
+             * @default
+             */
+            mark: string;
+            /** Net Kg */
+            net_kg?: string | null;
+            /** Width Cm */
+            width_cm?: string | null;
         };
         /** ShipmentTradePreview */
         ShipmentTradePreview: {
@@ -7749,6 +8140,160 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_delivery_preparation_api_v1_deals__deal_id__delivery_preparation_get: {
+        parameters: {
+            query?: {
+                release_number?: number | null;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryPreparation"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_dispatch_preparation_api_v1_deals__deal_id__delivery_preparation_dispatch_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DispatchPreparationEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_inspection_checklist_api_v1_deals__deal_id__delivery_preparation_inspection_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectionPreparationEdit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_dispatch_document_api_v1_deals__deal_id__delivery_preparation__number___kind__pdf_get: {
+        parameters: {
+            query?: {
+                release_number?: number | null;
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+                number: number;
+                kind: "invoice" | "packing-list";
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/pdf": unknown;
                 };
             };
             /** @description Validation Error */

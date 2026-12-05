@@ -8,6 +8,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi.responses import Response
 from pydantic import AwareDatetime, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -21,7 +22,9 @@ from app.db.models import Deal, User, Workspace, utc_now
 from app.db.session import get_db
 from app.errors import APIError
 from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_delivery_update
-from app.services import delivery, trade_review
+from app.services import delivery, delivery_preparation, trade_review
+from app.services.delivery_preparation_models import DeliveryPreparation, DispatchDraft, InspectionChecklist
+from app.services.delivery_preparation_pdf import DocumentKind, render
 from app.services.documents import MAX_PDF_BYTES
 from app.services.mutations import lock_deal, require_revision
 
@@ -169,6 +172,77 @@ def delivery_case(
     identity: Identity = Depends(get_current_identity),
 ) -> delivery.DeliveryCase:
     return delivery.case_view(db, _get_deal(db, identity, deal_id))
+
+
+class InspectionPreparationEdit(RevisionRequest):
+    release_number: int | None = Field(default=None, ge=1, le=100)
+    checklist: InspectionChecklist
+
+
+class DispatchPreparationEdit(RevisionRequest):
+    release_number: int | None = Field(default=None, ge=1, le=100)
+    shipment: DispatchDraft
+    issue: bool = False
+
+
+@router.get("/deals/{deal_id}/delivery/preparation", response_model=DeliveryPreparation)
+def get_delivery_preparation(
+    deal_id: UUID, release_number: Annotated[int | None, Query(ge=1, le=100)] = None,
+    db: Session = Depends(get_db), identity: Identity = Depends(get_current_identity),
+):
+    return delivery_preparation.view(db, _get_deal(db, identity, deal_id), release_number)
+
+
+def _editable_preparation(db, identity, deal_id, revision, release_number):
+    deal = lock_deal(db, identity, deal_id)
+    require_revision(deal, revision)
+    record = delivery.record_for(deal)
+    if not record.order or record.completion or deal.lifecycle_state != "active":
+        raise APIError(409, "delivery_preparation_unavailable", "只可编辑履约中的订单。")
+    return deal, record, delivery.release_plan(record, release_number)
+
+
+@router.put("/deals/{deal_id}/delivery/preparation/inspection", response_model=delivery.DeliveryCase)
+def update_inspection_checklist(
+    deal_id: UUID, body: InspectionPreparationEdit, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    deal, record, plan = _editable_preparation(db, identity, deal_id, body.base_revision, body.release_number)
+    delivery_preparation.save_inspection(db, deal, identity, record, plan, body.checklist)
+    result = delivery.case_view(db, deal)
+    db.commit()
+    return result
+
+
+@router.put("/deals/{deal_id}/delivery/preparation/dispatch", response_model=delivery.DeliveryCase)
+def update_dispatch_preparation(
+    deal_id: UUID, body: DispatchPreparationEdit, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity),
+):
+    deal, record, plan = _editable_preparation(db, identity, deal_id, body.base_revision, body.release_number)
+    delivery_preparation.save_dispatch(db, deal, identity, record, plan, body.shipment, issue=body.issue)
+    result = delivery.case_view(db, deal)
+    db.commit()
+    return result
+
+
+@router.get("/deals/{deal_id}/delivery/preparation/{number}/{kind}.pdf", response_class=Response,
+            responses={200: {"content": {"application/pdf": {}}}})
+def download_dispatch_document(
+    deal_id: UUID, number: int, kind: DocumentKind,
+    release_number: Annotated[int | None, Query(ge=1, le=100)] = None,
+    db: Session = Depends(get_db), identity: Identity = Depends(get_current_identity),
+):
+    deal = _get_deal(db, identity, deal_id)
+    plan = delivery.release_plan(delivery.record_for(deal), release_number)
+    issue = next((entry for entry in plan.dispatch_issues if entry.number == number), None)
+    if issue is None:
+        raise APIError(404, "dispatch_document_missing", "未找到本批发运单据。")
+    return Response(
+        render(issue, kind), media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{issue.reference}-{kind}.pdf"',
+                 "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.post("/deals/{deal_id}/delivery/actual", response_model=delivery.DeliveryCase)

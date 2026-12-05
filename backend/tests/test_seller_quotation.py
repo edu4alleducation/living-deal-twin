@@ -158,6 +158,56 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     assert call("GET", f"{DEAL_PATH}/documents/{saved_id}/file").content == saved_file
 
     with sessions() as db:
+        company_id = db.get(Deal, SYNTHETIC_DEAL_ID).manufacturer_company_id
+        product_id = db.get(Deal, SYNTHETIC_DEAL_ID).product_id
+    catalogue_url = f"/api/v1/companies/{company_id}/quote-catalogue"
+    catalogue = call("GET", catalogue_url).json()
+    call("PUT", f"{catalogue_url}/price", json={
+        "revision": catalogue["revision"], "product_id": str(product_id), "market": "DE",
+        "currency": "EUR", "unit_price": "9000",
+    })
+    preparation_url = f"{DEAL_PATH}/delivery/preparation"
+    preparation = call("GET", preparation_url).json()
+    assert preparation["locked_prices"]
+    assert Decimal(preparation["dispatch"]["lines"][0]["unit_price"]) == 8000
+    assert preparation["dispatch"]["order_reference"] == "po-pce-2612"
+    checklist = call("PUT", f"{preparation_url}/inspection", json={
+        "base_revision": preparation["revision"],
+        "checklist": {"reviewed": True, "items": [{"instruction": "Verify the duty point",
+                                                  "observation": "Measured at the required duty point",
+                                                  "result": "passed"}]},
+    }).json()
+    assert checklist["record"]["actual"] == {}
+    shipment = preparation["dispatch"]
+    shipment.update({
+        "seller_address": "Ningbo, China", "buyer_address": "Meschede, Germany",
+        "dispatch_date": "2026-12-18",
+        "packages": [{
+            "mark": "PCE-SK01", "kind": "Steel frame", "length_cm": 220,
+            "width_cm": 120, "height_cm": 125, "net_kg": 910, "gross_kg": 970,
+            "checked": True, "items": [{"sku": "HL-F160", "quantity": 1}],
+        }],
+    })
+    request = {"base_revision": checklist["revision"], "shipment": shipment, "issue": True}
+    call("PUT", f"{preparation_url}/dispatch", 422, json=request)
+    shipment["packages"][0]["items"][0]["quantity"] = 2
+    shipment["lines"][0]["unit_price"] = "9000"
+    generated = call("PUT", f"{preparation_url}/dispatch", json=request).json()
+    assert generated["record"]["actual"] == {}
+    assert generated["record"]["dispatch_issues"][0]["shipment"]["lines"][0]["unit_price"] == "8000"
+    invoice = call("GET", f"{preparation_url}/1/invoice.pdf")
+    packing = call("GET", f"{preparation_url}/1/packing-list.pdf")
+
+    def document_text(file):
+        return "".join(page.extract_text() for page in PdfReader(BytesIO(file.content)).pages)
+
+    assert "16,000.00" in document_text(invoice)
+    assert issue["reference"] in document_text(invoice)
+    assert "PCE-SK01" in document_text(packing)
+    assert "16,000.00" not in document_text(packing)
+    assert call("GET", f"{preparation_url}/1/invoice.pdf").content == invoice.content
+
+    with sessions() as db:
         assert db.get(EvidenceDocument, UUID(saved_id)).review_state == "accepted"
         assert (
             db.get(Deal, SYNTHETIC_DEAL_ID).delivery["sales_offers"][0]["terms"]["lines"][0][
