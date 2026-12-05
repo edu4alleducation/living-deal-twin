@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type ChangeEv
 
 import { Button, Icon } from "./ui";
 import { TwinDog } from "./twin-dog";
+import { QuoteFreightEditor } from "./quote-freight-editor";
 import handoverStyles from "./twin-stage-handover.module.css";
 import styles from "./twin-stage-quote-preview.module.css";
 import type { components } from "@/lib/generated/api";
@@ -82,6 +83,7 @@ function inputTerms(value: Terms): Schemas["SalesTerms-Input"] {
     delivery_place: value.delivery_place,
     deposit_percent: value.deposit_percent,
     balance_due: value.balance_due,
+    freight: value.freight ?? null,
     notes: { ...value.notes },
   };
 }
@@ -101,8 +103,8 @@ function lineAmount(line: Pick<Line, "unit_price" | "quantity">) {
   return (Number(line.unit_price) || 0) * (Number(line.quantity) || 0);
 }
 
-function totalAmount(terms: Pick<Terms, "lines">) {
-  return terms.lines.reduce((total, line) => total + lineAmount(line), 0);
+function totalAmount(terms: Pick<Terms, "lines" | "freight">) {
+  return terms.lines.reduce((total, line) => total + lineAmount(line), Number(terms.freight?.charge) || 0);
 }
 
 function dateLabel(value: string | null | undefined) {
@@ -424,6 +426,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     patchTerms({
       market,
       currency,
+      ...(currency !== currentTerms.currency ? { freight: null } : {}),
       lines: currentTerms.lines.map(line => {
         const price = prices[line.sku.toUpperCase()];
         return { ...line, unit_price: price?.currency === currency ? price.unit_price : null };
@@ -711,7 +714,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
                 <header className={styles.sectionHeader}><div><h3 id={`${inputId}-market`}>市场与币种</h3></div></header>
                 <div className={styles.compactGrid}>
                   <label className={styles.field}><span>报价市场</span><select value={currentTerms.market} onChange={event => updateMarket(event.target.value)}><option value="">选择报价市场</option>{Object.keys(offer?.catalogue ?? {}).map(market => <option key={market} value={market}>{regionLabel(market)} · {market}</option>)}</select></label>
-                  <label className={styles.field}><span>币种</span><input value={currentTerms.currency} maxLength={3} onChange={event => patchTerms({ currency: event.target.value.toUpperCase() })} /></label>
+                  <label className={styles.field}><span>币种</span><input value={currentTerms.currency} maxLength={3} onChange={event => patchTerms({ currency: event.target.value.toUpperCase(), freight: null })} /></label>
                 </div>
               </section>
 
@@ -751,6 +754,11 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
                   <label className={styles.field}><span>预付比例（%）</span><input type="number" min={0} max={100} value={currentTerms.deposit_percent} onChange={event => patchTerms({ deposit_percent: Math.min(100, Math.max(0, Number(event.target.value) || 0)) })} /></label>
                   <label className={styles.field}><span>余款支付条件</span><select value={currentTerms.balance_due} onChange={event => patchTerms({ balance_due: event.target.value as Terms["balance_due"] })}><option value="factory_inspection">出厂验收后、发运前</option><option value="shipment_documents">凭约定装运单证</option></select></label>
                 </div>
+              </section>
+
+              <section className={styles.editorSection} aria-label="报价运费">
+                <QuoteFreightEditor freight={currentTerms.freight} currency={currentTerms.currency}
+                  onChange={freight => patchTerms({ freight })} />
               </section>
 
               <section className={styles.editorSection} aria-labelledby={`${inputId}-language`}>
