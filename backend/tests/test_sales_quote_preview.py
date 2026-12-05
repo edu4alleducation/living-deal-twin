@@ -52,12 +52,22 @@ def test_uploaded_pdf_preview_is_scoped_and_does_not_require_approval(webhooks):
     assert stale.status_code == 409
 
 
-def test_draft_quote_previews_freight_charge_before_carrier_is_selected(webhooks):
+@pytest.mark.parametrize(("freight", "error_code", "total"), [
+    ({"charge": "10"}, "incomplete_quote_freight", None),
+    ({"options": [{"carrier": "Example Air", "cost": "8", "valid_to": "2099-01-01", "transit_days": 3}],
+      "selected": 0}, "incomplete_quote_freight", None),
+    ({"options": [{"carrier": "Example Air", "cost": "8", "valid_to": "2000-01-01", "transit_days": 3}],
+      "selected": 0, "charge": "10"}, "expired_quote_freight", None),
+    ({"options": [{"carrier": "Example Air", "cost": "8", "valid_to": "2099-01-01", "transit_days": 3}],
+      "selected": 0, "charge": "10"}, None, "16,410.00"),
+    (None, None, "16,400.00"),
+])
+def test_draft_quote_preview_requires_complete_optional_freight(webhooks, freight, error_code, total):
     from pypdf import PdfReader
 
     from app.api.sales_quotes import router
     from app.db.models import Workspace
-    from app.services import delivery, quote_catalogue, sales_quotes
+    from app.services import delivery, quote_catalogue
     from app.services.sales_quote_models import SalesDraft, SalesTerms
 
     client, _, _, _, sessions = webhooks
@@ -65,7 +75,7 @@ def test_draft_quote_previews_freight_charge_before_carrier_is_selected(webhooks
     terms = SalesTerms(
         market="DE", currency="EUR",
         lines=[{"sku": "HL-F160", "quantity": 2, "unit_price": "8200"}],
-        languages=["en"], freight={"charge": "10"},
+        languages=["en"], freight=freight,
     )
     with sessions.begin() as db:
         deal = db.get(Deal, SYNTHETIC_DEAL_ID)
@@ -77,12 +87,14 @@ def test_draft_quote_previews_freight_charge_before_carrier_is_selected(webhooks
         deal.delivery = record.model_dump(mode="json")
     path = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/seller-quote"
     response = client.get(f"{path}/preview-layout/en")
+    if error_code:
+        assert response.status_code == 422, response.text
+        assert response.json()["error"]["code"] == error_code
+        assert client.get(f"{path}/preview/en").status_code == 422
+        return
     assert response.status_code == 200, response.text
     pdf = client.get(response.json()["pdf"])
     assert pdf.status_code == 200, pdf.text
     text = PdfReader(BytesIO(pdf.content)).pages[0].extract_text()
-    assert "Freight charge" in text
-    assert "16,410.00" in text
-    with pytest.raises(APIError) as error:
-        sales_quotes._validate(terms, "Buyer", for_issue=True)
-    assert error.value.code == "incomplete_quote_freight"
+    assert ("Freight charge" in text) == bool(freight)
+    assert total in text

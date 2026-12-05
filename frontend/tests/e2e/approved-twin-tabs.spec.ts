@@ -388,3 +388,66 @@ test("quote language dropdown stays aligned inside the zoomed deal workspace", a
   await expect(page.getByRole("link", { name: "下载 PDF" })).toHaveAttribute("href", /quote-en/);
   await page.unrouteAll({ behavior: "ignoreErrors" });
 });
+
+for (const remedy of ["complete", "remove"] as const) {
+  test(`quote preview blocks incomplete freight before rendering, then works after we ${remedy} it`, async ({ page }) => {
+    const { delivery } = await scenario(page, "quotation");
+    delivery.record.quotation_verified = receipt(1, "09:00", "已确认核验结果");
+    delivery.blockers = [];
+    delivery.screening_hold = false;
+    const terms: Schemas["SalesTerms-Output"] = {
+      market: "DE", currency: "EUR", lines: [{ sku: "HL-F160", quantity: 2, unit_price: "8200", description: "" }],
+      languages: ["de"], notes: {}, validity_days: 14, delivery_term: "DAP", delivery_place: "Meschede, Germany",
+      deposit_percent: 30, balance_due: "factory_inspection", freight: { charge: "10" },
+    };
+    const offer: Schemas["SalesOffer"] = {
+      base_revision: 8, reference: "HPS-Q-PCE", buyer: "PCE Deutschland GmbH", seller: "Hualan Pump Systems Ltd.",
+      next_number: 1, defaults: terms, offers: [], supported_languages: ["de"],
+      catalogue: {}, default_languages_by_market: {},
+      draft: { terms, catalogue_revision: "current" },
+    };
+    let previewRequests = 0;
+    let saveRequests = 0;
+    await page.addInitScript(id => window.sessionStorage.setItem(`seller-quote-preview:${id}`, "8:de"), dealId);
+    await page.route(`**/deals/${dealId}/seller-quote`, route => {
+      if (route.request().method() !== "PUT") return route.fulfill({ json: offer });
+      saveRequests++;
+      offer.draft = { terms: route.request().postDataJSON().terms, catalogue_revision: "current" };
+      offer.base_revision++;
+      delivery.revision = offer.base_revision;
+      return route.fulfill({ json: offer });
+    });
+    await page.route("**/seller-quote/preview-layout/de", route => {
+      previewRequests++;
+      return route.fulfill({ json: {
+        pdf: "/quote.pdf", pages: [{ src: "/artwork/navbar-dog-front-144.webp", width: 144, height: 144 }],
+      } });
+    });
+    await page.goto(`/twins/${dealId}?view=quote`);
+    const panel = page.getByRole("complementary", { name: "报价预览" });
+    const generate = page.getByRole("button", { name: "生成预览", exact: true });
+    await generate.click();
+    await expect(panel.getByRole("alert")).toContainText("请选定承运报价并填写运费，或移除报价运费后再生成。");
+    await expect(panel.getByRole("link", { name: "下载 PDF" })).toHaveCount(0);
+    expect(previewRequests).toBe(0);
+    expect(saveRequests).toBe(0);
+
+    if (remedy === "remove") {
+      await page.getByRole("button", { name: "移除报价运费" }).click();
+    } else {
+      await page.getByRole("button", { name: "添加承运报价" }).click();
+      await page.getByLabel("承运方／服务").fill("Example Air");
+      await page.getByLabel("运费成本（EUR）").fill("8");
+      await page.getByLabel("预计运输天数").fill("3");
+      await page.getByLabel("承运报价有效至").fill("2099-01-01");
+      await page.getByRole("button", { name: "选择此方案" }).click();
+    }
+    await generate.click();
+    await expect(panel.getByRole("img", { name: "报价第 1 页" })).toBeVisible();
+    await expect(panel.getByRole("link", { name: "下载 PDF" })).toBeVisible();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    expect(saveRequests).toBe(1);
+    expect(previewRequests).toBe(1);
+    expect(offer.draft?.terms.freight ?? null).toEqual(remedy === "remove" ? null : expect.objectContaining({ selected: 0, charge: "10" }));
+  });
+}

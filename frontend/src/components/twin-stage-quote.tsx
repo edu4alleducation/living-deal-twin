@@ -98,6 +98,17 @@ function totalAmount(terms: Pick<Terms, "lines" | "freight">) {
   return terms.lines.reduce((total, line) => total + lineAmount(line), Number(terms.freight?.charge) || 0);
 }
 
+function freightPreviewWarning(freight: Terms["freight"]) {
+  if (!freight) return "";
+  const option = freight.selected == null ? undefined : freight.options?.[freight.selected];
+  if (!option?.carrier.trim() || !option.valid_to || !option.transit_days
+    || String(option.cost).trim() === "" || freight.charge == null || String(freight.charge).trim() === "") {
+    return "请选定承运报价并填写运费，或移除报价运费后再生成。";
+  }
+  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+  return option.valid_to < today ? "所选承运报价已过期，请更新或移除报价运费。" : "";
+}
+
 function dateLabel(value: string | null | undefined) {
   if (!value) return "—";
   const date = new Date(value);
@@ -141,7 +152,7 @@ function PartySummary({ buyer, seller, onEdit, busy }: { buyer: string; seller: 
 
 function PreviewPanel({
   languages, selectedLanguage, preview, previewState, previewError, previewIsCurrent,
-  downloadUrl, downloadName, onSelectLanguage, onRetry,
+  downloadUrl, downloadName, onSelectLanguage, onRetry, freightWarning,
 }: {
   languages: string[];
   selectedLanguage: string;
@@ -149,6 +160,7 @@ function PreviewPanel({
   previewState: PreviewState;
   previewError: string;
   previewIsCurrent: boolean;
+  freightWarning?: string;
   downloadUrl?: string;
   downloadName?: string;
   onSelectLanguage: (language: string) => void;
@@ -158,7 +170,7 @@ function PreviewPanel({
     <header className={styles.panelHeader}>
       <h3>报价预览</h3>
       <div className={styles.previewLanguages}>
-        {languages.length > 1 && (preview || downloadUrl) ? <Dropdown
+        {!freightWarning && languages.length > 1 && (preview || downloadUrl) ? <Dropdown
           className={styles.previewLanguage} label="预览语言" value={selectedLanguage}
           disabled={previewState === "loading"} onChange={onSelectLanguage}
           options={languages.map(language => ({ value: language, label: languageLabel(language), lang: language }))} /> : null}
@@ -166,7 +178,9 @@ function PreviewPanel({
       </div>
     </header>
     <div className={styles.previewBody} aria-busy={previewState === "loading"}>
-      {previewState === "error" ? <div className={styles.previewError} role="alert"><Icon name="warning" size={20} /><strong>无法显示报价预览</strong><p>{previewError || "暂时无法读取报价 PDF。"}</p><Button type="button" tone="quiet" onClick={onRetry}><Icon name="refresh" size={14} />重试</Button></div>
+      {freightWarning ? <div className={styles.previewError} role="alert">
+        <Icon name="warning" size={20} /><strong>请先核对报价运费</strong><p>{freightWarning}</p>
+      </div> : previewState === "error" ? <div className={styles.previewError} role="alert"><Icon name="warning" size={20} /><strong>无法显示报价预览</strong><p>{previewError || "暂时无法读取报价 PDF。"}</p><Button type="button" tone="quiet" onClick={onRetry}><Icon name="refresh" size={14} />重试</Button></div>
         : previewState === "loading" ? <div className={styles.previewEmpty} role="status"><strong>正在读取报价预览…</strong></div>
         : preview && previewIsCurrent ? <div className={styles.paperViewport}>
           {preview.pages.map((page, index) => <figure key={page.src} className={styles.paper}>
@@ -224,6 +238,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   const [previewKeyValue, setPreviewKeyValue] = useState("");
   const [previewState, setPreviewState] = useState<PreviewState>("idle");
   const [previewError, setPreviewError] = useState("");
+  const [showFreightWarning, setShowFreightWarning] = useState(false);
   const [baselineFingerprint, setBaselineFingerprint] = useState("");
   const [editing, setEditing] = useState(false);
   const [termsEditable, setTermsEditable] = useState(true);
@@ -304,8 +319,9 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
           setPreviewKeyValue("");
           setPreviewState("idle");
           setTermsEditable(true);
+          setShowFreightWarning(Boolean(result.draft && freightPreviewWarning(nextTerms.freight)));
           let savedLanguage: string | undefined;
-          if (canReviseQuote && result.draft) {
+          if (canReviseQuote && result.draft && !freightPreviewWarning(nextTerms.freight)) {
             try {
               const [revision, language] = (window.sessionStorage.getItem(previewStorageKey) ?? "").split(":");
               if (revision === String(result.base_revision) && nextTerms.languages.includes(language)) savedLanguage = language;
@@ -354,6 +370,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   }, [draftStatus]);
 
   const currentTerms = terms;
+  const freightWarning = freightPreviewWarning(currentTerms?.freight);
   const currentLanguage = selectedLanguage || currentTerms?.languages[0] || offer?.supported_languages[0] || "";
   const currentPreviewKey = useMemo(
     () => currentTerms ? JSON.stringify({ terms: inputTerms(currentTerms), language: currentLanguage }) : "",
@@ -461,6 +478,12 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
 
   async function generatePreview(language = currentLanguage) {
     if (busy || !currentTerms || !canReviseQuote) return;
+    if (freightWarning) {
+      setShowFreightWarning(true);
+      setTermsEditable(true);
+      return;
+    }
+    setShowFreightWarning(false);
     setSelectedLanguage(language);
     setBusy(true);
     setPreviewState("loading");
@@ -550,13 +573,8 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   }, [approvedDocumentId, approvedLanguage, editing, canReviseQuote, requestPreview, approvedAttempt]);
 
   const currentApprovedPreview = approvedPreview?.id === approvedDocumentId ? approvedPreview : null;
-  const approvalReady = Boolean(!termsEditable && currentTerms && !dirty && previewState === "ready" && previewKeyValue === currentPreviewKey && preview);
-  const freight = currentTerms?.freight;
-  const freightOption = freight?.selected == null ? undefined : freight.options?.[freight.selected];
-  const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
-  const freightIssue = freight && (!freightOption || freight.charge == null
-    ? "批准前，请选定承运报价并填写运费，或移除报价运费。"
-    : freightOption.valid_to < today ? "所选承运报价已过期，请更新或移除报价运费。" : "");
+  const approvalReady = Boolean(!freightWarning && !termsEditable && currentTerms && !dirty
+    && previewState === "ready" && previewKeyValue === currentPreviewKey && preview);
 
   return <section className={styles.preview} aria-label="我方报价">
     <header className={styles.header}>
@@ -650,18 +668,18 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
 
         <PreviewPanel languages={termsEditable ? [] : currentTerms?.languages ?? []} selectedLanguage={currentLanguage}
           preview={preview} previewState={previewState} previewError={previewError}
-          previewIsCurrent={previewKeyValue === currentPreviewKey}
+          previewIsCurrent={previewKeyValue === currentPreviewKey} freightWarning={showFreightWarning ? freightWarning : undefined}
           downloadUrl={approvalReady ? preview?.pdf : undefined}
           onSelectLanguage={language => { void generatePreview(language); }}
           onRetry={() => void generatePreview()} />
       </div>
 
       <footer className={styles.sharedFooter}>
-        <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || (approvalReady && freightIssue) || draftStatus}</span>
+        <span className={styles.footerStatus} role={error || syncConflict ? "alert" : "status"} aria-live="polite">{error || syncConflict || draftStatus}</span>
         <div className={styles.actionRow}>
           {termsEditable && <Button type="button" tone="quiet" className={styles.secondaryAction} disabled={!currentTerms || busy || (!dirty && Boolean(offer?.draft))} onClick={() => void saveDraft()}>保存草稿</Button>}
           {approvalReady
-            ? <Button type="button" className={handoverStyles.handover} disabled={busy || Boolean(freightIssue)} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
+            ? <Button type="button" className={handoverStyles.handover} disabled={busy} onClick={() => void approve()}>{busy ? "正在批准…" : "批准报价，进入买方确认"}</Button>
             : <Button type="button" className={handoverStyles.handover} disabled={!currentTerms || busy || previewState === "loading"} onClick={() => void generatePreview()}>{previewState === "loading" ? "正在生成…" : "生成预览"}</Button>}
         </div>
       </footer>
