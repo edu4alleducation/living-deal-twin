@@ -19,7 +19,7 @@ from app.errors import APIError
 from app.integrations.feishu_documents import Enquiry
 from app.integrations.feishu_workspace_answers import short_requirements_question
 from app.integrations.providers import ProviderRateLimit, UpstreamError
-from app.services import conversations, deal_assistant
+from app.services import conversations, deal_assistant, delivery_chat
 from app.services.mutations import require_editor
 from app.services.onboarding import WORKFLOWS
 
@@ -80,7 +80,14 @@ def process_one(db, settings, provider, *, position=None):
 
                     packet = case_view(db, deal).packet
                     previously_verified = {item.label for item in packet.items if item.checklist_status == "verified"} if packet else set()
-                if job.details.get("action") == "report_delay" and deal:
+                preparation = (
+                    delivery_chat.preparation_reply(db, deal, job.content, job.details.get("release_number"))
+                    if deal is not None and job.channel == "web" and not job.payload
+                    and job.details.get("action") == "message" and not job.details.get("task") else None
+                )
+                if preparation:
+                    result = preparation
+                elif job.details.get("action") == "report_delay" and deal:
                     result = _report_delay(db, actor, workspace, deal, job, provider)
                 elif job.details.get("action") == "recovery_research" and deal:
                     from app.integrations.feishu_delivery import refresh_recovery_research
@@ -205,7 +212,7 @@ def process_one(db, settings, provider, *, position=None):
         conversations.consume_attachment(
             job, saved_file=result.details.get("assessment_file_id") if result and job.payload else None,
         )
-    if result and deal is not None and user and job.channel == "web":
+    if result and deal is not None and user and job.channel == "web" and not result.details.get("delivery_preparation"):
         from app.services.feishu_deal_links import queue_web_turn
 
         queue_web_turn(db, settings, actor, workspace, deal, job, answer)

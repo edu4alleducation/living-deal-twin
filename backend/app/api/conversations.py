@@ -549,6 +549,7 @@ def send_message(
     text: str = Form(default="", max_length=4000),
     task: str = Form(default="", max_length=500),
     action: Literal["message", "report_delay"] = Form(default="message"),
+    release_number: int | None = Form(default=None, ge=1, le=9999),
     file: UploadFile | None = File(default=None),
     actor: Identity = Depends(get_current_identity),
     db: Session = Depends(get_db),
@@ -596,6 +597,7 @@ def send_message(
             details={
                 **({"filename": attachment[0]} if attachment else {"action": action}),
                 **({"task": task} if task else {}),
+                **({"release_number": release_number} if release_number is not None and row.deal_id else {}),
             },
             payload=attachment[1] if attachment else None,
             pending_at=utc_now(),

@@ -56,7 +56,7 @@ export type TwinDeliveryStageProps = {
   canManageLifecycle?: boolean;
   initialRelease?: number;
   onChanged: () => void;
-  onAskAgent: () => void;
+  onAskAgent: (release?: number) => void;
 };
 
 const EMPTY_VALUES: PlanValues = {
@@ -808,7 +808,7 @@ export function TwinDeliveryStage({
 
   const planningHeader = <header className={styles.header}>
     <div><h2>交付安排</h2><p>确认安排，跟进验收、发运与到货。</p></div>
-    <div className={styles.assistCluster}><TwinDog onOpenChat={onAskAgent} /><button type="button" className={styles.chatBubble} onClick={onAskAgent}><Icon name="spark" size={14} />让知球协助安排</button></div>
+    <div className={styles.assistCluster}><TwinDog onOpenChat={() => onAskAgent(activeRelease)} /><button type="button" className={styles.chatBubble} onClick={() => onAskAgent(activeRelease)}><Icon name="spark" size={14} />让知球协助安排</button></div>
   </header>;
 
   return <div className={styles.preview}>

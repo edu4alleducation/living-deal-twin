@@ -1,8 +1,10 @@
+from datetime import timedelta
 from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
 from uuid import UUID
 
+import pytest
 from PIL import Image
 from pypdf import PdfReader
 from sqlalchemy import select
@@ -24,7 +26,8 @@ DEAL_PATH = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}"
 BUYER = "PCE Deutschland GmbH"
 
 
-def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeypatch):
+@pytest.mark.parametrize("with_freight", [False, True])
+def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeypatch, with_freight):
     client, _, _, _, sessions = webhooks
     from app.api.sales_quotes import router
 
@@ -117,6 +120,15 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     terms = view["defaults"]
     terms["lines"][0]["unit_price"] = "8000"
     terms["languages"] = ["de", "en", "zh-Hans", "fr"]
+    if with_freight:
+        from app.services.sales_quotes import ZONE, utc_now
+
+        today = utc_now().astimezone(ZONE).date()
+        freight_expiry = (today + timedelta(days=4)).isoformat()
+        terms["freight"] = {
+            "options": [{"carrier": "Internal Carrier", "cost": "137.42", "transit_days": 5, "valid_to": freight_expiry}],
+            "selected": 0, "charge": "225",
+        }
     draft = call(
         "PUT", quote_url, json={"base_revision": verified["revision"], "terms": terms}
     ).json()
@@ -125,12 +137,18 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
         assert file.headers["content-type"] == "application/pdf"
         text = "".join(page.extract_text() for page in PdfReader(BytesIO(file.content)).pages)
         assert BUYER in text and draft["reference"] in text
+        assert "Internal Carrier" not in text and "137.42" not in text
+        if code == "en":
+            assert ("16,225.00" if with_freight else "16,000.00") in text
+            assert ("Freight charge" in text) == with_freight
     result = call(
         "POST", f"{quote_url}/issue", json={"base_revision": draft["base_revision"]}
     ).json()
     assert result["phase"] == "awaiting_buyer"
     issue = result["record"]["sales_offers"][0]
     assert issue["reference"] == draft["reference"]
+    if with_freight:
+        assert issue["valid_to"] == freight_expiry
     saved_id = issue["documents"]["de"]
     saved_file = call("GET", f"{DEAL_PATH}/documents/{saved_id}/file").content
     call(
@@ -169,6 +187,8 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     preparation_url = f"{DEAL_PATH}/delivery/preparation"
     preparation = call("GET", preparation_url).json()
     assert preparation["locked_prices"]
+    assert preparation["locked_freight"] == with_freight
+    assert preparation["dispatch"]["freight_charge"] == ("225" if with_freight else None)
     assert Decimal(preparation["dispatch"]["lines"][0]["unit_price"]) == 8000
     assert preparation["dispatch"]["order_reference"] == "po-pce-2612"
     checklist = call("PUT", f"{preparation_url}/inspection", json={
@@ -192,6 +212,8 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     call("PUT", f"{preparation_url}/dispatch", 422, json=request)
     shipment["packages"][0]["items"][0]["quantity"] = 2
     shipment["lines"][0]["unit_price"] = "9000"
+    if with_freight:
+        shipment["freight_charge"] = "555"
     generated = call("PUT", f"{preparation_url}/dispatch", json=request).json()
     assert generated["record"]["actual"] == {}
     assert generated["record"]["dispatch_issues"][0]["shipment"]["lines"][0]["unit_price"] == "8000"
@@ -201,7 +223,8 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     def document_text(file):
         return "".join(page.extract_text() for page in PdfReader(BytesIO(file.content)).pages)
 
-    assert "16,000.00" in document_text(invoice)
+    assert ("16,225.00" if with_freight else "16,000.00") in document_text(invoice)
+    assert "555.00" not in document_text(invoice)
     assert issue["reference"] in document_text(invoice)
     assert "PCE-SK01" in document_text(packing)
     assert "16,000.00" not in document_text(packing)

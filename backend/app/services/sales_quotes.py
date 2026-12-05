@@ -240,6 +240,12 @@ def _validate(terms: SalesTerms, buyer: str, for_issue: bool = False) -> None:
         raise APIError(422, "invalid_quote_market", "请选择有效的报价市场。")
     if any(not re.fullmatch(MODEL, line.sku, re.I) for line in terms.lines):
         raise APIError(422, "invalid_quote_model", "请填写有效的产品型号。")
+    if for_issue and terms.freight is not None:
+        freight = terms.freight
+        if freight.option is None or freight.charge is None:
+            raise APIError(422, "incomplete_quote_freight", "请选择承运报价并填写向买方收取的运费。")
+        if freight.option.valid_to < utc_now().astimezone(ZONE).date():
+            raise APIError(422, "expired_quote_freight", "所选承运报价已过期，请更新运费方案。")
     if for_issue and (
         not buyer
         or not terms.currency
@@ -366,7 +372,9 @@ def _save_pdf(
 
 
 def _valid_to(issued: date, terms: SalesTerms) -> date | None:
-    return issued + timedelta(days=terms.validity_days) if terms.validity_days else None
+    expiry = issued + timedelta(days=terms.validity_days) if terms.validity_days else None
+    option = terms.freight.option if terms.freight else None
+    return min(expiry, option.valid_to) if expiry and option else option.valid_to if option else expiry
 
 
 def materialize_issue(

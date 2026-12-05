@@ -78,8 +78,8 @@ function ChecklistEditor({ checklist, onChange, procedures, dealId, readOnly }: 
   </div>;
 }
 
-function DispatchEditor({ shipment, onChange, lockedPrices, readOnly }: {
-  shipment: Shipment; onChange: (value: Shipment) => void; lockedPrices: boolean; readOnly: boolean;
+function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readOnly }: {
+  shipment: Shipment; onChange: (value: Shipment) => void; lockedPrices: boolean; lockedFreight: boolean; readOnly: boolean;
 }) {
   const lines = shipment.lines ?? [];
   const packages = shipment.packages ?? [];
@@ -113,7 +113,7 @@ function DispatchEditor({ shipment, onChange, lockedPrices, readOnly }: {
             onChange={value => onChange({ ...shipment, [key]: value })} />)}
         {([["freight_charge", "另计运费"], ["insurance_charge", "另计保险费"]] as const).map(([key, label]) =>
           <Field key={key} label={label}><input type="number" min="0" step="0.001" className={fieldClass()}
-            value={shipment[key] ?? ""} onChange={event => onChange({ ...shipment, [key]: event.target.value || null })} /></Field>)}
+            value={shipment[key] ?? ""} readOnly={key === "freight_charge" && lockedFreight} onChange={event => onChange({ ...shipment, [key]: event.target.value || null })} /></Field>)}
       </div>
     </details>
     <h3 className="font-semibold">本批货物</h3>
@@ -241,7 +241,7 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
         {mode === "inspection"
           ? <ChecklistEditor checklist={data.inspection} dealId={dealId} procedures={data.procedures}
             readOnly={!editable} onChange={inspection => setData({ ...data, inspection })} />
-          : <DispatchEditor shipment={data.dispatch} lockedPrices={data.locked_prices ?? false} readOnly={!editable}
+          : <DispatchEditor shipment={data.dispatch} lockedPrices={data.locked_prices ?? false} lockedFreight={data.locked_freight ?? false} readOnly={!editable}
             onChange={dispatch => setData({ ...data, dispatch })} />}
       </fieldset>
       {editable && <div className="flex flex-wrap justify-end gap-2">

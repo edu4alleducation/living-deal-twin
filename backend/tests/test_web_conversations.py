@@ -556,3 +556,51 @@ def test_sent_pdf_is_viewable_after_worker_finishes(client, test_database, monke
     other = Identity(uuid.uuid4(), DEMO_WORKSPACE_ID, "viewer", "other")
     app.dependency_overrides[get_current_identity] = lambda: other
     assert client.get(preview).status_code == 404
+
+
+def test_delivery_chat_prepares_only_selected_singapore_batch(client, test_database):
+    from app.config import Settings
+    from app.db.models import Deal, Opportunity
+    from app.services.conversation_worker import process_one
+
+    with test_database.factory.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        buyer = db.get(Opportunity, deal.opportunity_id)
+        buyer.buyer_label = "Tembusu Controls Pte. Ltd."
+        buyer.market = "Singapore"
+        deal.commercial_stage = "won"
+        deal.delivery = {
+            "order": {"actor": str(deal.created_by), "at": "2026-11-20T09:00:00+08:00"},
+            "releases": [
+                {"number": 1, "items": {"HL-C90": 3}},
+                {"number": 2, "items": {"HL-C90": 3, "HL-J25": 1}},
+            ],
+        }
+        revision = deal.revision
+    origin = "/api/v1/chat/conversations"
+    thread = client.post(origin, json={"deal_id": str(SYNTHETIC_DEAL_ID)}).json()["id"]
+    path = f"{origin}/{thread}"
+
+    def ask(text, release=None):
+        data = {"request_id": str(uuid.uuid4()), "text": text}
+        if release is not None:
+            data["release_number"] = str(release)
+        response = client.post(f"{path}/messages", data=data)
+        assert response.status_code == 202, response.text
+        with test_database.factory() as db:
+            assert process_one(db, Settings(), None, position=response.json()["items"][-1]["position"])
+        return client.get(path).json()["items"][-1]
+
+    assert "请选择" in ask("请准备装箱单")["content"]
+    first = ask("请准备发运单据", 1)
+    second = ask("请准备商业发票和装箱单", 2)
+    assert first["details"]["delivery_preparation"] == {"mode": "dispatch", "release_number": 1}
+    assert second["details"]["delivery_preparation"] == {"mode": "dispatch", "release_number": 2}
+    assert "第 1 批" in first["content"] and "HL-C90 × 3" in first["content"] and "HL-J25" not in first["content"]
+    assert "第 2 批" in second["content"] and "HL-C90 × 3" in second["content"] and "HL-J25 × 1" in second["content"]
+    assert ask("请准备验收清单", 2)["details"]["delivery_preparation"] == {"mode": "inspection", "release_number": 2}
+    assert "请先" in ask("请准备第 2 批装箱单", 1)["content"]
+    with test_database.factory() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        assert deal.revision == revision
+        assert all("dispatch_issues" not in release for release in deal.delivery["releases"])

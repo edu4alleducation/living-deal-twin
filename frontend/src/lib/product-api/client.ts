@@ -185,11 +185,12 @@ const uncachedProductApi = {
     getConversationTaskGuidance: (threadId: string, task: string, signal?: AbortSignal) =>
         request<Schemas["TaskGuidance"]>(
             `/chat/conversations/${id(threadId)}/task-guidance` + query({ task }), { signal }),
-    sendConversationMessage(threadId: string, requestId: string, text: string, file: File | null, action: "message" | "report_delay" = "message", task?: string) {
+    sendConversationMessage(threadId: string, requestId: string, text: string, file: File | null, action: "message" | "report_delay" = "message", task?: string, releaseNumber?: number) {
         const body = new FormData();
         body.set("request_id", requestId);
         body.set("text", text);
         if (task) body.set("task", task);
+        if (releaseNumber !== undefined) body.set("release_number", String(releaseNumber));
         body.set("action", action);
         if (file) body.set("file", file);
         return request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/messages`, { method: "POST", body });

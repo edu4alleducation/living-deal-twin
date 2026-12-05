@@ -63,6 +63,11 @@ def payment_labels() -> dict[str, str]:
     return dict(line.split("|", 1) for line in (DATA / "payment.txt").read_text().splitlines())
 
 
+@lru_cache(maxsize=1)
+def freight_labels() -> dict[str, str]:
+    return dict(line.split("|", 1) for line in (DATA / "freight.txt").read_text().splitlines())
+
+
 SHIPMENT_PAYMENT = {
     "en": "{deposit}% advance. {balance}% against the agreed shipment documents.",
     "fr": "{deposit} % d’acompte. {balance} % contre remise des documents d’expédition convenus.",
@@ -362,6 +367,13 @@ def render(
         y = bottom - 9
         rule(y)
         y -= 10
+    if terms.freight and terms.freight.charge is not None:
+        freight_label = freight_labels()[language]
+        total += terms.freight.charge
+        text(money(terms.freight.charge), RIGHT - 94, y, 86, right=True)
+        y = text(freight_label, LEFT + 43, y, 245, size=10, bold=True)
+        rule(y - 2)
+        y -= 12
     text(labels.total, LEFT + 43, y, 245, size=12, bold=True)
     text(money(total), RIGHT - 220, y, 211, size=14, right=True, bold=True)
     y -= 35

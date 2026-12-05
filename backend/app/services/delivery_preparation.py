@@ -113,6 +113,10 @@ def _defaults(db: Session, deal: Deal, record: delivery.DeliveryRecord, plan: de
                        f"{100 - terms.deposit_percent}% against "
                        f"{'shipment documents' if terms.balance_due == 'shipment_documents' else 'factory inspection'}.")
                       if terms else "",
+        # The accepted freight charge covers the order once.
+        freight_charge=(terms.freight.charge if terms and terms.freight
+                        and (not record.releases or plan is min(record.releases, key=lambda item: item.number))
+                        else None),
         dispatch_date=actual.actual_date if actual else None,
         lines=[ShipmentLine(
             sku=sku.upper(), description=(priced[sku.upper()].description or sku) if sku.upper() in priced else sku,
@@ -134,6 +138,7 @@ def view(db: Session, deal: Deal, release_number: int | None) -> DeliveryPrepara
         quotation_reference=offer.reference if offer else (
             plan.dispatch_issues[-1].quotation_reference if plan.dispatch_issues else ""),
         locked_prices=offer is not None,
+        locked_freight=bool(offer and offer.terms.freight),
         issues=plan.dispatch_issues,
         procedures=_procedure_options(db, deal),
     )
@@ -217,6 +222,7 @@ def save_dispatch(db: Session, deal: Deal, actor: Identity, record: delivery.Del
         prices = {line.sku.upper(): line.unit_price for line in effective.lines}
         draft = draft.model_copy(update={
             "currency": effective.currency,
+            **({"freight_charge": effective.freight_charge} if offer.terms.freight else {}),
             "lines": [line.model_copy(update={"unit_price": prices.get(line.sku.upper())}) for line in draft.lines],
         })
     now = utc_now()

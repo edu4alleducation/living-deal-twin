@@ -106,5 +106,6 @@ class DeliveryPreparation(StrictModel):
     dispatch: DispatchDraft
     quotation_reference: str = ""
     locked_prices: bool = False
+    locked_freight: bool = False
     issues: list[DispatchIssue]
     procedures: dict[UUID, str] = Field(default_factory=dict)

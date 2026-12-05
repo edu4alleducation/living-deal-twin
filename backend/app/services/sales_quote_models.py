@@ -20,6 +20,29 @@ class SalesLine(StrictModel):
     description: LineText = ""
 
 
+class FreightOption(StrictModel):
+    carrier: ShortText
+    cost: MONEY
+    transit_days: int = Field(ge=1, le=365)
+    valid_to: date
+
+
+class QuoteFreight(StrictModel):
+    options: list[FreightOption] = Field(default_factory=list, max_length=5)
+    selected: int | None = Field(default=None, ge=0)
+    charge: MONEY | None = None
+
+    @model_validator(mode="after")
+    def selected_option_exists(self):
+        if self.selected is not None and self.selected >= len(self.options):
+            raise ValueError("Select an existing freight option")
+        return self
+
+    @property
+    def option(self) -> FreightOption | None:
+        return self.options[self.selected] if self.selected is not None else None
+
+
 class SalesTerms(StrictModel):
     market: REGION | None = None
     currency: CURRENCY | None = None
@@ -32,6 +55,7 @@ class SalesTerms(StrictModel):
     delivery_place: LineText = ""
     deposit_percent: int = Field(default=30, ge=0, le=100)
     balance_due: Literal["factory_inspection", "shipment_documents"] = "factory_inspection"
+    freight: QuoteFreight | None = None
     notes: dict[Language, Note] = Field(default_factory=dict, max_length=12)
 
     @model_validator(mode="after")

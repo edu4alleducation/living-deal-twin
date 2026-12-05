@@ -2449,6 +2449,8 @@ export interface components {
             action: "message" | "report_delay";
             /** File */
             file?: string | null;
+            /** Release Number */
+            release_number?: number | null;
             /**
              * Request Id
              * Format: uuid
@@ -3370,6 +3372,11 @@ export interface components {
             /** Issues */
             issues: components["schemas"]["DispatchIssue"][];
             /**
+             * Locked Freight
+             * @default false
+             */
+            locked_freight: boolean;
+            /**
              * Locked Prices
              * @default false
              */
@@ -4116,6 +4123,34 @@ export interface components {
             /** Label */
             label: string;
         };
+        /** FreightOption */
+        "FreightOption-Input": {
+            /** Carrier */
+            carrier: string;
+            /** Cost */
+            cost: number | string;
+            /** Transit Days */
+            transit_days: number;
+            /**
+             * Valid To
+             * Format: date
+             */
+            valid_to: string;
+        };
+        /** FreightOption */
+        "FreightOption-Output": {
+            /** Carrier */
+            carrier: string;
+            /** Cost */
+            cost: string;
+            /** Transit Days */
+            transit_days: number;
+            /**
+             * Valid To
+             * Format: date
+             */
+            valid_to: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -4807,6 +4842,24 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** QuoteFreight */
+        "QuoteFreight-Input": {
+            /** Charge */
+            charge?: number | string | null;
+            /** Options */
+            options?: components["schemas"]["FreightOption-Input"][];
+            /** Selected */
+            selected?: number | null;
+        };
+        /** QuoteFreight */
+        "QuoteFreight-Output": {
+            /** Charge */
+            charge?: string | null;
+            /** Options */
+            options?: components["schemas"]["FreightOption-Output"][];
+            /** Selected */
+            selected?: number | null;
+        };
         /** QuotePacket */
         QuotePacket: {
             /** Approved At */
@@ -5335,6 +5388,7 @@ export interface components {
              * @default 30
              */
             deposit_percent: number;
+            freight?: components["schemas"]["QuoteFreight-Input"] | null;
             /** Languages */
             languages: string[];
             /** Lines */
@@ -5377,6 +5431,7 @@ export interface components {
              * @default 30
              */
             deposit_percent: number;
+            freight?: components["schemas"]["QuoteFreight-Output"] | null;
             /** Languages */
             languages: string[];
             /** Lines */

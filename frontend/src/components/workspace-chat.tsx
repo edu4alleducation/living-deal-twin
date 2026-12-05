@@ -11,7 +11,8 @@ import type { DealDetail, Evidence, Requirement, RequirementReview } from "@/lib
 import { ChatMascot } from "./chat-mascot";
 import { ChatEnquiryReview } from "./chat-enquiry-review";
 import { ChatDeliveryActions } from "./chat-delivery-actions";
-import { Icon } from "./ui";
+import { Icon, fieldClass } from "./ui";
+import { TwinDeliveryPreparation } from "./twin-delivery-preparation";
 import { DealChatActions } from "./deal-chat-actions";
 import { ShipmentTradeReview, TradeEvidenceForm, useDeliveryCase } from "./delivery-workspace";
 import { RequirementReviewForm } from "./twin-detail-sections";
@@ -31,7 +32,7 @@ type SpeechInput = {
   abort(): void;
 };
 type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkitSpeechRecognition?: new () => SpeechInput };
-const Chat = createContext({ launch: () => {} });
+const Chat = createContext<{ launch: (release?: number) => void }>({ launch: () => {} });
 const CHECKLIST_PROMPT = "这单还需要什么？";
 const EXECUTION_PROMPT = "这单的执行计划是什么？";
 const NEW_DEAL_PROMPT = "我想新建商机。";
@@ -66,12 +67,15 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const launchFocus = useRef<HTMLElement | null>(null);
 
-  function launch() {
+  const [initialRelease, setInitialRelease] = useState<number>();
+
+  function launch(release?: number) {
     if (!dealId) {
       router.push("/");
       return;
     }
     launchFocus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setInitialRelease(typeof release === "number" ? release : undefined);
     setOpen(true);
   }
 
@@ -89,7 +93,7 @@ export function WorkspaceChatHost({ children }: { children: ReactNode }) {
         <strong>问这笔商机</strong>
         <button type="button" aria-label="关闭聊天" onClick={close}>×</button>
       </header>
-      <Conversation key={dealId} dealId={dealId} onOpenDeal={id => router.push(`/twins/${id}`)}
+      <Conversation key={dealId} dealId={dealId} initialDeliveryRelease={initialRelease} onOpenDeal={id => router.push(`/twins/${id}`)}
         onViewDeal={(section, findingId) => router.push(`/twins/${dealId}${
           findingId ? `?finding=${encodeURIComponent(findingId)}` : section ? "?view=delivery" : ""}`)} />
     </aside>}
@@ -210,9 +214,10 @@ function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onRemove, 
   </>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease }: {
   dealId: string | null;
   savedId?: string;
+  initialDeliveryRelease?: number;
   onOpenDeal: (id: string) => void;
   onOpenDealChat?: (id: string) => void;
   onCompliance?: (file?: File) => void;
@@ -310,6 +315,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const shortcut = delivery?.phase === "ongoing"
     ? delivery.exceptions?.length ? CHECKLIST_PROMPT : EXECUTION_PROMPT
     : delivery?.phase === "review" ? CHECKLIST_PROMPT : null;
+  const [batch, setBatch] = useState<{ initial?: number; selected?: number }>();
+  const [preparationPosition, showPreparation] = useState<number>();
+  const releases = delivery?.record.releases ?? [];
+  const requestedRelease = batch?.initial === initialDeliveryRelease && batch ? batch.selected : initialDeliveryRelease;
+  const releaseNumber = releases.some(release => release.number === requestedRelease) ? requestedRelease : undefined;
   const order = delivery?.record.order;
   const confirmationUrl = order?.confirmation_document_id && dealId
     ? `/api/v1/deals/${dealId}/documents/${order.confirmation_document_id}/file`
@@ -550,7 +560,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         target = created.id;
       }
       const result = await productApi.sendConversationMessage(
-        target, id, text, file, reportDelay ? "report_delay" : "message", reportDelay || prompt ? undefined : task,
+        target, id, text, file, reportDelay ? "report_delay" : "message", reportDelay || prompt ? undefined : task, reportDelay ? undefined : releaseNumber,
       );
       setFeed(result);
       setDraft("");
@@ -757,6 +767,23 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             </div>}
             <ReplySourceDisclosure details={item.details} linkedDeal={linkedDeal}
               candidates={item.position === discoveryChecklist?.position ? candidates : undefined} />
+            {assistant && dealId && (() => {
+              const detail = item.details?.delivery_preparation;
+              if (!detail || typeof detail !== "object" || !("mode" in detail) ||
+                (detail.mode !== "inspection" && detail.mode !== "dispatch")) return null;
+              const preparation = detail as { mode: "inspection" | "dispatch"; release_number: number | null };
+              const title = preparation.mode === "inspection" ? "验收清单" : "发运单据";
+              const shown = preparationPosition === item.position;
+              return <div className={styles.replyActions}>
+                <button type="button" aria-expanded={shown} onClick={() => showPreparation(shown ? undefined : item.position)}>
+                  {shown ? "收起" : "打开"}{title}
+                </button>
+                {shown && <TwinDeliveryPreparation dealId={dealId} mode={preparation.mode}
+                  releaseNumber={preparation.release_number ?? undefined}
+                  editable={delivery?.phase === "ongoing" && Boolean(session?.capabilities.includes("deal_write"))}
+                  onSave={updated => { setDelivery(updated); onMutation?.(); }} />}
+              </div>;
+            })()}
             {stageReply === item && stageActions}
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
@@ -829,6 +856,23 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             busy={replying || Boolean(file) || Boolean(revision && delivery && delivery.revision < revision)}
             onApprove={canReviewTrade ? () => void approveTask() : undefined} />}
       </SelectedTask>}
+      {dealId && threadId && !reportDelay && order && !file && !task &&
+        <div className={styles.scope} aria-label="交付协助">
+          {releases.length > 0 && <label>交付批次 <select className={fieldClass()} value={releaseNumber ?? ""}
+            disabled={replying} onChange={event => {
+              request.current = null;
+              setBatch({ initial: initialDeliveryRelease, selected: Number(event.target.value) || undefined });
+            }}>
+            <option value="">选择批次</option>
+            {releases.map(release => <option key={release.number} value={release.number}>第 {release.number} 批</option>)}
+          </select></label>}
+          {delivery?.phase === "ongoing" && !draft.trim() && <>
+            <button type="button" disabled={replying || recording || (releases.length > 0 && !releaseNumber)}
+              onClick={() => void send("请准备验收清单")}>准备验收清单</button>
+            <button type="button" disabled={replying || recording || (releases.length > 0 && !releaseNumber)}
+              onClick={() => void send("请准备发运单据")}>准备发运单据</button>
+          </>}
+        </div>}
       <form className={styles.messageForm} onSubmit={event => { event.preventDefault(); void send(); }}>
         {file && <div className={styles.attachment}>{file.name}
           <button type="button" disabled={busy} onClick={() => { request.current = null; setFile(null); }} aria-label="移除附件">×</button>

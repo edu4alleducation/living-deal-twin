@@ -666,6 +666,19 @@
             ],
             "title": "File"
           },
+          "release_number": {
+            "anyOf": [
+              {
+                "maximum": 9999.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Number"
+          },
           "request_id": {
             "format": "uuid",
             "title": "Request Id",
@@ -3593,6 +3606,11 @@
             "title": "Issues",
             "type": "array"
           },
+          "locked_freight": {
+            "default": false,
+            "title": "Locked Freight",
+            "type": "boolean"
+          },
           "locked_prices": {
             "default": false,
             "title": "Locked Prices",
@@ -5757,6 +5775,82 @@
         "title": "Freight",
         "type": "object"
       },
+      "FreightOption-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "carrier": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Carrier",
+            "type": "string"
+          },
+          "cost": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Cost"
+          },
+          "transit_days": {
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Transit Days",
+            "type": "integer"
+          },
+          "valid_to": {
+            "format": "date",
+            "title": "Valid To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "carrier",
+          "cost",
+          "transit_days",
+          "valid_to"
+        ],
+        "title": "FreightOption",
+        "type": "object"
+      },
+      "FreightOption-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "carrier": {
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Carrier",
+            "type": "string"
+          },
+          "cost": {
+            "title": "Cost",
+            "type": "string"
+          },
+          "transit_days": {
+            "maximum": 365.0,
+            "minimum": 1.0,
+            "title": "Transit Days",
+            "type": "integer"
+          },
+          "valid_to": {
+            "format": "date",
+            "title": "Valid To",
+            "type": "string"
+          }
+        },
+        "required": [
+          "carrier",
+          "cost",
+          "transit_days",
+          "valid_to"
+        ],
+        "title": "FreightOption",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -7788,6 +7882,86 @@
         "title": "QuoteDecision",
         "type": "object"
       },
+      "QuoteFreight-Input": {
+        "additionalProperties": false,
+        "properties": {
+          "charge": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/FreightOption-Input"
+            },
+            "maxItems": 5,
+            "title": "Options",
+            "type": "array"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          }
+        },
+        "title": "QuoteFreight",
+        "type": "object"
+      },
+      "QuoteFreight-Output": {
+        "additionalProperties": false,
+        "properties": {
+          "charge": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Charge"
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/FreightOption-Output"
+            },
+            "maxItems": 5,
+            "title": "Options",
+            "type": "array"
+          },
+          "selected": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected"
+          }
+        },
+        "title": "QuoteFreight",
+        "type": "object"
+      },
       "QuotePacket": {
         "additionalProperties": false,
         "properties": {
@@ -9408,6 +9582,16 @@
             "title": "Deposit Percent",
             "type": "integer"
           },
+          "freight": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuoteFreight-Input"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "languages": {
             "items": {
               "pattern": "^[a-z]{2,3}(?:-[A-Za-z]{4})?$",
@@ -9524,6 +9708,16 @@
             "minimum": 0.0,
             "title": "Deposit Percent",
             "type": "integer"
+          },
+          "freight": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QuoteFreight-Output"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "languages": {
             "items": {

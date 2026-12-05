@@ -1,0 +1,48 @@
+en|Freight charge
+zh-Hans|运费
+zh-Hant|運費
+de|Frachtkosten
+fr|Frais de transport
+es|Gastos de transporte
+it|Spese di trasporto
+pt|Encargos de transporte
+nl|Vrachtkosten
+ca|Despeses de transport
+sq|Kostoja e transportit
+hy|Փոխադրման վճար
+az|Daşıma haqqı
+bs|Trošak prevoza
+bg|Транспортни разходи
+ms|Caj pengangkutan
+be|Кошт перавозкі
+el|Έξοδα μεταφοράς
+cs|Přepravné
+da|Fragtomkostninger
+et|Veotasu
+fi|Rahtimaksu
+ka|გადაზიდვის საფასური
+hr|Trošak prijevoza
+hu|Szállítási díj
+id|Biaya pengiriman
+is|Flutningsgjald
+km|ថ្លៃដឹកជញ្ជូន
+kk|Тасымалдау ақысы
+lo|ຄ່າຂົນສົ່ງ
+lt|Vežimo mokestis
+lv|Pārvadājuma maksa
+ro|Cost de transport
+sr-Latn|Trošak prevoza
+mk|Трошок за превоз
+my|သယ်ယူပို့ဆောင်ခ
+mt|Spiża tat-trasport
+nb|Fraktkostnad
+fil|Singil sa pagpapadala
+pl|Koszt transportu
+ru|Стоимость перевозки
+sv|Fraktkostnad
+sl|Strošek prevoza
+sk|Prepravné
+th|ค่าขนส่ง
+tr|Navlun ücreti
+uk|Вартість перевезення
+vi|Cước vận chuyển

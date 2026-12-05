@@ -60,7 +60,7 @@ export function TwinDetailWorkspace(props: TwinDetailProps) {
 
 type WorkflowTab = "overview" | "verification" | "commercial" | "quote" | "buyer" | "delivery" | "activity";
 
-export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialStage, initialRelease, embedded = false, onReturnToChat }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void; onReturnToChat?: () => void }) {
+export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, initialEvidence, initialRequirements, initialPanel, feishuUpload, initialWorkflow, initialDelivery, initialStage, initialRelease, embedded = false, onReturnToChat }: TwinDetailProps & { embedded?: boolean; onInspectionReport?: () => void; onReturnToChat?: (release?: number) => void }) {
   const sessionState = useSession();
   const openChat = useWorkspaceChat();
   const nativeEvidence = sessionState.source === "backend";
@@ -505,14 +505,14 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   };
   return <div className={[styles.page, stageStyles.shell, embedded ? styles.embedded : ""].filter(Boolean).join(" ")}>
     <div className={stageStyles.main} data-stage={stageIndex} style={{height:"100%",display:"flex",flexDirection:"column",minHeight:0,paddingBottom:0}}>
-      <div className={stageStyles.toolbar}>
+      <div className={stageStyles.toolbar} data-embedded={embedded || undefined}>
         {!embedded ? <Link href={companyBack ?? "/twins"} className={stageStyles.back}><span>←</span>{companyBack ? "返回公司资料" : "全部商机"}</Link> : <span />}
         <div className={stageStyles.tools}>
           <button type="button" className={stageStyles.quietTool} aria-expanded={currentTab === "activity"} onClick={() => {
             if (currentTab === "activity") setActiveTab(returnFromActivity.current);
             else { returnFromActivity.current = currentTab; setActiveTab("activity"); }
-          }}><Icon name="clock" size={14} />活动记录</button>
-          <button type="button" className={stageStyles.refreshTool} aria-label="刷新" title="刷新" disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} onClick={() => void requestRefresh()}><Icon name="refresh" size={14} /></button>
+          }}><Icon name="clock" size={17} />活动记录</button>
+          <button type="button" className={stageStyles.refreshTool} aria-label="刷新" title="刷新" disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")} onClick={() => void requestRefresh()}><Icon name="refresh" size={17} /></button>
         </div>
       </div>
       <header className={stageStyles.heading} style={{flexShrink:0}}>
