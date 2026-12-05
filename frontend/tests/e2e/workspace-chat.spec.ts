@@ -731,6 +731,63 @@ for (const [check, label, partyLabel] of [
   });
 }
 
+test("one deal-chat send uploads multiple PDFs and retries only the interrupted file", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const chatId = "00000000-0000-4000-8000-000000000321";
+  const endpoint = `**/api/v1/chat/conversations/${chatId}`;
+  const received = new Map<string, { name: string; text: string }>();
+  const submissions: { id: string; name: string; text: string }[] = [];
+  let interrupted = false;
+  const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null,
+    items: [...received.values()].map(({ name, text }, index) => ({
+      position: index + 1, role: "user", channel: "web", content: text, details: { filename: name },
+    })),
+  });
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
+  await page.route(endpoint, route => route.fulfill({ json: feed() }));
+  await page.route(endpoint + "/messages", async route => {
+    const request = route.request();
+    const body = await new Response(new Uint8Array(request.postDataBuffer()!), {
+      headers: { "Content-Type": request.headers()["content-type"] },
+    }).formData();
+    const id = String(body.get("request_id"));
+    const name = (body.get("file") as File).name;
+    const text = String(body.get("text"));
+    submissions.push({ id, name, text });
+    received.set(id, { name, text });
+    if (name === "Import.pdf" && !interrupted) {
+      interrupted = true;
+      return route.fulfill({ status: 503, json: {} });
+    }
+    return route.fulfill({ status: 202, json: feed() });
+  });
+
+  await page.goto(`/?deal=${dealId}`);
+  const composer = page.getByRole("group", { name: "消息编辑器" });
+  const fileInput = composer.locator('input[type="file"]');
+  await expect(fileInput).toHaveAttribute("multiple", "");
+  await fileInput.setInputFiles(["Export.pdf", "Remove.pdf", "Import.pdf"].map(name => ({
+    name, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4"),
+  })));
+  await composer.getByRole("button", { name: "移除附件 Remove.pdf" }).click();
+  await composer.getByRole("textbox", { name: "输入消息" }).fill("请核对这批资料。");
+  await composer.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "「Import.pdf」上传中断" })).toBeVisible();
+  await expect(composer.getByRole("button", { name: "移除附件 Export.pdf" })).toHaveCount(0);
+  await expect(composer.getByRole("button", { name: "移除附件 Import.pdf" })).toBeVisible();
+
+  await composer.getByRole("button", { name: "发送", exact: true }).click();
+  await expect(composer.getByRole("button", { name: /移除附件/ })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Export.pdf", exact: true })).toHaveCount(1);
+  await expect(page.getByRole("link", { name: "Import.pdf", exact: true })).toHaveCount(1);
+  expect(submissions.map(({ name, text }) => ({ name, text }))).toEqual([
+    { name: "Export.pdf", text: "请核对这批资料。" },
+    { name: "Import.pdf", text: "" },
+    { name: "Import.pdf", text: "" },
+  ]);
+  expect(submissions[1].id).toBe(submissions[2].id);
+});
+
 test("the deal chat lets a reviewer save one Zhihu compliance discovery", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const threadId = "00000000-0000-4000-8000-000000000321";

@@ -204,7 +204,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [observedDeal, setObservedDeal] = useState<{ id: string; revision: number }>();
   const [title, setTitle] = useState("");
   const [draft, setDraft] = useState(resume?.draft ?? "");
-  const [file, setFile] = useState<File | null>(null);
+  const [attachments, setAttachments] = useState<{ file: File; id: string }[]>([]);
   const [task, setTask] = useState(resume?.task ?? "");
   const [requirementDetail, setRequirementDetail] = useState<Pick<DealDetail, "requirements" | "documents">>();
   const taskGuidanceId = useId();
@@ -236,7 +236,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
   const latest = useRef(0);
   const wasReplying = useRef(false);
-  const sendable = Boolean(draft.trim() || file || (!reportDelay && task));
+  const hasAttachments = attachments.length > 0;
+  const sendable = Boolean(draft.trim() || hasAttachments || (!reportDelay && task));
   const threadId = feed?.id;
   const lastAnswer = feed?.items.at(-1);
   const checklistRevision = feed?.items.findLast(item => typeof item.details?.checklist_revision === "number")
@@ -578,7 +579,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
 
   async function send(prompt?: string) {
     if ((!threadId && !fresh) || busy || recording || (!prompt && !sendable)) return;
-    if (reportDelay && file) {
+    if (reportDelay && hasAttachments) {
       setError("请移除附件，再用文字说明验收员无法到场的情况。");
       return;
     }
@@ -586,18 +587,17 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     const generalComplianceUpload = /(?:上传|添加|录入|存入).{0,12}合规|合规.{0,12}(?:上传|添加|入库)|\b(?:upload|add|save)\b.{0,50}\bcompliance\b/i.test(text)
       && !/(?:商机|关联|绑定|\b(?:deal|link|associate)\b)/i.test(text);
     if (!dealId && onCompliance && generalComplianceUpload) {
-      onCompliance(file ?? undefined);
+      onCompliance(attachments[0]?.file);
       setDraft("");
-      setFile(null);
+      setAttachments([]);
       request.current = null;
       return;
     }
     setBusy(true);
     setError("");
-    const submittedTask = reportDelay || prompt ? "" : task;
+    const submittedTask = reportDelay || prompt || attachments.length > 1 ? "" : task;
     setTask("");
-    const id = request.current ?? crypto.randomUUID();
-    request.current = id;
+    let uploadName: string | undefined;
     try {
       let target = threadId;
       if (!target) {
@@ -605,17 +605,32 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         setFeed(created);
         target = created.id;
       }
-      const result = await productApi.sendConversationMessage(
-        target, id, text, file, reportDelay ? "report_delay" : "message", submittedTask || undefined, reportDelay ? undefined : releaseNumber,
-      );
-      setFeed(result);
-      setDraft("");
+      if (hasAttachments) {
+        for (const [index, attachment] of attachments.entries()) {
+          uploadName = attachment.file.name;
+          const result = await productApi.sendConversationMessage(
+            target, attachment.id, index === 0 ? text : "", attachment.file,
+            "message", submittedTask || undefined, releaseNumber,
+          );
+          setFeed(result);
+          setAttachments(current => current.filter(item => item.id !== attachment.id));
+          if (index === 0) setDraft("");
+        }
+      } else {
+        const id = request.current ?? crypto.randomUUID();
+        request.current = id;
+        setFeed(await productApi.sendConversationMessage(
+          target, id, text, null, reportDelay ? "report_delay" : "message",
+          submittedTask || undefined, reportDelay ? undefined : releaseNumber,
+        ));
+        setDraft("");
+      }
       onEndInspectionReport?.();
-      setFile(null);
       request.current = null;
     } catch (reason) {
       if (submittedTask) setTask(submittedTask);
-      setError(actionText(reason));
+      const message = actionText(reason);
+      setError(uploadName && attachments.length > 1 ? `「${uploadName}」上传中断。${message}` : message);
     } finally {
       setBusy(false);
     }
@@ -685,7 +700,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     if (memoryKey) agentChatPositions.delete(memoryKey);
     setFeed(null);
     setDraft("");
-    setFile(null);
+    setAttachments([]);
     request.current = null;
     choiceRequest.current = null;
     setResolvedChoice(null);
@@ -770,7 +785,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         {dealId && shipmentDocument && (tradeKey === "market_export" || tradeKey === "market_import") &&
           <ShipmentTradeReview key={shipmentDocument} dealId={dealId}
             check={tradeKey} documentId={shipmentDocument} filename={tradeReview?.filename}
-            busy={replying || Boolean(file) || Boolean(revision && delivery && delivery.revision < revision)}
+            busy={replying || hasAttachments || Boolean(revision && delivery && delivery.revision < revision)}
             onApprove={canReviewTrade ? () => void approveTask() : undefined}
             onReject={canReviewTrade ? reason => void approveTask("reject", reason) : undefined} />}
       </SelectedTask>;
@@ -941,7 +956,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     </div>}
     <div className={styles.composer} role="group" aria-label="消息编辑器">
       {!inlineWorkflow && selectedTaskPanel}
-      {dealId && threadId && !reportDelay && order && !file && !task &&
+      {dealId && threadId && !reportDelay && order && !hasAttachments && !task &&
         <div className={styles.scope} aria-label="交付协助">
           {releases.length > 0 && <label>交付批次 <select className={fieldClass()} value={releaseNumber ?? ""}
             disabled={replying} onChange={event => {
@@ -959,20 +974,27 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           </>}
         </div>}
       <form className={styles.messageForm} onSubmit={event => { event.preventDefault(); void send(); }}>
-        {file && <div className={styles.attachment}>{file.name}
-          <button type="button" disabled={busy} onClick={() => { request.current = null; setFile(null); }} aria-label="移除附件">×</button>
+        {hasAttachments && <div className={styles.composerAttachments} aria-label="待发送附件">
+          {attachments.map(({ file, id }) => <div className={styles.attachment} key={id}>{file.name}
+            <button type="button" disabled={busy} onClick={() => {
+              setAttachments(current => current.filter(item => item.id !== id));
+              setError("");
+            }} aria-label={`移除附件 ${file.name}`}>×</button>
+          </div>)}
+          {attachments.length > 1 && task && <small>多份 PDF 将分别核验。指定待处理事项时，请保留一份附件。</small>}
         </div>}
-        <input hidden ref={upload} type="file" accept=".pdf,application/pdf" onChange={event => {
-          const selected = event.target.files?.[0];
+        <input hidden ref={upload} type="file" accept=".pdf,application/pdf" multiple={Boolean(dealId)} onChange={event => {
+          const selected = Array.from(event.target.files ?? []);
           event.target.value = "";
-          if (!selected) return;
-          if (!selected.name.toLowerCase().endsWith(".pdf") || selected.size > 3 * 1024 * 1024) {
-            setError("请添加 3 MB 以内的 PDF。");
-            return;
-          }
+          if (!selected.length) return;
+          const valid = selected.filter(file => file.name.toLowerCase().endsWith(".pdf") && file.size <= 3 * 1024 * 1024);
+          const additions = valid.map(file => ({ file, id: crypto.randomUUID() }));
           request.current = null;
-          setFile(selected);
-          setError("");
+          if (additions.length) {
+            if (dealId && attachments.length + additions.length > 1) setTask("");
+            setAttachments(current => dealId ? [...current, ...additions] : additions.slice(0, 1));
+          }
+          setError(valid.length === selected.length ? "" : "有文件未添加。每份附件须为 3 MB 以内的 PDF。");
         }} />
         <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
           disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>
@@ -999,7 +1021,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       </form>
     </div>
     {dealId && !reportDelay && (shortcut || inlineWorkflow) && <div className={styles.shortcuts} aria-label={inlineWorkflow ? "商机对话导航" : undefined}>
-      {shortcut && <button type="button" disabled={replying || recording || Boolean(file) ||
+      {shortcut && <button type="button" disabled={replying || recording || hasAttachments ||
           Boolean(draft.trim() && ![CHECKLIST_PROMPT, EXECUTION_PROMPT].includes(draft))} onClick={() => {
           if (draft !== shortcut || task) request.current = null;
           setTask("");
