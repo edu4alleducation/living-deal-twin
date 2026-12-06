@@ -236,6 +236,18 @@ test("RSC prefetch still redirects without a session cookie", async ({ request }
   expect(sessionReads).toEqual([]);
 });
 
+test("a real navbar click changes routes without waiting for another session HEAD", async ({ page, context }) => {
+  await context.addCookies([{ name: "ldt_session", value: validToken, url: "http://127.0.0.1:3108" }]);
+  await page.goto("/twins");
+  await expect(page.getByRole("heading", { name: "商机分身", exact: true })).toBeVisible();
+  sessionReads = [];
+  sessionMethods = [];
+  validSessionDelayMs = 6_000;
+  await page.getByRole("link", { name: "业务伙伴", exact: true }).click();
+  await expect(page).toHaveURL(/\/companies$/, { timeout: 2_000 });
+  expect(sessionMethods).not.toContain("HEAD");
+});
+
 test("password login, recovery and public assets stay reachable", async ({ request }) => {
   for (const path of ["/sign-in", "/sign-in/recover", "/artwork/feishu-logo.svg", "/compliance/countries.json"]) {
     expect((await request.get(path, { maxRedirects: 0 })).status()).toBe(200);
