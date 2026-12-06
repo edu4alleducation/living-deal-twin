@@ -1136,6 +1136,7 @@ def apply(
                 ActualDeliveryUpdate.model_validate(body),
                 db,
                 actor,
+                settings,
             )
             return f"/twins/{target}?view=delivery"
         if kind == "complete_delivery" and target:
