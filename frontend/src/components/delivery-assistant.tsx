@@ -159,10 +159,10 @@ export function DeliveryAssistant({ dealId, onUpdate, recovery, canReview = fals
             </div>
             <div className={styles.assistantBubble}>
               <p>{item.content}</p>
-              {Array.isArray(item.details?.sections) && <dl>{item.details.sections
+              {Array.isArray(item.details?.sections) && item.details.sections.length > 0 && <dl>{item.details.sections
                 .filter(section => section.label !== "知乎调研中").map((section, index) =>
                   <div key={index}><dt>{section.label}</dt><dd>{section.text}</dd></div>)}</dl>}
-              {Array.isArray(item.details?.sources) && <details className={styles.assistantSources}>
+              {Array.isArray(item.details?.sources) && item.details.sources.length > 0 && <details className={styles.assistantSources}>
                 <summary>查看来源</summary>
                 <ul>{item.details.sources.map((source, index) =>
                   typeof source.url === "string" && /^(https:\/\/|\/(?!\/))/.test(source.url)
