@@ -644,6 +644,9 @@ def _reply_to_task(db, actor, provider, deal, task, text, attachment, *, setting
             ]
         if result.needs_review:
             details["discovery_followup_task"] = task
+            return AssistantReply(
+                f"已收到 PDF，待复核。{result.message}查看原件后，请选择复核通过或复核未通过。", details,
+            )
         return AssistantReply(result.message, details)
     if task == clearance_task:
         filename, data = attachment

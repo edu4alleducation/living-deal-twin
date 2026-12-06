@@ -861,6 +861,45 @@ test("the deal chat lets a reviewer save one Zhihu compliance discovery", async 
   await expect(sources.getByRole("link", { name: "Importer filing guidance" })).toBeVisible();
 });
 
+test("a saved compliance reply can be reviewed directly in chat", async ({ page }) => {
+  const dealId = "10000000-0000-4000-8000-000000000001";
+  const threadId = "00000000-0000-4000-8000-000000000321";
+  const documentId = "00000000-0000-4000-8000-000000000347";
+  const task = "确认机械指令与承压设备指令（PED）适用性";
+  const url = `/api/v1/deals/${dealId}/documents/${documentId}/file`;
+  let reviewed = false;
+  await page.route("**/api/v1/session", async route => {
+    const session = await route.fetch();
+    await route.fulfill({ response: session, headers: { ...session.headers(), "X-Data-Source": "backend" } });
+  });
+  const feed = {
+    id: threadId, deal_id: dealId, next_cursor: null,
+    items: [{
+      role: "assistant", position: 1, content: "已收到 PDF，待复核。",
+      details: { discovery_followup_task: task, sources: [{ label: "01i.pdf", url }] },
+    }],
+  };
+  await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/chat/conversations/${threadId}`, route => route.fulfill({ json: feed }));
+  await page.route(`**/api/v1/deals/${dealId}/revision`, route => route.fulfill({ json: { revision: reviewed ? 3 : 2 } }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({ json: {
+    revision: reviewed ? 3 : 2, phase: "review", record: {}, blockers: reviewed ? [] : [task],
+    packet: { items: [{ label: task, followup_document_id: reviewed ? null : documentId }] },
+  } }));
+  await page.route(`**/api/v1/deals/${dealId}/documents/${documentId}/review`, route => {
+    expect(route.request().postDataJSON()).toEqual({ base_revision: 2, decision: "accept" });
+    reviewed = true;
+    return route.fulfill({ json: { id: dealId, revision: 3 } });
+  });
+
+  await page.goto(`/?deal=${dealId}`);
+  const reply = page.getByRole("article").filter({ hasText: "已收到 PDF，待复核。" });
+  await expect(reply.getByRole("link", { name: "查看书面回复 PDF" })).toHaveAttribute("href", url);
+  await expect(reply.getByRole("button", { name: "复核未通过" })).toBeEnabled();
+  await reply.getByRole("button", { name: "复核通过", exact: true }).click();
+  await expect(reply.getByRole("button", { name: "复核通过", exact: true })).toHaveCount(0);
+});
+
 test("pending discoveries refresh in an open deal chat without a new message", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const threadId = "00000000-0000-4000-8000-000000000321";

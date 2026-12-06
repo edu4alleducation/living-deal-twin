@@ -12,7 +12,7 @@ from uuid import UUID, uuid4
 from pydantic import Field, ValidationError
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
@@ -422,6 +422,19 @@ def _rule(db: Session, deal: Deal, finding: Finding) -> dict | None:
     return None
 
 
+def _rehearsal_document(finding: Finding) -> str | None:
+    from app.integrations.compliance_library import DISCOVERY_FOLLOWUP, PUMP_PRESSURE_TOPIC
+
+    if finding.kind != DISCOVERY_FOLLOWUP or not finding.check_key.startswith("compliance_followup_"):
+        return None
+    topic = finding.explanation.partition("｜")[0]
+    if topic == PUMP_PRESSURE_TOPIC:
+        return "PED applicability assessment"
+    if topic in {"重金属检测报告", "铅、镉、汞和六价铬等重金属限制", "包装重金属限制"}:
+        return "Packaging heavy metals test report"
+    return None
+
+
 def shipment_packet_findings(db: Session, deal: Deal, parsed: ParsedEvidence) -> list[Finding]:
     """Route explicitly typed records to candidate checks before verifying them."""
     from app.integrations.compliance_library import CATALOGUE_CHECK_PREFIX
@@ -429,14 +442,20 @@ def shipment_packet_findings(db: Session, deal: Deal, parsed: ParsedEvidence) ->
     if not DOCUMENT_TYPE.search(parsed.passage or ""):
         return []
     pages = {page: text for page, text in parsed.pages if page not in parsed.ocr_pages}
+    demo = provisioned_demo(db, deal)
+    catalogue = Finding.check_key.startswith(CATALOGUE_CHECK_PREFIX)
     candidates = []
     for finding in db.scalars(select(Finding).where(
         Finding.workspace_id == deal.workspace_id, Finding.deal_id == deal.id,
         Finding.is_current.is_(True), Finding.status.in_(("unresolved", "met", "stale")),
-        Finding.check_key.startswith(CATALOGUE_CHECK_PREFIX),
+        or_(catalogue, Finding.check_key.startswith("compliance_followup_")) if demo else catalogue,
     )):
-        rule = _rule(db, deal, finding)
-        if not rule or not (documents := rule.get("documents")):
+        if finding.check_key.startswith(CATALOGUE_CHECK_PREFIX):
+            documents = (_rule(db, deal, finding) or {}).get("documents", [])
+        else:
+            document = _rehearsal_document(finding)
+            documents = [document] if document else []
+        if not documents:
             continue
         matched = {record.requirement for record in _structured_records(pages, documents)}
         if matched:
@@ -603,6 +622,7 @@ def verify(
     digest: str,
     allow_simulation: bool,
 ) -> Verification:
+    from app.integrations.import_clearance import EU
     from app.services.trade_review import (
         CLEARED_RESTRICTION,
         OPEN_REVIEW,
@@ -616,7 +636,8 @@ def verify(
     documents = [
         name for name in (rule or {}).get("documents", []) if isinstance(name, str) and name.strip()
     ]
-    if not documents:
+    rehearsal = _rehearsal_document(finding) if provisioned_demo(db, deal) else None
+    if not documents and not rehearsal:
         return Verification("此项仍需核对适用范围或书面依据。")
     opportunity = db.get(Opportunity, deal.opportunity_id)
     buyer = opportunity.buyer_label if opportunity else None
@@ -668,6 +689,14 @@ def verify(
             if page not in source.ocr_pages
         )
     )
+    destination = market_key(opportunity.market or "").upper() if opportunity else ""
+    if (rehearsal and demo and destination in EU
+            and _simulation_upload(parsed.passage or "", filename, data)):
+        documents = [rehearsal]
+        rule = {"title": rehearsal}
+        provider = None
+    if not documents:
+        return Verification("此项仍需核对适用范围或书面依据。")
     if (source and not TRADE_INACTIVE.search(parsed.passage or "")
             and (demo or not _simulation_upload(parsed.passage or "", filename, data))):
         radio = _radio_declaration(rule, parsed, source, buyer, references)

@@ -455,18 +455,18 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     }
   }
 
-  async function reviewFollowup(decision: "accept" | "reject") {
-    if (!dealId || !delivery || !threadId || !followupDocument || replying) return;
+  async function reviewFollowup(documentId: string, reviewedTask: string, decision: "accept" | "reject") {
+    if (!dealId || !delivery || !threadId || replying) return;
     setBusy(true);
     setError("");
     try {
-      await productApi.reviewDealDocument(dealId, followupDocument, delivery.revision, decision);
+      await productApi.reviewDealDocument(dealId, documentId, delivery.revision, decision);
       const [updated, conversation] = await Promise.all([
         productApi.getDelivery(dealId), productApi.getConversation(threadId),
       ]);
       setDelivery(updated);
       setFeed(conversation);
-      if (decision === "accept") setTask("");
+      if (decision === "accept") setTask(current => current === reviewedTask ? "" : current);
       onMutation?.();
     } catch (reason) {
       setError(actionText(reason));
@@ -474,6 +474,17 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     } finally {
       setBusy(false);
     }
+  }
+
+  function followupReviewControls(documentId: string, label: string) {
+    return <>
+      <a className={styles.findingLink} href={documentUrl(documentId)}
+        target="_blank" rel="noreferrer">查看书面回复 PDF</a>
+      {session && session.role !== "viewer" && <div className={styles.taskDecision}>
+        <button type="button" disabled={replying} onClick={() => void reviewFollowup(documentId, label, "accept")}>复核通过</button>
+        <button type="button" disabled={replying} onClick={() => void reviewFollowup(documentId, label, "reject")}>复核未通过</button>
+      </div>}
+    </>;
   }
 
   async function reviewRequirement(requirement: Requirement, review: Omit<RequirementReview, "base_revision">) {
@@ -774,14 +785,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           key={`${dealId}:${registrationDocument}`} dealId={dealId} documentId={registrationDocument}
           busy={replying} onApprove={canReviewTrade ? () => void approveTask() : undefined}
           onReject={canReviewTrade ? reason => void approveTask("reject", reason) : undefined} fallback={tradeReviewForm} />}
-        {dealId && followupDocument && <>
-          <a className={styles.findingLink} href={`/api/v1/deals/${dealId}/documents/${followupDocument}/file`}
-            target="_blank" rel="noreferrer">查看买方回复 PDF</a>
-          {session && session.role !== "viewer" && <div className={styles.taskDecision}>
-            <button type="button" disabled={replying} onClick={() => void reviewFollowup("accept")}>复核通过</button>
-            <button type="button" disabled={replying} onClick={() => void reviewFollowup("reject")}>复核未通过</button>
-          </div>}
-        </>}
+        {dealId && followupDocument && followupReviewControls(followupDocument, task)}
         {dealId && shipmentDocument && (tradeKey === "market_export" || tradeKey === "market_import") &&
           <ShipmentTradeReview key={shipmentDocument} dealId={dealId}
             check={tradeKey} documentId={shipmentDocument} filename={tradeReview?.filename}
@@ -833,9 +837,14 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const confirmWorkspace = threadId && assistant && item.details?.workspace_action === true;
         const reviewTask = dealId && assistant ? suggestedReviewTask(item) : "";
         const reviewTradeKey = tradeTaskKeys[reviewTask as keyof typeof tradeTaskKeys];
-        const showReview = reviewTask && (reviewTradeKey
-          ? delivery?.trade_reviews?.some(review => review.key === reviewTradeKey && review.document_id)
-          : delivery?.packet?.items.some(check => check.label === reviewTask && check.followup_document_id));
+        const inlineDocument = item.details?.discovery_followup_task === reviewTask && reviewTask
+          ? delivery?.packet?.items.find(check => check.label === reviewTask)?.followup_document_id
+          : null;
+        const replySources = item.details?.sources;
+        const showFollowup = inlineDocument && Array.isArray(replySources) && replySources.some(source =>
+          source && typeof source === "object" && "url" in source && source.url === documentUrl(inlineDocument));
+        const showTradeReview = reviewTradeKey &&
+          delivery?.trade_reviews?.some(review => review.key === reviewTradeKey && review.document_id);
         const issuedQuote = quoteEvents.get(item.position);
         const externalIssue = item.details?.delivery_event === "quote_issued" && typeof item.details.quote_document_id === "string"
           ? item.details.quote_document_id : null;
@@ -893,7 +902,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
               </div>;
             })()}
             {stageReply === item && stageActions}
-            {showReview && <div className={styles.replyActions}>
+            {showFollowup && <div className={styles.replyActions}>
+              {followupReviewControls(inlineDocument, reviewTask)}
+            </div>}
+            {showTradeReview && <div className={styles.replyActions}>
               <button type="button" disabled={replying || reportDelay} onClick={() => {
                 request.current = null;
                 setTask(reviewTask);
