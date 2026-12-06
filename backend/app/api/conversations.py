@@ -82,7 +82,8 @@ def feed(db, row, actor, before=None):
         if item.channel == "feishu" and item.role == "assistant" and not item.details.get("sections")
         and "**" in item.content
     }
-    refreshed = _current_checklist_details(db, row, actor, rows) if row.deal_id and before is None else {}
+    batch_pending = any(item.details.get("batch_waiting") for item in rows)
+    refreshed = _current_checklist_details(db, row, actor, rows) if row.deal_id and before is None and not batch_pending else {}
     labels = {
         label for item in rows for label in _pending_labels(item.details)
     } if row.deal_id else set()
@@ -114,6 +115,7 @@ def feed(db, row, actor, before=None):
                 channel=item.channel,
                 content=legacy_cards[item.position][0] if item.position in legacy_cards else item.content,
                 details={
+                    **({"evidence_batch": True} if item.details.get("batch_waiting") else {}),
                     **({"delivery_event": "buyer_confirmed"} if item.role == "assistant"
                        and item.request_key.startswith("web:delivery:")
                        and item.request_key.endswith(":delivery.buyer_confirmed") else {}),
@@ -128,12 +130,13 @@ def feed(db, row, actor, before=None):
                             "action_proposal", "action_question", "chat_title",
                             "attachment_preview_only", "attachment_file_id",
                             "enquiry_extraction",
+                            "batch_total", "batch_digest", "batch_staged", "batch_waiting", "batch_result",
                         }
                         and (key != "workspace_action" or item.author_id == actor.user_id)
                     },
                 },
                 created_at=item.created_at,
-                pending=item.pending_at is not None,
+                pending=item.pending_at is not None or bool(item.details.get("batch_waiting")),
             )
             for item in rows
         ],
@@ -649,6 +652,77 @@ def send_message(
         previous = message.position
     db.commit()
     return queued_feed(db, row, actor, background, settings, previous)
+
+
+@router.post(
+    "/conversations/{conversation_id}/messages/batch", response_model=ConversationFeed, status_code=202
+)
+def send_evidence_batch(
+    conversation_id: UUID,
+    background: BackgroundTasks,
+    request_id: UUID = Form(),
+    total_files: int = Form(ge=2, le=40),
+    offset: int = Form(ge=0, le=39),
+    text: str = Form(default="", max_length=4000),
+    files: list[UploadFile] = File(min_length=1, max_length=40),
+    actor: Identity = Depends(get_current_identity),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+):
+    require_editor(actor)
+    conversations.lock_workspace(db, actor.workspace_id)
+    row = conversations.get_conversation(db, actor, conversation_id)
+    if row.archived_at or not row.deal_id:
+        raise APIError(409, "evidence_batch_requires_deal", "请在使用中的商机对话上传多份 PDF。")
+    if offset + len(files) > total_files:
+        raise APIError(422, "evidence_batch_invalid", "批次文件数量不一致。")
+    attachments = []
+    size = 0
+    for file in files:
+        data = file.file.read(MAX_PDF_BYTES + 1)
+        if len(data) > MAX_PDF_BYTES or not data.startswith(b"%PDF-"):
+            raise APIError(422, "invalid_pdf", "请上传 3 MB 以内的 PDF。")
+        size += len(data)
+        if size > 4_000_000:
+            raise APIError(413, "evidence_batch_too_large", "此批文件过大，请分批上传。")
+        filename = (file.filename or "资料.pdf").replace("\\", "/").rsplit("/", 1)[-1][:180]
+        attachments.append((filename, data, sha256(data).hexdigest()))
+
+    key = f"web:{actor.user_id}:{request_id}"
+    records = conversations.evidence_batch_files(db, row.id, key)
+    if len(records) < offset or any(record.details["batch_total"] != total_files for record in records):
+        raise APIError(409, "evidence_batch_conflict", "批次已变化，请重新发送。")
+    for index, (filename, data, digest) in enumerate(attachments, offset):
+        if index < len(records):
+            existing = records[index]
+            if existing.details["batch_digest"] != digest or existing.details["filename"] != filename:
+                raise APIError(409, "evidence_batch_conflict", "批次已变化，请重新发送。")
+            continue
+        record = ConversationMessage(
+            conversation_id=row.id, request_key=f"{key}:file:{index:02d}",
+            author_id=actor.user_id, role="user", content=text.strip() if index == 0 else "",
+            details={"filename": filename, "batch_total": total_files, "batch_digest": digest, "batch_staged": True},
+            payload=data,
+        )
+        db.add(record)
+        records.append(record)
+    position = None
+    if len(records) == total_files:
+        batch = db.scalar(select(ConversationMessage).where(
+            ConversationMessage.conversation_id == row.id, ConversationMessage.request_key == key,
+        ))
+        if batch is None:
+            for record in records:
+                record.details = {**record.details, "batch_staged": False, "batch_waiting": True}
+            batch = ConversationMessage(
+                conversation_id=row.id, request_key=key, author_id=actor.user_id,
+                role="user", content="", details={"action": "evidence_batch"}, pending_at=utc_now(),
+            )
+            db.add(batch)
+            db.flush()
+        position = batch.position if batch.pending_at is not None else None
+    db.commit()
+    return queued_feed(db, row, actor, background, settings, position)
 
 
 class FeishuChatConnection(StrictModel):

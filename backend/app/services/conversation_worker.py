@@ -6,7 +6,7 @@ import logging
 import re
 from datetime import timedelta
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import NAMESPACE_URL, UUID, uuid5
 
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -67,6 +67,8 @@ def process_one(db, settings, provider, *, position=None):
     row = db.get(Conversation, job.conversation_id, populate_existing=True)
     member = db.get(Membership, (workspace_id, job.author_id)) if job.author_id else None
     user = db.get(User, job.author_id) if member else None
+    if job.details.get("action") == "evidence_batch":
+        return _process_evidence_batch(db, settings, provider, workspace, row, job, member, user)
     deal = None
     result = None
     previously_verified = None
@@ -221,6 +223,72 @@ def process_one(db, settings, provider, *, position=None):
     return True
 
 
+def _process_evidence_batch(db, settings, provider, workspace, row, job, member, user):
+    from app.services.delivery import case_view
+
+    files = conversations.evidence_batch_files(db, job.conversation_id, job.request_key)
+    file = next((item for item in files if item.details.get("batch_waiting") and "batch_result" not in item.details), None)
+    if not file or not row or not user:
+        for item in files:
+            item.details = {**item.details, "batch_waiting": False}
+        job.pending_at = None
+        db.commit()
+        return True
+    actor = Identity(user.id, row.workspace_id, member.role, user.auth_subject)
+    deal = None
+    try:
+        with db.begin_nested():
+            require_editor(actor)
+            deal = _get_deal(db, actor, row.deal_id)
+            if "batch_verified_before" not in job.details:
+                job.details = {**job.details, "batch_verified_before": sorted(deal_assistant.verified_checks(case_view(db, deal)))}
+            result = deal_assistant.reply(
+                db, settings, actor, provider, deal=deal, text=file.content,
+                request_id=uuid5(NAMESPACE_URL, file.request_key),
+                attachment=(file.details["filename"], file.payload), workspace=workspace,
+            )
+    except (ProviderRateLimit, UpstreamError, APIError) as failure:
+        retryable = not isinstance(failure, APIError) or failure.status_code >= 500
+        if retryable and job.attempts < 4:
+            retry_after = ((failure.details or {}).get("retry_after", 0) if isinstance(failure, APIError)
+                           else getattr(failure, "retry_after", 0)) or 0
+            job.pending_at = utc_now() + timedelta(seconds=max(10 * 2 ** (job.attempts - 1), retry_after))
+            db.commit()
+            return True
+        result = deal_assistant.AssistantReply(
+            failure.message if isinstance(failure, APIError) and not retryable else "资料暂时无法核验，请稍后重新提交。"
+        )
+
+    file.details = {**file.details, "batch_result": {"text": result.text, "details": result.details}}
+    conversations.consume_attachment(file)
+    if any("batch_result" not in item.details for item in files):
+        job.attempts = 0
+        job.pending_at = utc_now()
+    else:
+        for item in files:
+            item.details = {**item.details, "batch_waiting": False}
+        combined = deal_assistant.evidence_batch_reply([
+            (item.details["filename"], deal_assistant.AssistantReply(**item.details["batch_result"])) for item in files
+        ])
+        if deal is not None:
+            combined = deal_assistant.evidence_checklist_reply(
+                db, deal, combined, uploaded=True,
+                previously_verified=set(job.details.get("batch_verified_before", [])),
+            )
+        answer = ConversationMessage(
+            conversation_id=row.id, request_key=f"{job.request_key}:answer", role="assistant",
+            content=combined.text, details={**combined.details, "attachment_positions": [item.position for item in files]},
+        )
+        db.add(answer)
+        if deal is not None:
+            from app.services.feishu_deal_links import queue_web_turn
+
+            queue_web_turn(db, settings, actor, workspace, deal, files[0], answer, additional_requests=files[1:])
+        job.pending_at = None
+    db.commit()
+    return True
+
+
 def _choose_enquiry_workflow(db, settings, actor, provider, workspace, conversation, job):
     if job.channel != "web" or job.payload or conversation.owner_id != actor.user_id:
         return None
@@ -293,7 +361,13 @@ def process_submitted_message(settings, position):
 
     try:
         with SessionLocal() as db, open_feishu_http() as client:
-            process_one(db, settings, ProviderClient(client, settings), position=position)
+            provider = ProviderClient(client, settings)
+            deadline = utc_now() + timedelta(seconds=15)
+            while process_one(db, settings, provider, position=position):
+                job = db.get(ConversationMessage, position, populate_existing=True)
+                if not job or job.details.get("action") != "evidence_batch" or utc_now() >= deadline:
+                    break
+                # process_one stops when the next file is delayed, leased or finished.
     except Exception:
         logger.exception("Website assistant could not process the queued message")
 

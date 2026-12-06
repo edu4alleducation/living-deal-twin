@@ -232,6 +232,15 @@ const uncachedProductApi = {
         if (file) body.set("file", file);
         return request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/messages`, { method: "POST", body });
     },
+    sendEvidenceBatch(threadId: string, requestId: string, text: string, totalFiles: number, offset: number, files: File[]) {
+        const body = new FormData();
+        body.set("request_id", requestId);
+        body.set("total_files", String(totalFiles));
+        body.set("offset", String(offset));
+        if (offset === 0) body.set("text", text);
+        for (const file of files) body.append("files", file);
+        return request<Schemas["ConversationFeed"]>(`/chat/conversations/${id(threadId)}/messages/batch`, { method: "POST", body });
+    },
     getInvestigations: (dealId: string) =>
         request<Schemas["InvestigationList"]>(`/deals/${id(dealId)}/investigations`),
     startInvestigation: (dealId: string, requirementId?: string) =>

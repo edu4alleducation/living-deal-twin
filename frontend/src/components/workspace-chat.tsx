@@ -46,6 +46,8 @@ type SpeechInput = {
 };
 type SpeechWindow = Window & { SpeechRecognition?: new () => SpeechInput; webkitSpeechRecognition?: new () => SpeechInput };
 const CHECKLIST_PROMPT = "这单还需要什么？";
+const EVIDENCE_BATCH_BYTES = 4_000_000;
+const EVIDENCE_BATCH_FILES = 40;
 const EXECUTION_PROMPT = "这单的执行计划是什么？";
 const NEW_DEAL_PROMPT = "我想新建商机。";
 const newsTasks = new Set(["知乎负面新闻 · 买方企业", "知乎负面新闻 · 买方联系人"]);
@@ -269,6 +271,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const submittedUploads = useRef(new Set<number>());
   const history = useRef<HTMLDivElement>(null);
   const request = useRef<string | null>(null);
+  const batchRequest = useRef<{ id: string; signature: string } | null>(null);
   const choiceRequest = useRef<{ position: number; value: string; id: string } | null>(null);
   const latest = useRef(0);
   const wasReplying = useRef(false);
@@ -327,19 +330,21 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     if (!dealId || !feed || !delivery || !submittedUploads.current.size || !onViewDeal) return;
     let findingId: string | undefined;
     for (const reply of feed.items) {
-      const position = reply.details?.attachment_position;
-      if (reply.pending || reply.role !== "assistant" || typeof position !== "number" ||
-        !submittedUploads.current.has(position)) continue;
+      const positions = Array.isArray(reply.details?.attachment_positions) ? reply.details.attachment_positions
+        : [reply.details?.attachment_position];
+      const submitted = positions.filter((position): position is number =>
+        typeof position === "number" && submittedUploads.current.has(position));
+      if (reply.pending || reply.role !== "assistant" || !submitted.length) continue;
       const resolved = reply.details?.resolved_upload_checks;
       if (!Array.isArray(resolved) || !resolved.length) {
-        submittedUploads.current.delete(position);
+        for (const position of submitted) submittedUploads.current.delete(position);
         continue;
       }
       const match = resolved.find(check => check && typeof check === "object" && "label" in check &&
         delivery.packet?.items.some(item => item.label === check.label && item.checklist_status === "verified" && item.finding_id));
       const resolvedId = match && delivery.packet?.items.find(item => item.label === match.label && item.checklist_status === "verified")?.finding_id;
       if (resolvedId) {
-        submittedUploads.current.delete(position);
+        for (const position of submitted) submittedUploads.current.delete(position);
         findingId = resolvedId;
       }
     }
@@ -690,9 +695,11 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       checking = true;
       void productApi.pollConversation(threadId, dealId).then(({ feed: result, revision }) => {
         if (!current) return;
-        if (dealId && revision !== undefined) setObservedDeal(previous =>
+        if (dealId && revision !== undefined && !result?.items.some(item => item.pending && item.details?.evidence_batch)) {
+          setObservedDeal(previous =>
           previous?.id === dealId && previous.revision >= revision
             ? previous : { id: dealId, revision });
+        }
         if (!result) return;
         setFeed(value => {
           if (!value || value.id !== result.id) return value;
@@ -770,7 +777,37 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         setFeed(created);
         target = created.id;
       }
-      if (hasAttachments) {
+      if (dealId && promptStage === "verification" && attachments.length > 1) {
+        const signature = JSON.stringify([text, ...attachments.map(attachment => attachment.id)]);
+        const batch = batchRequest.current?.signature === signature
+          ? batchRequest.current : { id: crypto.randomUUID(), signature };
+        batchRequest.current = batch;
+        const files = attachments.map(attachment => attachment.file);
+        let offset = 0;
+        while (offset < files.length) {
+          const part: File[] = [];
+          let bytes = 0;
+          while (offset + part.length < files.length) {
+            const file = files[offset + part.length];
+            if (bytes + file.size > EVIDENCE_BATCH_BYTES) break;
+            part.push(file);
+            bytes += file.size;
+          }
+          const result = await productApi.sendEvidenceBatch(target, batch.id, text, files.length, offset, part);
+          offset += part.length;
+          if (offset === files.length) {
+            for (const item of result.items) {
+              if (item.pending && item.role === "user" && typeof item.details?.filename === "string") {
+                submittedUploads.current.add(item.position);
+              }
+            }
+            setFeed(result);
+          }
+        }
+        batchRequest.current = null;
+        setDraft("");
+        setAttachments([]);
+      } else if (hasAttachments) {
         for (const [index, attachment] of attachments.entries()) {
           uploadName = attachment.file.name;
           const result = await productApi.sendConversationMessage(
@@ -1008,6 +1045,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         const confirmLead = !dealId && threadId && assistant && Boolean(item.details?.manual_lead);
         const confirmWorkspace = threadId && assistant && item.details?.workspace_action === true;
         const reviewTask = dealId && assistant ? suggestedReviewTask(item) : "";
+        const batchReviewTasks = dealId && assistant && Array.isArray(item.details?.batch_review_tasks)
+          ? item.details.batch_review_tasks.filter((label): label is string => typeof label === "string") : [];
         const reviewTradeKey = tradeTaskKeys[reviewTask as keyof typeof tradeTaskKeys];
         const inlineDocument = item.details?.discovery_followup_task === reviewTask && reviewTask
           ? delivery?.packet?.items.find(check => check.label === reviewTask)?.followup_document_id
@@ -1087,6 +1126,18 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
                 if (pinnedDetails) setTaskReveal({ label: reviewTask });
               }}>复核资料 · {reviewTask}</button>
             </div>}
+            {batchReviewTasks.map(label => {
+              const followup = delivery?.packet?.items.find(check => check.label === label)?.followup_document_id;
+              const trade = delivery?.trade_reviews?.find(review => review.key === tradeTaskKeys[label as keyof typeof tradeTaskKeys]);
+              if (!followup && !trade?.document_id) return null;
+              return <div key={label} className={styles.replyActions}>
+                <button type="button" disabled={replying || reportDelay} onClick={() => {
+                  request.current = null;
+                  setTask(label);
+                  if (pinnedDetails) setTaskReveal({ label });
+                }}>复核资料 · {label}</button>
+              </div>;
+            })}
             {assistant && visibleItems?.at(-1)?.position === item.position && item.position !== resolvedChoice && !reportDelay &&
               !(inlineWorkflow && deliveryRevision !== undefined) &&
               <ReplyChoices details={item.details} disabled={replying || recording} delivery={Boolean(dealId)}
@@ -1174,13 +1225,15 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
           event.target.value = "";
           if (!selected.length) return;
           const valid = selected.filter(file => file.name.toLowerCase().endsWith(".pdf") && file.size <= 3 * 1024 * 1024);
-          const additions = valid.map(file => ({ file, id: crypto.randomUUID() }));
+          const additions = valid.slice(0, EVIDENCE_BATCH_FILES - attachments.length)
+            .map(file => ({ file, id: crypto.randomUUID() }));
           request.current = null;
           if (additions.length) {
             if (dealId && attachments.length + additions.length > 1) setTask("");
             setAttachments(current => dealId ? [...current, ...additions] : additions.slice(0, 1));
           }
-          setError(valid.length === selected.length ? "" : "有文件未添加。每份附件须为 3 MB 以内的 PDF。");
+          setError(valid.length !== selected.length ? "有文件未添加。每份附件须为 3 MB 以内的 PDF。"
+            : additions.length !== valid.length ? "每次最多发送 40 份 PDF。" : "");
         }} />
         <button type="button" className={styles.addAttachment} onClick={() => upload.current?.click()}
           disabled={busy || reportDelay} aria-label="添加 PDF"><Icon name="plus" size={20} /></button>

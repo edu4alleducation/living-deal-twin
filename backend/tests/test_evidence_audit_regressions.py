@@ -1229,6 +1229,48 @@ def test_chat_routes_unscoped_shipment_pdf_to_trade_review(webhooks, check, kind
     assert preview.json()["can_accept"] is (expected == "商品编码 841370")
 
 
+def test_merged_evidence_routes_all_documents_and_summarizes_once(webhooks):
+    from io import BytesIO
+
+    from pypdf import PdfWriter
+
+    from app.services.conversation_worker import process_one
+
+    client, settings, *_, sessions = webhooks
+    with sessions.begin() as db:
+        deal, _ = setup_deal(db, checks=[
+            Check("market_import", "import", "unresolved", "Import review required"),
+            Check("market_export", "export", "unresolved", "Export review required"),
+        ])
+        deal_id = str(deal.id)
+    writer = PdfWriter()
+    for party in ("Importer", "Exporter"):
+        writer.append(BytesIO(_text_pdf([
+            "Commodity code: 841370", "Shipment: P100 pump", f"{party}: Example Company Ltd.",
+            "Review conclusion: Filing reviewed.", "1 / 1",
+        ])))
+    data = BytesIO()
+    writer.write(data)
+
+    route = "/api/v1/chat/conversations"
+    chat = client.post(route, json={"deal_id": deal_id}).json()
+    resource = f"{route}/{chat['id']}"
+    sent = client.post(f"{resource}/messages", data={"request_id": str(uuid4()), "task": "进口合规"},
+                       files={"file": ("evidence.pdf", data.getvalue(), "application/pdf")})
+    assert sent.status_code == 202, sent.text
+    with sessions() as db:
+        assert process_one(db, settings, None, position=sent.json()["items"][-1]["position"])
+
+    previous = {item["position"] for item in chat["items"]}
+    answers = [item for item in client.get(resource).json()["items"]
+               if item["role"] == "assistant" and item["position"] not in previous]
+    assert len(answers) == 1
+    assert answers[0]["content"] == "已处理合并 PDF 中的 2 份资料。"
+    assert set(answers[0]["details"]["batch_review_tasks"]) == {"进口合规", "出口合规"}
+    reviews = client.get(f"/api/v1/deals/{deal_id}/delivery").json()["trade_reviews"]
+    assert {review["key"] for review in reviews if review["document_id"]} == {"market_import", "market_export"}
+
+
 @pytest.mark.parametrize(("matches_shipment", "combined"), [(True, True), (False, True), (True, False)])
 def test_chat_routes_customs_pdf_without_a_selected_task(webhooks, matches_shipment, combined):
     from app.db.models import Opportunity

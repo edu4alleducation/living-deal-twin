@@ -34,7 +34,7 @@ def queue_message(db: Session, thread: FeishuInbox, message: ConversationMessage
     })
 
 
-def queue_web_turn(db, settings, actor, workspace, deal, request, answer) -> None:
+def queue_web_turn(db, settings, actor, workspace, deal, request, answer, *, additional_requests=()) -> None:
     from app.integrations.feishu import _delivery_thread
 
     if (
@@ -48,8 +48,8 @@ def queue_web_turn(db, settings, actor, workspace, deal, request, answer) -> Non
         thread = db.scalar(select(FeishuInbox).where(FeishuInbox.event_key == event_key))
     if thread:
         db.flush()
-        queue_message(db, thread, request)
-        queue_message(db, thread, answer)
+        for message in (request, *additional_requests, answer):
+            queue_message(db, thread, message)
 
 
 def link_web_deal(db: Session, settings: Settings, actor: Identity, deal: Deal) -> UUID | None:

@@ -657,6 +657,51 @@
         "title": "Body_save_product_document_api_v1_knowledge_products__product_id__documents__document_key__put",
         "type": "object"
       },
+      "Body_send_evidence_batch_api_v1_chat_conversations__conversation_id__messages_batch_post": {
+        "properties": {
+          "files": {
+            "items": {
+              "contentMediaType": "application/octet-stream",
+              "type": "string"
+            },
+            "maxItems": 40,
+            "minItems": 1,
+            "title": "Files",
+            "type": "array"
+          },
+          "offset": {
+            "maximum": 39.0,
+            "minimum": 0.0,
+            "title": "Offset",
+            "type": "integer"
+          },
+          "request_id": {
+            "format": "uuid",
+            "title": "Request Id",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 4000,
+            "title": "Text",
+            "type": "string"
+          },
+          "total_files": {
+            "maximum": 40.0,
+            "minimum": 2.0,
+            "title": "Total Files",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "request_id",
+          "total_files",
+          "offset",
+          "files"
+        ],
+        "title": "Body_send_evidence_batch_api_v1_chat_conversations__conversation_id__messages_batch_post",
+        "type": "object"
+      },
       "Body_send_message_api_v1_chat_conversations__conversation_id__messages_post": {
         "properties": {
           "action": {
@@ -13244,6 +13289,107 @@
           }
         },
         "summary": "Send Message",
+        "tags": [
+          "assistant"
+        ]
+      }
+    },
+    "/api/v1/chat/conversations/{conversation_id}/messages/batch": {
+      "post": {
+        "operationId": "send_evidence_batch_api_v1_chat_conversations__conversation_id__messages_batch_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_send_evidence_batch_api_v1_chat_conversations__conversation_id__messages_batch_post"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationFeed"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Evidence Batch",
         "tags": [
           "assistant"
         ]

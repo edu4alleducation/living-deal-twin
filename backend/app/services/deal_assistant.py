@@ -49,7 +49,7 @@ from app.integrations.zhida import AnalysisEvidence, synthesize
 from app.services import evidence_investigation, workspace_chat_actions
 from app.services.news_evidence import incomplete_news_search
 from app.services.delivery import DeliveryCase
-from app.services.documents import parse_enquiry_pdf
+from app.services.documents import ParsedEvidence, parse_enquiry_pdf
 from app.services.enquiry_drafts import approved_enquiry_deal, assess_file
 from app.services.mutations import require_editor
 from app.services.onboarding import WORKFLOWS, WorkflowKey
@@ -60,6 +60,29 @@ from app.services.purchase_scope_revision import propose_scope_revision
 class AssistantReply:
     text: str
     details: dict = field(default_factory=dict)
+
+
+def verified_checks(case: DeliveryCase) -> set[str]:
+    return {item.label for item in case.packet.items if item.checklist_status == "verified"} if case.packet else set()
+
+
+def evidence_batch_reply(results: list[tuple[str, AssistantReply]]) -> AssistantReply:
+    sources = {
+        (source["url"], source.get("page_index"), source.get("label")): source
+        for _, result in results for source in result.details.get("sources", []) if source.get("url")
+    }
+    return AssistantReply(f"已处理 {len(results)} 份 PDF。", {
+        "sources": list(sources.values()),
+        "sections": [{"label": "文件处理结果", "text": "\n".join(
+            f"• {filename} · {' '.join(result.text.split())}" for filename, result in results
+        )}],
+        "batch_review_tasks": list(dict.fromkeys(
+            task for _, result in results for task in [
+                *result.details.get("batch_review_tasks", []),
+                result.details.get("discovery_followup_task") or result.details.get("trade_review_task"),
+            ] if task
+        )),
+    })
 
 
 ATTACHMENT_WRITE = re.compile(
@@ -156,7 +179,7 @@ def evidence_checklist_reply(
     from app.services.delivery import case_view
 
     heading = ""
-    if uploaded and (result.details.get("finding_status") or mark_unverified):
+    if uploaded and (result.details.get("finding_status") or (mark_unverified and not result.details.get("evidence_bundle"))):
         heading = {
             "met": "核验通过。",
             "not_met": "未达到买方要求。",
@@ -205,7 +228,10 @@ def evidence_checklist_reply(
     return AssistantReply(f"{heading} {result.text}".strip(), {
         **result.details,
         **({"resolved_upload_checks": resolved} if resolved else {}),
-        "sections": [{"label": label, "text": text} for label, text in checks],
+        "sections": [
+            *[section for section in result.details.get("sections", []) if section.get("label") == "文件处理结果"],
+            *({"label": label, "text": text} for label, text in checks),
+        ],
     })
 
 
@@ -291,6 +317,13 @@ def reply(
     task: str | None = None,
     workspace_plan: feishu_workspace_answers.WorkspaceQuery | None = None,
 ) -> AssistantReply:
+    if deal and task and attachment and not confirmed_enquiry and deal.commercial_stage != "won":
+        from app.services.documents import split_evidence_bundle
+
+        parsed = parse_enquiry_pdf(attachment[1])
+        if bundle := split_evidence_bundle(*attachment, parsed):
+            return upload(db, settings, actor, provider, deal, request_id, attachment, workspace,
+                          confirmed_enquiry=False, parsed_attachment=parsed, evidence_bundle=bundle)
     if deal and task:
         routed = _reply_to_task(db, actor, provider, deal, task, text, attachment, settings=settings)
         if routed is not None:
@@ -1031,6 +1064,9 @@ def upload(
     attachment_note: str = "",
     workflow_key: WorkflowKey | None = None,
     validated_enquiry: Enquiry | None = None,
+    unpack_bundle: bool = True,
+    parsed_attachment: ParsedEvidence | None = None,
+    evidence_bundle: list[tuple[str, bytes]] | None = None,
 ) -> AssistantReply:
     filename, data = attachment
     digest = hashlib.sha256(data).hexdigest()
@@ -1038,7 +1074,7 @@ def upload(
         return AssistantReply(
             "已找到与这份 PDF 对应的商机。", attachment_result(db, existing, digest)
         )
-    parsed = parse_enquiry_pdf(data)
+    parsed = parsed_attachment or parse_enquiry_pdf(data)
     if not parsed.passage:
         return AssistantReply("这份 PDF 没有可读取的文字，请上传文字版或提供相关页面。")
     if deal:
@@ -1062,6 +1098,26 @@ def upload(
             return AssistantReply("已保存文件。请核对采购订单号、批次、验收结果及带时区的实际时间。", details)
 
         is_revision = re.search(r"修订|询盘|\b(?:revised|enquiry|RFQ)\b", attachment_note, re.I)
+        if unpack_bundle and not confirmed_enquiry and not is_revision and deal.commercial_stage != "won":
+            from app.services.documents import split_evidence_bundle
+
+            if parts := evidence_bundle or split_evidence_bundle(filename, data, parsed):
+                results = []
+                for part in parts:
+                    try:
+                        with db.begin_nested():
+                            result = upload(
+                                db, settings, actor, provider, deal, request_id, part, workspace,
+                                confirmed_enquiry=False, unpack_bundle=False,
+                            )
+                    except APIError as error:
+                        if error.status_code >= 500:
+                            raise
+                        result = AssistantReply(error.message)
+                    results.append((part[0], result))
+                combined = evidence_batch_reply(results)
+                return AssistantReply(f"已处理合并 PDF 中的 {len(parts)} 份资料。",
+                                      {**combined.details, "evidence_bundle": True})
         if not confirmed_enquiry and not is_revision:
             from app.integrations.compliance_library import discovery_followup_label
             from app.services.shipment_compliance import shipment_packet_findings
@@ -1075,6 +1131,19 @@ def upload(
                 if len(active) == 1:
                     return _reply_to_task(db, actor, provider, deal, active[0], "", attachment, settings=settings)
                 if len(active) > 1:
+                    from app.services.shipment_compliance import verify
+
+                    complete = [
+                        label for finding, label in zip(matches, labels, strict=True) if label in active
+                        and verify(db, deal, finding, parsed, None, filename=filename, data=data,
+                                   digest=digest, allow_simulation=settings.local_fixture_access).complete
+                    ]
+                    if complete:
+                        results = [
+                            (label, result) for label in complete
+                            if (result := _reply_to_task(db, actor, provider, deal, label, "", attachment, settings=settings))
+                        ]
+                        return replace(evidence_batch_reply(results), text=f"已用同一份 PDF 核对 {len(results)} 项。")
                     return evidence_checklist_reply(db, deal, AssistantReply(
                         "这份 PDF 对应多项待办，请从清单中选择要核对的项目。"
                     ), uploaded=False)
@@ -1117,6 +1186,18 @@ def upload(
                 ):
                     return AssistantReply(f"{label}已核对。", {"finding_status": "met", "revision": deal.revision})
                 return AssistantReply(f"这份 PDF 对应「{label}」。当前商机清单中没有这项待核对事项。")
+        if not confirmed_enquiry and not is_revision and deal.commercial_stage != "won":
+            from app.integrations.feishu_documents import Measurement, RULE, _explicit_report
+
+            view = delivery.case_view(db, deal)
+            matched = [
+                label for label in view.blockers
+                if any(requirement.rule_type == RULE and _explicit_report(
+                    parsed, (Measurement.model_validate(requirement.rule_inputs_json),)
+                ) for requirement in _task_requirements(db, deal, label))
+            ]
+            if len(matched) == 1:
+                return _reply_to_task(db, actor, provider, deal, matched[0], "", attachment, settings=settings)
         if re.fullmatch(
             r"(?:买方)?修订询盘[。！.!]?|(?:buyer )?revised (?:RFQ|enquiry)[.!]?"
             r"|this replaces (?:their|the) earlier schedule[.!]?",

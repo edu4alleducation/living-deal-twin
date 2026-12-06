@@ -156,12 +156,23 @@ def get_conversation(db: Session, actor: Identity, conversation_id: UUID) -> Con
 
 
 def messages(db: Session, row: Conversation, before: int | None, limit: int = 40):
-    query = select(ConversationMessage).where(ConversationMessage.conversation_id == row.id)
+    query = select(ConversationMessage).where(
+        ConversationMessage.conversation_id == row.id,
+        ConversationMessage.details["batch_staged"].as_boolean().is_not(True),
+        ConversationMessage.details["action"].as_string().is_distinct_from("evidence_batch"),
+    )
     if before is not None:
         query = query.where(ConversationMessage.position < before)
     rows = list(db.scalars(query.order_by(ConversationMessage.position.desc()).limit(limit + 1)))
     cursor = rows[limit - 1].position if len(rows) > limit else None
     return list(reversed(rows[:limit])), cursor
+
+
+def evidence_batch_files(db: Session, conversation_id: UUID, key: str):
+    return list(db.scalars(select(ConversationMessage).where(
+        ConversationMessage.conversation_id == conversation_id,
+        ConversationMessage.request_key.startswith(f"{key}:file:"),
+    ).order_by(ConversationMessage.request_key)))
 
 
 def mascot_slots(db: Session, workspace_id: UUID, deal_ids: list[UUID]) -> dict[str, int]:

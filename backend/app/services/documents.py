@@ -9,7 +9,7 @@ from io import BytesIO, StringIO
 from urllib.parse import quote, urlsplit
 
 import httpx
-from pypdf import PdfReader
+from pypdf import PdfReader, PdfWriter
 from pypdf.errors import PyPdfError
 
 from app.config import Settings
@@ -136,6 +136,35 @@ def parse_enquiry_pdf(data: bytes) -> ParsedEvidence:
         passage, excerpts[0][0], None, None, tuple(excerpts), frozenset(ocr_pages),
         len(pages), tuple(incomplete),
     )
+
+
+def split_evidence_bundle(filename: str, data: bytes, parsed: ParsedEvidence) -> list[tuple[str, bytes]]:
+    """Recover document boundaries from printed page-number resets in a merged PDF."""
+    if parsed.page_count < 2:
+        return []
+    starts = [0]
+    for index, page in parsed.pages:
+        if not index or index in parsed.ocr_pages:
+            continue
+        lines = page.splitlines()
+        header = "\n".join(lines[:6])
+        if re.search(r"\b(?:addendum|annex|appendix)\b|附录|补充页", header, re.I):
+            continue
+        if any(re.fullmatch(r"\s*(?:page\s+)?1\s*(?:/|of)\s*[1-9]\d?\s*", line, re.I)
+               for line in [*lines[:5], *lines[-3:]]):
+            starts.append(index)
+    if len(starts) == 1:
+        return []
+    reader = PdfReader(BytesIO(data))
+    parts = []
+    for start, end in zip(starts, [*starts[1:], parsed.page_count], strict=True):
+        writer = PdfWriter()
+        writer.append(reader, pages=(start, end), import_outline=False)
+        output = BytesIO()
+        writer.write(output)
+        page_label = str(start + 1) if end == start + 1 else f"{start + 1}–{end}"
+        parts.append((f"{filename[:-4][:130]} · 第 {page_label} 页.pdf", output.getvalue()))
+    return parts
 
 
 class PrivateStorage:

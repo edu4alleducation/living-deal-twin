@@ -8,6 +8,69 @@ from app.seed import SYNTHETIC_DEAL_ID
 from tests.test_api_postgres import client, test_database  # noqa: F401
 
 
+def test_evidence_batch_waits_for_all_chunks_and_has_one_checklist(client, test_database, monkeypatch):
+    from sqlalchemy import select
+
+    from app.config import Settings
+    from app.db.conversations import ConversationMessage
+    from app.services.conversation_worker import process_one
+    from app.services.deal_assistant import AssistantReply
+
+    root = "/api/v1/chat/conversations"
+    chat = client.post(root, json={"deal_id": str(SYNTHETIC_DEAL_ID)}).json()
+    chat_id = chat["id"]
+    resource = f"{root}/{chat_id}"
+    before = {item["position"] for item in chat["items"]}
+
+    def batch_items(response):
+        return [item for item in response.json()["items"] if item["position"] not in before]
+
+    batch_id = str(uuid.uuid4())
+    validated = []
+
+    def check_pdf(*args, attachment, **kwargs):
+        validated.append(attachment[0])
+        return AssistantReply("已核对。")
+
+    monkeypatch.setattr("app.services.deal_assistant.reply", check_pdf)
+
+    def submit(offset, filename):
+        return client.post(
+            f"{resource}/messages/batch",
+            data={"request_id": batch_id, "total_files": 2, "offset": offset},
+            files=[("files", (filename, b"%PDF-1.4", "application/pdf"))],
+        )
+
+    first = submit(0, "a.pdf")
+    assert first.status_code == 202, first.text
+    assert not batch_items(first)
+    assert submit(0, "changed.pdf").status_code == 409
+    second = submit(1, "b.pdf")
+    assert second.status_code == 202, second.text
+    assert [item["details"]["filename"] for item in batch_items(second)] == ["a.pdf", "b.pdf"]
+    assert all(item["pending"] for item in batch_items(second))
+    assert submit(0, "a.pdf").status_code == 202
+    with test_database.factory() as db:
+        job = db.scalar(select(ConversationMessage).where(
+            ConversationMessage.conversation_id == uuid.UUID(chat_id),
+            ConversationMessage.request_key.endswith(batch_id),
+        ))
+        position = job.position
+        assert process_one(db, Settings(), object(), position=position)
+        still_pending = batch_items(client.get(resource))
+        assert not [item for item in still_pending if item["role"] == "assistant"]
+        assert all(item["pending"] for item in still_pending)
+        assert process_one(db, Settings(), object(), position=position)
+        assert not process_one(db, Settings(), object(), position=position)
+    assert validated == ["a.pdf", "b.pdf"]
+    assert submit(1, "b.pdf").status_code == 202
+    answers = [item for item in batch_items(client.get(resource)) if item["role"] == "assistant"]
+    assert len(answers) == 1
+    assert answers[0]["content"] == "已处理 2 份 PDF。"
+    assert len(answers[0]["details"]["attachment_positions"]) == 2
+    assert "待处理" in {item["label"] for item in answers[0]["details"]["sections"]}
+
+
 def test_hosted_conversation_poll_restarts_due_work(client, test_database, monkeypatch):
     from app.config import Settings, get_settings
     from app.db.conversations import ConversationMessage

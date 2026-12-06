@@ -2,6 +2,51 @@ import { expect, test } from "@playwright/test";
 import type { components } from "../../src/lib/generated/api";
 import type { DealDetail } from "../../src/lib/product-api/types";
 
+for (const [name, sizes, offsets] of [
+  ["demo-sized", Array(8).fill(6_000), [0]],
+  ["larger", [2_100_000, 2_000_000, 500_000], [0, 1]],
+] as const) {
+  test(`${name} PDF selection is sent in capped multipart batches`, async ({ page }) => {
+    const dealId = "10000000-0000-4000-8000-000000000001";
+    const chatId = "00000000-0000-4000-8000-000000000321";
+    const feed = { id: chatId, deal_id: dealId, items: [], next_cursor: null };
+    const root = `**/api/v1/chat/conversations/${chatId}`;
+    await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed }));
+    await page.route(root, route => route.fulfill({ json: feed }));
+    await page.route(`**/api/v1/deals/${dealId}/delivery`, route =>
+      route.fulfill({ json: { revision: 1, phase: "review", blockers: [], record: {} } }));
+    const seen: number[] = [];
+    const counts: number[] = [];
+    const identifiers = new Set<string>();
+    await page.route(root + "/messages", async route => {
+      throw new Error(`Bulk upload used the single-file endpoint: ${route.request().url()}`);
+    });
+    await page.route(root + "/messages/batch", route => {
+      const body = route.request().postData()!;
+      const offset = Number(body.match(/name="offset"\r\n\r\n(\d+)/)?.[1]);
+      seen.push(offset);
+      counts.push([...body.matchAll(/name="files"; filename=/g)].length);
+      identifiers.add(body.match(/name="request_id"\r\n\r\n([a-z0-9-]+)/)![1]);
+      const finished = seen.length === offsets.length;
+      return route.fulfill({ status: 202, json: { ...feed, items: finished ? [
+        { role: "assistant", channel: "web", position: 1, content: `已处理 ${sizes.length} 份 PDF。`,
+          details: { sections: [{ label: "待处理", text: "暂无待处理事项" }] } },
+      ] : [] } });
+    });
+    await page.goto(`/?deal=${dealId}`);
+    await page.getByRole("group", { name: "消息编辑器" }).locator('input[type="file"]').setInputFiles(
+      sizes.map((size, index) => ({
+        name: `evidence-${index}.pdf`, mimeType: "application/pdf", buffer: Buffer.alloc(size),
+      })),
+    );
+    await page.getByRole("button", { name: "发送", exact: true }).click();
+    await expect(page.getByText(`已处理 ${sizes.length} 份 PDF。`, { exact: true })).toHaveCount(1);
+    expect(seen).toEqual(offsets);
+    expect(counts.reduce((sum, count) => sum + count, 0)).toBe(sizes.length);
+    expect(identifiers.size).toBe(1);
+  });
+}
+
 test("chat Twin preview keeps its identity and tabs fixed while long details scroll", async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   const dealId = "10000000-0000-4000-8000-000000000001";
@@ -917,7 +962,7 @@ for (const [check, label, partyLabel] of [
   });
 }
 
-test("one deal-chat send uploads multiple PDFs and retries only the interrupted file", async ({ page }) => {
+test("one delivery chat send uploads multiple PDFs and retries only the interrupted file", async ({ page }) => {
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";
   const endpoint = `**/api/v1/chat/conversations/${chatId}`;
@@ -948,6 +993,8 @@ test("one deal-chat send uploads multiple PDFs and retries only the interrupted 
     return route.fulfill({ status: 202, json: feed() });
   });
 
+  await page.route(`**/api/v1/deals/${dealId}/delivery`, route =>
+    route.fulfill({ json: { revision: 1, phase: "ongoing", blockers: [], record: {} } }));
   await page.goto(`/?deal=${dealId}`);
   const composer = page.getByRole("group", { name: "消息编辑器" });
   const fileInput = composer.locator('input[type="file"]');
