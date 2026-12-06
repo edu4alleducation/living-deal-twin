@@ -352,6 +352,7 @@ class DeliveryPlan(StrictModel):
     dispatch_draft: DispatchDraft | None = None
     dispatch_issues: list[DispatchIssue] = Field(default_factory=list, max_length=30)
     last_assignment: Assignment | None = None
+    carrier_eta: AwareDatetime | None = None
     automatic_from: AwareDatetime | None = None
     actual: dict[ActualStage, ActualMilestone] = Field(default_factory=dict)
     actual_history: dict[ActualStage, list[ActualMilestone]] = Field(default_factory=dict)
@@ -1105,7 +1106,7 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
     ))
     if kind in {"delivery.quotation_checks_verified", "delivery.quote_approved", "delivery.sales_quote_issued",
                 "delivery.buyer_confirmed", "delivery.inputs_updated",
-                "delivery.actual_recorded", "delivery.completed", "delivery.sales_quote_drafted",
+                "delivery.actual_recorded", "delivery.completed", "delivery.sales_quote_drafted", "delivery.eta_updated",
                 "delivery.inspection_checklist_saved", "delivery.dispatch_preparation_saved", "delivery.dispatch_documents_issued"}:
         from app.db.conversations import Conversation, ConversationMessage
 
@@ -1121,6 +1122,7 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                 "delivery.buyer_confirmed": "已登记买方接受。请填写验收与运输信息，安排交付。",
                 "delivery.inputs_updated": "交付条件已更新。请在交付排程查看安排。",
                 "delivery.actual_recorded": "实际交付进度已记录。",
+                "delivery.eta_updated": receipt.text or "承运方预计到货时间已更新。",
                 "delivery.sales_quote_drafted": "报价草稿已保存。可以继续核对，确认后生成 PDF。",
                 "delivery.inspection_checklist_saved": "验收清单已保存。验收结束后，可以记录实际结果。",
                 "delivery.dispatch_preparation_saved": "本批发运资料已保存。核对包装和货物信息后，可生成单据。",
@@ -1900,21 +1902,25 @@ def schedule(db: Session, workspace: Workspace, *, override: tuple[UUID, Deliver
             continue
         onsite = order.model_copy(update={"record": order.record.model_copy(update={"disruption": None})})
         inputs = order.record.inputs
-        if order.record.disruption and inputs and inputs.buyer_backup_from:
-            onsite.record.inputs = inputs.model_copy(update={
+        backup = None
+        if inputs and inputs.buyer_backup_from:
+            backup = onsite.model_copy(update={"record": onsite.record.model_copy(update={"inputs": inputs.model_copy(update={
                 "buyer_available_from": inputs.buyer_backup_from,
                 "buyer_available_until": inputs.buyer_backup_until,
-            })
+            })})})
+        plans = [backup] if backup and order.record.disruption else [onsite, backup] if backup else [onsite]
         for slot in available:
             if slot.same_window(previous):
                 continue
             other = next((item for reserved, item in occupied
                           if item.key != order.key and _overlaps(slot, reserved, gap)), None)
-            proposed = None if other else candidate(onsite, slot, fastest=True, hours=hours)
-            inputs = onsite.record.inputs
+            slot_plan = (backup if backup and (order.record.disruption or slot.start >= inputs.buyer_backup_from)
+                         else onsite)
+            proposed = None if other else candidate(slot_plan, slot, fastest=True, hours=hours)
+            slot_inputs = slot_plan.record.inputs
             reason = None
             if not proposed and not other:
-                reason = (slot_issue(inputs, slot, hours) or "freight_cutoff") if inputs else "missing_inputs"
+                reason = (slot_issue(slot_inputs, slot, hours) or "freight_cutoff") if slot_inputs else "missing_inputs"
             order.recovery_windows.append(RecoveryWindow(
                 slot=slot, occupied_by=other.title if other else None,
                 assignment=proposed, unavailable_reason=reason,
@@ -1929,17 +1935,18 @@ def schedule(db: Session, workspace: Workspace, *, override: tuple[UUID, Deliver
                 if reserved.start.astimezone(zone).date() != original_day:
                     continue
                 proposed = reserved.model_copy(update={"end": reserved.start + duration})
-                if candidate(onsite, proposed, fastest=True, hours=hours):
+                if candidate(plans[0], proposed, fastest=True, hours=hours):
                     order.recovery_windows.append(RecoveryWindow(slot=proposed, occupied_by=other.title))
                     known_starts.add(reserved.start)
         if order.record.automatic_from or not any(window.assignment for window in order.recovery_windows):
-            options = _automatic_windows(
-                onsite, hours, unavailable, [*slots, *(slot for slot, _ in occupied)],
-                max(now, order.record.automatic_from) if order.record.automatic_from else now,
-            )
-            for slot in islice(options, 8):
-                if assignment := candidate(onsite, slot, fastest=True, hours=hours):
-                    order.recovery_windows.append(RecoveryWindow(slot=slot, assignment=assignment))
+            for plan in plans:
+                options = _automatic_windows(
+                    plan, hours, unavailable, [*slots, *(slot for slot, _ in occupied)],
+                    max(now, order.record.automatic_from) if order.record.automatic_from else now,
+                )
+                for slot in islice(options, 8):
+                    if assignment := candidate(plan, slot, fastest=True, hours=hours):
+                        order.recovery_windows.append(RecoveryWindow(slot=slot, assignment=assignment))
         if order.record.disruption and order.assignment:
             current = order.assignment
             alternative = order.best_onsite_alternative()

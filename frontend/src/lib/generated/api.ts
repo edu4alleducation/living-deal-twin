@@ -714,6 +714,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/deals/{deal_id}/delivery/carrier-eta": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Update Carrier Eta */
+        put: operations["update_carrier_eta_api_v1_deals__deal_id__delivery_carrier_eta_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/deals/{deal_id}/delivery/complete": {
         parameters: {
             query?: never;
@@ -898,6 +915,23 @@ export interface paths {
         put?: never;
         /** Enable Release Schedule */
         post: operations["enable_release_schedule_api_v1_deals__deal_id__delivery_releases_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/deals/{deal_id}/delivery/research": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Research Delivery Action */
+        get: operations["research_delivery_action_api_v1_deals__deal_id__delivery_research_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2605,6 +2639,18 @@ export interface components {
             /** Slots */
             slots: components["schemas"]["TestSlot"][];
         };
+        /** CarrierEtaUpdate */
+        CarrierEtaUpdate: {
+            /** Base Revision */
+            base_revision: number;
+            /**
+             * Expected Arrival
+             * Format: date-time
+             */
+            expected_arrival: string;
+            /** Release Number */
+            release_number?: number | null;
+        };
         /** Catalogue */
         Catalogue: {
             /** Default Logo */
@@ -3487,6 +3533,8 @@ export interface components {
             approved_findings?: string[];
             /** Automatic From */
             automatic_from?: string | null;
+            /** Carrier Eta */
+            carrier_eta?: string | null;
             completion?: components["schemas"]["CompletionReceipt"] | null;
             dispatch_draft?: components["schemas"]["DispatchDraft-Output"] | null;
             /** Dispatch Issues */
@@ -3538,6 +3586,8 @@ export interface components {
             };
             /** Automatic From */
             automatic_from?: string | null;
+            /** Carrier Eta */
+            carrier_eta?: string | null;
             dispatch_draft?: components["schemas"]["DispatchDraft-Output"] | null;
             /** Dispatch Issues */
             dispatch_issues?: components["schemas"]["DispatchIssue"][];
@@ -3555,6 +3605,16 @@ export interface components {
             onsite_restorations?: components["schemas"]["OnsiteRestoration"][];
             /** Reschedules */
             reschedules?: components["schemas"]["Reschedule"][];
+        };
+        /** DeliveryResearch */
+        DeliveryResearch: {
+            /** Leads */
+            leads?: components["schemas"]["RecoveryLead"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ready" | "unavailable";
         };
         /** DemoResetRequest */
         DemoResetRequest: {
@@ -8283,6 +8343,45 @@ export interface operations {
             };
         };
     };
+    update_carrier_eta_api_v1_deals__deal_id__delivery_carrier_eta_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CarrierEtaUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     complete_delivery_api_v1_deals__deal_id__delivery_complete_post: {
         parameters: {
             query?: never;
@@ -8699,6 +8798,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeliveryCase"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    research_delivery_action_api_v1_deals__deal_id__delivery_research_get: {
+        parameters: {
+            query: {
+                topic: "inspection_failed" | "carrier_changed" | "not_ready" | "arrival_delayed" | "receipt_issue";
+            };
+            header?: {
+                "X-Demo-User"?: string | null;
+                "X-Workspace-ID"?: string | null;
+                authorization?: string | null;
+            };
+            path: {
+                deal_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryResearch"];
                 };
             };
             /** @description Validation Error */

@@ -13,6 +13,7 @@ from pydantic import AwareDatetime, Field, model_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.providers import get_provider_client
 from app.api.routes import _get_deal
 from app.api.schemas import StrictModel
 from app.api.workflows import RevisionRequest
@@ -23,6 +24,7 @@ from app.db.session import get_db
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.integrations.feishu import enqueue_changed_delivery_orders, enqueue_delivery_update
+from app.integrations.providers import ProviderClient
 from app.services import delivery, delivery_preparation, delivery_receipts, trade_review
 from app.services.delivery_preparation_models import DeliveryPreparation, DispatchDraft, InspectionChecklist, ShipmentPackage
 from app.services.delivery_preparation_pdf import DocumentKind, render
@@ -286,6 +288,73 @@ def download_dispatch_document(
     )
 
 
+class CarrierEtaUpdate(RevisionRequest):
+    expected_arrival: AwareDatetime
+    release_number: int | None = Field(default=None, ge=1, le=100)
+
+
+@router.put("/deals/{deal_id}/delivery/carrier-eta", response_model=delivery.DeliveryCase)
+def update_carrier_eta(
+    deal_id: UUID, body: CarrierEtaUpdate, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity), settings: Settings = Depends(get_settings),
+):
+    delivery.lock_workspace(db, identity)
+    deal = lock_deal(db, identity, deal_id)
+    require_revision(deal, body.base_revision)
+    record = delivery.record_for(deal)
+    plan = delivery.release_plan(record, body.release_number)
+    dispatch = plan.actual.get("dispatch")
+    if (not record.order or record.completion or not dispatch or dispatch.outcome != "dispatched"
+            or plan.actual.get("arrival")):
+        raise APIError(409, "carrier_eta_unavailable", "仅可更新已发运、尚未登记到货的批次。")
+    if not dispatch.actual_at or body.expected_arrival <= dispatch.actual_at:
+        raise APIError(422, "carrier_eta_before_dispatch", "预计到货须晚于实际发运时间。")
+    if plan.carrier_eta == body.expected_arrival:
+        return delivery.case_view(db, deal)
+    plan.carrier_eta = body.expected_arrival
+    eta = body.expected_arrival.astimezone(ZoneInfo("Asia/Shanghai"))
+    batch = f"第 {body.release_number} 批 · " if body.release_number else ""
+    impact = "，晚于买方到货期限" if plan.inputs and body.expected_arrival > plan.inputs.due_at else ""
+    receipt = delivery.Receipt(actor=identity.user_id, at=utc_now(), text=f"{batch}承运方预计 {eta:%m-%d %H:%M} 到货（北京时间）{impact}。")
+    record.latest_update = receipt
+    delivery.save(db, deal, record, receipt, "delivery.eta_updated", chat_details={"release_number": body.release_number})
+    enqueue_delivery_update(db, settings, deal.workspace_id, deal.id, deal.revision, "delivery.eta_updated")
+    result = delivery.case_view(db, deal)
+    db.commit()
+    return result
+
+
+DeliveryResearchTopic = Literal["inspection_failed", "carrier_changed", "not_ready", "arrival_delayed", "receipt_issue"]
+DELIVERY_RESEARCH = {
+    "inspection_failed": "工业设备 工厂验收 FAT 未通过 不符合项 整改 复验 流程",
+    "carrier_changed": "国际货运 承运班次取消 航次改配 加急运输 处理",
+    "not_ready": "外贸 货物未备好 错过截货 改配 延期 处理",
+    "arrival_delayed": "国际货运 预计到货延误 核对承运方 ETA 通知收货人",
+    "receipt_issue": "国际货运 签收异常 货损 短少 记录 证据 照片",
+}
+
+
+class DeliveryResearch(StrictModel):
+    status: Literal["ready", "unavailable"]
+    leads: list[delivery.RecoveryLead] = Field(default_factory=list)
+
+
+@router.get("/deals/{deal_id}/delivery/research", response_model=DeliveryResearch)
+def research_delivery_action(
+    deal_id: UUID, topic: DeliveryResearchTopic, db: Session = Depends(get_db),
+    identity: Identity = Depends(get_current_identity), provider: ProviderClient = Depends(get_provider_client),
+):
+    _get_deal(db, identity, deal_id)
+    result = provider.zhihu(DELIVERY_RESEARCH[topic], 5, global_search=True)
+    if result.status not in {"ok", "no_results"}:
+        return DeliveryResearch(status="unavailable")
+    leads = [
+        delivery.RecoveryLead(title=item.title[:150], url=item.source_url, action=item.quote[:150])
+        for item in result.items if item.source_url and item.quote
+    ]
+    return DeliveryResearch(status="ready", leads=leads[:3])
+
+
 @router.post("/deals/{deal_id}/delivery/actual", response_model=delivery.DeliveryCase)
 def record_delivery_actual(
     deal_id: UUID, body: ActualDeliveryUpdate, db: Session = Depends(get_db),
@@ -472,14 +541,14 @@ def update_recovery(
     settings: Settings = Depends(get_settings),
 ) -> delivery.SharedSchedule:
     result = apply_recovery_decision(deal_id, body, db, identity, settings)
-    order = next((item for item in result.orders if item.deal_id == deal_id), None)
+    order = next((item for item in result.orders if item.key == (deal_id, body.release_number)), None)
     if order and order.revision != body.base_revision:
-        _record_recovery_chat(db, identity, deal_id, result, order.revision)
+        _record_recovery_chat(db, identity, deal_id, result, order.revision, body.release_number)
     db.commit()
     return result
 
 
-def _record_recovery_chat(db, actor, deal_id, schedule, revision) -> None:
+def _record_recovery_chat(db, actor, deal_id, schedule, revision, release_number=None) -> None:
     from app.db.conversations import Conversation, ConversationMessage
     from app.integrations.feishu_delivery import describe_schedule
     from app.services.conversation_worker import _schedule_reply
@@ -491,7 +560,7 @@ def _record_recovery_chat(db, actor, deal_id, schedule, revision) -> None:
     ))
     if row is None:
         return
-    order = next(item for item in schedule.orders if item.deal_id == deal_id)
+    order = next(item for item in schedule.orders if item.key == (deal_id, release_number))
     receipt = order.record.latest_update
     if receipt and receipt.text:
         db.add(ConversationMessage(
@@ -500,7 +569,8 @@ def _record_recovery_chat(db, actor, deal_id, schedule, revision) -> None:
         ))
         db.flush()
     reply = _schedule_reply(
-        describe_schedule(schedule, deal_id), db, actor,
+        describe_schedule(schedule, deal_id, show_move=True) if receipt and "同意改期" in (receipt.text or "")
+        else describe_schedule(schedule, deal_id), db, actor,
         db.get(Workspace, actor.workspace_id), db.get(Deal, deal_id),
     )
     db.add(ConversationMessage(

@@ -382,9 +382,14 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
         return next(item for item in call("GET", "/api/v1/delivery/schedule").json()["orders"]
                     if item["deal_id"] == str(SYNTHETIC_DEAL_ID))
 
-    assert order()["assignment"]["freight"]["arrival"] == at(29, 18)
+    initial_order = order()
+    assert initial_order["assignment"]["freight"]["arrival"] == at(29, 18)
+    assert any(window["assignment"] and window["assignment"]["freight"]["arrival"] == at(30, 18)
+               for window in initial_order["recovery_windows"])
     thread = call("POST", "/api/v1/chat/conversations", json={"deal_id": str(SYNTHETIC_DEAL_ID)}).json()["id"]
-    question = "原定那场工厂见证，采购方刚通知代表当天过不来。有哪些办法来得及？"
+    use_action_prompt = getenv("FEISHU_LIVE_ACTION_PROMPT") == "1"
+    question = ("买方验收员无法按原定时间到场。到货期限不变。" if use_action_prompt
+                else "原定那场工厂见证，采购方刚通知代表当天过不来。有哪些办法来得及？")
     config.zhihu_access_secret = (
         get_settings().zhihu_access_secret if getenv("FEISHU_LIVE_DRAWER") == "1" else SecretStr("test-secret")
     )
@@ -397,7 +402,7 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
 
     chat_url = f"/api/v1/chat/conversations/{thread}"
     call("POST", f"{chat_url}/messages", 202, data={
-        "request_id": str(uuid4()), "action": "delivery_help", "text": question,
+        "request_id": str(uuid4()), "action": "report_delay" if use_action_prompt else "delivery_help", "text": question,
     })
     from app.api.providers import get_provider_client
     from app.services.conversation_worker import process_one
@@ -407,10 +412,10 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
         assert process_one(db, config, provider)
         assert process_one(db, config, provider)
     reply = call("GET", chat_url).json()["items"]
-    assert any(item["role"] == "assistant" and item["details"].get("delivery_help_position")
-               and "视频" in item["content"] for item in reply), [(m["content"], m["pending"], m["details"].keys()) for m in reply[-5:]]
-    assert any(section["label"] == "知球比较" and "视频" in section["text"]
-               for item in reply for section in item["details"].get("sections", []))
+    assert any(item["role"] == "assistant" and "视频" in item["content"] for item in reply)
+    if not use_action_prompt:
+        assert any(section["label"] == "知球比较" and "视频" in section["text"]
+                   for item in reply for section in item["details"].get("sections", []))
     scheduled = order()
     disruption = scheduled["record"]["disruption"]
     assert disruption["research_status"] == "ready" and disruption["leads"]
@@ -433,6 +438,7 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
             "decision": confirmation,
         })
     assert order()["assignment"]["mode"] == "remote"
+    assert any("视频验收已确认" == item["content"] for item in call("GET", chat_url).json()["items"])
 
     now = datetime.fromisoformat(at(29, 19))
     state = call("GET", f"{DEAL_PATH}/delivery").json()
@@ -441,6 +447,13 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
         ("dispatch", "dispatched", at(28, 18)),
         ("arrival", "received", at(29, 18)),
     ]:
+        if stage == "arrival":
+            state = call("PUT", f"{DEAL_PATH}/delivery/carrier-eta", json={
+                "base_revision": state["revision"], "expected_arrival": at(30, 18),
+            }).json()
+            assert state["record"]["carrier_eta"] == at(30, 18)
+            assert "arrival" not in state["record"]["actual"]
+            assert any("晚于买方到货期限" in item["content"] for item in call("GET", chat_url).json()["items"])
         state = call("POST", f"{DEAL_PATH}/delivery/actual", json={
             "base_revision": state["revision"], "stage": stage, "outcome": outcome,
             "actual_at": timestamp, "receipt_confirmed": stage == "arrival",

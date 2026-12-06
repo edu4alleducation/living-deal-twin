@@ -69,7 +69,7 @@ export function DealOverviewDialog({ id, initialDelivery = false, initialFinding
       <button type="button" className={styles.closeOverview} aria-label="关闭商机概览" autoFocus
         onClick={returnToChat}><Icon name="close" size={19} /></button>
       <DealDetail key={id} dealId={id} embedded initialDelivery={initialDelivery} initialFinding={initialFinding} initialRelease={initialRelease}
-        onInspectionReport={returnToChat} onReturnToChat={release => {
+        onReturnToChat={release => {
           if (typeof release === "number") onSelectRelease?.(release);
           returnToChat();
         }} />

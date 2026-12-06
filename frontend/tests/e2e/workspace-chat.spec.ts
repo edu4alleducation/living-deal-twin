@@ -1015,90 +1015,68 @@ test("the Feishu picker opens an existing deal discussion without linking or pos
   await expect(page.getByRole("button", { name: "创建飞书讨论" })).toHaveCount(0);
 });
 
-test("the delivery drawer prefills an example and submits only the edited message", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 540 });
+test("delivery action opens sourced recovery inline and the decision appears in chat", async ({ page }) => {
   const initial = await (await page.request.get("/api/v1/delivery/schedule")).json() as components["schemas"]["SharedSchedule"];
   const order = initial.orders.find(item => item.assignment && !item.release_number);
   if (!order?.assignment) throw new Error("The delivery fixture needs a scheduled order.");
   const dealId = order.deal_id;
   const chatId = "00000000-0000-4000-8000-000000000385";
-  const prompt = "The buyer's witness is stuck in transit and can't attend the factory test.";
-  const opening = {
+  const current = { ...order.assignment, mode: "onsite" };
+  const source = "https://zhuanlan.zhihu.com/p/2012842130343753689";
+  let reported = false;
+  let decided = false;
+  const receipt = { at: current.slot.start, actor: dealId, text: "已记录买方同意" };
+  const record = () => !reported ? { ...order.record, disruption: null } : { ...order.record, disruption: {
+    slot: current.slot, reported: receipt, research_status: "ready",
+    buyer: decided ? receipt : undefined,
+    leads: [{ url: source, title: "工业设备视频见证", action: "核对视频见证条件", technique: "video" }],
+  } };
+  const schedule = () => ({ ...initial, orders: [{ ...order, revision: order.revision + Number(decided),
+    record: record(), assignment: reported ? { ...current, mode: "remote_pending" } : current,
+    recommended_recovery: "video", recovery_windows: [] }],
+  });
+  const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [{
     role: "assistant", position: 1, content: "已安排验收。",
     details: { delivery_event: "buyer_confirmed", workflow_step: "delivery" },
-  };
-  let sent = 0;
-  const current = order.assignment;
-  const nextDay = (date: string, days: number) => new Date(Date.parse(date) + days * 86400000).toISOString();
-  const laterSlot = { label: "备选验收", start: nextDay(current.slot.start, 1), end: nextDay(current.slot.end, 1) };
-  const unavailable = { label: "共享时段", start: nextDay(current.slot.start, 2), end: nextDay(current.slot.end, 2) };
-  const record = () => sent ? { ...order.record, disruption: {
-    slot: current.slot, reported: { text: prompt }, research_status: "ready", leads: [],
-  } } : order.record;
-  const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [opening, ...(sent ? [
-    { role: "user", position: 2, content: prompt, details: { action: "delivery_help" } },
-    { role: "assistant", position: 3, content: "建议改为视频验收", details: {
-      delivery_help_position: 2, sections: [{ label: "现场备选", text: "改期会晚于买方到货期限。" },
-        { label: "确认进度", text: Array(20).fill("待双方确认安排。").join("\n") }],
-    } },
-  ] : [])] });
+  }, ...(decided ? [{ role: "assistant", position: 2, content: "已记录买方同意视频验收。", details: {} }] : [])] });
   await page.route("**/api/v1/**", async route => {
     const response = await route.fetch();
     await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
   });
-  await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: {
-    ...initial, orders: [{ ...order, record: record(), assignment: sent ? { ...current, mode: "remote_pending" } : current,
-      recommended_recovery: "video", recovery_windows: [
-        { slot: laterSlot, assignment: { ...current, slot: laterSlot, test_end: laterSlot.end,
-          freight: { ...current.freight, arrival: nextDay(current.freight.arrival, 1) }, lateness_seconds: 3600 } },
-        { slot: unavailable, unavailable_reason: "buyer_window" },
-      ] }],
-  } }));
+  await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: schedule() }));
   await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({
     headers: { "x-data-source": "backend" },
-    json: { record: record(), revision: order.revision, phase: "ongoing", blockers: [] },
+    json: { record: record(), revision: order.revision + Number(decided), phase: "ongoing", blockers: [] },
   }));
+  await page.route(`**/api/v1/deals/${dealId}/delivery/recovery`, route => {
+    expect(route.request().postDataJSON().decision).toBe("buyer");
+    decided = true;
+    return route.fulfill({ json: schedule() });
+  });
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
   await page.route(`**/api/v1/chat/conversations/${chatId}`, route => route.fulfill({ json: feed() }));
-  await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, route => {
-    sent += 1;
-    expect(route.request().postData()).toContain(prompt);
-    expect(route.request().postData()).toContain("delivery_help");
+  await page.route(`**/api/v1/chat/conversations/${chatId}/messages`, async route => {
+    const content = await new Response(new Uint8Array(route.request().postDataBuffer()!), {
+      headers: { "Content-Type": route.request().headers()["content-type"] },
+    }).formData();
+    expect(content.get("action")).toBe("report_delay");
+    expect(content.get("text")).toBe("买方验收员无法按原定时间到场。到货期限不变。");
+    reported = true;
     return route.fulfill({ json: feed(), status: 202 });
   });
 
   await page.goto(`/?deal=${dealId}&stage=delivery`);
   await page.getByRole("button", { name: /^(打开交付|查看交付安排)$/ }).click();
-  const assistant = page.getByRole("dialog", { name: "知球交付协助" });
-  const mascot = page.getByRole("button", { name: "问这笔商机" });
-  await expect(assistant).toBeHidden();
-  await mascot.press("Enter");
-  await expect(assistant).toBeVisible();
-  const input = assistant.getByRole("textbox");
-  await assistant.getByRole("button", { name: "试填示例" }).click();
-  await expect(input).toHaveValue(/无法按原定时间到场/);
-  expect(sent).toBe(0);
-  await input.fill(prompt);
-  await assistant.getByRole("button", { name: "发送", exact: true }).click();
-  await expect(assistant.getByText("建议改为视频验收")).toBeVisible();
-  await expect(assistant.getByText("改期会晚于买方到货期限。")).toBeVisible();
-  await expect(input).toBeInViewport();
-  const log = assistant.getByRole("log");
-  expect(await log.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
-  expect(sent).toBe(1);
-  await input.fill("What is the current delivery schedule?");
-  await assistant.getByRole("article").filter({ hasText: "建议改为视频验收" }).getByRole("button", { name: "查看并选择方案" }).click();
-  const options = page.getByRole("dialog", { name: "验收调整方案" });
-  await expect(options.getByRole("heading", { name: "比较方案" })).toBeVisible();
-  await options.getByRole("button", { name: "改期现场验收" }).click();
-  await expect(options.getByText(/预计晚到 1 小时/).filter({ hasText: "额外运费" })).toHaveCSS("color", "rgb(253, 230, 138)");
-  await expect(options.getByText(/超出买方可验收时段/)).toBeVisible();
-  await options.getByRole("button", { name: "返回对话" }).click();
-  await expect(input).toHaveValue("What is the current delivery schedule?");
-  await page.keyboard.press("Escape");
-  await expect(assistant).toBeHidden();
-  await expect(page.getByRole("dialog", { name: "商机详情" })).toBeVisible();
-  await page.getByRole("button", { name: "让知球协助", exact: true }).click();
-  await expect(assistant.getByText("建议改为视频验收")).toBeVisible();
-  await expect(input).toHaveValue("What is the current delivery schedule?");
+  const drawer = page.getByRole("dialog", { name: "商机详情" });
+  await expect(drawer.getByRole("button", { name: "让知球协助" })).toHaveCount(0);
+  await drawer.getByText("处理变更", { exact: true }).click();
+  await drawer.getByRole("button", { name: "买方验收员无法按原定时间到场" }).click();
+  await expect(drawer.getByRole("heading", { name: "比较方案" })).toBeVisible();
+  await drawer.getByText("知乎调研建议", { exact: true }).click();
+  const lead = drawer.getByRole("link", { name: /知乎.*工业设备视频见证/ });
+  await expect(lead).toHaveAttribute("href", source);
+  await drawer.getByRole("button", { name: "记录买方同意" }).click();
+  await expect(drawer.getByText("买方已同意", { exact: false }).first()).toBeVisible();
+  await drawer.getByRole("button", { name: "关闭商机概览" }).click();
+  await expect(page.getByText("已记录买方同意视频验收。", { exact: true })).toBeVisible();
 });

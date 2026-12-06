@@ -383,6 +383,10 @@ const uncachedProductApi = {
         "/source-translations", json("POST", { excerpt })),
     recordDeliveryActual: (dealId: string, body: Schemas["ActualDeliveryUpdate"]) =>
         request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/actual`, json("POST", body)),
+    updateCarrierEta: (dealId: string, body: Schemas["CarrierEtaUpdate"]) =>
+        request<Schemas["DeliveryCase"]>(`/deals/${id(dealId)}/delivery/carrier-eta`, json("PUT", body)),
+    researchDeliveryAction: (dealId: string, topic: "inspection_failed" | "carrier_changed" | "not_ready" | "arrival_delayed" | "receipt_issue") =>
+        request<Schemas["DeliveryResearch"]>(`/deals/${id(dealId)}/delivery/research` + query({ topic })),
     updateAvailabilityDay: (body: Schemas["AvailabilityDayEdit"]) =>
         request<Schemas["SharedSchedule"]>("/delivery/availability-day", json("PUT", body)),
     updateWorkingHours: (body: Schemas["WorkingHoursEdit"]) =>

@@ -734,7 +734,11 @@ function ZhihuRecoverySources({ leads }: { leads?: Schemas["RecoveryLead"][] }) 
     <summary className="cursor-pointer font-semibold text-teal-100">知乎调研建议</summary>
     <ul className="mt-2 space-y-2">{leads.map(lead => <li key={lead.action}>
       <p>{lead.action}</p>
-      <a href={lead.url} target="_blank" rel="noreferrer" className="text-teal-200 underline">{lead.title}</a>
+      <a href={lead.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-2 text-teal-200 underline">
+        {new URL(lead.url).hostname.endsWith(".zhihu.com") && <Image src="/artwork/sources/zhihu.png"
+          width={16} height={16} alt="知乎" unoptimized />}
+        {lead.title}
+      </a>
     </li>)}</ul>
   </details>;
 }
@@ -930,8 +934,8 @@ function recoveryReason(reason: Schemas["RecoveryWindow"]["unavailable_reason"])
   }
 }
 
-export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectCurrent, onUpdate, readOnly = false, compact = false }: {
-  schedule: Schedule; dealId: string; releaseNumber?: number | null; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean; compact?: boolean;
+export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectCurrent, onUpdate, readOnly = false, compact = false, allowReschedule = false }: {
+  schedule: Schedule; dealId: string; releaseNumber?: number | null; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean; compact?: boolean; allowReschedule?: boolean;
 }) {
   const { session } = useSession();
   const [view, setView] = useState<RecoveryView | null>(null);
@@ -970,7 +974,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
   const preview = moving ? target?.assignment : activeView === "video" ? assignment : undefined;
   const occupied = reservedOrdersByStart(schedule);
   const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
-  const canMoveRelease = Boolean(releaseNumber && assignment && !disruption);
+  const canMoveRelease = Boolean((releaseNumber || allowReschedule) && assignment && !disruption);
 
   async function recordDecision(decision: Schemas["RecoveryDecision"]["decision"]) {
     if (!focus || !currentSlot || busy) return;
@@ -1023,7 +1027,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
     </header>
     {focus && (focus.infeasible_slot || canMoveRelease) ? <div className="mb-5 grid gap-3 rounded-xl border border-amber-200/25 p-4">
       <h3 className="font-semibold text-amber-100">{focus.infeasible_slot
-        ? `原验收时段已不可行 · ${shortDate(focus.infeasible_slot.start)}` : `第 ${releaseNumber} 批改期`}</h3>
+        ? `原验收时段已不可行 · ${shortDate(focus.infeasible_slot.start)}` : releaseNumber ? `第 ${releaseNumber} 批改期` : "选择新的现场验收时段"}</h3>
       {defaultWindow ? <label>选择新的现场验收时段
         <Dropdown label="选择新的现场验收时段" disabled={!canWrite} value={selectedOnsite?.slot.start ?? defaultWindow.slot.start}
           onChange={value => setTargetStarts({ ...targetStarts, onsite: value })}
@@ -1053,6 +1057,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
           const source = key === "video" ? videoSource : key === "local" ? localSource : undefined;
           if (compact) return <button key={key} type="button" aria-pressed={activeView === key}
             onClick={() => { setView(key); setError(""); setNotice(""); }}>
+            {source?.url.includes(".zhihu.com/") && <Image src="/artwork/sources/zhihu.png" width={16} height={16} alt="" unoptimized />}
             {label}{awaitingReplacement && recommended === key && <small>推荐</small>}
           </button>;
           return <span key={key} className={`inline-flex items-stretch ${source ? "rounded-xl border border-sky-200/20" : ""}`}>

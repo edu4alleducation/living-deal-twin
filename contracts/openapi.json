@@ -1042,6 +1042,40 @@
         "title": "CalendarEdit",
         "type": "object"
       },
+      "CarrierEtaUpdate": {
+        "additionalProperties": false,
+        "properties": {
+          "base_revision": {
+            "minimum": 1.0,
+            "title": "Base Revision",
+            "type": "integer"
+          },
+          "expected_arrival": {
+            "format": "date-time",
+            "title": "Expected Arrival",
+            "type": "string"
+          },
+          "release_number": {
+            "anyOf": [
+              {
+                "maximum": 100.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Number"
+          }
+        },
+        "required": [
+          "base_revision",
+          "expected_arrival"
+        ],
+        "title": "CarrierEtaUpdate",
+        "type": "object"
+      },
       "Catalogue": {
         "additionalProperties": false,
         "properties": {
@@ -3898,6 +3932,18 @@
             ],
             "title": "Automatic From"
           },
+          "carrier_eta": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carrier Eta"
+          },
           "completion": {
             "anyOf": [
               {
@@ -4165,6 +4211,18 @@
             ],
             "title": "Automatic From"
           },
+          "carrier_eta": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Carrier Eta"
+          },
           "dispatch_draft": {
             "anyOf": [
               {
@@ -4256,6 +4314,31 @@
           "items"
         ],
         "title": "DeliveryRelease",
+        "type": "object"
+      },
+      "DeliveryResearch": {
+        "additionalProperties": false,
+        "properties": {
+          "leads": {
+            "items": {
+              "$ref": "#/components/schemas/RecoveryLead"
+            },
+            "title": "Leads",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "unavailable"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "DeliveryResearch",
         "type": "object"
       },
       "DemoResetRequest": {
@@ -17066,6 +17149,107 @@
         ]
       }
     },
+    "/api/v1/deals/{deal_id}/delivery/carrier-eta": {
+      "put": {
+        "operationId": "update_carrier_eta_api_v1_deals__deal_id__delivery_carrier_eta_put",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CarrierEtaUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryCase"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Carrier Eta",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
     "/api/v1/deals/{deal_id}/delivery/complete": {
       "post": {
         "operationId": "complete_delivery_api_v1_deals__deal_id__delivery_complete_post",
@@ -18229,6 +18413,113 @@
           }
         },
         "summary": "Enable Release Schedule",
+        "tags": [
+          "delivery"
+        ]
+      }
+    },
+    "/api/v1/deals/{deal_id}/delivery/research": {
+      "get": {
+        "operationId": "research_delivery_action_api_v1_deals__deal_id__delivery_research_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "deal_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Deal Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "topic",
+            "required": true,
+            "schema": {
+              "enum": [
+                "inspection_failed",
+                "carrier_changed",
+                "not_ready",
+                "arrival_delayed",
+                "receipt_issue"
+              ],
+              "title": "Topic",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Demo-User",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Demo-User"
+            }
+          },
+          {
+            "in": "header",
+            "name": "X-Workspace-ID",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Workspace-Id"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeliveryResearch"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Research Delivery Action",
         "tags": [
           "delivery"
         ]
