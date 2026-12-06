@@ -446,6 +446,16 @@ for (const remedy of ["complete", "remove"] as const) {
       await page.getByLabel("预计运输天数").fill("3");
       await page.getByLabel("承运报价有效至").fill("2099-01-01");
       await page.getByRole("button", { name: "选择此方案" }).click();
+      const carrier = page.locator("summary").filter({ hasText: "Example Air" });
+      await expect(carrier).toContainText("已选");
+      await expect(carrier).toContainText("成本 EUR 8.00");
+      await expect(page.getByLabel("承运方／服务")).toBeHidden();
+      await expect(page.getByRole("button", { name: "移除此方案" })).toBeHidden();
+      await expect(carrier).not.toContainText("成本最低");
+      await carrier.click();
+      await expect(page.getByLabel("承运方／服务")).toHaveValue("Example Air");
+      await expect(page.getByRole("button", { name: "移除此方案" })).toBeVisible();
+      await carrier.click();
     }
     await generate.click();
     await expect(panel.getByRole("img", { name: "报价第 1 页" })).toBeVisible();
