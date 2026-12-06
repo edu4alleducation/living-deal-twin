@@ -1298,17 +1298,19 @@ export function TwinDeliveryStage({
   </div>;
   const choosingOptions = actionPanel === "options";
   const issueLabel = currentOrder?.infeasible_slot ? "原验收时段无法安排" : "买方验收员无法按原定时间到场";
-  const currentStep = !completed && <div className={styles.currentStep} data-issue={Boolean(recoveryOpen || failed || choosingOptions) || undefined}>
+  const inspectionChecklistStep = nextMilestone === "inspection" && !recoveryOpen && !failed && !choosingOptions;
+  const showStepActions = !editingMilestone && actionPanel !== "eta";
+  const currentStep = !completed && (!inspectionChecklistStep || (!inspectionBlocked && showStepActions)) && <div
+    className={styles.currentStep} data-issue={Boolean(recoveryOpen || failed || choosingOptions) || undefined}>
     <div className={styles.currentStepRow}>
-      <div className={styles.currentStepCopy}>
+      {!inspectionChecklistStep && <div className={styles.currentStepCopy}>
         <strong>{recoveryOpen || choosingOptions ? "验收待调整" : nextMilestone ? `当前步骤 · ${milestoneTitle(nextMilestone)}` : "本批进度已记录"}</strong>
         {recoveryOpen ? <span>{issueLabel}</span>
           : choosingOptions ? <span>需要改期现场验收</span>
-          : nextMilestone === "inspection" && inspectionBlocked && inspectionChecklist?.reviewed ? <span>逐项核对后可记录验收。</span>
           : nextMilestone === "dispatch" && dispatchBlocked ? <span>{currentDocuments ? "按装箱单核对全部包装。" : "先生成商业发票和装箱单。"}</span>
           : failed && nextMilestone ? <span>{milestoneOutcomeLabel(nextMilestone, failed.outcome)}</span> : null}
-      </div>
-      {!editingMilestone && actionPanel !== "eta" && <div className={styles.currentStepActions}>
+      </div>}
+      {showStepActions && <div className={styles.currentStepActions}>
         {recoveryOpen || choosingOptions ? <Button type="button" tone={choosingOptions ? "quiet" : "default"}
           aria-expanded={choosingOptions} aria-controls={choosingOptions ? `${formId}-delivery-options` : undefined}
           disabled={!choosingOptions && !schedule}

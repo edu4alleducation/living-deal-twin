@@ -1522,6 +1522,8 @@ test("Tab 4 approves inspection, generates both PDFs, and gates dispatch on ever
   await expect(checklist).toContainText("验收清单已保存");
   expect(record.inspection_checklist?.notes).toBe("铭牌已核对");
   await expect(work.getByRole("button", { name: "记录验收结果" })).toHaveCount(0);
+  await expect(work.getByText("当前步骤 · 验收", { exact: true })).toHaveCount(0);
+  await expect(checklist.getByRole("progressbar", { name: "验收核对进度" })).toHaveAttribute("value", "1");
   await checklist.getByRole("checkbox", { name: /核对实测流量/ }).check();
   await checklist.getByRole("button", { name: "保存验收核对" }).click();
   await work.getByRole("button", { name: "记录验收结果" }).click();
