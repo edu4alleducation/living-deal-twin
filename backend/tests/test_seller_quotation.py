@@ -390,6 +390,11 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     )
     assert config.zhihu_access_secret
     config.delivery_intents[question] = ("delay", "采购方刚通知代表当天过不来", "matches")
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        workspace = db.get(Workspace, deal.workspace_id)
+        workspace.test_slots = [{"label": "共享验收台", "start": at(30, 15), "end": at(30, 16)}]
+
     chat_url = f"/api/v1/chat/conversations/{thread}"
     call("POST", f"{chat_url}/messages", 202, data={
         "request_id": str(uuid4()), "action": "delivery_help", "text": question,
@@ -418,6 +423,8 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     assert backup["assignment"]["freight"]["arrival"] == at(30, 18)
     assert backup["assignment"]["lateness_seconds"] == 3600
     assert scheduled["recommended_recovery"] == "video"
+    outside = next(item for item in scheduled["recovery_windows"] if item["slot"]["start"] == at(30, 15))
+    assert outside["assignment"] is None and outside["unavailable_reason"] == "buyer_window"
 
     for confirmation in ("buyer", "qa_time", "qa_video"):
         current = order()

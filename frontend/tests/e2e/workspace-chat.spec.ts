@@ -1019,7 +1019,7 @@ test("the delivery drawer prefills an example and submits only the edited messag
   await page.setViewportSize({ width: 390, height: 540 });
   const initial = await (await page.request.get("/api/v1/delivery/schedule")).json() as components["schemas"]["SharedSchedule"];
   const order = initial.orders.find(item => item.assignment && !item.release_number);
-  if (!order) throw new Error("The delivery fixture needs a scheduled order.");
+  if (!order?.assignment) throw new Error("The delivery fixture needs a scheduled order.");
   const dealId = order.deal_id;
   const chatId = "00000000-0000-4000-8000-000000000385";
   const prompt = "The buyer's witness is stuck in transit and can't attend the factory test.";
@@ -1028,6 +1028,13 @@ test("the delivery drawer prefills an example and submits only the edited messag
     details: { delivery_event: "buyer_confirmed", workflow_step: "delivery" },
   };
   let sent = 0;
+  const current = order.assignment;
+  const nextDay = (date: string, days: number) => new Date(Date.parse(date) + days * 86400000).toISOString();
+  const laterSlot = { label: "备选验收", start: nextDay(current.slot.start, 1), end: nextDay(current.slot.end, 1) };
+  const unavailable = { label: "共享时段", start: nextDay(current.slot.start, 2), end: nextDay(current.slot.end, 2) };
+  const record = () => sent ? { ...order.record, disruption: {
+    slot: current.slot, reported: { text: prompt }, research_status: "ready", leads: [],
+  } } : order.record;
   const feed = () => ({ id: chatId, deal_id: dealId, next_cursor: null, items: [opening, ...(sent ? [
     { role: "user", position: 2, content: prompt, details: { action: "delivery_help" } },
     { role: "assistant", position: 3, content: "建议改为视频验收", details: {
@@ -1039,9 +1046,17 @@ test("the delivery drawer prefills an example and submits only the edited messag
     const response = await route.fetch();
     await route.fulfill({ response, headers: { ...response.headers(), "x-data-source": "backend" } });
   });
+  await page.route("**/api/v1/delivery/schedule", route => route.fulfill({ json: {
+    ...initial, orders: [{ ...order, record: record(), assignment: sent ? { ...current, mode: "remote_pending" } : current,
+      recommended_recovery: "video", recovery_windows: [
+        { slot: laterSlot, assignment: { ...current, slot: laterSlot, test_end: laterSlot.end,
+          freight: { ...current.freight, arrival: nextDay(current.freight.arrival, 1) }, lateness_seconds: 3600 } },
+        { slot: unavailable, unavailable_reason: "buyer_window" },
+      ] }],
+  } }));
   await page.route(`**/api/v1/deals/${dealId}/delivery`, route => route.fulfill({
     headers: { "x-data-source": "backend" },
-    json: { record: order.record, revision: order.revision, phase: "ongoing", blockers: [] },
+    json: { record: record(), revision: order.revision, phase: "ongoing", blockers: [] },
   }));
   await page.route("**/api/v1/chat/conversations", route => route.fulfill({ json: feed() }));
   await page.route(`**/api/v1/chat/conversations/${chatId}`, route => route.fulfill({ json: feed() }));
@@ -1072,6 +1087,14 @@ test("the delivery drawer prefills an example and submits only the edited messag
   expect(await log.evaluate(element => element.scrollHeight > element.clientHeight)).toBe(true);
   expect(sent).toBe(1);
   await input.fill("What is the current delivery schedule?");
+  await assistant.getByRole("article").filter({ hasText: "建议改为视频验收" }).getByRole("button", { name: "查看并选择方案" }).click();
+  const options = page.getByRole("dialog", { name: "验收调整方案" });
+  await expect(options.getByRole("heading", { name: "比较方案" })).toBeVisible();
+  await options.getByRole("button", { name: "改期现场验收" }).click();
+  await expect(options.getByText(/预计晚到 1 小时/).filter({ hasText: "额外运费" })).toHaveCSS("color", "rgb(253, 230, 138)");
+  await expect(options.getByText(/超出买方可验收时段/)).toBeVisible();
+  await options.getByRole("button", { name: "返回对话" }).click();
+  await expect(input).toHaveValue("What is the current delivery schedule?");
   await page.keyboard.press("Escape");
   await expect(assistant).toBeHidden();
   await expect(page.getByRole("dialog", { name: "商机详情" })).toBeVisible();

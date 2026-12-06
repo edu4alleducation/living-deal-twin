@@ -1419,15 +1419,15 @@
 }
 
 .assistantDialog {
-  width: min(680px, calc(100vw - 24px));
-  max-height: min(680px, calc(100dvh - 24px));
+  width: min(940px, calc(100vw - 24px));
+  max-height: min(820px, calc(100dvh - 24px));
   overflow: hidden;
 }
 
 .assistantLayout {
   display: flex;
   flex-direction: column;
-  max-height: min(680px, calc(100dvh - 26px));
+  max-height: min(820px, calc(100dvh - 26px));
 }
 
 .assistantLog {
@@ -1436,10 +1436,6 @@
   scrollbar-width: thin;
   min-height: 0;
   padding: 16px;
-}
-
-.assistantLog > div + div {
-  margin-top: 16px;
 }
 
 .assistantLog dl,
@@ -1486,3 +1482,40 @@
   color: inherit;
   font: inherit;
 }
+
+.assistantTitle { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.assistantLog, .assistantRecovery { padding: 16px clamp(14px, 4vw, 32px); }
+.assistantRecovery { overflow: auto; min-height: 0; overscroll-behavior: contain; }
+.assistantLog[hidden], .assistantComposer[hidden] { display: none; }
+.assistantTurn { margin-block: 0 16px; }
+.assistantTurn[data-user] { display: flex; flex-direction: column; align-items: flex-end; }
+.assistantSpeaker { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; color: #bacbdf; font-size: .85rem; font-weight: 600; }
+.assistantBubble {
+  width: fit-content;
+  max-width: min(100%, 48rem);
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid #344b61;
+  border-radius: 5px 14px 14px;
+  background: #1a2a3b;
+  font-size: .95rem;
+  line-height: 1.55;
+}
+.assistantTurn[data-user] .assistantBubble { border-radius: 14px 5px 14px 14px; background: #234467; }
+.assistantBubble > :last-child { margin-bottom: 0; }
+.assistantSources summary { color: #acd4fa; cursor: pointer; }
+.assistantSources ul { display: grid; gap: 4px; margin: 8px 0; }
+.assistantChoose {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 7px 11px;
+  border: 1px solid #507b9e;
+  border-radius: 8px;
+  background: #234669;
+  color: #e8f5ff;
+  cursor: pointer;
+  font: inherit;
+}
+.assistantChoose:hover { background: #305b80; }

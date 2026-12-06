@@ -5151,6 +5151,8 @@ export interface components {
             /** Occupied By */
             occupied_by?: string | null;
             slot: components["schemas"]["TestSlot"];
+            /** Unavailable Reason */
+            unavailable_reason?: ("missing_inputs" | "not_ready" | "buyer_window" | "short_slot" | "factory_hours" | "freight_cutoff") | null;
         };
         /** RelationshipCompany */
         RelationshipCompany: {

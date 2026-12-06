@@ -900,13 +900,13 @@ function weekOf(date: string) {
   return day.toISOString().slice(0, 10);
 }
 
-function ArrivalImpact({ plan, dueAt }: { plan: Schemas["Assignment"]; dueAt?: string }) {
+function ArrivalImpact({ plan, dueAt, compact = false }: { plan: Schemas["Assignment"]; dueAt?: string; compact?: boolean }) {
   const earlyMs = dueAt ? Date.parse(dueAt) - Date.parse(plan.freight.arrival) : 0;
   const earlyMinutes = Math.floor(earlyMs / (hourMs / 60));
   const impact = plan.lateness_seconds ? latenessLabel(plan.lateness_seconds) :
     earlyMs > 0 ? `预计提前${earlyMinutes ? ` ${durationLabel(earlyMinutes)}` : "不到 1 分钟"}` : "预计按时";
-  return <span className={plan.lateness_seconds ? "text-amber-200" : "text-emerald-200"}>
-    {shortDate(plan.freight.arrival)} 到货 · {impact}
+  return <span className={plan.lateness_seconds ? styles.arrivalLate : styles.arrivalOnTime}>
+    {shortDate(plan.freight.arrival)}{compact ? "" : " 到货"} · {impact}
     {plan.freight.cost ? ` · 额外运费 €${plan.freight.cost}` : ""}
   </span>;
 }
@@ -918,8 +918,20 @@ function compareRecoveryPlans(a: Schemas["Assignment"], b: Schemas["Assignment"]
     Date.parse(a.test_end) - Date.parse(b.test_end) || a.freight.cost - b.freight.cost;
 }
 
-export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectCurrent, onUpdate, readOnly = false }: {
-  schedule: Schedule; dealId: string; releaseNumber?: number | null; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean;
+function recoveryReason(reason: Schemas["RecoveryWindow"]["unavailable_reason"]) {
+  switch (reason) {
+    case "not_ready": return "早于备货就绪时间";
+    case "buyer_window": return "超出买方可验收时段";
+    case "short_slot": return "时段短于所需验收时长";
+    case "factory_hours": return "超出工厂验收时间";
+    case "freight_cutoff": return "验收后赶不上承运班次";
+    case "missing_inputs": return "缺少交付条件";
+    default: return "未满足本单交付条件";
+  }
+}
+
+export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectCurrent, onUpdate, readOnly = false, compact = false }: {
+  schedule: Schedule; dealId: string; releaseNumber?: number | null; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean; compact?: boolean;
 }) {
   const { session } = useSession();
   const [view, setView] = useState<RecoveryView | null>(null);
@@ -939,7 +951,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
   const videoSource = disruption?.leads?.find(lead => lead.technique === "video");
   const localSource = disruption?.leads?.find(lead => lead.technique === "local_representative");
   const otherSources = disruption?.leads?.filter(lead => !lead.technique);
-  const preferredView = view ?? (videoDeclined ? "onsite" : "current");
+  const preferredView = view ?? (videoDeclined ? "onsite" : compact ? focus?.recommended_recovery ?? "video" : "current");
   const activeView = disruption && assignment && (preferredView !== "local" || localSource)
     ? videoDeclined && preferredView === "video" ? "onsite" : preferredView
     : "current";
@@ -951,7 +963,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
     ? selectedOnsite.assignment && compareRecoveryPlans(selectedOnsite.assignment, assignment) < 0 ? "onsite" : "video"
     : focus?.recommended_recovery;
   const originalWindow = assignment ? { slot: assignment.slot, assignment, occupied_by: null } : undefined;
-  const selectableWindows = windows.filter(window => window.assignment || window.occupied_by);
+  const selectableWindows = windows.filter(window => window.assignment || (!compact && window.occupied_by));
   const options = activeView === "local" && originalWindow ? [originalWindow, ...selectableWindows] : selectableWindows;
   const target = moving ? options.find(window => window.slot.start === targetStarts[activeView]) ??
     (activeView === "local" ? originalWindow : defaultWindow ?? options[0]) : undefined;
@@ -1002,10 +1014,10 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
   if (previous) days.add(benchDay.format(new Date(previous)));
   const weeks = [...new Set([...days].map(weekOf))].sort();
 
-  return <section id="shared-bench-calendar" aria-labelledby="shared-bench-heading" className={`${styles.workspace} glass-panel mt-6 scroll-mt-6 rounded-2xl p-4 sm:p-6`}>
+  return <section id="shared-bench-calendar" aria-labelledby="shared-bench-heading" className={compact ? styles.recoveryPanel : `${styles.workspace} glass-panel mt-6 scroll-mt-6 rounded-2xl p-4 sm:p-6`}>
     <header className="mb-4 flex flex-wrap items-center gap-3">
-      <Icon name="activity" size={21} />
-      <h2 id="shared-bench-heading" className="text-lg font-semibold text-white">共享验收排程</h2>
+      {!compact && <Icon name="activity" size={21} />}
+      <h2 id="shared-bench-heading" className="text-lg font-semibold text-white">{compact ? "比较方案" : "共享验收排程"}</h2>
       <span className="text-xs text-slate-300">北京时间</span>
       <Link href="/schedule" className="ml-auto text-sm text-teal-200 hover:underline">查看完整排程 →</Link>
     </header>
@@ -1031,7 +1043,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
           {focus?.record.inputs ? ` 到货期限 ${shortDate(focus.record.inputs.due_at)}。` : ""}
         </p>
       </div> : null}
-      <div className="flex flex-wrap gap-2" role="group" aria-label="排程方案">
+      <div className={compact ? styles.recoveryTabs : "flex flex-wrap gap-2"} role="group" aria-label="排程方案">
         {([
           ["current", "原排程"],
           ...(!videoDeclined ? [["video", "视频验收"]] as const : []),
@@ -1039,6 +1051,10 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
           ["onsite", "改期现场验收"],
         ] as const).map(([key, label]) => {
           const source = key === "video" ? videoSource : key === "local" ? localSource : undefined;
+          if (compact) return <button key={key} type="button" aria-pressed={activeView === key}
+            onClick={() => { setView(key); setError(""); setNotice(""); }}>
+            {label}{awaitingReplacement && recommended === key && <small>推荐</small>}
+          </button>;
           return <span key={key} className={`inline-flex items-stretch ${source ? "rounded-xl border border-sky-200/20" : ""}`}>
             <Button tone={activeView === key ? "default" : "quiet"} className={source ? "rounded-r-none border-0" : ""}
               aria-pressed={activeView === key} onClick={() => { setView(key); setError(""); setNotice(""); }}>
@@ -1071,11 +1087,17 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
       {activeView !== "current" ? <div className="space-y-3 rounded-xl border border-white/10 bg-white/[.025] p-3 sm:p-4">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
           {preview ? <>
-            <span className="font-semibold text-white">验收结束 {shortDate(preview.test_end)}</span>
-            <ArrivalImpact plan={preview} dueAt={focus?.record.inputs?.due_at} />
+            {compact ? <dl className={styles.recoveryTiming}>
+              <div><dt>验收</dt><dd>{shortDate(preview.slot.start)}–{benchTime.format(new Date(preview.test_end))}</dd></div>
+              <div><dt>发运</dt><dd>{shortDate(preview.freight.departure)}</dd></div>
+              <div><dt>预计到货</dt><dd><ArrivalImpact compact plan={preview} dueAt={focus?.record.inputs?.due_at} /></dd></div>
+            </dl> : <>
+              <span className="font-semibold text-white">验收结束 {shortDate(preview.test_end)}</span>
+              <ArrivalImpact plan={preview} dueAt={focus?.record.inputs?.due_at} />
+            </>}
           </> : target?.occupied_by ? <span className="font-semibold text-rose-200">时段冲突 · {target.occupied_by}</span> :
             <span className="text-slate-300">{videoDeclined && activeView === "onsite" ? "暂无可用现场验收时段" : "暂无匹配时段"}</span>}
-          {awaitingReplacement && recommended === activeView && preview ?
+          {!compact && awaitingReplacement && recommended === activeView && preview ?
             <span className="text-xs text-emerald-200">预计最早到货</span> : null}
         </div>
         {moving && options.length ? <div className="flex flex-wrap items-end gap-3">
@@ -1095,14 +1117,21 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
         {activeView === "local" ?
           <p className="text-xs text-amber-200">待买方授权并确认代表档期 · 到货时间为预估</p>
           : null}
-        {activeView === "video" && awaitingReplacement ? <div className="flex flex-wrap items-center gap-2 text-sm">
+        {compact && (activeView === "video" ? videoSource : activeView === "local" ? localSource : undefined) &&
+          <ZhihuRecoverySources leads={activeView === "video" ? (videoSource ? [videoSource] : []) : (localSource ? [localSource] : [])} />}
+        {activeView === "video" && awaitingReplacement ? <div className={compact ? styles.recoveryChecks : "flex flex-wrap items-center gap-2 text-sm"}>
             {([
               ["buyer", disruption.buyer, "买方已同意", "记录买方同意", "待买方同意", null, null],
               ["qa_time", disruption.qa_time ?? disruption.qa, "质检档期已确认", "确认时间", "质检档期待确认", "time", "时间无法配合"],
               ["qa_video", disruption.qa_video ?? disruption.qa, "视频见证能力已确认", "确认视频", "视频见证能力待确认", "video", "视频无法配合"],
             ] as const).map(([key, receipt, confirmed, action, pending, check, decline]) => {
-              if (receipt) return <StatusPill key={key} tone="good">{confirmed}</StatusPill>;
+              if (receipt) return compact ? <p key={key} className="text-emerald-200">✓ {confirmed}</p>
+                : <StatusPill key={key} tone="good">{confirmed}</StatusPill>;
               const blocked = check && disruption.qa_blocked?.[check];
+              if (compact) return <div key={key} className={styles.recoveryCheck}>
+                <span className={blocked ? "text-amber-200" : undefined}>{blocked ? decline : pending}</span>
+                {canWrite && <Button disabled={busy} onClick={() => void recordDecision(key)}>{action}</Button>}
+              </div>;
               return <div key={key} className="flex flex-wrap items-center gap-2">
                 <StatusPill tone="warn">{blocked ? decline : pending}</StatusPill>
                 {canWrite ? <Button disabled={busy} onClick={() => void recordDecision(key)}>{action}</Button> : null}
@@ -1111,13 +1140,21 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
               </div>;
             })}
         </div> : null}
-        {activeView === "video" && canWrite ? <Button tone="quiet" disabled={busy} onClick={() => void recordDecision("decline_video")}>
+        {activeView === "video" && canWrite && (compact ? <details className={styles.recoveryExceptions}>
+          <summary>无法按此方案验收</summary>
+          <Button tone="quiet" disabled={busy} onClick={() => void recordDecision("decline_video")}>记录买方拒绝视频验收</Button>
+          {!(disruption.qa_time ?? disruption.qa ?? disruption.qa_blocked?.time) &&
+            <Button tone="quiet" disabled={busy} onClick={() => void recordDecision("decline_qa_time")}>时间无法配合</Button>}
+          {!(disruption.qa_video ?? disruption.qa ?? disruption.qa_blocked?.video) &&
+            <Button tone="quiet" disabled={busy} onClick={() => void recordDecision("decline_qa_video")}>视频无法配合</Button>}
+        </details> : <Button tone="quiet" disabled={busy} onClick={() => void recordDecision("decline_video")}>
           记录买方拒绝视频验收
-        </Button> : null}
+        </Button>)}
       </div> : null}
     </div> : null}
     {notice ? <p className="mb-3 text-sm text-emerald-200" role="status">{notice}</p> : null}
     {error ? <p className="mb-3 text-sm text-rose-200" role="alert">{error}</p> : null}
+    {compact && <h3 className={styles.recoveryCalendarTitle}>验收日历 <small>显示有时段的日期</small></h3>}
     {!weeks.length ? <p className="text-sm text-slate-300">暂无可用验收时段。</p> : null}
     {weeks.map(week => {
       const monday = new Date(`${week}T00:00:00Z`);
@@ -1126,9 +1163,10 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
         date.setUTCDate(date.getUTCDate() + index);
         return date;
       });
-      const columns = weekDates.filter((date, index) => index < 5 || days.has(date.toISOString().slice(0, 10)));
+      const columns = weekDates.filter((date, index) => (!compact && index < 5) || days.has(date.toISOString().slice(0, 10)));
       return <div key={week} className="mb-3 overflow-x-auto rounded-xl border border-teal-200/20 last:mb-0">
-        <div className={`${styles.sharedCalendarGrid} grid`} style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(3rem, 1fr))` }}>
+        <div className={`${compact ? styles.recoveryCalendarGrid : styles.sharedCalendarGrid} grid`}
+          style={{ gridTemplateColumns: `repeat(${columns.length}, minmax(${compact ? "8.5rem" : "3rem"}, 1fr))` }}>
           {columns.map(date => {
             const day = date.toISOString().slice(0, 10);
             const slots = visibleSlots.filter(slot => benchDay.format(new Date(slot.start)) === day);
@@ -1147,9 +1185,13 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
                   const time = benchTime.format(new Date(slot.start));
                   const proposalLabel = activeView === "video" ? "拟视频验收 · 待确认" :
                     activeView === "local" ? "拟委托现场代表 · 待核实" : "拟改期";
-                  const marker = proposed ? <p className="rounded-lg border border-emerald-200/55 bg-emerald-300/15 px-2 py-1.5 text-xs font-semibold text-emerald-100">
+                  const marker = proposed ? <p className={`rounded-lg border px-2 py-1.5 text-xs font-semibold ${preview.lateness_seconds
+                    ? "border-amber-200/55 bg-amber-300/15 text-amber-100" : "border-emerald-200/55 bg-emerald-300/15 text-emerald-100"}`}>
                     {time} · {proposalLabel}
                   </p> : null;
+                  if (current && awaitingReplacement && compact) return <div key={slot.start}>
+                    {marker ?? <p className="rounded-lg border border-dashed border-sky-300/40 px-2 py-2 text-xs">{time} · 原时段暂留</p>}
+                  </div>;
                   if (current && awaitingReplacement) return <div key={slot.start} className="space-y-1.5">
                     <p className="rounded-lg border border-dashed border-rose-300/50 bg-rose-400/[.08] px-2 py-1.5 text-xs text-rose-100">
                       {time} · <del>原现场验收</del> · 原时段暂留
@@ -1161,10 +1203,15 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
                     <p className="mt-1 break-words">{target.occupied_by} 已占用</p>
                   </div>;
                   if (marker) return <div key={slot.start}>{marker}</div>;
-                  const unusable = awaitingReplacement && windows.some(window =>
-                    window.slot.start === slot.start && !window.assignment && !window.occupied_by);
-                  if (!order) return <p key={slot.start} className="px-2 py-1.5 text-xs text-slate-300">
-                    {time} · {released ? "原时段已释放" : unusable ? "本单不可用" : "空闲"}
+                  const window = awaitingReplacement ? windows.find(item => Date.parse(item.slot.start) === Date.parse(slot.start)) : undefined;
+                  if (!order && compact && moving && window?.assignment) return <button key={slot.start}
+                    type="button" className={styles.recoveryAvailable}
+                    onClick={() => setTargetStarts({ ...targetStarts, [activeView]: window.slot.start })}>
+                    {time} · {window.assignment.lateness_seconds ? latenessLabel(window.assignment.lateness_seconds) : "可选 · 预计按时"}
+                  </button>;
+                  if (!order) return <p key={slot.start} className={window && !window.assignment ? "px-2 py-1.5 text-xs text-amber-200" : "px-2 py-1.5 text-xs text-slate-300"}>
+                    {time} · {released ? "原时段已释放" : window?.occupied_by ? `${window.occupied_by} 已占用` :
+                      window && !window.assignment ? recoveryReason(window.unavailable_reason) : window?.assignment ? "可选" : "空闲"}
                   </p>;
                   const restored = restoration && focus?.record.latest_update?.at === restoration.receipt.at;
                   const label = order.infeasible_slot ? "原时段暂留" : current ? (assignment?.mode === "remote" ? "视频验收已确认" :

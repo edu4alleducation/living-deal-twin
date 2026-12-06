@@ -8820,6 +8820,25 @@
           },
           "slot": {
             "$ref": "#/components/schemas/TestSlot"
+          },
+          "unavailable_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "missing_inputs",
+                  "not_ready",
+                  "buyer_window",
+                  "short_slot",
+                  "factory_hours",
+                  "freight_cutoff"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable Reason"
           }
         },
         "required": [

@@ -42,8 +42,8 @@
   color: #b2bac7;
   font-variant-numeric: tabular-nums;
 }
-.taskToggle span[data-pending="true"] { background: #f7ce7822; color: #f7ce78; }
-.taskToggle span[data-delivery="true"] { background: #a5dec222; color: #a5dec2; }
+.taskToggle span[data-tone="pending"] { background: #f7ce7822; color: #f7ce78; }
+.taskToggle span[data-tone="delivery"] { background: #a5dec222; color: #a5dec2; }
 
 .stage {
   display: flex;

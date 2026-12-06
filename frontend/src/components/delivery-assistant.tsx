@@ -1,23 +1,27 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { components } from "@/lib/generated/api";
 import { Button, Icon } from "./ui";
+import { ChatMascot } from "./chat-mascot";
 import { TwinDog } from "./twin-dog";
 import styles from "./twin-stage-delivery-preview.module.css";
 
 type Feed = components["schemas"]["ConversationFeed"];
 const example = "买方验收员无法按原定时间到场。请比较可行的方案，说明对发运和到货的影响。";
 
-export function DeliveryAssistant({ dealId, onUpdate, onChoose }: {
-  dealId: string; onUpdate: () => void; onChoose?: () => void;
+export function DeliveryAssistant({ dealId, onUpdate, recovery, canReview = false }: {
+  dealId: string; onUpdate: () => void; recovery?: ReactNode; canReview?: boolean;
 }) {
   const questionId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const threadLog = useRef<HTMLDivElement>(null);
   const followLatest = useRef(true);
   const [opened, setOpened] = useState(false);
+  const [showRecovery, setShowRecovery] = useState(false);
+  const recoveryBack = useRef<HTMLButtonElement>(null);
+  const recoveryAction = useRef<HTMLButtonElement>(null);
   const [draft, setDraft] = useState("");
   const [feed, setFeed] = useState<Feed>();
   const [sending, setSending] = useState(false);
@@ -64,6 +68,17 @@ export function DeliveryAssistant({ dealId, onUpdate, onChoose }: {
   }, [pending, thread]);
 
   const lastPosition = turns.at(-1)?.position;
+  const recommendation = turns.findLast(turn => turn.role === "assistant" && !turn.pending &&
+    Array.isArray(turn.details?.sections) && turn.details.sections.some(section =>
+      typeof section.label === "string" && /原时段视频验收|现场备选|建议改期/.test(section.label)));
+  function switchView(next: boolean) {
+    setShowRecovery(next);
+    requestAnimationFrame(() => {
+      (next ? recoveryBack.current : recoveryAction.current ?? input.current)?.focus({ preventScroll: true });
+    });
+  }
+  const choose = canReview && <button type="button" ref={recoveryAction} className={styles.assistantChoose}
+    onClick={() => switchView(true)}>查看并选择方案 <span aria-hidden="true">→</span></button>;
   useEffect(() => {
     const log = threadLog.current;
     if (dialog.current?.open && log && followLatest.current) log.scrollTop = log.scrollHeight;
@@ -107,36 +122,61 @@ export function DeliveryAssistant({ dealId, onUpdate, onChoose }: {
     <button type="button" className={styles.chatBubble} aria-haspopup="dialog" onClick={open}>
       <Icon name="chat" size={14} />让知球协助
     </button>
-    <dialog ref={dialog} className={`${styles.modal} ${styles.assistantDialog}`} aria-label="知球交付协助">
+    <dialog ref={dialog} className={`${styles.modal} ${styles.assistantDialog}`}
+      aria-label={showRecovery ? "验收调整方案" : "知球交付协助"}
+      onClose={event => { if (event.target === event.currentTarget) setShowRecovery(false); }}
+      onCancel={event => {
+        if (showRecovery) { event.preventDefault(); switchView(false); }
+      }}>
       <div className={styles.assistantLayout}>
         <header className={styles.modalHeader}>
-          <h3>知球交付协助</h3>
+          <div className={styles.assistantTitle}>
+            {showRecovery && <button type="button" ref={recoveryBack} className={styles.contextLink} onClick={() => switchView(false)}>
+              <span aria-hidden="true">‹</span> 返回对话
+            </button>}
+            <h3>{showRecovery ? "验收调整方案" : "知球交付协助"}</h3>
+          </div>
           <button type="button" className={styles.closeButton} aria-label="关闭交付协助"
             onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></button>
         </header>
-        <div ref={threadLog} className={styles.assistantLog} role="log" aria-label="交付协助对话"
+        <div hidden={showRecovery} ref={threadLog} className={styles.assistantLog} role="log" aria-label="交付协助对话"
           onScroll={event => {
             const log = event.currentTarget;
             followLatest.current = log.scrollHeight - log.clientHeight - log.scrollTop < 72;
           }}>
-          {!turns.length && <p>交付安排有变？告诉我发生了什么，我会核对可行方案。</p>}
-          {turns.filter(item => !item.pending || item.role === "user").map(item => <div key={item.position}>
-            <strong>{item.role === "user" ? "你" : "知球"}</strong>
-            <p>{item.content}</p>
-            {Array.isArray(item.details?.sections) && <dl>{item.details?.sections.map((section, index) =>
-              <div key={index}><dt>{section.label}</dt><dd>{section.text}</dd></div>)}</dl>}
-            {Array.isArray(item.details?.sources) && <ul>{item.details?.sources.map((source, index) =>
-              typeof source.url === "string" && /^(https:\/\/|\/(?!\/))/.test(source.url)
-                ? <li key={index}><a href={source.url} target="_blank" rel="noreferrer">{source.label}</a></li> : null)}</ul>}
-          </div>)}
+          {(!turns.length || (canReview && !recommendation)) && <article className={styles.assistantTurn}>
+            <div className={styles.assistantSpeaker}><ChatMascot slot={feed?.mascot_slot} />知球</div>
+            <div className={styles.assistantBubble}>
+              <p>{canReview ? "当前验收安排有待确认的调整方案。" : "交付安排有变？告诉我发生了什么，我会核对可行方案。"}</p>
+              {!recommendation && choose}
+            </div>
+          </article>}
+          {turns.filter(item => (!item.pending && item.details?.action !== "recovery_research") || item.role === "user").map(item => <article className={styles.assistantTurn}
+              data-user={item.role === "user" || undefined} key={item.position}>
+            <div className={styles.assistantSpeaker}>
+              {item.role === "assistant" && <ChatMascot slot={feed?.mascot_slot} />}
+              {item.role === "user" ? "你" : "知球"}
+            </div>
+            <div className={styles.assistantBubble}>
+              <p>{item.content}</p>
+              {Array.isArray(item.details?.sections) && <dl>{item.details.sections
+                .filter(section => section.label !== "知乎调研中").map((section, index) =>
+                  <div key={index}><dt>{section.label}</dt><dd>{section.text}</dd></div>)}</dl>}
+              {Array.isArray(item.details?.sources) && <details className={styles.assistantSources}>
+                <summary>查看来源</summary>
+                <ul>{item.details.sources.map((source, index) =>
+                  typeof source.url === "string" && /^(https:\/\/|\/(?!\/))/.test(source.url)
+                    ? <li key={index}><a href={source.url} target="_blank" rel="noreferrer">{source.label}</a></li> : null)}</ul>
+              </details>}
+              {recommendation?.position === item.position && choose}
+            </div>
+          </article>)}
           {pending && <p>知球正在处理…</p>}
         </div>
-        <form className={styles.assistantComposer} onSubmit={send}>
+        {showRecovery && <div className={styles.assistantRecovery}>{recovery ??
+          <p>验收方案已更新。返回对话可查看已有建议。</p>}</div>}
+        <form hidden={showRecovery} className={styles.assistantComposer} onSubmit={send}>
           {error && <p role="alert">{error}</p>}
-          {onChoose && <Button type="button" onClick={() => {
-            dialog.current?.close();
-            onChoose();
-          }}>查看并选择方案</Button>}
           <label htmlFor={questionId}>交付安排有什么变化？</label>
           <div className={styles.assistantInput}>
             <input id={questionId} ref={input} value={draft} maxLength={4000}

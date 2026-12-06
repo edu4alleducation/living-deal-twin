@@ -69,12 +69,9 @@ test('future delivery waits with a stage badge and completed deals are closed', 
   });
   await page.goto('/');
   const toggle = page.getByRole('button', { name: '对话', exact: true });
-  const pendingCount = toggle.locator('#home-pending-count');
-  const deliveryCount = toggle.locator('#home-delivery-count');
-  await expect(deliveryCount).toHaveText('1');
-  await expect(deliveryCount).toHaveCSS('color', 'rgb(165, 222, 194)');
-  await expect(pendingCount).toHaveCSS('color', 'rgb(247, 206, 120)');
-  const expectedPending = await pendingCount.innerText();
+  const count = toggle.locator('#home-task-count');
+  await expect(count).toHaveCSS('color', 'rgb(247, 206, 120)');
+  const combined = Number(await count.innerText());
   await toggle.click();
   const calendar = page.getByRole('dialog', { name: '待办与对话' });
   await expect(calendar).toContainText('13:00—15:00');
@@ -86,12 +83,17 @@ test('future delivery waits with a stage badge and completed deals are closed', 
   await expect(deliveryRow).toHaveCount(1);
   await expect(deliveryRow.getByText('交付', { exact: true })).toHaveCSS('color', 'rgb(165, 222, 194)');
   await expect(calendar.getByRole('heading', { name: /^需交付/ })).toHaveText('需交付 1');
-  await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveText(`需处理 ${expectedPending}`);
+  await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveText(`需处理 ${combined - 1}`);
   await expect(calendar.getByRole('heading', { name: /^需处理/ })).toHaveCSS('color', 'rgb(237, 244, 255)');
   await expect(calendar.getByRole('button', { name: /展开对话栏|缩小对话栏/ })).toHaveCount(0);
   await expect(calendar.getByText(/^已处理/)).toHaveCount(0);
   await calendar.getByText(/^已结束/).click();
   await expect(calendar.getByRole('button', { name: '已签收的测试商机' })).toBeVisible();
+
+  await page.route('**/api/v1/deals?*', route => route.fulfill({ json: { items: [], next_cursor: null } }));
+  await page.reload();
+  await expect(count).toHaveText('1');
+  await expect(count).toHaveCSS('color', 'rgb(165, 222, 194)');
 });
 
 test('a failed schedule read stays visible while the Twin queue remains usable', async ({ page }) => {

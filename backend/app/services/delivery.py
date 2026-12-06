@@ -460,10 +460,14 @@ class DeliveryCase(StrictModel):
     plan_defaults: DeliveryPlanDefaults | None = None
 
 
+SlotIssue = Literal["missing_inputs", "not_ready", "buyer_window", "short_slot", "factory_hours", "freight_cutoff"]
+
+
 class RecoveryWindow(StrictModel):
     slot: TestSlot
     occupied_by: str | None = None
     assignment: Assignment | None = None
+    unavailable_reason: SlotIssue | None = None
 
 
 class ScheduledOrder(StrictModel):
@@ -1557,34 +1561,45 @@ def complete_order(
     return case_view(db, deal)
 
 
+def slot_issue(inputs: DeliveryInputs, slot: TestSlot, hours: WorkingHours | None) -> SlotIssue | None:
+    end = slot.start + timedelta(minutes=inputs.test_minutes)
+    if slot.start < inputs.ready_at:
+        return "not_ready"
+    if ((inputs.buyer_available_from and slot.start < inputs.buyer_available_from)
+            or (inputs.buyer_available_until and end > inputs.buyer_available_until)):
+        return "buyer_window"
+    if end > slot.end:
+        return "short_slot"
+    if hours and not hours.contains(slot.start, end):
+        return "factory_hours"
+    return None
+
+
+def freight_after(inputs: DeliveryInputs, end: datetime) -> list[Freight]:
+    available = end + timedelta(minutes=inputs.release_minutes)
+    if inputs.freight:
+        return [option for option in inputs.freight if available <= option.cutoff]
+    if inputs.transit_minutes is None:
+        return []
+    departure = inputs.departure_at or available
+    cutoff = inputs.cargo_cutoff or departure
+    if departure < available or cutoff < available or cutoff > departure:
+        return []
+    return [Freight(
+        label="动态运输", cutoff=cutoff, departure=departure,
+        arrival=departure + timedelta(minutes=inputs.transit_minutes), cost=0,
+    )]
+
+
 def candidate(
     order: ScheduledOrder, slot: TestSlot, *, fastest: bool = False, hours: WorkingHours | None = None,
 ) -> Assignment | None:
     record = order.record
     inputs = record.inputs
-    if inputs is None or slot.start < inputs.ready_at:
-        return None
-    if inputs.buyer_available_from and slot.start < inputs.buyer_available_from:
+    if inputs is None or slot_issue(inputs, slot, hours):
         return None
     end = slot.start + timedelta(minutes=inputs.test_minutes)
-    if end > slot.end or (hours and not hours.contains(slot.start, end)):
-        return None
-    if inputs.buyer_available_until and end > inputs.buyer_available_until:
-        return None
-    available = end + timedelta(minutes=inputs.release_minutes)
-    if inputs.freight:
-        freight = [option for option in inputs.freight if available <= option.cutoff]
-    elif inputs.transit_minutes is not None:
-        departure = inputs.departure_at or available
-        cutoff = inputs.cargo_cutoff or departure
-        if departure < available or cutoff < available or cutoff > departure:
-            return None
-        freight = [Freight(
-            label="动态运输", cutoff=cutoff, departure=departure,
-            arrival=departure + timedelta(minutes=inputs.transit_minutes), cost=0,
-        )]
-    else:
-        freight = []
+    freight = freight_after(inputs, end)
     if not freight:
         return None
     if fastest or record.disruption or record.reschedules or record.onsite_restorations:
@@ -1895,9 +1910,14 @@ def schedule(db: Session, workspace: Workspace, *, override: tuple[UUID, Deliver
                 continue
             other = next((item for reserved, item in occupied
                           if item.key != order.key and _overlaps(slot, reserved, gap)), None)
+            proposed = None if other else candidate(onsite, slot, fastest=True, hours=hours)
+            inputs = onsite.record.inputs
+            reason = None
+            if not proposed and not other:
+                reason = (slot_issue(inputs, slot, hours) or "freight_cutoff") if inputs else "missing_inputs"
             order.recovery_windows.append(RecoveryWindow(
                 slot=slot, occupied_by=other.title if other else None,
-                assignment=None if other else candidate(onsite, slot, fastest=True, hours=hours),
+                assignment=proposed, unavailable_reason=reason,
             ))
         if order.record.disruption and order.record.automatic_from and order.record.inputs:
             duration = timedelta(minutes=order.record.inputs.test_minutes)

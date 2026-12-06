@@ -9,7 +9,7 @@ import { Button, Icon } from "./ui";
 import { TwinDog } from "./twin-dog";
 import { InspectionScheduleDrawer } from "./inspection-schedule-drawer";
 import { ScheduleImpact, useDeliveryPlanSave } from "./delivery-plan-save";
-import { useDeliveryCase } from "./delivery-workspace";
+import { SharedBenchCalendar, useDeliveryCase } from "./delivery-workspace";
 import { TwinDeliveryPreparation } from "./twin-delivery-preparation";
 import { DeliveryAssistant } from "./delivery-assistant";
 import { DeliveryReceiptPicker } from "./twin-stage-delivery-receipt-picker";
@@ -1120,7 +1120,10 @@ export function TwinDeliveryStage({
         <div><h2>{title}</h2>{guidance && <p>{guidance}</p>}</div>
         {!showPlanning && !actualModal && !completed && editable && assignment && activeRelease === undefined && <DeliveryAssistant
           key={deal.id} dealId={deal.id} onUpdate={() => { state.retry(); retrySchedule(); }}
-          onChoose={awaitingRecovery && schedule ? () => { setCalendarMode("manage"); setCalendarOpen(true); } : undefined} />}
+          canReview={Boolean(awaitingRecovery && schedule)}
+          recovery={schedule ? <SharedBenchCalendar compact schedule={schedule}
+            dealId={deal.id} onUpdate={updated => { setSchedule(updated); state.retry(); }}
+            onSelectCurrent={() => {}} /> : undefined} />}
       </header>
       {hasDeliveryTabs ? <>
         <div className={styles.deliveryTabs} role="tablist" aria-label="交付视图">

@@ -130,6 +130,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     return row && !row.closed && !item.waiting && !isDelivery(row) ? [row] : [];
   });
   const deliveryRows = [...dealRows.values()].filter(isDelivery);
+  const taskCount = otherActions.length + deliveryRows.length;
   const matchingActions = otherActions.filter(matches);
   const visibleDeals = [...dealRows.values()].filter(matches);
   const delivery = deliveryRows.filter(matches)
@@ -210,10 +211,10 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     <header className={styles.toolbar} aria-label="首页对话工具栏">
       <div ref={setNewChatControl} />
       <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
-        aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-pending-count home-delivery-count">
+        aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-task-count">
         <Icon name="message" size={17} />对话
-        <span id="home-pending-count" data-pending={otherActions.length > 0} aria-label={`${otherActions.length} 项需处理`}>{otherActions.length}</span>
-        <span id="home-delivery-count" data-delivery={deliveryRows.length > 0} aria-label={`${deliveryRows.length} 项需交付`}>{deliveryRows.length}</span>
+        <span id="home-task-count" data-tone={otherActions.length ? "pending" : deliveryRows.length ? "delivery" : undefined}
+          aria-label={`${taskCount} 项待办`}>{taskCount}</span>
       </button>
     </header>
     <div className={styles.stage}>
