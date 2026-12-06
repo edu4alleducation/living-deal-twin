@@ -190,7 +190,7 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [feedback, setFeedback] = useState("");
+  const [feedback, setFeedback] = useState<{ mode: typeof mode; text: string }>();
   useEffect(() => {
     let active = true;
     productApi.getDeliveryPreparation(dealId, releaseNumber).then(value => { if (active) setData(value); })
@@ -201,7 +201,7 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
   async function save(issue = false) {
     if (!data || busy || !editable) return;
     setBusy(true);
-    setFeedback("");
+    setFeedback(undefined);
     setError("");
     const scope = { base_revision: data.revision, release_number: releaseNumber };
     try {
@@ -209,12 +209,18 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
         ? await productApi.saveInspectionChecklist(dealId, { ...scope, checklist: data.inspection })
         : await productApi.saveDispatchPreparation(dealId, { ...scope, shipment: data.dispatch, issue });
       const plan = releaseNumber ? updated.record.releases?.find(item => item.number === releaseNumber) : updated.record;
-      setData({
-        ...data, revision: updated.revision, dispatch: plan?.dispatch_draft ?? data.dispatch,
-        inspection: plan?.inspection_checklist ?? data.inspection, issues: plan?.dispatch_issues ?? [],
+      setData(current => {
+        if (!current) return current;
+        return {
+          ...current,
+          revision: updated.revision,
+          dispatch: mode === "dispatch" ? plan?.dispatch_draft ?? current.dispatch : current.dispatch,
+          inspection: mode === "inspection" ? plan?.inspection_checklist ?? current.inspection : current.inspection,
+          issues: plan?.dispatch_issues ?? [],
+        };
       });
       onSave(updated);
-      setFeedback(issue ? "商业发票及装箱单已生成" : "已保存");
+      setFeedback({ mode, text: issue ? "商业发票及装箱单已生成" : "已保存" });
     } catch (reason) {
       setError(reason instanceof ApiError ? reason.message : "暂时无法保存，请重试。");
     } finally {
@@ -249,7 +255,7 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
           onClick={() => void save()}>{mode === "inspection" ? "保存验收清单" : "保存草稿"}</Button>
         {mode === "dispatch" && <Button type="button" disabled={busy} onClick={() => void save(true)}>生成商业发票及装箱单</Button>}
       </div>}
-      {feedback && <p role="status" className="text-sm text-emerald-200">{feedback}</p>}
+      {feedback?.mode === mode && <p role="status" className="text-sm text-emerald-200">{feedback.text}</p>}
     </>}
     {error && <p role="alert" className="text-sm text-rose-200">{error} <button type="button" className="underline"
       onClick={() => { setError(""); setAttempt(value => value + 1); }}>重新读取</button></p>}

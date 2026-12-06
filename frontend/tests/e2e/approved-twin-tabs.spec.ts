@@ -756,6 +756,10 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
     slots: [original], orders: delivery.record.inputs ? [order()] : [],
   } }));
   await page.route(`**/deals/${dealId}/delivery/preview`, route => route.fulfill({ json: { slots: [original], orders: [order()] } }));
+  await page.route(`**/deals/${dealId}/delivery/preparation`, route => route.fulfill({ json: {
+    revision: delivery.revision, inspection: { items: [] }, dispatch: { buyer_address: "Meschede", lines: [], packages: [] },
+    locked_prices: true, locked_freight: withFreight, quotation_reference: "Q-PCE-R01", issues: [],
+  } }));
   await page.route(`**/deals/${dealId}/delivery`, route => {
     if (route.request().method() === "PUT") {
       advance();
@@ -841,6 +845,29 @@ test(`deal chat guides verification through completion ${withFreight ? "with fre
   await expect(workflow.getByLabel("截货时间")).toHaveValue("2026-12-03T12:00");
   await expect(workflow.getByLabel("固定发运时间")).toHaveValue("2026-12-03T13:00");
   await workflow.getByLabel("验收后准备").fill("0");
+  let chatPosts = 0;
+  page.on("request", request => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.includes("/api/v1/chat/")) chatPosts++;
+  });
+  const deliveryCard = workflow.getByRole("article", { name: "我们先安排交付" });
+  const deliveryTabs = deliveryCard.getByRole("tablist", { name: "交付视图" });
+  await deliveryTabs.getByRole("tab", { name: "验收清单" }).click();
+  const checklist = deliveryCard.getByRole("tabpanel", { name: "验收清单" });
+  await checklist.getByRole("button", { name: "添加检查项目" }).click();
+  await checklist.getByLabel("检查内容").fill("核对铭牌");
+  await deliveryTabs.getByRole("tab", { name: "验收清单" }).press("ArrowRight");
+  const dispatch = deliveryCard.getByRole("tabpanel", { name: "发运单据" });
+  await dispatch.getByLabel("买方地址").fill("Meschede, Deutschland");
+  await deliveryTabs.getByRole("tab", { name: "发运单据" }).press("Home");
+  await expect(deliveryCard.getByRole("tabpanel", { name: "交付安排" }).getByLabel("验收后准备")).toHaveValue("0");
+  await deliveryTabs.getByRole("tab", { name: "验收清单" }).click();
+  await expect(checklist.getByLabel("检查内容")).toHaveValue("核对铭牌");
+  await deliveryTabs.getByRole("tab", { name: "发运单据" }).click();
+  await expect(dispatch.getByLabel("买方地址")).toHaveValue("Meschede, Deutschland");
+  await expect(workflow.getByRole("article")).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "准备验收清单" })).toHaveCount(0);
+  expect(chatPosts).toBe(0);
+  await deliveryTabs.getByRole("tab", { name: "交付安排" }).click();
   await workflow.getByRole("button", { name: "预览安排" }).click();
   await workflow.getByRole("button", { name: "确认安排" }).click();
   await expect.poll(() => delivery.record.inputs?.release_minutes).toBe(0);

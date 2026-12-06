@@ -25,6 +25,9 @@ type ActualMilestone = Schemas["ActualMilestone"];
 type PlanBody = Schemas["DeliveryPlanEdit"];
 type Milestone = "inspection" | "dispatch" | "arrival";
 type MilestoneState = "done" | "current" | "future";
+type PreparationMode = "inspection" | "dispatch";
+const DELIVERY_TABS = ["overview", "inspection", "dispatch"] as const;
+type DeliveryTab = typeof DELIVERY_TABS[number];
 
 type PlanValues = {
   readyAt: string;
@@ -369,7 +372,8 @@ export function TwinDeliveryStage({
   const [saveError, setSaveError] = useState("");
   const [planningBusy, setPlanningBusy] = useState(false);
   const [selectedMilestone, setSelectedMilestone] = useState<Milestone>("inspection");
-  const [preparation, setPreparation] = useState<"inspection" | "dispatch" | null>(null);
+  const [preparation, setPreparation] = useState<PreparationMode | null>(null);
+  const [deliveryTab, setDeliveryTab] = useState<DeliveryTab>("overview");
   const [actualModal, setActualModal] = useState<Milestone | null>(null);
   const [actualDate, setActualDate] = useState("");
   const [actualError, setActualError] = useState("");
@@ -772,8 +776,8 @@ export function TwinDeliveryStage({
         {blocked ? <p className={styles.blockedNote}>{selectedMilestone === "dispatch" ? "验收通过后才能确认发运。" : "确认发运后才能确认到货。"}</p> : null}
       </div>
       <div className={styles.detailActions}>
-        {data?.record.order && selectedMilestone !== "arrival" && <Button type="button" className={styles.secondaryButton}
-          onClick={() => { setPreparation(selectedMilestone); onShowReply?.(); }}>{selectedMilestone === "inspection" ? "验收清单" : "发运单据"}</Button>}
+        {!guided && data?.record.order && selectedMilestone !== "arrival" && <Button type="button" className={styles.secondaryButton}
+          onClick={() => setPreparation(selectedMilestone)}>{selectedMilestone === "inspection" ? "验收清单" : "发运单据"}</Button>}
         {selectedMilestone === "inspection" && awaitingRecovery ? <Button type="button" className={styles.secondaryButton} disabled={!editable || !schedule} onClick={() => { setCalendarMode("manage"); setCalendarOpen(true); }}>处理验收安排</Button> : null}
         {!isSuccessful(selectedMilestone, actual) && (!guided || selectedMilestone !== nextMilestone) ? <Button type="button" className={styles.secondaryButton} disabled={!editable || planningBusy || blocked} onClick={() => openActual(selectedMilestone)}>记录{milestoneTitle(selectedMilestone)}结果</Button> : null}
       </div>
@@ -919,7 +923,7 @@ export function TwinDeliveryStage({
         </> : null}
         <div className={styles.modalActions}><Button type="submit" className={`${handoverStyles.handover} ${styles.confirmButton}`} disabled={planningBusy || (actualModal === "dispatch" ? !isSuccessful("inspection", actualInspection) : actualModal === "arrival" ? !isSuccessful("dispatch", actualDispatch) : false)}>保存{milestoneTitle(actualModal)}结果</Button><Button type="button" className={styles.secondaryButton} onClick={closeActual}>取消</Button></div>
       </form>;
-  const preparationForm = preparation && <TwinDeliveryPreparation dealId={deal.id} releaseNumber={activeRelease} mode={preparation}
+  const preparationForm = preparation && <TwinDeliveryPreparation key={releaseKey} dealId={deal.id} releaseNumber={activeRelease} mode={preparation}
     editable={editable && !completed} onSave={updated => {
       state.setData(updated);
       onChanged();
@@ -928,9 +932,9 @@ export function TwinDeliveryStage({
     {!guided && planningHeader}
     {renderReleaseSwitch()}
     {scheduleError && !schedule && !showPlanning ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{scheduleError}<button type="button" className={styles.contextLink} onClick={retrySchedule}>重试</button></p> : null}
-    {showPlanning && data?.record.order && <div className={styles.timelineTools}>
-      <Button type="button" className={styles.secondaryButton} onClick={() => { setPreparation("inspection"); onShowReply?.(); }}>验收清单</Button>
-      <Button type="button" className={styles.secondaryButton} onClick={() => { setPreparation("dispatch"); onShowReply?.(); }}>发运单据</Button>
+    {!guided && showPlanning && data?.record.order && <div className={styles.timelineTools}>
+      <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("inspection")}>验收清单</Button>
+      <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("dispatch")}>发运单据</Button>
     </div>}
     {showPlanning ? renderPlanning() : renderTimeline()}
     {guided && !completed && <div className={styles.guidedActionRow}>{fixedActions}</div>}
@@ -978,6 +982,16 @@ export function TwinDeliveryStage({
     {!guided && actualModal && <Modal title={`记录${milestoneTitle(actualModal)}结果`} close={closeActual}>{actualForm}</Modal>}
   </div>;
   if (!guided) return screen;
+  function selectDeliveryTab(tab: DeliveryTab) {
+    setDeliveryTab(tab);
+    if (tab !== "overview") setPreparation(tab);
+  }
+  const hasDeliveryTabs = Boolean(data?.record.order);
+  const tabLabels: Record<DeliveryTab, string> = {
+    overview: showPlanning ? "交付安排" : "交付进度",
+    inspection: "验收清单",
+    dispatch: "发运单据",
+  };
   const failed = nextMilestone && actualByMilestone[nextMilestone];
   const title = completed ? "交付已完成" : showPlanning ? previewAssignment ? "请核对预览的交付安排" : "我们先安排交付"
     : nextMilestone ? failed ? `请处理${milestoneTitle(nextMilestone)}问题` : `请记录${milestoneTitle(nextMilestone)}结果`
@@ -988,12 +1002,36 @@ export function TwinDeliveryStage({
     : nextMilestone ? "实际结果发生后再记录。本批的计划与记录可在下方查看。"
     : allReleasesSuccessful ? "已记录全部交付里程碑，请核对后完成交付。" : "请切换到尚未完成的批次，继续记录。";
   return <>
-    <GuidedDealReply title={title} guidance={guidance}>{screen}</GuidedDealReply>
+    <GuidedDealReply title={title} guidance={guidance}>
+      {hasDeliveryTabs ? <>
+        <div className={styles.deliveryTabs} role="tablist" aria-label="交付视图">
+          {DELIVERY_TABS.map((tab, index) => <button key={tab} type="button" role="tab"
+            className={styles.deliveryTab} id={`${formId}-delivery-${tab}`}
+            aria-controls={`${formId}-delivery-panel`} aria-selected={deliveryTab === tab}
+            tabIndex={deliveryTab === tab ? 0 : -1} onClick={() => selectDeliveryTab(tab)} onKeyDown={event => {
+              const last = DELIVERY_TABS.length - 1;
+              let nextIndex;
+              switch (event.key) {
+                case "Home": nextIndex = 0; break;
+                case "End": nextIndex = last; break;
+                case "ArrowLeft": nextIndex = index === 0 ? last : index - 1; break;
+                case "ArrowRight": nextIndex = index === last ? 0 : index + 1; break;
+                default: return;
+              }
+              event.preventDefault();
+              const next = DELIVERY_TABS[nextIndex];
+              selectDeliveryTab(next);
+              document.getElementById(`${formId}-delivery-${next}`)?.focus();
+            }}>{tabLabels[tab]}</button>)}
+        </div>
+        <div id={`${formId}-delivery-panel`} role="tabpanel" aria-labelledby={`${formId}-delivery-${deliveryTab}`} tabIndex={0}>
+          <div hidden={deliveryTab !== "overview"}>{screen}</div>
+          <div className={styles.preparationPanel} hidden={deliveryTab === "overview"}>
+            {preparationForm}
+          </div>
+        </div>
+      </> : screen}
+    </GuidedDealReply>
     {actualModal && <GuidedDealReply title={`记录${milestoneTitle(actualModal)}结果`} guidance="请核对实际时间与结果，再保存本次记录。">{actualForm}</GuidedDealReply>}
-    {preparation && <GuidedDealReply title={preparation === "inspection" ? "请核对本批验收清单" : "请核对本批发运单据"}
-      guidance={preparation === "inspection" ? "核对验收项目，按需记录结果。" : "核对本批货物、价格和包装数据，再生成商业发票与装箱单。"}>
-      {preparationForm}
-      <Button type="button" tone="quiet" onClick={() => setPreparation(null)}>收起</Button>
-    </GuidedDealReply>}
   </>;
 }

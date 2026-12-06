@@ -968,7 +968,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     </div>}
     <div className={styles.composer} role="group" aria-label="消息编辑器">
       {!inlineWorkflow && selectedTaskPanel}
-      {dealId && threadId && !reportDelay && order && !hasAttachments && !task &&
+      {dealId && threadId && !reportDelay && order && !hasAttachments && !task && (!inlineWorkflow || releases.length > 0) &&
         <div className={styles.scope} aria-label="交付协助">
           {releases.length > 0 && <label>交付批次 <select className={fieldClass()} value={releaseNumber ?? ""}
             disabled={replying} onChange={event => {
@@ -978,7 +978,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
             <option value="">选择批次</option>
             {releases.map(release => <option key={release.number} value={release.number}>第 {release.number} 批</option>)}
           </select></label>}
-          {delivery?.phase === "ongoing" && !draft.trim() && <>
+          {!inlineWorkflow && delivery?.phase === "ongoing" && !draft.trim() && <>
             <button type="button" disabled={replying || recording || (releases.length > 0 && !releaseNumber)}
               onClick={() => void send("请准备验收清单")}>准备验收清单</button>
             <button type="button" disabled={replying || recording || (releases.length > 0 && !releaseNumber)}

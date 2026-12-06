@@ -1378,3 +1378,33 @@
 
 .preview[data-chat] .layout { grid-template-columns: minmax(0, 1fr); }
 .guidedActionRow { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: .55rem; margin-top: .8rem; }
+
+.deliveryTabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid #6b8ba34d;
+}
+
+.deliveryTab {
+  padding: 7px 3px;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #a9c0d5;
+  font: inherit;
+  cursor: pointer;
+}
+
+.deliveryTab:hover,
+.deliveryTab[aria-selected="true"] {
+  color: #edf7ff;
+}
+
+.deliveryTab[aria-selected="true"] {
+  border-bottom-color: #71bded;
+}
+
+.preparationPanel {
+  padding-block: 4px;
+}
