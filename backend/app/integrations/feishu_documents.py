@@ -2413,6 +2413,7 @@ def _apply_clearance(
     db: Session, actor: Identity, twin: Deal, data: bytes, filename: str,
     parsed: ParsedEvidence, client: ProviderClient,
 ) -> tuple[Deal, Finding]:
+    from app.services.shipment_compliance import provisioned_demo
     from app.services.trade_review import reuse_misrouted_clearance, verify_registration_from_clearance
 
     if import_clearance.CHECK_KEY not in _current_findings(db, twin):
@@ -2424,12 +2425,15 @@ def _apply_clearance(
     enquiry = db.scalar(select(EvidenceDocument.local_bytes).where(
         EvidenceDocument.workspace_id == twin.workspace_id, EvidenceDocument.deal_id == twin.id,
     ).order_by(EvidenceDocument.created_at, EvidenceDocument.id).limit(1))
+    confirmation = parsed.passage or ""
+    rehearsal_record = None
     if enquiry:
-        import_clearance.verify_proposal_confirmation(
-            parsed.passage or "", parse_enquiry_pdf(enquiry).passage or "",
-        )
+        original = parse_enquiry_pdf(enquiry).passage or ""
+        import_clearance.verify_proposal_confirmation(confirmation, original)
+        if provisioned_demo(db, twin):
+            rehearsal_record = import_clearance.pce_rehearsal_registry_record(original, confirmation)
     details, checked = import_clearance.verify_submission(
-        client.client, parsed.passage or "", buyer or "",
+        client.client, confirmation, buyer or "", rehearsal_record=rehearsal_record,
     )
     twin = lock_deal(db, actor, twin.id)
     old = _current_findings(db, twin).get(import_clearance.CHECK_KEY)

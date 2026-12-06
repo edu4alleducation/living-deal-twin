@@ -256,7 +256,9 @@ def _process_evidence_batch(db, settings, provider, workspace, row, job, member,
             db.commit()
             return True
         result = deal_assistant.AssistantReply(
-            failure.message if isinstance(failure, APIError) and not retryable else "资料暂时无法核验，请稍后重新提交。"
+            failure.message if isinstance(failure, APIError) and (
+                not retryable or failure.code == "feishu_clearance_retry"
+            ) else "资料暂时无法核验，请稍后重新提交。"
         )
 
     file.details = {**file.details, "batch_result": {"text": result.text, "details": result.details}}

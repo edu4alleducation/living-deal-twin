@@ -1569,6 +1569,27 @@ def test_intake_creates_official_clearance_task_without_search():
     assert assess_clearance(provider, "FR", "Germany", "Delivery terms: FCA") is None
 
 
+def test_clearance_backup_only_applies_to_an_unavailable_registry(monkeypatch):
+    from app.integrations import import_clearance
+
+    backup = ProviderResult("eu_trade", "ok", "Recorded demo match", utc_now(), [])
+    doc = "Buyer: Audit Buyer\nImport declarant: Audit Buyer\nEORI: DE12345"
+    monkeypatch.setattr(import_clearance, "validate_eori",
+                        lambda *_: ProviderResult("eu_trade", "unavailable", "", utc_now(), []))
+    with pytest.raises(APIError) as unavailable:
+        import_clearance.verify_submission(None, doc, "Audit Buyer")
+    assert unavailable.value.code == "feishu_clearance_retry"
+    _, result = import_clearance.verify_submission(None, doc, "Audit Buyer", rehearsal_record=backup)
+    assert result is backup
+
+    monkeypatch.setattr(import_clearance, "validate_eori",
+                        lambda *_: ProviderResult("eu_trade", "no_results", "", utc_now(), []))
+    with pytest.raises(APIError) as rejected:
+        import_clearance.verify_submission(None, doc, "Audit Buyer", rehearsal_record=backup)
+    assert rejected.value.code == "feishu_clearance_unverified"
+    assert import_clearance.pce_rehearsal_registry_record("", doc) is None
+
+
 @pytest.mark.parametrize("registration, target", [
     (None, "legacy_label"), ("HRB 12345", "legacy_label"), ("HRB 12345", "import"),
     ("HRB 12345", "saved_under_import"), ("HRB 12345", ""),
