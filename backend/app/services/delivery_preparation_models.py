@@ -17,6 +17,7 @@ Quantity = Annotated[int, Field(ge=1, le=9999999)]
 
 
 class InspectionItem(StrictModel):
+    title: Code = ""
     instruction: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
     requirement_id: UUID | None = None
     procedure_document_id: UUID | None = None
@@ -26,6 +27,7 @@ class InspectionItem(StrictModel):
 
 class InspectionChecklist(StrictModel):
     reviewed: bool = False
+    notes: Text = ""
     items: list[InspectionItem] = Field(default_factory=list, max_length=60)
 
 

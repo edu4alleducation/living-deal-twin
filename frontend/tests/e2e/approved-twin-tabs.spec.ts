@@ -943,7 +943,8 @@ test(`deal chat hands off delivery to the drawer ${withFreight ? "with freight" 
   await deliveryTabs.getByRole("tab", { name: "验收清单" }).click();
   const checklist = deliveryCard.getByRole("tabpanel", { name: "验收清单" });
   await expect(checklist.getByText("核对铭牌")).toBeVisible();
-  await expect(checklist.locator(":is(input, textarea, select, button):visible")).toHaveCount(0);
+  await expect(checklist.getByRole("checkbox", { name: "核对铭牌" })).toBeDisabled();
+  await expect(checklist.getByRole("button", { name: "确认验收清单" })).toHaveCount(0);
   await deliveryTabs.getByRole("tab", { name: "验收清单" }).press("ArrowRight");
   const dispatch = deliveryCard.getByRole("tabpanel", { name: "发运单据" });
   await dispatch.getByLabel("买方地址").fill("Meschede, Deutschland");

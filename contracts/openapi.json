@@ -6363,6 +6363,12 @@
             "title": "Items",
             "type": "array"
           },
+          "notes": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Notes",
+            "type": "string"
+          },
           "reviewed": {
             "default": false,
             "title": "Reviewed",
@@ -6461,6 +6467,12 @@
               "not_applicable"
             ],
             "title": "Result",
+            "type": "string"
+          },
+          "title": {
+            "default": "",
+            "maxLength": 80,
+            "title": "Title",
             "type": "string"
           }
         },

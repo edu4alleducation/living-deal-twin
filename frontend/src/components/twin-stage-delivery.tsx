@@ -431,7 +431,6 @@ export function TwinDeliveryStage({
   const [planningBusy, setPlanningBusy] = useState(false);
   const [milestoneOverride, setMilestoneOverride] = useState<{ context: string; stage: Milestone }>();
   const [showMilestoneDetails, setShowMilestoneDetails] = useState(false);
-  const [showChanges, setShowChanges] = useState(false);
   const [preparation, setPreparation] = useState<PreparationMode | null>(initialChecklist && !inDrawer ? "inspection" : null);
   const checklistRef = useRef<HTMLElement>(null);
   const handledInspection = useRef<number | undefined>(undefined);
@@ -792,7 +791,6 @@ export function TwinDeliveryStage({
 
   function startAction(panel: "options" | "eta" | null, nextTopic: DeliveryResearchTopic | null = null) {
     setActionPanel(panel);
-    setShowChanges(false);
     setTopic(nextTopic);
     setActionError("");
     setEtaSaved(false);
@@ -1154,7 +1152,7 @@ export function TwinDeliveryStage({
   const planningActions = adjustingConditions || (!prepared?.body && editable)
     ? <Button key="update-preview" type="submit" form={`${formId}-planning-form`} className={handoverStyles.handover} disabled={planningBusy}>更新交付预览</Button>
     : <>
-      {editable && <Button key="adjust-conditions" type="button" tone="quiet" disabled={planningBusy} onClick={event => {
+      {editable && <Button key="adjust-conditions" type="button" tone="quiet" className={styles.adjustConditions} disabled={planningBusy} onClick={event => {
         event.preventDefault();
         setAdjustingConditions(true);
         setSaveError("");
@@ -1284,7 +1282,7 @@ export function TwinDeliveryStage({
         }}>验收未通过</Button>}
       </>}
       {nextMilestone === "dispatch" && hasSavedInputs && <>
-        {dispatchBlocked && <Button tone="quiet" onClick={() => { setShowChanges(false); openActual("dispatch"); }}>记录未能发运</Button>}
+        {dispatchBlocked && <Button tone="quiet" onClick={() => { openActual("dispatch"); }}>记录未能发运</Button>}
         <Button tone="quiet" onClick={() => { startAction(null, "carrier_changed"); beginEdit("dispatch"); }}>承运班次有变</Button>
         <Button tone="quiet" onClick={() => { startAction(null, "not_ready"); beginEdit("dispatch"); }}>货物未按时备妥</Button>
       </>}
@@ -1311,22 +1309,17 @@ export function TwinDeliveryStage({
           : failed && nextMilestone ? <span>{milestoneOutcomeLabel(nextMilestone, failed.outcome)}</span> : null}
       </div>
       {!editingMilestone && actionPanel !== "eta" && <div className={styles.currentStepActions}>
-        {canShowChanges && <Button tone="quiet" aria-expanded={showChanges}
-          aria-controls={showChanges ? `${formId}-delivery-changes` : undefined}
-          onClick={() => setShowChanges(!showChanges)}>处理变更</Button>}
         {recoveryOpen || choosingOptions ? <Button type="button" tone={choosingOptions ? "quiet" : "default"}
           aria-expanded={choosingOptions} aria-controls={choosingOptions ? `${formId}-delivery-options` : undefined}
           disabled={!choosingOptions && !schedule}
           onClick={() => startAction(choosingOptions ? null : "options")}>{choosingOptions ? "收起方案" : "查看并选择方案"}</Button>
           : nextMilestone === "inspection" && inspectionBlocked ? null
           : nextMilestone ? <Button type="button" disabled={!editable || planningBusy || (nextMilestone === "dispatch" && dispatchBlocked)} onClick={() => {
-            setShowChanges(false);
             setSelectedMilestone(nextMilestone);
             openActual(nextMilestone);
           }}>{nextAction}</Button> : allReleasesSuccessful ? completionButton : null}
       </div>}
     </div>
-    {showChanges && canShowChanges && deliveryPrompts}
   </div>;
 
   const optionsPanel = choosingOptions && <section id={`${formId}-delivery-options`} className={styles.deliveryOptions}>

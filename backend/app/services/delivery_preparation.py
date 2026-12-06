@@ -78,22 +78,47 @@ def suggest_inspection(db: Session, deal: Deal, plan: delivery.DeliveryPlan) -> 
         (Requirement.type == "technical") |
         Requirement.rule_type.in_(["documented_minimum_performance", "documented_product_specification"]),
     ).order_by(Requirement.label, Requirement.id)).all()
-    items = []
+    performance = []
     for requirement in requirements:
         model = (requirement.rule_inputs_json.get("model") or "").upper()
         if isinstance(plan, delivery.DeliveryRelease) and model and model not in plan.items:
             continue
-        items.append(InspectionItem(instruction=requirement.label[:500], requirement_id=requirement.id))
+        performance.append(InspectionItem(
+            title="性能与测试记录", instruction=requirement.label[:500], requirement_id=requirement.id,
+        ))
+    items = performance or [InspectionItem(
+        title="性能与测试记录", instruction="核对本批适用的性能测试结果和记录。",
+    )]
     for document_id, filename in _procedure_options(db, deal).items():
         name = filename.casefold().replace(" ", "-").replace("_", "-")
         if any(term in name for term in ("inspection-plan", "inspection-procedure", "witness-test", "验收方案", "验收规程")):
             items.append(InspectionItem(
-                instruction=f"按 {filename} 核对验收步骤、见证点及放行条件。"[:500],
+                title="验收规程", instruction=f"按 {filename} 核对验收步骤、见证点及放行条件。"[:500],
                 procedure_document_id=document_id,
             ))
-    if not items:
-        items.append(InspectionItem(instruction="核对本批货物的型号、数量及外观。"))
-    return InspectionChecklist(items=items[:60])
+    return InspectionChecklist(items=_full_inspection_items(items))
+
+
+def _full_inspection_items(items: list[InspectionItem]) -> list[InspectionItem]:
+    return [
+        InspectionItem(title="型号与数量", instruction="按本批订单核对型号、铭牌和交付数量。"),
+        InspectionItem(title="外观与附件", instruction="检查设备外观，并核对随货附件和资料。"),
+        InspectionItem(title="运行检查", instruction="按适用验收规程检查启停和运行情况。"),
+        *items[:56],
+        InspectionItem(title="最终复核", instruction="确认本批检查记录完整，需跟进的事项已记录。"),
+    ]
+
+
+def _inspection_for_review(db: Session, deal: Deal, plan: delivery.DeliveryPlan) -> InspectionChecklist:
+    saved = plan.inspection_checklist
+    if not saved or not saved.items:
+        return suggest_inspection(db, deal, plan)
+    if not plan.actual.get("inspection") and len(saved.items) <= 56 and all(
+        not item.title and item.requirement_id and item.result == "pending" for item in saved.items
+    ):
+        technical = [item.model_copy(update={"title": "性能与测试记录"}) for item in saved.items]
+        return saved.model_copy(update={"items": _full_inspection_items(technical)})
+    return saved
 
 
 def _order_scope(db: Session, deal: Deal, record: delivery.DeliveryRecord):
@@ -176,8 +201,7 @@ def view(db: Session, deal: Deal, release_number: int | None) -> DeliveryPrepara
     planned_departure = plan.last_assignment.freight.departure if plan.last_assignment else None
     return DeliveryPreparation(
         revision=deal.revision,
-        inspection=(plan.inspection_checklist if plan.inspection_checklist and plan.inspection_checklist.items
-                    else suggest_inspection(db, deal, plan)),
+        inspection=_inspection_for_review(db, deal, plan),
         dispatch=_with_current_defaults(db, deal, record, plan),
         quotation_reference=offer.reference if offer else (
             plan.dispatch_issues[-1].quotation_reference if plan.dispatch_issues else ""),
@@ -248,9 +272,7 @@ def save_inspection(db: Session, deal: Deal, actor: Identity, record: delivery.D
     plan.inspection_checklist = checklist
     ready = inspection_checklist_ready(plan)
     summary = "已确认验收清单" if approved_now else "已保存验收核对"
-    follow_up = "请逐项核对验收清单。" if approved_now else (
-        "验收项目已核对，可以在右侧记录验收结果。" if ready else "请继续核对剩余验收项目。"
-    )
+    follow_up = "验收项目已核对，可以在右侧记录验收结果。" if ready else "请继续核对剩余验收项目。"
     delivery.save(db, deal, record, delivery.Receipt(
         actor=actor.user_id, at=utc_now(), text=summary), "delivery.inspection_checklist_saved",
         chat_details={"summary": summary, "follow_up": follow_up,

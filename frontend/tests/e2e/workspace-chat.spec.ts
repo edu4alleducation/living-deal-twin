@@ -1449,7 +1449,10 @@ test("Tab 4 approves inspection, generates both PDFs, and gates dispatch on ever
     dispatch_documents_required: true, inspection_checklist: null, dispatch_draft: null, dispatch_issues: [],
   };
   const suggested: components["schemas"]["InspectionChecklist"] = {
-    reviewed: false, items: [{ instruction: "核对铭牌及数量", result: "pending", observation: "" }, { instruction: "核对实测流量", result: "pending", observation: "" }],
+    reviewed: false, notes: "", items: [
+      { title: "型号与数量", instruction: "核对铭牌及数量", result: "pending", observation: "" },
+      { title: "性能与测试记录", instruction: "核对实测流量", result: "pending", observation: "" },
+    ],
   };
   const shipment = {
     seller_address: "Ningbo, China", buyer_address: "Meschede, Germany", delivery_term: "DAP",
@@ -1510,12 +1513,16 @@ test("Tab 4 approves inspection, generates both PDFs, and gates dispatch on ever
   const work = page.getByRole("region", { name: "交付工作区" });
   const checklist = work.getByRole("region", { name: "验收清单", exact: true });
   await expect(work.getByRole("group", { name: "交付里程碑" })).toBeVisible();
-  await expect(checklist.getByRole("checkbox")).toHaveCount(0);
+  await expect(work.getByRole("button", { name: "处理变更" })).toHaveCount(0);
+  await expect(checklist.getByRole("checkbox")).toHaveCount(2);
+  await checklist.getByRole("checkbox", { name: /核对铭牌及数量/ }).check();
+  await expect(checklist).toContainText("1/2 已核对");
+  await checklist.getByRole("textbox", { name: /验收备注/ }).fill("铭牌已核对");
   await checklist.getByRole("button", { name: "确认验收清单" }).click();
-  await checklist.getByRole("checkbox", { name: "核对铭牌及数量" }).check();
-  await checklist.getByRole("button", { name: "保存验收核对" }).click();
+  await expect(checklist).toContainText("验收清单已保存");
+  expect(record.inspection_checklist?.notes).toBe("铭牌已核对");
   await expect(work.getByRole("button", { name: "记录验收结果" })).toHaveCount(0);
-  await checklist.getByRole("checkbox", { name: "核对实测流量" }).check();
+  await checklist.getByRole("checkbox", { name: /核对实测流量/ }).check();
   await checklist.getByRole("button", { name: "保存验收核对" }).click();
   await work.getByRole("button", { name: "记录验收结果" }).click();
   await work.getByRole("button", { name: "确认验收并交接" }).click();

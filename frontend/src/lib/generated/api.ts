@@ -4387,6 +4387,11 @@ export interface components {
             /** Items */
             items?: components["schemas"]["InspectionItem"][];
             /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
              * Reviewed
              * @default false
              */
@@ -4425,6 +4430,11 @@ export interface components {
              * @enum {string}
              */
             result: "pending" | "passed" | "failed" | "not_applicable";
+            /**
+             * Title
+             * @default
+             */
+            title: string;
         };
         /** InspectionPreparationEdit */
         InspectionPreparationEdit: {

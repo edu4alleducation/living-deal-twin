@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Button, fieldClass } from "./ui";
+import styles from "./twin-stage-delivery-preview.module.css";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { components } from "@/lib/generated/api";
 
@@ -56,20 +57,31 @@ function ChecklistView({ checklist, procedures, dealId, editable, onCheck }: {
   const items = checklist.items ?? [];
   if (!items.length) return <p className="text-sm text-slate-300">此批暂无指定的验收项目。</p>;
 
-  return <ul className="grid gap-2" aria-label="验收检查项目">
-    {items.map((item, index) => <li key={index} className="rounded-md border border-white/15 px-3 py-2">
-      {checklist.reviewed ? <label className="flex items-start gap-2">
-        <input className="mt-1" type="checkbox" checked={item.result === "passed" || item.result === "not_applicable"}
-          disabled={!editable} onChange={event => onCheck(index, event.target.checked)} />
-        <span>{item.instruction}</span>
-      </label> : <p>{item.instruction}</p>}
-      {item.procedure_document_id && procedures?.[item.procedure_document_id] &&
-        <a className="text-sm text-sky-300 underline" target="_blank" rel="noreferrer"
-          href={`/api/v1/deals/${dealId}/documents/${item.procedure_document_id}/file`}>
-          {procedures[item.procedure_document_id]}
-        </a>}
-    </li>)}
-  </ul>;
+  const isChecked = (item: (typeof items)[number]) => item.result === "passed" || item.result === "not_applicable";
+  const count = items.filter(isChecked).length;
+  return <section className={styles.inspectionChecklist} aria-label="验收检查项目">
+    <header>
+      <h4>检查项目</h4>
+      <span aria-live="polite">{count}/{items.length} 已核对</span>
+    </header>
+    <progress aria-label="验收核对进度" value={count} max={items.length} />
+    <ul>
+      {items.map((item, index) => <li key={index}>
+        <label>
+          <input type="checkbox" checked={isChecked(item)} disabled={!editable}
+            onChange={event => onCheck(index, event.target.checked)} />
+          <span>{item.title && <strong className={styles.inspectionItemTitle}>{item.title}</strong>}
+            {item.instruction}
+          </span>
+        </label>
+        {item.procedure_document_id && procedures?.[item.procedure_document_id] &&
+          <a className="text-sky-300 underline" target="_blank" rel="noreferrer"
+            href={`/api/v1/deals/${dealId}/documents/${item.procedure_document_id}/file`}>
+            {procedures[item.procedure_document_id]}
+          </a>}
+      </li>)}
+    </ul>
+  </section>;
 }
 
 function PackingChecklist({ packages, editable, onCheck }: {
@@ -329,6 +341,7 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
       const checklist = plan?.inspection_checklist;
       if (checklist) {
         setData({ ...data, revision: updated.revision, inspection: checklist });
+        setFeedback({ mode, text: "验收清单已保存" });
         if (server.current) {
           server.current = { ...server.current, inspection: checklist };
           setSaved(server.current);
@@ -386,6 +399,12 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
           onCheck={(index, checked) => setData({ ...data, inspection: { ...data.inspection,
             items: data.inspection.items?.map((item, row) => row === index ? { ...item, result: checked ? "passed" : "pending" } : item),
           } })} />
+        {editable || data.inspection.notes ? <label className={styles.field}>
+          <span>验收备注 <small>选填</small></span>
+          <textarea value={data.inspection.notes ?? ""} maxLength={500} readOnly={!editable} disabled={busy}
+            placeholder="记录检查情况或需要跟进的事项"
+            onChange={event => setData({ ...data, inspection: { ...data.inspection, notes: event.target.value } })} />
+        </label> : null}
         {editable && !data.inspection.reviewed && <Button type="button" className="justify-self-end"
           disabled={busy || !data.inspection.items?.length} onClick={() => void saveInspection(true)}>确认验收清单</Button>}
         {editable && data.inspection.reviewed && checklistChanged && <Button type="button" className="justify-self-end"

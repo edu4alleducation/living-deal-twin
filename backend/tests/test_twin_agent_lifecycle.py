@@ -371,7 +371,9 @@ def test_delivery_plan_actual_retry_and_completion_use_real_confirmations(
     assert blocked.json()["error"]["code"] == "inspection_checklist_incomplete"
     preparation = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/delivery/preparation"
     checklist = client.get(preparation).json()["inspection"]
-    assert checklist["items"]
+    assert {item["title"] for item in checklist["items"]} >= {
+        "型号与数量", "外观与附件", "运行检查", "性能与测试记录", "最终复核",
+    }
     approved = client.put(f"{preparation}/inspection", json={
         "base_revision": revision, "checklist": {**checklist, "reviewed": True},
     })
