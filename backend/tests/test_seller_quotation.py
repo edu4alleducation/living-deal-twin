@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from app.auth import Identity
 from app.db.conversations import Conversation, ConversationMessage
-from app.db.models import Company, Deal, DealParty, Evidence, Opportunity, Product
+from app.db.models import Company, Deal, DealParty, Evidence, Opportunity, Product, Workspace
 from app.db.workflows import EvidenceDocument
 from app.db.workspace_files import WorkspaceFile
 from app.seed import SYNTHETIC_DEAL_ID, SYNTHETIC_EVIDENCE_ID
@@ -25,6 +25,77 @@ from tests.test_feishu import _text_pdf, webhooks
 __all__ = ["webhooks"]
 DEAL_PATH = f"/api/v1/deals/{SYNTHETIC_DEAL_ID}"
 BUYER = "PCE Deutschland GmbH"
+
+
+def test_pce_demo_freight_defaults_after_reset_without_replacing_saved_choice(webhooks, monkeypatch):
+    from app.api.sales_quotes import router
+
+    client, _, _, _, sessions = webhooks
+    client.app.include_router(router)
+    monkeypatch.setattr(delivery, "quote_checks", lambda *_args, **_kwargs: ([], set()))
+    monkeypatch.setattr(delivery, "_screening_checks", lambda *_args, **_kwargs: ([], set(), {}))
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        deal.commercial_stage = "evaluating"
+        deal.delivery = None
+        seller = db.get(Company, deal.manufacturer_company_id)
+        seller.legal_name = "Hualan Pump Systems Ltd."
+        db.get(Product, deal.product_id).sku = "HL-F160"
+        opportunity = db.get(Opportunity, deal.opportunity_id)
+        opportunity.market = "Germany"
+        opportunity.buyer_label = BUYER
+        party = db.scalar(select(DealParty).where(DealParty.deal_id == deal.id, DealParty.role == "buyer"))
+        if party:
+            db.get(Company, party.company_id).legal_name = BUYER
+        workspace = db.get(Workspace, deal.workspace_id)
+        workspace.setup = {**(workspace.setup or {}), "demo_catalog_company_id": str(seller.id)}
+        db.flush()
+        capture_baseline(db, deal.workspace_id, [deal.id])
+
+    reset = client.post("/api/v1/workspace/demo/reset", json={"confirmation": "重置演示"})
+    assert reset.status_code == 200, reset.text
+    url = f"{DEAL_PATH}/seller-quote"
+    assert client.get(url).json()["defaults"]["freight"] is None
+    with sessions.begin() as db:
+        deal = db.get(Deal, SYNTHETIC_DEAL_ID)
+        rfq = _text_pdf([
+            "Request for quotation",
+            "Packing unit reference: PCE-2612",
+            "Please quote 2 units of HL-F160 Electric vertical turbine fire pump assembly.",
+            "Delivery terms: DAP Meschede, Germany.",
+        ])
+        source = db.get(Evidence, SYNTHETIC_EVIDENCE_ID)
+        identity = Identity(deal.created_by, deal.workspace_id, "owner", str(deal.created_by))
+        record_purchase_schedule(db, deal, identity, source, parse_enquiry_pdf(rfq))
+        db.add(WorkspaceFile(
+            workspace_id=deal.workspace_id, filename="00-RFQ.pdf", digest=sha256(rfq).hexdigest(), data=rfq,
+            assessment={"status": "approved", "deal_id": str(deal.id)},
+        ))
+
+    offer = client.get(url).json()
+    freight = offer["defaults"]["freight"]
+    assert freight["selected"] == 0
+    assert freight["options"][0]["carrier"] == "PCE 演练承运方 · DAP Meschede"
+    assert Decimal(freight["charge"]) == Decimal(1850)
+    assert Decimal(freight["options"][0]["cost"]) == Decimal(1850)
+    assert sum(
+        Decimal(line["unit_price"]) * line["quantity"] for line in offer["defaults"]["lines"]
+    ) + Decimal(freight["charge"]) == Decimal(18250)
+
+    checked = client.post(f"{url}/verify", json={"base_revision": offer["base_revision"]})
+    assert checked.status_code == 200, checked.text
+    offer = client.get(url).json()
+    saved = client.put(url, json={"base_revision": offer["base_revision"], "terms": offer["defaults"]})
+    assert saved.status_code == 200, saved.text
+    preview = client.get(f"{url}/preview/en")
+    assert preview.status_code == 200, preview.text
+    text = " ".join(page.extract_text() for page in PdfReader(BytesIO(preview.content)).pages)
+    assert "Freight charge" in text and "18,250.00" in text
+    offer = saved.json()
+    terms = {**offer["defaults"], "freight": None}
+    saved = client.put(url, json={"base_revision": offer["base_revision"], "terms": terms})
+    assert saved.status_code == 200, saved.text
+    assert client.get(url).json()["draft"]["terms"]["freight"] is None
 
 
 @pytest.mark.parametrize("with_freight", [False, True])

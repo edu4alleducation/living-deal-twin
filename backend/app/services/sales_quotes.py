@@ -37,12 +37,15 @@ from app.services.documents import parse_enquiry_pdf
 from app.services.mutations import lock_deal, require_revision
 from app.services.purchase_schedule import MODEL
 from app.services.sales_quote_models import (
+    FreightOption,
+    QuoteFreight,
     SalesDraft,
     SalesIssue,
     SalesLine,
     SalesOffer,
     SalesTerms,
 )
+from app.services.shipment_compliance import SHIPMENT_REFERENCE, provisioned_demo
 
 ZONE = ZoneInfo("Asia/Shanghai")
 MAX_VERSIONS = 30
@@ -145,6 +148,28 @@ def _reference(deal: Deal, number: int) -> str:
     return f"Q-{deal.id.hex[:12].upper()}-R{number:02d}"
 
 
+def _pce_rehearsal_freight(db: Session, deal: Deal, buyer: str, terms: SalesTerms, source: str) -> QuoteFreight | None:
+    if (
+        buyer.casefold() != "pce deutschland gmbh"
+        or terms.market != "DE"
+        or terms.currency != "EUR"
+        or terms.delivery_term != "DAP"
+        or terms.delivery_place.casefold() != "meschede, germany"
+        or [(line.sku, line.quantity) for line in terms.lines] != [("HL-F160", 2)]
+        or "PCE-2612" not in SHIPMENT_REFERENCE.findall(source)
+        or not provisioned_demo(db, deal)
+    ):
+        return None
+    valid_through = utc_now().astimezone(ZONE).date() + timedelta(days=terms.validity_days or 14)
+    return QuoteFreight(
+        options=[FreightOption(
+            carrier="PCE 演练承运方 · DAP Meschede", cost=1850, transit_days=1, valid_to=valid_through,
+        )],
+        selected=0,
+        charge=1850,
+    )
+
+
 def view(db: Session, workspace: Workspace, deal: Deal) -> SalesOffer:
     seller = _seller(db, deal)
     record = delivery.record_for(deal)
@@ -208,22 +233,25 @@ def view(db: Session, workspace: Workspace, deal: Deal) -> SalesOffer:
         source,
         re.I,
     )
+    buyer = _buyer(db, deal)
+    defaults = SalesTerms(
+        market=market,
+        currency=currency,
+        lines=list(lines.values()),
+        languages=catalogue.default_languages(market),
+        delivery_term=destination[1].upper() if destination else "DAP",
+        delivery_place=destination[2].strip() if destination else "",
+    )
+    defaults.freight = _pce_rehearsal_freight(db, deal, buyer, defaults, source)
     number = record.sales_offers[-1].number + 1 if record.sales_offers else 1
     return SalesOffer(
         base_revision=deal.revision,
-        buyer=_buyer(db, deal),
+        buyer=buyer,
         seller=seller.legal_name,
         reference=_reference(deal, number),
         next_number=number,
         draft=record.sales_draft,
-        defaults=SalesTerms(
-            market=market,
-            currency=currency,
-            lines=list(lines.values()),
-            languages=catalogue.default_languages(market),
-            delivery_term=destination[1].upper() if destination else "DAP",
-            delivery_place=destination[2].strip() if destination else "",
-        ),
+        defaults=defaults,
         offers=record.sales_offers,
         supported_languages=list(sales_quote_pdf.languages()),
         catalogue=quotes,
