@@ -275,15 +275,14 @@ export function addRecoveryReceipt(
         decline_qa_time: "质检档期暂时无法配合",
         decline_qa_video: "质检无法安排视频见证",
         reschedule: "已记录买方和我方质检同意改期现场验收",
+        keep_schedule: "已确认保留原验收排程",
         restore_onsite: "已确认验收员可到场，恢复原时段现场验收",
         decline_video: "已记录买方拒绝视频验收",
         reopen_video: "已重新开启视频验收确认",
     };
     const next = receipt(actor, at, textByDecision[decision]);
     const disruption = state.record.disruption;
-    if (decision === "reschedule" || decision === "restore_onsite" || decision === "decline_video" || decision === "reopen_video" || decision === "buyer" || decision === "qa" || decision === "qa_time" || decision === "qa_video" || decision === "decline_qa_time" || decision === "decline_qa_video") {
-        if (!disruption && !["reschedule", "restore_onsite"].includes(decision)) return { changed: false, text: "" };
-    }
+    if (!disruption && !["reschedule", "restore_onsite", "keep_schedule"].includes(decision)) return { changed: false, text: "" };
     if (decision === "buyer") {
         if (!disruption || disruption.buyer) return { changed: false, text: textByDecision[decision] };
         disruption.buyer = next;
@@ -322,7 +321,7 @@ export function addRecoveryReceipt(
         if (!disruption?.buyer_video_declined) return { changed: false, text: textByDecision[decision] };
         disruption.buyer_video_declined = null;
         disruption.buyer = next;
-    } else if (decision === "restore_onsite") {
+    } else if (decision === "restore_onsite" || decision === "keep_schedule") {
         if (!disruption) return { changed: false, text: textByDecision[decision] };
         state.record.onsite_restorations = [...(state.record.onsite_restorations ?? []), { disruption: clone(disruption), receipt: next }];
         state.record.disruption = null;

@@ -3,17 +3,14 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from hashlib import sha256
 from io import BytesIO
-from os import getenv
 from uuid import UUID, uuid4
 
 import pytest
 from PIL import Image
-from pydantic import SecretStr
 from pypdf import PdfReader
 from sqlalchemy import select
 
 from app.auth import Identity
-from app.config import get_settings
 from app.db.conversations import Conversation, ConversationMessage
 from app.db.models import Company, Deal, DealParty, Evidence, Opportunity, Product, Workspace
 from app.db.workflows import EvidenceDocument
@@ -387,14 +384,7 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     assert any(window["assignment"] and window["assignment"]["freight"]["arrival"] == at(30, 18)
                for window in initial_order["recovery_windows"])
     thread = call("POST", "/api/v1/chat/conversations", json={"deal_id": str(SYNTHETIC_DEAL_ID)}).json()["id"]
-    use_action_prompt = getenv("FEISHU_LIVE_ACTION_PROMPT") == "1"
-    question = ("买方验收员无法按原定时间到场。到货期限不变。" if use_action_prompt
-                else "原定那场工厂见证，采购方刚通知代表当天过不来。有哪些办法来得及？")
-    config.zhihu_access_secret = (
-        get_settings().zhihu_access_secret if getenv("FEISHU_LIVE_DRAWER") == "1" else SecretStr("test-secret")
-    )
-    assert config.zhihu_access_secret
-    config.delivery_intents[question] = ("delay", "采购方刚通知代表当天过不来", "matches")
+    question = "买方验收员无法按原定时间到场。到货期限不变。"
     with sessions.begin() as db:
         deal = db.get(Deal, SYNTHETIC_DEAL_ID)
         workspace = db.get(Workspace, deal.workspace_id)
@@ -402,7 +392,7 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
 
     chat_url = f"/api/v1/chat/conversations/{thread}"
     call("POST", f"{chat_url}/messages", 202, data={
-        "request_id": str(uuid4()), "action": "report_delay" if use_action_prompt else "delivery_help", "text": question,
+        "request_id": str(uuid4()), "action": "report_delay", "text": question,
     })
     from app.api.providers import get_provider_client
     from app.services.conversation_worker import process_one
@@ -410,17 +400,18 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     with sessions() as db, closing(client.app.dependency_overrides[get_provider_client]()) as providers:
         provider = next(providers)
         assert process_one(db, config, provider)
-        assert process_one(db, config, provider)
+        assert not process_one(db, config, provider)
     reply = call("GET", chat_url).json()["items"]
-    assert any(item["role"] == "assistant" and "视频" in item["content"] for item in reply)
-    if not use_action_prompt:
-        assert any(section["label"] == "知球比较" and "视频" in section["text"]
-                   for item in reply for section in item["details"].get("sections", []))
+    answer = next((item for item in reply if item["content"] == "验收安排待确认"), None)
+    assert answer, reply
+    sections = {section["label"]: section["text"] for section in answer["details"]["sections"]}
+    assert "预计按时" in sections["保留原排程"]
+    assert "晚" in sections["调整验收时间"]
+    assert not answer["details"].get("sources")
+    assert config.research_searches == 0
     scheduled = order()
     disruption = scheduled["record"]["disruption"]
-    assert disruption["research_status"] == "ready" and disruption["leads"]
-    if getenv("FEISHU_LIVE_DRAWER") == "1":
-        assert all("example.test" not in lead["url"] for lead in disruption["leads"])
+    assert disruption["research_status"] is None and not disruption["leads"]
     original = scheduled["assignment"]
     assert original["mode"] == "remote_pending" and original["lateness_seconds"] == 0
     backup = next(item for item in scheduled["recovery_windows"] if item["assignment"])
@@ -431,14 +422,15 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     outside = next(item for item in scheduled["recovery_windows"] if item["slot"]["start"] == at(30, 15))
     assert outside["assignment"] is None and outside["unavailable_reason"] == "buyer_window"
 
-    for confirmation in ("buyer", "qa_time", "qa_video"):
-        current = order()
-        call("POST", f"{DEAL_PATH}/delivery/recovery", json={
-            "base_revision": current["revision"], "current_start": current["assignment"]["slot"]["start"],
-            "decision": confirmation,
-        })
-    assert order()["assignment"]["mode"] == "remote"
-    assert any("视频验收已确认" == item["content"] for item in call("GET", chat_url).json()["items"])
+    call("POST", f"{DEAL_PATH}/delivery/recovery", json={
+        "base_revision": scheduled["revision"], "current_start": original["slot"]["start"],
+        "decision": "keep_schedule",
+    })
+    kept = order()
+    assert kept["assignment"]["slot"] == original["slot"]
+    assert kept["assignment"]["freight"] == original["freight"]
+    assert kept["record"]["disruption"] is None
+    assert any("已保留原排程" == item["content"] for item in call("GET", chat_url).json()["items"])
 
     now = datetime.fromisoformat(at(29, 19))
     state = call("GET", f"{DEAL_PATH}/delivery").json()

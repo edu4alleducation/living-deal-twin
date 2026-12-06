@@ -503,12 +503,6 @@ def _enqueue_outbound(
     return event_key
 
 
-def enqueue_recovery_research(db: Session, job: FeishuInbox, deal_id: uuid.UUID, report_id: str) -> None:
-    _enqueue_outbound(db, job, RECOVERY_RESEARCH, {
-        "deal_id": str(deal_id), "report_id": report_id, "reply_to": job.parameters["reply_to"],
-    })
-
-
 def delivery_threads(
     db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID,
 ) -> Iterator[FeishuInbox]:
@@ -1841,7 +1835,7 @@ def _delivery_card(
         for index, url in enumerate(sources, 1)
     )
     confirmed = {
-        "视频验收已确认", "验收改期已确认", "现场验收已恢复", "验收排程已确定",
+        "视频验收已确认", "验收改期已确认", "现场验收已恢复", "已保留原排程", "验收排程已确定",
     }
     return {
         **_card(title, deal.title, buttons=buttons, sections=sections,
@@ -2185,13 +2179,7 @@ def _response_for(
         db.refresh(deal)
         return _delivery_card(settings, deal, result)
     if job.operation == RECOVERY_RESEARCH:
-        from app.integrations.feishu_delivery import refresh_recovery_research
-
-        result = refresh_recovery_research(
-            db, identity, deal, ProviderClient(upstream.client, settings),
-            job.parameters["report_id"], exhausted=job.attempts >= MAX_ATTEMPTS,
-        )
-        return _delivery_card(settings, deal, result) if result else None
+        return None  # Retire queued searches from earlier releases.
     if job.operation == "investigation_update":
         from app.services.evidence_investigation import list_runs
 
@@ -2540,13 +2528,6 @@ def _run_job(db: Session, settings: Settings, upstream: FeishuClient, job: Feish
             if job.operation == WEB_REPORT:
                 job.parameters = {k: v for k, v in job.parameters.items() if k != "upload_data"}
             db.commit()
-        if job.operation == RECOVERY_RESEARCH:
-            from app.integrations.feishu_delivery import active_research_disruption
-
-            deal = db.get(Deal, uuid.UUID(job.parameters["deal_id"]), populate_existing=True)
-            if not active_research_disruption(deal, job.parameters["report_id"]):
-                _finish_job(db, job)
-                return "skipped"
         reply_to = job.parameters.get("reply_to")
         if not reply_to and job.last_error == WORKSPACE_REPLY_RETRY:
             reply_to = _identifier(job.parameters.get("root_id") or job.parameters.get("message_id"))

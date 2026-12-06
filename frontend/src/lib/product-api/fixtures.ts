@@ -451,7 +451,7 @@ function fixtureInputs(raw: unknown): FixtureSchemas['DeliveryInputs'] {
 }
 function recoveryDecision(raw: Record<string, unknown>): FixtureSchemas['RecoveryDecision'] {
     rejectUnknown(raw, ['base_revision', 'decision', 'current_start', 'new_start'], '恢复决定');
-    const decisions: FixtureSchemas['RecoveryDecision']['decision'][] = ['buyer', 'qa', 'qa_time', 'qa_video', 'decline_qa_time', 'decline_qa_video', 'reschedule', 'restore_onsite', 'decline_video', 'reopen_video'];
+    const decisions: FixtureSchemas['RecoveryDecision']['decision'][] = ['buyer', 'qa', 'qa_time', 'qa_video', 'decline_qa_time', 'decline_qa_video', 'reschedule', 'restore_onsite', 'keep_schedule', 'decline_video', 'reopen_video'];
     if (!Number.isInteger(raw.base_revision) || Number(raw.base_revision) < 1 || typeof raw.current_start !== 'string'
         || !Number.isFinite(Date.parse(raw.current_start)) || !decisions.includes(raw.decision as FixtureSchemas['RecoveryDecision']['decision'])
         || (raw.new_start !== undefined && raw.new_start !== null && (typeof raw.new_start !== 'string' || !Number.isFinite(Date.parse(raw.new_start)))))
