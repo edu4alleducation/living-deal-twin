@@ -588,6 +588,13 @@ def _workspace_read_settings_before_update(_mapper, connection, target: Workspac
             target.read_settings = project_read_settings(target.setup)
         return
 
+    # A restricted runtime role can save setup before the derived column's
+    # UPDATE grant rolls out. The old marker then makes readers use setup.
+    if not connection.scalar(text(
+        "SELECT has_column_privilege('workspaces', 'read_settings', 'UPDATE')"
+    )):
+        return
+
     if setup_changed:
         projection = project_read_settings(target.setup)
         target.read_settings = postgres_read_settings_expression(projection)

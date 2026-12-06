@@ -5,6 +5,7 @@ from copy import deepcopy
 from pathlib import Path
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
@@ -16,6 +17,7 @@ from sqlalchemy.pool import StaticPool
 from app.db.base import Base
 from app.db.models import Workspace
 from app.db.workspace_read_settings import project_read_settings, settings_for_reads
+from tests.test_api_postgres import test_database  # noqa: F401
 
 
 def _engine() -> Engine:
@@ -191,6 +193,42 @@ def test_settings_for_reads_is_a_coalesced_compatibility_expression() -> None:
     expression = settings_for_reads(Workspace)
     compiled = str(expression.compile(dialect=sa.dialects.sqlite.dialect()))
     assert "coalesce(workspaces.read_settings, workspaces.setup)" in compiled.lower()
+
+
+def test_postgres_setup_update_without_projection_grant(test_database) -> None:
+    engine = test_database.engine
+    if engine.dialect.name != "postgresql":
+        pytest.skip("Requires PostgreSQL column privileges")
+    workspace_id = uuid4()
+    with Session(engine) as db, db.begin():
+        if not db.scalar(sa.text(
+            "SELECT rolcreaterole OR rolsuper FROM pg_roles WHERE rolname = current_user"
+        )):
+            pytest.skip("Requires a disposable role")
+        db.add(Workspace(id=workspace_id, name="Projection", setup={"profile": {"name": "Before"}}))
+    try:
+        with Session(engine) as db:
+            role = f"workspace_settings_test_{uuid4().hex}"
+            db.execute(sa.text(f"CREATE ROLE {role}"))
+            db.execute(sa.text(f"GRANT SELECT, UPDATE (setup) ON workspaces TO {role}"))
+            db.execute(sa.text(
+                f"CREATE POLICY {role} ON workspaces TO {role} USING (id = '{workspace_id}'::uuid)"
+            ))
+            db.execute(sa.text(f"SET LOCAL ROLE {role}"))
+            workspace = db.get(Workspace, workspace_id)
+            assert workspace is not None
+            before = workspace.read_settings
+            workspace.setup = {"profile": {"name": "After"}}
+            db.flush()
+
+            assert workspace.read_settings == before
+            assert db.scalar(
+                select(settings_for_reads(Workspace, dialect_name="postgresql"))
+                .where(Workspace.id == workspace_id)
+            ) == workspace.setup
+    finally:
+        with engine.begin() as connection:
+            connection.execute(sa.delete(Workspace).where(Workspace.id == workspace_id))
 
 
 def test_migration_backfills_in_batches_and_drops_only_new_column() -> None:
