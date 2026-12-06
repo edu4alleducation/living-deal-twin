@@ -228,7 +228,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const [draft, setDraft] = useState(resume?.draft ?? "");
   const [attachments, setAttachments] = useState<{ file: File; id: string }[]>([]);
   const [task, setTask] = useState(resume?.task ?? "");
-  const [taskReveal, setTaskReveal] = useState<{ label: string }>();
+  const [taskReveal, setTaskReveal] = useState<{ label: string; forUpload?: boolean }>();
   const revealedTask = useRef<typeof taskReveal>(undefined);
   const [requirementDetail, setRequirementDetail] = useState<Pick<DealDetail, "requirements" | "documents" | "actions" | "findings">>();
   const taskGuidanceId = useId();
@@ -312,9 +312,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   }
   function openFinding(label: string) {
     const findingId = findingTarget(label);
-    return findingId && onViewDeal ? () => onViewDeal(undefined, findingId) : undefined;
+    return findingId && onViewDeal ? () => {
+      setTaskReveal(undefined);
+      onViewDeal(undefined, findingId);
+    } : undefined;
   }
-  const requestedFinding = taskReveal?.label === task ? findingTarget(task) : undefined;
+  const requestedFinding = taskReveal ? findingTarget(taskReveal.label) : undefined;
   useEffect(() => {
     if (!taskReveal || !requestedFinding || !threadId || !onViewDeal || revealedTask.current === taskReveal) return;
     revealedTask.current = taskReveal;
@@ -546,14 +549,15 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     }
   }
 
+  const taskToResolve = taskReveal?.label ?? task;
   useEffect(() => {
-    if (!dealId || !task || requestedFinding && !task.startsWith("买方要求待审核：")) return;
+    if (!dealId || !taskToResolve || requestedFinding && !task.startsWith("买方要求待审核：")) return;
     let current = true;
     void productApi.getDeal(dealId).then(result => {
       if (current) setRequirementDetail(result);
     }).catch(() => undefined);
     return () => { current = false; };
-  }, [dealId, task, requestedFinding, delivery?.revision]);
+  }, [dealId, task, taskToResolve, requestedFinding, delivery?.revision]);
 
   const newsVerified = newsTasks.has(task) && delivery?.packet?.items.some(item =>
     item.label === task && item.checklist_status === "verified");
@@ -712,7 +716,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
 
   useEffect(() => {
     if (inlineWorkflow && task) showWorkflowReply();
-  }, [inlineWorkflow, task, taskReveal, showWorkflowReply]);
+  }, [inlineWorkflow, task, showWorkflowReply]);
 
   useEffect(() => {
     if (workflowPending && history.current) history.current.scrollTop = history.current.scrollHeight;
@@ -753,7 +757,10 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     }
     setBusy(true);
     setError("");
-    const submittedTask = reportDelay || prompt || attachments.length > 1 ? "" : task;
+    const linkedTask = taskReveal?.forUpload ? taskReveal.label : undefined;
+    const pendingTasks = delivery?.phase === "ongoing" ? delivery.exceptions : delivery?.blockers;
+    const linkedUploadTask = attachments.length === 1 && linkedTask && pendingTasks?.includes(linkedTask) ? linkedTask : "";
+    const submittedTask = reportDelay || prompt || attachments.length > 1 ? "" : task || linkedUploadTask;
     if (!quickQuestion) setTask("");
     let uploadName: string | undefined;
     try {
@@ -786,11 +793,12 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         if (!quickQuestion) setDraft("");
       }
       if (!quickQuestion) {
+        if (taskReveal?.forUpload) setTaskReveal(current => current === taskReveal ? undefined : current);
         onEndInspectionReport?.();
         request.current = null;
       }
     } catch (reason) {
-      if (submittedTask) setTask(submittedTask);
+      if (submittedTask && task) setTask(submittedTask);
       const message = actionText(reason);
       setError(uploadName && attachments.length > 1 ? `「${uploadName}」上传中断。${message}` : message);
     } finally {
@@ -863,6 +871,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
     setFeed(null);
     setDraft("");
     setAttachments([]);
+    setTaskReveal(undefined);
     request.current = null;
     choiceRequest.current = null;
     setResolvedChoice(null);
@@ -1047,9 +1056,13 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
                   return;
                 }
                 request.current = null;
-                setTask(selected);
-                if (pinnedDetails) setTaskReveal({ label: selected });
-                messageInput.current?.focus({ preventScroll: true });
+                if (pinnedDetails && onViewDeal) {
+                  setTask("");
+                  setTaskReveal({ label: selected, forUpload: true });
+                } else {
+                  setTask(selected);
+                  messageInput.current?.focus({ preventScroll: true });
+                }
               } : undefined} /> : item.content && <p>{item.content}</p>}
             {assistant && onViewDeal && quickTarget && <button type="button" className={styles.findingLink}
               onClick={() => onViewDeal(quickTarget)}>{quickTarget === "inspection" ? "打开验收清单" : "查看交付安排"}</button>}

@@ -148,6 +148,7 @@ test("the deal checklist shortcut sends the request and shows the checklist", as
 });
 
 test("selecting a pending task shows its guidance in the composer", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";
   const guide = "上传买方或报关行的书面资料，列明进口申报方与商品编码。";
@@ -294,7 +295,7 @@ test("deal chat shows one stage action and dates the buyer acceptance", async ({
   await expect(page.getByText("买方接受 · 2026-11-20", { exact: true })).toBeVisible();
 });
 
-test("checklist entries reveal their exact Twin findings on the first click", async ({ page }) => {
+test("checklist links reveal the exact Twin findings without changing chat", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   const dealId = "10000000-0000-4000-8000-000000000001";
@@ -336,19 +337,28 @@ test("checklist entries reveal their exact Twin findings on the first click", as
     ] },
   } }));
   await page.route("**/api/v1/chat/conversations", request => request.fulfill({
-    json: { id: chatId, deal_id: dealId, next_cursor: null, items: [{
-      role: "assistant", channel: "web", position: 1, content: "报价前还有核验事项。",
-      details: { sections: [
-        { label: "待处理", text: `• ${identity}\n• ${news}\n• ${trade}\n• ${clearance}\n• ${exportCheck}` },
-      ] },
-    }] },
+    json: { id: chatId, deal_id: dealId, next_cursor: null, items: [
+      { role: "assistant", channel: "web", position: 1, content: "报价前还有核验事项。",
+        details: { sections: [
+          { label: "待处理", text: `• ${identity}\n• ${news}\n• ${trade}\n• ${clearance}\n• ${exportCheck}` },
+        ] } },
+      ...Array.from({ length: 14 }, (_, i) => ({
+        role: "assistant", channel: "web", position: i + 2, content: `后续对话 ${i + 1}`, details: {},
+      })),
+    ] },
   }));
   await page.route(`**/api/v1/chat/conversations/${chatId}/task-guidance?*`, request => {
     const task = new URL(request.request().url()).searchParams.get("task");
     return request.fulfill({ json: { text: task === news ? `${zhihuResult}\n请核对线索所指联系人。` : `请核对${task}。` } });
   });
   await page.goto(`/?deal=${dealId}`);
-  await page.getByRole("button", { name: news, exact: true }).click();
+  const history = page.getByLabel("聊天记录");
+  const composer = page.getByRole("group", { name: "消息编辑器" });
+  const newsLink = history.getByRole("button", { name: news, exact: true });
+  await newsLink.scrollIntoViewIfNeeded();
+  const chatScroll = await history.evaluate(el => el.scrollTop);
+  const chatMessageCount = await history.getByRole("article").count();
+  await newsLink.click();
   const detail = page.getByRole("complementary", { name: "商机详情" });
   await expect(detail.getByRole("button", { name: /知乎负面新闻 · 买方联系人.*待处理/ }))
     .toHaveAttribute("aria-expanded", "true");
@@ -356,7 +366,12 @@ test("checklist entries reveal their exact Twin findings on the first click", as
   await expect(detail.locator("[data-revealed-finding]")).toBeInViewport();
   await expect.poll(() => detail.locator("[data-assessment-scroll]").evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   await expect(detail.getByRole("status").filter({ hasText: "请核对线索所指联系人。" })).toBeVisible();
-  await expect(page.getByLabel("聊天记录").getByText("请核对线索所指联系人。")).toHaveCount(0);
+  await expect(history.getByText("请核对线索所指联系人。")).toHaveCount(0);
+  await expect(history.getByRole("article")).toHaveCount(chatMessageCount);
+  await expect(page.getByRole("button", { name: "移除待处理事项" })).toHaveCount(0);
+  await expect(composer.getByRole("button", { name: "麦克风" })).toBeVisible();
+  await expect(composer.getByRole("textbox")).not.toBeFocused();
+  await expect.poll(() => history.evaluate(el => el.scrollTop)).toBe(chatScroll);
   await page.getByRole("button", { name: identity, exact: true }).click();
   await expect(detail.getByRole("button", { name: /买方身份核实.*待处理/ }))
     .toHaveAttribute("aria-expanded", "true");
@@ -715,6 +730,7 @@ test("an inspection choice stays usable during research and refreshes the matchi
 });
 
 test("buyer requirement review links to the RFQ page and accepts inline", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";
   const root = `**/api/v1/deals/${dealId}`;
@@ -770,6 +786,7 @@ test("buyer requirement review links to the RFQ page and accepts inline", async 
 });
 
 test("buyer identity shows the registration fields and approves the saved PDF inline", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
   const dealId = "10000000-0000-4000-8000-000000000001";
   const chatId = "00000000-0000-4000-8000-000000000321";
   const docId = "00000000-0000-4000-8000-000000000347";
