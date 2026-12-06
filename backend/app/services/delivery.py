@@ -1994,11 +1994,15 @@ def _inspection_days(
         reference = max(start, min(reference, end - minute)).replace(second=0, microsecond=0)
         primary = next((span.reasons[0] for span in ranges
                         if span.first <= reference <= span.last and span.reasons), None)
+        valid_ranges = [span for span in ranges if not span.reasons]
+        has_half_hour = any(
+            span.first + timedelta(minutes=-span.first.minute % 30) <= span.last for span in valid_ranges
+        )
         result.append(InspectionDay(
             day=start_day, ranges=ranges if offset == 0 else [],
             bookings=[booking for booking in bookings if booking.slot.start < end and start < booking.slot.end]
             if offset == 0 else [],
-            unavailable_reason=primary if all(span.reasons for span in ranges) else None,
+            unavailable_reason=None if has_half_hour else "no_half_hour" if valid_ranges else primary,
         ))
     return result
 
@@ -2035,12 +2039,17 @@ def propose_delivery_schedule(
         proposed.initial_inspection_conflict = conflict
     if include_inspection_days:
         selected = next((item.assignment for item in proposed.orders if item.key == key), None)
-        anchor = (conflict.requested.start if conflict else
-                  selected.slot.start if selected else plan.inputs.buyer_available_from or plan.inputs.ready_at)
+        anchor = (selected.slot.start if selected else conflict.requested.start if conflict else
+                  plan.inputs.buyer_available_from or plan.inputs.ready_at)
         day = inspection_day or anchor.astimezone(ZoneInfo("Asia/Shanghai")).date()
         if not date(2000, 1, 2) <= day <= date(9999, 12, 29):
             raise APIError(422, "inspection_day_out_of_range", "请选择有效的验收日期。")
         calendar = _inspection_days(order, day, before, bookings)
+        if selected:
+            selected_day = selected.slot.start.astimezone(ZoneInfo("Asia/Shanghai")).date()
+            for entry in calendar:
+                if entry.day == selected_day and entry.unavailable_reason == "no_half_hour":
+                    entry.unavailable_reason = None
         proposed.inspection_day = day
         proposed.inspection_days = calendar
     return proposed

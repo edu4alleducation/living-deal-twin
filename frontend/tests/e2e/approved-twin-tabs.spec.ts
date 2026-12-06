@@ -249,6 +249,7 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
   delivery.record.inputs = null; delivery.record.disruption = null; order.assignment = null;
   let writes = 0;
   let previews = 0;
+  let onlyOne = true;
   let savedStart: string | undefined;
   const alternate = { label: "共享验收台", start: at(3, "11:30"), end: at(3, "13:30") };
   const assignment = {
@@ -261,8 +262,8 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
     const day = body.inspection_day ?? "2026-12-03";
     const selected = body.inspection_start ? {
       ...assignment,
-      slot: { ...alternate, start: body.inspection_start, end: at(3, "13:45") },
-      test_end: at(3, "13:45"),
+      slot: { ...alternate, start: body.inspection_start, end: at(3, "14:00") },
+      test_end: at(3, "14:00"),
     } : assignment;
     return route.fulfill({ json: {
       slots: [original],
@@ -276,7 +277,7 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
         { day: "2026-12-03", ranges: [
           { first: at(3, "09:00"), last: at(3, "10:59"), reasons: ["occupied"] },
           { first: at(3, "11:00"), last: at(3, "11:29"), reasons: ["bench_gap"] },
-          { first: at(3, "11:30"), last: at(3, "12:00") },
+          { first: at(3, "11:30"), last: at(3, onlyOne ? "11:30" : "12:00") },
           { first: at(3, "12:01"), last: at(3, "13:59"), reasons: ["buyer_window", "freight_cutoff"] },
         ] },
         { day: "2026-12-04", unavailable_reason: "buyer_window", ranges: [] },
@@ -302,24 +303,30 @@ test("new orders explain a scheduling conflict before the arrangement is confirm
   const proposal = page.getByRole("region", { name: "安排预览" });
   await expect(proposal).toContainText("间隔 30 分钟");
   const calendar = proposal.getByRole("region", { name: "验收日历" });
-  await expect(calendar.getByText("原拟验收 · 已占用", { exact: true }).locator("..")).toContainText("09:00–11:00");
-  await expect(calendar.getByText("原拟验收 · 已占用", { exact: true }).locator("..")).toContainText("Le Havre");
+  await expect(calendar.getByRole("list", { name: "验收台占用" })).toContainText("09:00–11:00 · Le Havre");
   await expect(calendar).toContainText("验收台间隔不足");
   await expect(calendar).toContainText("无法赶上截货");
   await expect(calendar.getByRole("button", { name: /12\/04.*超出买方可验收时段/ })).toBeVisible();
+  await expect(calendar.getByRole("button", { name: /12\/03.*有可选时段/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(calendar.getByRole("combobox")).toHaveCount(0);
+  await expect(calendar.getByRole("group", { name: "验收时段" })).toContainText(/建议验收时段.*11:30–13:30/);
+  await expect(calendar).not.toContainText("当前选择");
   await expect.poll(() => calendar.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
   await expect(timeline).toContainText("11:30");
   await expect(page.getByRole("button", { name: "确认安排", exact: true })).toBeEnabled();
   expect(previews).toBe(1);
   await calendar.getByRole("button", { name: /12\/02.*备货未就绪/ }).click();
-  await expect(calendar.getByRole("group", { name: "验收时段" })).toContainText("00:00–23:59");
+  await expect(calendar.getByRole("group", { name: "验收时段" })).toContainText("00:00–23:30");
+  onlyOne = false;
   await calendar.getByRole("button", { name: /12\/03.*有可选时段/ }).click();
-  await calendar.getByRole("combobox", { name: /可选开始时间/ }).selectOption({ label: "11:45–13:45" });
-  await expect(timeline).toContainText("11:45");
+  const times = calendar.getByRole("combobox", { name: "建议验收时段" });
+  await expect(times.locator("option")).toHaveText(["11:30–13:30", "12:00–14:00"]);
+  await times.selectOption({ label: "12:00–14:00" });
+  await expect(timeline).toContainText("12:00");
   expect(writes).toBe(0);
   await page.getByRole("button", { name: "确认安排", exact: true }).click();
   await expect.poll(() => writes).toBe(1);
-  expect(savedStart).toBe(new Date(at(3, "11:45")).toISOString());
+  expect(savedStart).toBe(new Date(at(3, "12:00")).toISOString());
 });
 
 test("failed attempts stay in history and receipt confirmation gates optional-document completion", async ({ page }) => {

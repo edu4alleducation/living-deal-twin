@@ -971,7 +971,7 @@ export function TwinDeliveryStage({
             到货期限 {displayTime(values.dueAt)} · {marginLabel(margin)}
           </p>}
           {visiblePreview && <InspectionDayCalendar schedule={visiblePreview.schedule} assignment={proposalAssignment}
-            duration={visiblePreview.body.inputs.test_minutes} busy={calendarBusy || planningBusy || !editable || Boolean(planSave.pending)}
+            duration={visiblePreview.body.inputs.test_minutes} pickedStart={visiblePreview.body.inspection_start} busy={calendarBusy || planningBusy || !editable || Boolean(planSave.pending)}
             onDay={day => void previewInspection(day)}
             onStart={start => { if (visiblePreview.schedule.inspection_day) void previewInspection(visiblePreview.schedule.inspection_day, start); }} />}
           {calendarBusy && <p role="status" className={styles.calendarGap}>正在更新验收安排…</p>}

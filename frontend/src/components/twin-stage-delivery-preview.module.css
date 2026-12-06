@@ -1409,3 +1409,112 @@
   margin: 0;
   cursor: pointer;
 }
+
+.inspectionCalendar {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.inspectionCalendarHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.inspectionCalendar h4,
+.inspectionCalendar h5 {
+  margin: 0;
+  font: inherit;
+  font-weight: 600;
+}
+
+.inspectionCalendarHeader h4 span {
+  margin-inline-start: 4px;
+  color: #a9bbca;
+  font-weight: 400;
+}
+
+.inspectionDays {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.inspectionDays button {
+  display: grid;
+  align-content: start;
+  gap: 3px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid #ffffff26;
+  border-radius: 6px;
+  text-align: start;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+.inspectionDays button[aria-pressed="true"] {
+  border-color: #5598bd;
+  background: #5598bd24;
+}
+
+.inspectionDays button span[data-available="true"] { color: #b5e6cc; }
+.inspectionDays button span[data-available="false"] { color: #f3d69d; }
+
+.inspectionTimes,
+.inspectionBlocked {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+.inspectionSingle {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 8px 10px;
+  border: 1px solid #ffffff26;
+  border-radius: 6px;
+}
+
+.inspectionSingle span,
+.inspectionTimes p,
+.inspectionBlocked li span,
+.inspectionBookings {
+  color: #b5c5d4;
+}
+
+.inspectionBlocked ul,
+.inspectionBookings {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.inspectionBlocked li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding-block: 3px;
+  overflow-wrap: anywhere;
+}
+
+.inspectionBlocked li strong {
+  min-width: 10ch;
+  font-variant-numeric: tabular-nums;
+}
+
+.inspectionBookings {
+  padding-block-start: 10px;
+  border-top: 1px solid #ffffff1a;
+  overflow-wrap: anywhere;
+}
