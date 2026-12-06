@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import httpx
 import jwt
 from fastapi import Depends, Header, Request
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.browser_auth import COOKIE, read_browser_session_context
@@ -118,17 +118,16 @@ def verify_supabase_session(authorization: str, settings: Settings) -> str:
     return subject
 
 
-def identity_for_subject(db: Session, subject: str, requested: uuid.UUID | None) -> Identity:
-    user = db.scalar(select(User).where(User.auth_subject == subject))
-    if user is None:
-        linked = db.get(UserAuthIdentity, subject)
-        if linked is not None:
-            user = db.get(User, linked.user_id)
-    if user is None:
-        raise APIError(
-            403, "workspace_access_required", "Workspace access has not been assigned", {}
-        )
-    query = select(Membership).where(Membership.user_id == user.id)
+def membership_for_subject(db: Session, subject: str, requested: uuid.UUID | None) -> Membership:
+    direct_user_id = select(User.id).where(User.auth_subject == subject).scalar_subquery()
+    linked_user_id = (
+        select(UserAuthIdentity.user_id)
+        .where(UserAuthIdentity.subject == subject)
+        .scalar_subquery()
+    )
+    query = select(Membership).where(
+        Membership.user_id == func.coalesce(direct_user_id, linked_user_id)
+    )
     if requested:
         query = query.where(Membership.workspace_id == requested)
     memberships = db.scalars(query.order_by(Membership.workspace_id).limit(2)).all()
@@ -138,8 +137,12 @@ def identity_for_subject(db: Session, subject: str, requested: uuid.UUID | None)
         )
     if len(memberships) != 1:
         raise APIError(409, "workspace_selection_required", "Select a workspace", {})
-    membership = memberships[0]
-    return Identity(user.id, membership.workspace_id, membership.role, subject)
+    return memberships[0]
+
+
+def identity_for_subject(db: Session, subject: str, requested: uuid.UUID | None) -> Identity:
+    membership = membership_for_subject(db, subject, requested)
+    return Identity(membership.user_id, membership.workspace_id, membership.role, subject)
 
 
 def get_current_identity(

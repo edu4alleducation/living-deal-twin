@@ -3,12 +3,12 @@ from uuid import uuid4
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 from app.api.web_sessions import router
 from app.config import Settings, get_settings
-from app.db.models import Membership, User, Workspace
+from app.db.models import Membership, User, UserAuthIdentity, Workspace
 from app.db.session import get_db
 from app.db.workflows import BrowserSession
 from app.errors import APIError, api_error_handler
@@ -21,7 +21,7 @@ def test_password_sign_in_uses_existing_workspace_membership(monkeypatch, origin
         connect_args={"check_same_thread": False},
         poolclass=__import__("sqlalchemy").pool.StaticPool,
     )
-    for model in (Workspace, User, Membership, BrowserSession):
+    for model in (Workspace, User, UserAuthIdentity, Membership, BrowserSession):
         model.__table__.create(engine)
     subject = str(uuid4())
     user_id, workspace_id = uuid4(), uuid4()
@@ -67,14 +67,24 @@ def test_password_sign_in_uses_existing_workspace_membership(monkeypatch, origin
         rejected = client.post("/api/v1/auth/password", json=payload, headers=headers)
         assert rejected.status_code == 403
         assert rejected.json()["error"]["code"] == "origin_rejected"
-    response = client.post(
-        "/api/v1/auth/password",
-        json=payload,
-        headers={"Origin": origin, "Sec-Fetch-Site": "same-origin"},
-    )
+    statements = []
+
+    def capture(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        response = client.post(
+            "/api/v1/auth/password",
+            json=payload,
+            headers={"Origin": origin, "Sec-Fetch-Site": "same-origin"},
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
     assert response.status_code == 200
     assert response.json() == {"return_to": "/twins"}
     assert "HttpOnly" in response.headers["set-cookie"]
+    assert sum("from memberships" in statement.lower() for statement in statements) == 1
     with Session(engine) as db:
         session_row = db.query(BrowserSession).one()
         assert (session_row.workspace_id, session_row.user_id) == (workspace_id, user_id)

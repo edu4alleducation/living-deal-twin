@@ -22,7 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.schemas import StrictModel
-from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, identity_for_subject
+from app.auth import DEMO_USER_ID, DEMO_WORKSPACE_ID, membership_for_subject
 from app.browser_auth import (
     COOKIE,
     read_browser_session_context,
@@ -240,10 +240,9 @@ def password_sign_in(
 ) -> SignInResult:
     require_web_origin(request, settings)
     destination = _return_path(body.return_to)
-    actor = identity_for_subject(db, _password_subject(body, settings), body.workspace_id)
-    membership = db.get(Membership, (actor.workspace_id, actor.user_id))
-    if membership is None:
-        raise APIError(403, "workspace_access_required", "此账号暂无工作区权限。")
+    membership = membership_for_subject(
+        db, _password_subject(body, settings), body.workspace_id
+    )
     start_browser_session(db, request, response, membership, settings)
     return SignInResult(return_to=destination)
 
