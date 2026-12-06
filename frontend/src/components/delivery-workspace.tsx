@@ -1039,7 +1039,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
       {canWrite && defaultWindow ? <Button disabled={busy} onClick={() => void recordDecision("reschedule")}>买方及质检已同意，确认改期</Button> : null}
     </div> : null}
     {disruption && assignment ? <div className="mb-5 space-y-4">
-      {awaitingReplacement ? <div className="space-y-1 border-l-2 border-amber-300 pl-3">
+      {awaitingReplacement && !compact ? <div className="space-y-1 border-l-2 border-amber-300 pl-3">
         <h3 className="text-base font-semibold text-amber-100">{videoDeclined ? "买方已拒绝视频验收" : "现场验收无法进行，待确认新方案"}</h3>
         <p className="text-sm text-slate-300">{videoDeclined
           ? "原时段暂保留，待双方确认新的验收方案。"
@@ -1047,6 +1047,9 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
           {focus?.record.inputs ? ` 到货期限 ${shortDate(focus.record.inputs.due_at)}。` : ""}
         </p>
       </div> : null}
+      {awaitingReplacement && compact && focus?.record.inputs && <p className="text-sm text-slate-300">
+        到货期限 {shortDate(focus.record.inputs.due_at)}
+      </p>}
       <div className={compact ? styles.recoveryTabs : "flex flex-wrap gap-2"} role="group" aria-label="排程方案">
         {([
           ["current", "原排程"],
@@ -1106,7 +1109,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
             <span className="text-xs text-emerald-200">预计最早到货</span> : null}
         </div>
         {moving && options.length ? <div className="flex flex-wrap items-end gap-3">
-          <label className="grid gap-1 text-xs text-slate-300">
+          {(!compact || activeView === "local") && <label className="grid gap-1 text-xs text-slate-300">
             预览验收时段
             <Dropdown label="预览验收时段" disabled={!canWrite} value={target?.slot.start ?? ""}
               onChange={value => { setTargetStarts({ ...targetStarts, [activeView]: value }); setError(""); }}
@@ -1114,7 +1117,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
                 value: window.slot.start,
                 label: shortDate(window.slot.start) + (window.occupied_by ? " · 已占用" : window.slot.start === assignment.slot.start ? " · 原时段" : ""),
               }))} />
-          </label>
+          </label>}
           {activeView === "onsite" && canWrite ? <Button disabled={busy || !preview} onClick={() => void recordDecision("reschedule")}>
             双方已同意，确认改期
           </Button> : null}
@@ -1208,10 +1211,13 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
                     <p className="mt-1 break-words">{target.occupied_by} 已占用</p>
                   </div>;
                   if (marker) return <div key={slot.start}>{marker}</div>;
-                  const window = awaitingReplacement ? windows.find(item => Date.parse(item.slot.start) === Date.parse(slot.start)) : undefined;
+                  const window = awaitingReplacement || (compact && moving) ? windows.find(item => Date.parse(item.slot.start) === Date.parse(slot.start)) : undefined;
                   if (!order && compact && moving && window?.assignment) return <button key={slot.start}
-                    type="button" className={styles.recoveryAvailable}
-                    onClick={() => setTargetStarts({ ...targetStarts, [activeView]: window.slot.start })}>
+                    type="button" className={styles.recoveryAvailable} disabled={!canWrite || busy}
+                    onClick={() => {
+                      setTargetStarts({ ...targetStarts, [activeView]: window.slot.start });
+                      setError("");
+                    }}>
                     {time} · {window.assignment.lateness_seconds ? latenessLabel(window.assignment.lateness_seconds) : "可选 · 预计按时"}
                   </button>;
                   if (!order) return <p key={slot.start} className={window && !window.assignment ? "px-2 py-1.5 text-xs text-amber-200" : "px-2 py-1.5 text-xs text-slate-300"}>

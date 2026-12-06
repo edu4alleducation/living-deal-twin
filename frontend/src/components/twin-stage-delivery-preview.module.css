@@ -1368,3 +1368,43 @@
 .actionSources summary img { display: inline; vertical-align: middle; margin-right: 6px; }
 .actionSources ul { display: grid; gap: 6px; margin: 8px 0 0; }
 .actionSources a { color: #abd8fb; text-decoration: underline; }
+
+.currentStep {
+  margin-top: .75rem;
+  padding: .75rem 0 0;
+  border-top: 1px solid #354d63;
+}
+
+.currentStep[data-issue] {
+  padding: .75rem;
+  border: 1px solid #405d76;
+  border-radius: 10px;
+  background: #192a3c;
+}
+
+.currentStepRow,
+.currentStepCopy,
+.currentStepActions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .5rem .75rem;
+}
+
+.currentStepRow {
+  justify-content: space-between;
+}
+
+.currentStepCopy span {
+  color: #b4c8de;
+  font-size: .875rem;
+}
+
+.deliveryOptions {
+  margin-top: .75rem;
+}
+
+[data-drawer] .deliveryPromptList {
+  display: flex;
+  flex-wrap: wrap;
+}

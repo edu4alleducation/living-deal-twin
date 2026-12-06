@@ -400,6 +400,8 @@ export function TwinDeliveryStage({
   const [saveError, setSaveError] = useState("");
   const [planningBusy, setPlanningBusy] = useState(false);
   const [selectedMilestone, setSelectedMilestone] = useState<Milestone>("inspection");
+  const [showMilestoneDetails, setShowMilestoneDetails] = useState(false);
+  const [showChanges, setShowChanges] = useState(false);
   const [preparation, setPreparation] = useState<PreparationMode | null>(null);
   const [deliveryTab, setDeliveryTab] = useState<DeliveryTab>("overview");
   const [actualModal, setActualModal] = useState<Milestone | null>(null);
@@ -712,6 +714,7 @@ export function TwinDeliveryStage({
 
   function startAction(panel: "options" | "eta" | null, nextTopic: DeliveryResearchTopic | null = null) {
     setActionPanel(panel);
+    setShowChanges(false);
     setTopic(nextTopic);
     setActionError("");
     setEtaSaved(false);
@@ -918,7 +921,7 @@ export function TwinDeliveryStage({
       ? `${displayTime(planned.inspectionStart)}–${displayTime(planned.inspectionEnd)}`
       : displayTime(selectedMilestone === "dispatch" ? planned?.departure : planned?.arrival);
     const blocked = selectedMilestone === "dispatch" ? !isSuccessful("inspection", actualInspection) : selectedMilestone === "arrival" ? !isSuccessful("dispatch", actualDispatch) : false;
-    return <section className={styles.detailCard} aria-labelledby={`${formId}-milestone-heading`}>
+    return <section className={styles.detailCard} id={`${formId}-milestone-detail`} aria-labelledby={`${formId}-milestone-heading`}>
       <div className={styles.detailCopy}>
         <div className={styles.detailTitleRow}>
           <h2 id={`${formId}-milestone-heading`}>{milestoneTitle(selectedMilestone)}</h2>
@@ -932,7 +935,6 @@ export function TwinDeliveryStage({
           {proposal.document_id && <a className={styles.contextLink} href={`/api/v1/deals/${deal.id}/documents/${proposal.document_id}/file`} target="_blank" rel="noreferrer">查看依据</a>}
           <button type="button" className={styles.contextLink} disabled={!editable || planningBusy || blocked} onClick={() => openActual(selectedMilestone,proposal)}>核对并记录</button>
         </p>)}
-        {selectedMilestone === "inspection" && awaitingRecovery ? <p className={styles.blockedNote}>{actualRecord?.disruption?.reported.text || "验收安排需要重新确认。"}</p> : null}
         {blocked ? <p className={styles.blockedNote}>{selectedMilestone === "dispatch" ? "验收通过后才能确认发运。" : "确认发运后才能确认到货。"}</p> : null}
       </div>
       <div className={styles.detailActions}>
@@ -969,6 +971,7 @@ export function TwinDeliveryStage({
         closeActual();
         startAction(null);
         setSelectedMilestone("inspection");
+        setShowMilestoneDetails(false);
       }}>
         第 {row.number} 批{Object.entries(row.items).map(([model, count]) => ` · ${model} × ${count}`)}
       </button>)}
@@ -991,12 +994,18 @@ export function TwinDeliveryStage({
             <button type="button" className={styles.headerTool} onClick={() => setRecordsOpen(true)}><Icon name="clock" size={13} />交付记录</button>
           </div>
         </header>
-        <div className={styles.timeline} role="tablist" aria-label="交付里程碑">
+        <div className={styles.timeline} role={inDrawer ? "group" : "tablist"} aria-label="交付里程碑">
           {(["inspection", "dispatch", "arrival"] as Milestone[]).map((milestone, index) => {
             const stateValue = milestoneState(milestone);
             const status = stateValue === "done" ? "已完成" : stateValue === "current" ? "进行中" : "待处理";
             return <span className={styles.timelineItem} key={milestone}>
-              <button type="button" className={styles.milestone} data-state={stateValue} aria-label={`${milestoneTitle(milestone)}，${stageTimes[milestone]}，${status}`} aria-selected={selectedMilestone === milestone} role="tab" onClick={() => setSelectedMilestone(milestone)}>
+              <button type="button" className={styles.milestone} data-state={stateValue} aria-label={`${milestoneTitle(milestone)}，${stageTimes[milestone]}，${status}`} aria-selected={inDrawer ? undefined : selectedMilestone === milestone} role={inDrawer ? undefined : "tab"}
+                aria-expanded={inDrawer ? showMilestoneDetails && selectedMilestone === milestone : undefined}
+                aria-controls={inDrawer && showMilestoneDetails && selectedMilestone === milestone ? `${formId}-milestone-detail` : undefined}
+                onClick={() => {
+                  setShowMilestoneDetails(!showMilestoneDetails || selectedMilestone !== milestone);
+                  setSelectedMilestone(milestone);
+                }}>
                 <span className={styles.milestoneDot}>{stateValue === "done" ? <Icon name="check" size={11} /> : null}</span>
                 <strong>{milestoneTitle(milestone)}</strong>
                 <small className={styles.milestoneTime}>{stageTimes[milestone]}</small>
@@ -1005,10 +1014,9 @@ export function TwinDeliveryStage({
             </span>;
           })}
         </div>
-        {inDrawer ? <details className={styles.contextDisclosure}>
-          <summary>查看计划与记录</summary>
-          {selectedDetail()}
-        </details> : selectedDetail()}
+        {inDrawer && currentStep}
+        {inDrawer && optionsPanel}
+        {(!inDrawer || showMilestoneDetails) && selectedDetail()}
         {(!inDrawer || completed) && <footer className={styles.completionFooter}>
           <div>{completed ? <><strong>交付已完成</strong><small>实际到货 {displayTime(actualArrival?.actual_at ?? actualArrival?.actual_date)}</small></> : null}{archiveError ? <small role="alert">{archiveError}</small> : null}</div>
           <div className={styles.completionActions}>
@@ -1033,8 +1041,11 @@ export function TwinDeliveryStage({
                 setSaveError(reason instanceof ApiError ? reason.message : "交付未能完成，请重试。");
               }).finally(() => setPlanningBusy(false));
             }}>{completed ? "交付已完成" : "完成交付"}</Button>;
-  const nextAction = nextMilestone === "dispatch" ? "记录发运" : nextMilestone === "arrival" ? "确认到货" : "记录验收结果";
-  const fixedActions = showPlanning ? adjustingConditions || (!prepared?.body && editable)
+  const failed = nextMilestone && actualByMilestone[nextMilestone];
+  const recoveryOpen = nextMilestone === "inspection" && (awaitingRecovery || Boolean(reportThread || (actionBusy && actionPanel === "options")));
+  const nextAction = nextMilestone === "dispatch" ? "记录发运" : nextMilestone === "arrival" ? "确认到货"
+    : failed ? "记录复验结果" : "记录验收结果";
+  const planningActions = adjustingConditions || (!prepared?.body && editable)
     ? <Button key="update-preview" type="submit" form={`${formId}-planning-form`} className={handoverStyles.handover} disabled={planningBusy}>更新交付预览</Button>
     : <>
       {editable && <Button key="adjust-conditions" type="button" tone="quiet" disabled={planningBusy} onClick={event => {
@@ -1050,15 +1061,7 @@ export function TwinDeliveryStage({
       }}>重试预览</Button>}
       {previewAssignment && !planSave.pending && <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy}
         onClick={confirmPlan}>确认交付安排</Button>}
-  </> : awaitingRecovery && nextMilestone === "inspection"
-    ? <Button type="button" disabled={!editable || !schedule} onClick={() => startAction("options")}>查看并选择方案</Button>
-    : !completed ? <>
-    {nextMilestone && <Button type="button" disabled={!editable || planningBusy} onClick={() => {
-      setSelectedMilestone(nextMilestone);
-      openActual(nextMilestone);
-    }}>{nextAction}</Button>}
-    {allReleasesSuccessful && completionButton}
-  </> : null;
+  </>;
 
   const planningHeader = <header className={styles.header}>
     <div><h2>交付安排</h2><p>确认安排，跟进验收、发运与到货。</p></div>
@@ -1138,9 +1141,9 @@ export function TwinDeliveryStage({
         {saveError ? <p className={styles.inlineError} role="alert"><Icon name="warning" size={14} />{saveError}</p> : null}
       </form>;
 
-  const deliveryActions = !showPlanning && !completed && !actualModal && !editingMilestone && !actionPanel && editable && nextMilestone && <details className={styles.deliveryActionBox}>
-    <summary>处理变更</summary>
-    <div className={styles.deliveryPromptList}>
+  const canShowChanges = !showPlanning && !completed && !actualModal && !editingMilestone && !actionPanel
+    && editable && nextMilestone && !recoveryOpen && !failed;
+  const deliveryPrompts = <div className={styles.deliveryPromptList} id={`${formId}-delivery-changes`}>
       {nextMilestone === "inspection" && <>
         {activeRelease === undefined && assignment && <Button tone="quiet" disabled={!!reportThread || actionBusy}
           onClick={() => { startAction("options"); void reportInspector(); }}>买方验收员无法按原定时间到场</Button>}
@@ -1162,8 +1165,52 @@ export function TwinDeliveryStage({
           startAction(null, "receipt_issue"); openActual("arrival"); setArrivalOutcome("issue");
         }}>签收有异常</Button>
       </>}
+  </div>;
+  const choosingOptions = actionPanel === "options";
+  const issueLabel = assignment?.mode === "remote_declined" ? "买方已拒绝视频验收"
+    : currentOrder?.infeasible_slot ? "原验收时段无法安排" : "买方验收员无法按原定时间到场";
+  const currentStep = !completed && <div className={styles.currentStep} data-issue={Boolean(recoveryOpen || failed || choosingOptions) || undefined}>
+    <div className={styles.currentStepRow}>
+      <div className={styles.currentStepCopy}>
+        <strong>{recoveryOpen || choosingOptions ? "验收待调整" : nextMilestone ? `当前步骤 · ${milestoneTitle(nextMilestone)}` : "本批进度已记录"}</strong>
+        {recoveryOpen ? <span>{issueLabel}</span>
+          : choosingOptions ? <span>需要改期现场验收</span>
+          : failed && nextMilestone ? <span>{milestoneOutcomeLabel(nextMilestone, failed.outcome)}</span> : null}
+      </div>
+      {!editingMilestone && actionPanel !== "eta" && <div className={styles.currentStepActions}>
+        {canShowChanges && <Button tone="quiet" aria-expanded={showChanges}
+          aria-controls={showChanges ? `${formId}-delivery-changes` : undefined}
+          onClick={() => setShowChanges(!showChanges)}>处理变更</Button>}
+        {recoveryOpen || choosingOptions ? <Button type="button" tone={choosingOptions ? "quiet" : "default"}
+          aria-expanded={choosingOptions} aria-controls={choosingOptions ? `${formId}-delivery-options` : undefined}
+          disabled={!choosingOptions && !schedule}
+          onClick={() => startAction(choosingOptions ? null : "options")}>{choosingOptions ? "收起方案" : "查看并选择方案"}</Button>
+          : nextMilestone ? <Button type="button" disabled={!editable || planningBusy} onClick={() => {
+            setShowChanges(false);
+            setSelectedMilestone(nextMilestone);
+            openActual(nextMilestone);
+          }}>{nextAction}</Button> : allReleasesSuccessful ? completionButton : null}
+      </div>}
     </div>
-  </details>;
+    {showChanges && canShowChanges && deliveryPrompts}
+  </div>;
+
+  const optionsPanel = choosingOptions && <section id={`${formId}-delivery-options`} className={styles.deliveryOptions}>
+    {!inDrawer && <button type="button" className={styles.contextLink} onClick={() => startAction(null)}>‹ 返回交付</button>}
+    {(actionBusy || reportThread) && <p role="status">正在核对排程并查找知乎建议…</p>}
+    {schedule && !actionBusy && <SharedBenchCalendar compact allowReschedule schedule={schedule} dealId={deal.id}
+      releaseNumber={activeRelease} onUpdate={updated => {
+        setSchedule(updated);
+        state.retry();
+        onChanged();
+        const revised = orderForRelease(updated, deal.id, activeRelease);
+        if (inDrawer && revised?.assignment && !revised.infeasible_slot
+          && !["remote_pending", "remote_declined"].includes(revised.assignment.mode)
+          && (recoveryOpen || assignment?.slot.start !== revised.assignment.slot.start)) startAction(null);
+      }}
+      readOnly={!editable || Boolean(reportThread && !actualRecord?.disruption)}
+      onSelectCurrent={() => startAction(null)} />}
+  </section>;
 
   const screen = <div className={styles.preview} data-drawer={Boolean(inDrawer) || undefined}>
     {!inDrawer && planningHeader}
@@ -1174,16 +1221,9 @@ export function TwinDeliveryStage({
       <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("dispatch")}>发运单据</Button>
     </div>}
     {inDrawer && actualModal ? actualForm : showPlanning ? renderPlanning() : renderTimeline()}
-    {inDrawer && !completed && !actualModal && !actionPanel && !editingMilestone && <div className={styles.guidedActionRow}>{fixedActions}</div>}
-    {deliveryActions}
-    {actionPanel === "options" && <section className={styles.deliveryActionBox}>
-      <button type="button" className={styles.contextLink} onClick={() => startAction(null)}>‹ 返回交付</button>
-      {(actionBusy || reportThread) && <p role="status">正在核对排程并查找知乎建议…</p>}
-      {schedule && !actionBusy && <SharedBenchCalendar compact allowReschedule schedule={schedule} dealId={deal.id}
-        releaseNumber={activeRelease} onUpdate={updated => { setSchedule(updated); state.retry(); onChanged(); }}
-        readOnly={!editable || Boolean(reportThread && !actualRecord?.disruption)}
-        onSelectCurrent={() => startAction(null)} />}
-    </section>}
+    {inDrawer && showPlanning && !actualModal && <div className={styles.guidedActionRow}>{planningActions}</div>}
+    {!inDrawer && canShowChanges && <details className={styles.deliveryActionBox}><summary>处理变更</summary>{deliveryPrompts}</details>}
+    {!inDrawer && optionsPanel}
     {actionPanel === "eta" && <form className={styles.deliveryActionBox} onSubmit={saveCarrierEta}>
       <button type="button" className={styles.contextLink} onClick={() => startAction(null)}>‹ 返回交付</button>
       <InputField label="承运方最新预计到货时间（北京时间）" required>
@@ -1227,24 +1267,14 @@ export function TwinDeliveryStage({
     inspection: "验收清单",
     dispatch: "发运单据",
   };
-  const failed = nextMilestone && actualByMilestone[nextMilestone];
-  const title = completed ? "交付已完成" : showPlanning ? "交付安排"
-    : actualModal ? `记录${milestoneTitle(actualModal)}结果`
-    : awaitingRecovery && nextMilestone === "inspection" ? "验收安排待确认"
-    : nextMilestone ? failed ? `请处理${milestoneTitle(nextMilestone)}问题` : `下一步 · ${nextAction}`
-    : allReleasesSuccessful ? "到货已核对，可以完成交付" : "本批进度已记录";
-  const guidance = completed ? "验收、发运和收货已记录，可随时查看交付记录。"
-    : showPlanning ? previewAssignment ? "请核对验收、发运及预计到货时间。" : undefined
-    : actualModal ? "请核对实际时间与结果，再保存本次记录。"
-    : awaitingRecovery && nextMilestone === "inspection" ? "比较视频验收和改期方案，核对对到货时间的影响。"
-    : failed ? "请先处理已记录的问题，再记录新的结果。"
-    : nextMilestone ? "实际结果发生后再记录。本批的计划与记录可在下方查看。"
-    : allReleasesSuccessful ? "已记录全部交付里程碑，请核对后完成交付。" : "请切换到尚未完成的批次，继续记录。";
+  const viewHeading = completed ? undefined : actualModal ? `记录${milestoneTitle(actualModal)}结果` : showPlanning ? "交付安排" : undefined;
   return <section aria-label="交付工作区">
-      <header className={styles.header}>
-        <div><h2>{title}</h2>{guidance && <p>{guidance}</p>}</div>
-
-      </header>
+      {viewHeading && <header className={styles.header}>
+        <div><h2>{viewHeading}</h2>
+          {actualModal ? <p>请核对实际时间与结果，再保存本次记录。</p>
+            : previewAssignment ? <p>请核对验收、发运及预计到货时间。</p> : null}
+        </div>
+      </header>}
       {hasDeliveryTabs ? <>
         <div className={styles.deliveryTabs} role="tablist" aria-label="交付视图">
           {DELIVERY_TABS.map((tab, index) => <button key={tab} type="button" role="tab"

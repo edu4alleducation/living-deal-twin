@@ -1027,7 +1027,7 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   let decided = false;
   const receipt = { at: current.slot.start, actor: dealId, text: "已记录买方同意" };
   const record = () => !reported ? { ...order.record, disruption: null } : { ...order.record, disruption: {
-    slot: current.slot, reported: receipt, research_status: "ready",
+    slot: current.slot, reported: { ...receipt, text: "买方验收员无法按原定时间到场。请比较可行的方案。" }, research_status: "ready",
     buyer: decided ? receipt : undefined,
     leads: [{ url: source, title: "工业设备视频见证", action: "核对视频见证条件", technique: "video" }],
   } };
@@ -1069,9 +1069,20 @@ test("delivery action opens sourced recovery inline and the decision appears in 
   await page.getByRole("button", { name: /^(打开交付|查看交付安排)$/ }).click();
   const drawer = page.getByRole("dialog", { name: "商机详情" });
   await expect(drawer.getByRole("button", { name: "让知球协助" })).toHaveCount(0);
-  await drawer.getByText("处理变更", { exact: true }).click();
-  await drawer.getByRole("button", { name: "买方验收员无法按原定时间到场" }).click();
-  await expect(drawer.getByRole("heading", { name: "比较方案" })).toBeVisible();
+  const timeline = drawer.getByRole("region", { name: "交付进度", exact: true });
+  await expect(timeline.getByRole("button", { name: "记录验收结果" })).toBeVisible();
+  await timeline.getByRole("button", { name: "处理变更", exact: true }).click();
+  await timeline.getByRole("button", { name: "买方验收员无法按原定时间到场" }).click();
+  await expect(timeline.getByRole("heading", { name: "比较方案" })).toBeVisible();
+  await expect(drawer.getByRole("button", { name: "处理变更", exact: true })).toHaveCount(0);
+  await expect(timeline.getByText("买方验收员无法按原定时间到场", { exact: true })).toBeVisible();
+  await timeline.getByRole("button", { name: /^验收，/ }).click();
+  await expect(timeline.getByRole("button", { name: "编辑", exact: true })).toBeVisible();
+  await expect(timeline.getByText("请比较可行的方案。", { exact: false })).toHaveCount(0);
+  await timeline.getByRole("button", { name: /^验收，/ }).click();
+  await timeline.getByRole("button", { name: "收起方案" }).click();
+  await expect(timeline.getByRole("heading", { name: "比较方案" })).toHaveCount(0);
+  await timeline.getByRole("button", { name: "查看并选择方案" }).click();
   await drawer.getByText("知乎调研建议", { exact: true }).click();
   const lead = drawer.getByRole("link", { name: /知乎.*工业设备视频见证/ });
   await expect(lead).toHaveAttribute("href", source);
