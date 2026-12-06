@@ -4319,6 +4319,13 @@ export interface components {
             /** Ready */
             ready: boolean;
         };
+        /** InitialInspectionConflict */
+        InitialInspectionConflict: {
+            occupied: components["schemas"]["TestSlot"];
+            /** Occupied By */
+            occupied_by: string;
+            requested: components["schemas"]["TestSlot"];
+        };
         /** InspectionChecklist */
         InspectionChecklist: {
             /** Items */
@@ -5741,6 +5748,7 @@ export interface components {
         SharedSchedule: {
             /** Available Slots */
             available_slots?: components["schemas"]["TestSlot"][] | null;
+            initial_inspection_conflict?: components["schemas"]["InitialInspectionConflict"] | null;
             /** Orders */
             orders: components["schemas"]["ScheduledOrder"][];
             /** Slots */

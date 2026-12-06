@@ -1199,6 +1199,25 @@
   grid-template-columns: repeat(7, minmax(0, 1fr));
 }
 
+.planCalendarOccupied,
+.planCalendarProposed {
+  display: grid;
+  gap: .2rem;
+  padding: .45rem .5rem;
+  border: 1px solid #b9904b66;
+  border-radius: .4rem;
+  background: #b9904b1a;
+  color: #f3d69d;
+  font-size: .75rem;
+  overflow-wrap: anywhere;
+}
+
+.planCalendarProposed {
+  border-color: #79bd9c66;
+  background: #79bd9c1a;
+  color: #b5e6cc;
+}
+
 .recoveryDay {
   min-height: 6rem;
   border-inline-end: 1px solid #354d63;

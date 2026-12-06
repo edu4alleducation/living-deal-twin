@@ -919,8 +919,8 @@ function recoveryReason(reason: Schemas["RecoveryWindow"]["unavailable_reason"])
   }
 }
 
-export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectCurrent, onUpdate, readOnly = false, compact = false, allowReschedule = false }: {
-  schedule: Schedule; dealId: string; releaseNumber?: number | null; onSelectCurrent: () => void; onUpdate: (value: Schedule) => void; readOnly?: boolean; compact?: boolean; allowReschedule?: boolean;
+export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectCurrent, onUpdate, readOnly = false, compact = false, allowReschedule = false, planning = false }: {
+  schedule: Schedule; dealId: string; releaseNumber?: number | null; onSelectCurrent?: () => void; onUpdate?: (value: Schedule) => void; readOnly?: boolean; compact?: boolean; allowReschedule?: boolean; planning?: boolean;
 }) {
   const { session } = useSession();
   const [view, setView] = useState<"keep" | "move">();
@@ -936,7 +936,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
   const disruption = focus?.record.disruption;
   const canKeep = Boolean(original && !focus?.infeasible_slot);
   const mode = canKeep ? view ?? (disruption ? "keep" : "move") : "move";
-  const canWrite = !readOnly && Boolean(session?.capabilities.includes("deal_write"));
+  const canWrite = !planning && !readOnly && Boolean(session?.capabilities.includes("deal_write"));
   const canMove = Boolean(disruption || focus?.infeasible_slot || (original && (releaseNumber || allowReschedule)));
   const windows = focus?.recovery_windows ?? [];
   const candidates = windows.flatMap(window => window.assignment && !window.occupied_by
@@ -945,14 +945,20 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
     .sort((a, b) => compareRecoveryPlans(a.assignment, b.assignment));
   const target = candidates.find(window => window.slot.start === targetStart) ?? candidates[0];
   const preview = mode === "keep" ? original : target?.assignment;
-  const visibleSlots = calendarWindows(schedule, windows.map(window => window.slot));
+  const conflict = planning ? schedule.initial_inspection_conflict : undefined;
+  const requestedStart = conflict ? Date.parse(conflict.requested.start) : undefined;
+  const occupiedStart = conflict ? Date.parse(conflict.occupied.start) : undefined;
+  const sharedStart = conflict && requestedStart === occupiedStart;
+  const sameWindow = sharedStart && Date.parse(conflict.requested.end) === Date.parse(conflict.occupied.end);
+  const visibleSlots = calendarWindows(schedule, conflict ? [conflict.requested, conflict.occupied] : windows.map(window => window.slot));
   const slotDays = [...new Set(visibleSlots.map(slot => benchDay.format(new Date(slot.start))))].sort();
   const occupied = reservedOrdersByStart(schedule);
   const today = benchDay.format(new Date());
-  const anchorStart = preview?.slot.start ?? currentSlot?.start;
+  const anchorStart = conflict?.requested.start ?? preview?.slot.start ?? currentSlot?.start;
   const anchorDay = anchorStart ? benchDay.format(new Date(anchorStart)) : slotDays[0] ?? today;
   const page = calendarPage?.anchor === anchorDay ? calendarPage : undefined;
   const displayedWeek = page?.week ?? weekOf(anchorDay);
+  const highlightedDay = page?.highlightedDay ?? (planning && !page ? anchorDay : undefined);
   const endOfWeek = shiftDay(displayedWeek, 6);
   const nextScheduledDay = slotDays.find(day => day > endOfWeek);
 
@@ -968,7 +974,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
     const day = highlighted.getBoundingClientRect();
     if (day.left < bounds.left) scroller.scrollLeft += day.left - bounds.left;
     if (day.right > bounds.right) scroller.scrollLeft += day.right - bounds.right;
-  }, [displayedWeek, page?.highlightedDay]);
+  }, [displayedWeek, highlightedDay]);
 
   function showWeek(week: string, highlightedDay?: string) {
     setCalendarPage({ anchor: anchorDay, week, highlightedDay });
@@ -977,7 +983,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
   async function confirmChoice() {
     if (!canWrite || !focus || !currentSlot || busy) return;
     if (mode === "keep" && !disruption) {
-      onSelectCurrent();
+      onSelectCurrent?.();
       return;
     }
     if (mode === "move" && (!canMove || !target)) return;
@@ -992,7 +998,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
         new_start: mode === "move" ? target.slot.start : null,
         release_number: releaseNumber ?? undefined,
       });
-      onUpdate(updated);
+      onUpdate?.(updated);
       setView("keep");
       setTargetStart("");
       setNotice(mode === "keep" ? "已保留原排程。" : "验收时间已调整。");
@@ -1007,7 +1013,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
     const day = date.toISOString().slice(0, 10);
     const slots = visibleSlots.filter(slot => benchDay.format(new Date(slot.start)) === day);
     return <section key={day} className={`${styles.recoveryDay} ${styles.sharedCalendarDay} ${day === today ? styles.sharedCalendarToday : ""}`}
-      aria-label={dayName.format(date)} data-highlighted={page?.highlightedDay === day || undefined}>
+      aria-label={dayName.format(date)} data-highlighted={highlightedDay === day || undefined}>
       <h3 className="border-b border-teal-200/20 bg-teal-200/[.04] px-1 py-2 text-center text-xs font-semibold text-white sm:text-sm">{dayName.format(date)}</h3>
       <div className="space-y-2 break-words p-2">
         {slots.map(slot => {
@@ -1015,6 +1021,17 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
           const time = benchTime.format(new Date(slot.start));
           const window = windows.find(item => Date.parse(item.slot.start) === start);
           const otherOrder = occupied.get(start);
+          if (planning && original && start === Date.parse(original.slot.start)) return <p key={slot.start} className={styles.planCalendarProposed}>
+            <strong>建议验收</strong><span>{time}–{benchTime.format(new Date(original.test_end))}</span>
+          </p>;
+          if (conflict && start === occupiedStart) return <p key={slot.start} className={styles.planCalendarOccupied}>
+            {sharedStart && !sameWindow && <span>原拟验收 {time}–{benchTime.format(new Date(conflict.requested.end))}</span>}
+            <strong>{sameWindow ? "原拟验收 · 已占用" : "已占用"}</strong>
+            <span>{time}–{benchTime.format(new Date(conflict.occupied.end))}</span><span>{conflict.occupied_by}</span>
+          </p>;
+          if (conflict && start === requestedStart) return <p key={slot.start} className={styles.planCalendarOccupied}>
+            <strong>原拟验收 · 冲突</strong><span>{time}–{benchTime.format(new Date(conflict.requested.end))}</span>
+          </p>;
           if (start === Date.parse(currentSlot?.start ?? "")) return <p key={slot.start} className="rounded-lg border border-dashed border-sky-300/40 px-2 py-2 text-xs">
             {time} · {canKeep ? "原排程" : "原时段不可用"}
           </p>;
@@ -1037,6 +1054,25 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
       </div>
     </section>;
   }
+
+  const calendar = <section className={styles.recoveryCalendar} aria-label="验收日历">
+    <div className={styles.recoveryCalendarHeader}>
+      <h3>验收日历{planning && <small className="ml-2 font-normal text-slate-300">北京时间</small>}</h3>
+      <div className={styles.recoveryCalendarControls} aria-label="按周查看" role="group">
+        <button type="button" aria-label="上一周" onClick={() => showWeek(shiftDay(displayedWeek, -7))}><Icon name="chevron" size={16} /></button>
+        <span className={styles.weekRange} aria-live="polite">{displayedWeek} 至 {endOfWeek.slice(5)}</span>
+        <button type="button" aria-label="下一周" onClick={() => showWeek(shiftDay(displayedWeek, 7))}><Icon name="chevron" size={16} /></button>
+      </div>
+      {(!planning || nextScheduledDay) && <Button type="button" tone="quiet" disabled={!nextScheduledDay}
+        onClick={() => { if (nextScheduledDay) showWeek(weekOf(nextScheduledDay), nextScheduledDay); }}>
+        跳到下个有排程的日期
+      </Button>}
+    </div>
+    <div ref={calendarScroll} className={styles.recoveryCalendarScroll} tabIndex={0} role="group" aria-label="验收时段">
+      <div className={styles.recoveryCalendarGrid}>{datesForWeek(displayedWeek).map(renderCalendarDay)}</div>
+    </div>
+  </section>;
+  if (planning) return calendar;
 
   return <section id="shared-bench-calendar" aria-labelledby="shared-bench-heading" className={compact ? styles.recoveryPanel : `${styles.workspace} glass-panel rounded-2xl p-4 sm:p-6`}>
     <header className="mb-4 flex flex-wrap items-center gap-3">
@@ -1061,21 +1097,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
       {notice && <p className="text-sm text-emerald-200" role="status">{notice}</p>}
       {error && <p className="text-sm text-rose-200" role="alert">{error}</p>}
     </div>
-    <section className={styles.recoveryCalendar} aria-label="验收日历">
-      <div className={styles.recoveryCalendarHeader}>
-        <h3>验收日历</h3>
-        <div className={styles.recoveryCalendarControls} aria-label="按周查看" role="group">
-          <button type="button" aria-label="上一周" onClick={() => showWeek(shiftDay(displayedWeek, -7))}><Icon name="chevron" size={16} /></button>
-          <span className={styles.weekRange} aria-live="polite">{displayedWeek} 至 {endOfWeek.slice(5)}</span>
-          <button type="button" aria-label="下一周" onClick={() => showWeek(shiftDay(displayedWeek, 7))}><Icon name="chevron" size={16} /></button>
-        </div>
-        <Button type="button" tone="quiet" disabled={!nextScheduledDay}
-          onClick={() => { if (nextScheduledDay) showWeek(weekOf(nextScheduledDay), nextScheduledDay); }}>跳到下个有排程的日期</Button>
-      </div>
-      <div ref={calendarScroll} className={styles.recoveryCalendarScroll} tabIndex={0} role="group" aria-label="验收时段">
-        <div className={styles.recoveryCalendarGrid}>{datesForWeek(displayedWeek).map(renderCalendarDay)}</div>
-      </div>
-    </section>
+    {calendar}
   </section>;
 }
 

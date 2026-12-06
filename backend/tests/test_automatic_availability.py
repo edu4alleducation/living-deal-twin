@@ -1,9 +1,11 @@
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from app.api import delivery as delivery_api
-from app.db.models import Workspace
+from app.auth import Identity
+from app.db.models import Deal, Workspace
 from app.seed import DEMO_WORKSPACE_ID
-from app.services import delivery
+from app.services import delivery, workspace_chat_actions
 from tests.test_delivery_receipt_verification import ROUTE, start_order
 from tests.test_feishu import webhooks
 
@@ -12,6 +14,65 @@ __all__ = ["webhooks"]
 
 def at(day, hour, minute=0):
     return datetime.fromisoformat(f"2026-12-{day:02}T{hour:02}:{minute:02}:00+08:00")
+
+
+def test_initial_schedule_explains_an_occupied_bench_before_confirmation(webhooks, monkeypatch):
+    client, _, _, _, sessions = webhooks
+    monkeypatch.setattr(delivery, "utc_now", lambda: at(2, 8))
+    monkeypatch.setattr(delivery_api, "utc_now", lambda: at(2, 8))
+    monkeypatch.setattr(delivery, "quote_checks", lambda *args, **kwargs: ([], []))
+    monkeypatch.setattr(delivery, "_screening_checks", lambda *args, **kwargs: ({}, [], {}))
+    with sessions.begin() as db:
+        deal = start_order(db)
+        db.get(Workspace, DEMO_WORKSPACE_ID).test_slots = []
+        receipt = delivery.Receipt(actor=deal.created_by, at=at(2, 8))
+        other_id = uuid4()
+        db.add(Deal(
+            id=other_id, workspace_id=deal.workspace_id,
+            manufacturer_company_id=deal.manufacturer_company_id, created_by=deal.created_by,
+            title="Le Havre", commercial_stage="won", delivery=delivery.DeliveryRecord(
+                order=receipt, automatic_from=receipt.at,
+                inputs=delivery.DeliveryInputs(
+                    ready_at=at(2, 9), due_at=at(3, 17), test_minutes=120, release_minutes=30,
+                    freight=[delivery.Freight(label="truck", cutoff=at(2, 11, 30), departure=at(2, 12), arrival=at(3, 15))],
+                ),
+            ).model_dump(mode="json"),
+        ))
+        deal_id, revision = deal.id, deal.revision
+
+    body = {"base_revision": revision, "inputs": delivery.DeliveryInputs(
+        ready_at=at(2, 9), due_at=at(3, 17), test_minutes=120, release_minutes=30,
+        buyer_available_from=at(2, 9), buyer_available_until=at(2, 16),
+        freight=[delivery.Freight(label="truck", cutoff=at(2, 14), departure=at(2, 15), arrival=at(3, 16))],
+    ).model_dump(mode="json")}
+    preview = client.post(f"{ROUTE}/preview", json=body)
+    assert preview.status_code == 200, preview.text
+    result = preview.json()
+    assert result["initial_inspection_conflict"]["occupied_by"] == "Le Havre"
+    suggested = next(order for order in result["orders"] if order["deal_id"] == str(deal_id))
+    assert datetime.fromisoformat(suggested["assignment"]["slot"]["start"]) == at(2, 11, 30)
+    assert suggested["assignment"]["lateness_seconds"] == 0
+    assert client.get(ROUTE).json()["record"]["inputs"] is None
+    with sessions() as db:
+        deal = db.get(Deal, deal_id)
+        workspace = db.get(Workspace, deal.workspace_id)
+        actor = Identity(deal.created_by, workspace.id, "owner", "local-test")
+        reply, _ = workspace_chat_actions.prepare(
+            db, actor, workspace, deal, "预览交付安排",
+            workspace_chat_actions.WorkspaceActionIntent(kind="delivery_plan", delivery_inputs=body["inputs"]),
+        )
+        assert "Le Havre" in reply
+        assert "间隔 30 分钟" in reply
+        assert "建议安排（北京时间）：验收 2026-12-02 11:30" in reply
+
+    confirmed = client.put(ROUTE, json=body)
+    assert confirmed.status_code == 200, confirmed.text
+    assert confirmed.json()["record"]["last_assignment"] == suggested["assignment"]
+    assert confirmed.json()["record"]["disruption"] is None
+    assert confirmed.json()["record"]["reschedules"] == []
+    scheduled = client.get("/api/v1/delivery/schedule").json()["orders"]
+    other = next(order for order in scheduled if order["deal_id"] == str(other_id))
+    assert datetime.fromisoformat(other["assignment"]["slot"]["start"]) == at(2, 9)
 
 
 def test_shared_bench_schedules_two_releases_and_keeps_a_confirmed_window_on_closure(webhooks, monkeypatch):

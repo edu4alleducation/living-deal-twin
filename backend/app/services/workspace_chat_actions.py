@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import UTC, date, datetime, timedelta
+from datetime import date, datetime, timedelta
 from hashlib import sha256
 from typing import Literal
 from uuid import UUID
@@ -477,8 +477,9 @@ def _delivery_plan_preview(
     before = delivery.schedule(db, workspace)
     record = delivery.record_for(deal).model_copy(deep=True)
     plan = delivery.release_plan(record, release_number)
+    initial = plan.last_assignment is None
     plan.inputs = inputs
-    now = datetime.now(UTC)
+    now = delivery.utc_now()
     proposed_at = (
         preview_at
         if preview_at and now - timedelta(minutes=10) <= preview_at <= now
@@ -486,6 +487,10 @@ def _delivery_plan_preview(
     )
     plan.automatic_from = plan.automatic_from or proposed_at
     proposed = delivery.schedule(db, workspace, override=(deal.id, record))
+    if initial:
+        proposed.initial_inspection_conflict = delivery.initial_inspection_conflict(
+            proposed, deal.id, release_number,
+        )
     previous = {order.key: order for order in before.orders}
     changes: list[dict] = []
     for order in proposed.orders:
@@ -669,7 +674,24 @@ def prepare(
                  if order.key == (row.id, release_number)),
                 None,
             )
-            values.append(f"本订单：{_slot_summary(current)}")
+            if conflict := proposed.initial_inspection_conflict:
+                values.append(
+                    f"买方首个可验收时段 {_beijing_time(conflict.requested.start)} 与"
+                    f"「{conflict.occupied_by}」的已排时段"
+                    f"（{_beijing_time(conflict.occupied.start)} 至 {_beijing_time(conflict.occupied.end)}）"
+                    f"冲突。验收台要求间隔 {proposed.working_hours.gap_minutes} 分钟。"
+                )
+                if current and (assignment := current.assignment):
+                    values.append(
+                        f"建议安排（北京时间）：验收 {_beijing_time(assignment.slot.start)} 至 "
+                        f"{_beijing_time(assignment.test_end)}，计划发运 {_beijing_time(assignment.freight.departure)}，"
+                        f"预计到货 {_beijing_time(assignment.freight.arrival)}。"
+                    )
+                else:
+                    values.append("当前条件下暂无可行排程，请先调整买方可验收时段或运输条件。")
+                    raise APIError(422, "action_needs_details", "\n".join(values))
+            else:
+                values.append(f"本订单：{_slot_summary(current)}")
             affected = [change for change in changes if change["deal_id"] != str(row.id)]
             if affected:
                 values.append("受影响订单：")

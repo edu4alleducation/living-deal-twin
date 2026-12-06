@@ -810,7 +810,7 @@ def verify_pce_trade(replay, chat, deal_id):
     return {"verified": sorted(expected), "remaining_quote_checks": state["blockers"]}
 
 
-def verify_pce_schedule(replay, chat, deal_id):
+def verify_pce_schedule(replay, deal_id):
     route = f"{PREFIX}/deals/{deal_id}/delivery"
     state = replay.request("GET", route)
     if state["blockers"]:
@@ -831,7 +831,7 @@ def verify_pce_schedule(replay, chat, deal_id):
         raise RuntimeError("PCE buyer acceptance did not advance to scheduling.")
     return {
         "phase": state["phase"], "buyer_confirmation": source,
-        **verify_pce_collision(replay, chat, deal_id, pce_receipt_date(replay)),
+        **verify_pce_collision(replay, deal_id, pce_receipt_date(replay)),
     }
 
 
@@ -922,7 +922,7 @@ def seed_pce_bench_booking(replay, occupied):
         ).model_dump(mode="json")
 
 
-def verify_pce_collision(replay, chat, deal_id, receipt_date):
+def verify_pce_collision(replay, deal_id, receipt_date):
     from le_havre_gated_replay import TITLE
 
     schedule_url = f"{PREFIX}/delivery/schedule"
@@ -932,109 +932,60 @@ def verify_pce_collision(replay, chat, deal_id, receipt_date):
     zone = ZoneInfo(policy["timezone"])
     opening, closing = (time.fromisoformat(policy[key]) for key in ("starts_at", "ends_at"))
     today = datetime.now(zone).date()
-    bench_gap = timedelta(minutes=policy.get("gap_minutes", 30))
-    if datetime.combine(today, closing) - datetime.combine(today, opening) < timedelta(hours=4) + bench_gap:
-        raise RuntimeError("Choose a workday with enough time for both inspections and the bench gap.")
-    workdays = (
-        today + timedelta(days=offset) for offset in range(1, 31)
-        if (today + timedelta(days=offset)).weekday() in policy["weekdays"]
-        and (today + timedelta(days=offset)).isoformat() not in schedule["unavailable_days"]
-    )
-    day, next_day = next(workdays), next(workdays)
-    # PCE becomes ready for the final four hours of the working day.
-    # The last two hours belong to the seeded Le Havre order.
-    occupied = datetime.combine(day, closing, zone) - timedelta(hours=2)
-    original = occupied - timedelta(hours=2) - bench_gap
-    later = datetime.combine(next_day, opening, zone)
-    replay_arrival = datetime.combine(receipt_date, time(12), ZoneInfo("Europe/Berlin"))
-    arrival = max(later + timedelta(hours=5), replay_arrival)
+    gap = timedelta(minutes=policy["gap_minutes"])
+    workdays = (today + timedelta(days=offset) for offset in range(1, 31))
+    day = next(day for day in workdays if day.weekday() in policy["weekdays"]
+               and day.isoformat() not in schedule["unavailable_days"])
+    occupied = datetime.combine(day, opening, zone)
+    alternative = occupied + timedelta(hours=2) + gap
+    cutoff = alternative + timedelta(hours=2, minutes=30)
+    if alternative + timedelta(hours=2) > datetime.combine(day, closing, zone):
+        raise RuntimeError("The demo needs a bench day long enough for two inspections and the required gap.")
+    arrival = datetime.combine(receipt_date, time(12), ZoneInfo("Europe/Berlin"))
+    if arrival <= cutoff + timedelta(hours=1):
+        raise RuntimeError("Choose a receipt date after the demo's dispatch.")
     seed_pce_bench_booking(replay, occupied)
 
-    def scheduled():
-        return replay.request("GET", schedule_url)["orders"]
+    def find_order(orders, **fields):
+        return next(order for order in orders if all(order[key] == value for key, value in fields.items()))
 
-    other = next(row for row in scheduled() if row["title"] == TITLE)
+    before = replay.request("GET", schedule_url)["orders"]
+    other = find_order(before, title=TITLE)
     if datetime.fromisoformat(other["assignment"]["slot"]["start"]) != occupied:
-        raise RuntimeError("The Le Havre order did not reserve the buyer’s preferred time.")
+        raise RuntimeError("Le Havre must already hold the buyer's first inspection slot.")
     state = replay.request("GET", delivery_url)
-    replay.request("PUT", delivery_url, json={
+    body = {
         "base_revision": state["revision"],
         "inputs": {
-            "ready_at": original.isoformat(), "due_at": arrival.isoformat(),
+            "ready_at": occupied.isoformat(), "due_at": arrival.isoformat(),
+            "buyer_available_from": occupied.isoformat(),
+            "buyer_available_until": datetime.combine(day, closing, zone).isoformat(),
             "test_minutes": 120, "release_minutes": 30, "buyer_timezone": "Europe/Berlin",
             "freight": [{
-                "label": label, "cutoff": (start + timedelta(hours=3)).isoformat(),
-                "departure": (start + timedelta(hours=4)).isoformat(), "arrival": eta.isoformat(),
-            } for label, start, eta in (
-                ("优先班次", original, arrival), ("次班", later, arrival + timedelta(days=1)),
-            )],
+                "label": "优先班次", "cutoff": cutoff.isoformat(),
+                "departure": (cutoff + timedelta(hours=1)).isoformat(), "arrival": arrival.isoformat(),
+            }],
         },
-    })
-    order = next(row for row in scheduled() if row["deal_id"] == deal_id)
-    assignment = order["assignment"]
-    if not assignment or assignment["mode"] != "onsite" or datetime.fromisoformat(assignment["slot"]["start"]) != original:
-        raise RuntimeError("PCE did not receive the original on-time on-site reservation.")
-    preferred = occupied.astimezone(ZoneInfo("Asia/Shanghai"))
-    answer = replay.message(
-        chat, action="report_delay",
-        text=f"买方验收员无法按原时段到场，到货期限不变。买方首选改到 {preferred:%Y-%m-%d %H:%M}（北京时间）。",
-    )
-    order = next(row for row in scheduled() if row["deal_id"] == deal_id)
-    collision = next((row for row in order["recovery_windows"] if row["occupied_by"] == TITLE
-                      and datetime.fromisoformat(row["slot"]["start"]) == occupied), None)
-    same_day = [
-        row for row in order["recovery_windows"]
-        if row["assignment"] and datetime.fromisoformat(row["slot"]["start"]).astimezone(zone).date() == day
-    ]
-    fallback = next((row["assignment"] for row in order["recovery_windows"] if row["assignment"]
-                     and datetime.fromisoformat(row["slot"]["start"]) == later), None)
-    if not collision or same_day or not fallback or fallback["lateness_seconds"] != 86400:
-        raise RuntimeError("The expected Le Havre conflict and one-day-late on-site alternative did not persist.")
-    sections = " ".join(row["text"] for row in answer["details"].get("sections", []))
-    if TITLE not in sections or "买方首选" not in sections or "当天没有其他" not in sections:
-        raise RuntimeError(f"The chat did not explain the reservation and the full bench day: {sections}")
-    if order["recommended_recovery"] != "video":
-        raise RuntimeError("The original video inspection should preserve on-time arrival.")
-    denied = replay.client.post(f"{delivery_url}/recovery", json={
-        "base_revision": order["revision"], "decision": "reschedule",
-        "current_start": order["assignment"]["slot"]["start"], "new_start": occupied.isoformat(),
-    })
-    if denied.status_code != 409 or denied.json()["error"]["code"] != "feishu_delivery_window_taken":
-        raise RuntimeError("The recovery API did not reject the occupied inspection window.")
-    for decision in ("buyer", "qa_time", "qa_video"):
-        choice = next(
-            (
-                item
-                for item in answer["details"].get("choices", [])
-                if item["kind"] == "delivery" and item["decision"] == decision
-            ),
-            None,
-        )
-        if choice is None or choice["base_revision"] != order["revision"]:
-            raise RuntimeError(f"No current website button for {decision}.")
-        body = {key: choice[key] for key in ("base_revision", "decision", "current_start")}
-        if choice.get("new_start"):
-            body["new_start"] = choice["new_start"]
-        updated = replay.request(
-            "POST",
-            f"{delivery_url}/recovery",
-            json=body,
-        )
-        order = next(row for row in updated["orders"] if row["deal_id"] == deal_id)
-        answer = next(
-            row
-            for row in reversed(replay.chat_feed(chat)["items"])
-            if row["role"] == "assistant" and not row["pending"]
-        )
-    assignment = order.get("assignment")
-    if not assignment or assignment["mode"] != "remote":
-        raise RuntimeError("Buyer and QA confirmations did not produce the video assignment.")
-    if any(item.get("kind") == "delivery" for item in answer["details"].get("choices", [])):
-        raise RuntimeError("The confirmed chat still offered old recovery decisions.")
-    return {
-        "assignment": assignment, "occupied_by": TITLE, "occupied_window": collision["slot"],
-        "onsite_alternative": fallback, "explanation": sections,
     }
+    preview = replay.request("POST", f"{delivery_url}/preview", json=body)
+    conflict = preview.get("initial_inspection_conflict")
+    assignment = find_order(preview["orders"], deal_id=deal_id)["assignment"]
+    if not conflict or conflict["occupied_by"] != TITLE:
+        raise RuntimeError("The initial preview did not explain the existing Le Havre booking.")
+    if not assignment or assignment["mode"] != "onsite" or assignment["lateness_seconds"] or (
+        datetime.fromisoformat(assignment["slot"]["start"]) != alternative
+    ):
+        raise RuntimeError("The preview did not suggest the next on-time slot after the bench gap.")
+    if replay.request("GET", delivery_url) != state:
+        raise RuntimeError("The preview saved a change before confirmation.")
+    replay.request("PUT", delivery_url, json=body)
+    confirmed = replay.request("GET", schedule_url)["orders"]
+    pce = find_order(confirmed, deal_id=deal_id)
+    if pce["assignment"] != assignment or find_order(confirmed, title=TITLE)["assignment"] != other["assignment"]:
+        raise RuntimeError("Confirming changed the proposed arrangement or the existing Le Havre booking.")
+    if pce["record"]["disruption"] or pce["record"]["reschedules"]:
+        raise RuntimeError("Initial scheduling must not create a delivery change.")
+    return {"assignment": assignment, "initial_inspection_conflict": conflict}
 
 
 def verify_inspection_collision(replay, chat, deal_id, reference):
@@ -1333,7 +1284,7 @@ def validate_followup(replay, entry, checks):
         record_check(checks, "pce_live_eori_and_shipment_evidence", verify_pce_trade, replay, chat, deal_id)
         record_check(checks, "pce_screening_and_owner_review", verify_pce_screening, replay, deal_id)
         record_check(checks, "pce_news_coverage_and_retry", verify_pce_news, replay, chat, deal_id)
-        record_check(checks, "pce_buyer_acceptance_and_scheduling", verify_pce_schedule, replay, chat, deal_id)
+        record_check(checks, "pce_buyer_acceptance_and_scheduling", verify_pce_schedule, replay, deal_id)
         record_check(checks, "pce_delivery_receipt", verify_pce_receipt, replay, deal_id)
         return "pce_happy_path"
 

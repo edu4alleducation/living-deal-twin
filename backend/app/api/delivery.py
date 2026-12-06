@@ -669,9 +669,15 @@ def preview_delivery(
             })
     now = utc_now()
     proposed_at = body.preview_at if body.preview_at and now - timedelta(minutes=10) <= body.preview_at <= now else now
+    initial = plan.last_assignment is None
     plan.inputs = body.inputs
     plan.automatic_from = plan.automatic_from or proposed_at
-    return delivery.schedule(db, workspace, override=(case.id, record))
+    proposed = delivery.schedule(db, workspace, override=(case.id, record))
+    if initial:
+        proposed.initial_inspection_conflict = delivery.initial_inspection_conflict(
+            proposed, case.id, body.release_number,
+        )
+    return proposed
 
 
 @router.put("/deals/{deal_id}/delivery", response_model=delivery.DeliveryCase)

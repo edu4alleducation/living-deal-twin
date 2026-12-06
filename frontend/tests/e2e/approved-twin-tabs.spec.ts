@@ -244,19 +244,42 @@ test("stage edits preserve the selected freight option and keep other options", 
   await expect(modal).not.toContainText("实际时间");
 });
 
-test("new orders preview without writing until the arrangement is confirmed", async ({ page }) => {
+test("new orders explain a scheduling conflict before the arrangement is confirmed", async ({ page }) => {
   const { delivery, order } = await scenario(page, "delivery", true);
   delivery.record.inputs = null; delivery.record.disruption = null; order.assignment = null;
   let writes = 0;
   let previews = 0;
-  await page.route(`**/delivery/preview`, route => { previews += 1; return route.fulfill({ json: { slots: [original], orders: [{ ...order, assignment: { slot: original, test_end: original.end, freight, mode: "onsite", lateness_seconds: 0 } }] } }); });
+  const alternate = { label: "共享验收台", start: at(3, "11:30"), end: at(3, "13:30") };
+  const assignment = {
+    slot: alternate, test_end: alternate.end, freight: { ...freight, cutoff: at(3, "14:00") },
+    mode: "onsite" as const, lateness_seconds: 0,
+  };
+  await page.route("**/delivery/preview", route => {
+    previews += 1;
+    return route.fulfill({ json: {
+      slots: [original],
+      orders: [{ ...order, assignment }],
+      working_hours: { gap_minutes: 30 },
+      initial_inspection_conflict: { requested: original, occupied: original, occupied_by: "Le Havre" },
+    } });
+  });
   await page.route(url => url.pathname === `/api/v1/deals/${dealId}/delivery`, route => {
-    if (route.request().method() === "PUT") { writes += 1; delivery.record.inputs = route.request().postDataJSON().inputs; delivery.revision += 1; order.assignment = { slot: original, test_end: original.end, freight, mode: "onsite", lateness_seconds: 0 }; }
+    if (route.request().method() === "PUT") { writes += 1; delivery.record.inputs = route.request().postDataJSON().inputs; delivery.revision += 1; order.assignment = assignment; }
     return route.fulfill({ json: delivery });
   });
   await page.goto(`/twins/${dealId}?view=delivery`);
-  for (const [label,value] of [["买方到货期限","2026-12-06T17:00"],["预计运输时长","48"],["我方最早可验收","2026-12-03T09:00"],["验收时长","120"],["买方可验收开始","2026-12-03T09:00"],["买方可验收结束","2026-12-03T13:00"]]) await page.getByLabel(label).fill(value);
+  const timeline = page.getByRole("group", { name: "交付里程碑" });
+  await expect(timeline).toContainText(/验收.*发运.*到货/);
+  for (const [label,value] of [["买方到货期限","2026-12-06T17:00"],["预计运输时长","48"],["我方最早可验收","2026-12-03T09:00"],["验收时长","120"],["买方可验收开始","2026-12-03T09:00"],["买方可验收结束","2026-12-03T14:00"]]) await page.getByLabel(label).fill(value);
   await page.getByRole("button", { name: "预览安排", exact: true }).click();
+  const proposal = page.getByRole("region", { name: "安排预览" });
+  await expect(proposal).toContainText("间隔 30 分钟");
+  const calendar = proposal.getByRole("region", { name: "验收日历" });
+  await expect(calendar.getByText("原拟验收 · 已占用", { exact: true }).locator("..")).toContainText("09:00–11:00");
+  await expect(calendar.getByText("原拟验收 · 已占用", { exact: true }).locator("..")).toContainText("Le Havre");
+  await expect(calendar).toContainText("建议验收");
+  await expect(calendar.getByRole("group", { name: "验收时段" }).getByRole("region")).toHaveCount(7);
+  await expect(timeline).toContainText("11:30");
   await expect(page.getByRole("button", { name: "确认安排", exact: true })).toBeEnabled();
   expect(previews).toBe(1); expect(writes).toBe(0);
   await page.getByRole("button", { name: "确认安排", exact: true }).click();

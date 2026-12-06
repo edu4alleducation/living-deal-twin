@@ -26,7 +26,7 @@ REGISTRY = "https://ec.europa.eu/taxation_customs/dds2/eos/eori_validation.jsp?L
 CASE = "PCE-2612"
 RADIO_MODEL = "AWK-1137C-EU"
 RADIO_SOURCE = "https://www.moxa.com/en/products/industrial-network-infrastructure/wireless-ap-bridge-client/wlan-ap-bridge-client/awk-1137c-series"
-DEMO_RECEIPT_DATE = date(2026, 12, 29)
+DEMO_RECEIPT_DATE = date(2026, 12, 31)
 NOTICE = "Internal review copy. Not for filing."
 CATALOGUE = Path(__file__).resolve().parents[1] / "backend/app/data/compliance-baseline.json"
 
@@ -92,9 +92,8 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
         *((("Buyer scheduling requirements", (
             "Times are shown in Beijing time (UTC+08:00). The buyer's local time zone is Europe/Berlin.",
             table(("Scheduling field", "Value"), (
-                ("Buyer available for factory inspection", "2026-12-28 15:00 to 16:30"),
-                ("Backup buyer inspection window", "2026-12-29 15:00 to 16:30"),
-                ("Buyer delivery deadline", "2026-12-30 17:00"),
+                ("Buyer available for factory inspection", "2026-12-30 13:00 to 17:30"),
+                ("Buyer delivery deadline", "2026-12-31 19:00"),
             ), (2.2, 2.7)),
         )),) if not wireless_monitoring else ()),
     ), style="buyer")

@@ -548,6 +548,12 @@ class ScheduledOrder(StrictModel):
         )
 
 
+class InitialInspectionConflict(StrictModel):
+    requested: TestSlot
+    occupied: TestSlot
+    occupied_by: str
+
+
 class SharedSchedule(StrictModel):
     slots: list[TestSlot]
     orders: list[ScheduledOrder]
@@ -555,6 +561,7 @@ class SharedSchedule(StrictModel):
     working_hours_configured: bool = False
     unavailable_days: list[date] = Field(default_factory=list)
     available_slots: list[TestSlot] | None = None
+    initial_inspection_conflict: InitialInspectionConflict | None = None
 
 
 def record_for(deal: Deal) -> DeliveryRecord:
@@ -1822,6 +1829,31 @@ def scheduled_items(deal: Deal, record: DeliveryRecord) -> list[ScheduledOrder]:
 
 def _overlaps(left: TestSlot, right: TestSlot, gap: timedelta = timedelta()) -> bool:
     return left.start < right.end + gap and right.start < left.end + gap
+
+
+def initial_inspection_conflict(
+    schedule: SharedSchedule, deal_id: UUID, release_number: int | None,
+) -> InitialInspectionConflict | None:
+    key = (deal_id, release_number)
+    order = next((item for item in schedule.orders if item.key == key), None)
+    inputs = order.record.inputs if order else None
+    if not inputs or not inputs.buyer_available_from or inputs.buyer_available_from < inputs.ready_at:
+        return None
+    start = inputs.buyer_available_from
+    end = start + timedelta(minutes=inputs.test_minutes)
+    if (inputs.buyer_available_until and end > inputs.buyer_available_until) or (
+        order.assignment and order.assignment.slot.start == start
+    ):
+        return None
+    requested = TestSlot(label="买方首个可验收时段", start=start, end=end)
+    gap = timedelta(minutes=schedule.working_hours.gap_minutes)
+    for other in schedule.orders:
+        if other.key == key:
+            continue
+        occupied = other.assignment.slot if other.assignment else fixed_slot(other)
+        if occupied and _overlaps(requested, occupied, gap):
+            return InitialInspectionConflict(requested=requested, occupied=occupied, occupied_by=other.title)
+    return None
 
 
 def _automatic_windows(

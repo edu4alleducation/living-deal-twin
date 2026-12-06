@@ -130,6 +130,13 @@ function displayTime(value?: string | null) {
   return Number.isFinite(timestamp) ? dateLabel.format(new Date(timestamp)) : "—";
 }
 
+function displayInspectionWindow(start: string, end: string) {
+  const localStart = localInput(start);
+  const localEnd = localInput(end);
+  const sameDay = localStart && localEnd && localStart.slice(0, 10) === localEnd.slice(0, 10);
+  return `${displayTime(start)}–${sameDay ? localEnd.slice(11) : displayTime(end)}`;
+}
+
 function durationLabel(minutes: number) {
   if (!Number.isFinite(minutes)) return "—";
   const absolute = Math.abs(Math.round(minutes));
@@ -140,6 +147,8 @@ function durationLabel(minutes: number) {
 }
 
 function marginLabel(minutes: number) {
+  if (!Number.isFinite(minutes)) return "到货影响待确认";
+  if (minutes === 0) return "预计按时";
   return minutes >= 0 ? `提前 ${durationLabel(minutes)}` : `晚到 ${durationLabel(minutes)}`;
 }
 
@@ -406,7 +415,6 @@ export function TwinDeliveryStage({
   const [showMilestoneDetails, setShowMilestoneDetails] = useState(false);
   const [showChanges, setShowChanges] = useState(false);
   const [preparation, setPreparation] = useState<PreparationMode | null>(initialChecklist && !inDrawer ? "inspection" : null);
-  const [dispatchBeforeSchedule, setDispatchBeforeSchedule] = useState(false);
   const checklistRef = useRef<HTMLElement>(null);
   const [actualModal, setActualModal] = useState<Milestone | null>(null);
   const [actualDate, setActualDate] = useState("");
@@ -844,6 +852,8 @@ export function TwinDeliveryStage({
   function renderPlanning() {
     const activeFreight = savedInputs?.freight ?? [];
     const proposalAssignment = previewAssignment;
+    const conflict = visiblePreview?.schedule.initial_inspection_conflict;
+    const gap = visiblePreview?.schedule.working_hours?.gap_minutes;
     const proposalError = currentPreview?.error || (visiblePreview && !proposalAssignment ? "请调整验收窗口、运输时长或买方期限。" : "");
     const showConditions = !inDrawer || adjustingConditions || (!prepared?.body && editable);
     const arrival = proposalAssignment?.freight.arrival;
@@ -889,14 +899,14 @@ export function TwinDeliveryStage({
       {(!inDrawer || !showConditions) && <section className={styles.card} aria-labelledby={`${formId}-proposal-heading`}>
         <div className={styles.cardScroll}>
           <header className={styles.cardHeader}><h3 id={`${formId}-proposal-heading`}>安排预览</h3></header>
-          {proposalAssignment ? <>
-            <dl className={styles.proposalTimes}>
-              <div><dt>验收</dt><dd>{displayTime(proposalAssignment.slot.start)}–{displayTime(proposalAssignment.test_end)}</dd></div>
-              <div><dt>发运</dt><dd>{displayTime(proposalAssignment.freight.departure)}</dd></div>
-              <div><dt>到货</dt><dd>{displayTime(proposalAssignment.freight.arrival)}</dd></div>
-            </dl>
-            <div className={styles.proposalFacts}><div><span>买方期限</span><strong>{displayTime(values.dueAt)}</strong></div><div><span>预计结果</span><strong>{marginLabel(margin)}</strong></div></div>
-          </> : proposalError ? <div className={styles.emptyProposal} data-error="true"><Icon name="warning" size={24} /><strong>{currentPreview?.error ? "未能生成交付安排" : "暂无可用的交付安排"}</strong><p>{proposalError}</p></div>
+          {proposalAssignment && <p className={styles.arrivalMargin} data-late={margin < 0 || undefined}>
+            到货期限 {displayTime(values.dueAt)} · {marginLabel(margin)}
+          </p>}
+          {conflict && visiblePreview ? <>
+            {gap !== undefined && <p className={styles.calendarGap}>验收台间隔 {gap} 分钟</p>}
+            <SharedBenchCalendar schedule={visiblePreview.schedule} dealId={deal.id} releaseNumber={activeRelease} planning />
+          </> : null}
+          {proposalAssignment ? null : proposalError ? <div className={styles.emptyProposal} data-error="true"><Icon name="warning" size={24} /><strong>{currentPreview?.error ? "未能生成交付安排" : "暂无可用的交付安排"}</strong><p>{proposalError}</p></div>
             : <div className={styles.emptyProposal} role="status"><Icon name="calendar" size={24} /><strong>{automaticPreviewBusy ? "正在计算交付安排…" : hasSavedInputs ? "当前安排尚未生成" : "填写时间后预览安排"}</strong></div>}
           {inDrawer && saveError && <p className={styles.inlineError} role="alert">{saveError}</p>}
           {planSave.pending ? <ScheduleImpact preview={planSave.pending.preview} busy={planningBusy} onConfirm={confirmImpact} onCancel={planSave.cancel} /> : null}
@@ -921,7 +931,7 @@ export function TwinDeliveryStage({
     const actual = actualByMilestone[selectedMilestone];
     const proposalHistory = (actualRecord?.actual_proposals?.[selectedMilestone] ?? []).filter(proposal => !historyFor(actualRecord, selectedMilestone).some(record => record.actual_at && proposal.actual_at && Date.parse(record.actual_at) === Date.parse(proposal.actual_at) && record.outcome === proposal.outcome && record.document_id === proposal.document_id));
     const plannedTime = selectedMilestone === "inspection" && planned
-      ? `${displayTime(planned.inspectionStart)}–${displayTime(planned.inspectionEnd)}`
+      ? displayInspectionWindow(planned.inspectionStart, planned.inspectionEnd)
       : displayTime(selectedMilestone === "dispatch" ? planned?.departure : planned?.arrival);
     const blocked = selectedMilestone === "dispatch" ? !isSuccessful("inspection", actualInspection) : selectedMilestone === "arrival" ? !isSuccessful("dispatch", actualDispatch) : false;
     return <section className={styles.detailCard} id={`${formId}-milestone-detail`} aria-labelledby={`${formId}-milestone-heading`}>
@@ -982,13 +992,43 @@ export function TwinDeliveryStage({
     </div>;
   }
 
-  function renderTimeline() {
-    const planned = selectedPlannedTimes();
+  function renderMilestones(readOnly = false) {
+    const proposed = showPlanning ? previewAssignment : null;
+    const planned = proposed ? {
+      inspectionStart: proposed.slot.start, inspectionEnd: proposed.test_end,
+      departure: proposed.freight.departure, arrival: proposed.freight.arrival,
+    } : selectedPlannedTimes();
     const stageTimes: Record<Milestone, string> = {
-      inspection: actualInspection?.actual_at ? displayTime(actualInspection.actual_at) : planned ? `${displayTime(planned.inspectionStart)}–${displayTime(planned.inspectionEnd)}` : "—",
+      inspection: actualInspection?.actual_at ? displayTime(actualInspection.actual_at) : planned ? displayInspectionWindow(planned.inspectionStart, planned.inspectionEnd) : "—",
       dispatch: displayTime(actualDispatch?.actual_at ?? planned?.departure),
       arrival: displayTime(actualArrival?.actual_at ?? planned?.arrival),
     };
+    return <div className={styles.timeline} role={inDrawer || readOnly ? "group" : "tablist"} aria-label="交付里程碑">
+      {(["inspection", "dispatch", "arrival"] as Milestone[]).map((milestone, index) => {
+        const stateValue = milestoneState(milestone);
+        const status = stateValue === "done" ? "已完成" : stateValue === "current" ? "进行中" : "待处理";
+        const content = <>
+          <span className={styles.milestoneDot}>{stateValue === "done" ? <Icon name="check" size={11} /> : null}</span>
+          <strong>{milestoneTitle(milestone)}</strong>
+          <small className={styles.milestoneTime}>{stageTimes[milestone]}</small>
+        </>;
+        return <span className={styles.timelineItem} key={milestone}>
+          {readOnly ? <span className={styles.milestone} data-state={stateValue}>{content}</span> : <button type="button" className={styles.milestone} data-state={stateValue} aria-label={`${milestoneTitle(milestone)}，${stageTimes[milestone]}，${status}`} aria-selected={inDrawer ? undefined : selectedMilestone === milestone} role={inDrawer ? undefined : "tab"}
+            aria-expanded={inDrawer ? showMilestoneDetails && selectedMilestone === milestone : undefined}
+            aria-controls={inDrawer && showMilestoneDetails && selectedMilestone === milestone ? `${formId}-milestone-detail` : undefined}
+            onClick={() => {
+              setShowMilestoneDetails(!showMilestoneDetails || selectedMilestone !== milestone);
+              setSelectedMilestone(milestone);
+            }}>
+            {content}
+          </button>}
+          {index < 2 ? <span className={styles.connector} aria-hidden="true" data-state={stateValue} /> : null}
+        </span>;
+      })}
+    </div>;
+  }
+
+  function renderTimeline() {
     return <div className={styles.confirmedView}>
       <section className={styles.timelineCard} aria-labelledby={`${formId}-timeline-heading`}>
         <header className={styles.timelineHeader} data-tools-only={inDrawer || undefined}>
@@ -998,26 +1038,7 @@ export function TwinDeliveryStage({
             <button type="button" className={styles.headerTool} onClick={() => setRecordsOpen(true)}><Icon name="clock" size={13} />交付记录</button>
           </div>
         </header>
-        <div className={styles.timeline} role={inDrawer ? "group" : "tablist"} aria-label="交付里程碑">
-          {(["inspection", "dispatch", "arrival"] as Milestone[]).map((milestone, index) => {
-            const stateValue = milestoneState(milestone);
-            const status = stateValue === "done" ? "已完成" : stateValue === "current" ? "进行中" : "待处理";
-            return <span className={styles.timelineItem} key={milestone}>
-              <button type="button" className={styles.milestone} data-state={stateValue} aria-label={`${milestoneTitle(milestone)}，${stageTimes[milestone]}，${status}`} aria-selected={inDrawer ? undefined : selectedMilestone === milestone} role={inDrawer ? undefined : "tab"}
-                aria-expanded={inDrawer ? showMilestoneDetails && selectedMilestone === milestone : undefined}
-                aria-controls={inDrawer && showMilestoneDetails && selectedMilestone === milestone ? `${formId}-milestone-detail` : undefined}
-                onClick={() => {
-                  setShowMilestoneDetails(!showMilestoneDetails || selectedMilestone !== milestone);
-                  setSelectedMilestone(milestone);
-                }}>
-                <span className={styles.milestoneDot}>{stateValue === "done" ? <Icon name="check" size={11} /> : null}</span>
-                <strong>{milestoneTitle(milestone)}</strong>
-                <small className={styles.milestoneTime}>{stageTimes[milestone]}</small>
-              </button>
-              {index < 2 ? <span className={styles.connector} aria-hidden="true" data-state={stateValue} /> : null}
-            </span>;
-          })}
-        </div>
+        {renderMilestones()}
         {inDrawer && currentStep}
         {inDrawer && optionsPanel}
         {(!inDrawer || showMilestoneDetails) && selectedDetail()}
@@ -1242,18 +1263,13 @@ export function TwinDeliveryStage({
       <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("inspection")}>验收清单</Button>
       <Button type="button" className={styles.secondaryButton} onClick={() => setPreparation("dispatch")}>发运单据</Button>
     </div>}
+    {(showPlanning || (inDrawer && actualModal)) && <div className={styles.planningTimeline}>
+      {renderMilestones(true)}
+    </div>}
     {inDrawer && actualModal ? actualForm : showPlanning ? renderPlanning() : renderTimeline()}
     {inDrawer && showPlanning && !actualModal && <>
       <div className={styles.guidedActionRow}>{planningActions}</div>
-      {data?.record.order && <>
-        {renderPreparation("inspection")}
-        <details className={styles.milestonePreparation} onToggle={event => {
-          if (event.currentTarget.open) setDispatchBeforeSchedule(true);
-        }}>
-          <summary>发运单据</summary>
-          {dispatchBeforeSchedule && preparationForm("dispatch")}
-        </details>
-      </>}
+      {data?.record.order && navigation?.section === "inspection" && renderPreparation("inspection")}
     </>}
     {!inDrawer && canShowChanges && <details className={styles.deliveryActionBox}><summary>处理变更</summary>{deliveryPrompts}</details>}
     {!inDrawer && optionsPanel}

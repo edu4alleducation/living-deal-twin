@@ -6177,6 +6177,28 @@
         "title": "HomeAttentionState",
         "type": "object"
       },
+      "InitialInspectionConflict": {
+        "additionalProperties": false,
+        "properties": {
+          "occupied": {
+            "$ref": "#/components/schemas/TestSlot"
+          },
+          "occupied_by": {
+            "title": "Occupied By",
+            "type": "string"
+          },
+          "requested": {
+            "$ref": "#/components/schemas/TestSlot"
+          }
+        },
+        "required": [
+          "requested",
+          "occupied",
+          "occupied_by"
+        ],
+        "title": "InitialInspectionConflict",
+        "type": "object"
+      },
       "InspectionChecklist": {
         "additionalProperties": false,
         "properties": {
@@ -10512,6 +10534,16 @@
               }
             ],
             "title": "Available Slots"
+          },
+          "initial_inspection_conflict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InitialInspectionConflict"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "orders": {
             "items": {

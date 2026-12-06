@@ -228,7 +228,8 @@ def test_pce_pack_reconciles_the_order_with_the_delivery_receipt(tmp_path: Path)
     from app.services.delivery_receipts import _actual_receipt, _order_scope
 
     builder = _load_builder("build_pce_happy_path")
-    builder.build(tmp_path)
+    receipt_date = date(2026, 12, 31)
+    builder.build(tmp_path, receipt_date=receipt_date)
 
     def read_lines(filename: str) -> list[str]:
         return [
@@ -243,7 +244,7 @@ def test_pce_pack_reconciles_the_order_with_the_delivery_receipt(tmp_path: Path)
     assert order.quantities == {"hl-f160": 2}
     assert _actual_receipt(
         read_lines("11-Delivery-receipt.pdf"), builder.BUYER, order
-    ) == [date(2026, 12, 6)]
+    ) == [receipt_date]
 
 
 def test_elbe_and_singapore_rfq_disclose_the_simulated_transaction(tmp_path: Path):
