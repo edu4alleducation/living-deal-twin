@@ -391,7 +391,7 @@
   background: linear-gradient(130deg, #151f2d, #101923 70%);
 }
 
-.pinnedDetails { height: 100%; min-height: 0; padding: 1rem clamp(.85rem, 1.65vw, 1.65rem); }
+.pinnedDetails { height: 100%; min-height: 0; padding: .65rem clamp(.85rem, 1.65vw, 1.65rem) 1rem; }
 .detailShade {
   position: absolute;
   z-index: 1;
@@ -408,10 +408,4 @@
   height: 100%;
   max-height: 100%;
   border-radius: 0;
-}
-
-.toolbarActions {
-  display: flex;
-  align-items: center;
-  gap: .65rem;
 }

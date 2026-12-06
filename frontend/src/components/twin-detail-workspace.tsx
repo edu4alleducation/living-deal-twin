@@ -542,10 +542,11 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
       <div ref={reviewRef}><ReviewPanel canReview={Boolean(sessionState.session?.capabilities.includes("fact_review") && deal.allowed_commands.includes("review"))} claims={claims} loading={claimsLoading} reviewClaimId={reviewClaimId} reason={reviewReason} busyAction={busyAction} onReason={setReviewReason} onStart={setReviewClaimId} onReview={reviewClaim} onEvidence={openEvidence} onClose={() => setClaims([])} /></div> : null,
   };
   const tools = <div className={stageStyles.tools}>
-    <button type="button" className={stageStyles.quietTool} aria-expanded={currentTab === "activity"} onClick={() => {
+    <button type="button" className={pinned ? stageStyles.refreshTool : stageStyles.quietTool}
+      aria-label="活动记录" title={pinned ? "活动记录" : undefined} aria-expanded={currentTab === "activity"} onClick={() => {
       if (currentTab === "activity") setActiveTab(returnFromActivity.current);
       else { returnFromActivity.current = currentTab; setActiveTab("activity"); }
-    }}><Icon name="clock" size={17} />活动记录</button>
+    }}><Icon name="clock" size={17} />{!pinned && "活动记录"}</button>
     <button type="button" className={stageStyles.refreshTool} aria-label="刷新" title="刷新"
       disabled={deal.status !== "active" || busyAction !== null || !deal.allowed_commands.includes("refresh") || !sessionState.session?.capabilities.includes("refresh")}
       onClick={() => void requestRefresh()}><Icon name="refresh" size={17} /></button>

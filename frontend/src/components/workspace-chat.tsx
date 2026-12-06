@@ -177,7 +177,7 @@ function ChatBuyerRegistration({ dealId, documentId, busy, onApprove, onReject, 
   </>;
 }
 
-export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease, initialWorkflowStage, pinnedDetails }: {
+export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCompliance, onRestart, onMutation, welcome, newChatControl, renamed, onRename, onViewDeal, onEndInspectionReport, initialDeliveryRelease, initialWorkflowStage, pinnedDetails, dealToolsRef, dealToolsInert }: {
   dealId: string | null;
   savedId?: string;
   initialDeliveryRelease?: number;
@@ -191,6 +191,8 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   onRename?: (chat: { id: string; title: string }) => void;
   onViewDeal?: (section?: "delivery" | "inspection", findingId?: string) => void;
   pinnedDetails?: boolean;
+  dealToolsRef?: (element: HTMLDivElement | null) => void;
+  dealToolsInert?: boolean;
   onEndInspectionReport?: () => void;
   onMutation?: () => void;
   welcome?: ReactNode;
@@ -845,7 +847,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
       </button>,
       newChatControl,
     )}
-    {(!empty || dealId) && <div className={styles.scope}>
+    {(!empty || dealId) && <div className={styles.scope} data-deal-tools={Boolean(dealToolsRef) || undefined}>
       <span className={styles.scopeName}>
         {dealId ? <>
           {dealIdentity?.market && <span className={styles.chatMarket}>
@@ -858,6 +860,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
         {!dealId && threadId && feed?.items.length && onRename ? <button type="button" className={styles.renameTitle}
           aria-label="编辑对话名称" onClick={() => onRename({ id: threadId, title: chatTitle })}><Icon name="pencil" size={15} /></button> : null}
       </span>
+      {dealToolsRef && <div ref={dealToolsRef} inert={dealToolsInert} className={styles.scopeTools} role="group" aria-label="商机操作" />}
       {dealId && onViewDeal && !pinnedDetails && <button type="button" className={styles.viewDeal} aria-haspopup="dialog" onClick={() => onViewDeal()}>查看商机</button>}
     </div>}
     {home && empty && welcome}

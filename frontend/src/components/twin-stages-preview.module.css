@@ -355,7 +355,8 @@
 }
 
 .main[data-pinned] { padding: 0; }
-.main[data-pinned] > .heading { padding-block: 0 .65rem; margin-bottom: .75rem; }
+.main[data-pinned] > .heading { padding-block: 0; margin-bottom: .65rem; border-bottom: 0; }
+.main[data-pinned] .headerBottom { margin-top: 0; }
 .main[data-pinned] .stageNav { width: 100%; margin-inline: 0; justify-content: flex-start; gap: clamp(.4rem, 1.1vw, 1rem); }
 .main[data-pinned] .stageNavItem { gap: clamp(.4rem, 1.1vw, 1rem); }
 .main[data-pinned] .stageStep { padding-inline: clamp(.35rem, .7vw, .75rem); white-space: nowrap; }

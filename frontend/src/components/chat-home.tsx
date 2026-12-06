@@ -233,15 +233,12 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
     }}>
     <header className={styles.toolbar} aria-label="首页对话工具栏">
       <div ref={setNewChatControl} />
-      <div className={styles.toolbarActions}>
-        {split && <div ref={setDealTools} inert={drawerOpen} />}
-        <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
-          aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-task-count">
-          <Icon name="message" size={17} />对话
-          <span id="home-task-count" data-tone={otherActions.length ? "pending" : deliveryRows.length ? "delivery" : undefined}
-            aria-label={`${taskCount} 项待办`}>{taskCount}</span>
-        </button>
-      </div>
+      <button ref={taskToggle} type="button" className={styles.taskToggle} onClick={openDrawer} disabled={!session} aria-label="对话"
+        aria-expanded={drawerOpen} aria-controls="home-task-drawer" aria-describedby="home-task-count">
+        <Icon name="message" size={17} />对话
+        <span id="home-task-count" data-tone={otherActions.length ? "pending" : deliveryRows.length ? "delivery" : undefined}
+          aria-label={`${taskCount} 项待办`}>{taskCount}</span>
+      </button>
     </header>
     <div className={styles.workspace}>
     <div className={styles.stage}>
@@ -255,6 +252,7 @@ function ChatWorkspace({ dealId, savedId, inspectionReport, workflowStage, workf
           initialDeliveryRelease={deliveryRelease && deliveryRelease.dealId === dealId ? deliveryRelease.number : workflowRelease}
           newChatControl={intake ? null : newChatControl}
           renamed={renamed} onRename={setRenameTarget} onViewDeal={viewDeal} pinnedDetails={split}
+          dealToolsRef={split ? setDealTools : undefined} dealToolsInert={drawerOpen}
           onEndInspectionReport={inspectionReport ? () => router.replace(`/?deal=${dealId}`, { scroll: false }) : undefined}
           onRestart={restart}
           onMutation={retry}

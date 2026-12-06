@@ -24,7 +24,7 @@
 }
 .header { justify-content: space-between; border-bottom: 1px solid #314359; }
 .scope { flex-wrap: wrap; color: #bccee4; font-size: .875rem; }
-.scope span { margin-right: auto; }
+.scope > .scopeName { margin-inline-end: auto; }
 .panel button, .homeConversation button {
   cursor: pointer;
   padding: .32rem .65rem;
@@ -256,6 +256,12 @@ a.messageFile {
 }
 
 .scopeName { display: inline-flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
+.scope[data-deal-tools] { flex-wrap: nowrap; }
+.scope[data-deal-tools] > .scopeName { display: block; flex: 1; min-width: 0; }
+.scope[data-deal-tools] .chatMarket { margin-inline-end: .55rem; }
+.scopeTools { flex: none; margin-inline-start: auto; }
+.homeConversation .scopeTools button { padding: 0; background: transparent; color: #a9bad0; }
+.homeConversation .scopeTools button:hover { background: #ffffff12; color: #e2effb; }
 .dealScopeTitle { color: #edf4ff; font-weight: 700; overflow-wrap: anywhere; min-width: 0; }
 
 .panel input, .panel textarea, .homeConversation input, .homeConversation textarea {
@@ -532,8 +538,6 @@ a.messageFile {
   font-size: .8rem;
   white-space: nowrap;
 }
-.scope .chatMarket,
-.scope .chatMarket > span { margin-inline-end: 0; }
 
 .deliverySummary {
   display: grid;

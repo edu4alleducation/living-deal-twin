@@ -73,7 +73,7 @@ test("chat Twin preview keeps its identity and tabs fixed while long details scr
     await content.evaluate(el => { el.scrollTop = 0; });
     await page.screenshot({ path: testInfo.outputPath(`chat-twin-${viewport.width}.png`) });
     for (const name of ["活动记录", "核验与证据"]) {
-      const scope = desktop && name === "活动记录" ? page.getByLabel("首页对话工具栏") : preview;
+      const scope = desktop && name === "活动记录" ? page.getByRole("group", { name: "商机操作" }) : preview;
       await scope.getByRole("button", { name, exact: true }).click();
       await expect(title).toBeInViewport();
       expect(await tabs.boundingBox()).toEqual(tabsBox);
@@ -397,7 +397,6 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
   await expect(page.getByRole("button", { name: "记录验收变更" })).toHaveCount(0);
   const composer = page.locator('textarea[aria-label="输入消息"]');
-  const chatBounds = await composer.boundingBox();
   const preview = page.getByRole("complementary", { name: "商机详情" });
   const evidenceButton = preview.getByRole("button", { name: "查看证据", exact: true });
   await expect(evidenceButton).toBeVisible();
@@ -408,17 +407,19 @@ test("the task drawer is the homepage entry point for existing deals", async ({ 
     const bounds = element.getBoundingClientRect();
     return Math.abs(bounds.width / element.parentElement!.parentElement!.clientWidth - .593) < .01 && Math.abs(bounds.right - window.innerWidth) < 1;
   })).toBe(true);
-  expect(await composer.boundingBox()).toEqual(chatBounds);
   const tabs = preview.getByRole("navigation", { name: "商机阶段" });
   await expect(tabs.getByRole("button", { name: "我方报价", exact: true })).toBeDisabled();
   await preview.getByRole("button", { name: "核验与证据", exact: true }).click();
   await expect(preview.locator("#twin-inspector")).toBeVisible();
-  await expect(toolbar.getByRole("button", { name: "刷新", exact: true })).toBeVisible();
-  await toolbar.getByRole("button", { name: "活动记录", exact: true }).click();
+  const dealTools = page.getByRole("group", { name: "商机操作" });
+  await expect(dealTools.getByRole("button", { name: "刷新", exact: true })).toBeVisible();
+  await expect(dealTools.getByRole("button", { name: "活动记录", exact: true })).toHaveText("");
+  await dealTools.getByRole("button", { name: "活动记录", exact: true }).click();
   await expect(preview.getByRole("region", { name: "商机进展" })).toBeVisible();
   await expect(preview.getByRole("list", { name: "时间日志" })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`deal=${dealId}$`));
   const detailsBounds = await preview.boundingBox();
+  const chatBounds = await composer.boundingBox();
   await page.getByRole("button", { name: "对话", exact: true }).click();
   await expect(drawer).toBeVisible();
   const pickerBounds = (await drawer.boundingBox())!;
