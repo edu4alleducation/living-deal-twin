@@ -14,13 +14,6 @@ import { TwinBuyerStage } from "./twin-stage-buyer";
 import styles from "./workspace-chat.module.css";
 
 type Case = components["schemas"]["DeliveryCase"];
-const deliveryTime = new Intl.DateTimeFormat("zh-CN", {
-  timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-});
-function time(value: string) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? "—" : deliveryTime.format(date);
-}
 export type ChatWorkflowStage = "verification" | "quote" | "buyer" | "delivery";
 export function chatWorkflowStage(value: string | null): ChatWorkflowStage | undefined {
   return value === "verification" || value === "quote" || value === "buyer" || value === "delivery" ? value : undefined;
@@ -102,18 +95,14 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, preview,
   const complete = data.phase === "completed";
   const plan = data.record.releases?.find(release => release.number === releaseNumber) ?? data.record.releases?.[0] ?? data.record;
   const planned = Boolean(plan.inputs);
-  const assignment = plan.last_assignment;
-  const scheduleNeedsConfirmation = plan.disruption && (!assignment ||
-    assignment.mode === "remote_pending" || assignment.mode === "remote_declined");
-  const checklist = plan.inspection_checklist;
-  const items = checklist?.items ?? [];
-  const guidance = complete ? "验收、发运和收货均已记录。"
-    : !planned ? "买方已接受。请核对右侧的建议验收与发运时间，再确认交付安排。"
-    : scheduleNeedsConfirmation ? "验收安排需要确认。可在右侧保留原排程，或比较改期对到货的影响。"
-    : plan.actual?.dispatch?.outcome === "dispatched" ? "货物已发运。收到签收资料后，可在右侧确认到货。"
-    : plan.actual?.inspection?.outcome === "passed" ? "验收已通过。请核对发运单据，发运后记录实际时间。"
-    : "可以先查看验收清单。验收完成后，请在右侧记录结果。";
-
+  const defaults = data.plan_defaults;
+  const missing = [
+    !defaults?.due_at && "买方到货期限",
+    !defaults?.buyer_available_from && "买方可验收开始",
+    !defaults?.buyer_available_until && "买方可验收结束",
+  ].filter(Boolean);
+  const planningFallback = pinnedDetails && stage === "delivery" && !planned && !hasDeliveryInstruction;
+  if (pinnedDetails && !planningFallback) return null;
 
   return <section className={styles.workflowCard} aria-label="对话中的商机流程">
     {stage === "verification" && (canConfirmVerification || error) && <GuidedDealReply title="核验已完成，请确认"
@@ -127,20 +116,14 @@ export function DealChatWorkflow({ dealId, state, footer, initialStage, preview,
       chatPreview={preview} onPreviewGenerated={changed} onProceed={() => navigate()} />}
     {stage === "buyer" && panelContext && <TwinBuyerStage {...panelContext} data={data} canEdit={canWriteCommercial} incomingProof={incomingProof}
       onProceed={() => navigate()} />}
-    {stage === "delivery" && (!pinnedDetails || !hasDeliveryInstruction || planned || complete) && <GuidedDealReply title={complete ? "交付已完成" : scheduleNeedsConfirmation ? "验收安排待确认" : planned ? "交付进行中" : "可以开始安排交付"}
-      guidance={pinnedDetails ? guidance : complete ? "可以查看本单的交付记录。" : planned ? "打开交付查看当前安排和下一步。" : "买方已确认，可以查看并确认交付安排。"}>
-      {pinnedDetails && assignment && <dl className={styles.deliverySummary}>
-        <dt>验收</dt><dd>{time(assignment.slot.start)}–{time(assignment.test_end)}</dd>
-        <dt>发运</dt><dd>{time(assignment.freight.departure)}</dd>
-        <dt>预计到货</dt><dd>{time(assignment.freight.arrival)}（北京时间）</dd>
-      </dl>}
-      {pinnedDetails && items.length > 0 && <p>验收清单 · {items.filter(item => item.result !== "pending").length}/{items.length} 项已记录</p>}
-      <div className={styles.guidedActions}>
-        {pinnedDetails ? <>
-          {data.record.order && <Button type="button" tone="quiet" onClick={() => onOpenDelivery("inspection")}>查看验收清单</Button>}
-          <Button type="button" tone="quiet" onClick={() => onOpenDelivery("delivery")}>{planned ? "查看交付进度" : "查看交付安排"}</Button>
-        </> : <Button type="button" aria-haspopup="dialog" onClick={() => onOpenDelivery()}>打开交付</Button>}
-      </div>
+    {stage === "delivery" && <GuidedDealReply title={complete ? "交付已完成" : planned ? "交付进行中" : "可以开始安排交付"}
+      guidance={planningFallback ? missing.length
+        ? `已填入可用资料。请补充${missing.join("、")}，再更新交付预览。`
+        : "已填入排程条件，请核对建议时间并确认。"
+        : complete ? "可以查看本单的交付记录。" : "打开交付查看当前安排和下一步。"}>
+      {!pinnedDetails && <div className={styles.guidedActions}>
+        <Button type="button" aria-haspopup="dialog" onClick={() => onOpenDelivery()}>打开交付</Button>
+      </div>}
     </GuidedDealReply>}
     {!pinnedDetails && footer && createPortal(<>
       {stage === "quote" && <button type="button" onClick={() => navigate("verification")}>返回查看核验</button>}

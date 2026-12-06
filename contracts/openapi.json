@@ -3708,6 +3708,18 @@
             ],
             "title": "Buyer Backup Until"
           },
+          "cargo_cutoff": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cargo Cutoff"
+          },
           "due_at": {
             "anyOf": [
               {
@@ -3719,6 +3731,18 @@
               }
             ],
             "title": "Due At"
+          },
+          "fixed_departure": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fixed Departure"
           },
           "test_minutes": {
             "title": "Test Minutes",
@@ -3954,6 +3978,17 @@
                 "type": "null"
               }
             ]
+          },
+          "dispatch_documents_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispatch Documents Required"
           },
           "dispatch_draft": {
             "anyOf": [
@@ -4223,6 +4258,17 @@
               }
             ],
             "title": "Carrier Eta"
+          },
+          "dispatch_documents_required": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispatch Documents Required"
           },
           "dispatch_draft": {
             "anyOf": [

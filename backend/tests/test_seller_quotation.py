@@ -260,6 +260,8 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
         "buyer_available_until": "2026-12-28T16:30:00+08:00",
         "buyer_backup_from": "2026-12-29T15:00:00+08:00",
         "buyer_backup_until": "2026-12-29T16:30:00+08:00",
+        "cargo_cutoff": None,
+        "fixed_departure": None,
     }
     assert decision["record"]["order"]["quotation_document_id"] in issue["documents"].values()
     assert call("GET", f"{DEAL_PATH}/documents/{saved_id}/file").content == saved_file
@@ -367,7 +369,8 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
     call("PUT", f"{DEAL_PATH}/delivery", json={
         "base_revision": generated["revision"],
         "inputs": {
-            **decision["plan_defaults"], "ready_at": at(28, 15), "release_minutes": 30,
+            **{k: v for k, v in decision["plan_defaults"].items() if k != "fixed_departure"},
+            "ready_at": at(28, 15), "release_minutes": 30,
             "freight": [{
                 "label": label, "cutoff": at(day, 17), "departure": at(day, 18),
                 "arrival": at(day + 1, 18),

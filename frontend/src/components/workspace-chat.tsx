@@ -887,7 +887,7 @@ export function Conversation({ dealId, savedId, onOpenDeal, onOpenDealChat, onCo
   const verificationChecklists = dealId ? visibleItems?.filter(item =>
     item.role === "assistant" && typeof item.details?.checklist_revision === "number") : undefined;
   const discoveryChecklist = verificationChecklists?.at(-1);
-  const verificationIntro = inlineWorkflow && <div className={styles.workflowCard} data-verification-intro>
+  const verificationIntro = inlineWorkflow && !(pinnedDetails && (verificationReady || verificationCompleted)) && <div className={styles.workflowCard} data-verification-intro>
     <DealChatMascotSlot.Provider value={feed?.mascot_slot}>
       <GuidedDealReply title="核验与证据" latest={false}
         guidance="请核对下面的待处理事项。核验完成后，我会带你准备报价。" />

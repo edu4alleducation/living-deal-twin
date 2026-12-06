@@ -1371,3 +1371,41 @@
     justify-content: flex-start;
   }
 }
+
+.deliveryDateTime {
+  position: relative;
+  min-width: 0;
+}
+
+.deliveryDateTime > input { width: 100%; padding-inline-end: 2.75rem; }
+
+.deliveryDatePicker {
+  position: absolute;
+  inset-inline-end: .25rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  color: #c3d9ef;
+}
+
+.deliveryDatePicker:focus-within { outline: 2px solid #76b6ef; border-radius: .25rem; }
+
+.deliveryDatePicker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.deliveryDatePicker input::-webkit-calendar-picker-indicator {
+  position: absolute;
+  inset: 0;
+  width: auto;
+  height: auto;
+  margin: 0;
+  cursor: pointer;
+}

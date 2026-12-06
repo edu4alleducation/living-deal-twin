@@ -14,7 +14,7 @@ from app.db.models import Company, Deal, Requirement, Workspace, utc_now
 from app.db.workflows import EvidenceDocument
 from app.errors import APIError
 from app.services import delivery, delivery_receipts, quote_catalogue
-from app.services.company_knowledge import company_profile
+from app.services.shipment_compliance import provisioned_demo
 from app.services.delivery_preparation_models import (
     DeliveryPreparation,
     DispatchDraft,
@@ -36,12 +36,23 @@ def accepted_offer(record: delivery.DeliveryRecord):
     return None
 
 
-def _parties(db: Session, deal: Deal) -> tuple[str, str, str]:
-    seller = db.get(Company, deal.manufacturer_company_id)
+def seller_address(db: Session, deal: Deal, seller: Company | None) -> str:
+    from app.services.company_knowledge import company_profile
+
     profile = company_profile(db, deal.workspace_id, deal.manufacturer_company_id)
     address = profile.get("details", {}).get("address", {}).get("value", "")
+    if address:
+        return address
+    workspace = db.get(Workspace, deal.workspace_id)
+    if seller and workspace and quote_catalogue.is_hualan(workspace, seller) and provisioned_demo(db, deal):
+        return "7 Yonggang Works Road, Ningbo, China"
+    return ""
+
+
+def _parties(db: Session, deal: Deal) -> tuple[str, str, str]:
+    seller = db.get(Company, deal.manufacturer_company_id)
     return (seller.legal_name if seller else "", delivery_receipts._order_buyer(db, deal) or "",
-            address or "")
+            seller_address(db, deal, seller))
 
 
 def dispatch_logo(db: Session, deal: Deal) -> bytes | None:
@@ -114,6 +125,8 @@ def _defaults(db: Session, deal: Deal, record: delivery.DeliveryRecord, plan: de
         dispatch_date = actual.actual_date or (
             actual.actual_at.astimezone(ZoneInfo("Asia/Shanghai")).date() if actual.actual_at else None
         )
+    if dispatch_date is None and plan.last_assignment:
+        dispatch_date = plan.last_assignment.freight.departure.astimezone(ZoneInfo("Asia/Shanghai")).date()
     return DispatchDraft(
         seller_address=address,
         shipper=seller,
@@ -141,6 +154,17 @@ def _defaults(db: Session, deal: Deal, record: delivery.DeliveryRecord, plan: de
     )
 
 
+def _with_current_defaults(db: Session, deal: Deal, record: delivery.DeliveryRecord,
+                           plan: delivery.DeliveryPlan) -> DispatchDraft:
+    defaults = _defaults(db, deal, record, plan)
+    if not plan.dispatch_draft:
+        return defaults
+    return plan.dispatch_draft.model_copy(update={
+        name: getattr(defaults, name) for name in DISPATCH_FIELDS
+        if name not in {"packages", "lines"} and not getattr(plan.dispatch_draft, name)
+    })
+
+
 def view(db: Session, deal: Deal, release_number: int | None) -> DeliveryPreparation:
     record = delivery.record_for(deal)
     if not record.order:
@@ -151,7 +175,7 @@ def view(db: Session, deal: Deal, release_number: int | None) -> DeliveryPrepara
     return DeliveryPreparation(
         revision=deal.revision,
         inspection=plan.inspection_checklist or suggest_inspection(db, deal, plan),
-        dispatch=plan.dispatch_draft or _defaults(db, deal, record, plan),
+        dispatch=_with_current_defaults(db, deal, record, plan),
         quotation_reference=offer.reference if offer else (
             plan.dispatch_issues[-1].quotation_reference if plan.dispatch_issues else ""),
         locked_prices=offer is not None,
@@ -165,26 +189,31 @@ def view(db: Session, deal: Deal, release_number: int | None) -> DeliveryPrepara
 
 def read_packing_sheet(data: bytes, shipment: DispatchDraft) -> list[ShipmentPackage]:
     parsed = parse_pdf(data)
+    if parsed.incomplete_pages:
+        raise APIError(422, "invalid_packing_sheet", "请重新导出含完整包装行的包装表 PDF。")
+    return read_packing_rows([line for _, text in parsed.pages for line in text.splitlines()], shipment)
+
+
+def read_packing_rows(rows: list[str], shipment: DispatchDraft) -> list[ShipmentPackage]:
     packages = []
     references = set()
     fields = ("mark", "kind", "length_cm", "width_cm", "height_cm", "net_kg", "gross_kg")
     try:
-        for _, text in parsed.pages:
-            for line in text.splitlines():
-                label, _, content = line.strip().partition(":")
-                label = label.casefold()
-                if label in {"purchase order", "采购订单编号"}:
-                    references.add(content.strip().casefold())
-                if label not in {"package", "包装"}:
-                    continue
-                *values, sku, quantity, serials = (part.strip() for part in content.split("|"))
-                if not all(values) or not (sku and quantity) or len(packages) >= 60:
-                    raise ValueError("Missing package fields")
-                item = PackageItem(sku=sku.upper(), quantity=quantity, serials=serials)
-                packages.append(ShipmentPackage(**dict(zip(fields, values, strict=True)), items=[item]))
+        for line in rows:
+            label, _, content = line.strip().replace("：", ":", 1).partition(":")
+            label = label.casefold()
+            if label in {"purchase order", "采购订单编号"}:
+                references.add(content.strip().casefold())
+            if label not in {"package", "包装"}:
+                continue
+            *values, sku, quantity, serials = (part.strip() for part in content.split("|"))
+            if not all(values) or not (sku and quantity) or len(packages) >= 60:
+                raise ValueError("Missing package fields")
+            item = PackageItem(sku=sku.upper(), quantity=quantity, serials=serials)
+            packages.append(ShipmentPackage(**dict(zip(fields, values, strict=True)), items=[item]))
     except ValueError as exc:
         raise APIError(422, "invalid_packing_sheet", "请核对包装表的尺寸、重量、型号和数量。") from exc
-    if not packages or parsed.incomplete_pages or len({pack.mark.casefold() for pack in packages}) != len(packages):
+    if not packages or len({pack.mark.casefold() for pack in packages}) != len(packages):
         raise APIError(422, "invalid_packing_sheet", "请使用含独立包装标记和完整包装行的包装表 PDF。")
     quantities: Counter[str] = Counter()
     for pack in packages:
@@ -215,10 +244,25 @@ def save_inspection(db: Session, deal: Deal, actor: Identity, record: delivery.D
         chat_details={"release_number": plan.number} if isinstance(plan, delivery.DeliveryRelease) else None)
 
 
+DISPATCH_FIELDS = {
+    "seller_address": "卖方地址", "buyer_address": "买方地址", "currency": "币种",
+    "dispatch_date": "发运日期", "delivery_term": "贸易术语", "delivery_place": "约定交货地点",
+    "lines": "本批货物", "packages": "装箱明细",
+}
+
+
+def missing_dispatch_fields(draft: DispatchDraft) -> list[str]:
+    return [field for field in DISPATCH_FIELDS if not getattr(draft, field)]
+
+
+def dispatch_documents_ready(plan: delivery.DeliveryPlan) -> bool:
+    issues = plan.dispatch_issues
+    return bool(issues and not issues[-1].provisional and issues[-1].shipment == plan.dispatch_draft)
+
+
 def _validate_issue(draft: DispatchDraft) -> None:
-    if (not draft.lines or not draft.packages or not draft.seller_address or not draft.buyer_address
-            or not draft.currency or not draft.dispatch_date or not draft.delivery_term or not draft.delivery_place):
-        raise APIError(422, "dispatch_fields_required", "请补齐双方地址、币种、发运日期、贸易条件、货物及包装资料。")
+    if fields := missing_dispatch_fields(draft):
+        raise APIError(422, "dispatch_fields_required", "请补齐标出的发运资料。", {"fields": fields})
     if any(not line.description or not line.sku or line.unit_price is None for line in draft.lines):
         raise APIError(422, "dispatch_prices_required", "请核对每项货物的型号、品名和成交单价。")
     marks = {package.mark.casefold() for package in draft.packages}
@@ -264,7 +308,7 @@ def materialize_issue(*, deal_id: UUID, plan: delivery.DeliveryPlan, draft: Disp
 
 
 def save_dispatch(db: Session, deal: Deal, actor: Identity, record: delivery.DeliveryRecord,
-                  plan: delivery.DeliveryPlan, draft: DispatchDraft, *, issue: bool) -> None:
+                  plan: delivery.DeliveryPlan, draft: DispatchDraft, *, issue: bool, announce: bool = True) -> None:
     offer = accepted_offer(record)
     effective = _defaults(db, deal, record, plan)
     expected = {line.sku.upper(): line.quantity for line in effective.lines}
@@ -282,6 +326,11 @@ def save_dispatch(db: Session, deal: Deal, actor: Identity, record: delivery.Del
     plan.dispatch_draft = draft
     summary = "已保存发运资料"
     if issue:
+        inspection = plan.actual.get("inspection")
+        if plan.dispatch_documents_required and (not inspection or inspection.outcome != "passed"):
+            raise APIError(409, "dispatch_before_inspection", "请先记录验收通过，再生成发运单据。")
+        if plan.dispatch_documents_required and draft.packages and not all(package.checked for package in draft.packages):
+            raise APIError(422, "dispatch_packages_unchecked", "请核对每件包装后再生成单据。")
         if len(plan.dispatch_issues) >= 30:
             raise APIError(409, "dispatch_issue_limit", "本批发运单据已达版本上限。")
         seller, buyer, _ = _parties(db, deal)
@@ -293,5 +342,6 @@ def save_dispatch(db: Session, deal: Deal, actor: Identity, record: delivery.Del
         plan.dispatch_issues.append(packet)
         summary = f"已生成商业发票及装箱单 · {packet.reference}"
     delivery.save(db, deal, record, delivery.Receipt(actor=actor.user_id, at=now, text=summary),
-                  "delivery.dispatch_documents_issued" if issue else "delivery.dispatch_preparation_saved",
+                  "delivery.dispatch_documents_issued" if issue else
+                  "delivery.dispatch_preparation_saved" if announce else "delivery.dispatch_packing_imported",
                   chat_details={"release_number": plan.number} if isinstance(plan, delivery.DeliveryRelease) else None)

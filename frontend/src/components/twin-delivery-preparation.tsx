@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { Button, fieldClass, Icon } from "./ui";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, fieldClass } from "./ui";
 import { ApiError, productApi } from "@/lib/product-api/client";
 import type { components } from "@/lib/generated/api";
 
@@ -17,14 +17,29 @@ const packageMeasurements = [
   ["net_kg", "净重 (kg)"], ["gross_kg", "毛重 (kg)"],
 ] as const;
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return <label className="grid min-w-0 gap-1 text-sm">{label}{children}</label>;
+const dispatchFields = [
+  ["seller_address", "卖方地址"], ["buyer_address", "买方地址"], ["delivery_term", "贸易术语"],
+  ["delivery_place", "约定交货地点"], ["dispatch_date", "发运日期"], ["currency", "币种"],
+] as const;
+
+function Field({ label, children, required, invalid }: {
+  label: string; children: ReactNode; required?: boolean; invalid?: boolean;
+}) {
+  return <label className="grid min-w-0 gap-1 text-sm" data-dispatch-invalid={invalid || undefined}>
+    <span>{label}{required && <span className="ml-1 text-rose-300" aria-hidden="true">*</span>}</span>
+    {children}
+    {invalid && <span className="text-xs text-rose-200">请填写{label}</span>}
+  </label>;
 }
 
-function TextInput({ label, value, onChange, maxLength = 500 }: {
+function TextInput({ label, value, onChange, maxLength = 500, required, validate }: {
   label: string; value?: string | null; onChange: (value: string) => void; maxLength?: number;
+  required?: boolean; validate?: boolean;
 }) {
-  return <Field label={label}><input className={fieldClass()} value={value ?? ""} maxLength={maxLength}
+  const invalid = Boolean(required && validate && !value?.trim());
+  return <Field label={label} required={required} invalid={invalid}>
+    <input className={`${fieldClass()} ${invalid ? "outline outline-1 outline-rose-400" : ""}`} aria-required={required}
+    aria-invalid={invalid || undefined} value={value ?? ""} maxLength={maxLength}
     onChange={event => onChange(event.target.value)} /></Field>;
 }
 
@@ -46,9 +61,9 @@ function ChecklistView({ checklist, procedures, dealId }: {
   </ol>;
 }
 
-function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readOnly, plannedDate, importPackingSheet }: {
+function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readOnly, plannedDate, importPackingSheet, validate, useChat }: {
   shipment: Shipment; onChange: (value: Shipment) => void; lockedPrices: boolean; lockedFreight: boolean; readOnly: boolean;
-  plannedDate?: string | null; importPackingSheet: (file: File) => void;
+  plannedDate?: string | null; importPackingSheet: (file: File) => void; validate: boolean; useChat: boolean;
 }) {
   const lines = shipment.lines ?? [];
   const packages = shipment.packages ?? [];
@@ -58,20 +73,28 @@ function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readO
   function patchPackage(index: number, patch: Partial<Package>) {
     onChange({ ...shipment, packages: packages.map((item, row) => row === index ? { ...item, ...patch } : item) });
   }
+  const missing = (key: keyof Shipment) => validate && !shipment[key];
+  const invalidStyle = (invalid: boolean) => invalid ? "outline outline-1 outline-rose-400" : "";
+  const missingParty = dispatchFields.some(([key]) => !shipment[key]);
   return <div className="grid gap-4">
-    <div className="grid gap-3 sm:grid-cols-2">
+    <details open={missingParty || undefined} className="rounded-lg border border-white/15 p-3">
+      <summary className="cursor-pointer font-semibold">发运信息 <span className="ml-2 font-normal text-slate-300">{shipment.delivery_term} {shipment.delivery_place}</span></summary>
+    <div className="mt-3 grid gap-3 sm:grid-cols-2">
       {([["seller_address", "卖方地址"], ["buyer_address", "买方地址"], ["consignee", "收货方"],
         ["ship_to_address", "收货地址"], ["order_reference", "采购订单编号"], ["delivery_term", "贸易术语"], ["delivery_place", "约定交货地点"],
         ["payment_terms", "付款条件"]] as const).map(([key, label]) =>
-        <TextInput key={key} label={label} value={shipment[key]} maxLength={key === "order_reference" || key === "delivery_term" ? 80 : undefined}
+        <TextInput key={key} label={label} required={dispatchFields.some(([field]) => field === key)} validate={validate} value={shipment[key]} maxLength={key === "order_reference" || key === "delivery_term" ? 80 : undefined}
           onChange={value => onChange({ ...shipment, [key]: value })} />)}
-      <Field label="发运日期"><input type="date" className={fieldClass()} value={shipment.dispatch_date ?? ""}
+      <Field label="发运日期" required invalid={missing("dispatch_date")}><input type="date" aria-required aria-invalid={missing("dispatch_date") || undefined}
+        className={`${fieldClass()} ${invalidStyle(missing("dispatch_date"))}`} value={shipment.dispatch_date ?? ""}
         onChange={event => onChange({ ...shipment, dispatch_date: event.target.value || null })} /></Field>
       {plannedDate && !shipment.dispatch_date && !readOnly && <Button type="button" tone="quiet" className="justify-self-start self-end"
         onClick={() => onChange({ ...shipment, dispatch_date: plannedDate })}>采用计划发运日期 · {plannedDate}</Button>}
-      <Field label="币种"><input className={fieldClass()} value={shipment.currency ?? ""} maxLength={3}
+      <Field label="币种" required invalid={missing("currency")}><input aria-required aria-invalid={missing("currency") || undefined}
+        className={`${fieldClass()} ${invalidStyle(missing("currency"))}`} value={shipment.currency ?? ""} maxLength={3}
         readOnly={lockedPrices} onChange={event => onChange({ ...shipment, currency: event.target.value.toUpperCase() || null })} /></Field>
     </div>
+    </details>
     <details className="grid rounded-lg border border-white/15 p-3">
       <summary className="cursor-pointer font-semibold">运输及报关信息</summary>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -87,16 +110,28 @@ function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readO
             value={shipment[key] ?? ""} readOnly={key === "freight_charge" && lockedFreight} onChange={event => onChange({ ...shipment, [key]: event.target.value || null })} /></Field>)}
       </div>
     </details>
-    <h3 className="font-semibold">本批货物</h3>
+    <details open={(!lockedPrices || !lines.length || lines.some(line => !line.description || !line.sku || line.unit_price == null)) || undefined}
+      className="rounded-lg border border-white/15 p-3">
+      <summary className="cursor-pointer font-semibold" tabIndex={0} data-dispatch-invalid={validate && !lines.length || undefined}>
+        本批货物 <span className="ml-2 font-normal text-slate-300">
+        {lines.map(line => `${line.sku} × ${line.quantity}`).join("、")}
+      </span></summary>
+    {validate && !lines.length && <p className="text-sm text-rose-200">请添加本批货物。</p>}
     {lines.map((line, index) => <fieldset key={index} className="grid gap-3 rounded-lg border border-white/15 p-3 sm:grid-cols-2">
       <legend className="px-1 text-sm font-semibold">{line.sku || `货物 ${index + 1}`}</legend>
-      <Field label="型号"><input className={fieldClass()} value={line.sku} maxLength={80} readOnly={lockedPrices}
+      <Field label="型号" required invalid={validate && !line.sku.trim()}><input aria-required
+        aria-invalid={validate && !line.sku.trim() || undefined} className={`${fieldClass()} ${invalidStyle(validate && !line.sku.trim())}`}
+        value={line.sku} maxLength={80} readOnly={lockedPrices}
         onChange={event => patchLine(index, { sku: event.target.value })} /></Field>
-      <Field label="数量"><input className={fieldClass()} type="number" min="1" max="9999999" value={line.quantity || ""}
+      <Field label="数量" required invalid={validate && !line.quantity}><input aria-required
+        aria-invalid={validate && !line.quantity || undefined} className={`${fieldClass()} ${invalidStyle(validate && !line.quantity)}`}
+        type="number" min="1" max="9999999" value={line.quantity || ""}
         readOnly={lockedPrices} onChange={event => patchLine(index, { quantity: event.target.valueAsNumber || 0 })} /></Field>
       <TextInput label="计量单位" value={line.unit ?? "pcs"} maxLength={80} onChange={unit => patchLine(index, { unit })} />
-      <TextInput label="品名" value={line.description} onChange={description => patchLine(index, { description })} />
-      <Field label="成交单价"><input className={fieldClass()} type="number" min="0" step="0.001"
+      <TextInput label="品名" required validate={validate} value={line.description} onChange={description => patchLine(index, { description })} />
+      <Field label="成交单价" required invalid={validate && line.unit_price == null}><input aria-required
+        aria-invalid={validate && line.unit_price == null || undefined} className={`${fieldClass()} ${invalidStyle(validate && line.unit_price == null)}`}
+        type="number" min="0" step="0.001"
         value={line.unit_price ?? ""} readOnly={lockedPrices}
         onChange={event => patchLine(index, { unit_price: event.target.value || null })} /></Field>
       <TextInput label="商品编码" value={line.hs_code} maxLength={80} onChange={hs_code => patchLine(index, { hs_code })} />
@@ -106,8 +141,12 @@ function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readO
     </fieldset>)}
     {!lockedPrices && !readOnly && <Button type="button" tone="quiet" className="justify-self-start" disabled={lines.length >= 30}
       onClick={() => onChange({ ...shipment, lines: [...lines, { sku: "", description: "", quantity: 1, unit: "pcs", hs_code: "", origin: "" }] })}>添加货物</Button>}
-    <h3 className="font-semibold">装箱明细 <span className="ml-2 text-sm font-normal text-slate-300">{packages.filter(item => item.checked).length}/{packages.length} 已核对</span></h3>
-    {!readOnly && <Field label={packages.length ? "导入新包装表 PDF（替换草稿装箱明细）" : "导入包装表 PDF"}>
+    </details>
+    <h3 className="font-semibold" tabIndex={-1} data-dispatch-invalid={validate && !packages.length || undefined}>装箱明细 <span className="text-rose-300">*</span>
+      {packages.length > 0 && <span className="ml-2 text-sm font-normal text-slate-300">{packages.filter(item => item.checked).length}/{packages.length} 已核对</span>}
+    </h3>
+    {!packages.length && useChat && <p className={validate ? "text-rose-200" : "text-slate-300"}>请在对话上传仓库包装表 PDF，或在此添加包装。</p>}
+    {!readOnly && !useChat && <Field label={packages.length ? "导入新包装表 PDF（替换草稿装箱明细）" : "导入包装表 PDF"}>
       <input type="file" accept=".pdf,application/pdf" className={fieldClass()} onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
@@ -115,12 +154,14 @@ function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readO
       }} />
     </Field>}
     {packages.map((item, index) => <fieldset key={index} className="grid min-w-0 gap-3 rounded-lg border border-white/15 p-3">
-      <legend className="px-1 text-sm font-semibold">包装 {index + 1}</legend>
+      <legend className="px-1 text-sm font-semibold" tabIndex={-1} data-dispatch-invalid={validate && !item.items?.length || undefined}>包装 {index + 1}</legend>
+      {validate && !item.items?.length && <p className="text-sm text-rose-200">请添加包装内容。</p>}
       <div className="grid gap-3 sm:grid-cols-2">
-        <TextInput label="包装标记" value={item.mark} maxLength={80} onChange={mark => patchPackage(index, { mark, checked: false })} />
-        <TextInput label="包装类型" value={item.kind} maxLength={80} onChange={kind => patchPackage(index, { kind, checked: false })} />
-        {packageMeasurements.map(([key, label]) => <Field key={key} label={label}>
-          <input type="number" min="0.001" max="100000" step="0.001" className={fieldClass()} value={item[key] ?? ""}
+        <TextInput label="包装标记" required validate={validate} value={item.mark} maxLength={80} onChange={mark => patchPackage(index, { mark, checked: false })} />
+        <TextInput label="包装类型" required validate={validate} value={item.kind} maxLength={80} onChange={kind => patchPackage(index, { kind, checked: false })} />
+        {packageMeasurements.map(([key, label]) => <Field key={key} label={label} required invalid={validate && !item[key]}>
+          <input type="number" aria-required aria-invalid={validate && !item[key] || undefined} min="0.001" max="100000" step="0.001"
+            className={`${fieldClass()} ${invalidStyle(validate && !item[key])}`} value={item[key] ?? ""}
             onChange={event => patchPackage(index, { [key]: event.target.value || null, checked: false })} />
         </Field>)}
       </div>
@@ -160,24 +201,56 @@ function DispatchEditor({ shipment, onChange, lockedPrices, lockedFreight, readO
   </div>;
 }
 
-export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable, onSave }: {
+export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable, onSave, deliveryRevision, useChat = false }: {
   dealId: string; releaseNumber?: number; mode: "inspection" | "dispatch";
-  editable: boolean; onSave: (value: Schemas["DeliveryCase"]) => void;
+  editable: boolean; onSave: (value: Schemas["DeliveryCase"]) => void; deliveryRevision?: number; useChat?: boolean;
 }) {
   const [data, setData] = useState<Preparation>();
+  const [validate, setValidate] = useState(false);
+  const [editingIssued, setEditingIssued] = useState(false);
+  const form = useRef<HTMLDivElement>(null);
+  const server = useRef<Preparation | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState<{ mode: typeof mode; text: string }>();
   useEffect(() => {
     let active = true;
-    productApi.getDeliveryPreparation(dealId, releaseNumber).then(value => { if (active) setData(value); })
+    productApi.getDeliveryPreparation(dealId, releaseNumber).then(value => {
+      if (!active) return;
+      const previous = server.current;
+      server.current = value;
+      setData(current => {
+        if (!current || !previous) return value;
+        const fields = Object.keys(value.dispatch) as Array<keyof Shipment>;
+        const pending = Object.fromEntries(fields.filter(key =>
+          JSON.stringify(current.dispatch[key]) !== JSON.stringify(previous.dispatch[key]) &&
+          JSON.stringify(value.dispatch[key]) === JSON.stringify(previous.dispatch[key]),
+        ).map(key => [key, current.dispatch[key]]));
+        return { ...value, dispatch: { ...value.dispatch, ...pending } };
+      });
+    })
       .catch(reason => { if (active) setError(reason instanceof ApiError ? reason.message : "暂时无法读取交付资料。"); });
     return () => { active = false; };
-  }, [dealId, releaseNumber, attempt]);
+  }, [dealId, releaseNumber, attempt, deliveryRevision]);
 
   async function save(issue = false) {
     if (!data || busy || !editable || mode !== "dispatch") return;
+    if (issue) {
+      setValidate(true);
+      const incomplete = dispatchFields.some(([key]) => !data.dispatch[key]?.trim()) ||
+        !data.dispatch.lines?.length || data.dispatch.lines.some(line => !line.sku.trim() ||
+          !line.description?.trim() || !line.quantity || line.unit_price == null) ||
+        !data.dispatch.packages?.length || data.dispatch.packages.some(item => !item.mark?.trim() || !item.kind?.trim() ||
+          !item.items?.length || packageMeasurements.some(([key]) => !item[key]));
+      if (incomplete) {
+        setError("");
+        requestAnimationFrame(() => form.current?.querySelector<HTMLElement>(
+          '[aria-invalid="true"], [data-dispatch-invalid][tabindex]',
+        )?.focus());
+        return;
+      }
+    }
     setBusy(true);
     setFeedback(undefined);
     setError("");
@@ -194,6 +267,8 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
           issues: plan?.dispatch_issues ?? [],
         };
       });
+      if (plan?.dispatch_draft && server.current) server.current = { ...server.current, dispatch: plan.dispatch_draft };
+      if (issue) { setValidate(false); setEditingIssued(false); }
       onSave(updated);
       setFeedback({ mode, text: issue ? "商业发票及装箱单已生成" : "已保存" });
     } catch (reason) {
@@ -219,7 +294,9 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
     }
   }
 
-  return <div className="grid gap-4">
+  const hasIssue = Boolean(data?.issues.length && !data.issues.at(-1)?.provisional);
+  const showEditor = !hasIssue || editingIssued;
+  return <div ref={form} className="grid gap-4">
     {!data && !error && <p role="status">读取交付资料中…</p>}
     {data && <>
       {mode === "dispatch" && data.quotation_reference && <p className="text-sm text-slate-300">关联报价 · {data.quotation_reference}</p>}
@@ -234,17 +311,18 @@ export function TwinDeliveryPreparation({ dealId, releaseNumber, mode, editable,
           </li>;
         })}
       </ul>}
-      {mode === "inspection" ? <ChecklistView checklist={data.inspection} dealId={dealId} procedures={data.procedures} /> : <>
+      {mode === "inspection" ? <ChecklistView checklist={data.inspection} dealId={dealId} procedures={data.procedures} /> : showEditor ? <>
         <fieldset className="grid min-w-0 gap-4" disabled={!editable || busy}>
           <DispatchEditor shipment={data.dispatch} lockedPrices={data.locked_prices ?? false} lockedFreight={data.locked_freight ?? false}
-            readOnly={!editable} plannedDate={data.planned_dispatch_date} importPackingSheet={file => void importPackingSheet(file)}
+            readOnly={!editable} validate={validate} useChat={useChat} plannedDate={data.planned_dispatch_date} importPackingSheet={file => void importPackingSheet(file)}
             onChange={dispatch => setData({ ...data, dispatch })} />
         </fieldset>
         {editable && <div className="flex flex-wrap justify-end gap-2">
           <Button type="button" tone="quiet" disabled={busy} onClick={() => void save()}>保存草稿</Button>
           <Button type="button" disabled={busy} onClick={() => void save(true)}>生成商业发票及装箱单</Button>
         </div>}
-      </>}
+      </> : editable && <Button type="button" tone="quiet" className="justify-self-start"
+        onClick={() => setEditingIssued(true)}>编辑发运资料</Button>}
       {feedback?.mode === mode && <p role="status" className="text-sm text-emerald-200">{feedback.text}</p>}
     </>}
     {error && <p role="alert" className="text-sm text-rose-200">{error} <button type="button" className="underline"

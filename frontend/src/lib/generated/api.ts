@@ -3466,8 +3466,12 @@ export interface components {
             buyer_backup_from?: string | null;
             /** Buyer Backup Until */
             buyer_backup_until?: string | null;
+            /** Cargo Cutoff */
+            cargo_cutoff?: string | null;
             /** Due At */
             due_at?: string | null;
+            /** Fixed Departure */
+            fixed_departure?: string | null;
             /** Test Minutes */
             test_minutes: number;
         };
@@ -3536,6 +3540,8 @@ export interface components {
             /** Carrier Eta */
             carrier_eta?: string | null;
             completion?: components["schemas"]["CompletionReceipt"] | null;
+            /** Dispatch Documents Required */
+            dispatch_documents_required?: boolean | null;
             dispatch_draft?: components["schemas"]["DispatchDraft-Output"] | null;
             /** Dispatch Issues */
             dispatch_issues?: components["schemas"]["DispatchIssue"][];
@@ -3588,6 +3594,8 @@ export interface components {
             automatic_from?: string | null;
             /** Carrier Eta */
             carrier_eta?: string | null;
+            /** Dispatch Documents Required */
+            dispatch_documents_required?: boolean | null;
             dispatch_draft?: components["schemas"]["DispatchDraft-Output"] | null;
             /** Dispatch Issues */
             dispatch_issues?: components["schemas"]["DispatchIssue"][];

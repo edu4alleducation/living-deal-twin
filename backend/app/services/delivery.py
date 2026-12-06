@@ -402,6 +402,7 @@ class Assignment(StrictModel):
 class DeliveryPlan(StrictModel):
     inspection_checklist: InspectionChecklist | None = None
     dispatch_draft: DispatchDraft | None = None
+    dispatch_documents_required: bool | None = None
     dispatch_issues: list[DispatchIssue] = Field(default_factory=list, max_length=30)
     last_assignment: Assignment | None = None
     carrier_eta: AwareDatetime | None = None
@@ -493,6 +494,8 @@ class DeliveryPlanDefaults(StrictModel):
     buyer_available_until: AwareDatetime | None = None
     buyer_backup_from: AwareDatetime | None = None
     buyer_backup_until: AwareDatetime | None = None
+    fixed_departure: AwareDatetime | None = None
+    cargo_cutoff: AwareDatetime | None = None
 
 
 class DeliveryCase(StrictModel):
@@ -1193,7 +1196,15 @@ def save(db: Session, deal: Deal, record: DeliveryRecord, receipt: Receipt, kind
                 ),
             }[kind]
             if kind == "delivery.inputs_updated" and receipt.text:
-                message = f"{message}\n{receipt.text}"
+                message = receipt.text
+            if kind == "delivery.buyer_confirmed":
+                defaults = delivery_plan_defaults(db, deal, record)
+                missing = [label for name, label in (
+                    ("due_at", "买方到货期限"), ("buyer_available_from", "买方可验收开始"),
+                    ("buyer_available_until", "买方可验收结束"),
+                ) if not defaults or not getattr(defaults, name)]
+                message = ("已登记买方接受。已填入可用资料。请补充" + "、".join(missing) + "，再更新交付预览。"
+                           if missing else "已登记买方接受。已填入排程条件，请核对右侧建议时间并确认。")
             if kind == "delivery.actual_recorded" and chat_details:
                 message = f"{chat_details['actual_summary']}。{chat_details.get('follow_up', '')}"
             stage = (
@@ -1264,10 +1275,10 @@ def delivery_plan_defaults(db: Session, deal: Deal, record: DeliveryRecord) -> D
     company, buyer = db.execute(
         select(settings, timing).where(Workspace.id == deal.workspace_id)
     ).one()
-    return DeliveryPlanDefaults(
-        test_minutes=inspection_minutes(company),
-        **(buyer if isinstance(buyer, dict) and not record.releases else {}),
-    )
+    fields = {"test_minutes": inspection_minutes(company)}
+    if isinstance(buyer, dict) and not record.releases:
+        fields.update(buyer)
+    return DeliveryPlanDefaults(**fields)
 
 
 def case_view(db: Session, deal: Deal, *, include_details: bool = True) -> DeliveryCase:

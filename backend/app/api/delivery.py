@@ -708,6 +708,8 @@ def update_delivery(
     before = delivery.schedule(db, workspace)
     now = utc_now()
     proposed_at = body.preview_at if body.preview_at and now - timedelta(minutes=10) <= body.preview_at <= now else now
+    if plan.inputs is None and not plan.actual:
+        plan.dispatch_documents_required = True
     plan.inputs = body.inputs
     receipt = delivery.Receipt(
         actor=identity.user_id, at=now, text=(

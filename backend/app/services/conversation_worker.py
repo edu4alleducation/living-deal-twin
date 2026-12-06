@@ -85,7 +85,16 @@ def process_one(db, settings, provider, *, position=None):
                     if deal is not None and job.channel == "web" and not job.payload
                     and job.details.get("action") == "message" and not job.details.get("task") else None
                 )
-                if job.details.get("action") == "quick_question" and deal:
+                packing = (
+                    delivery_chat.update_dispatch_in_chat(
+                        db, actor, deal, job.content,
+                        (job.details["filename"], job.payload) if job.payload else None,
+                        job.details.get("release_number"),
+                    ) if deal is not None and job.channel == "web" and not job.details.get("task") else None
+                )
+                if packing:
+                    result = packing
+                elif job.details.get("action") == "quick_question" and deal:
                     release = job.details.get("release_number")
                     result = delivery_chat.preparation_reply(db, deal, job.content, release) or deal_assistant.quick_question_reply(
                         db, actor, provider, deal, job.content, release,
@@ -167,9 +176,9 @@ def process_one(db, settings, provider, *, position=None):
     if result:
         if deal is not None and job.channel == "web":
             selected_task = job.details.get("task")
-            if job.payload or (
+            if not result.details.get("packing_import") and (job.payload or (
                 selected_task and (not job.content or short_requirements_question(job.content))
-            ):
+            )):
                 result = deal_assistant.evidence_checklist_reply(
                     db, deal, result, uploaded=bool(job.payload),
                     previously_verified=previously_verified, mark_unverified=bool(selected_task),

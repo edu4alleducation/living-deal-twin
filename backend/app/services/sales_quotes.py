@@ -27,7 +27,7 @@ from app.db.workspace_files import WorkspaceFile
 from app.errors import APIError
 from app.services import delivery, sales_quote_pdf
 from app.services import quote_catalogue as catalogue
-from app.services.company_knowledge import company_profile
+from app.services.delivery_preparation import seller_address
 from app.services.delivery_receipts import (
     _order_buyer,
     reviewed_document,
@@ -313,9 +313,7 @@ def _pdf_context(db: Session, workspace: Workspace, deal: Deal, draft: SalesDraf
     _validate(draft.terms, buyer, for_pdf=True)
     if draft.catalogue_revision != catalogue.revision(workspace, seller.id):
         raise APIError(409, "catalogue_changed", "公司报价资料已更新，请重新保存草稿并核对。")
-    profile = company_profile(db, workspace.id, seller.id)
-    address_field = profile.get("details", {}).get("address", {})
-    address = address_field.get("value", "") if isinstance(address_field, dict) else ""
+    address = seller_address(db, deal, seller)
     if not address and catalogue.is_hualan(workspace, seller):
         address = "Ningbo, China"
     return {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type FormEvent, type ReactNode } from "react";
 
 import { createPortal } from "react-dom";
 
@@ -209,8 +209,9 @@ function planValuesFromDefaults(data: Schemas["DeliveryCase"]): PlanValues {
   const buyerEnd = parseLocal(buyerAvailableUntil);
   const now = Math.ceil(Date.now() / MS_PER_MINUTE) * MS_PER_MINUTE;
   const readyAt = Number.isFinite(buyerStart) ? Math.max(now, buyerStart) : now;
-  const cutoff = Math.ceil((buyerEnd + DEFAULT_PREPARATION_MINUTES * MS_PER_MINUTE) / MS_PER_HOUR) * MS_PER_HOUR;
-  const departure = cutoff + MS_PER_HOUR;
+  const cutoff = defaults?.cargo_cutoff ? Date.parse(defaults.cargo_cutoff)
+    : Math.ceil((buyerEnd + DEFAULT_PREPARATION_MINUTES * MS_PER_MINUTE) / MS_PER_HOUR) * MS_PER_HOUR;
+  const departure = defaults?.fixed_departure ? Date.parse(defaults.fixed_departure) : cutoff + MS_PER_HOUR;
   const suggestDispatch = readyAt + testMinutes * MS_PER_MINUTE <= buyerEnd
     && transitHours <= MAX_TRANSIT_HOURS
     && departure + transitHours * MS_PER_HOUR <= parseLocal(dueAt);
@@ -343,6 +344,20 @@ function planBodyFromValues(
   };
 }
 
+function DeliveryDateTime({ value = "", onChange, disabled, ...input }: ComponentProps<"input">) {
+  const current = String(value);
+  const validShape = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(current);
+  return <div className={styles.deliveryDateTime}>
+    <input {...input} type="text" autoComplete="off" maxLength={16} pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}"
+      placeholder="YYYY-MM-DDTHH:MM" value={current} onChange={onChange} disabled={disabled} />
+    <span className={styles.deliveryDatePicker}>
+      <Icon name="calendar" size={16} />
+      <input type="datetime-local" value={validShape ? current : ""} disabled={disabled}
+        onChange={onChange} aria-label="选择日期及时间" />
+    </span>
+  </div>;
+}
+
 function InputField({ label, required = false, error, errorId, children }: {
   label: string;
   required?: boolean;
@@ -412,11 +427,12 @@ export function TwinDeliveryStage({
   const [planningError, setPlanningError] = useState("");
   const [saveError, setSaveError] = useState("");
   const [planningBusy, setPlanningBusy] = useState(false);
-  const [selectedMilestone, setSelectedMilestone] = useState<Milestone>("inspection");
+  const [milestoneOverride, setMilestoneOverride] = useState<{ context: string; stage: Milestone }>();
   const [showMilestoneDetails, setShowMilestoneDetails] = useState(false);
   const [showChanges, setShowChanges] = useState(false);
   const [preparation, setPreparation] = useState<PreparationMode | null>(initialChecklist && !inDrawer ? "inspection" : null);
   const checklistRef = useRef<HTMLElement>(null);
+  const handledInspection = useRef<number | undefined>(undefined);
   const [actualModal, setActualModal] = useState<Milestone | null>(null);
   const [actualDate, setActualDate] = useState("");
   const [actualError, setActualError] = useState("");
@@ -498,6 +514,16 @@ export function TwinDeliveryStage({
     dispatch: actualDispatch,
     arrival: actualArrival,
   };
+  const nextMilestone = (["inspection", "dispatch", "arrival"] as const).find(stage => !isSuccessful(stage, actualByMilestone[stage]));
+  const milestoneContext = `${releaseKey}:${nextMilestone ?? "completed"}`;
+  const selectedMilestone = milestoneOverride?.context === milestoneContext
+    ? milestoneOverride.stage : nextMilestone ?? "arrival";
+  const setSelectedMilestone = useCallback((stage: Milestone) => {
+    setMilestoneOverride({ context: milestoneContext, stage });
+  }, [milestoneContext]);
+  const lastIssue = currentPlan?.dispatch_issues?.at(-1);
+  const dispatchBlocked = Boolean(currentPlan?.dispatch_documents_required &&
+    (!lastIssue || lastIssue.provisional || JSON.stringify(lastIssue.shipment) !== JSON.stringify(currentPlan.dispatch_draft)));
   const allReleasesSuccessful = useMemo(() => {
     if (!data) return false;
     const plans = data.record.releases?.length ? data.record.releases : [data.record];
@@ -737,17 +763,16 @@ export function TwinDeliveryStage({
   function openActual(milestone: Milestone, proposal?: ActualMilestone) {
     if (!editable || !currentPlan) return;
     const actual = proposal ?? actualByMilestone[milestone];
-    const planned = milestone === "inspection" ? assignment?.test_end : milestone === "dispatch" ? assignment?.freight.departure : currentPlan.carrier_eta ?? assignment?.freight.arrival;
     setActualModal(milestone);
 
     setActualError("");
     setActualFieldErrors({});
-    setActualDate(actual?.actual_at ? localInput(actual.actual_at) : localInput(planned) || localInput(new Date().toISOString()));
+    setActualDate(localInput(proposal?.actual_at ?? (actual && isSuccessful(milestone, actual) ? actual.actual_at : new Date().toISOString())));
     if (milestone === "inspection") {
       setInspectionOutcome(proposal?.outcome === "failed" ? "failed" : "passed");
       setInspectionReason("");
     } else if (milestone === "dispatch") {
-      setDispatchOutcome(proposal?.outcome === "failed" ? "failed" : "dispatched");
+      setDispatchOutcome(dispatchBlocked || proposal?.outcome === "failed" ? "failed" : "dispatched");
       setDispatchReason("");
     } else {
       setArrivalOutcome(proposal?.outcome === "issue" ? "issue" : "received");
@@ -815,7 +840,8 @@ export function TwinDeliveryStage({
         invalidateApiRead("getSchedule");
       }
       if (isSuccessful(actualModal, updated.record.releases?.find(release => release.number === activeRelease)?.actual?.[actualModal] ?? updated.record.actual?.[actualModal])) {
-        setSelectedMilestone(actualModal === "inspection" ? "dispatch" : actualModal === "dispatch" ? "arrival" : "arrival");
+        setMilestoneOverride(undefined);
+        setShowMilestoneDetails(false);
       }
       closeActual();
 
@@ -869,23 +895,23 @@ export function TwinDeliveryStage({
           <div className={styles.cardScroll}>
             <header className={styles.cardHeader}><h3 id={`${formId}-planning-heading`}>交付条件</h3><span className={styles.localTag}>北京时间</span></header>
             <div className={styles.planningFields}>
-              <InputField label="买方到货期限" required><input type="datetime-local" required value={values.dueAt} disabled={!editable || planningBusy} onChange={event => updateValue("dueAt", event.target.value)} /></InputField>
+              <InputField label="买方到货期限" required><DeliveryDateTime required value={values.dueAt} disabled={!editable || planningBusy} onChange={event => updateValue("dueAt", event.target.value)} /></InputField>
               <InputField label="预计运输时长" required={!activeFreight.length}><div className={styles.inputWithUnit}><input type="number" min="0.0166666667" step="any" required={!activeFreight.length} value={values.transitHours} disabled={!editable || planningBusy} onChange={event => updateValue("transitHours", event.target.value)} /><span>小时</span></div></InputField>
-              <InputField label="我方最早可验收" required><input type="datetime-local" required value={values.readyAt} disabled={!editable || planningBusy} onChange={event => updateValue("readyAt", event.target.value)} /></InputField>
+              <InputField label="我方最早可验收" required><DeliveryDateTime required value={values.readyAt} disabled={!editable || planningBusy} onChange={event => updateValue("readyAt", event.target.value)} /></InputField>
               <InputField label="验收时长" required><div className={styles.inputWithUnit}><input type="number" min="1" max="1440" step="1" required value={values.testMinutes} disabled={!editable || planningBusy} onChange={event => updateValue("testMinutes", event.target.value)} /><span>分钟</span></div></InputField>
-              <InputField label="买方可验收开始" required><input type="datetime-local" required value={values.buyerAvailableFrom} disabled={!editable || planningBusy} onChange={event => updateValue("buyerAvailableFrom", event.target.value)} /></InputField>
-              <InputField label="买方可验收结束" required><input type="datetime-local" required value={values.buyerAvailableUntil} disabled={!editable || planningBusy} onChange={event => updateValue("buyerAvailableUntil", event.target.value)} /></InputField>
+              <InputField label="买方可验收开始" required><DeliveryDateTime required value={values.buyerAvailableFrom} disabled={!editable || planningBusy} onChange={event => updateValue("buyerAvailableFrom", event.target.value)} /></InputField>
+              <InputField label="买方可验收结束" required><DeliveryDateTime required value={values.buyerAvailableUntil} disabled={!editable || planningBusy} onChange={event => updateValue("buyerAvailableUntil", event.target.value)} /></InputField>
             </div>
             <section className={styles.transportTiming} aria-labelledby={`${formId}-transport-heading`}>
               <h4 id={`${formId}-transport-heading`}>交运时间</h4>
               <div className={styles.contextFields}>
                 <InputField label="验收后准备"><div className={styles.inputWithUnit}><input type="number" min="0" step="1" value={values.releaseMinutes} disabled={!editable || planningBusy} onChange={event => updateValue("releaseMinutes", event.target.value)} /><span>分钟</span></div></InputField>
-                <InputField label="截货时间"><input type="datetime-local" value={values.cargoCutoff} disabled={!editable || planningBusy} onChange={event => updateValue("cargoCutoff", event.target.value)} /></InputField>
-                <InputField label="固定发运时间"><input type="datetime-local" value={values.departureAt} disabled={!editable || planningBusy} onChange={event => updateValue("departureAt", event.target.value)} /></InputField>
+                <InputField label="截货时间"><DeliveryDateTime value={values.cargoCutoff} disabled={!editable || planningBusy} onChange={event => updateValue("cargoCutoff", event.target.value)} /></InputField>
+                <InputField label="固定发运时间"><DeliveryDateTime value={values.departureAt} disabled={!editable || planningBusy} onChange={event => updateValue("departureAt", event.target.value)} /></InputField>
                 {values.buyerBackupFrom && values.buyerBackupUntil && <>
                   <small>RFQ 备选验收窗口 {displayTime(values.buyerBackupFrom)}–{displayTime(values.buyerBackupUntil)}</small>
-                  <InputField label="备选班次截货"><input type="datetime-local" value={values.backupCutoff ?? ""} disabled={!editable || planningBusy} onChange={event => updateValue("backupCutoff", event.target.value)} /></InputField>
-                  <InputField label="备选班次发运"><input type="datetime-local" value={values.backupDeparture ?? ""} disabled={!editable || planningBusy} onChange={event => updateValue("backupDeparture", event.target.value)} /></InputField>
+                  <InputField label="备选班次截货"><DeliveryDateTime value={values.backupCutoff ?? ""} disabled={!editable || planningBusy} onChange={event => updateValue("backupCutoff", event.target.value)} /></InputField>
+                  <InputField label="备选班次发运"><DeliveryDateTime value={values.backupDeparture ?? ""} disabled={!editable || planningBusy} onChange={event => updateValue("backupDeparture", event.target.value)} /></InputField>
                 </>}
               </div>
               {activeFreight.length ? <details className={styles.contextDisclosure}>
@@ -989,7 +1015,7 @@ export function TwinDeliveryStage({
         closeEdit();
         closeActual();
         startAction(null);
-        setSelectedMilestone("inspection");
+        setMilestoneOverride(undefined);
         setShowMilestoneDetails(false);
       }}>
         第 {row.number} 批{Object.entries(row.items).map(([model, count]) => ` · ${model} × ${count}`)}
@@ -1047,9 +1073,9 @@ export function TwinDeliveryStage({
         {inDrawer && currentStep}
         {inDrawer && optionsPanel}
         {(!inDrawer || showMilestoneDetails) && selectedDetail()}
-        {inDrawer && data?.record.order && <div hidden={selectedMilestone === "arrival"}>
-          {renderPreparation(selectedMilestone === "arrival" ? "dispatch" : selectedMilestone)}
-        </div>}
+        {inDrawer && data?.record.order && selectedMilestone !== "arrival" &&
+          (selectedMilestone === "inspection" || isSuccessful("inspection", actualInspection)) &&
+          renderPreparation(selectedMilestone)}
         {(!inDrawer || completed) && <footer className={styles.completionFooter}>
           <div>{completed ? <><strong>交付已完成</strong><small>实际到货 {displayTime(actualArrival?.actual_at ?? actualArrival?.actual_date)}</small></> : null}{archiveError ? <small role="alert">{archiveError}</small> : null}</div>
           <div className={styles.completionActions}>
@@ -1062,7 +1088,6 @@ export function TwinDeliveryStage({
     </div>;
   }
 
-  const nextMilestone = (["inspection", "dispatch", "arrival"] as const).find(stage => !isSuccessful(stage, actualByMilestone[stage]));
   const completionButton = <Button type="button" className={handoverStyles.handover} disabled={!editable || planningBusy || completed || !allReleasesSuccessful} onClick={() => {
               if (!data || !allReleasesSuccessful) return;
               setPlanningBusy(true);
@@ -1102,14 +1127,14 @@ export function TwinDeliveryStage({
 
   const actualForm = actualModal && <form className={styles.modalForm} onSubmit={event => void submitActual(event)} noValidate>
         <InputField label="实际时间" required error={actualFieldErrors.date || actualError} errorId={`${actualFieldId}-date-error`}>
-          <input type="datetime-local" required aria-label="实际时间" aria-invalid={Boolean(actualFieldErrors.date || actualError) || undefined} aria-describedby={actualFieldErrors.date || actualError ? `${actualFieldId}-date-error` : undefined} value={actualDate} onChange={event => { setActualDate(event.target.value); setActualError(""); setActualFieldErrors(current => ({ ...current, date: undefined })); }} />
+          <DeliveryDateTime required aria-label="实际时间" aria-invalid={Boolean(actualFieldErrors.date || actualError) || undefined} aria-describedby={actualFieldErrors.date || actualError ? `${actualFieldId}-date-error` : undefined} value={actualDate} onChange={event => { setActualDate(event.target.value); setActualError(""); setActualFieldErrors(current => ({ ...current, date: undefined })); }} />
         </InputField>
         {actualModal === "inspection" ? <>
           <InputField label="验收结果" required error={actualFieldErrors.outcome} errorId={`${actualFieldId}-outcome-error`}><select required aria-label="验收结果" value={inspectionOutcome} onChange={event => { setInspectionOutcome(event.target.value as "passed" | "failed"); setActualFieldErrors(current => ({ ...current, outcome: undefined })); }}><option value="passed">通过</option><option value="failed">未通过</option></select></InputField>
           {inspectionOutcome === "failed" ? <InputField label="未通过原因"><textarea rows={3} value={inspectionReason} onChange={event => setInspectionReason(event.target.value)} placeholder="记录发现的问题，便于后续复验" /></InputField> : null}
         </> : null}
         {actualModal === "dispatch" ? <>
-          <InputField label="发运结果" required error={actualFieldErrors.outcome} errorId={`${actualFieldId}-outcome-error`}><select required aria-label="发运结果" value={dispatchOutcome} onChange={event => { setDispatchOutcome(event.target.value as "dispatched" | "failed"); setActualFieldErrors(current => ({ ...current, outcome: undefined })); }}><option value="dispatched">已发运</option><option value="failed">未能发运</option></select></InputField>
+          <InputField label="发运结果" required error={actualFieldErrors.outcome} errorId={`${actualFieldId}-outcome-error`}><select required aria-label="发运结果" value={dispatchOutcome} onChange={event => { setDispatchOutcome(event.target.value as "dispatched" | "failed"); setActualFieldErrors(current => ({ ...current, outcome: undefined })); }}><option value="dispatched" disabled={dispatchBlocked}>已发运</option><option value="failed">未能发运</option></select></InputField>
           {dispatchOutcome === "failed" ? <InputField label="未能发运原因"><textarea rows={3} value={dispatchReason} onChange={event => setDispatchReason(event.target.value)} placeholder="例如：承运人未提货" /></InputField> : null}
         </> : null}
         {actualModal === "arrival" ? <>
@@ -1143,7 +1168,8 @@ export function TwinDeliveryStage({
       </form>;
   function preparationForm(mode: PreparationMode) {
     return <TwinDeliveryPreparation key={releaseKey} dealId={deal.id} releaseNumber={activeRelease} mode={mode}
-      editable={editable && !completed} onSave={updated => {
+      editable={editable && !completed && (mode !== "dispatch" || !isSuccessful("dispatch", actualDispatch))}
+      deliveryRevision={data?.revision} useChat={Boolean(inDrawer)} onSave={updated => {
         state.setData(updated);
         onChanged();
       }} />;
@@ -1160,14 +1186,15 @@ export function TwinDeliveryStage({
   }
 
   useEffect(() => {
-    if (navigation?.section !== "inspection") return;
+    if (navigation?.section !== "inspection" || showPlanning || handledInspection.current === navigation.sequence) return;
     const frame = requestAnimationFrame(() => {
+      handledInspection.current = navigation.sequence;
       setSelectedMilestone("inspection");
       setActualModal(null);
       requestAnimationFrame(() => checklistRef.current?.scrollIntoView({ block: "nearest" }));
     });
     return () => cancelAnimationFrame(frame);
-  }, [navigation]);
+  }, [navigation, showPlanning, setSelectedMilestone]);
 
   function closeEdit() {
     setEditingMilestone(null);
@@ -1179,18 +1206,18 @@ export function TwinDeliveryStage({
 
   const editPanel = editingMilestone && editDraft && <form className={styles.modalForm} onSubmit={previewEdit}>
         {editingMilestone === "inspection" ? <div className={styles.modalGrid}>
-          <InputField label="备货就绪" required><input type="datetime-local" required value={editDraft.readyAt} onChange={event => updateEdit("readyAt", event.target.value)} /></InputField>
+          <InputField label="备货就绪" required><DeliveryDateTime required value={editDraft.readyAt} onChange={event => updateEdit("readyAt", event.target.value)} /></InputField>
           <InputField label="验收时长" required><div className={styles.inputWithUnit}><input type="number" min="1" required value={editDraft.testMinutes} onChange={event => updateEdit("testMinutes", event.target.value)} /><span>分钟</span></div></InputField>
         </div> : null}
         {editingMilestone === "dispatch" && topic === "not_ready" &&
-          <InputField label="新的备货就绪时间" required><input type="datetime-local" required value={editDraft.readyAt}
+          <InputField label="新的备货就绪时间" required><DeliveryDateTime required value={editDraft.readyAt}
             onChange={event => updateEdit("readyAt", event.target.value)} /></InputField>}
         {editingMilestone === "dispatch" ? <div className={styles.modalGrid}>
-          <InputField label="固定发运"><input type="datetime-local" value={editDraft.departureAt} onChange={event => updateEdit("departureAt", event.target.value)} /></InputField>
+          <InputField label="固定发运"><DeliveryDateTime value={editDraft.departureAt} onChange={event => updateEdit("departureAt", event.target.value)} /></InputField>
           <InputField label="预计运输时长"><div className={styles.inputWithUnit}><input type="number" min="0.0166666667" step="any" value={editDraft.transitHours} onChange={event => updateEdit("transitHours", event.target.value)} /><span>小时</span></div></InputField>
-          <InputField label="截货时间"><input type="datetime-local" value={editDraft.cargoCutoff} onChange={event => updateEdit("cargoCutoff", event.target.value)} /></InputField>
+          <InputField label="截货时间"><DeliveryDateTime value={editDraft.cargoCutoff} onChange={event => updateEdit("cargoCutoff", event.target.value)} /></InputField>
         </div> : null}
-        {editingMilestone === "arrival" ? <InputField label="买方到货期限" required><input type="datetime-local" required value={editDraft.dueAt} onChange={event => updateEdit("dueAt", event.target.value)} /></InputField> : null}
+        {editingMilestone === "arrival" ? <InputField label="买方到货期限" required><DeliveryDateTime required value={editDraft.dueAt} onChange={event => updateEdit("dueAt", event.target.value)} /></InputField> : null}
         <div className={styles.modalActions}><Button type="submit" className={styles.previewButton} disabled={planningBusy}>预览修订安排</Button><Button type="button" className={styles.secondaryButton} onClick={closeEdit}>取消</Button></div>
         {editPreview ? <div className={styles.revisionPreview} data-error={!editPreview.order?.assignment || undefined}>{editPreview.order?.assignment ? <><strong>调整后安排</strong><p>{displayTime(editPreview.order.assignment.slot.start)}–{displayTime(editPreview.order.assignment.test_end)} 验收 · {displayTime(editPreview.order.assignment.freight.departure)} 发运 · {displayTime(editPreview.order.assignment.freight.arrival)} 到货</p><Button type="button" className={`${handoverStyles.handover} ${styles.confirmButton}`} disabled={planningBusy} onClick={confirmEdit}>确认修改</Button></> : <p role="alert"><Icon name="warning" size={14} />当前条件无法满足，请调整时间后重试。</p>}</div> : null}
         {planSave.pending ? <ScheduleImpact preview={planSave.pending.preview} busy={planningBusy} onConfirm={confirmImpact} onCancel={planSave.cancel} /> : null}
@@ -1209,6 +1236,7 @@ export function TwinDeliveryStage({
         }}>验收未通过</Button>}
       </>}
       {nextMilestone === "dispatch" && hasSavedInputs && <>
+        {dispatchBlocked && <Button tone="quiet" onClick={() => { setShowChanges(false); openActual("dispatch"); }}>记录未能发运</Button>}
         <Button tone="quiet" onClick={() => { startAction(null, "carrier_changed"); beginEdit("dispatch"); }}>承运班次有变</Button>
         <Button tone="quiet" onClick={() => { startAction(null, "not_ready"); beginEdit("dispatch"); }}>货物未按时备妥</Button>
       </>}
@@ -1230,6 +1258,7 @@ export function TwinDeliveryStage({
         <strong>{recoveryOpen || choosingOptions ? "验收待调整" : nextMilestone ? `当前步骤 · ${milestoneTitle(nextMilestone)}` : "本批进度已记录"}</strong>
         {recoveryOpen ? <span>{issueLabel}</span>
           : choosingOptions ? <span>需要改期现场验收</span>
+          : nextMilestone === "dispatch" && dispatchBlocked ? <span>先核对包装并生成发运单据。</span>
           : failed && nextMilestone ? <span>{milestoneOutcomeLabel(nextMilestone, failed.outcome)}</span> : null}
       </div>
       {!editingMilestone && actionPanel !== "eta" && <div className={styles.currentStepActions}>
@@ -1240,7 +1269,7 @@ export function TwinDeliveryStage({
           aria-expanded={choosingOptions} aria-controls={choosingOptions ? `${formId}-delivery-options` : undefined}
           disabled={!choosingOptions && !schedule}
           onClick={() => startAction(choosingOptions ? null : "options")}>{choosingOptions ? "收起方案" : "查看并选择方案"}</Button>
-          : nextMilestone ? <Button type="button" disabled={!editable || planningBusy} onClick={() => {
+          : nextMilestone ? <Button type="button" disabled={!editable || planningBusy || (nextMilestone === "dispatch" && dispatchBlocked)} onClick={() => {
             setShowChanges(false);
             setSelectedMilestone(nextMilestone);
             openActual(nextMilestone);
@@ -1280,14 +1309,13 @@ export function TwinDeliveryStage({
     {inDrawer && actualModal ? actualForm : showPlanning ? renderPlanning() : renderTimeline()}
     {inDrawer && showPlanning && !actualModal && <>
       <div className={styles.guidedActionRow}>{planningActions}</div>
-      {data?.record.order && navigation?.section === "inspection" && renderPreparation("inspection")}
     </>}
     {!inDrawer && canShowChanges && <details className={styles.deliveryActionBox}><summary>处理变更</summary>{deliveryPrompts}</details>}
     {!inDrawer && optionsPanel}
     {actionPanel === "eta" && <form className={styles.deliveryActionBox} onSubmit={saveCarrierEta}>
       <button type="button" className={styles.contextLink} onClick={() => startAction(null)}>‹ 返回交付</button>
       <InputField label="承运方最新预计到货时间（北京时间）" required>
-        <input type="datetime-local" required value={carrierEta} onChange={event => { setCarrierEta(event.target.value); setEtaSaved(false); }} />
+        <DeliveryDateTime required value={carrierEta} onChange={event => { setCarrierEta(event.target.value); setEtaSaved(false); }} />
       </InputField>
       {carrierEta && currentPlan?.inputs && <p>{marginLabel((Date.parse(currentPlan.inputs.due_at) - Date.parse(toIso(carrierEta) ?? "")) / MS_PER_MINUTE)}</p>}
       {etaSaved ? <p role="status">已保存，可在商机对话查看更新。</p> : <Button type="submit" disabled={actionBusy}>确认预计到货时间</Button>}

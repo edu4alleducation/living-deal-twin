@@ -230,7 +230,7 @@ def test_generated_previews_and_feishu_buyer_proof_share_the_deal_chat(webhooks,
     assert response.json()["record"]["releases"][0]["actual"] == {}
     reply = client.get(f"{origin}/{thread}").json()["items"][-1]
     assert "第 2 批 · 验收通过" in reply["content"]
-    assert "发运后请记录实际结果" in reply["content"]
+    assert "上传仓库包装表 PDF" in reply["content"]
     assert reply["details"]["sources"][0]["url"].endswith("stage=delivery&release=2")
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
     assert "第 2 批 · 验收通过" in deliveries[-1]["content"]

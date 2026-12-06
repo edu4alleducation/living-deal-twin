@@ -172,6 +172,11 @@ def _validate_milestone(record, plan, stage: str, outcome: str, at: datetime, re
         inspection = _latest(plan, "inspection")
         if inspection is None or inspection.outcome != "passed":
             raise APIError(409, "dispatch_before_inspection", "请先记录通过的验收，再确认发运。")
+        if outcome == "dispatched" and plan.dispatch_documents_required:
+            from app.services.delivery_preparation import dispatch_documents_ready
+
+            if not dispatch_documents_ready(plan):
+                raise APIError(409, "dispatch_documents_required", "请核对本批包装并生成商业发票与装箱单，再记录发运。")
     elif stage == "arrival":
         dispatch = _latest(plan, "dispatch")
         if dispatch is None or dispatch.outcome != "dispatched":
@@ -249,7 +254,11 @@ def record_actual(
     elif plan.actual.get("dispatch") and plan.actual["dispatch"].outcome == "failed":
         follow_up = "请处理发运问题后再记录发运。"
     elif plan.actual.get("inspection") and plan.actual["inspection"].outcome == "passed":
-        follow_up = "发运后请记录实际结果，可按需准备商业发票与装箱单。"
+        from app.services.delivery_chat import preparation_reply
+
+        preparation = preparation_reply(db, deal, "准备发运单据", plan.number if isinstance(plan, delivery.DeliveryRelease) else None)
+        follow_up = preparation.text if preparation else "请核对包装并生成商业发票与装箱单。"
+
     else:
         follow_up = "请处理验收问题后再记录复验。"
     delivery.save(db, deal, record, receipt, "delivery.actual_recorded", chat_details={

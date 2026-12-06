@@ -2,11 +2,13 @@
 
 import re
 
+from pydantic import ValidationError
 from sqlalchemy import select
 
 from app.db.models import Requirement
+from app.services.mutations import lock_deal
 from app.errors import APIError
-from app.services import delivery_preparation
+from app.services import delivery, delivery_preparation
 from app.services.deal_assistant import AssistantReply
 
 INSPECTION_REQUEST = re.compile(
@@ -17,6 +19,58 @@ DISPATCH_REQUEST = re.compile(
     r"(?:准备|生成|查看|整理|制作|给我).{0,20}(?:发运单据|商业发票|装箱单)|"
     r"\b(?:prepare|draft|show|create|generate)\b.{0,50}\b(?:dispatch documents|packing list|commercial invoice)\b", re.I,
 )
+
+
+CHAT_DISPATCH_FIELDS = {
+    "卖方地址": "seller_address", "买方地址": "buyer_address", "收货地址": "ship_to_address",
+    "收货方": "consignee", "约定交货地点": "delivery_place",
+}
+
+
+def update_dispatch_in_chat(db, actor, deal, content, attachment, release) -> AssistantReply | None:
+    filename, payload = attachment or ("", None)
+    packing_pdf = payload is not None and bool(re.search(r"包装表|packing[-_ ](?:sheet|list)", f"{filename} {content}", re.I))
+    rows = content.splitlines()
+    packing_rows = any(re.match(r"^\s*(?:package|包装)[:：].*\|", row, re.I) for row in rows)
+    changes = {}
+    for row in rows:
+        label, separator, value = row.strip().replace("：", ":", 1).partition(":")
+        if separator and label in CHAT_DISPATCH_FIELDS and value.strip():
+            changes[CHAT_DISPATCH_FIELDS[label]] = value.strip()
+    if not packing_pdf and not packing_rows and not changes:
+        return None
+
+    deal = lock_deal(db, actor, deal.id)
+    record = delivery.record_for(deal)
+    if not record.order or record.completion:
+        return AssistantReply("请在交付阶段准备发运资料。")
+    plan = delivery.release_plan(record, release)
+    inspection = plan.actual.get("inspection")
+    dispatch = plan.actual.get("dispatch")
+    if not inspection or inspection.outcome != "passed" or (dispatch and dispatch.outcome == "dispatched"):
+        return AssistantReply("请在验收通过后、记录成功发运前提交本批发运资料。")
+    draft = delivery_preparation.view(db, deal, release).dispatch
+    if packing_pdf or packing_rows:
+        packages = (delivery_preparation.read_packing_sheet(payload, draft) if packing_pdf
+                    else delivery_preparation.read_packing_rows(rows, draft))
+        previous = [item.model_copy(update={"checked": False}) for item in draft.packages]
+        if previous and previous != packages and not re.search(r"替换(?:包装|装箱)|replace packing", content, re.I):
+            return AssistantReply("本批已有包装明细。如需替换，请附上新包装表并发送「替换包装」。")
+        if previous != packages:
+            changes["packages"] = packages
+    try:
+        updated = type(draft).model_validate({**draft.model_dump(), **changes})
+    except ValidationError as error:
+        raise APIError(422, "dispatch_invalid_chat_fields", "发运资料未保存。请缩短地址或名称后重试。") from error
+    if updated != draft:
+        delivery_preparation.save_dispatch(db, deal, actor, record, plan, updated, issue=False, announce=False)
+    missing = [delivery_preparation.DISPATCH_FIELDS[field] for field in delivery_preparation.missing_dispatch_fields(updated)]
+    summary = f"已填入 {len(updated.packages)} 件包装。" if packing_pdf or packing_rows else "已更新右侧发运资料。"
+    guidance = f"还需补充{'、'.join(missing)}。" if missing else "请在右侧核对并勾选包装，再生成商业发票和装箱单。"
+    return AssistantReply(summary + guidance, {
+        "delivery_preparation": {"mode": "dispatch", "release_number": release},
+        "packing_import": True, "revision": deal.revision,
+    })
 
 
 def preparation_reply(db, deal, content: str, release: int | None) -> AssistantReply | None:
@@ -60,14 +114,13 @@ def preparation_reply(db, deal, content: str, release: int | None) -> AssistantR
 
     draft = prepared.dispatch
     goods = "、".join(f"{line.sku} × {line.quantity}" for line in draft.lines) or "待填写货物"
-    missing = [
-        label for label, value in (("买方地址", draft.buyer_address), ("卖方地址", draft.seller_address),
-          ("发运日期", draft.dispatch_date), ("贸易术语及交货地点", draft.delivery_term and draft.delivery_place),
-          ("币种及成交价", draft.currency and draft.lines and all(line.unit_price is not None for line in draft.lines)))
-        if not value
-    ]
-    if not draft.packages or any(not all((package.mark, package.kind, package.items, package.net_kg,
-        package.gross_kg, package.length_cm, package.width_cm, package.height_cm)) for package in draft.packages):
-        missing.append("包装内容、尺寸及重量")
+    missing = [delivery_preparation.DISPATCH_FIELDS[field] for field in delivery_preparation.missing_dispatch_fields(draft)
+               if field != "packages"]
+    if not draft.packages:
+        missing.append("包装明细")
     note = f"待补充{'、'.join(missing)}。" if missing else "请核对发运资料。"
+    if any(CHAT_DISPATCH_FIELDS.get(label) for label in missing):
+        note += "地址或交货地点可在对话按「字段：值」回复，也可在右侧填写。"
+    if not draft.packages:
+        note += "可在对话上传仓库包装表 PDF，或回复「包装: 标记 | 类型 | 长 | 宽 | 高 | 净重 | 毛重 | 型号 | 数量 | 序列号」（厘米、千克，每箱一行）。"
     return AssistantReply(f"{heading}本批货物 {goods}。{note} 核对后可生成商业发票和装箱单。", details)

@@ -59,7 +59,10 @@ def _timestamp(value: str, zone: tzinfo | None) -> datetime | None:
     return first if first.utcoffset() == parsed.replace(tzinfo=zone, fold=1).utcoffset() else None
 
 
-def parse_buyer_delivery_timing(parsed: ParsedEvidence) -> dict[str, str]:
+def parse_buyer_delivery_timing(parsed: ParsedEvidence) -> dict[str, str | int]:
+    durations: set[int] = set()
+    departures: set[datetime] = set()
+    cutoffs: set[datetime] = set()
     deadlines: set[datetime] = set()
     windows: set[tuple[datetime, datetime]] = set()
     backups: set[tuple[datetime, datetime]] = set()
@@ -69,7 +72,14 @@ def parse_buyer_delivery_timing(parsed: ParsedEvidence) -> dict[str, str]:
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         for index, line in enumerate(lines):
             following = lines[index + 1] if index + 1 < len(lines) else ""
-            if match := DEADLINE.fullmatch(line):
+            if match := re.fullmatch(r"Requested inspection duration:\s*(\d{1,4}) minutes", line, re.I):
+                minutes = int(match[1])
+                if 1 <= minutes <= 1440:
+                    durations.add(minutes)
+            elif match := re.fullmatch(rf"(Requested fixed departure|Cargo cutoff):\s*({STAMP})", line, re.I):
+                if value := _timestamp(match[2], zone):
+                    (departures if match[1].casefold() == "requested fixed departure" else cutoffs).add(value)
+            elif match := DEADLINE.fullmatch(line):
                 value = re.fullmatch(STAMP, match[1] or following, re.I)
                 if value and (deadline := _timestamp(value[0], zone)):
                     deadlines.add(deadline)
@@ -82,7 +92,13 @@ def parse_buyer_delivery_timing(parsed: ParsedEvidence) -> dict[str, str]:
                     if (end := _timestamp(end_value, start.tzinfo)) and end > start:
                         (backups if BACKUP_AVAILABILITY.fullmatch(line) else windows).add((start, end))
 
-    timing = {}
+    timing: dict[str, str | int] = {}
+    if len(durations) == 1:
+        timing["test_minutes"] = durations.pop()
+    if len(departures) == len(cutoffs) == 1:
+        departure, cutoff = departures.pop(), cutoffs.pop()
+        if departure >= cutoff:
+            timing.update(fixed_departure=departure.isoformat(), cargo_cutoff=cutoff.isoformat())
     if len(deadlines) == 1:
         timing["due_at"] = next(iter(deadlines)).isoformat()
     if len(windows) == 1:

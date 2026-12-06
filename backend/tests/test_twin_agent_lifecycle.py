@@ -384,6 +384,39 @@ def test_delivery_plan_actual_retry_and_completion_use_real_confirmations(
             "actual_at": moment(8, 12).isoformat(),
         },
     )
+    blocked = _confirm(client, thread, dispatched, expected=409)
+    assert blocked.json()["error"]["code"] == "dispatch_documents_required"
+    submitted = client.post(f"{CHAT}/{thread}/messages", data={
+        "request_id": str(uuid4()),
+        "text": (
+            "卖方地址：Rehearsal seller address\n"
+            "买方地址：Rehearsal buyer address\n"
+            "包装: BOX-01 | Crate | 100 | 80 | 60 | 90 | 100 | SYNTH-UNIT-700 | 2 |"
+        ),
+    })
+    assert submitted.status_code == 202, submitted.text
+    with test_database.factory() as db:
+        assert process_one(db, Settings(), object(), position=submitted.json()["items"][-1]["position"])
+    assert "已填入 1 件包装" in client.get(f"{CHAT}/{thread}").json()["items"][-1]["content"]
+    shipment = client.get(f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/delivery/preparation").json()["dispatch"]
+    assert shipment["seller_address"] == "Rehearsal seller address"
+    assert shipment["buyer_address"] == "Rehearsal buyer address"
+    assert shipment["packages"][0]["items"][0]["quantity"] == 2
+    assert shipment["packages"][0]["checked"] is False
+    shipment["packages"][0]["checked"] = True
+    revision, _ = _state(test_database)
+    shipment.update(
+        dispatch_date="2026-12-08", delivery_term="DAP", delivery_place="Rehearsal destination",
+    )
+    issue = client.put(f"/api/v1/deals/{SYNTHETIC_DEAL_ID}/delivery/preparation/dispatch", json={
+        "shipment": shipment, "base_revision": revision, "issue": True,
+    })
+    assert issue.status_code == 200, issue.text
+    dispatched = _propose(
+        client, test_database, thread, f"记录实际发运：{title}，实际时间 2026-12-08 12:00+08:00。",
+        {"kind": "delivery_actual", "target": title, "stage": "dispatch", "outcome": "dispatched",
+         "actual_at": moment(8, 12).isoformat()},
+    )
     _confirm(client, thread, dispatched)
     revision, delivery_state = _state(test_database)
     assert delivery_state["actual"]["dispatch"]["outcome"] == "dispatched"

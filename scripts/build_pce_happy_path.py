@@ -91,6 +91,9 @@ def build(output: Path, *, receipt_date: date = DEMO_RECEIPT_DATE, wireless_moni
         )),
         *((("Buyer scheduling requirements", (
             "Times are shown in Beijing time (UTC+08:00). The buyer's local time zone is Europe/Berlin.",
+            "Requested inspection duration: 120 minutes",
+            "Cargo cutoff: 2026-12-30 18:00",
+            "Requested fixed departure: 2026-12-30 18:30",
             table(("Scheduling field", "Value"), (
                 ("Buyer available for factory inspection", "2026-12-30 13:00 to 17:30"),
                 ("Buyer delivery deadline", "2026-12-31 19:00"),
