@@ -248,10 +248,13 @@ def _editable_preparation(db, identity, deal_id, revision, release_number):
 @router.put("/deals/{deal_id}/delivery/preparation/inspection", response_model=delivery.DeliveryCase)
 def update_inspection_checklist(
     deal_id: UUID, body: InspectionPreparationEdit, db: Session = Depends(get_db),
-    identity: Identity = Depends(get_current_identity),
+    identity: Identity = Depends(get_current_identity), settings: Settings = Depends(get_settings),
 ):
+    from app.services.feishu_deal_links import queue_workflow_action
+
     deal, record, plan = _editable_preparation(db, identity, deal_id, body.base_revision, body.release_number)
     delivery_preparation.save_inspection(db, deal, identity, record, plan, body.checklist)
+    queue_workflow_action(db, settings, identity, deal.id, deal.revision, "delivery.inspection_checklist_saved")
     result = delivery.case_view(db, deal)
     db.commit()
     return result
@@ -265,7 +268,7 @@ def update_dispatch_preparation(
     deal, record, plan = _editable_preparation(db, identity, deal_id, body.base_revision, body.release_number)
     delivery_preparation.save_dispatch(db, deal, identity, record, plan, body.shipment, issue=body.issue)
     if body.issue:
-        enqueue_delivery_update(db, settings, identity.workspace_id, deal.id, deal.revision, "delivery.dispatch_documents_issued")
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal.id, deal.revision, "delivery.dispatch_documents_issued", web_actor=identity)
     result = delivery.case_view(db, deal)
     db.commit()
     return result
@@ -377,7 +380,7 @@ def record_delivery_actual(
                                      {body.stage: (body.actual_at, body.outcome, body.receipt_confirmed)},
                                      reason=body.reason, document_id=body.document_id,
                                      receipt_confirmed=body.receipt_confirmed)
-    enqueue_delivery_update(db, settings, identity.workspace_id, deal.id, deal.revision, "delivery.actual_recorded")
+    enqueue_delivery_update(db, settings, identity.workspace_id, deal.id, deal.revision, "delivery.actual_recorded", web_actor=identity)
     result = delivery.case_view(db, deal)
     db.commit()
     return result
@@ -401,7 +404,7 @@ def complete_delivery(
         confirmation_document_id=body.confirmation_document_id,
     )
     kind = "delivery.completed"
-    enqueue_delivery_update(db, settings, workspace.id, deal.id, deal.revision, kind)
+    enqueue_delivery_update(db, settings, workspace.id, deal.id, deal.revision, kind, web_actor=identity)
     enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace),
                                     exclude=deal.id)
     db.commit()
@@ -430,7 +433,7 @@ def apply_delivery_decision(
         quotation_document_id=body.quotation_document_id, settings=settings,
     )
     if kind:
-        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind, web_actor=identity)
     return result
 
 
@@ -459,12 +462,12 @@ def approve_screening(
 @router.post("/deals/{deal_id}/delivery/compliance/discovery", response_model=delivery.DeliveryCase)
 def decide_compliance_discovery(
     deal_id: UUID, body: ComplianceDiscoveryDecision, db: Session = Depends(get_db),
-    identity: Identity = Depends(get_current_identity),
+    identity: Identity = Depends(get_current_identity), settings: Settings = Depends(get_settings),
 ) -> delivery.DeliveryCase:
     from app.integrations.compliance_library import review_discovery
 
     result = review_discovery(db, identity, deal_id, body.base_revision, body.evidence_id, body.decision,
-                              reason=body.reason)
+                              reason=body.reason, settings=settings)
     db.commit()
     return result
 
@@ -774,7 +777,7 @@ def update_delivery(
     else:
         receipt.text += "。暂无可行排程，请核对验收条件和截货时间。"
     delivery.save(db, case, record, receipt, "delivery.inputs_updated")
-    enqueue_delivery_update(db, settings, workspace.id, case.id, case.revision, "delivery.inputs_updated")
+    enqueue_delivery_update(db, settings, workspace.id, case.id, case.revision, "delivery.inputs_updated", web_actor=identity)
     enqueue_changed_delivery_orders(db, settings, workspace.id, before, delivery.schedule(db, workspace), exclude=case.id)
     result = delivery.case_view(db, case)
     db.commit()

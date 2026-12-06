@@ -16,7 +16,7 @@ from app.db.models import Workspace
 from app.db.session import get_db
 from app.integrations.feishu import _delivery_thread, enqueue_delivery_update
 from app.services.conversations import open_conversation
-from app.services.feishu_deal_links import queue_message
+from app.services.feishu_deal_links import queue_message, queue_web_turn
 from app.services import delivery, sales_quote_preview, sales_quotes
 from app.services import quote_catalogue as catalogue
 from app.services.mutations import lock_deal, require_revision
@@ -97,11 +97,12 @@ def generate_preview_layout(
         formatted = f"{total:,.3f}"
         if formatted.endswith("0"):
             formatted = formatted[:-1]
-        db.add(ConversationMessage(
+        request = ConversationMessage(
             conversation_id=chat.id, role="user", author_id=identity.user_id,
             request_key=f"{request_key}:action", content="我已提交生成报价预览。",
             details={"workflow_action": "quote_preview", "revision": deal.revision},
-        ))
+        )
+        db.add(request)
         db.flush()
         message = ConversationMessage(
             conversation_id=chat.id, role="assistant", request_key=request_key,
@@ -115,6 +116,7 @@ def generate_preview_layout(
         db.add(message)
         thread = _delivery_thread(db, settings, deal.workspace_id, deal.id)
         if thread:
+            queue_web_turn(db, settings, identity, db.get(Workspace, deal.workspace_id), deal, request)
             db.flush()
             queue_message(db, thread, message)
     db.commit()
@@ -216,7 +218,7 @@ def verify_quote_checks(
 ):
     result = sales_quotes.verify_checks(db, identity, deal_id, body.base_revision)
     if result.revision != body.base_revision:
-        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "delivery.quotation_checks_verified")
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, "delivery.quotation_checks_verified", web_actor=identity)
     db.commit()
     return result
 
@@ -264,7 +266,7 @@ def issue_quote(
 ):
     result, kind = sales_quotes.issue(db, identity, deal_id, body.base_revision)
     if kind:
-        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind, web_actor=identity)
     db.commit()
     return result
 
@@ -281,6 +283,6 @@ def approve_uploaded_quote(
         db, identity, deal_id, body.base_revision, body.document_id
     )
     if kind:
-        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind)
+        enqueue_delivery_update(db, settings, identity.workspace_id, deal_id, result.revision, kind, web_actor=identity)
     db.commit()
     return result

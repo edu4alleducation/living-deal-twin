@@ -47,6 +47,7 @@ from app.services.findings import replace_finding
 from app.services.mutations import lock_deal
 
 if TYPE_CHECKING:
+    from app.config import Settings
     from app.integrations.feishu_workspace_answers import Source
     from app.services.delivery import DeliveryCase
 
@@ -1037,7 +1038,7 @@ def link_research(
 
 def review_discovery(
     db: Session, actor: Identity, deal_id: UUID, revision: int, evidence_id: UUID,
-    decision: Literal["accept", "dismiss"], *, reason: str | None = None,
+    decision: Literal["accept", "dismiss"], *, reason: str | None = None, settings: Settings | None = None,
 ) -> DeliveryCase:
     from app.integrations.feishu_documents import _new_finding, _record_event
     from app.services import delivery
@@ -1117,7 +1118,7 @@ def review_discovery(
     db.flush()
     case = delivery.case_view(db, deal)
     delivery.record_checklist_turn(
-        db, actor, deal, case, kind, None,
+        db, actor, deal, case, kind, settings,
         prompt="采纳合规线索" if decision == "accept" else "略过合规线索",
         reply=f"已保存到合规库 · {candidate.topic}" if decision == "accept" else f"已略过 · {candidate.topic}",
         saved_library_title=saved_library_title,

@@ -34,7 +34,7 @@ def queue_message(db: Session, thread: FeishuInbox, message: ConversationMessage
     })
 
 
-def queue_web_turn(db, settings, actor, workspace, deal, request, answer, *, additional_requests=()) -> None:
+def queue_web_turn(db, settings, actor, workspace, deal, request, answer=None, *, additional_requests=()) -> None:
     from app.integrations.feishu import _delivery_thread
 
     if (
@@ -49,7 +49,29 @@ def queue_web_turn(db, settings, actor, workspace, deal, request, answer, *, add
     if thread:
         db.flush()
         for message in (request, *additional_requests, answer):
-            queue_message(db, thread, message)
+            if message is not None:
+                queue_message(db, thread, message)
+
+
+def queue_workflow_action(
+    db: Session, settings: Settings, actor: Identity, deal_id: UUID, revision: int, kind: str,
+) -> None:
+    if not configured(settings, actor.workspace_id):
+        return
+    deal = db.get(Deal, deal_id)
+    if deal is None or deal.workspace_id != actor.workspace_id:
+        return
+    request = db.scalar(select(ConversationMessage).join(Conversation).where(
+        Conversation.workspace_id == actor.workspace_id,
+        Conversation.deal_id == deal_id,
+        Conversation.archived_at.is_(None),
+        ConversationMessage.request_key == f"web:delivery-action:{revision}:{kind}",
+        ConversationMessage.author_id == actor.user_id,
+        ConversationMessage.role == "user",
+        ConversationMessage.channel == "web",
+    ))
+    if request is not None:
+        queue_web_turn(db, settings, actor, db.get(Workspace, actor.workspace_id), deal, request)
 
 
 def link_web_deal(db: Session, settings: Settings, actor: Identity, deal: Deal) -> UUID | None:

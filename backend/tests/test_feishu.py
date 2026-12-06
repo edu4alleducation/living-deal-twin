@@ -3808,6 +3808,34 @@ def test_linked_feishu_chat_syncs_web_turn_once_with_sources(webhooks, monkeypat
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
 
 
+def test_linked_feishu_chat_keeps_the_web_workflow_action_with_its_bot_update(webhooks, monkeypatch):
+    from app.api.sales_quotes import router
+    from app.services import delivery
+
+    case_view = delivery.case_view
+    monkeypatch.setattr(delivery, "case_view", lambda *args, **kwargs: case_view(*args, **kwargs).model_copy(
+        update={"blockers": [], "screening_hold": False},
+    ))
+    client, _, deliveries, _, _ = webhooks
+    client.app.include_router(router)
+    deal = str(SYNTHETIC_DEAL_ID)
+    assert client.post(f"/api/v1/chat/feishu/deals/{deal}", json={}).status_code == 202
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 1
+    root = "om_" + deliveries[0]["uuid"]
+    revision = client.get(f"/api/v1/deals/{deal}/delivery").json()["revision"]
+    verified = client.post(f"/api/v1/deals/{deal}/seller-quote/verify", json={"base_revision": revision})
+    assert verified.status_code == 200, verified.text
+    assert verified.json()["revision"] == revision + 1
+
+    client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
+    actions = [event for event in deliveries if "我已确认核验。" in event["content"]]
+    assert len(actions) == 1
+    assert actions[0]["reply_to"] == root
+    assert any(event.get("reply_to") == root and "准备我方报价" in event["content"] for event in deliveries)
+    client.post(f"{ROOT}/drain", headers=DRAIN_AUTH)
+    assert len([event for event in deliveries if "我已确认核验。" in event["content"]]) == 1
+
+
 def test_new_web_deal_creates_one_thread_when_workspace_connected(webhooks):
     client, settings, deliveries, _, sessions = webhooks
     with sessions.begin() as db:

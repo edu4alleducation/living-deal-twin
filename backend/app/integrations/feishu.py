@@ -545,9 +545,13 @@ def reset_card_target(thread: FeishuInbox) -> dict[str, str]:
 
 def enqueue_delivery_update(
     db: Session, settings: Settings, workspace_id: uuid.UUID, deal_id: uuid.UUID,
-    revision: int, kind: str, *, notify: bool = True, reset: bool = False,
+    revision: int, kind: str, *, notify: bool = True, reset: bool = False, web_actor: Identity | None = None,
 ) -> None:
     """Queue calendar reconciliation and optionally a reply in the authorized deal thread."""
+    if web_actor:
+        from app.services.feishu_deal_links import queue_workflow_action
+
+        queue_workflow_action(db, settings, web_actor, deal_id, revision, kind)
     reset_marker = {"reset": True} if reset else {}
     card = _delivery_thread(db, settings, workspace_id, deal_id)
     if card is None:

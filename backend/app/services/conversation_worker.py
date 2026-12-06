@@ -215,10 +215,13 @@ def process_one(db, settings, provider, *, position=None):
         conversations.consume_attachment(
             job, saved_file=result.details.get("assessment_file_id") if result and job.payload else None,
         )
-    if result and deal is not None and user and job.channel == "web" and not result.details.get("delivery_preparation"):
+    if result and deal is not None and user and job.channel == "web":
         from app.services.feishu_deal_links import queue_web_turn
 
-        queue_web_turn(db, settings, actor, workspace, deal, job, answer)
+        if not result.details.get("delivery_preparation"):
+            queue_web_turn(db, settings, actor, workspace, deal, job, answer)
+        elif job.content:
+            queue_web_turn(db, settings, actor, workspace, deal, job)
     db.commit()
     return True
 
