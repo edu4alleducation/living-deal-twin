@@ -447,6 +447,14 @@ def test_issued_quote_is_frozen_and_passes_to_buyer_acceptance(webhooks, monkeyp
         ("dispatch", "dispatched", at(28, 18)),
         ("arrival", "received", at(29, 18)),
     ]:
+        if stage == "dispatch":
+            delayed_inputs = {**state["record"]["inputs"], "ready_at": at(29, 16)}
+            preview = call("POST", f"{DEAL_PATH}/delivery/preview", json={
+                "base_revision": state["revision"], "inputs": delayed_inputs,
+            }).json()
+            revised = next(item for item in preview["orders"] if item["deal_id"] == str(SYNTHETIC_DEAL_ID))
+            assert revised["assignment"]["slot"] == original["slot"]
+            assert revised["assignment"]["freight"]["departure"] == at(29, 18)
         if stage == "arrival":
             state = call("PUT", f"{DEAL_PATH}/delivery/carrier-eta", json={
                 "base_revision": state["revision"], "expected_arrival": at(30, 18),

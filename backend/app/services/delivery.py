@@ -1578,7 +1578,7 @@ def slot_issue(inputs: DeliveryInputs, slot: TestSlot, hours: WorkingHours | Non
 
 
 def freight_after(inputs: DeliveryInputs, end: datetime) -> list[Freight]:
-    available = end + timedelta(minutes=inputs.release_minutes)
+    available = max(inputs.ready_at, end + timedelta(minutes=inputs.release_minutes))
     if inputs.freight:
         return [option for option in inputs.freight if available <= option.cutoff]
     if inputs.transit_minutes is None:
@@ -1598,9 +1598,18 @@ def candidate(
 ) -> Assignment | None:
     record = order.record
     inputs = record.inputs
-    if inputs is None or slot_issue(inputs, slot, hours):
+    if inputs is None:
         return None
-    end = slot.start + timedelta(minutes=inputs.test_minutes)
+    inspected = record.actual.get("inspection")
+    if inspected and inspected.outcome == "passed" and inspected.actual_at:
+        pinned = fixed_slot(order)
+        if pinned and not pinned.same_window(slot):
+            return None
+        end = inspected.actual_at
+    else:
+        if slot_issue(inputs, slot, hours):
+            return None
+        end = slot.start + timedelta(minutes=inputs.test_minutes)
     freight = freight_after(inputs, end)
     if not freight:
         return None
@@ -1719,6 +1728,9 @@ def fixed_slot(order: ScheduledOrder) -> TestSlot | None:
         return order.record.disruption.slot
     if order.record.onsite_restorations:
         return order.record.onsite_restorations[-1].disruption.slot
+    inspected = order.record.actual.get("inspection")
+    if inspected and inspected.outcome == "passed" and order.record.last_assignment:
+        return order.record.last_assignment.slot
     return None
 
 
@@ -1740,6 +1752,7 @@ def scheduled_items(deal: Deal, record: DeliveryRecord) -> list[ScheduledOrder]:
             release_number=release.number, release_items=release.items,
             record=record.model_copy(update={
                 "inputs": release.inputs, "automatic_from": release.automatic_from,
+                "last_assignment": release.last_assignment, "carrier_eta": release.carrier_eta,
                 "disruption": release.disruption,
                 "reschedules": release.reschedules, "onsite_restorations": release.onsite_restorations,
                 "actual": release.actual,
