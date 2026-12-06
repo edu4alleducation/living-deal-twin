@@ -77,7 +77,7 @@ def test_pce_demo_freight_defaults_after_reset_without_replacing_saved_choice(we
     assert freight["selected"] == 0
     assert freight["options"][0]["carrier"] == "PCE 演练承运方 · DAP Meschede"
     assert Decimal(freight["charge"]) == Decimal(1850)
-    assert Decimal(freight["options"][0]["cost"]) == Decimal(1850)
+    assert Decimal(freight["options"][0]["cost"]) == Decimal(1600)
     assert sum(
         Decimal(line["unit_price"]) * line["quantity"] for line in offer["defaults"]["lines"]
     ) + Decimal(freight["charge"]) == Decimal(18250)

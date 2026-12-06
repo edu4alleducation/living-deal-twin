@@ -163,7 +163,7 @@ def _pce_rehearsal_freight(db: Session, deal: Deal, buyer: str, terms: SalesTerm
     valid_through = utc_now().astimezone(ZONE).date() + timedelta(days=terms.validity_days or 14)
     return QuoteFreight(
         options=[FreightOption(
-            carrier="PCE 演练承运方 · DAP Meschede", cost=1850, transit_days=1, valid_to=valid_through,
+            carrier="PCE 演练承运方 · DAP Meschede", cost=1600, transit_days=1, valid_to=valid_through,
         )],
         selected=0,
         charge=1850,

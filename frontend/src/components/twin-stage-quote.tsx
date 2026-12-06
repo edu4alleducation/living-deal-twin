@@ -14,6 +14,7 @@ import type { components } from "@/lib/generated/api";
 import { regionLabel } from "@/lib/display-format";
 import { ApiError, getApiSource, invalidateApiRead, productApi } from "@/lib/product-api/client";
 import type { DealDetail } from "@/lib/product-api/types";
+import { useSession } from "./app-shell";
 
 type Schemas = components["schemas"];
 type Offer = Schemas["SalesOffer"];
@@ -87,6 +88,29 @@ function inputTerms(value: Terms): Schemas["SalesTerms-Input"] {
 
 function termsKey(value: Terms) {
   return JSON.stringify(inputTerms(value));
+}
+
+function quoteEditBase(offer: Offer, externalDocumentId?: string | null) {
+  const defaults = { ...inputTerms(cloneTerms(offer.defaults)), freight: null };
+  return JSON.stringify([
+    offer.reference, externalDocumentId, offer.offers.at(-1)?.issued_at,
+    offer.draft ? [offer.draft.catalogue_revision, termsKey(cloneTerms(offer.draft.terms))] : defaults,
+  ]);
+}
+
+type QuoteEdits = { base: string; terms: Terms; newVersion: boolean };
+
+function recoverQuoteEdits(key: string, base: string): QuoteEdits | null {
+  try {
+    const raw = window.sessionStorage.getItem(key);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as QuoteEdits | null;
+    if (saved?.base === base && Array.isArray(saved.terms?.lines) && Array.isArray(saved.terms?.languages)) {
+      return saved;
+    }
+    window.sessionStorage.removeItem(key);
+  } catch { /* Storage may be unavailable in this browser. */ }
+  return null;
 }
 
 function formatMoney(value: number | string | null | undefined, currency: string | null | undefined = "") {
@@ -282,6 +306,7 @@ function ApprovedSummary({ records, external, approvedAt, buyerConfirmed, onCrea
 
 export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAskAgent, guided, onShowReply, chatPreview, onPreviewGenerated }: TwinQuoteStageProps) {
   const inputId = useId();
+  const { session } = useSession();
   const [localData, setLocalData] = useState<Delivery | null>(null);
   const [offer, setOffer] = useState<Offer | null>(null);
   const [terms, setTerms] = useState<Terms | null>(null);
@@ -304,6 +329,8 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
   const [loadedRevision, setLoadedRevision] = useState<number | null>(null);
   const baselineFingerprintRef = useRef("");
   const currentTermsRef = useRef<Terms | null>(null);
+  const quoteEditBaseRef = useRef("");
+  const editStorageKey = session ? `seller-quote-edits:${session.workspace.id}:${session.user.id}:${deal.id}` : "";
 
   const liveData = localData && localData.revision >= data.revision ? localData : data;
   const buyerConfirmed = Boolean(liveData.record.order) || liveData.phase === "ongoing" || liveData.phase === "completed";
@@ -333,6 +360,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
       if (!active) return;
       const nextTerms = cloneTerms(result.draft?.terms ?? result.offers.at(-1)?.terms ?? result.defaults);
       const nextFingerprint = termsKey(nextTerms);
+      const nextEditBase = quoteEditBase(result, liveData.record.external_quote_document_id);
       const isNewDeal = loadedDealIdRef.current !== deal.id;
       const currentTerms = currentTermsRef.current;
       const currentFingerprint = currentTerms ? termsKey(currentTerms) : "";
@@ -340,28 +368,35 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
       const backendAdvanced = loadedRevisionRef.current !== null && result.base_revision > loadedRevisionRef.current;
       const initialLoad = isNewDeal || !currentTerms;
       const backendTermsChanged = currentFingerprint !== nextFingerprint;
+      const recovered = initialLoad && canReviseQuote && editStorageKey
+        ? recoverQuoteEdits(editStorageKey, nextEditBase)
+        : null;
 
       setOffer(result);
       setError("");
       if (initialLoad || !hasLocalEdits) {
-        setTerms(nextTerms);
-        setBaselineFingerprint(nextFingerprint);
-        baselineFingerprintRef.current = nextFingerprint;
+        const startingTerms = recovered?.terms ?? nextTerms;
+        const startingFingerprint = recovered?.newVersion ? "" : nextFingerprint;
+        setTerms(startingTerms);
+        setBaselineFingerprint(startingFingerprint);
+        baselineFingerprintRef.current = startingFingerprint;
+        quoteEditBaseRef.current = nextEditBase;
         loadedRevisionRef.current = result.base_revision;
         setLoadedRevision(result.base_revision);
         loadedDealIdRef.current = deal.id;
-        setSelectedLanguage(currentTerms && nextTerms.languages.includes(selectedLanguage)
+        setSelectedLanguage(currentTerms && startingTerms.languages.includes(selectedLanguage)
           ? selectedLanguage
-          : nextTerms.languages[0] ?? result.supported_languages[0] ?? "");
-        setEditing(canReviseQuote && (Boolean(result.draft) || (!result.offers.length && !liveData.record.external_quote_document_id)));
+          : startingTerms.languages[0] ?? result.supported_languages[0] ?? "");
+        setEditing(canReviseQuote && (Boolean(recovered || result.draft) || (!result.offers.length && !liveData.record.external_quote_document_id)));
         if (initialLoad) {
           setPreview(null);
           setPreviewKeyValue("");
           setPreviewState("idle");
           setTermsEditable(true);
-          setShowFreightWarning(Boolean(result.draft && freightPreviewWarning(nextTerms.freight)));
+          setShowFreightWarning(Boolean(!recovered && result.draft && freightPreviewWarning(nextTerms.freight)));
+          if (recovered) setDraftStatus("已恢复未保存的修改");
           let savedLanguage: string | undefined;
-          if (canReviseQuote && result.draft && !freightPreviewWarning(nextTerms.freight)) {
+          if (!recovered && canReviseQuote && result.draft && !freightPreviewWarning(nextTerms.freight)) {
             try {
               const [revision, language] = (window.sessionStorage.getItem(previewStorageKey) ?? "").split(":");
               if (revision === String(result.base_revision) && nextTerms.languages.includes(language)) savedLanguage = language;
@@ -391,7 +426,12 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
         }
         setSyncConflict("");
       } else if (backendAdvanced) {
-        setSyncConflict("后台报价已更新；当前未保存修改基于旧版本，请刷新商机后再继续。");
+        if (canReviseQuote && nextEditBase === quoteEditBaseRef.current) {
+          loadedRevisionRef.current = result.base_revision;
+          setLoadedRevision(result.base_revision);
+        } else {
+          setSyncConflict("后台报价已更新；当前未保存修改基于旧版本，请刷新商机后再继续。");
+        }
       }
       setLoading(false);
     }).catch(reason => {
@@ -401,7 +441,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     });
     return () => { active = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deal.id, liveData.revision]);
+  }, [deal.id, liveData.revision, editStorageKey]);
 
   useEffect(() => {
     if (!draftStatus) return;
@@ -449,8 +489,23 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     return updated;
   }, [deal.id, onChanged]);
 
+  function rememberEdits(value: Terms | null, newVersion = baselineFingerprintRef.current === "") {
+    if (!editStorageKey) return;
+    try {
+      if (value && (newVersion || termsKey(value) !== baselineFingerprintRef.current)) {
+        window.sessionStorage.setItem(editStorageKey, JSON.stringify({ base: quoteEditBaseRef.current, terms: value, newVersion }));
+      } else {
+        window.sessionStorage.removeItem(editStorageKey);
+      }
+    } catch { /* The form remains editable when storage is unavailable. */ }
+  }
+
   function patchTerms(changes: Partial<Terms>) {
-    setTerms(current => current ? { ...current, ...changes } : null);
+    if (!currentTermsRef.current) return;
+    const nextTerms = { ...currentTermsRef.current, ...changes };
+    currentTermsRef.current = nextTerms;
+    setTerms(nextTerms);
+    rememberEdits(nextTerms);
     setPreviewState("stale");
     setPreviewKeyValue("");
     setPreviewError("");
@@ -507,6 +562,8 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     if (!currentTerms || !canReviseQuote) throw new Error("当前成员没有编辑报价的权限。");
     const result = await productApi.saveSellerQuote(deal.id, { base_revision: latestRevision, terms: inputTerms(currentTerms) });
     const nextTerms = cloneTerms(result.draft?.terms ?? currentTerms);
+    rememberEdits(null);
+    quoteEditBaseRef.current = quoteEditBase(result, liveData.record.external_quote_document_id);
     setOffer(result);
     setTerms(nextTerms);
     setBaselineFingerprint(termsKey(nextTerms));
@@ -580,6 +637,7 @@ export function TwinQuoteStage({ deal, data, canEdit, onChanged, onProceed, onAs
     setTerms(nextTerms);
     setBaselineFingerprint("");
     baselineFingerprintRef.current = "";
+    rememberEdits(nextTerms, true);
     if (loadedRevisionRef.current === null) {
       loadedRevisionRef.current = liveData.revision;
       setLoadedRevision(liveData.revision);

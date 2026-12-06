@@ -439,6 +439,10 @@ for (const remedy of ["complete", "remove"] as const) {
 
     if (remedy === "remove") {
       await page.getByRole("button", { name: "移除报价运费" }).click();
+      await page.reload();
+      await expect(page.getByRole("button", { name: "添加报价运费", exact: true })).toBeVisible();
+      await expect(page.getByLabel("向买方收取的运费（EUR）")).toHaveCount(0);
+      expect(saveRequests).toBe(0);
     } else {
       await page.getByRole("button", { name: "添加承运报价" }).click();
       await page.getByLabel("承运方／服务").fill("Example Air");
@@ -456,6 +460,15 @@ for (const remedy of ["complete", "remove"] as const) {
       await expect(page.getByLabel("承运方／服务")).toHaveValue("Example Air");
       await expect(page.getByRole("button", { name: "移除此方案" })).toBeVisible();
       await carrier.click();
+      await page.getByLabel("向买方收取的运费（EUR）").fill("12");
+      offer.base_revision++;
+      delivery.revision = offer.base_revision;
+      await page.reload();
+      await expect(page.getByLabel("向买方收取的运费（EUR）")).toHaveValue("12");
+      await expect(carrier).toContainText("已选");
+      await expect(carrier).toContainText("成本 EUR 8.00");
+      expect(saveRequests).toBe(0);
+      expect(previewRequests).toBe(0);
     }
     await generate.click();
     await expect(panel.getByRole("img", { name: "报价第 1 页" })).toBeVisible();
@@ -463,7 +476,7 @@ for (const remedy of ["complete", "remove"] as const) {
     await expect(panel.getByRole("alert")).toHaveCount(0);
     expect(saveRequests).toBe(1);
     expect(previewRequests).toBe(1);
-    expect(offer.draft?.terms.freight ?? null).toEqual(remedy === "remove" ? null : expect.objectContaining({ selected: 0, charge: "10" }));
+    expect(offer.draft?.terms.freight ?? null).toEqual(remedy === "remove" ? null : expect.objectContaining({ selected: 0, charge: "12" }));
   });
 }
 
