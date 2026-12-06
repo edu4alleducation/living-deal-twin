@@ -5180,7 +5180,7 @@ export interface components {
              * Decision
              * @enum {string}
              */
-            decision: "buyer" | "qa" | "qa_time" | "qa_video" | "decline_qa_time" | "decline_qa_video" | "reschedule" | "restore_onsite" | "decline_video" | "reopen_video";
+            decision: "buyer" | "qa" | "qa_time" | "qa_video" | "decline_qa_time" | "decline_qa_video" | "reschedule" | "restore_onsite" | "keep_schedule" | "decline_video" | "reopen_video";
             /** New Start */
             new_start?: string | null;
             /** Release Number */

@@ -1413,16 +1413,6 @@
   justify-content: flex-end;
 }
 
-.restoreFeedback {
-  margin: .6rem 0 0;
-  color: #a5dec2;
-  font-size: .875rem;
-}
-
-.restoreFeedback[role="alert"] {
-  color: #ffb4b4;
-}
-
 @media (max-width: 600px) {
   .preview[data-drawer] .timelineCard {
     padding: 14px;

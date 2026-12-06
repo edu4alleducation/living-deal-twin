@@ -187,7 +187,7 @@ class AvailabilityDayEdit(StrictModel):
 class RecoveryDecision(RevisionRequest):
     decision: Literal[
         "buyer", "qa", "qa_time", "qa_video", "decline_qa_time", "decline_qa_video",
-        "reschedule", "restore_onsite", "decline_video", "reopen_video",
+        "reschedule", "restore_onsite", "keep_schedule", "decline_video", "reopen_video",
     ]
     current_start: AwareDatetime
     new_start: AwareDatetime | None = None
@@ -568,11 +568,9 @@ def _record_recovery_chat(db, actor, deal_id, schedule, revision, release_number
             role="user", author_id=actor.user_id, content=receipt.text, details={},
         ))
         db.flush()
-    reply = _schedule_reply(
-        describe_schedule(schedule, deal_id, show_move=True) if receipt and "同意改期" in (receipt.text or "")
-        else describe_schedule(schedule, deal_id), db, actor,
-        db.get(Workspace, actor.workspace_id), db.get(Deal, deal_id),
-    )
+    reply = _schedule_reply(describe_schedule(
+        schedule, deal_id, show_move=bool(receipt and "同意改期" in (receipt.text or "")), simple_conflict=True,
+    ))
     db.add(ConversationMessage(
         conversation_id=row.id, request_key=f"web:delivery:{revision}:status",
         role="assistant", content=reply.text, details=reply.details,
@@ -606,8 +604,9 @@ def apply_recovery_decision(
         receipt.text = "已记录买方和我方质检同意改期现场验收"
         changed = delivery.confirm_reschedule(order, target, receipt)
         kind = "delivery.test_rescheduled"
-    elif body.decision == "restore_onsite":
-        receipt.text = "已确认验收员可到场，恢复原时段现场验收"
+    elif body.decision in {"keep_schedule", "restore_onsite"}:
+        receipt.text = (delivery.KEEP_SCHEDULE_TEXT if body.decision == "keep_schedule"
+                        else "已确认验收员可到场，恢复原时段现场验收")
         changed = delivery.restore_onsite(order, receipt)
         kind = "delivery.onsite_restored"
     elif body.decision == "decline_video":

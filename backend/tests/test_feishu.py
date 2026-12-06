@@ -2515,30 +2515,12 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     assert "预计 11-27（周五）11:00 到货，预计按时" in delay
     assert "买方同意改用视频验收" in delay and "质检档期" in delay
     assert "11-25（周三）09:00" not in delay
-    assert "知乎调研中" in delay and "知乎依据" not in delay and "#shared-bench-calendar" in delay
+    assert "知乎" not in delay and "#shared-bench-calendar" in delay
     disrupted = assert_schedule("remote_pending")
     assert disrupted["reported"]["message_id"] == "om_delivery_delay"
-    assert disrupted["research_status"] == "pending" and not disrupted["leads"]
+    assert disrupted["research_status"] is None and not disrupted["leads"]
+    assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
     assert settings.research_searches == 0
-    settings.research_rate_limits = 1
-    before_search = len(deliveries)
-    result = client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()
-    assert result["retrying"] == 1 and len(deliveries) == before_search
-    assert assert_schedule("remote_pending") == disrupted
-    assert "知乎调研中" in update("priority_during_research", "那我这单排在哪？")
-    assert settings.research_searches == 1
-    _release_queued_retry(sessions, minimum_wait=40)
-    assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
-    followup = deliveries[-1]["content"]
-    assert "知乎调研建议" in followup and "知乎依据" in followup
-    disrupted = assert_schedule("remote_pending")
-    assert disrupted["research_status"] == "ready"
-    assert disrupted["leads"]
-    if os.getenv("FEISHU_LIVE_RECOVERY") != "1":
-        assert {lead["technique"] for lead in disrupted["leads"]} == {"video", "local_representative"}
-        assert "委托现场代表" in followup
-    if os.getenv("FEISHU_LIVE_RECOVERY") == "1":
-        assert all("example.test" not in lead["url"] for lead in disrupted["leads"])
     update("wrong_slot_consent", "买方同意周三远程见证。")
     assert not assert_schedule("remote_pending")["buyer"]
     update("wrong_time_consent", "买方同意周二 15:00 远程见证。")
@@ -2635,8 +2617,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     refused = update("buyer_refuses_video", refusal_text)
     assert "买方已拒绝视频验收" in refused
     assert "11-25（周三）11:00" in refused and "晚 19 小时" in refused
-    if os.getenv("FEISHU_LIVE_RECOVERY") != "1":
-        assert "委托现场代表" in refused and "买方授权" in refused
+    assert "委托现场代表" not in refused and "知乎" not in refused
     declined = assert_schedule("remote_declined")
     assert declined["buyer_video_declined"]["message_id"] == "om_buyer_refuses_video"
     timeline_question = "那现在验收和预计到货分别是什么时候？"
@@ -2701,7 +2682,7 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     other_path = f"/api/v1/deals/{other}/delivery"
     assert "本单验收排程" in update("other_priority", "那我这单排在哪？", other_anchor)
     assert "建议改为视频验收" in update("other_delay", "见证那位临时赶不过来了", other_anchor)
-    assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
+    assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 0
     update("other_qa", "质检说视频那边他们能接手", other_anchor)
     wrong_day = update("other_wrong_day", "Friday works for them", other_anchor)
     assert "请核对远程见证时间" in wrong_day
@@ -2845,24 +2826,14 @@ def _exercise_delivery_handoff(client, settings, sessions, twin, anchor, send, d
     })
     settings.workspace_plans[combined] = settings.workspace_plans[refusal_text]
     combined_reply = update("combined_delay_and_refusal", combined)
-    assert "买方已拒绝视频验收" in combined_reply and "知乎调研中" in combined_reply
+    assert "买方已拒绝视频验收" in combined_reply and "知乎" not in combined_reply
     combined_record = client.get(f"/api/v1/deals/{twin}/delivery").json()["record"]["disruption"]
     assert combined_record["reported"] == combined_record["buyer_video_declined"]
     assert "现场验收已恢复" in update("restore_after_combined", clear_reversal)
     assert client.post(f"{ROOT}/drain", headers=DRAIN_AUTH).json()["delivered"] == 0
 
-    update("delay_before_research_exhausted", pending_delay)
-    from app.integrations.feishu import MAX_ATTEMPTS, RECOVERY_RESEARCH
-    with sessions.begin() as db:
-        pending = db.scalar(select(FeishuInbox).where(
-            FeishuInbox.operation == RECOVERY_RESEARCH, FeishuInbox.finished_at.is_(None),
-        ))
-        pending.attempts = MAX_ATTEMPTS - 1
-    settings.research_rate_limits = 1
-    assert client.post(f"{ROOT}/drain?limit=1", headers=DRAIN_AUTH).json()["delivered"] == 1
-    assert "知乎调研暂不可用" in deliveries[-1]["content"]
-    failed = client.get(f"/api/v1/deals/{twin}/delivery").json()["record"]["disruption"]
-    assert failed["research_status"] == "unavailable" and not failed["leads"]
+    update("delay_before_calendar_update", pending_delay)
+    assert settings.research_searches == 0
 
     settings.feishu_calendar_id = "bench@group.calendar.feishu.cn"
     assert "现场验收已恢复" in update("calendar_initial_onsite", clear_reversal)

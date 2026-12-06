@@ -240,6 +240,9 @@ class Reschedule(StrictModel):
     disruption: Disruption | None = None
 
 
+KEEP_SCHEDULE_TEXT = "已确认保留原验收排程"
+
+
 class OnsiteRestoration(StrictModel):
     disruption: Disruption
     receipt: Receipt

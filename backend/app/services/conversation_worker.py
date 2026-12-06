@@ -94,30 +94,9 @@ def process_one(db, settings, provider, *, position=None):
                     and (delivery_result := _report_delay(db, actor, workspace, deal, job, provider, drawer_help=True))
                 ):
                     result = delivery_result
-                elif job.details.get("action") == "recovery_research" and deal:
-                    from app.integrations.feishu_delivery import refresh_recovery_research
-
-                    researched = refresh_recovery_research(
-                        db,
-                        actor,
-                        deal,
-                        provider,
-                        job.details["report_id"],
-                        exhausted=attempt >= 4,
-                    )
-                    result = _schedule_reply(researched, db, actor, workspace, deal) if researched else None
-                    if result:
-                        from app.integrations.feishu import enqueue_delivery_update
-
-                        enqueue_delivery_update(
-                            db,
-                            settings,
-                            deal.workspace_id,
-                            deal.id,
-                            deal.revision,
-                            "delivery.recovery_research_updated",
-                            notify=False,
-                        )
+                elif job.details.get("action") == "recovery_research":
+                    # Finish jobs queued by older releases without starting a search.
+                    result = None
                 else:
                     history_rows = list(db.scalars(select(ConversationMessage).where(
                         ConversationMessage.conversation_id == row.id,
@@ -305,99 +284,20 @@ def process_submitted_message(settings, position):
         logger.exception("Website assistant could not process the queued message")
 
 
-def _schedule_choices(disruption, current_start, revision):
-    if not disruption or disruption.buyer_video_declined or current_start is None:
-        return []
-
-    actions = [] if disruption.buyer else [("记录买方同意", "buyer")]
-    for check, approve, decline in (
-        ("time", "确认质检时间", "时间无法配合"),
-        ("video", "确认质检视频", "视频无法配合"),
-    ):
-        if not disruption.qa_receipt(check):
-            actions.append((approve, f"qa_{check}"))
-            if check not in disruption.qa_blocked:
-                actions.append((decline, f"decline_qa_{check}"))
-    return [
-        {
-            "kind": "delivery", "label": label, "value": label,
-            "decision": decision, "base_revision": revision,
-            "current_start": current_start.isoformat(),
-        }
-        for label, decision in actions
-    ]
-
-
-def _schedule_reply(response, db=None, actor=None, workspace=None, deal=None):
-    title, sections, leads = response
-    choices = []
-    if deal is not None and actor.role in {"owner", "editor"}:
-        from app.services import delivery
-
-        order = next(
-            (item for item in delivery.schedule(db, workspace).orders if item.deal_id == deal.id and not item.release_number),
-            None,
-        )
-        if order and order.assignment:
-            choices = _schedule_choices(
-                order.record.disruption, order.assignment.slot.start, deal.revision,
-            )
+def _schedule_reply(response):
+    title, sections, _ = response
     return deal_assistant.AssistantReply(
-        title,
-        {
-            "sections": [{"label": label, "text": text} for label, text in sections if text],
-            "sources": [{"label": f"知乎 · {lead.title}", "url": str(lead.url)} for lead in leads],
-            **({"choices": choices} if choices else {}),
-        },
+        title, {"sections": [{"label": label, "text": text} for label, text in sections if text]},
     )
 
 
 def _report_delay(db, actor, workspace, deal, job, provider, *, drawer_help=False):
-    from app.integrations.feishu_delivery import active_research_disruption, compare_recovery_options, delivery_reply
+    from app.integrations.feishu_delivery import delivery_reply
 
-    report_id = f"web-{job.position}"
     outcome = delivery_reply(
-        db,
-        actor,
-        deal,
-        provider,
-        job.content,
-        report_id,
-        None,
-        delay_only=not drawer_help,
-        drawer_help=drawer_help,
+        db, actor, deal, provider, job.content, f"web-{job.position}", None,
+        delay_only=not drawer_help, drawer_help=drawer_help, simple_conflict=True,
     )
     if outcome is None:
         return None if drawer_help else deal_assistant.AssistantReply("请说明哪位验收员无法按原定时间到场。排程尚未变更。")
-    pending = active_research_disruption(deal, report_id)
-    if pending and pending.research_status == "pending":
-        db.add(
-            ConversationMessage(
-                conversation_id=job.conversation_id,
-                request_key=f"{job.request_key}:research",
-                role="assistant",
-                author_id=actor.user_id,
-                content="知乎调研中",
-                details={
-                    "action": "recovery_research", "report_id": report_id,
-                    **({"delivery_help_position": job.position} if drawer_help else {}),
-                },
-                pending_at=utc_now(),
-            )
-        )
-    if drawer_help:
-        title, sections, leads = outcome
-        explanations = {
-            "原时段视频验收（北京时间）": (
-                "优点：保留原验收及发运安排。限制：需买方同意及我方质检确认档期与视频条件。"
-            ),
-            "现场备选（北京时间）": (
-                "优点：买方可以现场见证。限制：需双方确认新时段，并核对新的承运班次及到货时间。"
-            ),
-        }
-        comparison = compare_recovery_options(provider, job.content, dict(sections))
-        outcome = (title, tuple(
-            (label, f"{value}\n{explanations[label]}" if value and label in explanations else value)
-            for label, value in sections
-        ) + (("知球比较", comparison),), leads)
-    return _schedule_reply(outcome, db, actor, workspace, deal)
+    return _schedule_reply(outcome)
