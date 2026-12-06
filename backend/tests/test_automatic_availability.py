@@ -75,6 +75,71 @@ def test_initial_schedule_explains_an_occupied_bench_before_confirmation(webhook
     assert datetime.fromisoformat(other["assignment"]["slot"]["start"]) == at(2, 9)
 
 
+def test_first_booking_keeps_existing_order_and_suggests_later_slot(webhooks, monkeypatch):
+    client, _, _, _, sessions = webhooks
+    monkeypatch.setattr(delivery, "utc_now", lambda: at(7, 8))
+    monkeypatch.setattr(delivery_api, "utc_now", lambda: at(7, 8))
+    monkeypatch.setattr(delivery, "quote_checks", lambda *args, **kwargs: ([], []))
+    monkeypatch.setattr(delivery, "_screening_checks", lambda *args, **kwargs: ({}, [], {}))
+    other_id = uuid4()
+    with sessions.begin() as db:
+        deal = start_order(db)
+        db.get(Workspace, DEMO_WORKSPACE_ID).test_slots = []
+        receipt = delivery.Receipt(actor=deal.created_by, at=at(7, 8))
+        db.add(Deal(
+            id=other_id, workspace_id=deal.workspace_id,
+            manufacturer_company_id=deal.manufacturer_company_id, created_by=deal.created_by,
+            title="Le Havre", commercial_stage="won", delivery=delivery.DeliveryRecord(
+                order=receipt, automatic_from=receipt.at,
+                inputs=delivery.DeliveryInputs(
+                    ready_at=at(30, 13), due_at=datetime.fromisoformat("2027-01-02T12:00:00+08:00"),
+                    buyer_available_from=at(30, 13), buyer_available_until=at(30, 14, 30),
+                    test_minutes=90, release_minutes=0, cargo_cutoff=at(30, 17),
+                    transit_minutes=1000, departure_at=at(30, 17), freight=[],
+                ),
+            ).model_dump(mode="json"),
+        ))
+        deal_id, revision = str(deal.id), deal.revision
+
+    inputs = delivery.DeliveryInputs(
+        ready_at=at(30, 13), due_at=at(31, 19), test_minutes=120, release_minutes=30,
+        buyer_available_from=at(30, 13), buyer_available_until=at(30, 17, 30),
+        cargo_cutoff=at(30, 18), departure_at=at(30, 18, 30), transit_minutes=1440, freight=[],
+    ).model_dump(mode="json")
+    body = {"base_revision": revision, "inputs": inputs}
+
+    def assignment(response, identifier):
+        return next(row["assignment"] for row in response.json()["orders"] if row["deal_id"] == str(identifier))
+
+    before = client.get("/api/v1/delivery/schedule")
+    old = assignment(before, other_id)
+    assert datetime.fromisoformat(old["slot"]["start"]) == at(30, 13)
+    assert assignment(before, deal_id) is None
+
+    too_short = {**body, "inputs": {**inputs, "buyer_available_until": at(30, 16).isoformat()}}
+    unavailable = client.post(f"{ROUTE}/preview", json=too_short)
+    assert unavailable.status_code == 200
+    assert unavailable.json()["initial_inspection_conflict"]["occupied_by"] == "Le Havre"
+    assert assignment(unavailable, deal_id) is None
+    assert client.put(ROUTE, json=too_short).json()["error"]["code"] == "initial_inspection_conflict"
+
+    preview = client.post(f"{ROUTE}/preview", json=body)
+    assert preview.status_code == 200, preview.text
+    conflict = preview.json()["initial_inspection_conflict"]
+    assert conflict["occupied_by"] == "Le Havre"
+    assert datetime.fromisoformat(conflict["requested"]["start"]) == at(30, 13)
+    assert assignment(preview, other_id) == old
+    proposed = assignment(preview, deal_id)
+    assert datetime.fromisoformat(proposed["slot"]["start"]) == at(30, 15)
+    assert datetime.fromisoformat(proposed["slot"]["end"]) == at(30, 17)
+    assert datetime.fromisoformat(proposed["freight"]["arrival"]) == at(31, 18, 30)
+    saved = client.put(ROUTE, json=body)
+    assert saved.status_code == 200, saved.text
+    after = client.get("/api/v1/delivery/schedule")
+    assert assignment(after, other_id) == old
+    assert assignment(after, deal_id) == proposed
+
+
 def test_shared_bench_schedules_two_releases_and_keeps_a_confirmed_window_on_closure(webhooks, monkeypatch):
     client, _, _, _, sessions = webhooks
     monkeypatch.setattr(delivery, "utc_now", lambda: at(2, 8))

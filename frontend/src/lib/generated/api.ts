@@ -3584,6 +3584,7 @@ export interface components {
             disruption?: components["schemas"]["Disruption"] | null;
             /** External Quote Document Id */
             external_quote_document_id?: string | null;
+            initial_booking?: components["schemas"]["TestSlot"] | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
             inspection_checklist?: components["schemas"]["InspectionChecklist"] | null;
             last_assignment?: components["schemas"]["Assignment"] | null;
@@ -3636,6 +3637,7 @@ export interface components {
             /** Dispatch Issues */
             dispatch_issues?: components["schemas"]["DispatchIssue"][];
             disruption?: components["schemas"]["Disruption"] | null;
+            initial_booking?: components["schemas"]["TestSlot"] | null;
             inputs?: components["schemas"]["DeliveryInputs"] | null;
             inspection_checklist?: components["schemas"]["InspectionChecklist"] | null;
             /** Items */

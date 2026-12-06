@@ -405,6 +405,7 @@ class DeliveryPlan(StrictModel):
     dispatch_documents_required: bool | None = None
     dispatch_issues: list[DispatchIssue] = Field(default_factory=list, max_length=30)
     last_assignment: Assignment | None = None
+    initial_booking: TestSlot | None = None
     carrier_eta: AwareDatetime | None = None
     automatic_from: AwareDatetime | None = None
     actual: dict[ActualStage, ActualMilestone] = Field(default_factory=dict)
@@ -1841,7 +1842,7 @@ def fixed_slot(order: ScheduledOrder) -> TestSlot | None:
     inspected = order.record.actual.get("inspection")
     if inspected and inspected.outcome == "passed" and order.record.last_assignment:
         return order.record.last_assignment.slot
-    return None
+    return order.record.initial_booking
 
 
 def release_plan(record: DeliveryRecord, number: int | None) -> DeliveryPlan:
@@ -1862,7 +1863,8 @@ def scheduled_items(deal: Deal, record: DeliveryRecord) -> list[ScheduledOrder]:
             release_number=release.number, release_items=release.items,
             record=record.model_copy(update={
                 "inputs": release.inputs, "automatic_from": release.automatic_from,
-                "last_assignment": release.last_assignment, "carrier_eta": release.carrier_eta,
+                "last_assignment": release.last_assignment, "initial_booking": release.initial_booking,
+                "carrier_eta": release.carrier_eta,
                 "disruption": release.disruption,
                 "reschedules": release.reschedules, "onsite_restorations": release.onsite_restorations,
                 "actual": release.actual,
@@ -1880,7 +1882,8 @@ def _overlaps(left: TestSlot, right: TestSlot, gap: timedelta = timedelta()) -> 
 
 
 def initial_inspection_conflict(
-    schedule: SharedSchedule, deal_id: UUID, release_number: int | None,
+    schedule: SharedSchedule, deal_id: UUID, release_number: int | None, *,
+    existing: SharedSchedule | None = None,
 ) -> InitialInspectionConflict | None:
     key = (deal_id, release_number)
     order = next((item for item in schedule.orders if item.key == key), None)
@@ -1890,18 +1893,38 @@ def initial_inspection_conflict(
     start = inputs.buyer_available_from
     end = start + timedelta(minutes=inputs.test_minutes)
     if (inputs.buyer_available_until and end > inputs.buyer_available_until) or (
-        order.assignment and order.assignment.slot.start == start
+        existing is None and order.assignment and order.assignment.slot.start == start
     ):
         return None
     requested = TestSlot(label="买方首个可验收时段", start=start, end=end)
     gap = timedelta(minutes=schedule.working_hours.gap_minutes)
-    for other in schedule.orders:
+    for other in (existing or schedule).orders:
         if other.key == key:
             continue
         occupied = other.assignment.slot if other.assignment else fixed_slot(other)
         if occupied and _overlaps(requested, occupied, gap):
             return InitialInspectionConflict(requested=requested, occupied=occupied, occupied_by=other.title)
     return None
+
+
+def propose_delivery_schedule(
+    db: Session, workspace: Workspace | ScheduleWorkspace, deal_id: UUID, record: DeliveryRecord,
+    release_number: int | None, *, before: SharedSchedule | None = None,
+) -> SharedSchedule:
+    proposed = schedule(db, workspace, override=(deal_id, record))
+    key = (deal_id, release_number)
+    if release_plan(record, release_number).last_assignment is not None:
+        return proposed
+    before = before or schedule(db, workspace)
+    if any(order.key == key and order.assignment for order in before.orders):
+        return proposed
+    conflict = initial_inspection_conflict(proposed, deal_id, release_number, existing=before)
+    if conflict:
+        reserved = {order.key: order.assignment for order in before.orders
+                    if order.key != key and order.assignment}
+        proposed = schedule(db, workspace, override=(deal_id, record), reserved_assignments=reserved)
+        proposed.initial_inspection_conflict = conflict
+    return proposed
 
 
 def _automatic_windows(
@@ -1960,6 +1983,7 @@ def schedule(
     *,
     override: tuple[UUID, DeliveryRecord] | None = None,
     include_recovery: bool = True,
+    reserved_assignments: dict[tuple[UUID, int | None], Assignment] | None = None,
 ) -> SharedSchedule:
     slots = BenchCalendar(slots=workspace.test_slots or []).slots
     hours = working_hours_for(workspace)
@@ -1985,6 +2009,8 @@ def schedule(
         if record.order and not record.completion:
             orders.extend(scheduled_items(deal, record))
     fixed_slots = {order.key: slot for order in orders if (slot := fixed_slot(order))}
+    reserved_assignments = reserved_assignments or {}
+    fixed_slots.update({key: assignment.slot for key, assignment in reserved_assignments.items()})
     held = list(fixed_slots.values())
     conflict_masks = [
         sum(1 << index for index, other in enumerate(available) if _overlaps(slot, other, gap))
@@ -1994,7 +2020,9 @@ def schedule(
     plans = {0: ((0, 0, 0, 0, 0), [])}
     for order in orders:
         if fixed := fixed_slots.get(order.key):
-            if fixed.start.astimezone(zone).date() not in unavailable:
+            if confirmed := reserved_assignments.get(order.key):
+                order.assignment = confirmed
+            elif fixed.start.astimezone(zone).date() not in unavailable:
                 window = next((slot for slot in slots if fixed.same_window(slot)), fixed)
                 order.assignment = candidate(order, window, hours=hours)
             if order.assignment is None:

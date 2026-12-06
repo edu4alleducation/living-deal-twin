@@ -477,7 +477,6 @@ def _delivery_plan_preview(
     before = delivery.schedule(db, workspace)
     record = delivery.record_for(deal).model_copy(deep=True)
     plan = delivery.release_plan(record, release_number)
-    initial = plan.last_assignment is None
     plan.inputs = inputs
     now = delivery.utc_now()
     proposed_at = (
@@ -486,11 +485,7 @@ def _delivery_plan_preview(
         else now
     )
     plan.automatic_from = plan.automatic_from or proposed_at
-    proposed = delivery.schedule(db, workspace, override=(deal.id, record))
-    if initial:
-        proposed.initial_inspection_conflict = delivery.initial_inspection_conflict(
-            proposed, deal.id, release_number,
-        )
+    proposed = delivery.propose_delivery_schedule(db, workspace, deal.id, record, release_number, before=before)
     previous = {order.key: order for order in before.orders}
     changes: list[dict] = []
     for order in proposed.orders:

@@ -669,15 +669,9 @@ def preview_delivery(
             })
     now = utc_now()
     proposed_at = body.preview_at if body.preview_at and now - timedelta(minutes=10) <= body.preview_at <= now else now
-    initial = plan.last_assignment is None
     plan.inputs = body.inputs
     plan.automatic_from = plan.automatic_from or proposed_at
-    proposed = delivery.schedule(db, workspace, override=(case.id, record))
-    if initial:
-        proposed.initial_inspection_conflict = delivery.initial_inspection_conflict(
-            proposed, case.id, body.release_number,
-        )
-    return proposed
+    return delivery.propose_delivery_schedule(db, workspace, case.id, record, body.release_number)
 
 
 @router.put("/deals/{deal_id}/delivery", response_model=delivery.DeliveryCase)
@@ -718,7 +712,15 @@ def update_delivery(
     )
     plan.automatic_from = plan.automatic_from or proposed_at
     record.latest_update = receipt
-    proposed = delivery.schedule(db, workspace, override=(case.id, record))
+    proposed = delivery.propose_delivery_schedule(
+        db, workspace, case.id, record, body.release_number, before=before,
+    )
+    current_order = next((item for item in proposed.orders if item.key == (case.id, body.release_number)), None)
+    assignment = current_order.assignment if current_order else None
+    if proposed.initial_inspection_conflict:
+        if not assignment:
+            raise APIError(409, "initial_inspection_conflict", "暂无可用验收时段，请调整条件后重新预览。")
+        plan.initial_booking = assignment.slot
     previous = {order.key: order for order in before.orders}
     changes = []
     for order in proposed.orders:
@@ -752,9 +754,6 @@ def update_delivery(
         }
     elif body.impact_token:
         raise APIError(409, "schedule_impact_changed", "排程已更新，请重新保存以核对最新结果。")
-    current_order = next((item for item in proposed.orders
-                          if item.deal_id == case.id and item.release_number == body.release_number), None)
-    assignment = current_order.assignment if current_order else None
     plan.last_assignment = assignment
     if assignment:
         beijing = ZoneInfo("Asia/Shanghai")

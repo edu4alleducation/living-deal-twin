@@ -4075,6 +4075,16 @@
             ],
             "title": "External Quote Document Id"
           },
+          "initial_booking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestSlot"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "inputs": {
             "anyOf": [
               {
@@ -4337,6 +4347,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/Disruption"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "initial_booking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestSlot"
               },
               {
                 "type": "null"
