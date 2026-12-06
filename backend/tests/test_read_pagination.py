@@ -627,7 +627,9 @@ def test_page_totals_include_all_filtered_rows_not_only_remaining_cursor_rows(re
         with _queries(engine) as statements:
             first = client.get(f"/api/v1/{endpoint}?limit=2&{filters}")
         assert first.status_code == 200, first.text
-        assert len(statements) == 1
+        # Partners extracts hidden IDs once, then uses the same bound filter for
+        # both the page and its total instead of expanding workspace JSON twice.
+        assert len(statements) == (2 if endpoint == "companies" else 1)
         assert first.json()["total"] == total
         cursor = first.json()["next_cursor"]
         second = client.get(f"/api/v1/{endpoint}?limit=2&{filters}&cursor={cursor}")

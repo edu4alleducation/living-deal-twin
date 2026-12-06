@@ -9,7 +9,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, File, Form, Header, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import Field, HttpUrl, StringConstraints, field_validator, model_validator
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import String, and_, cast, func, or_, select, true
 from sqlalchemy.orm import Session
 
 from app.api.pagination import InvalidCursor, decode_cursor, encode_cursor
@@ -48,6 +48,7 @@ from app.integrations.providers import ProviderClient
 from app.services import mutations
 from app.services.company_knowledge import (
     COMPANY_KNOWLEDGE_KEY,
+    HIDDEN_PARTNER_COMPANY_IDS,
     company_profile_from_registry,
     company_records,
     visible_partner,
@@ -236,6 +237,24 @@ class CompanyList(StrictModel):
     countries: list[str] | None = None
 
 
+def _company_visibility_filter(db: Session, workspace_id: uuid.UUID):
+    """Read hidden partner IDs once, then reuse the bounded SQL predicate."""
+    hidden_ids = db.scalar(
+        select(Workspace.setup[HIDDEN_PARTNER_COMPANY_IDS]).where(Workspace.id == workspace_id)
+    )
+    if not isinstance(hidden_ids, list):
+        return true()
+
+    normalized_ids = [
+        value.replace("-", "")
+        for value in hidden_ids
+        if isinstance(value, str)
+    ]
+    if not normalized_ids:
+        return true()
+    return func.replace(cast(Company.id, String), "-", "").not_in(normalized_ids)
+
+
 def _company_linked_products(
     db: Session,
     workspace_id: uuid.UUID,
@@ -331,8 +350,8 @@ def _company_linked_products(
     if schedule_pairs:
         manufacturer_ids = {manufacturer_id for manufacturer_id, _sku in schedule_pairs}
         sku_keys = {sku for _manufacturer_id, sku in schedule_pairs}
-        schedule_products = db.scalars(
-            select(Product).where(
+        schedule_products = db.execute(
+            select(Product.id, Product.name, Product.sku, Product.manufacturer_company_id).where(
                 Product.workspace_id == workspace_id,
                 Product.manufacturer_company_id.in_(manufacturer_ids),
                 func.lower(Product.sku).in_(sku_keys),
@@ -486,10 +505,11 @@ def companies(
     country: str | None = Query(default=None, pattern=r"^[A-Za-z]{2}$"),
     include_countries: bool = False,
 ) -> CompanyList:
+    company_visibility = _company_visibility_filter(db, identity.workspace_id)
     workspace_companies = (
         Company.workspace_id == identity.workspace_id,
         Company.is_our_company.is_(False),
-        visible_partner(db),
+        company_visibility,
     )
     jurisdiction = func.upper(func.trim(Company.jurisdiction))
     statement = select(Company).where(*workspace_companies)

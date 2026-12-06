@@ -118,11 +118,16 @@ def test_company_directory_counts_active_twins_and_deduplicates_products(webhook
         db.flush()
         assert archived.lifecycle_state == "archived"
 
-    response = client.get(
-        "/api/v1/companies",
-        params={"q": "Directory active/archive", "include_countries": "true"},
-    )
+    engine = sessions.kw["bind"]
+    with _count_selects(engine) as selects:
+        response = client.get(
+            "/api/v1/companies",
+            params={"q": "Directory active/archive", "include_countries": "true"},
+        )
     assert response.status_code == 200, response.text
+    product_selects = [statement for statement in selects if "PRODUCTS" in statement.upper()]
+    assert product_selects
+    assert all("ATTRIBUTES_JSON" not in statement.upper() for statement in product_selects)
     item = response.json()["items"][0]
     assert item["linked_deal_count"] == 2
     assert item["active_deal_count"] == 1
@@ -191,7 +196,18 @@ def test_company_directory_is_workspace_scoped_and_page_queries_are_batched(webh
     assert first.json()["total"] == 2
     assert first.json()["items"][0]["legal_name"] == "Directory page local 0"
     assert first.json()["next_cursor"]
-    assert len(selects) <= 4
+    assert len(selects) <= 5
+    setup_selects = [
+        statement for statement in selects if "WORKSPACES.SETUP" in statement.upper()
+    ]
+    assert len(setup_selects) == 1
+    company_selects = [statement for statement in selects if "FROM COMPANIES" in statement.upper()]
+    assert company_selects
+    assert all(
+        "JSON_EACH" not in statement.upper()
+        and "JSON_ARRAY_ELEMENTS_TEXT" not in statement.upper()
+        for statement in company_selects
+    )
 
     second = client.get(
         "/api/v1/companies",
@@ -204,3 +220,75 @@ def test_company_directory_is_workspace_scoped_and_page_queries_are_batched(webh
     assert second.status_code == 200, second.text
     assert second.json()["items"][0]["legal_name"] == "Directory page local 1"
     assert second.json()["items"][0]["id"] != str(foreign_company.id)
+
+
+def test_company_directory_hidden_partner_filter_preserves_id_normalization(webhooks):
+    client, _, _, _, sessions = webhooks
+    hidden_dashed = uuid4()
+    uppercase = uuid4()
+    malformed = uuid4()
+    with sessions.begin() as db:
+        workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
+        assert workspace is not None
+        workspace.setup = {
+            **(workspace.setup or {}),
+            "hidden_partner_company_ids": [
+                str(hidden_dashed),
+                str(uppercase).upper(),
+                None,
+                {"not": "an id"},
+            ],
+        }
+        db.add_all([
+            Company(
+                id=hidden_dashed,
+                workspace_id=DEMO_WORKSPACE_ID,
+                legal_name="Directory hidden dashed",
+                jurisdiction="YY",
+            ),
+            Company(
+                id=uppercase,
+                workspace_id=DEMO_WORKSPACE_ID,
+                legal_name="Directory uppercase remains visible",
+                jurisdiction="ZZ",
+            ),
+            Company(
+                id=malformed,
+                workspace_id=DEMO_WORKSPACE_ID,
+                legal_name="Directory malformed remains visible",
+                jurisdiction="ZZ",
+            ),
+        ])
+
+    response = client.get(
+        "/api/v1/companies",
+        params={"q": "Directory", "include_countries": "true"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 2
+    assert response.json()["countries"] == ["ZZ"]
+    assert [item["legal_name"] for item in response.json()["items"]] == [
+        "Directory malformed remains visible",
+        "Directory uppercase remains visible",
+    ]
+
+    with sessions.begin() as db:
+        workspace = db.get(Workspace, DEMO_WORKSPACE_ID)
+        assert workspace is not None
+        workspace.setup = {
+            **(workspace.setup or {}),
+            "hidden_partner_company_ids": {"malformed": "not-an-array"},
+        }
+
+    response = client.get(
+        "/api/v1/companies",
+        params={"q": "Directory", "include_countries": "true"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 3
+    assert response.json()["countries"] == ["YY", "ZZ"]
+    assert [item["legal_name"] for item in response.json()["items"]] == [
+        "Directory hidden dashed",
+        "Directory malformed remains visible",
+        "Directory uppercase remains visible",
+    ]
