@@ -112,7 +112,7 @@ export function TemporaryComplianceChat({ onClose, initialFile }: { onClose: () 
       </div>}
       {saved && <div className={styles.reply} role="status">
         <p>已将「{saved.title}」保存到工作区资料。</p>
-        <Link href={`/compliance?q=${encodeURIComponent(saved.title)}#workspace`}>查看工作区资料</Link>
+        <Link href={`/compliance?q=${encodeURIComponent(saved.title)}#workspace`} prefetch={false}>查看工作区资料</Link>
       </div>}
       {error && <p className={styles.error} role="alert">{error}</p>}
     </div>

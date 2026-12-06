@@ -58,7 +58,12 @@ async function performRequest<T>(path: string, init: RequestInit = {}): Promise<
     const hint = response.headers.get('X-Data-Source');
     if (hint === 'fixtures' || hint === 'backend')
         source = hint;
-    if (response.ok && !["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase())) {
+    // Opening a conversation and translating an excerpt do not change deal data.
+    const readOnlyPost = method === "POST" && (
+        path === "/source-translations" || path === "/chat/conversations"
+        || /^\/chat\/conversations\/[^/]+\/reopen$/.test(path)
+    );
+    if (response.ok && !["GET", "HEAD"].includes(method.toUpperCase()) && !readOnlyPost) {
         pendingReads.clear();
         readCache.invalidate();
     }

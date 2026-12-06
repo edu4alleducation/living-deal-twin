@@ -76,7 +76,7 @@ export function CounterpartyPanel({ deal, onEvidence }: {
           </dl>
           {linkedDeals.length ? (
             <ul className={styles.relatedDeals} aria-label="相关商机">
-              {linkedDeals.map((item) => <li key={item.id}><Link href={`/twins/${item.id}`}>{item.title}<Icon name="arrow" size={14} /></Link></li>)}
+              {linkedDeals.map((item) => <li key={item.id}><Link href={`/twins/${item.id}`} prefetch={false}>{item.title}<Icon name="arrow" size={14} /></Link></li>)}
             </ul>
           ) : null}
         </>

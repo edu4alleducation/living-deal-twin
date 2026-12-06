@@ -777,7 +777,7 @@ function DealRow({ deal, companyId, companyName, compact = false }: { deal: Deal
     ? compactContent.secondary
     : `${counterparty ? `${counterparty} · ` : ""}${deal.delivery_completed ? "已交付" : stageLabel(deal.commercial_stage)}`;
   return (
-    <Link href={`/twins/${deal.id}?from_company=${encodeURIComponent(companyId)}`} className={styles.dealRow}>
+    <Link href={`/twins/${deal.id}?from_company=${encodeURIComponent(companyId)}`} prefetch={false} className={styles.dealRow}>
       <span className={styles.dealIcon} aria-hidden="true">
         <Icon name="layers" size={22} stroke={1.35} />
       </span>

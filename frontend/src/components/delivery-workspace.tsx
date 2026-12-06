@@ -880,7 +880,7 @@ export function DeliveryTimeline({ order, error, refresh, onShowCalendar, onInsp
         {record.inputs ? <Button type="button" tone="quiet" className={styles.calendarButton} disabled={!onShowCalendar}
           onClick={() => onShowCalendar?.()}>{awaitingReplacement ? "比较验收方案" : "查看共享验收排程"}</Button> : null}
       </div>
-      {canReportInspection ? <Link className="mt-3 inline-block text-sm text-sky-300 underline underline-offset-4"
+      {canReportInspection ? <Link prefetch={false} className="mt-3 inline-block text-sm text-sky-300 underline underline-offset-4"
         href={`/?deal=${order.deal_id}&inspection_report=1`} onClick={onInspectionReport}>报告验收员无法到场</Link> : null}
       {record.inputs && !assignment ? <p className="mt-3 text-sm text-slate-300">
         {order.infeasible_slot ? <>原时段 {shortDate(order.infeasible_slot.start)} 暂留。请在下方确认一个符合新条件的时段。</>
@@ -1073,7 +1073,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
           const restored = restoration && focus?.record.latest_update?.at === restoration.receipt.at;
           const label = order.infeasible_slot ? "原时段暂留" : current ? (assignment?.mode === "remote" ? "视频验收已确认" :
             restored ? "现场验收已恢复" : "当前安排") : "已占用";
-          return <Link key={slot.start} href={current ? "#delivery-timeline-heading" : deliveryLink(order)}
+          return <Link prefetch={false} key={slot.start} href={current ? "#delivery-timeline-heading" : deliveryLink(order)}
             onClick={current ? onSelectCurrent : undefined}
             aria-current={current ? "true" : undefined}
             className={`block rounded-lg border px-2.5 py-2 hover:brightness-125 ${current && !order.infeasible_slot ?
@@ -1093,7 +1093,7 @@ export function SharedBenchCalendar({ schedule, dealId, releaseNumber, onSelectC
       {!compact && <Icon name="activity" size={21} />}
       <h2 id="shared-bench-heading" className="text-lg font-semibold text-white">{compact ? "比较方案" : "共享验收排程"}</h2>
       <span className="text-xs text-slate-300">北京时间</span>
-      <Link href="/schedule" className="ml-auto text-sm text-teal-200 hover:underline">查看完整排程 →</Link>
+      <Link prefetch={false} href="/schedule" className="ml-auto text-sm text-teal-200 hover:underline">查看完整排程 →</Link>
     </header>
     {focus && (focus.infeasible_slot || canMoveRelease) ? <div className="mb-5 grid gap-3 rounded-xl border border-amber-200/25 p-4">
       <h3 className="font-semibold text-amber-100">{focus.infeasible_slot
@@ -1580,7 +1580,7 @@ function DeliveryCalendar({ schedule, canWrite, refresh, onUpdate }: {
                   <span className="font-semibold tabular-nums text-white">{factory.time.format(new Date(slot.start))}–{factory.time.format(new Date(assignment?.test_end ?? slot.end))}</span>
                   <StatusPill tone={status.tone}>{status.label}</StatusPill>
                 </div>
-                <Link href={deliveryLink(order)} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
+                <Link prefetch={false} href={deliveryLink(order)} className="font-medium text-teal-100 hover:underline">{order.title} →</Link>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
                   {assignment && Date.parse(slot.end) > Date.parse(assignment.test_end) &&
                     <span>验收台占用至 {factory.time.format(new Date(slot.end))}</span>}
@@ -1719,7 +1719,7 @@ export function DeliverySchedule() {
           <h2 className="text-lg font-semibold text-white">待安排</h2>
           {unscheduled.map(order => <div key={scheduleRowKey(order)} className={`${styles.unscheduledRow} space-y-2`}>
             <div className="flex flex-wrap items-center gap-2">
-              <Link href={deliveryLink(order)} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
+              <Link prefetch={false} href={deliveryLink(order)} className="flex-1 text-sm font-semibold text-teal-100 hover:underline">{order.title}</Link>
               <StatusPill tone="warn">{order.record.inputs ? "暂无可用时段" : "待填写交付条件"}</StatusPill>
               {canWrite && draftOrder !== scheduleRowKey(order) ? <Button onClick={() => setDraftOrder(scheduleRowKey(order))}>
                 {order.record.inputs ? "编辑交付条件" : "填写交付条件"}

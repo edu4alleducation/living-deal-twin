@@ -29,7 +29,7 @@ export function TimelinePreview({ scenario }: { scenario: TimelinePreviewScenari
   return <WorkspaceShell active="/twins" variant="twin-detail">
     <div className={styles.page}>
       <div className={styles.toolbar}>
-        <Link href="/twins" className={styles.back}>← 全部商机</Link>
+        <Link href="/twins" prefetch={false} className={styles.back}>← 全部商机</Link>
         <span style={labelStyle}>LOCAL FIXTURE · {scenario}</span>
       </div>
       <header className={styles.heading}>
@@ -43,9 +43,9 @@ export function TimelinePreview({ scenario }: { scenario: TimelinePreviewScenari
       </nav>
       <div className={styles.tabContent}>
         <p style={{ margin: "0 0 14px", color: "rgb(148 163 184 / .82)", fontSize: "12px" }}>
-          本地静态数据 · <Link href="/dev/timeline-preview?scenario=single" style={linkStyle} aria-current={scenario === "single" ? "page" : undefined}>单线时间线</Link>
+          本地静态数据 · <Link href="/dev/timeline-preview?scenario=single" prefetch={false} style={linkStyle} aria-current={scenario === "single" ? "page" : undefined}>单线时间线</Link>
           <span aria-hidden="true"> · </span>
-          <Link href="/dev/timeline-preview?scenario=branches" style={linkStyle} aria-current={scenario === "branches" ? "page" : undefined}>分支方案</Link>
+          <Link href="/dev/timeline-preview?scenario=branches" prefetch={false} style={linkStyle} aria-current={scenario === "branches" ? "page" : undefined}>分支方案</Link>
         </p>
         <DealProgress
           deal={fixture.deal}

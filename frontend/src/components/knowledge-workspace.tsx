@@ -169,7 +169,7 @@ export function ProductKnowledgeWorkspace({ productId }: { productId: string }) 
 
 function ProductContextHeader() {
   return <div className={styles.productContextHeader}>
-    <Link href="/knowledge" className={styles.productContextBack}><span aria-hidden="true"><Icon name="chevron" size={17} /></span>返回公司总览</Link>
+    <Link href="/knowledge" prefetch={false} className={styles.productContextBack}><span aria-hidden="true"><Icon name="chevron" size={17} /></span>返回公司总览</Link>
     <span className={styles.productContextDivider} aria-hidden="true">|</span>
     <span className={styles.productContextLabel}>产品知识库</span>
   </div>;
@@ -364,7 +364,7 @@ function ProductCard({ product, canEdit, onOpen, onSaved }: {
   const photo = productPhotos[product.sku.toUpperCase()];
   const name = product.name.startsWith(product.sku + " ") ? product.name.slice(product.sku.length).trim() : product.name;
   return <li className={companyStyles.productCard}>
-    <Link href={productDetailsHref(product.id)} aria-haspopup="dialog"
+    <Link href={productDetailsHref(product.id)} prefetch={false} aria-haspopup="dialog"
       className={companyStyles.productLink} aria-label={`打开 ${product.sku} ${name} 产品详情`}
       onClick={event => {
         if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -753,7 +753,7 @@ function KnowledgeContent({ productId, inDrawer = false }: { productId: string; 
 }
 
 function InvalidProduct({ productId }: { productId: string }) {
-  return <section className={styles.invalidProduct} role="alert" aria-labelledby="invalid-product-title"><div className={styles.invalidProductIcon}><Icon name="warning" size={22} /></div><h2 id="invalid-product-title">找不到这个产品</h2><p>产品编号「{productId}」不存在，或者已经不属于当前工作区。</p><Link href="/knowledge" className="signal-button">返回公司总览</Link></section>;
+  return <section className={styles.invalidProduct} role="alert" aria-labelledby="invalid-product-title"><div className={styles.invalidProductIcon}><Icon name="warning" size={22} /></div><h2 id="invalid-product-title">找不到这个产品</h2><p>产品编号「{productId}」不存在，或者已经不属于当前工作区。</p><Link href="/knowledge" prefetch={false} className="signal-button">返回公司总览</Link></section>;
 }
 
 function ProductAttributes({ product }: { product: ProductSummary }) {

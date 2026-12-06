@@ -107,7 +107,7 @@ export function ReplyBody({ content, details, onTask, openFinding, dealChat, dis
       </div>)}
     </section>}
     {dealChat && text(details?.saved_library_title) && <Link className={styles.findingLink}
-      href={`/compliance?q=${encodeURIComponent(details.saved_library_title.slice(0, 200))}#workspace`}>
+      href={`/compliance?q=${encodeURIComponent(details.saved_library_title.slice(0, 200))}#workspace`} prefetch={false}>
       查看工作区资料
     </Link>}
     {sections.map((section, index) => <Fragment key={index}>

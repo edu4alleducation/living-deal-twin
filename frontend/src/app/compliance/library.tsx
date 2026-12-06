@@ -245,8 +245,8 @@ function DocumentRow({ item, canEdit, onManage }: {
       {management ? <button type="button" className={styles.manageButton} onClick={() => onManage(item)}>管理关联Twin</button> : null}
       {sourceDetails ? <div className={styles.sourceList}>{item.sources.map(source => <SourceDetails key={source.id} source={source} />)}</div> : null}
       {item.products.length || item.companies.length ? <div className={styles.relatedLinks}>
-        {item.products.map(product => <Link href={`/knowledge/products/${encodeURIComponent(product.id)}`} key={product.id}>{product.label}</Link>)}
-        {item.companies.map(company => <Link href={`/companies/${encodeURIComponent(company.id)}`} key={company.id}>{company.label}</Link>)}
+        {item.products.map(product => <Link href={`/knowledge/products/${encodeURIComponent(product.id)}`} prefetch={false} key={product.id}>{product.label}</Link>)}
+        {item.companies.map(company => <Link href={`/companies/${encodeURIComponent(company.id)}`} prefetch={false} key={company.id}>{company.label}</Link>)}
       </div> : null}
     </div> : null}
   </li>;
@@ -270,7 +270,7 @@ function LinkedDeals({ title, twins }: { title: string; twins: ComplianceOption[
           onClick={() => dialog.current?.close()}><Icon name="close" size={16} /></button></header>
         <p>{title}</p>
         <ul>{twins.map(twin => <li key={twin.id}>
-          <Link href={`/twins/${encodeURIComponent(twin.id)}`} onClick={() => dialog.current?.close()}>{twin.label}<Icon name="chevron" size={15} /></Link>
+          <Link href={`/twins/${encodeURIComponent(twin.id)}`} prefetch={false} onClick={() => dialog.current?.close()}>{twin.label}<Icon name="chevron" size={15} /></Link>
         </li>)}</ul>
       </div>
     </dialog>
@@ -292,7 +292,7 @@ function SourceDetails({ source }: { source: ComplianceSource }) {
       {quote ? <blockquote>{quote}</blockquote> : null}
       {pageIndex !== null ? <p>第 {pageIndex + 1} 页</p> : null}
       {sourceUrl ? <a href={sourceUrl} target="_blank" rel="noreferrer">查看原始来源</a> : null}
-      {source.document_id && twinHref ? <Link href={twinHref}>在原始 Twin 中查看文档</Link> : null}
+      {source.document_id && twinHref ? <Link href={twinHref} prefetch={false}>在原始 Twin 中查看文档</Link> : null}
     </div>
   </details>;
 }

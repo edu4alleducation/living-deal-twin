@@ -44,7 +44,7 @@ export function SettingsLandingWorkspace() {
       </header>
       <div className={styles.landingLayout}>
         <nav className={styles.settingsNavigation} aria-label="工作区设置分区">
-          {links.map((item) => <Link className={styles.settingsCard} href={item.href} key={item.href}>
+          {links.map((item) => <Link className={styles.settingsCard} href={item.href} prefetch={false} key={item.href}>
             <span className={styles.settingsCardIcon}><Icon name={item.icon} size={18} /></span>
             <span className={styles.settingsCardCopy}><strong className={styles.settingsCardTitle}>{item.title}</strong><span className={styles.settingsCardDescription}>{item.description}</span></span>
             <span className={styles.settingsCardMeta}>{["/settings/team", "/settings/responsibilities", "/settings/rules"].includes(item.href) ? <AdminAccessHint /> : null}</span>
@@ -52,7 +52,7 @@ export function SettingsLandingWorkspace() {
           </Link>)}
         </nav>
         {connection ? <section className={styles.quickStatus} aria-label="连接概览">
-          <div className={styles.quickStatusHeading}><div><h2>飞书业务连接</h2><p>{connection.tenant_name ?? "Feishu"} · {connection.resources.length} 项共享资源</p></div><Link href="/settings/connections">查看连接</Link></div>
+          <div className={styles.quickStatusHeading}><div><h2>飞书业务连接</h2><p>{connection.tenant_name ?? "Feishu"} · {connection.resources.length} 项共享资源</p></div><Link href="/settings/connections" prefetch={false}>查看连接</Link></div>
           <div className={styles.quickResources}>
             <span className={styles.connectionState} data-status={connection.status}><span className={styles.statusDot} aria-hidden="true" />连接状态：{connectionStatusLabel(connection.status)}</span>
             <span><Icon name="layers" size={15} />聊天与文档授权</span>
@@ -253,7 +253,7 @@ function RestrictedSettings({ area, detail }: { area: string; detail: string }) 
   return <section className={styles.restrictedSection}>
     <div className={styles.memberIdentity}><span className={styles.memberAvatar}>{session?.user.display_name.slice(0, 1)}</span><div><h2>{session?.user.display_name}</h2><p>{session?.role === "editor" ? "编辑者" : "查看者"}</p></div></div>
     <p>{detail} 当前账号没有查看{area}的权限。</p>
-    <Link href="/settings">返回设置 <Icon name="arrow" size={14} /></Link>
+    <Link href="/settings" prefetch={false}>返回设置 <Icon name="arrow" size={14} /></Link>
   </section>;
 }
 
@@ -267,7 +267,7 @@ function WorkspaceSettingsContent() {
   if (sessionState.loading) return <LoadingBlock lines={4} />;
   if (!workspace) return <ErrorState message="暂时无法读取工作区信息。" onRetry={sessionState.retry} />;
   return <div className={`${styles.workspace} ${styles.infoWorkspace}`}>
-    <section className="glass-panel rounded-3xl p-5 sm:p-7"><div className={styles.subpageHeading}><div><h2>{workspace.name}</h2><p>当前登录团队的资料与权限。</p></div></div><dl className={styles.workspaceFacts}><div><dt>资料范围</dt><dd>公司、产品、商机和证据仅在当前工作区内共享。</dd></div><div><dt>主公司</dt><dd><Link href="/knowledge">{workspace.primary_company_id ? "查看公司资料" : "设置公司资料"} →</Link></dd></div><div><dt>当前成员</dt><dd>{sessionState.session?.user.display_name} · {sessionState.session?.role === "owner" ? "管理员" : sessionState.session?.role === "editor" ? "编辑者" : "查看者"}</dd></div></dl></section>
+    <section className="glass-panel rounded-3xl p-5 sm:p-7"><div className={styles.subpageHeading}><div><h2>{workspace.name}</h2><p>当前登录团队的资料与权限。</p></div></div><dl className={styles.workspaceFacts}><div><dt>资料范围</dt><dd>公司、产品、商机和证据仅在当前工作区内共享。</dd></div><div><dt>主公司</dt><dd><Link href="/knowledge" prefetch={false}>{workspace.primary_company_id ? "查看公司资料" : "设置公司资料"} →</Link></dd></div><div><dt>当前成员</dt><dd>{sessionState.session?.user.display_name} · {sessionState.session?.role === "owner" ? "管理员" : sessionState.session?.role === "editor" ? "编辑者" : "查看者"}</dd></div></dl></section>
     {sessionState.source === "backend" && <LinkPasswordForm csrf={sessionState.session?.csrf_token ?? ""} />}
   </div>;
 }

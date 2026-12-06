@@ -383,7 +383,7 @@ export function DeliveryStage({ order, error, refresh, onShowCalendar, onInspect
         {editingStage === "inspection" && canEditStage ? <div className={styles.detailActions}>
           {inspectionAction?.action === "manage" && onShowCalendar ? <button type="button" className={styles.detailLink} onClick={() => onShowCalendar("manage", dayKey(inspectionAction.date) ?? inspectionDay)}>{inspectionAction.actionLabel}</button> : null}
           {!inspectionAction && onShowCalendar && inspectionDay ? <button type="button" className={styles.detailLink} onClick={() => onShowCalendar("manage", inspectionDay)}>编辑验收安排</button> : null}
-          {canReportInspection ? <Link className={styles.detailLink} href={`/?deal=${order.deal_id}&inspection_report=1`} onClick={onInspectionReport}>报告验收员无法到场 · 交给知球</Link> : null}
+          {canReportInspection ? <Link className={styles.detailLink} href={`/?deal=${order.deal_id}&inspection_report=1`} prefetch={false} onClick={onInspectionReport}>报告验收员无法到场 · 交给知球</Link> : null}
         </div> : !canWrite && onShowCalendar && inspectionDay ? <div className={styles.detailActions}>
           <button type="button" className={styles.detailLink} onClick={() => onShowCalendar("day", inspectionDay)}>查看验收安排</button>
         </div> : null}

@@ -288,7 +288,7 @@ function DealCard({ deal, now }: { deal: DealListItem; now: number }) {
   const context = [model, counterparty ?? (model ? deal.counterparty_name : null)].filter(Boolean).join(" · ");
   return <div className={`signal-card ${styles.deal}`}>
     <div className={styles.dealPrimary}>
-      <Link href={`/twins/${deal.id}`} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, `目的地：${destinationMarket ?? "未知"}`, `阶段：${stage}`, deal.needs_attention ? "需处理" : null].filter(Boolean).join(" · ")} className={styles.dealLink}>
+      <Link href={`/twins/${deal.id}`} prefetch={false} aria-label={[deal.title, counterparty ? `买方：${counterparty}` : null, `目的地：${destinationMarket ?? "未知"}`, `阶段：${stage}`, deal.needs_attention ? "需处理" : null].filter(Boolean).join(" · ")} className={styles.dealLink}>
         <h3 title={deal.title}>{title}</h3>
         {context ? <p className={styles.counterparty}>{context}</p> : null}
         {activeJob ? <div className={styles.primaryMeta}><span className={styles.job}><Icon name="clock" size={12} />{activeJob.status === "needs_review" ? "待复核" : "处理中"}</span></div> : null}
@@ -297,6 +297,6 @@ function DealCard({ deal, now }: { deal: DealListItem; now: number }) {
     <div className={styles.market}><span className={styles.mobileLabel}>目的地</span><span className={styles.marketValue}>{destinationMarket ? regionLabel(destinationMarket) : "未知"}</span></div>
     <div className={styles.dealMeta}><span className={styles.mobileLabel}>阶段</span><span className={styles.stage} data-stage={listStage}>{stage}</span></div>
     <div className={styles.updated}><span className={styles.mobileLabel}>最近更新</span><time dateTime={deal.updated_at} title={exactUpdateLabel(deal.updated_at)}>{relativeUpdateLabel(deal.updated_at, now)}</time></div>
-    {deal.needs_attention ? <div className={styles.attentionCell}><Link href={getDealAttentionHref(deal)} className={styles.attention} aria-label={`查看待处理事项：${deal.title}`} title={attentionTitle(deal.attention_context)}><span className={styles.attentionDot} aria-hidden="true" /></Link></div> : null}
+    {deal.needs_attention ? <div className={styles.attentionCell}><Link href={getDealAttentionHref(deal)} prefetch={false} className={styles.attention} aria-label={`查看待处理事项：${deal.title}`} title={attentionTitle(deal.attention_context)}><span className={styles.attentionDot} aria-hidden="true" /></Link></div> : null}
   </div>;
 }

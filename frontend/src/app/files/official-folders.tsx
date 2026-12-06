@@ -24,7 +24,7 @@ export function FolderGrid({ entries, disabled = false }: {
         <span>{entry.name}</span>
       </>;
       return <li key={entry.id}>{"href" in entry
-        ? <Link className={styles.folderButton} href={entry.href}>{content}</Link>
+        ? <Link className={styles.folderButton} href={entry.href} prefetch={false}>{content}</Link>
         : <button type="button" className={styles.folderButton} disabled={disabled} onClick={entry.open}>{content}</button>}</li>;
     })}
   </ul>;

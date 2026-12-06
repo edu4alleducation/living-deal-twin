@@ -475,7 +475,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
 
   if (loading) return <div className="glass-panel rounded-3xl p-7"><LoadingBlock lines={8} /></div>;
   if (error && !deal) return <ErrorState message={error} onRetry={() => { invalidateApiRead("getDeal", dealId); setLoading(!deal); setReloadToken((value) => value + 1); }} />;
-  if (!deal) return <EmptyState icon="grid" title="Twin 不存在或已移除" description="返回 Twins 列表，打开工作区中仍可访问的机会。" action={<Link href="/twins"><Button>返回 Twins</Button></Link>} />;
+  if (!deal) return <EmptyState icon="grid" title="Twin 不存在或已移除" description="返回 Twins 列表，打开工作区中仍可访问的机会。" action={<Link href="/twins" prefetch={false}><Button>返回 Twins</Button></Link>} />;
 
   const companyBack = returnCompanyId && deal.parties.some(party => party.company_id === returnCompanyId) ? `/companies/${returnCompanyId}` : null;
   const nextStep = getDetailNextStep(deal, delivery, currentOrder);
@@ -506,7 +506,7 @@ export function TwinDetailContent({ dealId, returnCompanyId, initialFinding, ini
   return <div className={[styles.page, stageStyles.shell, embedded ? styles.embedded : ""].filter(Boolean).join(" ")}>
     <div className={stageStyles.main} data-stage={stageIndex} style={{height:"100%",display:"flex",flexDirection:"column",minHeight:0,paddingBottom:0}}>
       <div className={stageStyles.toolbar} data-embedded={embedded || undefined}>
-        {!embedded ? <Link href={companyBack ?? "/twins"} className={stageStyles.back}><span>←</span>{companyBack ? "返回公司资料" : "全部商机"}</Link> : <span />}
+        {!embedded ? <Link href={companyBack ?? "/twins"} prefetch={false} className={stageStyles.back}><span>←</span>{companyBack ? "返回公司资料" : "全部商机"}</Link> : <span />}
         <div className={stageStyles.tools}>
           <button type="button" className={stageStyles.quietTool} aria-expanded={currentTab === "activity"} onClick={() => {
             if (currentTab === "activity") setActiveTab(returnFromActivity.current);

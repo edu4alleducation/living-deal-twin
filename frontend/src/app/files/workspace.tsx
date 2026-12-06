@@ -168,9 +168,9 @@ export function FilesWorkspace({ companyId, companyCategory, embedded = false, i
       <ol className={styles.breadcrumbs}>
         {embedded ? <li><button type="button" disabled={busy} onClick={() => navigate([], null)}>公司文件</button></li> : companyId ? <>
           <li>{companyId === session.workspace.primary_company_id
-            ? <Link href="/knowledge">我们公司</Link>
-            : <Link href={`/companies/${encodeURIComponent(companyId)}`}>公司资料</Link>}</li>
-          <li><Icon name="chevron" size={13} /><Link aria-current={!crumbs.length ? "location" : undefined} href={companyFilesHref(companyId)}>公司文件</Link></li>
+            ? <Link href="/knowledge" prefetch={false}>我们公司</Link>
+            : <Link href={`/companies/${encodeURIComponent(companyId)}`} prefetch={false}>公司资料</Link>}</li>
+          <li><Icon name="chevron" size={13} /><Link aria-current={!crumbs.length ? "location" : undefined} href={companyFilesHref(companyId)} prefetch={false}>公司文件</Link></li>
         </> : <li><button type="button" aria-current={!crumbs.length ? "location" : undefined} onClick={() => navigate([])}>全部文件</button></li>}
         {crumbs.map((crumb, index) => <li key={crumb.key}>
           <Icon name="chevron" size={13} />
@@ -238,7 +238,7 @@ export function FilesWorkspace({ companyId, companyCategory, embedded = false, i
         <a className="text-sky-300" href={`/api/v1/files/${selected.id}/download`}>下载原始 PDF</a>
       </div>
       {selected.links.map(link => <Link className="text-sky-300" key={`${link.kind}:${link.id}`}
-        href={`/${link.kind === "deal" ? "twins" : link.kind === "company" ? "companies" : "knowledge/products"}/${link.id}`}>
+        href={`/${link.kind === "deal" ? "twins" : link.kind === "company" ? "companies" : "knowledge/products"}/${link.id}`} prefetch={false}>
         {link.kind === "deal" ? "打开关联商机" : link.kind === "company" ? "打开关联公司" : "打开关联产品"}
       </Link>)}
       {editable && <div className="flex flex-wrap items-center gap-3">

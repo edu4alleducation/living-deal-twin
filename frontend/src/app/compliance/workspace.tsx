@@ -43,7 +43,7 @@ export function ComplianceWorkspace({ visible = true }: { visible?: boolean }) {
       globe={<section className={styles.map} aria-label="全球市场地球">
         <div className={styles.mapVisual}>
           <Globe visible={visible} selected={market} onSelect={setMarket} relationships={markers} />
-          <Link className={styles.countryTwinsButton} href={market ? `/twins?country=${market.code}&active=1` : "/twins?active=1"}>
+          <Link className={styles.countryTwinsButton} href={market ? `/twins?country=${market.code}&active=1` : "/twins?active=1"} prefetch={false}>
             查看商机（{dealCount}）
           </Link>
         </div>

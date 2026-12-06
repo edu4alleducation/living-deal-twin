@@ -285,7 +285,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
           }}>
 
           <button type="button" className="rail-menu" aria-label={pinned ? "收起导航" : navigationExpanded ? "固定导航" : "展开导航"} aria-expanded={navigationExpanded} aria-pressed={pinned} onClick={toggleNavigation}><Icon name="menu" size={23} /></button>
-          <Link href="/" className="rail-brand" aria-label="知球" title="知球" aria-current={activeHref === "/" ? "page" : undefined} onClick={navigate} onNavigate={event => {
+          <Link href="/" prefetch={false} className="rail-brand" aria-label="知球" title="知球" aria-current={activeHref === "/" ? "page" : undefined} onClick={navigate} onNavigate={event => {
             const previous = state.session && activeAgentChat.get(agentChatScope(state.session));
             if (previous) {
               event.preventDefault();
@@ -298,7 +298,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
           <nav className="rail-navigation" aria-label="主导航">
             {navItems.map(item => {
               const selected = matchesPath(pathname, item.href) || matchesPath(activeHref, item.href);
-              return <Link key={item.href} href={item.href} className="rail-link" aria-label={item.label} title={item.label} aria-current={selected ? "page" : undefined} onClick={navigate}><Icon name={item.icon} size={23} stroke={1.4} /><span className="rail-label">{item.label}</span></Link>;
+              return <Link key={item.href} href={item.href} prefetch={false} className="rail-link" aria-label={item.label} title={item.label} aria-current={selected ? "page" : undefined} onClick={navigate}><Icon name={item.icon} size={23} stroke={1.4} /><span className="rail-label">{item.label}</span></Link>;
             })}
           </nav>
           <div className="rail-account" ref={menuRef}>
@@ -307,8 +307,8 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
               <button ref={menuButtonRef} type="button" className="rail-avatar" aria-label="用户菜单" aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="workspace-user-menu" onClick={() => setMenuOpen(open => !open)}>{state.session.user.display_name.slice(0,1)}</button>
               <div id="workspace-user-menu" role="menu" aria-label="用户菜单" data-open={menuOpen} aria-hidden={!menuOpen} inert={!menuOpen} className="motion-menu workspace-account-menu">
                 <div className="account-identity"><p>{state.session.user.display_name}</p><p>{state.session.workspace.name}</p></div>
-                <Link href="/files" role="menuitem"><Icon name="file" size={17} />文件</Link>
-                <Link href="/settings" role="menuitem"><Icon name="sliders" size={17} />工作区设置</Link>
+                <Link href="/files" prefetch={false} role="menuitem"><Icon name="file" size={17} />文件</Link>
+                <Link href="/settings" prefetch={false} role="menuitem"><Icon name="sliders" size={17} />工作区设置</Link>
                 <button type="button" role="menuitem" onClick={() => void logout()}><Icon name="logout" size={17} />退出登录</button>
                 {state.session.role === "owner" && state.source === "backend" ? <DealResetButton key={state.session.workspace.id} workspaceName={state.session.workspace.name} demo={state.session.capabilities.includes("demo_reset")} /> : null}
               </div>
@@ -317,7 +317,7 @@ export function WorkspaceShell(props: { children: ReactNode; active?: string; ey
         </aside>
         {state.error ? <div className="workspace-error"><div role="alert" className="signal-inset flex flex-wrap items-center justify-between gap-3 px-4 py-3 text-sm"><span className="flex items-center gap-2"><Icon name="warning" size={17} />{state.error}</span><div className="flex items-center gap-2"><Button tone="quiet" onClick={context.retry}><Icon name="refresh" size={14} />重试</Button><Link href="/sign-in">查看登录入口</Link></div></div></div> : null}
         <main className="signal-main">
-          {backHref ? <Link href={backHref} className="workspace-back"><span className="rotate-180"><Icon name="chevron" size={17} /></span>{backLabel ?? "返回"}</Link> : null}
+          {backHref ? <Link href={backHref} prefetch={false} className="workspace-back"><span className="rotate-180"><Icon name="chevron" size={17} /></span>{backLabel ?? "返回"}</Link> : null}
           {title ? <div className="signal-page-heading"><div><h1>{title}</h1>{description ? <p>{description}</p> : null}</div></div> : null}
           <Fragment key={cacheScope ?? "unverified"}>{identityLost ? null : children}</Fragment>
         </main>
